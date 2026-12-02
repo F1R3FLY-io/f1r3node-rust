@@ -160,6 +160,20 @@ impl InterpreterImpl {
                 Ok(parsed) => parsed,
                 Err(error) => return self.handle_error(error),
             };
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 3; step 6): in native
+            // execution a seal that declares no limit takes the signed phloLimit of the
+            // deployment (F:365).
+            let parsed = match (native_mode, self.c.signed_firing_limit()) {
+                (true, Some(limit)) => {
+                    let mut parsed = parsed;
+                    crate::rust::interpreter::accounting::firing::fill_firing_limits(
+                        &mut parsed,
+                        limit,
+                    );
+                    parsed
+                }
+                (true, None) | (false, _) => parsed,
+            };
             // Trace: set-initial-cost (matching Scala's Span[F].traceI("set-initial-cost"))
             let parsed = {
                 event!(

@@ -3,7 +3,9 @@
 // return the compatibility error before any state reset. A genesis needs the
 // active protocol-6 offered-funded policy.
 
-use block_storage::rust::deploy::key_value_deploy_storage::PendingDeployCandidate;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the import
+// of `PendingDeployCandidate` for the retired envelope play. Restore:
+// git show 14b867d52:casper/tests/evaluation_scopes/body_only_compatibility_spec.rs | sed -n '6,6p'
 use casper::rust::casper::Casper;
 use casper::rust::errors::CasperError;
 use casper::rust::genesis::genesis::Genesis;
@@ -11,9 +13,11 @@ use casper::rust::util::construct_deploy;
 use casper::rust::util::rholang::costacc::offered_only::{
     BODY_ONLY_DEPLOYS_UNSUPPORTED, PROTOCOL_6_GENESIS_REQUIRED,
 };
-use models::rust::casper::protocol::casper_message::{
-    ProcessedDeploy, ProcessedSystemDeploy, ProcessedUserDeploy,
-};
+use casper::rust::v6::resource_policy::ShardGenesisPolicy;
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the play and
+// the replay take legacy deploys. It was:
+// git show 14b867d52:casper/tests/evaluation_scopes/body_only_compatibility_spec.rs | sed -n '14,16p'
+use models::rust::casper::protocol::casper_message::{ProcessedDeploy, ProcessedSystemDeploy};
 use models::rust::phlo_schedule::PhloGenesisPolicy;
 use rholang::rust::interpreter::system_processes::BlockData;
 
@@ -37,11 +41,9 @@ async fn a_body_only_deploy_is_refused_before_any_state_reset() {
     let mut nodes = TestNode::create_network(genesis.clone(), 1, None, None, None, None)
         .await
         .expect("a one-validator network");
-    let policy = nodes[0]
-        .casper
-        .adopted_resource_policy
-        .clone()
-        .expect("the offered genesis has an adopted policy");
+    // Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // adopted policy, which only the retired envelope play and replay took. Restore:
+    // git show 14b867d52:casper/tests/evaluation_scopes/body_only_compatibility_spec.rs | sed -n '40,44p'
     let root = genesis.genesis_block.body.state.post_state_hash.clone();
     let body_only = construct_deploy::source_deploy_now(
         "@0!(0)".to_string(),
@@ -57,15 +59,18 @@ async fn a_body_only_deploy_is_refused_before_any_state_reset() {
     ));
 
     let manager = nodes[0].runtime_manager.clone();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the play
+    // runs through `compute_state_with_bonds`, because the envelope play retires; the runtime
+    // refuses a body-only deploy before any state reset. It was:
+    // git show 14b867d52:casper/tests/evaluation_scopes/body_only_compatibility_spec.rs | sed -n '60,70p'
     let play = manager
-        .compute_state_with_bonds_envelopes(
+        .compute_state_with_bonds(
             &root,
-            vec![PendingDeployCandidate::Legacy(body_only.clone())],
+            vec![body_only.clone()],
             Vec::new(),
             BlockData::empty(),
             None,
             None,
-            Some(&policy),
         )
         .await;
     assert!(
@@ -73,18 +78,17 @@ async fn a_body_only_deploy_is_refused_before_any_state_reset() {
         "play: {play:?}"
     );
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // replay runs through `replay_compute_state`, because the envelope replay retires. It was:
+    // git show 14b867d52:casper/tests/evaluation_scopes/body_only_compatibility_spec.rs | sed -n '76,89p'
     let replay = manager
-        .replay_compute_state_envelopes_with_policy(
+        .replay_compute_state(
             &root,
-            vec![ProcessedUserDeploy::Legacy(ProcessedDeploy::empty(
-                body_only,
-            ))],
+            vec![ProcessedDeploy::empty(body_only)],
             Vec::<ProcessedSystemDeploy>::new(),
             &BlockData::empty(),
             None,
             false,
-            Some(&policy),
-            Some(&root),
         )
         .await;
     assert!(
@@ -120,6 +124,7 @@ async fn genesis_creation_requires_the_active_protocol_6_policy() {
 
     let inactive = PhloGenesisPolicy::from_schedule(&selected_schedule())
         .expect("the selected schedule forms a policy");
+    let inactive = ShardGenesisPolicy::with_default_caps(inactive);
     let with_inactive = Genesis::create_genesis_block_with_policy(
         &node.runtime_manager,
         &parameters,

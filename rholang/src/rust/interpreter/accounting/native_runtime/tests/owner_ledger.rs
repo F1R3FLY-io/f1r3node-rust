@@ -73,11 +73,14 @@ fn binding(
         .iter()
         .map(|(signature, budget)| {
             (custody(signature), OwnerTableEntry {
-                signature: signature.clone(),
+                // Changed by the ca-canary merge of 2026-11-28 (group C, option G; C1
+                // owner-table switch): the entry has no signature and a funded byte of
+                // false. It was: `signature: signature.clone(),`
                 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a table budget is a U256
                 // token amount (D1); the helper keeps its u64 budgets and widens them. It was:
                 // `budget: *budget,`
                 budget: U256::from_u64(*budget),
+                funded: false,
             })
         })
         .collect();
@@ -379,7 +382,12 @@ fn introduction_refused_records_owner_refused_and_a_rejected_row() {
         .expect("a native run journals");
     assert_eq!(rows[1].completion, RSpaceOperationCompletion::Rejected);
     assert!(rows[1].comm.is_none() && rows[1].refusals.is_empty());
-    assert_eq!(rows[1].introduction, NativeObservationLink::Attempt(1));
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+    // assert_eq!(rows[1].introduction, NativeObservationLink::Attempt(1));
+    assert_eq!(
+        rows[1].introduction,
+        Some(NativeObservationLink::Attempt(1))
+    );
     with_priced_contract(100, [0, 0, 1, 0], OWNER_PRICE, |contract| {
         let checked = contract
             .check_operation_journal_with_owners(
@@ -497,7 +505,9 @@ fn comm_refusal_records_position_and_reopens_the_comm_stage() {
         .comm
         .as_ref()
         .is_some_and(|comm| comm.source.matches(&granted)
-            && comm.observation == NativeObservationLink::Attempt(1)));
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+            // && comm.observation == NativeObservationLink::Attempt(1)));
+            && comm.observation == Some(NativeObservationLink::Attempt(1))));
     assert_eq!(row.completion, RSpaceOperationCompletion::Matched);
     with_priced_contract(100, [0, 0, 1, 0], OWNER_PRICE, |contract| {
         contract
@@ -542,6 +552,8 @@ fn peek_comm_reserves_restorations_and_the_restoration_consumes_them() {
             .into_authority(),
         measurement: Some(transfer(1)),
         legacy_amount: None,
+        // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+        data_only: Vec::new(),
     });
     scope(&budget, 1, || {
         let reference = RSpaceOperationSource::Consume(&event.consume);
@@ -576,7 +588,11 @@ fn peek_comm_reserves_restorations_and_the_restoration_consumes_them() {
                     OwnerCommExtras {
                         transferee: None,
                         restorations: vec![Arc::clone(&restoration)],
+                        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 7; step 6).
+                        firing: None,
                     },
+                    // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): no data-only mask.
+                    Vec::new(),
                 )
                 .expect("the owners pay the COMM and the restoration");
             budget.finish_native_operation(reference, RSpaceOperationCompletion::Matched);
@@ -821,6 +837,8 @@ fn peek_operation_restoring(
             .into_authority(),
         measurement: Some(transfer(1)),
         legacy_amount: None,
+        // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+        data_only: Vec::new(),
     });
     scope(budget, index, || {
         let reference = RSpaceOperationSource::Consume(&event.consume);
@@ -854,7 +872,11 @@ fn peek_operation_restoring(
                 OwnerCommExtras {
                     transferee: None,
                     restorations: vec![restoration],
+                    // Added by the ca-canary merge of 2026-11-25 (DR-140 item 7; step 6).
+                    firing: None,
                 },
+                // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): no data-only mask.
+                Vec::new(),
             );
             let completion = match result {
                 Ok(()) => RSpaceOperationCompletion::Matched,
@@ -1596,6 +1618,9 @@ proptest! {
     /// grant and passes it for a refusal while the table has room. So the
     /// fold accepts a play recording exactly when the table is full or no
     /// refused introduction belongs to an unlisted purse.
+    /// (Changed by the ca-canary merge of 2026-11-28, group C, option G, rev2 F10 common part item
+    /// 2: the fold gives an unlisted purse 0 for a refusal too (Play-0), so it accepts every play
+    /// recording, and a replay binding collects into C_U exactly the purses that play noted.)
     #[test]
     fn unlisted_rules_follow_sa8(
         budgets in prop::collection::vec(0_u64..20, 3),
@@ -1636,7 +1661,258 @@ proptest! {
             binding.take_notes().into_iter().map(|purse| purse.custody).collect();
         prop_assert!(full || !refused_unlisted || !noted.is_empty(), "play notes an unlisted purse");
         prop_assert!(!full || noted.is_empty(), "a full table notes nothing");
-        prop_assert_eq!(fold_accepts(&budget, &binding, 1_000), full || !refused_unlisted);
+        // Changed by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 common part
+        // items 2 and 3): the fold accepts the recording, and its replay collector takes exactly
+        // the purses that play noted. It was:
+        // prop_assert_eq!(fold_accepts(&budget, &binding, 1_000), full || !refused_unlisted);
+        let replayed = OwnerFundingBinding::new(
+            [budget.signature().lane_hash()].into_iter().collect(),
+            locate,
+            binding.table().clone(),
+        )
+        .with_replay_log();
+        prop_assert!(fold_accepts(&budget, &replayed, 1_000));
+        let collected: BTreeSet<[u8; 32]> = replayed
+            .replay_log()
+            .expect("a replay binding has a log")
+            .take_consulted()
+            .into_keys()
+            .collect();
+        prop_assert_eq!(collected, noted);
         drop(accounting);
     }
 }
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the evidence that the
+/// run has used, with its base.
+fn evidence_used(
+    budget: &RuntimeBudget,
+) -> crate::rust::interpreter::accounting::native_runtime::EvidenceUse {
+    let state = budget.authority_state.lock().expect("authority state");
+    let native = state.native.as_ref().expect("native execution is active");
+    native
+        .evidence_base
+        .checked_add(&native.recording.used)
+        .expect("the evidence of the run fits u64")
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F3,
+/// M1): a run of `refusal_then_second_comm`.
+struct RefusalRun {
+    budget: RuntimeBudget,
+    binding: Arc<OwnerFundingBinding>,
+    before: crate::rust::interpreter::accounting::native_runtime::EvidenceUse,
+    refused: crate::rust::interpreter::accounting::native_runtime::EvidenceUse,
+    second_source: Result<(), InterpreterError>,
+    second_comm: Option<Result<(), InterpreterError>>,
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F3,
+/// M1): the row of `comm_refusal_records_position_and_reopens_the_comm_stage`, with the join group
+/// of its channel, under the evidence limits `limits`. The owner of the first COMM cannot pay, so
+/// that COMM is refused, and the row then tries the second COMM. The run keeps the evidence before
+/// the first COMM source and after its refusal, and the results of the second COMM source and of
+/// its COMM.
+fn refusal_then_second_comm(
+    limits: crate::rust::interpreter::accounting::native_runtime::EvidenceUse,
+) -> RefusalRun {
+    let budget = RuntimeBudget::new(Cost::unsafe_max());
+    let payer = owner(1);
+    let binding = binding(&budget, &[(payer.clone(), 4)], 4);
+    budget
+        .reset_for_native_execution(
+            priced_config(100, [0, 0, 1, 0], OWNER_PRICE)
+                .with_owner_funding(Arc::clone(&binding))
+                .with_evidence_limits(limits),
+        )
+        .expect("an idle budget starts a native run");
+    let channel = channel(1);
+    let source = Produce::create(&channel, &7u8, false);
+    let (refused, granted) = (
+        comm_event(&channel, 1, &source, false),
+        comm_event(&channel, 2, &source, false),
+    );
+    let (before, after_refusal, second_source, second_comm) = {
+        let _accounting = budget.enter_comm_accounting_scope();
+        scope(&budget, 0, || {
+            let reference = RSpaceOperationSource::Produce(&source);
+            let name = budget
+                .start_native_owner_operation(reference, std::slice::from_ref(&channel), &[vec![
+                    channel.clone(),
+                ]])
+                .expect("the operation starts")
+                .0
+                .expect("native accounting names each row");
+            operation_context::sync_scope(name, || {
+                budget
+                    .reserve_produce_introduction_measured(
+                        produce_introduction_identity(&source),
+                        &authority(1),
+                        transfer(1),
+                        false,
+                    )
+                    .expect("a price-0 introduction draws nothing");
+                let before = evidence_used(&budget);
+                budget
+                    .observe_native_comm_source(&refused)
+                    .expect("the first COMM source is observed");
+                assert!(matches!(
+                    budget.reserve_comm_authority_measured(
+                        comm_identity(&refused),
+                        &owned(&payer, b"refused"),
+                        transfer(2),
+                    ),
+                    Err(InterpreterError::RSpaceError(RSpaceError::CommRefused))
+                ));
+                let after_refusal = evidence_used(&budget);
+                let second_source = budget.observe_native_comm_source(&granted);
+                let second_comm = second_source.is_ok().then(|| {
+                    budget.reserve_comm_authority_measured(
+                        comm_identity(&granted),
+                        &owned(&payer, b"granted"),
+                        transfer(1),
+                    )
+                });
+                let completion = match &second_comm {
+                    Some(Ok(())) => RSpaceOperationCompletion::Matched,
+                    _ => RSpaceOperationCompletion::Rejected,
+                };
+                budget.finish_native_operation(reference, completion);
+                (before, after_refusal, second_source, second_comm)
+            })
+        })
+    };
+    RefusalRun {
+        budget,
+        binding,
+        before,
+        refused: after_refusal,
+        second_source,
+        second_comm,
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F3):
+/// the journal check of the run, with its owner funding.
+fn check_refusal_run(run: &RefusalRun) -> Result<(), NativeOperationJournalError> {
+    let recording = run
+        .budget
+        .native_budget_recording()
+        .expect("the recording is valid")
+        .expect("a native run records");
+    let rows = run
+        .budget
+        .native_operation_recording()
+        .expect("the journal is valid")
+        .expect("a native run journals");
+    with_priced_contract(100, [0, 0, 1, 0], OWNER_PRICE, |contract| {
+        contract
+            .check_operation_journal_with_owners(
+                recording.session,
+                &recording,
+                rows,
+                journal_limits(),
+                Some(&run.binding),
+            )
+            .map(|_| ())
+    })
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F3):
+/// revision 1, M1 (lane K 6.1 `HonestLimitAccepted`; Rocq `refusal_takes_over_source`): an attempt
+/// test that ends in the owner refusal of a COMM adds nothing, and the refusal adds only O. The
+/// evidence after the refusal is the evidence before the source, with the actual evidence a(s) of
+/// the source and O, and the refused COMM records no attempt.
+#[test]
+fn owner_refused_attempt_test_adds_nothing() {
+    use crate::rust::interpreter::accounting::native_runtime::{
+        comm_source_use, EvidenceUse, REFUSAL_OVERHEAD_BOUND,
+    };
+    let run = refusal_then_second_comm(EvidenceUse::UNBOUNDED);
+    let recording = run
+        .budget
+        .native_budget_recording()
+        .expect("the recording is valid")
+        .expect("a native run records");
+    let rows = run
+        .budget
+        .native_operation_recording()
+        .expect("the journal is valid")
+        .expect("a native run journals");
+    let refused_source = &rows[0].refusals[0].source;
+    assert_eq!(
+        run.before
+            .checked_add(&comm_source_use(refused_source))
+            .and_then(|used| used.checked_add(&REFUSAL_OVERHEAD_BOUND)),
+        Some(run.refused)
+    );
+    assert_eq!(recording.attempts.len(), 2);
+    assert_eq!(run.second_source, Ok(()));
+    assert!(matches!(run.second_comm, Some(Ok(()))));
+    check_refusal_run(&run).expect("the journal check accepts the refusal");
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F3):
+/// revision 1, M1 with the review's L, B, O, U scenario (lane K 6.1 `HonestLimitAccepted` and the
+/// control `SourceCountedTwiceUnsafe`; Rocq `refusal_takes_over_source` and the control
+/// `nc_source_counted_twice_rejects_an_honest_limit`): a refusal takes over the admission of its
+/// COMM source. At the journal byte limit U + a(s) + O + B(k), where U is the evidence before the
+/// first source, play admits the second source at its bound and grants its COMM, with no refused
+/// event. Counting the refused source again would refuse the second source there. One byte less
+/// refuses the second source, named `CommSource{row}`, and the journal check accepts the row as a
+/// truncated produce row that keeps its refusal (L1).
+#[test]
+fn owner_refusal_takes_over_its_comm_source_admission() {
+    use crate::rust::interpreter::accounting::native_runtime::{
+        comm_source_bound, EvidenceUse, RefusedEvent,
+    };
+    let measured = refusal_then_second_comm(EvidenceUse::UNBOUNDED);
+    let honest = measured.refused.operation_bytes + comm_source_bound(1).operation_bytes;
+    let at_limit = refusal_then_second_comm(EvidenceUse {
+        operation_bytes: honest,
+        ..EvidenceUse::UNBOUNDED
+    });
+    assert_eq!(at_limit.second_source, Ok(()));
+    assert!(matches!(at_limit.second_comm, Some(Ok(()))));
+    let recording = at_limit
+        .budget
+        .native_budget_recording()
+        .expect("the recording is valid")
+        .expect("a native run records");
+    assert_eq!(recording.limit, None);
+    check_refusal_run(&at_limit).expect("the journal check accepts the run at the limit");
+    let below = refusal_then_second_comm(EvidenceUse {
+        operation_bytes: honest - 1,
+        ..EvidenceUse::UNBOUNDED
+    });
+    assert_eq!(
+        below.second_source,
+        Err(InterpreterError::RecordingLimitExceeded)
+    );
+    assert!(below.second_comm.is_none());
+    let recording = below
+        .budget
+        .native_budget_recording()
+        .expect("the refused source keeps the recording valid")
+        .expect("a native run records");
+    assert_eq!(recording.limit, Some(RefusedEvent::CommSource { row: 0 }));
+    let rows = below
+        .budget
+        .native_operation_recording()
+        .expect("the truncated row is captured under the limit")
+        .expect("a native run journals");
+    assert_eq!(rows[0].refusals.len(), 1);
+    assert!(rows[0].comm.is_none());
+    assert_eq!(rows[0].completion, RSpaceOperationCompletion::Rejected);
+    check_refusal_run(&below).expect("the journal check accepts the truncated row");
+}
+
+// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; point 5): the holds of a firing in
+// the owner part of play and in the fold.
+#[path = "firing_holds.rs"]
+mod firing_holds;
+
+// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Points 1 to 3): the
+// scope flags of an owner-funded firing in the recorder, the fold and the journal check.
+#[path = "scope_flags.rs"]
+mod scope_flags;

@@ -7,11 +7,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-// Changed by DR-134 (DR-66 item 1): an offered pending store holds candidates.
-// use block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage;
-use block_storage::rust::deploy::key_value_deploy_storage::{
-    KeyValueDeployStorage, PendingDeployCandidate,
-};
+// Changed by the ca-canary merge of 2026-11-28 (D.1, review F3 (a) and F5): the test reads dev's
+// pool again, so the import is dev's, as in 3c5d4fe4c. It was:
+// git show 14b867d52:casper/tests/blocks/block_creator_spec.rs | sed -n '10,14p'
+use block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::blocks::proposer::block_creator;
 use casper::rust::casper::{CasperShardConf, CasperSnapshot, OnChainCasperState};
@@ -23,17 +22,17 @@ use crypto::rust::signatures::signed::Signed;
 use dashmap::{DashMap, DashSet};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 use models::rust::casper::protocol::casper_message::DeployData;
-// Added by DR-134 (DR-66 item 1): the envelope limits of the offered store.
-use models::rust::cost_protocol_limits::offered_funded_v6_limits;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, review F3 (a) and F5): the envelope limits,
+// which only the envelope reads of the test used. Restore:
+// git show 14b867d52:casper/tests/blocks/block_creator_spec.rs | sed -n '26,27p'
 use models::ByteString;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 
-// Added by DR-134 (DR-66 item 1): offered deploys. The legacy `create_deploy`
-// stays for the tests of the legacy selection entry point.
-use crate::helper::offered_deploy;
-use crate::helper::offered_deploy::OfferedDeploy;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, review F3 (a) and F5): the imports of the
+// offered deploys, whose only user retires. Restore:
+// git show 14b867d52:casper/tests/blocks/block_creator_spec.rs | sed -n '33,36p'
 use crate::util::genesis_builder::DEFAULT_VALIDATOR_SKS;
 use crate::util::rholang::resources;
 
@@ -84,27 +83,9 @@ fn create_deploy(
         .expect("Failed to create signed deploy")
 }
 
-/// Added by DR-134 (DR-66 item 1): `create_deploy` as an offered deploy. The
-/// offered test builder signs no expiration timestamp, so only the block-window
-/// cases use it.
-fn create_offered_deploy(
-    valid_after_block_number: i64,
-    validator_sk: &PrivateKey,
-) -> OfferedDeploy {
-    offered_deploy::source_deploy(
-        format!("new x in {{ x!({}) }}", valid_after_block_number),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0),
-        None,
-        None,
-        Some(validator_sk.clone()),
-        Some(valid_after_block_number),
-        Some("test-shard".to_string()),
-    )
-    .expect("Failed to create offered deploy")
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F3 (a)
+// and F5): `create_offered_deploy`, whose only user checks dev's pool again. Restore:
+// git show 14b867d52:casper/tests/blocks/block_creator_spec.rs | sed -n '87,107p'
 
 /// Gives the snapshot a parent whose main-parent chain roots at a
 /// PARENTLESS block at `floor_height`: the cold frontier walk treats a
@@ -1207,30 +1188,29 @@ async fn should_remove_block_expired_deploys_while_keeping_valid_ones() {
     // Create deploys:
     // - Expired deploy: valid_after_block_number = 0 (<= 51, expired)
     // - Valid deploy: valid_after_block_number = 60 (> 51 and < 101, valid)
-    // Changed by DR-134 (DR-66 item 1): offered deploys.
-    // let expired_deploy = create_deploy(0, None, &validator_sk);
-    // let valid_deploy = create_deploy(60, None, &validator_sk);
-    let expired_deploy = create_offered_deploy(0, &validator_sk);
-    let valid_deploy = create_offered_deploy(60, &validator_sk);
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F3
+    // (a) and F5): the test checks the cleanup of dev's creator, which reads dev's pool, so its
+    // deploys are dev's deploys again, as in dev and 3c5d4fe4c. The creator of offered blocks,
+    // which read the envelope table, retires. The protocol-6 engine drops expired envelopes by its
+    // own window (v6/propose.rs `drops_expired_future_and_in_scope_envelopes`). It was:
+    // git show 14b867d52:casper/tests/blocks/block_creator_spec.rs | sed -n '1210,1214p'
+    let expired_deploy = create_deploy(0, None, &validator_sk);
+    let valid_deploy = create_deploy(60, None, &validator_sk);
 
     // Add both deploys to storage
     {
         let ds = &deploy_storage;
-        // Changed by DR-134 (DR-66 item 1): the pending store keeps offered
-        // envelopes in its envelope table.
-        // ds.add(vec![expired_deploy.clone(), valid_deploy.clone()])
-        //     .expect("Failed to add deploys");
-        for deploy in [&expired_deploy, &valid_deploy] {
-            ds.add_envelope_if_absent(&deploy.envelope)
-                .expect("Failed to add deploys");
-        }
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F3 (a) and F5): dev's pool, as in dev and 3c5d4fe4c. It was:
+        // git show 14b867d52:casper/tests/blocks/block_creator_spec.rs | sed -n '1219,1226p'
+        ds.add(vec![expired_deploy.clone(), valid_deploy.clone()])
+            .expect("Failed to add deploys");
 
         // Verify both deploys are in storage
-        // Changed by DR-134 (DR-66 item 1): the envelope table.
-        // let deploys_before = ds.read_all().expect("Failed to read deploys");
-        let deploys_before = ds
-            .read_all_envelopes(offered_funded_v6_limits().envelope)
-            .expect("Failed to read deploys");
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F3 (a) and F5): dev's pool reader, as in dev and 3c5d4fe4c. It was:
+        // git show 14b867d52:casper/tests/blocks/block_creator_spec.rs | sed -n '1229,1233p'
+        let deploys_before = ds.read_all().expect("Failed to read deploys");
         assert_eq!(deploys_before.len(), 2, "Expected 2 deploys before create");
     }
 
@@ -1243,15 +1223,11 @@ async fn should_remove_block_expired_deploys_while_keeping_valid_ones() {
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
     let recorder_guard = metrics::set_default_local_recorder(&recorder);
-    // Changed by DR-134 (DR-66 item 1): under offered activation, selection and
-    // its cleanup read the offered envelope table. The activation flag alone
-    // selects that path. Only the compute step reads the adopted policy, and
-    // this parentless fixture never reaches a valid block.
-    // let _ = block_creator::create(
-    //     &snapshot,
-    let _ = block_creator::create_with_adopted_policy(
-        None,
-        true,
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F3
+    // (a) and F5): dev's creator, which selects from dev's pool and removes its expired deploys, as
+    // in dev and 3c5d4fe4c. The branch's creator of offered blocks retires. It was:
+    // git show 14b867d52:casper/tests/blocks/block_creator_spec.rs | sed -n '1246,1254p'
+    let _ = block_creator::create(
         &snapshot,
         &validator_identity,
         None,
@@ -1273,32 +1249,23 @@ async fn should_remove_block_expired_deploys_while_keeping_valid_ones() {
     // Verify: expired deploy removed, valid deploy kept
     {
         let ds = &deploy_storage;
-        // Changed by DR-134 (DR-66 item 1): the envelope table, and the
-        // identity of an offered deploy.
-        // let deploys_after = ds.read_all().expect("Failed to read deploys");
-        let deploys_after = ds
-            .read_all_envelopes(offered_funded_v6_limits().envelope)
-            .expect("Failed to read deploys");
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F3 (a) and F5): dev's pool reader, as in dev and 3c5d4fe4c. It was:
+        // git show 14b867d52:casper/tests/blocks/block_creator_spec.rs | sed -n '1276,1281p'
+        let deploys_after = ds.read_all().expect("Failed to read deploys");
         assert_eq!(
             deploys_after.len(),
             1,
             "Expected 1 deploy after create (expired should be removed)"
         );
 
-        // Changed by DR-134 (DR-66 item 1): the envelope listing is a slice.
-        // let remaining_deploy = deploys_after.iter().next().unwrap();
-        let remaining_deploy = deploys_after.first().expect("one deploy remains");
-        // assert_eq!(
-        //     remaining_deploy.sig, valid_deploy.sig,
-        //     "Expected valid deploy to remain"
-        // );
-        let remaining_identity: &[u8] = match remaining_deploy {
-            PendingDeployCandidate::Envelope(envelope) => envelope.identity().as_bytes(),
-            PendingDeployCandidate::Legacy(deploy) => &deploy.sig[..],
-        };
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F3 (a) and F5): the pool holds dev's deploys again, so the remaining deploy is named by
+        // its signature, as in dev and 3c5d4fe4c. It was:
+        // git show 14b867d52:casper/tests/blocks/block_creator_spec.rs | sed -n '1288,1303p'
+        let remaining_deploy = deploys_after.iter().next().expect("one deploy remains");
         assert_eq!(
-            remaining_identity,
-            &valid_deploy.sig[..],
+            remaining_deploy.sig, valid_deploy.sig,
             "Expected valid deploy to remain"
         );
     }

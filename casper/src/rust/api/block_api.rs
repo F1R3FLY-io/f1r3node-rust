@@ -1,6 +1,6 @@
 // See casper/src/main/scala/coop/rchain/casper/api/BlockAPI.scala
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -25,7 +25,9 @@ use models::rust::cost_protocol_limits::offered_funded_v6_limits;
 // use models::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeFormat, DeployEnvelopeRef};
 use models::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeRef};
 use models::rust::deploy_parameters::DeployParameter;
-use models::rust::native_wallet_receipt::{NativeWalletReceiptLimits, NativeWalletReceiptV1};
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.3 and 10): the
+// wallet receipt of the branch settlement receipt, which retires. Restore:
+// git show 14b867d52:casper/src/rust/api/block_api.rs | sed -n '28,28p'
 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes the V3 intent
 // only (decision 2). It was:
 // use models::rust::phlo_intent::{
@@ -35,7 +37,9 @@ use models::rust::phlo_intent::{
     PhloConversionCompositionV3, PhloFundingIntentV3, PhloFundingIntentV3Limits,
 };
 use models::rust::phlo_schedule::PhloGenesisPolicy;
-use models::rust::phlo_wire::PhloWireLimits;
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10): an import of
+// `offered_settlement_receipt`, which retires. Restore:
+// git show 14b867d52:casper/src/rust/api/block_api.rs | sed -n '38,38p'
 use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
 use prost::bytes::Bytes;
@@ -44,7 +48,9 @@ use rspace_plus_plus::rspace::hashing::stable_hash_provider;
 use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::trace::event::{Event as RspaceEvent, IOEvent};
 use shared::rust::store::key_value_store::KvStoreError;
-use shared::rust::u256::U256;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; window gate 4.1): the import loses its last
+// use, the U256 token amounts of the branch receipt chain, which the change retires. It was
+// `use shared::rust::u256::U256;`.
 use shared::rust::ByteString;
 
 use crate::rust::blocks::proposer::propose_result::{
@@ -64,6 +70,7 @@ use crate::rust::util::rholang::costacc::genesis_resource_policy::{
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::util::rholang::tools::Tools;
 use crate::rust::util::{event_converter, proto_util};
+use crate::rust::v6::receipt::{receipt_of, OfferedStatus, PoolStatus};
 use crate::rust::ProposeFunction;
 pub struct BlockAPI;
 
@@ -242,39 +249,10 @@ pub struct DeployNotFoundError {
     pub deploy_id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OfferedPurseSettlement {
-    pub address: Vec<u8>,
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the REV amounts and the post balance
-    // are U256 token amounts, as the wallet receipt carries them (M10). They were:
-    // pub resource_rev: u128,
-    // pub fee_rev: u128,
-    // pub post_balance: u64,
-    pub resource_rev: U256,
-    pub fee_rev: U256,
-    pub post_balance: U256,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OfferedSettlementReceipt {
-    pub deploy_id: Vec<u8>,
-    pub block_hash: BlockHash,
-    pub phlo_used: u64,
-    pub fresh_phlo: u64,
-    pub retained_phlo: u64,
-    pub phlo_limit: u64,
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price and the REV amounts are
-    // U256 token amounts, as the cost evidence carries them (M8). They were:
-    // pub phlo_price: u64,
-    // pub fee_rev: u128,
-    // pub rev_spent: u128,
-    // pub rev_ceiling: u128,
-    pub phlo_price: U256,
-    pub fee_rev: U256,
-    pub rev_spent: U256,
-    pub rev_ceiling: U256,
-    pub purses: Vec<OfferedPurseSettlement>,
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10): the branch
+// settlement receipt (`OfferedPurseSettlement`, `OfferedSettlementReceipt`). The receipt route
+// reports the receipt of the record entry (`receipt_of`). Restore:
+// git show 14b867d52:casper/src/rust/api/block_api.rs | sed -n '245,277p'
 
 // Look at shared/src/main/scala/coop/rchain/shared/Base16.scala
 // Scala Base16.decode pads odd-length hex strings with leading zero
@@ -324,6 +302,159 @@ fn deploy_is_block_expired(
         latest_block_number,
         deploy_lifespan,
     )?)
+}
+
+const DEPLOY_PROPOSE_MAX_ATTEMPTS: u32 = 4;
+const DEPLOY_PROPOSE_RETRY_DELAY_MS: u64 = 250;
+
+fn deploy_propose_max_attempts() -> u32 { DEPLOY_PROPOSE_MAX_ATTEMPTS }
+
+fn deploy_propose_retry_delay() -> Duration { Duration::from_millis(DEPLOY_PROPOSE_RETRY_DELAY_MS) }
+
+#[derive(Default)]
+pub(crate) struct ProposeCoalescer {
+    pending: std::sync::atomic::AtomicBool,
+    running: std::sync::atomic::AtomicBool,
+}
+
+impl ProposeCoalescer {
+    pub(crate) fn request(&self) -> bool {
+        self.pending.store(true, Ordering::SeqCst);
+        self.running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    pub(crate) fn take_pending(&self) -> bool { self.pending.swap(false, Ordering::SeqCst) }
+
+    pub(crate) fn finish(&self) -> bool {
+        self.running.store(false, Ordering::SeqCst);
+        self.pending.load(Ordering::SeqCst)
+            && self
+                .running
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+    }
+
+    pub(crate) async fn drain<F, Fut>(&self, mut propose: F)
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        loop {
+            while self.take_pending() {
+                propose().await;
+            }
+            if !self.finish() {
+                break;
+            }
+        }
+    }
+}
+
+fn coalescer_for(tp: &Arc<ProposeFunction>) -> Arc<ProposeCoalescer> {
+    static COALESCERS: std::sync::OnceLock<
+        std::sync::Mutex<HashMap<usize, Arc<ProposeCoalescer>>>,
+    > = std::sync::OnceLock::new();
+    let key = Arc::as_ptr(tp) as *const () as usize;
+    let mut map = COALESCERS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.entry(key).or_default().clone()
+}
+
+fn request_deploy_propose(
+    tp: Arc<ProposeFunction>,
+    casper: Arc<dyn MultiParentCasper + Send + Sync>,
+) {
+    let coalescer = coalescer_for(&tp);
+    if !coalescer.request() {
+        return;
+    }
+    tokio::spawn(async move {
+        coalescer
+            .drain(|| deploy_propose_with_retries(tp.clone(), casper.clone()))
+            .await;
+    });
+}
+
+async fn deploy_propose_with_retries(
+    tp: Arc<ProposeFunction>,
+    casper: Arc<dyn MultiParentCasper + Send + Sync>,
+) {
+    let max_attempts = deploy_propose_max_attempts();
+    let retry_delay = deploy_propose_retry_delay();
+    let mut attempt = 1u32;
+    loop {
+        match tp(casper.clone(), false).await {
+            Ok(proposer_result) => match proposer_result {
+                ProposerResult::Failure(status, seq_number) => {
+                    if should_retry_deploy_propose(&status) && attempt < max_attempts {
+                        tracing::info!(
+                            "Deploy-triggered propose transient failure (attempt {}/{}, seqNum {}): {}; retrying in {:?}",
+                            attempt,
+                            max_attempts,
+                            seq_number,
+                            status,
+                            retry_delay
+                        );
+                        attempt += 1;
+                        tokio::time::sleep(retry_delay).await;
+                        continue;
+                    }
+
+                    if let Some(msg) = recoverable_propose_failure_message(&status) {
+                        tracing::info!("{} (seqNum {})", msg, seq_number);
+                    } else {
+                        tracing::error!("Failure: {} (seqNum {})", status, seq_number);
+                    }
+                }
+                ProposerResult::Empty => {
+                    tracing::debug!("Propose already in progress");
+                }
+                ProposerResult::Started(seq_number) => {
+                    tracing::debug!("Propose started (seqNum {})", seq_number);
+                }
+                ProposerResult::Success(_, block) => {
+                    let block_hash_hex = PrettyPrinter::build_string_no_limit(&block.block_hash);
+                    tracing::info!("Success! Block {} created and added.", block_hash_hex);
+                }
+            },
+            Err(err) => {
+                if attempt < max_attempts {
+                    tracing::warn!(
+                        "Deploy-triggered propose call failed (attempt {}/{}): {}; retrying in {:?}",
+                        attempt,
+                        max_attempts,
+                        err,
+                        retry_delay
+                    );
+                    attempt += 1;
+                    tokio::time::sleep(retry_delay).await;
+                    continue;
+                }
+                tracing::error!(error = %err, "deploy-triggered propose failed");
+            }
+        }
+        break;
+    }
+}
+
+fn should_retry_deploy_propose(status: &ProposeStatus) -> bool {
+    match status {
+        ProposeStatus::Failure(ProposeFailure::InternalDeployError)
+        | ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
+            CheckProposeConstraintsFailure::NotEnoughNewBlocks,
+        ))
+        | ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
+            CheckProposeConstraintsFailure::TooFarAheadOfLastFinalized,
+        )) => true,
+        _ => {
+            let normalized = format!("{}", status);
+            normalized.contains("Must wait for more blocks from other validators")
+        }
+    }
 }
 
 fn clamp_depth(requested_depth: i32, max_depth_limit: i32, operation: &str) -> i32 {
@@ -416,6 +547,71 @@ impl std::fmt::Display for BlockPrunedError {
 }
 
 impl std::error::Error for BlockPrunedError {}
+
+/// The DAG metadata index names this hash but its body is not in the
+/// block store, and the retention sweep has NOT yet advanced past this
+/// height (`block_height > prune_floor`). The body is transiently
+/// unavailable — an LFS-restore backfill horizon, a pending-body race,
+/// or (rarely) a storage inconsistency. Distinct from
+/// [`BlockPrunedError`], which the server classifies only when the
+/// sweep has reached the height and retry on this node cannot
+/// succeed. Mapped to HTTP 503 by the web layer so clients retry.
+/// See #1087.
+#[derive(Debug)]
+pub struct BlockUnavailableError {
+    pub hash: String,
+    pub block_height: i64,
+    pub prune_floor: i64,
+}
+
+impl std::fmt::Display for BlockUnavailableError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Block {} (height {}) is known to this node but its body is \
+             not currently available (prune floor is at height {}). \
+             Retry later; this node has not pruned past this height.",
+            self.hash, self.block_height, self.prune_floor
+        )
+    }
+}
+
+impl std::error::Error for BlockUnavailableError {}
+
+/// One hash that `topo_sort` returned at a given height but whose block
+/// body was no longer available in the block store when
+/// [`BlockAPI::get_blocks_by_heights`] walked the range. See #1087.
+#[derive(Debug, Clone)]
+pub struct MissingBlockEntry {
+    pub hash: BlockHash,
+    pub block_height: i64,
+}
+
+/// Envelope for [`BlockAPI::get_blocks_by_heights`] /
+/// [`BlockAPI::get_blocks_by_heights_full`]. `served` is the flat list
+/// of blocks whose bodies the node still holds, in the same order as
+/// before #1087.
+///
+/// `pruned` and `unavailable` split the "missing body" cases by the
+/// same threshold the single-hash path uses:
+/// - `pruned`: `block_height <= prune_floor`. The retention sweep has
+///   advanced past this height — the gap is permanent on this node.
+///   Mirrors [`BlockPrunedError`] semantics.
+/// - `unavailable`: `block_height > prune_floor`. The DAG names the
+///   hash but the body is not currently in the store and the sweep
+///   has not reached this height. Mirrors [`BlockUnavailableError`]
+///   semantics; retry may succeed.
+///
+/// `prune_floor` is the effective-anchor snapshot taken once at the
+/// start of the walk; the same value applies to every entry in both
+/// buckets.
+#[derive(Debug, Clone)]
+pub struct BlocksByHeightsResponse<T> {
+    pub served: Vec<T>,
+    pub pruned: Vec<MissingBlockEntry>,
+    pub unavailable: Vec<MissingBlockEntry>,
+    pub prune_floor: i64,
+}
 
 #[derive(Debug)]
 pub struct InvalidHashError(pub String);
@@ -1020,14 +1216,20 @@ impl BlockAPI {
             Either::Left(error) => return Err(error.into()),
             Either::Right(deploy_id) => deploy_id,
         };
+        // Changed by the ca-canary merge of 2026-11-25 (Greg's 5ae2f27e1, class (b)): an
+        // offered deploy requests a coalesced proposal, which retries a transient failure as
+        // dev's deploy trigger did. It was:
+        // if let Some(trigger) = trigger_propose {
+        //     let trigger = Arc::clone(trigger);
+        //     let casper = casper.clone();
+        //     tokio::spawn(async move {
+        //         if let Err(error) = trigger(casper, true).await {
+        //             tracing::error!(error = %error, "offered-funded deploy propose trigger failed");
+        //         }
+        //     });
+        // }
         if let Some(trigger) = trigger_propose {
-            let trigger = Arc::clone(trigger);
-            let casper = casper.clone();
-            tokio::spawn(async move {
-                if let Err(error) = trigger(casper, true).await {
-                    tracing::error!(error = %error, "offered-funded deploy propose trigger failed");
-                }
-            });
+            request_deploy_propose(Arc::clone(trigger), casper.clone());
         }
         Ok(format!(
             "Success!\nDeployId is: {}",
@@ -1442,7 +1644,7 @@ impl BlockAPI {
         start_block_number: i64,
         end_block_number: i64,
         max_blocks_limit: i32,
-    ) -> ApiErr<Vec<LightBlockInfo>> {
+    ) -> ApiErr<BlocksByHeightsResponse<LightBlockInfo>> {
         Self::get_blocks_by_heights_with_constructor(
             engine_cell,
             start_block_number,
@@ -1458,7 +1660,7 @@ impl BlockAPI {
         start_block_number: i64,
         end_block_number: i64,
         max_blocks_limit: i32,
-    ) -> ApiErr<Vec<BlockInfo>> {
+    ) -> ApiErr<BlocksByHeightsResponse<BlockInfo>> {
         Self::get_blocks_by_heights_with_constructor(
             engine_cell,
             start_block_number,
@@ -1475,7 +1677,7 @@ impl BlockAPI {
         end_block_number: i64,
         max_blocks_limit: i32,
         constructor: fn(&BlockMessage, f32, bool) -> A,
-    ) -> ApiErr<Vec<A>> {
+    ) -> ApiErr<BlocksByHeightsResponse<A>> {
         let error_message = format!(
             "Could not retrieve blocks from {} to {}",
             start_block_number, end_block_number
@@ -1486,36 +1688,94 @@ impl BlockAPI {
             start_block_number: i64,
             end_block_number: i64,
             constructor: fn(&BlockMessage, f32, bool) -> A,
-        ) -> ApiErr<Vec<A>> {
+        ) -> ApiErr<BlocksByHeightsResponse<A>> {
             let dag = casper.block_dag().await?;
 
             let topo_sort_dag = dag.topo_sort(start_block_number, Some(end_block_number))?;
 
-            let mut block_infos_at_height_acc = Vec::new();
-            for block_hashes_at_height in topo_sort_dag {
-                // A height window can name blocks this node does not hold
-                // (an LFS restore horizon); serve the held ones.
-                let mut blocks_at_height: Vec<BlockMessage> =
-                    Vec::with_capacity(block_hashes_at_height.len());
-                for block_hash in block_hashes_at_height.iter() {
-                    match casper.block_store().get(block_hash)? {
-                        Some(block) => blocks_at_height.push(block),
-                        None => tracing::debug!(
-                            "get-blocks-by-heights skipping unheld block {}",
-                            PrettyPrinter::build_string_bytes(block_hash)
-                        ),
-                    }
-                }
+            let hashes: Vec<BlockHash> = topo_sort_dag.into_iter().flatten().collect();
+            // Reuse PR #1113's single-snapshot metadata read across both
+            // served-block construction and missing-body classification.
+            // `lookup_many` reads every hash's metadata in one pass, so
+            // the response cannot straddle a finalization — the same
+            // consistency guarantee `held_block_infos` gives for the
+            // held path extends to the pruned / unavailable split.
+            let metadata = dag.lookup_many(&hashes)?;
 
-                for block in blocks_at_height {
-                    let block_info =
-                        BlockAPI::get_block_info_with_dag(casper, &dag, &block, constructor)
-                            .await?;
-                    block_infos_at_height_acc.push(block_info);
+            let mut held: Vec<BlockMessage> = Vec::new();
+            let mut held_metadata: Vec<Option<BlockMetadata>> = Vec::new();
+            let mut missing: Vec<MissingBlockEntry> = Vec::new();
+            for (hash, meta) in hashes.iter().zip(metadata.iter()) {
+                match casper.block_store().get(hash)? {
+                    Some(block) => {
+                        held.push(block);
+                        held_metadata.push(meta.clone());
+                    }
+                    None => match meta {
+                        Some(m) => missing.push(MissingBlockEntry {
+                            hash: hash.clone(),
+                            block_height: m.block_number,
+                        }),
+                        None => tracing::debug!(
+                            "get-blocks-by-heights skipping hash {} with no DAG metadata",
+                            PrettyPrinter::build_string_bytes(hash)
+                        ),
+                    },
                 }
             }
 
-            Ok(block_infos_at_height_acc)
+            // Read the retention floor *after* the walk. GC raises the
+            // anchor with fetch_max before Delete removes any body, so a
+            // body we observed missing must have had its height already
+            // passed by the anchor at the moment the delete happened.
+            // A post-walk load therefore cannot miss a GC advance that
+            // caused one of our observed misses, and a height > floor
+            // entry is genuinely not yet reached by the sweep rather
+            // than a race window artifact. See PR #1097 review.
+            let prune_floor = casper
+                .effective_anchor_handle()
+                .load(std::sync::atomic::Ordering::Acquire);
+            let (pruned, unavailable): (Vec<_>, Vec<_>) = missing
+                .into_iter()
+                .partition(|entry| entry.block_height <= prune_floor);
+
+            for entry in &pruned {
+                tracing::debug!(
+                    "get-blocks-by-heights pruned block {} at height {} (prune_floor={})",
+                    PrettyPrinter::build_string_bytes(&entry.hash),
+                    entry.block_height,
+                    prune_floor
+                );
+            }
+            for entry in &unavailable {
+                tracing::debug!(
+                    "get-blocks-by-heights unavailable block {} at height {} (prune_floor={})",
+                    PrettyPrinter::build_string_bytes(&entry.hash),
+                    entry.block_height,
+                    prune_floor
+                );
+            }
+
+            let mut served = Vec::with_capacity(held.len());
+            for (block, meta) in held.iter().zip(&held_metadata) {
+                served.push(
+                    BlockAPI::block_info_from_metadata(
+                        casper,
+                        &dag,
+                        block,
+                        meta.as_ref(),
+                        constructor,
+                    )
+                    .await?,
+                );
+            }
+
+            Ok(BlocksByHeightsResponse {
+                served,
+                pruned,
+                unavailable,
+                prune_floor,
+            })
         }
 
         let effective_end_block_number =
@@ -1652,31 +1912,17 @@ impl BlockAPI {
         let latest_block_number = dag.latest_block_number();
         let topo_sort = dag.topo_sort(latest_block_number - effective_depth as i64, None)?;
 
-        let mut block_infos_acc = Vec::new();
-        for block_hashes_at_height in topo_sort {
-            for block_hash in block_hashes_at_height {
-                // A height window can name blocks this node does not hold
-                // (an LFS restore horizon); serve the held ones.
-                let Some(block) = casper.block_store().get(&block_hash)? else {
-                    tracing::debug!(
-                        "get-blocks skipping unheld block {}",
-                        PrettyPrinter::build_string_bytes(&block_hash)
-                    );
-                    continue;
-                };
-                let block_info = BlockAPI::get_block_info_with_dag(
-                    casper.as_ref(),
-                    &dag,
-                    &block,
-                    Self::construct_light_block_info,
-                )
-                .await?;
-                block_infos_acc.push(block_info);
-            }
-        }
-
-        block_infos_acc.reverse();
-        Ok(block_infos_acc)
+        let hashes: Vec<BlockHash> = topo_sort.into_iter().flatten().collect();
+        let mut block_infos = BlockAPI::held_block_infos(
+            casper.as_ref(),
+            &dag,
+            &hashes,
+            Self::construct_light_block_info,
+            "get-blocks",
+        )
+        .await?;
+        block_infos.reverse();
+        Ok(block_infos)
     }
 
     /// Like `get_blocks` but returns full `BlockInfo` (with deploys).
@@ -1698,31 +1944,17 @@ impl BlockAPI {
         let latest_block_number = dag.latest_block_number();
         let topo_sort = dag.topo_sort(latest_block_number - effective_depth as i64, None)?;
 
-        let mut block_infos_acc = Vec::new();
-        for block_hashes_at_height in topo_sort {
-            for block_hash in block_hashes_at_height {
-                // A height window can name blocks this node does not hold
-                // (an LFS restore horizon); serve the held ones.
-                let Some(block) = casper.block_store().get(&block_hash)? else {
-                    tracing::debug!(
-                        "get-blocks-full skipping unheld block {}",
-                        PrettyPrinter::build_string_bytes(&block_hash)
-                    );
-                    continue;
-                };
-                let block_info = BlockAPI::get_block_info_with_dag(
-                    casper.as_ref(),
-                    &dag,
-                    &block,
-                    Self::construct_block_info,
-                )
-                .await?;
-                block_infos_acc.push(block_info);
-            }
-        }
-
-        block_infos_acc.reverse();
-        Ok(block_infos_acc)
+        let hashes: Vec<BlockHash> = topo_sort.into_iter().flatten().collect();
+        let mut block_infos = BlockAPI::held_block_infos(
+            casper.as_ref(),
+            &dag,
+            &hashes,
+            Self::construct_block_info,
+            "get-blocks-full",
+        )
+        .await?;
+        block_infos.reverse();
+        Ok(block_infos)
     }
 
     pub async fn show_main_chain(
@@ -1756,19 +1988,13 @@ impl BlockAPI {
                 depth,
             )?;
 
-            let mut block_infos = Vec::new();
-            for block in main_chain {
-                let block_info = BlockAPI::get_block_info_with_dag(
-                    casper,
-                    &dag_mut,
-                    &block,
-                    BlockAPI::construct_light_block_info,
-                )
-                .await?;
-                block_infos.push(block_info);
-            }
-
-            Ok(block_infos)
+            BlockAPI::block_infos_with_dag(
+                casper,
+                &dag_mut,
+                &main_chain,
+                BlockAPI::construct_light_block_info,
+            )
+            .await
         }
 
         let effective_depth = clamp_depth(depth, max_depth_limit, "show-main-chain");
@@ -1783,6 +2009,42 @@ impl BlockAPI {
             tracing::warn!("{}", error_message);
             Vec::new()
         }
+    }
+
+    pub async fn offered_status(
+        engine_cell: &EngineCell,
+        deploy_id: &[u8],
+    ) -> ApiErr<OfferedStatus> {
+        if deploy_id.is_empty() {
+            return Err(eyre::Report::new(InvalidHashError(
+                "a deploy id must not be empty".to_string(),
+            )));
+        }
+        let eng = engine_cell.get().await;
+        let casper = eng
+            .with_casper()
+            .ok_or_else(|| eyre::eyre!("Casper instance was not available"))?;
+        let dag = casper.block_dag().await?;
+        if let Some(block_hash) = dag.deploy_canonical_appearance(deploy_id)? {
+            let Some(engine) = casper.v6_engine() else {
+                return Ok(OfferedStatus::Ordered { block_hash });
+            };
+            if let Some(receipt) = engine
+                .record(&block_hash)
+                .and_then(|record| receipt_of(&record, &block_hash, deploy_id))
+            {
+                return Ok(OfferedStatus::Executed(receipt));
+            }
+            return Ok(match engine.executed(&block_hash) {
+                Some(_) => OfferedStatus::NotRetained { block_hash },
+                None => OfferedStatus::Ordered { block_hash },
+            });
+        }
+        Ok(match casper.offered_pool_status(deploy_id)? {
+            PoolStatus::Pending => OfferedStatus::Pending,
+            PoolStatus::Rejected(rejection) => OfferedStatus::Rejected(rejection),
+            PoolStatus::Absent => OfferedStatus::Unknown,
+        })
     }
 
     pub async fn find_deploy(
@@ -1829,34 +2091,10 @@ impl BlockAPI {
         }
     }
 
-    pub async fn find_offered_settlement_receipt(
-        engine_cell: &EngineCell,
-        deploy_id: &DeployId,
-    ) -> ApiErr<Option<OfferedSettlementReceipt>> {
-        let light_block = Self::find_deploy(engine_cell, deploy_id).await?;
-        let block_hash: BlockHash = hex::decode(&light_block.block_hash)?.into();
-        let eng = engine_cell.get().await;
-        let casper = eng
-            .with_casper()
-            .ok_or_else(|| eyre::eyre!("Casper instance was not available"))?;
-        let block = casper.block_store().get(&block_hash)?.ok_or_else(|| {
-            eyre::eyre!("canonical deploy block is unavailable from block storage")
-        })?;
-        let processed = block
-            .body
-            .deploys
-            .iter()
-            .find(|deploy| deploy.identity_bytes() == deploy_id.as_slice())
-            .ok_or_else(|| DeployNotFoundError {
-                deploy_id: PrettyPrinter::build_string_no_limit(deploy_id),
-            })?;
-        let Some(offered) = processed.as_offered() else {
-            return Ok(None);
-        };
-        // Moved by DR-134 (DR-70) to `offered_settlement_receipt` below,
-        // unchanged, because block reports decode the same receipt.
-        offered_settlement_receipt(offered, deploy_id, block_hash)
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10):
+    // `find_offered_settlement_receipt`, the branch settlement receipt lookup. `offered_status`
+    // serves the receipt route. Restore:
+    // git show 14b867d52:casper/src/rust/api/block_api.rs | sed -n '1832,1859p'
 
     #[tracing::instrument(name = "get-block", target = "f1r3fly.block-api.get-block", skip_all)]
     pub async fn get_block(engine_cell: &EngineCell, hash: &str) -> ApiErr<BlockInfo> {
@@ -1880,59 +2118,67 @@ impl BlockAPI {
                 )))
             })?;
 
-            let get_block = async {
-                let block_hash = prost::bytes::Bytes::from(hash_byte_string);
-                casper
-                    .block_store()
-                    .get(&block_hash)
-                    .map_err(|e| eyre::eyre!(e.to_string()))
-            };
-
-            let find_block = async {
+            // Resolve to the full 32-byte block hash up front, then use
+            // that same value for both the body lookup and (on miss) the
+            // DAG metadata classification. Reusing the resolved hash
+            // keeps a prefix query like `/block/aabbcc` and the matching
+            // full hash on the same classification path — without it a
+            // 6-char prefix returned 404 for a pruned block because the
+            // metadata index is keyed by full hash. See PR #1097 review.
+            let resolved_hash: Option<BlockHash> = if hash.len() == 64 {
+                Some(prost::bytes::Bytes::from(hash_byte_string))
+            } else {
                 let dag = casper
                     .block_dag()
                     .await
                     .map_err(|e| eyre::eyre!(e.to_string()))?;
-                match dag.find(hash).map_err(|e| eyre::eyre!(e.to_string()))? {
-                    Some(block_hash) => casper
-                        .block_store()
-                        .get(&block_hash)
-                        .map_err(|e| eyre::eyre!(e.to_string())),
-                    None => Ok(None),
-                }
+                dag.find(hash).map_err(|e| eyre::eyre!(e.to_string()))?
             };
 
-            let block_f = if hash.len() == 64 {
-                get_block.await
-            } else {
-                find_block.await
+            let block_opt = match resolved_hash.as_ref() {
+                Some(bytes) => casper
+                    .block_store()
+                    .get(bytes)
+                    .map_err(|e| eyre::eyre!(e.to_string()))?,
+                None => None,
             };
 
-            let block = match block_f? {
+            let block = match block_opt {
                 Some(block) => block,
                 None => {
-                    // The body is missing. Distinguish "was it ever here"
-                    // (BlockNotFoundError) from "we had it, the retention
-                    // sweep deleted it" (BlockPrunedError). The DAG metadata
-                    // index is not swept by #1010 / #1045, so its presence
-                    // of the hash tells us we knew the block once.
+                    // Body is missing. Split "never seen"
+                    // (BlockNotFoundError) from the "DAG metadata present
+                    // but body absent" cases, which the retention sweep's
+                    // floor further splits into pruned-permanent (height
+                    // <= floor) vs transiently-unavailable (height >
+                    // floor). The DAG metadata index is not swept by
+                    // #1010 / #1045, so metadata presence tells us we
+                    // knew the block once.
                     let dag = casper.block_dag().await?;
-                    let padded_hash = pad_hex_string(hash);
-                    let hash_bytes = hex::decode(&padded_hash).map_err(|_| {
-                        eyre::Report::new(InvalidHashError(format!(
-                            "'{}' is not valid block hash",
-                            hash
-                        )))
-                    })?;
-                    let dag_hash: prost::bytes::Bytes = hash_bytes.into();
-                    return Err(match dag.lookup(&dag_hash)? {
-                        Some(metadata) => eyre::Report::new(BlockPrunedError {
-                            hash: hash.to_string(),
-                            block_height: metadata.block_number,
-                            prune_floor: casper
-                                .effective_anchor_handle()
-                                .load(std::sync::atomic::Ordering::Acquire),
-                        }),
+                    let prune_floor = casper
+                        .effective_anchor_handle()
+                        .load(std::sync::atomic::Ordering::Acquire);
+                    return Err(match resolved_hash {
+                        Some(resolved) => {
+                            let full_hash = hex::encode(&resolved);
+                            match dag.lookup(&resolved)? {
+                                Some(metadata) if metadata.block_number <= prune_floor => {
+                                    eyre::Report::new(BlockPrunedError {
+                                        hash: full_hash,
+                                        block_height: metadata.block_number,
+                                        prune_floor,
+                                    })
+                                }
+                                Some(metadata) => eyre::Report::new(BlockUnavailableError {
+                                    hash: full_hash,
+                                    block_height: metadata.block_number,
+                                    prune_floor,
+                                }),
+                                None => eyre::Report::new(BlockNotFoundError {
+                                    hash: hash.to_string(),
+                                }),
+                            }
+                        }
                         None => eyre::Report::new(BlockNotFoundError {
                             hash: hash.to_string(),
                         }),
@@ -1967,16 +2213,69 @@ impl BlockAPI {
         block: &BlockMessage,
         constructor: fn(&BlockMessage, f32, bool) -> A,
     ) -> ApiErr<A> {
-        let is_finalized = dag.is_finalized(&block.block_hash)?;
+        let metadata = dag.lookup(&block.block_hash)?;
+        Self::block_info_from_metadata(casper, dag, block, metadata.as_ref(), constructor).await
+    }
 
-        let normalized_fault_tolerance = if is_finalized {
-            if let Some(meta) = dag.lookup(&block.block_hash)? {
-                meta.fault_tolerance_value
-            } else {
-                Self::fault_tolerance_or_unknown(dag, &block.block_hash).await?
+    /// Infos for the held blocks among `hashes`, in order, with every block's
+    /// metadata read in one `lookup_many`: a response never mixes state from
+    /// before and after a finalization. A height window can name blocks this
+    /// node does not hold (an LFS restore horizon); those are skipped.
+    async fn held_block_infos<M: MultiParentCasper + ?Sized, A: Sized + Send>(
+        casper: &M,
+        dag: &KeyValueDagRepresentation,
+        hashes: &[BlockHash],
+        constructor: fn(&BlockMessage, f32, bool) -> A,
+        operation: &str,
+    ) -> ApiErr<Vec<A>> {
+        let mut held = Vec::with_capacity(hashes.len());
+        for block_hash in hashes {
+            match casper.block_store().get(block_hash)? {
+                Some(block) => held.push(block),
+                None => tracing::debug!(
+                    "{operation} skipping unheld block {}",
+                    PrettyPrinter::build_string_bytes(block_hash)
+                ),
             }
-        } else {
-            Self::fault_tolerance_or_unknown(dag, &block.block_hash).await?
+        }
+        Self::block_infos_with_dag(casper, dag, &held, constructor).await
+    }
+
+    /// Infos for `blocks`, in order, with every block's metadata read in one
+    /// `lookup_many`.
+    async fn block_infos_with_dag<M: MultiParentCasper + ?Sized, A: Sized + Send>(
+        casper: &M,
+        dag: &KeyValueDagRepresentation,
+        blocks: &[BlockMessage],
+        constructor: fn(&BlockMessage, f32, bool) -> A,
+    ) -> ApiErr<Vec<A>> {
+        let hashes: Vec<BlockHash> = blocks.iter().map(|b| b.block_hash.clone()).collect();
+        let metadata = dag.lookup_many(&hashes)?;
+        let mut block_infos = Vec::with_capacity(blocks.len());
+        for (block, metadata) in blocks.iter().zip(&metadata) {
+            block_infos.push(
+                Self::block_info_from_metadata(casper, dag, block, metadata.as_ref(), constructor)
+                    .await?,
+            );
+        }
+        Ok(block_infos)
+    }
+
+    async fn block_info_from_metadata<M: MultiParentCasper + ?Sized, A: Sized + Send>(
+        casper: &M,
+        dag: &KeyValueDagRepresentation,
+        block: &BlockMessage,
+        metadata: Option<&BlockMetadata>,
+        constructor: fn(&BlockMessage, f32, bool) -> A,
+    ) -> ApiErr<A> {
+        let is_finalized = match metadata {
+            Some(meta) => meta.finalized,
+            None => dag.is_finalized(&block.block_hash)?,
+        };
+
+        let normalized_fault_tolerance = match metadata {
+            Some(meta) if meta.finalized => meta.fault_tolerance_value,
+            _ => Self::fault_tolerance_or_unknown(dag, &block.block_hash).await?,
         };
 
         let weights_map = proto_util::weight_map(block);
@@ -2542,60 +2841,10 @@ impl BlockAPI {
     }
 }
 
-// Added by DR-134 (DR-70): the receipt decode of
-// `BlockAPI::find_offered_settlement_receipt`, shared with block reports.
-pub(crate) fn offered_settlement_receipt(
-    offered: &models::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy,
-    deploy_id: &[u8],
-    block_hash: BlockHash,
-) -> ApiErr<Option<OfferedSettlementReceipt>> {
-    let limits = offered_funded_v6_limits();
-    let evidence = offered
-        .evidence(limits.evidence)
-        .map_err(|error| eyre::eyre!(error))?;
-    if evidence.wallet_settlement.is_empty() {
-        return Ok(None);
-    }
-    let receipt =
-        NativeWalletReceiptV1::decode(evidence.wallet_settlement, NativeWalletReceiptLimits {
-            wire: PhloWireLimits {
-                total_bytes: limits.evidence.field_bytes,
-                field_bytes: limits.evidence.field_bytes,
-            },
-            payers: limits.envelope.members.get(),
-        })?;
-    let resource_rev = evidence.resource_rev()?;
-    if receipt.resource_rev != resource_rev
-        || receipt.fee_rev != evidence.fee_rev
-        || receipt.rev_spent()? != evidence.rev_spent()?
-    {
-        return Err(eyre::eyre!(
-            "wallet settlement receipt differs from authenticated cost evidence"
-        ));
-    }
-    Ok(Some(OfferedSettlementReceipt {
-        deploy_id: deploy_id.to_vec(),
-        block_hash,
-        phlo_used: evidence.phlo_used,
-        fresh_phlo: evidence.fresh_phlo,
-        retained_phlo: evidence.retained_phlo,
-        phlo_limit: evidence.phlo_limit,
-        phlo_price: evidence.phlo_price,
-        fee_rev: evidence.fee_rev,
-        rev_spent: evidence.rev_spent()?,
-        rev_ceiling: evidence.rev_ceiling()?,
-        purses: receipt
-            .rows
-            .iter()
-            .map(|row| OfferedPurseSettlement {
-                address: row.address.to_vec(),
-                resource_rev: row.resource_rev,
-                fee_rev: row.fee_rev,
-                post_balance: row.post_balance,
-            })
-            .collect(),
-    }))
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.3 and 10):
+// `offered_settlement_receipt`, the decode of the branch settlement receipt from the native cost
+// evidence, which retires. Restore:
+// git show 14b867d52:casper/src/rust/api/block_api.rs | sed -n '2545,2598p'
 
 #[cfg(test)]
 mod tests {
@@ -2605,6 +2854,80 @@ mod tests {
     use std::time::Duration;
 
     use prost::bytes::Bytes;
+
+    use super::ProposeCoalescer;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn many_deploys_during_a_proposal_coalesce_into_one_more_proposal() {
+        let coalescer = Arc::new(ProposeCoalescer::default());
+        let proposals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        assert!(coalescer.request(), "the first request starts the drain");
+        let drain = {
+            let coalescer = coalescer.clone();
+            let proposals = proposals.clone();
+            tokio::spawn(async move {
+                coalescer
+                    .drain(|| {
+                        let proposals = proposals.clone();
+                        async move {
+                            proposals.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
+                    })
+                    .await;
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        for _ in 0..50 {
+            assert!(!coalescer.request(), "a running drain absorbs the request");
+        }
+        drain.await.unwrap();
+        assert_eq!(proposals.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn no_request_is_lost_under_concurrent_arrivals() {
+        let coalescer = Arc::new(ProposeCoalescer::default());
+        let served = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let requested = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        for _ in 0..200 {
+            let coalescer = coalescer.clone();
+            let served = served.clone();
+            let requested = requested.clone();
+            handles.push(tokio::spawn(async move {
+                let seen = requested.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                if coalescer.request() {
+                    coalescer
+                        .drain(|| {
+                            let served = served.clone();
+                            let requested = requested.clone();
+                            async move {
+                                tokio::task::yield_now().await;
+                                served.fetch_max(
+                                    requested.load(std::sync::atomic::Ordering::SeqCst),
+                                    std::sync::atomic::Ordering::SeqCst,
+                                );
+                            }
+                        })
+                        .await;
+                }
+                seen
+            }));
+        }
+        for handle in handles {
+            handle.await.unwrap();
+        }
+        while coalescer.running.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            served.load(std::sync::atomic::Ordering::SeqCst),
+            200,
+            "the last proposal starts after the last request"
+        );
+    }
+
     use tokio::sync::Semaphore;
 
     use super::{
@@ -2629,7 +2952,10 @@ mod tests {
             expiration_timestamp: Some(1),
             authority_presentations: Vec::new(),
         };
-        crate::rust::util::rholang::costacc::owner_offer::owner_direct_offer(
+        // Changed by the ca-canary merge of 2026-11-28 (D.3; the user's ruling of 2026-11-29): the
+        // expired offer is the exact offer of the node CLI, because the owner-direct offer retires.
+        // The line was `crate::rust::util::rholang::costacc::owner_offer::owner_direct_offer(`.
+        crate::rust::util::comm::deploy_runtime::DeployRuntime::offer(
             &crypto::rust::private_key::PrivateKey::from_bytes(&[7; 32]),
             body,
             // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs the U256

@@ -36,13 +36,20 @@ async fn run(node: &TestNode, term: String) -> Result<Vec<Par>, String> {
     .unwrap();
     let adopted =
         crate::util::rholang::resources::adopted_policy(&node.runtime_manager, &node.genesis).await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // exploratory dry run of the deploy's term, signer key and parameters, which the retired
+    // wrapper `capture_results` ran. It was:
+    // git show 14b867d52:casper/tests/util/rholang/non_negative_number_bound_test.rs | sed -n '39,46p'
     node.runtime_manager
-        .capture_results(
+        .play_exploratory_dry_run(
+            deploy.data.term.clone(),
             &proto_util::post_state_hash(&node.genesis),
-            &deploy,
+            Some(deploy.pk.clone()),
             &adopted,
+            deploy.data.parameters.clone(),
         )
         .await
+        .map(|(results, _)| results)
         .map_err(|e| format!("{e:?}"))
 }
 

@@ -52,6 +52,8 @@ remaining corrections for `three_writers_converge_under_load`,
 its CI is green. Known failures are once again not ignored, inverted, or
 marked as expected failures.
 
+**Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1, keystone ruling, review F5).** `recovery_cycle_rejected_deploy_retries_while_source_is_visible` retires with `recovery_cycle_spec.rs`, because offered recovery retires. `stale_diff_application_corrupts_merged_state` retires too. No protocol-6 block merges the states of its parents: the engine executes the blocks in their linear order. Restore: `git restore --source=14b867d52 -- casper/tests/batch2/recovery_cycle_spec.rs` and `git show 14b867d52:casper/tests/util/rholang/runtime_manager_test.rs | sed -n '4590,5233p'`.
+
 ### Dev integration soak (series `daily`)
 
 Monday through Thursday at 19:30 Pacific, Oracle Cloud runs a 22-hour integration soak. A newly scheduled or manually dispatched run cancels the prior soak run.

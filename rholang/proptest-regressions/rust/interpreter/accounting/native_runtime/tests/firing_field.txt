@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a28776071d16e1a1332b969b2573636eef3f6d14cf50cb597c6cfbf021c4c3a6 # shrinks to keys = {1, 2, 3, 4, 5}, pairs = [(3, 0, false)]

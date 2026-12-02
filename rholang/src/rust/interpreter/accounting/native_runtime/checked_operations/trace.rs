@@ -96,6 +96,12 @@ fn width(completion: RSpaceOperationCompletion) -> usize {
         RSpaceOperationCompletion::Stored => 1,
         RSpaceOperationCompletion::Matched => 2,
         RSpaceOperationCompletion::Rejected => 0,
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5; recording format
+        // F6): a native-store row logs no event.
+        RSpaceOperationCompletion::NativeStored => 0,
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): a deferral row logs no
+        // event.
+        RSpaceOperationCompletion::Deferred { .. } => 0,
     }
 }
 

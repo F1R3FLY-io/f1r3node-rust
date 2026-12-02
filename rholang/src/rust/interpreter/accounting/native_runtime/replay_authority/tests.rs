@@ -22,6 +22,8 @@ fn row(id: u8, owners: usize, granted: bool, retry: bool) -> ReplayAuthorityObse
             authority: authority(owners),
             measurement: Some(ByteCharge::default()),
             legacy_amount: None,
+            // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+            data_only: Vec::new(),
         }),
         granted,
         retry,

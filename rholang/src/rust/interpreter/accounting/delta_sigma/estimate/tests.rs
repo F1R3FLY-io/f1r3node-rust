@@ -192,14 +192,28 @@ fn stored_datum(pars: Vec<Par>, regions: Vec<CostRegion>) -> ListParWithRandom {
 // fn region(signature: &CostSignature, discriminator: u32) -> CostRegion {
 //     cost_region(signature, b"entropy", discriminator).expect("a canonical region")
 // }
+// Changed by the ca-canary merge of 2026-11-25 (DR-140 item 3; step 6): the estimate counts the
+// longest firing limit in each region (`region_field_bytes`), so the expected region carries it.
+// It was:
+// fn region(signature: &CostSignature, discriminator: u32) -> CostRegion {
+//     priced_cost_region(
+//         signature,
+//         b"entropy",
+//         discriminator,
+//         schedule([1; 4]).actual_price,
+//     )
+//     .expect("a canonical region")
+// }
 fn region(signature: &CostSignature, discriminator: u32) -> CostRegion {
-    priced_cost_region(
+    let mut region = priced_cost_region(
         signature,
         b"entropy",
         discriminator,
         schedule([1; 4]).actual_price,
     )
-    .expect("a canonical region")
+    .expect("a canonical region");
+    region.firing_limit = Some(u64::MAX);
+    region
 }
 
 fn ground(text: &str) -> CostSignature {
@@ -900,11 +914,14 @@ fn dismantle_drops_terms_nested_through_every_field_on_a_small_stack() {
             }),
             3 => outer.cost_signed_terms.push(CostSignedTerm {
                 // Added by G3 (DR-135, S3b): a surface signed term.
-                held_price: None,
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                // held_price: None,
                 body: None,
                 signature: Some(CostSignature {
                     value: Some(CostSignatureValue::Quote(par)),
                 }),
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
             }),
             4 => outer.news.push(New {
                 injections: BTreeMap::from([("rho:test".to_string(), par)]),
@@ -1388,4 +1405,84 @@ proptest! {
             .encode_to_vec();
         prop_assert_eq!(location_lane_key(&location), signature.lane_hash());
     }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 2; step 5): each layer bound
+    /// is the bound of its lane with units 1, and the leaf units of the lanes weight the
+    /// layer bounds back to B (S2).
+    #[test]
+    fn layer_bounds_weighted_by_lane_units_sum_to_the_estimate_bound(
+        core in 0u8..3,
+        context in any::<u8>(),
+        filler in any::<u8>(),
+        weights in proptest::array::uniform4(1u64..9),
+    ) {
+        let core = match core {
+            0 => "new x in { x!(0) | for (@n <- x) { Nil } }",
+            1 => "{% new x in { x!(0) | for (@n <- x) { Nil } } %}[ a (*) b ]",
+            _ => r#"new x in { @"public"!(0) | for (@n <- x) { Nil } }"#,
+        };
+        let estimate = estimate_with(&wrap(core, context, filler), weights, HashMap::new())
+            .expect("the estimate runs");
+        let bounds = estimate
+            .layer_bounds(&schedule(weights))
+            .expect("the layer bounds are computed");
+        prop_assert_eq!(
+            bounds.keys().copied().collect::<BTreeSet<_>>(),
+            estimate.signatures.keys().copied().collect::<BTreeSet<_>>()
+        );
+        let mut weighted = 0_u64;
+        for (lane, bound) in &bounds {
+            let expected = estimate
+                .quantities
+                .iter()
+                .filter(|((counted, _), _)| counted == lane)
+                .map(|((_, class), count)| weights[*class] * count)
+                .sum::<u64>();
+            prop_assert_eq!(*bound, Some(expected));
+            let signature = estimate
+                .signatures
+                .get(lane)
+                .expect("every bounded lane has a static signature");
+            weighted += signature_units(signature) * expected;
+        }
+        prop_assert_eq!(weighted, estimate.bound_phlo);
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 2; step 5): a lane with no count
+/// has the layer bound 0, an overflow gives `None`, and a counted lane without a static
+/// signature is an error, as in `bound_over`.
+#[test]
+fn layer_bounds_give_zero_for_an_uncounted_lane_and_none_for_an_overflow() {
+    let counted = lane("alice");
+    let uncounted = lane("bob");
+    let estimate = CostEstimate {
+        quantities: BTreeMap::from([((counted, 0), 2), ((counted, 1), 3)]),
+        bound_phlo: 0,
+        signatures: BTreeMap::from([
+            (counted, signature_of("alice")),
+            (uncounted, signature_of("bob")),
+        ]),
+        completeness: Completeness::Complete,
+    };
+    let bounds = estimate
+        .layer_bounds(&schedule([5, 7, 1, 1]))
+        .expect("the layer bounds are computed");
+    assert_eq!(bounds.get(&counted), Some(&Some(2 * 5 + 3 * 7)));
+    assert_eq!(bounds.get(&uncounted), Some(&Some(0)));
+    let overflowing = estimate
+        .layer_bounds(&schedule([u64::MAX, 1, 1, 1]))
+        .expect("an overflow is not an error");
+    assert_eq!(overflowing.get(&counted), Some(&None));
+    assert_eq!(overflowing.get(&uncounted), Some(&Some(0)));
+    let mut unsigned = estimate.clone();
+    unsigned.signatures.remove(&counted);
+    assert!(
+        unsigned.layer_bounds(&schedule([5, 7, 1, 1])).is_err(),
+        "a counted lane without a static signature is an error"
+    );
 }

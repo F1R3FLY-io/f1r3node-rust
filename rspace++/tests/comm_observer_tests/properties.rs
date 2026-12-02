@@ -32,7 +32,11 @@ proptest! {
                         (true, true) => continuations[channel] -= 1,
                         (false, true) => data[channel] -= 1,
                         (true, false) => data[channel] += 1,
-                        (false, false) => continuations[channel] = 1,
+                        // Changed by the ca-canary merge of 2026-11-25 (dev c9a4c3245): the hot
+                        // store keeps every stored consume, including one identical to a
+                        // waiting consume. It was:
+                        // (false, false) => continuations[channel] = 1,
+                        (false, false) => continuations[channel] += 1,
                     }
                 }
                 for index in 0..3 {

@@ -8,8 +8,15 @@ pub mod cost_deploy_data;
 pub mod cost_protocol_limits;
 pub mod deploy_id;
 pub mod deploy_envelope;
-pub mod native_cost_evidence;
-pub mod native_wallet_receipt;
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3; decision Q3;
+// the user's ruling of 2026-11-29): `NativeCostEvidenceV1`, which has no production user after the
+// evidence-bearing body gives way. Restore:
+// git restore --source=14b867d52 -- models/src/rust/native_cost_evidence.rs models/src/rust/native_cost_evidence/tests.rs,
+// then git show 14b867d52:models/src/rust/mod.rs | sed -n '11,11p'
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3): the native
+// wallet receipt of the evidence-bearing body; the receipt route reads the record entry. Restore:
+// git restore --source=14b867d52 -- models/src/rust/native_wallet_receipt.rs, then
+// git show 14b867d52:models/src/rust/mod.rs | sed -n '12,12p'
 pub mod deploy_parameters;
 pub mod deploy_request;
 pub mod deploy_seed;

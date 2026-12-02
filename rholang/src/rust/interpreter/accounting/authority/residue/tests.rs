@@ -82,6 +82,62 @@ fn residue_resolves_to_the_payer_region_only_inside_its_deployment() {
     );
 }
 
+/// Added by the ca-canary merge of 2026-11-28 (R-1): a system body opens the payer region with
+/// the signed phloLimit of its deployment (DR-140 item 4, F:365), and the residue that it stores
+/// resolves inside that deployment to the region that it opened, limit included. The limit is not
+/// part of the identity of a region, so the residue of another deployment, of another payer or of
+/// other entropy still never resolves, and a context without a limit resolves as before.
+#[test]
+fn residue_resolves_to_the_opened_region_with_the_signed_limit() {
+    let entropy = b"entropy".as_slice();
+    let signed_limit = Some(1_000_000);
+    let opened = CostRegion {
+        firing_limit: signed_limit,
+        ..payer_region(&payer(1), entropy)
+    };
+    let stored = seal(vec![
+        system_residue_region(&opened, &[7; 32]).expect("residue region")
+    ]);
+    assert_eq!(stored, residue_seal(&payer(1), entropy, [7; 32]));
+    let same = ResidueContext::new(&payer(1), [7; 32])
+        .expect("context")
+        .with_firing_limit(signed_limit);
+    assert_eq!(
+        resolve_system_residue(&stored, entropy, &same)
+            .expect("resolution")
+            .into_owned(),
+        seal(vec![opened.clone()])
+    );
+    assert_eq!(
+        resolve_system_residue(
+            &stored,
+            entropy,
+            &ResidueContext::new(&payer(1), [7; 32]).expect("context without a limit")
+        )
+        .expect("resolution")
+        .into_owned(),
+        seal(vec![payer_region(&payer(1), entropy)])
+    );
+    for other in [
+        ResidueContext::new(&payer(1), [8; 32]).expect("later deployment"),
+        ResidueContext::new(&payer(2), [7; 32]).expect("other payer"),
+        ResidueContext::system(),
+    ] {
+        assert_eq!(
+            resolve_system_residue(&stored, entropy, &other.with_firing_limit(signed_limit))
+                .expect("no resolution")
+                .as_ref(),
+            &stored
+        );
+    }
+    assert_eq!(
+        resolve_system_residue(&stored, b"other-entropy", &same)
+            .expect("other entropy")
+            .as_ref(),
+        &stored
+    );
+}
+
 #[test]
 fn genesis_regions_and_signed_regions_never_resolve() {
     let genesis = payer_region(&Sig::Unit, b"entropy");
@@ -197,53 +253,7 @@ proptest::proptest! {
     }
 }
 
-/// Added by G3 (DR-135, S3): the residue of a system body records its caller
-/// (A1). Each residue region that a payer region becomes records the caller.
-/// A Unit region stays as it is, and a body without a caller stores the
-/// residue of dev. The caller is not part of the identity of a residue
-/// region, so the residue still resolves inside its deployment.
-#[test]
-fn the_residue_of_a_system_body_records_its_caller() {
-    let deploy_id = [7; 32];
-    let entropy = b"entropy".as_slice();
-    let paid = payer_region(&payer(1), entropy);
-    let genesis = payer_region(&Sig::Unit, b"genesis");
-    let introduction = seal(vec![paid.clone(), genesis.clone()]);
-    let caller = RegionOwner {
-        signature: sig_to_cost_signature(&payer(2)).expect("ground caller converts"),
-        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
-        // the literal amounts widen. It was: `price: 11,`
-        price: U256::from_u64(11),
-    };
-    assert_eq!(
-        system_residue_authority_with_caller(&introduction, &deploy_id, None)
-            .expect("residue without a caller"),
-        system_residue_authority(&introduction, &deploy_id).expect("residue of dev")
-    );
-    let recorded = system_residue_authority_with_caller(&introduction, &deploy_id, Some(&caller))
-        .expect("residue with a caller");
-    let residue = system_residue_region(&paid, &deploy_id).expect("residue region");
-    assert_eq!(
-        recorded,
-        seal(vec![
-            CostRegion {
-                caller: Some(CostCaller {
-                    signature: Some(caller.signature.clone()),
-                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are
-                    // U256 (D1), so the literal amounts widen. It was: `price: 11,`
-                    price: stored_price_bytes(U256::from_u64(11)),
-                }),
-                ..residue
-            },
-            genesis.clone(),
-        ])
-    );
-    assert!(is_system_seal(&recorded));
-    let context = ResidueContext::new(&payer(1), deploy_id).expect("context");
-    assert_eq!(
-        resolve_system_residue(&recorded, entropy, &context)
-            .expect("resolution")
-            .into_owned(),
-        seal(vec![paid, genesis])
-    );
-}
+// Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a system body records no
+// caller, so its residue is the residue of dev (`the_residue_of_a_system_body_records_its_caller`).
+// Restore (the pre-merge text):
+// git show 14b867d52:rholang/src/rust/interpreter/accounting/authority/residue/tests.rs | sed -n '200,249p'

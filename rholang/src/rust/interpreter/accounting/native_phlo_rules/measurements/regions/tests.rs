@@ -343,3 +343,66 @@ proptest! {
         prop_assert_eq!(project(&twice, &rules), [original_projection.as_slice(), original_projection.as_slice()].concat());
     }
 }
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, decision 7): one
+/// helper applies the data-only mask of a COMM row to both iterators. A region whose bit is set
+/// keeps its Compute pair, its cell, and loses its byte pairs, in `occurrences` and in
+/// `indexed_occurrences` alike, so the native total, the client part and the owner part sum the
+/// same pairs (control PaidUsageRouting). A mask that is not canonical, or a mask on a row that is
+/// not a COMM, is refused.
+#[test]
+fn occurrences_and_indexed_occurrences_apply_one_mask() {
+    let rules = NativePhloRules::resolve(&schedule()).expect("the rules resolve");
+    let mut observation = with_regions(row(AuthorityByteEventKind::Comm, [2, 3, 5], 1), 3);
+    Arc::make_mut(&mut observation).data_only = vec![0b010];
+    let input = snapshot(vec![Arc::clone(&observation)]);
+    let measured = rules.measure(&input, 1).expect("the row measures");
+    let demands = measured
+        .region_demands(limits())
+        .expect("the mask is canonical");
+    let pairs: Vec<(NativePhloDimension, usize)> = demands
+        .occurrences()
+        .map(|demand| {
+            let position = observation
+                .authority
+                .regions
+                .iter()
+                .position(|region| std::ptr::eq(region, demand.region()))
+                .expect("the region is in the row");
+            (demand.measurement().dimension(), position)
+        })
+        .collect();
+    let indexed: Vec<(NativePhloDimension, usize)> = demands
+        .indexed_occurrences()
+        .map(|(position, demand)| (demand.measurement().dimension(), position))
+        .collect();
+    let mut expected = Vec::with_capacity(9);
+    for dimension in NativePhloDimension::ALL {
+        for position in 0..3 {
+            if dimension == NativePhloDimension::Compute || position != 1 {
+                expected.push((dimension, position));
+            }
+        }
+    }
+    assert_eq!(pairs, expected);
+    assert_eq!(indexed, expected);
+
+    for (kind, mask) in [
+        (AuthorityByteEventKind::Comm, vec![0b111]),
+        (AuthorityByteEventKind::Comm, vec![0b000]),
+        (AuthorityByteEventKind::Comm, vec![0b1010]),
+        (AuthorityByteEventKind::Comm, vec![0b010, 0]),
+        (AuthorityByteEventKind::ProduceIntroduction, vec![0b010]),
+        (AuthorityByteEventKind::ConsumeIntroduction, vec![0b010]),
+    ] {
+        let mut observation = with_regions(row(kind, [2, 3, 5], 1), 3);
+        Arc::make_mut(&mut observation).data_only = mask.clone();
+        let input = snapshot(vec![observation]);
+        let measured = rules.measure(&input, 1).expect("the row measures");
+        assert_eq!(
+            measured.region_demands(limits()).unwrap_err(),
+            NativePhloRegionError::Authority(AuthorityError::NonCanonicalAuthority),
+            "{kind:?} {mask:?}"
+        );
+    }
+}

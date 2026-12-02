@@ -58,7 +58,9 @@ HTTP: `POST /api/trace`
 
 Returns the full event log for the block: every produce, consume, and COMM event for every deploy and system deploy, with channel hashes, random states, and originating deploy ID. Read-only nodes serve this endpoint; validator nodes do not.
 
-An offered deploy (protocol 6) reports the events of its user run in a USER batch, as a dev user deploy does. Its entry also carries the committed native cost evidence and the settlement receipt (DR-70). The cost settlement replaces the PRECHARGE and REFUND batches of dev, so they do not appear.
+An offered deploy (protocol 6) reports the events of its user run in a USER batch, as a dev user deploy does. Its entry also carries the receipt of its entry in the block record: the outcome, the COMM phlo, the phlo of the stored bytes, the event count and the block hash (DR-70). The cost settlement replaces the PRECHARGE and REFUND batches of dev, so they do not appear.
+
+**Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.3 and 10; review F11).** The entry carries the receipt of the record entry; the committed native cost evidence and the settlement receipt retire with the evidence-bearing body. Restore the replaced paragraph: `git show 14b867d52:docs/testing-tracing.md | sed -n '61,61p'`.
 
 See [node API reference](node/api-reference.md) for the full schema.
 

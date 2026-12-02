@@ -13,7 +13,9 @@ use std::borrow::Cow;
 
 use super::*;
 // Added by G3 (DR-135): the caller that a system body records (A1).
-use crate::rust::interpreter::accounting::owner_funding::RegionOwner;
+// Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a system body records no
+// caller. It was:
+// use crate::rust::interpreter::accounting::owner_funding::RegionOwner;
 
 const SYSTEM_RESIDUE_DOMAIN: &[u8] = b"f1r3node:cost-accounted-rho:system-residue:v1";
 
@@ -50,6 +52,10 @@ pub struct ResidueContext {
     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256
     // (D1). It was a `u64`.
     price: U256,
+    // Added by the ca-canary merge of 2026-11-28 (R-1): the signed phloLimit of the deployment. A
+    // system body of the deployment opens its payer region with this limit (DR-140 item 4,
+    // F:365), so a resolved payer region carries it, as it carries the price.
+    firing_limit: Option<u64>,
 }
 
 impl ResidueContext {
@@ -61,6 +67,9 @@ impl ResidueContext {
             // native execution.
             // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the U256 zero (D1). It was `0`.
             price: U256::ZERO,
+            // Added by the ca-canary merge of 2026-11-28 (R-1): a context without a limit, as
+            // outside native execution.
+            firing_limit: None,
         })
     }
 
@@ -72,6 +81,8 @@ impl ResidueContext {
             // Added by G3 (DR-135).
             // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the U256 zero (D1). It was `0`.
             price: U256::ZERO,
+            // Added by the ca-canary merge of 2026-11-28 (R-1).
+            firing_limit: None,
         }
     }
 
@@ -84,6 +95,19 @@ impl ResidueContext {
         self.price = price;
         self
     }
+
+    /// Added by the ca-canary merge of 2026-11-28 (R-1): this context with the signed phloLimit
+    /// of its deployment, the limit of the payer region that a system body of the deployment
+    /// opens (DR-140 item 4, F:365).
+    pub fn with_firing_limit(mut self, firing_limit: Option<u64>) -> Self {
+        self.firing_limit = firing_limit;
+        self
+    }
+
+    /// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, collapse (iii);
+    /// decision 5): the deploy id of the deployment, the origin of rule (ii). Every caller builds
+    /// the context from `RuntimeBudget::deploy_id`, the source of rule (ii).
+    pub fn deploy_id(&self) -> [u8; 32] { self.deploy_id }
 
     fn resolves(&self) -> bool { !is_unit_cost_signature(&self.payer) }
 }
@@ -136,7 +160,11 @@ pub fn system_residue_region(
         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the zero price is 32
         // zero bytes (D4). It was `price: 0`.
         price: stored_price_bytes(U256::ZERO),
-        caller: None,
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+        // caller: None,
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): a residue region is
+        // a Unit region, which opens no firing, so it carries no firing limit.
+        firing_limit: None,
     })
 }
 
@@ -153,36 +181,20 @@ pub fn system_residue_authority(
     //     .map(|region| system_residue_region(region, deploy_id))
     //     .collect::<Result<Vec<_>, _>>()?;
     // canonical_authority(&CostAuthority { regions })
-    system_residue_authority_with_caller(introduction, deploy_id, None)
-}
-
-/// Added by G3 (DR-135): `system_residue_authority` for a system body that
-/// runs for `caller` (A1). Each residue region that a payer region becomes
-/// records the caller, so a later firing of the residue knows for whom the
-/// body ran. A Unit region is already system residue and stays as it is. A
-/// body without a caller stores the residue of dev.
-pub fn system_residue_authority_with_caller(
-    introduction: &CostAuthority,
-    deploy_id: &[u8; 32],
-    caller: Option<&RegionOwner>,
-) -> Result<CostAuthority, AuthorityError> {
-    let mut regions = Vec::with_capacity(introduction.regions.len());
-    for region in &introduction.regions {
-        let mut residue = system_residue_region(region, deploy_id)?;
-        if let Some(caller) = caller {
-            if !is_unit_region(region) {
-                residue.caller = Some(CostCaller {
-                    signature: Some(caller.signature.clone()),
-                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the
-                    // caller stores its U256 price as 32 bytes (D4). It was `price: caller.price`.
-                    price: stored_price_bytes(caller.price),
-                });
-            }
-        }
-        regions.push(residue);
-    }
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a system body records
+    // no caller, so the body of dev comes back. It was:
+    // system_residue_authority_with_caller(introduction, deploy_id, None)
+    let regions = introduction
+        .regions
+        .iter()
+        .map(|region| system_residue_region(region, deploy_id))
+        .collect::<Result<Vec<_>, _>>()?;
     canonical_authority(&CostAuthority { regions })
 }
+
+// Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no system body records a
+// caller (`system_residue_authority_with_caller`). Restore (the pre-merge text):
+// git show 14b867d52:rholang/src/rust/interpreter/accounting/authority/residue.rs | sed -n '159,185p'
 
 fn residue_index(seal: &CostAuthority, expected: &[u8]) -> Option<usize> {
     seal.regions
@@ -215,7 +227,13 @@ pub fn resolve_system_residue<'a>(
     // deployment, as the region that the deployment opened has. The price is
     // not part of the identity, so the expected residue identity stays.
     // let payer_region = cost_region(&context.payer, entropy, 0)?;
-    let payer_region = priced_cost_region(&context.payer, entropy, 0, context.price)?;
+    // Changed by the ca-canary merge of 2026-11-28 (R-1): the resolved payer region is the region
+    // that a system body of this deployment opened, which carries the signed phloLimit of the
+    // deployment (DR-140 item 4, F:365). The limit is not part of the identity, so the expected
+    // residue identity stays. It was:
+    // let payer_region = priced_cost_region(&context.payer, entropy, 0, context.price)?;
+    let mut payer_region = priced_cost_region(&context.payer, entropy, 0, context.price)?;
+    payer_region.firing_limit = context.firing_limit;
     let expected = residue_identity(&context.deploy_id, &payer_region)?;
     match residue_index(seal, &expected) {
         None => Ok(Cow::Borrowed(seal)),

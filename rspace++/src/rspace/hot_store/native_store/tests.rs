@@ -128,6 +128,14 @@ enum Op {
         channel: usize,
         join: Vec<usize>,
     },
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives
+    /// in native replay; step 5): the removal of a REV native's cell write,
+    /// checked against `HotStore::remove_datum`, out-of-bounds indices
+    /// included.
+    RemoveDatum {
+        channel: usize,
+        datum: i32,
+    },
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -159,6 +167,9 @@ fn op() -> impl Strategy<Value = Op> {
         (channels.clone(), 0u8..3)
             .prop_map(|(channels, body)| Op::InstallContinuation { channels, body }),
         (0usize..3, channels).prop_map(|(channel, join)| Op::InstallJoin { channel, join }),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in native
+        // replay; step 5).
+        (0usize..3, -1i32..4).prop_map(|(channel, datum)| Op::RemoveDatum { channel, datum }),
     ]
 }
 
@@ -214,14 +225,14 @@ fn retirement(
 /// continuation with `put_continuation` and puts its join on each channel.
 /// The depth counts the continuations of the group, the installed one
 /// included.
-fn store_consume_oracle(legacy: &Legacy, channels: &[String], value: Waiting) -> (bool, usize) {
-    let inserted = legacy
+fn store_consume_oracle(legacy: &Legacy, channels: &[String], value: Waiting) -> usize {
+    legacy
         .put_continuation(channels, value)
         .expect("dev's put_continuation returns a value");
     for name in channels {
         legacy.put_join(name, channels);
     }
-    (inserted, legacy.get_continuations(channels).len())
+    legacy.get_continuations(channels).len()
 }
 
 /// DR-131 S6: the check of a data retirement against copies of the data.
@@ -429,6 +440,25 @@ fn apply(store: &Store, legacy: &Legacy, op: &Op) -> Result<(), TestCaseError> {
             prop_assert_eq!(store.install_join(&name, key(&name), &join), Ok(()));
             legacy.install_join(&name, &join);
         }
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in native
+        // replay; step 5).
+        Op::RemoveDatum {
+            channel: index,
+            datum,
+        } => {
+            let name = channel(*index);
+            let read = || Ok(history_data(&name));
+            prop_assert_eq!(
+                store
+                    .warm_data(&name, key(&name), &read)
+                    .map(|entry| entry.value.clone()),
+                Ok(legacy.get_data(&name))
+            );
+            prop_assert_eq!(
+                store.remove_datum(&name, key(&name), *datum),
+                legacy.remove_datum(&name, *datum)
+            );
+        }
     }
     Ok(())
 }
@@ -444,9 +474,9 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     /// D-S1 (D-C2c, DR-96): for random operation sequences, the digest store
-    /// returns what dev's store returns (reads, duplicate decisions and
-    /// depths, publications, retirements, installations and their errors),
-    /// and the two exports are the same multiset.
+    /// returns what dev's store returns (reads, depths, publications,
+    /// retirements, installations and their errors), and the two exports are
+    /// the same multiset.
     #[test]
     fn digest_store_matches_legacy_store(ops in prop::collection::vec(op(), 0..24)) {
         let store = Store::new();
@@ -1026,4 +1056,126 @@ fn dirty_export_needs_the_cold_fill_history() {
     assert_ne!(full.expect("the full export"), dirty.expect("the dirty export"));
     let (full, dirty) = export_roots(&store, fixture_history().as_ref());
     assert_eq!(full.expect("the full export"), dirty.expect("the dirty export"));
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in
+/// native replay; step 5; review finding V1): the first reads of the cell view
+/// hold no channel lock. Two first reads of one channel that both find the
+/// entry cold both read the history; the second keeps the entry that the first
+/// stored, and both return the data.
+#[test]
+fn concurrent_first_warm_reads_keep_the_first_entry() {
+    let store = Arc::new(Store::new());
+    let name = channel(0);
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let mut readers = Vec::with_capacity(2);
+    for _ in 0..2 {
+        let store = Arc::clone(&store);
+        let barrier = Arc::clone(&barrier);
+        let name = name.clone();
+        readers.push(std::thread::spawn(move || {
+            let read = || {
+                barrier.wait();
+                Ok(history_data(&name))
+            };
+            store
+                .warm_data(&name, key(&name), &read)
+                .map(|entry| entry.value.clone())
+        }));
+    }
+    for reader in readers {
+        assert_eq!(reader.join().expect("a reader thread"), Ok(history_data(&name)));
+    }
+    assert_eq!(store.entry_counts()[0], 1);
+    assert!(store.dirty_entries().actions().is_empty());
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in
+/// native replay; step 5; review finding V1), negative control: the strict fill
+/// of `data`, which the callers that hold the channel lock use, rejects the
+/// second of two such first reads.
+#[test]
+fn concurrent_first_strict_reads_reject_the_second_fill() {
+    let store = Arc::new(Store::new());
+    let name = channel(0);
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let mut readers = Vec::with_capacity(2);
+    for _ in 0..2 {
+        let store = Arc::clone(&store);
+        let barrier = Arc::clone(&barrier);
+        let name = name.clone();
+        readers.push(std::thread::spawn(move || {
+            let read = || {
+                barrier.wait();
+                Ok(history_data(&name))
+            };
+            store.data(&name, key(&name), &read)
+        }));
+    }
+    let mut results = Vec::with_capacity(2);
+    for reader in readers {
+        results.push(reader.join().expect("a reader thread"));
+    }
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert!(results.contains(&Err(RSpaceError::BugFoundError(
+        "a new native store key is already present".to_owned()
+    ))));
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in
+/// native replay; step 5): the owned actions are the dirty entries of the
+/// borrowed export, value for value.
+#[test]
+fn owned_actions_equal_the_dirty_export() {
+    let store = prepared();
+    let a = channel(0);
+    let bb = channel(1);
+    let pair = group(&[0, 1]);
+    assert!(store.dirty_entries().owned_actions().is_empty());
+    store
+        .put_datum(&a, key(&a), Datum::create(&a, "put".to_owned(), false))
+        .expect("a publication");
+    store
+        .store_consume(&pair, &keys(&pair), waiting(&pair, "new", false, true))
+        .expect("a stored consume");
+    let read = || Ok(history_data(&bb));
+    store.warm_data(&bb, key(&bb), &read).expect("a warm read");
+    store.remove_datum(&bb, key(&bb), 0).expect("a removal");
+    let dirty = store.dirty_entries();
+    let owned = dirty.owned_actions();
+    assert_eq!(owned.len(), dirty.actions().len());
+    assert!(owned.contains(&HotStoreAction::Delete(DeleteAction::DeleteData(DeleteData {
+        channel: bb.clone(),
+    }))));
+    let history = fixture_history();
+    let owned_root = history
+        .prepare_native_checkpoint(owned)
+        .map(|prepared| prepared.root);
+    let borrowed_root = history
+        .prepare_native_checkpoint_borrowed(&dirty.actions())
+        .map(|prepared| prepared.root);
+    assert_eq!(owned_root, borrowed_root);
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in
+/// native replay; step 5): a removal out of bounds gives the bounds error of
+/// `HotStore::remove_datum`, text for text, and changes nothing.
+#[test]
+fn removal_out_of_bounds_matches_the_hot_store_error() {
+    let store = Store::new();
+    let legacy = legacy();
+    let a = channel(0);
+    let read = || Ok(history_data(&a));
+    store.warm_data(&a, key(&a), &read).expect("a warm read");
+    let _ = legacy.get_data(&a);
+    for index in [-1, 2, 7] {
+        let native = store.remove_datum(&a, key(&a), index);
+        let oracle = legacy.remove_datum(&a, index);
+        assert!(native.is_err());
+        assert_eq!(
+            native.map_err(|error| error.to_string()),
+            oracle.map_err(|error| error.to_string())
+        );
+    }
+    assert!(store.dirty_entries().actions().is_empty());
 }

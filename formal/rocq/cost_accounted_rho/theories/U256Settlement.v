@@ -12,7 +12,17 @@
     - CE-1: the supply read ([read_purse] of
       casper/src/rust/util/rholang/costacc/supply_reader.rs) refuses a
       SystemVault balance of 2^63, which dev holds. The snapshot form uses
-      [checked_native_capture] of NativeFundingSnapshot.v.
+      [checked_native_capture] of NativeFundingSnapshot.v. Added by the
+      ca-canary merge of 2026-11-29 (DR-139): the combined deletion of
+      DR-139 item 29 removes supply_reader.rs and the Rust test of CE-1
+      (the_supply_read_accepts_a_vault_balance_of_2_pow_63), because the
+      REV stacks retire the vault settlement. After that deletion, CE-1 and
+      [ce1_widened_read_accepts_the_dev_balance] describe code that no
+      longer exists. The protocol-6 wallets keep dev's token range: their
+      amounts have the shared U256 type ([RevAmount] of
+      rholang/src/rust/interpreter/accounting/rev_stack/mod.rs).
+      Restore the Rust test of CE-1:
+      git show 14b867d52:casper/tests/util/rholang/uint256_settlement_test.rs | sed -n '47,75p'.
     - CE-2: the admission of the signed phlo controls ([admit_phlo_controls]
       of SignedPhloControls.v, which the code instantiates with
       machine_max = i64::MAX) refuses every limit and price whose charge

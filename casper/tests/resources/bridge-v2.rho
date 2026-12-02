@@ -52,10 +52,16 @@ new
  processedCh,
  lockHistoryCh,
  lockedByAddressCh,
- bridgeVaultSeed,
- bridgeVaultAddrCh,
- bridgeAuthKeyCh,
- SystemVaultCh,
+ // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): protocol 6 has no
+ // vault object, vault address or authorization key (decision 70; FX-11 decision 2). The bridge
+ // keeps its REV in the rho:rev:wallet wallet of its private name bridgeSlot, and requestsCh holds
+ // the lock requests that wait for a settle. The lines were:
+ // bridgeVaultSeed,
+ // bridgeVaultAddrCh,
+ // bridgeAuthKeyCh,
+ // SystemVaultCh,
+ bridgeSlot,
+ requestsCh,
  initializedStateChannels,
  // contracts
  queryCh,
@@ -63,9 +69,14 @@ new
  unlockCh,
  // system channels
  stdout(`rho:io:stdout`),
- rl(`rho:registry:lookup`),
+ // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the bridge moves and
+ // reads REV with rho:rev:wallet, so it looks up no system vault and forms no vault address. The
+ // lines were:
+ // rl(`rho:registry:lookup`),
+ // deployId(`rho:system:deployId`),
+ // VaultAddress(`rho:vault:address`),
  deployId(`rho:system:deployId`),
- VaultAddress(`rho:vault:address`),
+ w(`rho:rev:wallet`),
  insertArbitrary(`rho:registry:insertArbitrary`),
 in {
   /////////////////////////
@@ -76,32 +87,40 @@ in {
   processedCh!({}) |
   lockHistoryCh!({}) |
   lockedByAddressCh!({}) |
+  // Added by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port).
+  requestsCh!([]) |
   ////////////////////////
   // Get bridge address //
   ////////////////////////
-   rl!(`rho:vault:system`, *SystemVaultCh) |
-   for (@(_, SystemVault) <- SystemVaultCh) {
-    VaultAddress!("fromUnforgeable", *bridgeVaultSeed, *bridgeVaultAddrCh) |
-     for (@bridgeVaultAddr <- bridgeVaultAddrCh) {
-      bridgeVaultAddrCh!(bridgeVaultAddr) |
-       @SystemVault!("unforgeableAuthKey", *bridgeVaultSeed, *bridgeAuthKeyCh) |
-       // Register the bridge's own vault so its `_deposit` contract is
-       // installed in the tuplespace. Without this, any subsequent
-       // `transfer` to this address has its `_deposit` send orphaned —
-       // the response chain breaks and the caller hangs forever.
-       new bridgeVaultRegisterCh in {
-        @SystemVault!("findOrCreate", bridgeVaultAddr, *bridgeVaultRegisterCh) |
-        for (@(true, _) <- bridgeVaultRegisterCh) {
-         stdout!(["bridge vault registered", bridgeVaultAddr])
-        }
-       } |
-       stdout!(["address",bridgeVaultAddr]) |
-       deployId!(["address",bridgeVaultAddr])
-     } |
+  // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the custody of the
+  // bridge is the wallet of bridgeSlot, which needs no vault address, key or registration. The lines
+  // were:
+  // rl!(`rho:vault:system`, *SystemVaultCh) |
+  // for (@(_, SystemVault) <- SystemVaultCh) {
+  //  VaultAddress!("fromUnforgeable", *bridgeVaultSeed, *bridgeVaultAddrCh) |
+  //   for (@bridgeVaultAddr <- bridgeVaultAddrCh) {
+  //    bridgeVaultAddrCh!(bridgeVaultAddr) |
+  //     @SystemVault!("unforgeableAuthKey", *bridgeVaultSeed, *bridgeAuthKeyCh) |
+  //     // Register the bridge's own vault so its `_deposit` contract is
+  //     // installed in the tuplespace. Without this, any subsequent
+  //     // `transfer` to this address has its `_deposit` send orphaned —
+  //     // the response chain breaks and the caller hangs forever.
+  //     new bridgeVaultRegisterCh in {
+  //      @SystemVault!("findOrCreate", bridgeVaultAddr, *bridgeVaultRegisterCh) |
+  //      for (@(true, _) <- bridgeVaultRegisterCh) {
+  //       stdout!(["bridge vault registered", bridgeVaultAddr])
+  //      }
+  //     } |
+  //     stdout!(["address",bridgeVaultAddr]) |
+  //     deployId!(["address",bridgeVaultAddr])
+  //   } |
     initializedStateChannels!(true) |
      deployId!("initialized state channels") |
-     stdout!("initialized state channels")
-   } |
+     // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): no `for` encloses
+     // these sends now. The lines were:
+     //   stdout!("initialized state channels")
+     // } |
+     stdout!("initialized state channels") |
 
    /////////////////////////////////////////////////////////////////
    // Intialize contracts: ensure it happens after state channels //
@@ -128,35 +147,51 @@ in {
        }
       }
 
-      "getAddress" => {
-       for (@v <- bridgeVaultAddrCh) {
-        bridgeVaultAddrCh!(v) |
-         stdout!(["bridge vault address:", v]) |
-         ret!(v)
-       }
-      }
+      // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the bridge has no
+      // vault address on protocol 6, so the query answers "UnknownMethod". The lines were:
+      // "getAddress" => {
+      //  for (@v <- bridgeVaultAddrCh) {
+      //   bridgeVaultAddrCh!(v) |
+      //    stdout!(["bridge vault address:", v]) |
+      //    ret!(v)
+      //  }
+      // }
 
       "getBalance" => {
-       new localSystemVaultCh, localVaultCh in {
-        rl!(`rho:vault:system`, *localSystemVaultCh) |
-         for (@(_, SystemVault) <- localSystemVaultCh; @bridgeVaultAddr <- bridgeVaultAddrCh) {
-          bridgeVaultAddrCh!(bridgeVaultAddr) |
-           @SystemVault!("findOrCreate", bridgeVaultAddr, *localVaultCh) |
-           for (@maybeVault <- localVaultCh) {
-            match maybeVault {
-             (true, bridgeVault) => {
-              new balanceCh in {
-               deployId!(["balance query using system vault", bridgeVaultAddr]) |
-                @bridgeVault!("balance", *balanceCh) |
-                for (@bal <- balanceCh) {
-                 stdout!(["bridge balance:", bal]) |
-                  ret!(["balance:", bal])
-                }
-              }
-             }
-             (false, err) => ret!(err)
-            }
+       // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the balance is
+       // the rho:rev:wallet balance of bridgeSlot, a BigInt. The lines were:
+       // new localSystemVaultCh, localVaultCh in {
+       //  rl!(`rho:vault:system`, *localSystemVaultCh) |
+       //   for (@(_, SystemVault) <- localSystemVaultCh; @bridgeVaultAddr <- bridgeVaultAddrCh) {
+       //    bridgeVaultAddrCh!(bridgeVaultAddr) |
+       //     @SystemVault!("findOrCreate", bridgeVaultAddr, *localVaultCh) |
+       //     for (@maybeVault <- localVaultCh) {
+       //      match maybeVault {
+       //       (true, bridgeVault) => {
+       //        new balanceCh in {
+       //         deployId!(["balance query using system vault", bridgeVaultAddr]) |
+       //          @bridgeVault!("balance", *balanceCh) |
+       //          for (@bal <- balanceCh) {
+       //           stdout!(["bridge balance:", bal]) |
+       //            ret!(["balance:", bal])
+       //          }
+       //        }
+       //       }
+       //       (false, err) => ret!(err)
+       //      }
+       //    }
+       //  }
+       // }
+       new balanceCh in {
+        w!("balance", *bridgeSlot, *balanceCh) |
+        for (@reply <- balanceCh) {
+         match reply {
+          (true, bal) => {
+           stdout!(["bridge balance:", bal]) |
+            ret!(["balance:", bal])
           }
+          (false, err) => ret!(err)
+         }
         }
        }
       }
@@ -203,76 +238,154 @@ in {
     ////////// 
     // LOCK //
     ////////// 
-    // TODO: change order of args to match unlock eth transfer style
-    contract lockCh(@amount, @ethRecipient, @fromAddr, fromAuthKey, ret) = {
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): protocol 6 has no
+    // vault transfer or authorization key, so the lock takes two phases (below). The lines were:
+    // // TODO: change order of args to match unlock eth transfer style
+    // contract lockCh(@amount, @ethRecipient, @fromAddr, fromAuthKey, ret) = {
+    //  if (amount <= 0) {
+    //   ret!({"status": "error", "error": "ZeroAmount"})
+    //  } else if (ethRecipient == "") {
+    //   ret!({"status": "error", "error": "ZeroAddress"})
+    //  } else {
+    //   new localSystemVaultCh, userVaultCh, balanceCh, insufficientCh, transferResultCh in {
+    //    rl!(`rho:vault:system`, *localSystemVaultCh) |
+    //     for (@(_, SystemVault) <- localSystemVaultCh) {
+    //      @SystemVault!("findOrCreate", fromAddr, *userVaultCh) |
+    //       for (@(true, userVault) <- userVaultCh) {
+    //        @userVault!("balance", *balanceCh) |
+    //         for (@bal <- balanceCh) {
+    //          // A vault balance is Int on older nodes and BigInt on newer ones.
+    //          match bal {
+    //           Int => insufficientCh!(bal < amount)
+    //           _ => insufficientCh!(bal < amount.toBigInt())
+    //          } |
+    //          for (@insufficient <- insufficientCh) {
+    //          if (insufficient) {
+    //           ret!({"status": "error", "error": "InsufficientVaultBalance", "balance": bal})
+    //          } else {
+    //           for (@bridgeVaultAddr <- bridgeVaultAddrCh) {
+    //            bridgeVaultAddrCh!(bridgeVaultAddr) |
+    //             @userVault!("transfer", bridgeVaultAddr, amount, *fromAuthKey, *transferResultCh) |
+    //             for (@transferResult <- transferResultCh) {
+    //              match transferResult {
+    //               (true, Nil) => {
+    //                for (@totalLocked <- totalLockedCh; @currentNonce <- nonceCh; @lockedByAddress <- lockedByAddressCh; @history <- lockHistoryCh) {
+    //                 totalLockedCh!(totalLocked + amount) |
+    //                 nonceCh!(currentNonce + 1) |
+    //
+    //                 lockedByAddressCh!(
+    //                  lockedByAddress.set(
+    //                   fromAddr,
+    //                   match lockedByAddress.get(fromAddr) {
+    //                    Nil => amount
+    //                    v => v + amount
+    //                   }
+    //                  )
+    //                 ) |
+    //
+    //                 lockHistoryCh!(
+    //                  history.set(
+    //                  currentNonce,
+    //                   {
+    //                    "from": fromAddr,
+    //                    "ethRecipient": ethRecipient,
+    //                    "amount": amount
+    //                    }
+    //                   )
+    //                  ) |
+    //
+    //                 stdout!(["bridge lock OK", {"from": fromAddr, "amount": amount, "ethRecipient": ethRecipient, "nonce": currentNonce}]) |
+    //                 ret!(["bridge lock OK", {"status": "ok", "nonce": currentNonce}])
+    //                }
+    //               }
+    //               _ => {
+    //                stdout!(("bridge lock ERR", transferResult)) |
+    //                 ret!(["bridge lock ERR", transferResult])
+    //               }
+    //              }
+    //             }
+    //           }
+    //          }
+    //          }
+    //         }
+    //       }
+    //     }
+    //   }
+    //  }
+    // } |
+    // Added by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): a lock in two
+    // phases (lane J design section 5.5). In block N the depositor moves the amount from its wallet
+    // into a fresh name depositSlot with rho:rev:wallet at the top level of its own deployment, and
+    // sends requestLock, which records the request. In block N+1 or later, settle moves each
+    // requested amount from its slot into bridgeSlot and confirms the lock. A slot that holds less
+    // than its amount fails its lock. A deposit into a fresh slot and a draw from it fail in one
+    // block, so the two phases are in different blocks.
+    contract lockCh(@"requestLock", @amount, @ethRecipient, @depositSlot, ret) = {
      if (amount <= 0) {
       ret!({"status": "error", "error": "ZeroAmount"})
      } else if (ethRecipient == "") {
       ret!({"status": "error", "error": "ZeroAddress"})
      } else {
-      new localSystemVaultCh, userVaultCh, balanceCh, insufficientCh, transferResultCh in {
-       rl!(`rho:vault:system`, *localSystemVaultCh) |
-        for (@(_, SystemVault) <- localSystemVaultCh) {
-         @SystemVault!("findOrCreate", fromAddr, *userVaultCh) |
-          for (@(true, userVault) <- userVaultCh) {
-           @userVault!("balance", *balanceCh) |
-            for (@bal <- balanceCh) {
-             // A vault balance is Int on older nodes and BigInt on newer ones.
-             match bal {
-              Int => insufficientCh!(bal < amount)
-              _ => insufficientCh!(bal < amount.toBigInt())
-             } |
-             for (@insufficient <- insufficientCh) {
-             if (insufficient) {
-              ret!({"status": "error", "error": "InsufficientVaultBalance", "balance": bal})
-             } else {
-              for (@bridgeVaultAddr <- bridgeVaultAddrCh) {
-               bridgeVaultAddrCh!(bridgeVaultAddr) |
-                @userVault!("transfer", bridgeVaultAddr, amount, *fromAuthKey, *transferResultCh) |
-                for (@transferResult <- transferResultCh) {
-                 match transferResult {
-                  (true, Nil) => {
-                   for (@totalLocked <- totalLockedCh; @currentNonce <- nonceCh; @lockedByAddress <- lockedByAddressCh; @history <- lockHistoryCh) {
-                    totalLockedCh!(totalLocked + amount) |
-                    nonceCh!(currentNonce + 1) |
+      for (@requests <- requestsCh) {
+       requestsCh!(requests ++ [(depositSlot, amount, ethRecipient)]) |
+       ret!({"status": "requested"})
+      }
+     }
+    } |
 
-                    lockedByAddressCh!(
-                     lockedByAddress.set(
-                      fromAddr,
-                      match lockedByAddress.get(fromAddr) {
-                       Nil => amount
-                       v => v + amount
-                      }
-                     )
-                    ) |
+    contract lockCh(@"settle", ret) = {
+     for (@requests <- requestsCh) {
+      requestsCh!([]) |
+      new sweepCh in {
+       contract sweepCh(@pending, @settled) = {
+        match pending {
+         [] => ret!(settled)
+         [(depositSlot, amount, ethRecipient) ...rest] => {
+          new transferResultCh in {
+           w!("transfer", (depositSlot, *bridgeSlot, amount), *transferResultCh) |
+           for (@transferResult <- transferResultCh) {
+            match transferResult {
+             (true, Nil) => {
+              for (@totalLocked <- totalLockedCh; @currentNonce <- nonceCh; @lockedByAddress <- lockedByAddressCh; @history <- lockHistoryCh) {
+               totalLockedCh!(totalLocked + amount) |
+               nonceCh!(currentNonce + 1) |
 
-                    lockHistoryCh!(
-                     history.set(
-                     currentNonce,
-                      {
-                       "from": fromAddr,
-                       "ethRecipient": ethRecipient,
-                       "amount": amount
-                       }
-                      )
-                     ) |
-
-                    stdout!(["bridge lock OK", {"from": fromAddr, "amount": amount, "ethRecipient": ethRecipient, "nonce": currentNonce}]) |
-                    ret!(["bridge lock OK", {"status": "ok", "nonce": currentNonce}])
-                   }
-                  }
-                  _ => {
-                   stdout!(("bridge lock ERR", transferResult)) |
-                    ret!(["bridge lock ERR", transferResult])
-                  }
+               lockedByAddressCh!(
+                lockedByAddress.set(
+                 depositSlot,
+                 match lockedByAddress.get(depositSlot) {
+                  Nil => amount
+                  v => v + amount
                  }
-                }
+                )
+               ) |
+
+               lockHistoryCh!(
+                history.set(
+                 currentNonce,
+                 {
+                  "from": depositSlot,
+                  "ethRecipient": ethRecipient,
+                  "amount": amount
+                 }
+                )
+               ) |
+
+               stdout!(["bridge lock OK", {"from": depositSlot, "amount": amount, "ethRecipient": ethRecipient, "nonce": currentNonce}]) |
+               sweepCh!(rest, settled ++ [["bridge lock OK", {"status": "ok", "nonce": currentNonce}]])
               }
              }
+             _ => {
+              stdout!(("bridge lock ERR", transferResult)) |
+              sweepCh!(rest, settled ++ [["bridge lock ERR", transferResult]])
              }
             }
+           }
           }
+         }
         }
+       } |
+       sweepCh!(requests, [])
       }
      }
     } |
@@ -286,44 +399,73 @@ in {
      } else if (recipientAddr == "") {
       ret!({"status": "error", "error": "ZeroAddress"})
      } else {
-      new localSystemVaultCh, localVaultCh, transferResultCh in {
-       rl!(`rho:vault:system`, *localSystemVaultCh) |
-        for (@(_, SystemVault) <- localSystemVaultCh; @bridgeVaultAddr <- bridgeVaultAddrCh) {
-         bridgeVaultAddrCh!(bridgeVaultAddr) |
-          @SystemVault!("findOrCreate", bridgeVaultAddr, *localVaultCh) |
-          for (@maybeVault <- localVaultCh; bridgeAuthKey <- bridgeAuthKeyCh) {
-           bridgeAuthKeyCh!(*bridgeAuthKey) |
-           match maybeVault {
-            (true, bridgeVault) => {
-             for (@totalLocked <- totalLockedCh) {
-              totalLockedCh!(totalLocked) |
-              if (amount > totalLocked) {
-               ret!({"status": "error", "error": "InsufficientBridgeBalance", "totalLocked": totalLocked})
-              } else {
-               @bridgeVault!("transfer", recipientAddr, amount, *bridgeAuthKey, *transferResultCh) |
-                for (@transferResult <- transferResultCh) {
-                 match transferResult {
-                  (true, Nil) => {
-                   for (@currentTotalLocked <- totalLockedCh; @processed <- processedCh) {
-                    totalLockedCh!(currentTotalLocked - amount) |
-                    processedCh!(processed.set([recipientAddr, amount, ethTxHash, ethNonce], true)) |
-                    stdout!(["bridge unlock OK", {"from": fromAddr, "to": recipientAddr, "amount": amount}]) |
-                    ret!({"status": "ok", "amount": amount, "recipient": recipientAddr})
-                   }
-                  }
-                  _ => {
-                   stdout!(("bridge unlock ERR", transferResult)) |
-                   ret!({"status": "error", "error": transferResult})
-                  }
-                 }
-                }
-              }
+      // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the bridge pays
+      // from bridgeSlot with rho:rev:wallet. Holding the name is the authority to draw on its wallet.
+      // The lines were:
+      // new localSystemVaultCh, localVaultCh, transferResultCh in {
+      //  rl!(`rho:vault:system`, *localSystemVaultCh) |
+      //   for (@(_, SystemVault) <- localSystemVaultCh; @bridgeVaultAddr <- bridgeVaultAddrCh) {
+      //    bridgeVaultAddrCh!(bridgeVaultAddr) |
+      //     @SystemVault!("findOrCreate", bridgeVaultAddr, *localVaultCh) |
+      //     for (@maybeVault <- localVaultCh; bridgeAuthKey <- bridgeAuthKeyCh) {
+      //      bridgeAuthKeyCh!(*bridgeAuthKey) |
+      //      match maybeVault {
+      //       (true, bridgeVault) => {
+      //        for (@totalLocked <- totalLockedCh) {
+      //         totalLockedCh!(totalLocked) |
+      //         if (amount > totalLocked) {
+      //          ret!({"status": "error", "error": "InsufficientBridgeBalance", "totalLocked": totalLocked})
+      //         } else {
+      //          @bridgeVault!("transfer", recipientAddr, amount, *bridgeAuthKey, *transferResultCh) |
+      //           for (@transferResult <- transferResultCh) {
+      //            match transferResult {
+      //             (true, Nil) => {
+      //              for (@currentTotalLocked <- totalLockedCh; @processed <- processedCh) {
+      //               totalLockedCh!(currentTotalLocked - amount) |
+      //               processedCh!(processed.set([recipientAddr, amount, ethTxHash, ethNonce], true)) |
+      //               stdout!(["bridge unlock OK", {"from": fromAddr, "to": recipientAddr, "amount": amount}]) |
+      //               ret!({"status": "ok", "amount": amount, "recipient": recipientAddr})
+      //              }
+      //             }
+      //             _ => {
+      //              stdout!(("bridge unlock ERR", transferResult)) |
+      //              ret!({"status": "error", "error": transferResult})
+      //             }
+      //            }
+      //           }
+      //         }
+      //        }
+      //       }
+      //       (false, err) => ret!({"status": "error", "error": err})
+      //      }
+      //     }
+      //   }
+      // }
+      new transferResultCh in {
+       for (@totalLocked <- totalLockedCh) {
+        totalLockedCh!(totalLocked) |
+        if (amount > totalLocked) {
+         ret!({"status": "error", "error": "InsufficientBridgeBalance", "totalLocked": totalLocked})
+        } else {
+         w!("transfer", (*bridgeSlot, recipientAddr, amount), *transferResultCh) |
+          for (@transferResult <- transferResultCh) {
+           match transferResult {
+            (true, Nil) => {
+             for (@currentTotalLocked <- totalLockedCh; @processed <- processedCh) {
+              totalLockedCh!(currentTotalLocked - amount) |
+              processedCh!(processed.set([recipientAddr, amount, ethTxHash, ethNonce], true)) |
+              stdout!(["bridge unlock OK", {"from": fromAddr, "to": recipientAddr, "amount": amount}]) |
+              ret!({"status": "ok", "amount": amount, "recipient": recipientAddr})
              }
             }
-            (false, err) => ret!({"status": "error", "error": err})
+            _ => {
+             stdout!(("bridge unlock ERR", transferResult)) |
+             ret!({"status": "error", "error": transferResult})
+            }
            }
           }
         }
+       }
       }
      }
     } |

@@ -24,7 +24,9 @@ use models::rust::test_utils::test_utils::{
 };
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
-use shared::rust::u256::U256;
+// Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no test builds a held price. It
+// was:
+// use shared::rust::u256::U256;
 
 fn global_proptest_config() -> ProptestConfig {
     ProptestConfig {
@@ -569,12 +571,13 @@ fn scored_term_should_sort_so_that_unequal_list_have_unequal_scores() {
 }
 
 // Added by G3 (DR-135, S3b): the held price of a held term (Rule H).
+// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): a signed term has no held price,
+// so `price_bytes` and the two held-price tests are removed (restore:
+// `git show 14b867d52:models/tests/scored_term_sort_test.rs | sed -n '573,575p;597,639p'`).
 
-// Added by the dev merge of 2026-11-18 (DR-138 item 22): a held price is stored as its 32-byte
-// token amount. The tests below name prices by their u64 values and compare the stored bytes.
-fn price_bytes(value: u64) -> Vec<u8> { U256::from_u64(value).to_be_bytes().to_vec() }
-
-fn signed_term(held_price: Option<u64>) -> models::rhoapi::CostSignedTerm {
+// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no held price. It was:
+// fn signed_term(held_price: Option<u64>) -> models::rhoapi::CostSignedTerm {
+fn signed_term() -> models::rhoapi::CostSignedTerm {
     models::rhoapi::CostSignedTerm {
         body: Some(Par::default().with_exprs(vec![Expr {
             expr_instance: Some(ExprInstance::GInt(1)),
@@ -582,8 +585,11 @@ fn signed_term(held_price: Option<u64>) -> models::rhoapi::CostSignedTerm {
         signature: Some(models::rhoapi::CostSignature {
             value: Some(models::rhoapi::cost_signature::Value::Ground(vec![7])),
         }),
-        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `held_price,`.
-        held_price: held_price.map(price_bytes),
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+        // // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `held_price,`.
+        // held_price: held_price.map(price_bytes),
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+        firing_limit: None,
     }
 }
 
@@ -594,46 +600,102 @@ fn hash_of<T: std::hash::Hash>(value: &T) -> u64 {
     hasher.finish()
 }
 
-/// The sort keeps the held price, and the price is a leaf of the score, so a
-/// held term never sorts as the surface term with the same body and
-/// signature, nor as a held term with another price.
+// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): re-specified below without the held
+// price. No commit holds this text, so it stays here. It was:
+// /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the sort keeps the firing
+// /// limit, and the limit is a leaf of the score, so terms that differ only in their limits, or in a
+// /// limit and a held price, never share a score. The equality and the hash read the limit.
+// #[test]
+// fn the_sort_keeps_and_scores_the_firing_limit() {
+//     use models::rust::rholang::sorter::cost_accounting_sorter::sort_signed_term;
+//     let limited = |held_price: Option<u64>, firing_limit: Option<u64>| {
+//         let mut term = signed_term(held_price);
+//         term.firing_limit = firing_limit;
+//         term
+//     };
+//     let unlimited = sort_signed_term(&limited(None, None));
+//     let seven = sort_signed_term(&limited(None, Some(7)));
+//     let eight = sort_signed_term(&limited(None, Some(8)));
+//     let widest = sort_signed_term(&limited(None, Some(u64::MAX)));
+//     let held = sort_signed_term(&limited(Some(7), None));
+//     let held_seven = sort_signed_term(&limited(Some(7), Some(7)));
+//     assert_eq!(seven.term.firing_limit, Some(7));
+//     assert_eq!(widest.term.firing_limit, Some(u64::MAX));
+//     assert_eq!(held_seven.term.firing_limit, Some(7));
+//     assert_eq!(held_seven.term.held_price, Some(price_bytes(7)));
+//     let scores = [
+//         &unlimited.score,
+//         &seven.score,
+//         &eight.score,
+//         &widest.score,
+//         &held.score,
+//         &held_seven.score,
+//     ];
+//     for (index, left) in scores.iter().enumerate() {
+//         for right in &scores[index + 1..] {
+//             assert_ne!(left, right);
+//         }
+//     }
+//     let par = Par {
+//         cost_signed_terms: vec![limited(None, Some(7))],
+//         ..Default::default()
+//     };
+//     assert_eq!(
+//         ParSortMatcher::sort_match(&par).term.cost_signed_terms[0].firing_limit,
+//         Some(7),
+//         "the sort of a Par keeps the firing limit"
+//     );
+//     assert_eq!(limited(None, Some(7)), limited(None, Some(7)));
+//     assert_ne!(limited(None, Some(7)), limited(None, None));
+//     assert_ne!(limited(None, Some(7)), limited(None, Some(8)));
+//     assert_eq!(
+//         hash_of(&limited(None, Some(7))),
+//         hash_of(&limited(None, Some(7)))
+//     );
+//     assert_ne!(
+//         hash_of(&limited(None, Some(7))),
+//         hash_of(&limited(None, None))
+//     );
+// }
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the sort keeps the firing
+/// limit, and the limit is a leaf of the score, so terms that differ only in their limits never
+/// share a score. The equality and the hash read the limit.
+///
+/// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): a signed term has no held price,
+/// so the terms differ only in their limits.
 #[test]
-fn the_sort_keeps_and_scores_the_held_price() {
+fn the_sort_keeps_and_scores_the_firing_limit() {
     use models::rust::rholang::sorter::cost_accounting_sorter::sort_signed_term;
-    let surface = sort_signed_term(&signed_term(None));
-    let held = sort_signed_term(&signed_term(Some(7)));
-    let other = sort_signed_term(&signed_term(Some(8)));
-    assert_eq!(surface.term.held_price, None);
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the stored price is compared as
-    // bytes; it was `Some(7)` here and below.
-    assert_eq!(held.term.held_price, Some(price_bytes(7)));
-    assert_ne!(held.score, surface.score);
-    assert_ne!(held.score, other.score);
+    let limited = |firing_limit: Option<u64>| {
+        let mut term = signed_term();
+        term.firing_limit = firing_limit;
+        term
+    };
+    let unlimited = sort_signed_term(&limited(None));
+    let seven = sort_signed_term(&limited(Some(7)));
+    let eight = sort_signed_term(&limited(Some(8)));
+    let widest = sort_signed_term(&limited(Some(u64::MAX)));
+    assert_eq!(seven.term.firing_limit, Some(7));
+    assert_eq!(widest.term.firing_limit, Some(u64::MAX));
+    let scores = [&unlimited.score, &seven.score, &eight.score, &widest.score];
+    for (index, left) in scores.iter().enumerate() {
+        for right in &scores[index + 1..] {
+            assert_ne!(left, right);
+        }
+    }
     let par = Par {
-        cost_signed_terms: vec![signed_term(Some(7))],
+        cost_signed_terms: vec![limited(Some(7))],
         ..Default::default()
     };
     assert_eq!(
-        ParSortMatcher::sort_match(&par).term.cost_signed_terms[0].held_price,
-        Some(price_bytes(7)),
-        "the sort of a Par keeps the held price"
+        ParSortMatcher::sort_match(&par).term.cost_signed_terms[0].firing_limit,
+        Some(7),
+        "the sort of a Par keeps the firing limit"
     );
-}
-
-/// The equality and the hash read the held price, so a held term is never
-/// equal to the surface term with the same body and signature.
-#[test]
-fn the_equality_and_the_hash_read_the_held_price() {
-    assert_eq!(signed_term(Some(7)), signed_term(Some(7)));
-    assert_ne!(signed_term(Some(7)), signed_term(None));
-    assert_ne!(signed_term(Some(7)), signed_term(Some(8)));
-    assert_eq!(
-        hash_of(&signed_term(Some(7))),
-        hash_of(&signed_term(Some(7)))
-    );
-    assert_ne!(hash_of(&signed_term(Some(7))), hash_of(&signed_term(None)));
-    assert_ne!(
-        hash_of(&signed_term(Some(7))),
-        hash_of(&signed_term(Some(8)))
-    );
+    assert_eq!(limited(Some(7)), limited(Some(7)));
+    assert_ne!(limited(Some(7)), limited(None));
+    assert_ne!(limited(Some(7)), limited(Some(8)));
+    assert_eq!(hash_of(&limited(Some(7))), hash_of(&limited(Some(7))));
+    assert_ne!(hash_of(&limited(Some(7))), hash_of(&limited(None)));
 }

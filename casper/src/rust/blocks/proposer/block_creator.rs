@@ -9,22 +9,26 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the creator
+// no longer reads pool candidates or quarantines envelopes; the v6 engine does (v6/engine.rs,
+// v6/inclusion.rs). It was
+// `EnvelopeRejection, KeyValueDeployStorage, KeyValueRejectedDeployBuffer, PendingDeployCandidate,`.
 use block_storage::rust::deploy::key_value_deploy_storage::{
-    EnvelopeRejection, KeyValueDeployStorage, KeyValueRejectedDeployBuffer, PendingDeployCandidate,
+    KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
 };
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer;
-#[cfg(test)]
-use models::rust::casper::protocol::casper_message::ProcessedDeploy;
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the creator
+// packages `ProcessedDeploy` again (`package_block`), and the offered limits and envelope types
+// leave with its offered selection. It was:
+// git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '20,27p'
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, Justification,
-    ProcessedSystemDeploy, ProcessedUserDeploy, RejectedDeploy,
+    BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, Justification, ProcessedDeploy,
+    ProcessedSystemDeploy, RejectedDeploy,
 };
-use models::rust::cost_protocol_limits::OfferedFundedProtocolLimits;
-use models::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeFormat};
 use models::rust::deploy_seed::deploy_name_seed;
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
@@ -42,7 +46,9 @@ use crate::rust::finality::block_facts::{held_block_facts, BlockFacts};
 use crate::rust::finality::floor_context::{FloorContext, RetryGateBasis};
 use crate::rust::slashing_authorization::{authorized_slash_candidates, checked_next_seq};
 use crate::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
-use crate::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F3
+// (a)): the import of the adopted policy, which only the retired creator wrappers carried. Restore:
+// git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '45,45p'
 use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
@@ -64,11 +70,10 @@ use crate::rust::validator_identity::ValidatorIdentity;
  */
 pub struct PreparedUserDeploys {
     pub deploys: HashSet<Signed<DeployData>>,
-    pub selected_candidates: Vec<PendingDeployCandidate>,
-    // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). An offered
-    // proposal no longer falls back to legacy body-only deploys.
-    // pub offered_legacy_fallback: Vec<PendingDeployCandidate>,
-    pub offered_alternates: Vec<DeployEnvelope>,
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+    // prepared offered candidates and alternates (`selected_candidates`, `offered_alternates`).
+    // Restore:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '67,71p'
     pub effective_cap: usize,
     pub cap_hit: bool,
     pub selected_retry_count: usize,
@@ -310,58 +315,12 @@ fn ordered_user_deploys(deploys: &HashSet<Signed<DeployData>>) -> Vec<Signed<Dep
     ordered
 }
 
-fn candidate_identity(candidate: &PendingDeployCandidate) -> Bytes {
-    match candidate {
-        PendingDeployCandidate::Legacy(deploy) => deploy.sig.clone(),
-        PendingDeployCandidate::Envelope(envelope) => {
-            envelope.identity().as_bytes().to_vec().into()
-        }
-    }
-}
-
-fn candidate_valid_after(candidate: &PendingDeployCandidate) -> i64 {
-    match candidate {
-        PendingDeployCandidate::Legacy(deploy) => deploy.data.valid_after_block_number,
-        PendingDeployCandidate::Envelope(envelope) => envelope.body().valid_after_block_number,
-    }
-}
-
-fn candidate_timestamp(candidate: &PendingDeployCandidate) -> i64 {
-    match candidate {
-        PendingDeployCandidate::Legacy(deploy) => deploy.data.time_stamp,
-        PendingDeployCandidate::Envelope(envelope) => envelope.body().time_stamp,
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum OfferedAttempt<T> {
-    Candidate(T),
-    NoUserDeploys,
-    NoNewDeploys,
-}
-
-fn next_offered_attempt<T>(
-    alternates: &mut impl Iterator<Item = T>,
-    other_work: bool,
-) -> OfferedAttempt<T> {
-    match alternates.next() {
-        Some(candidate) => OfferedAttempt::Candidate(candidate),
-        None if other_work => OfferedAttempt::NoUserDeploys,
-        None => OfferedAttempt::NoNewDeploys,
-    }
-}
-
-fn ordered_user_candidates(
-    mut candidates: Vec<PendingDeployCandidate>,
-) -> Vec<PendingDeployCandidate> {
-    candidates.sort_by(|left, right| {
-        candidate_valid_after(left)
-            .cmp(&candidate_valid_after(right))
-            .then_with(|| candidate_timestamp(left).cmp(&candidate_timestamp(right)))
-            .then_with(|| candidate_identity(left).cmp(&candidate_identity(right)))
-    });
-    candidates
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+// pool-candidate helpers (`candidate_identity`, `candidate_valid_after`, `candidate_timestamp`,
+// `ordered_user_candidates`) and the offered attempt loop (`OfferedAttempt`,
+// `next_offered_attempt`). The creator orders legacy deploys with `ordered_user_deploys` again, as
+// in dev. Restore:
+// git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '313,365p'
 
 /// Ordinary admission accounting for one deploy preparation: a disabled
 /// lane, and the ordinary candidates the selection left out.
@@ -734,267 +693,12 @@ fn canonical_won_over_parents(
     }
 }
 
-/// Added by DR-116 (gap G6): whether one selected parent DAG-covers every valid
-/// latest message. The legacy buffered-retry stage tests the same predicate
-/// inline.
-fn parents_cover_valid_latest_messages(
-    casper_snapshot: &CasperSnapshot,
-) -> Result<bool, CasperError> {
-    'parents: for parent in &casper_snapshot.parents {
-        for justification in &casper_snapshot.justifications {
-            if !casper_snapshot
-                .invalid_blocks
-                .contains_key(&justification.latest_block_hash)
-                && !casper_snapshot
-                    .dag
-                    .is_dag_ancestor(&justification.latest_block_hash, &parent.block_hash)?
-            {
-                continue 'parents;
-            }
-        }
-        return Ok(true);
-    }
-    Ok(false)
-}
-
-/// Added by DR-116 (gap G6): why a retry that the frontier would defer escapes
-/// now, if it does. The legacy buffered-retry stage applies the same rule inline.
-fn retry_frontier_escape(block_number: i64, rejection_height: Option<i64>) -> Option<&'static str> {
-    match rejection_height {
-        None => Some("rejection_height_unknown"),
-        Some(height) if retry_frontier_deferral_lease_expired(block_number, height) => {
-            Some("deferral_lease_expired")
-        }
-        Some(_) => None,
-    }
-}
-
-/// Added by DR-116 (gap G6): the offered half of the buffered-retry stage. It
-/// makes the decisions of the legacy stage, in the same order, on the envelope
-/// table of the rejected-deploy buffer:
-/// 1. it removes time-expired and floor-window-closed entries from the buffer
-///    and the pending store;
-/// 2. it purges entries whose effect is settled in the floor;
-/// 3. it keeps entries that are not canonical wins and that are out of scope or
-///    rejected in scope, when the retry gate is open;
-/// 4. it keeps entries that are valid on the floor clock;
-/// 5. it defers entries that no parent frontier covers, until their lease ends.
-/// It returns the recovered envelopes in canonical order and the identities
-/// that stay buffered after the purges.
-#[allow(clippy::too_many_arguments)]
-fn recovered_offered_envelopes(
-    casper_snapshot: &CasperSnapshot,
-    block_number: i64,
-    current_time_millis: i64,
-    deploy_storage_guard: &KeyValueDeployStorage,
-    rejected_deploy_buffer: &Arc<Mutex<KeyValueRejectedDeployBuffer>>,
-    block_store: &KeyValueBlockStore,
-    floor_ctx: Option<&FloorContext>,
-    earliest_block_number: i64,
-    floor_expiry_bound: Option<i64>,
-    envelope_limits: models::rust::deploy_envelope::DeployEnvelopeLimits,
-) -> Result<(Vec<DeployEnvelope>, HashSet<Bytes>), CasperError> {
-    use models::rust::deploy_id::DeployLookupId;
-    let identity_of =
-        |envelope: &DeployEnvelope| -> Bytes { envelope.identity().as_bytes().to_vec().into() };
-    let buffered = rejected_deploy_buffer
-        .lock()?
-        .read_all_envelopes(envelope_limits)?;
-
-    // 1. Both expiry kinds are terminal for buffered work.
-    let mut live = Vec::with_capacity(buffered.len());
-    for envelope in buffered {
-        let body = envelope.body();
-        let expired = body.is_expired_at(current_time_millis)
-            || floor_expiry_bound.is_some_and(|bound| body.valid_after_block_number <= bound);
-        if !expired {
-            live.push(envelope);
-            continue;
-        }
-        tracing::info!(
-            target: "f1r3fly.casper.deploy_lifecycle",
-            event = "buffer_removed",
-            deploy_sig = %hex::encode(envelope.identity().as_bytes()),
-            reason = "expired",
-            valid_after_block = body.valid_after_block_number,
-            floor_expiry_bound = ?floor_expiry_bound,
-            current_time_millis,
-            "deploy lifecycle"
-        );
-        if let DeployLookupId::V6(deploy_id) = envelope.identity() {
-            rejected_deploy_buffer
-                .lock()?
-                .remove_envelope_by_id(deploy_id)?;
-            deploy_storage_guard.remove_envelope_by_id(deploy_id)?;
-        }
-    }
-
-    // 2. Terminal purge: the effect is in the floor block's committed state.
-    if let Some(ctx) = floor_ctx {
-        let mut unsettled = Vec::with_capacity(live.len());
-        for envelope in live {
-            let identity = identity_of(&envelope);
-            if !ctx.effect_settled_in_floor(
-                block_store,
-                envelope.body().valid_after_block_number,
-                &identity,
-            )? {
-                unsettled.push(envelope);
-                continue;
-            }
-            tracing::info!(
-                target: "f1r3fly.casper.recovery",
-                deploy_sig = %hex::encode(&identity),
-                next_block = block_number,
-                "Purged a rejected-envelope buffer entry with a floor-settled effect"
-            );
-            if let DeployLookupId::V6(deploy_id) = envelope.identity() {
-                rejected_deploy_buffer
-                    .lock()?
-                    .remove_envelope_by_id(deploy_id)?;
-            }
-        }
-        live = unsettled;
-    }
-    let buffered_ids: HashSet<Bytes> = live.iter().map(identity_of).collect();
-    if live.is_empty() {
-        return Ok((Vec::new(), buffered_ids));
-    }
-
-    // 3. Canonical wins, scope and the retry gate.
-    let scan_floor = live
-        .iter()
-        .map(|envelope| envelope.body().valid_after_block_number)
-        .min()
-        .map(|height| height.min(earliest_block_number))
-        .unwrap_or(earliest_block_number);
-    let won = canonical_won_over_parents(floor_ctx, casper_snapshot, block_store, scan_floor)?;
-    // Added by the dev merge of 2026-11-18 (DR-138, 57e733fe8): the retry gate
-    // and the lease heights of step 5 start the disposition walk where
-    // validation does (`Validate::repeat_deploy`), as the legacy retry stage of
-    // dev does. A retry older than the tip window has its records below it.
-    let walk_start = match floor_ctx {
-        Some(ctx) => retry_walk_start(
-            earliest_block_number,
-            ctx,
-            casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
-            live.iter()
-                .map(|envelope| envelope.body().valid_after_block_number),
-        )?,
-        None => earliest_block_number,
-    };
-    let mut candidates = Vec::with_capacity(live.len());
-    for envelope in live {
-        let identity = identity_of(&envelope);
-        let in_scope = casper_snapshot.deploys_in_scope.contains(&identity);
-        let rejected_in_scope = casper_snapshot.rejected_in_scope.contains(&identity);
-        if won.contains(&identity) || (in_scope && !rejected_in_scope) {
-            tracing::info!(
-                target: "f1r3fly.casper.deploy_lifecycle",
-                event = "recovery_suppressed",
-                deploy_sig = %hex::encode(&identity),
-                canonical_won = won.contains(&identity),
-                in_scope,
-                rejected_in_scope,
-                next_block = block_number,
-                "deploy lifecycle"
-            );
-            continue;
-        }
-        if let Some(ctx) = floor_ctx {
-            match ctx.retry_gate_basis(
-                &casper_snapshot.dag,
-                block_store,
-                // Changed by the dev merge of 2026-11-18 (DR-138, 57e733fe8).
-                // earliest_block_number,
-                walk_start,
-                &identity,
-            )? {
-                RetryGateBasis::Open => candidates.push(envelope),
-                basis => trace_retry_gate_deferral(&identity, &basis, ctx),
-            }
-        }
-    }
-
-    // 4. Retry work reads the floor clock for block expiry.
-    let expiry_bound = floor_expiry_bound.unwrap_or(earliest_block_number);
-    candidates.retain(|envelope| {
-        let body = envelope.body();
-        body.valid_after_block_number < block_number
-            && body.valid_after_block_number > expiry_bound
-            && !body.is_expired_at(current_time_millis)
-    });
-
-    // 5. Frontier deferral, bounded by the lease.
-    if !candidates.is_empty() && !parents_cover_valid_latest_messages(casper_snapshot)? {
-        let candidate_ids: Vec<Bytes> = candidates.iter().map(identity_of).collect();
-        let rejection_heights = match floor_ctx {
-            Some(ctx) => ctx.latest_kept_rejection_heights(
-                block_store,
-                // Changed by the dev merge of 2026-11-18 (DR-138, 57e733fe8).
-                // earliest_block_number,
-                walk_start,
-                candidate_ids.iter(),
-            )?,
-            None => HashMap::new(),
-        };
-        candidates.retain(|envelope| {
-            let identity = identity_of(envelope);
-            let rejection_height = rejection_heights.get(&identity).copied().flatten();
-            let escape = retry_frontier_escape(block_number, rejection_height);
-            tracing::info!(
-                target: "f1r3fly.casper.deploy_lifecycle",
-                event = if escape.is_some() {
-                    "retry_frontier_escape"
-                } else {
-                    "retry_frontier_deferred"
-                },
-                deploy_sig = %hex::encode(&identity),
-                reason = escape.unwrap_or("no_covering_parent"),
-                next_block = block_number,
-                rejection_height,
-                deferral_lease_blocks = RETRY_FRONTIER_DEFERRAL_LEASE_BLOCKS,
-                "deploy lifecycle"
-            );
-            escape.is_some()
-        });
-    }
-
-    candidates.sort_by(|left, right| {
-        left.body()
-            .valid_after_block_number
-            .cmp(&right.body().valid_after_block_number)
-            .then_with(|| left.body().time_stamp.cmp(&right.body().time_stamp))
-            .then_with(|| left.identity().as_bytes().cmp(right.identity().as_bytes()))
-    });
-    for envelope in &candidates {
-        tracing::info!(
-            target: "f1r3fly.casper.deploy_lifecycle",
-            event = "recovery_candidate",
-            deploy_sig = %hex::encode(envelope.identity().as_bytes()),
-            valid_after_block = envelope.body().valid_after_block_number,
-            next_block = block_number,
-            "deploy lifecycle"
-        );
-    }
-    Ok((candidates, buffered_ids))
-}
-
-/// Added by DR-116 (gap G6): quarantines a rejected offered candidate in the
-/// pending store and the status log, and ends its recovery custody in the
-/// rejected-deploy buffer, as the legacy toxic-deploy quarantine does.
-fn quarantine_offered_candidate(
-    deploy_storage: &Arc<KeyValueDeployStorage>,
-    rejected_deploy_buffer: &Arc<Mutex<KeyValueRejectedDeployBuffer>>,
-    rejection: EnvelopeRejection,
-) -> Result<(bool, bool), CasperError> {
-    let deploy_id = rejection.deploy_id;
-    let removed_from_deploy_storage = deploy_storage.quarantine_envelope(rejection)?;
-    let removed_from_rejected_buffer = rejected_deploy_buffer
-        .lock()?
-        .remove_envelope_by_id(&deploy_id)?;
-    Ok((removed_from_deploy_storage, removed_from_rejected_buffer))
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the DR-116
+// offered recovery (`parents_cover_valid_latest_messages`, `retry_frontier_escape`,
+// `recovered_offered_envelopes`) and `quarantine_offered_candidate`. Rejections stay in
+// `EnvelopeRejectionLog`: the v6 engine quarantines refused offers (v6/inclusion.rs, v6/engine.rs).
+// Restore:
+// git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '737,998p'
 
 async fn prepare_user_deploys_with_policy(
     casper_snapshot: &CasperSnapshot,
@@ -1010,44 +714,10 @@ async fn prepare_user_deploys_with_policy(
     admission_policy: DeployAdmissionPolicy,
     floor_ctx: Option<&FloorContext>,
 ) -> Result<PreparedUserDeploys, CasperError> {
-    prepare_user_deploys_with_policy_and_limits(
-        casper_snapshot,
-        block_number,
-        current_time_millis,
-        stored_unfinalized,
-        Vec::new(),
-        deploy_storage,
-        rejected_deploy_buffer,
-        block_store,
-        allow_recovered_deploys,
-        admission_policy,
-        floor_ctx,
-        // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). Offered
-        // limits come from the adopted genesis policy through `create_inner`.
-        // crate::rust::util::rholang::costacc::genesis_resource_policy::OFFERED_PRODUCTION_READY
-        //     .then(models::rust::cost_protocol_limits::offered_funded_v6_limits),
-        None,
-    )
-    .await
-}
-
-async fn prepare_user_deploys_with_policy_and_limits(
-    casper_snapshot: &CasperSnapshot,
-    block_number: i64,
-    current_time_millis: i64,
-    stored_unfinalized: HashSet<Signed<DeployData>>,
-    stored_candidates: Vec<PendingDeployCandidate>,
-    deploy_storage: Arc<KeyValueDeployStorage>,
-    rejected_deploy_buffer: Arc<
-        Mutex<block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer>,
-    >,
-    block_store: &KeyValueBlockStore,
-    allow_recovered_deploys: bool,
-    admission_policy: DeployAdmissionPolicy,
-    floor_ctx: Option<&FloorContext>,
-    offered_limits: Option<OfferedFundedProtocolLimits>,
-) -> Result<PreparedUserDeploys, CasperError> {
-    let deploy_storage_guard = deploy_storage.as_ref();
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1):
+    // `prepare_user_deploys_with_policy_and_limits`, the offered form of this function, whose body
+    // is this body again. Restore:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '1013,1050p'
     let max_user_deploys = normal_ordinary_deploy_cap(casper_snapshot);
     let ordinary_cap = admission_policy.ordinary_cap.min(max_user_deploys);
     let in_scope_recovery_cap = admission_policy.in_scope_recovery_cap.min(max_user_deploys);
@@ -1055,83 +725,24 @@ async fn prepare_user_deploys_with_policy_and_limits(
     let allow_in_scope_recovery =
         admission_policy.allow_in_scope_recovery && in_scope_recovery_cap > 0;
 
-    let mut stored_offered = Vec::new();
-    let stored_unfinalized: HashSet<Signed<DeployData>> = if allow_ordinary_deploys
-        || allow_in_scope_recovery
-    {
-        match offered_limits {
-            None => stored_unfinalized,
-            Some(_) => {
-                // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). Legacy
-                // pending deploys are no longer collected under offered activation.
-                // let mut legacy = HashSet::new();
-                let legacy = HashSet::new();
-                for candidate in stored_candidates {
-                    match candidate {
-                        // Disabled: legacy accounting forbidden under v6 (epic 8946, D3).
-                        // PendingDeployCandidate::Legacy(deploy) => {
-                        //     legacy.insert(deploy);
-                        // }
-                        PendingDeployCandidate::Legacy(_) => {}
-                        PendingDeployCandidate::Envelope(envelope)
-                            if envelope.format() == DeployEnvelopeFormat::OfferedFunded =>
-                        {
-                            stored_offered.push(envelope);
-                        }
-                        // Disabled: one inactive pending envelope stopped all offered block
-                        // production. It is now quarantined instead (epic 8946, I4).
-                        // PendingDeployCandidate::Envelope(_) => {
-                        //     return Err(CasperError::RuntimeError(
-                        //         "pending envelope has an inactive authorization format".to_string(),
-                        //     ));
-                        // }
-                        PendingDeployCandidate::Envelope(envelope) => {
-                            if let models::rust::deploy_id::DeployLookupId::V6(deploy_id) =
-                                envelope.identity()
-                            {
-                                deploy_storage_guard.quarantine_envelope(EnvelopeRejection {
-                                    deploy_id: *deploy_id,
-                                    pre_state_root: None,
-                                    block_number,
-                                    reason: "pending envelope has an inactive authorization format"
-                                        .to_string(),
-                                })?;
-                                tracing::warn!(
-                                    target: "f1r3fly.casper.deploy_lifecycle",
-                                    event = "rejected",
-                                    reason = "inactive_envelope_format",
-                                    deploy_id = %hex::encode(deploy_id.as_array()),
-                                    next_block = block_number,
-                                    "deploy lifecycle"
-                                );
-                            }
-                        }
-                    }
-                }
-                legacy
-            }
-        }
-    } else {
-        HashSet::new()
-    };
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+    // offered selection leaves the legacy creator (the v6 engine selects offers, v6/propose.rs
+    // `select_envelopes`), so pending and buffered legacy deploys are read as in dev. It was:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '1058,1134p'
+    let stored_unfinalized: HashSet<Signed<DeployData>> =
+        if allow_ordinary_deploys || allow_in_scope_recovery {
+            stored_unfinalized
+        } else {
+            HashSet::new()
+        };
 
-    // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). The rejected-deploy
-    // buffer holds legacy deploys only, so an offered proposal does not read it.
-    // let mut buffered_deploys: HashSet<Signed<DeployData>> =
-    //     if allow_ordinary_deploys || allow_in_scope_recovery || allow_recovered_deploys {
-    //         let buffer_guard = rejected_deploy_buffer.lock()?;
-    //         buffer_guard.read_all()?
-    //     } else {
-    //         HashSet::new()
-    //     };
-    let mut buffered_deploys: HashSet<Signed<DeployData>> = if offered_limits.is_none()
-        && (allow_ordinary_deploys || allow_in_scope_recovery || allow_recovered_deploys)
-    {
-        let buffer_guard = rejected_deploy_buffer.lock()?;
-        buffer_guard.read_all()?
-    } else {
-        HashSet::new()
-    };
+    let mut buffered_deploys: HashSet<Signed<DeployData>> =
+        if allow_ordinary_deploys || allow_in_scope_recovery || allow_recovered_deploys {
+            let buffer_guard = rejected_deploy_buffer.lock()?;
+            buffer_guard.read_all()?
+        } else {
+            HashSet::new()
+        };
     // Changed by the dev merge of 2026-11-18 (DR-138): dev moved the deploy window
     // to `models` (4241bab3c).
     // let earliest_block_number = crate::rust::util::deploy_window::earliest_valid_after(
@@ -1153,24 +764,9 @@ async fn prepare_user_deploys_with_policy_and_limits(
             )
         })
         .transpose()?;
-    // Added by DR-116 (gap G6): the offered buffered-retry stage. It is gated
-    // only on recovery and offered activation, not on ordinary admission, as
-    // the legacy retry stage is.
-    let (recovered_offered, buffered_offered_ids) = match offered_limits {
-        Some(limits) if allow_recovered_deploys => recovered_offered_envelopes(
-            casper_snapshot,
-            block_number,
-            current_time_millis,
-            deploy_storage_guard,
-            &rejected_deploy_buffer,
-            block_store,
-            floor_ctx,
-            earliest_block_number,
-            floor_expiry_bound,
-            limits.envelope,
-        )?,
-        _ => (Vec::new(), HashSet::new()),
-    };
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+    // DR-116 offered buffered-retry stage. Restore:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '1156,1173p'
     // Both expiry kinds are terminal for buffered work: a floor-window-closed
     // deploy can never again pass the merge window rule, so holding it
     // "recoverable" only re-offers it to a proposer that must reject it.
@@ -1812,70 +1408,20 @@ async fn prepare_user_deploys_with_policy_and_limits(
     let in_scope_recovery_capped =
         in_scope_recovery_selection.count_capped || in_scope_recovery_selection.byte_capped;
     let selected_in_scope_recovery = in_scope_recovery_selection.deploys;
-    let mut selected_in_scope_recovery_sigs: HashSet<Bytes> = selected_in_scope_recovery
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+    // eligible-offer accounting of the selection retires with the creator's offered selection. It
+    // was:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '1815,1933p'
+    let selected_in_scope_recovery_sigs: HashSet<Bytes> = selected_in_scope_recovery
         .iter()
         .map(|deploy| deploy.sig.clone())
         .collect();
-    let eligible_offered = offered_limits.is_some()
-        && allow_ordinary_deploys
-        // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). Offered
-        // deploys no longer alternate block turns with legacy deploys.
-        // && block_number.rem_euclid(2) == 0
-        && stored_offered.iter().any(|envelope| {
-            let body = envelope.body();
-            let identity: Bytes = envelope.identity().as_bytes().to_vec().into();
-            !body.is_expired_at(current_time_millis)
-                && body.valid_after_block_number > earliest_block_number
-                && body.valid_after_block_number < block_number
-                && !canonical_won.contains(&identity)
-                && !casper_snapshot.deploys_in_scope.contains(&identity)
-        });
-    // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). An offered
-    // proposal no longer keeps the selected legacy deploys as a fallback.
-    // let offered_fallback_count = retry_selection
-    //     .deploys
-    //     .len()
-    //     .checked_add(ordinary_selection.deploys.len())
-    //     .and_then(|count| count.checked_add(selected_in_scope_recovery.len()))
-    //     .ok_or_else(|| CasperError::RuntimeError("offered fallback size overflows".to_string()))?;
-    // let mut offered_legacy_fallback = Vec::new();
-    // if offered_turn {
-    //     let mut unique_fallback = HashSet::new();
-    //     unique_fallback
-    //         .try_reserve(offered_fallback_count)
-    //         .map_err(|_| {
-    //             CasperError::RuntimeError("offered fallback allocation failed".to_string())
-    //         })?;
-    //     unique_fallback.extend(
-    //         retry_selection
-    //             .deploys
-    //             .iter()
-    //             .chain(ordinary_selection.deploys.iter())
-    //             .chain(selected_in_scope_recovery.iter())
-    //             .cloned(),
-    //     );
-    //     offered_legacy_fallback
-    //         .try_reserve_exact(unique_fallback.len())
-    //         .map_err(|_| {
-    //             CasperError::RuntimeError("offered fallback allocation failed".to_string())
-    //         })?;
-    //     offered_legacy_fallback.extend(
-    //         unique_fallback
-    //             .into_iter()
-    //             .map(PendingDeployCandidate::Legacy),
-    //     );
-    // }
-    let selected: HashSet<Signed<DeployData>> = if offered_limits.is_some() {
-        selected_in_scope_recovery_sigs.clear();
-        HashSet::new()
-    } else {
-        retry_selection
-            .deploys
-            .into_iter()
-            .chain(ordinary_selection.deploys.into_iter())
-            .chain(selected_in_scope_recovery.into_iter())
-            .collect()
-    };
+    let selected: HashSet<Signed<DeployData>> = retry_selection
+        .deploys
+        .into_iter()
+        .chain(ordinary_selection.deploys.into_iter())
+        .chain(selected_in_scope_recovery.into_iter())
+        .collect();
     for deploy in &selected {
         tracing::info!(
             target: "f1r3fly.casper.deploy_lifecycle",
@@ -1888,24 +1434,14 @@ async fn prepare_user_deploys_with_policy_and_limits(
             "deploy lifecycle"
         );
     }
-    let would_select_legacy_bytes = retry_selection
+    let selected_user_deploy_bytes = retry_selection
         .selected_bytes
         .saturating_add(ordinary_selection.selected_bytes)
         .saturating_add(in_scope_recovery_selection.selected_bytes);
-    let selected_user_deploy_bytes = if eligible_offered {
-        0
-    } else {
-        would_select_legacy_bytes
-    };
     let deferred_user_deploy_bytes = retry_selection
         .deferred_bytes
         .saturating_add(ordinary_selection.deferred_bytes)
-        .saturating_add(in_scope_recovery_selection.deferred_bytes)
-        .saturating_add(if eligible_offered {
-            would_select_legacy_bytes
-        } else {
-            0
-        });
+        .saturating_add(in_scope_recovery_selection.deferred_bytes);
     let byte_cap_hit = retry_selection.byte_capped
         || ordinary_selection.byte_capped
         || in_scope_recovery_selection.byte_capped;
@@ -1930,7 +1466,7 @@ async fn prepare_user_deploys_with_policy_and_limits(
         + in_scope_recovery_candidates
             .len()
             .saturating_sub(selected_in_scope_recovery_count);
-    let cap_hit = eligible_offered || retry_capped || ordinary_capped || in_scope_recovery_capped;
+    let cap_hit = retry_capped || ordinary_capped || in_scope_recovery_capped;
     record_ordinary_admission(
         allow_ordinary_deploys,
         ordinary_candidates.len(),
@@ -2161,142 +1697,15 @@ async fn prepare_user_deploys_with_policy_and_limits(
         );
     }
 
-    let mut selected_candidates: Vec<PendingDeployCandidate> = selected
-        .iter()
-        .cloned()
-        .map(PendingDeployCandidate::Legacy)
-        .collect();
-    let mut selected_ordinary_count = selected_ordinary_count;
-    let mut selected_user_deploy_bytes = selected_user_deploy_bytes;
-    let mut deferred_user_deploy_bytes = deferred_user_deploy_bytes;
-    let mut cap_hit = cap_hit;
-    let mut byte_cap_hit = byte_cap_hit;
-    // Changed by DR-134 (DR-65, O-4): a batch has no alternates. A failing
-    // member is quarantined and the rest of the batch runs again (DR-63).
-    // let mut offered_alternates = Vec::new();
-    let offered_alternates = Vec::new();
-    // Added by DR-116 (gap G6): the recovered offered pass, retry before ordinary
-    // as in the legacy stage. At most one recovered envelope per block, as the
-    // selected candidate: the pre-state guard in create_inner covers only the
-    // selected candidates, so a recovered envelope never becomes an alternate.
-    // Further recovered envelopes wait for later proposals.
-    // Changed by DR-134 (DR-65, O-4): up to dev's retry cap of recovered
-    // envelopes join the batch, under dev's skip-and-continue byte rule: an
-    // envelope is admitted when it fits or when nothing is selected yet.
-    // if let Some(envelope) = recovered_offered.into_iter().next() {
-    //     let encoded_bytes = envelope
-    //         .to_proto()
-    //         .map_err(CasperError::RuntimeError)?
-    //         .encoded_len();
-    //     if selected_user_deploy_bytes.saturating_add(encoded_bytes) > total_byte_budget {
-    //         byte_cap_hit = true;
-    //         cap_hit = true;
-    //     }
-    //     selected_user_deploy_bytes = selected_user_deploy_bytes.saturating_add(encoded_bytes);
-    for envelope in recovered_offered
-        .into_iter()
-        .take(RETRY_DEPLOY_REPROPOSAL_CAP)
-    {
-        let encoded_bytes = envelope
-            .to_proto()
-            .map_err(CasperError::RuntimeError)?
-            .encoded_len();
-        let next_bytes = selected_user_deploy_bytes.saturating_add(encoded_bytes);
-        if next_bytes > total_byte_budget && !selected_candidates.is_empty() {
-            byte_cap_hit = true;
-            cap_hit = true;
-            deferred_user_deploy_bytes = deferred_user_deploy_bytes.saturating_add(encoded_bytes);
-            continue;
-        }
-        if next_bytes > total_byte_budget {
-            byte_cap_hit = true;
-            cap_hit = true;
-        }
-        selected_user_deploy_bytes = next_bytes;
-        tracing::info!(
-            target: "f1r3fly.casper.deploy_lifecycle",
-            event = "selected",
-            deploy_sig = %hex::encode(envelope.identity().as_bytes()),
-            next_block = block_number,
-            retry = true,
-            in_scope_recovery = false,
-            valid_after_block = envelope.body().valid_after_block_number,
-            "deploy lifecycle"
-        );
-        selected_candidates.push(PendingDeployCandidate::Envelope(envelope));
-    }
-    if !eligible_offered {
-        stored_offered.clear();
-    }
-    stored_offered.sort_by(|left, right| {
-        left.body()
-            .valid_after_block_number
-            .cmp(&right.body().valid_after_block_number)
-            .then_with(|| left.body().time_stamp.cmp(&right.body().time_stamp))
-            .then_with(|| left.identity().as_bytes().cmp(right.identity().as_bytes()))
-    });
-    for envelope in stored_offered {
-        let identity: Bytes = envelope.identity().as_bytes().to_vec().into();
-        let body = envelope.body();
-        if body.is_expired_at(current_time_millis)
-            || body.valid_after_block_number <= earliest_block_number
-        {
-            if let models::rust::deploy_id::DeployLookupId::V6(deploy_id) = envelope.identity() {
-                deploy_storage_guard.remove_envelope_by_id(deploy_id)?;
-            }
-            continue;
-        }
-        // Changed by DR-116 (gap G6): a buffered identity stays out of the
-        // ordinary lane, as legacy buffered deploys do.
-        if !allow_ordinary_deploys
-            || body.valid_after_block_number >= block_number
-            || canonical_won.contains(&identity)
-            || casper_snapshot.deploys_in_scope.contains(&identity)
-            || buffered_offered_ids.contains(&identity)
-        {
-            continue;
-        }
-        let encoded_bytes = envelope
-            .to_proto()
-            .map_err(CasperError::RuntimeError)?
-            .encoded_len();
-        // Changed by DR-134 (DR-65, O-4): the stored offers join the batch up
-        // to the block caps below, so no offer becomes an alternate.
-        // if !selected_candidates.is_empty() {
-        //     deferred_user_deploy_bytes = deferred_user_deploy_bytes.saturating_add(encoded_bytes);
-        //     if offered_alternates.len() < ordinary_cap.saturating_sub(1) {
-        //         offered_alternates.push(envelope);
-        //     }
-        //     continue;
-        // }
-        if selected_ordinary_count >= ordinary_cap || selected_candidates.len() >= max_user_deploys
-        {
-            cap_hit = true;
-            deferred_user_deploy_bytes = deferred_user_deploy_bytes.saturating_add(encoded_bytes);
-            continue;
-        }
-        let exceeds_byte_budget =
-            selected_user_deploy_bytes.saturating_add(encoded_bytes) > total_byte_budget;
-        if exceeds_byte_budget && !selected_candidates.is_empty() {
-            byte_cap_hit = true;
-            cap_hit = true;
-            deferred_user_deploy_bytes = deferred_user_deploy_bytes.saturating_add(encoded_bytes);
-            continue;
-        }
-        if exceeds_byte_budget {
-            byte_cap_hit = true;
-            cap_hit = true;
-        }
-        selected_user_deploy_bytes = selected_user_deploy_bytes.saturating_add(encoded_bytes);
-        selected_ordinary_count += 1;
-        selected_candidates.push(PendingDeployCandidate::Envelope(envelope));
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1 and D.2, deletion-manifest.md sections 1
+    // and 2): the DR-63 and DR-65 offered batch (the canonical offered window, its funding-group
+    // reads and the alternates). Restore:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '2164,2293p'
     Ok(PreparedUserDeploys {
         deploys: selected,
-        selected_candidates,
-        // Disabled: legacy accounting forbidden under v6 (epic 8946, D3).
-        // offered_legacy_fallback,
-        offered_alternates,
+        // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+        // prepared offered candidates and alternates. Restore:
+        // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '2296,2299p'
         effective_cap: ordinary_cap,
         cap_hit,
         selected_retry_count,
@@ -2831,106 +2240,48 @@ fn deploy_inclusion_progress_staleness(
     }
 }
 
-/// Added by DR-116 (gap G6): `fresh_local_deploy_stats` for offered
-/// envelopes, with the same filters in the same order. A validator that is not
-/// the deploy-inclusion leader reads it to admit its own fresh work.
-#[allow(clippy::too_many_arguments)]
-fn fresh_local_envelope_stats(
-    casper_snapshot: &CasperSnapshot,
-    block_number: i64,
-    current_time_millis: i64,
-    stored: &[&DeployEnvelope],
-    rejected_deploy_buffer: &Arc<Mutex<KeyValueRejectedDeployBuffer>>,
-    block_store: &KeyValueBlockStore,
-    floor_ctx: Option<&FloorContext>,
-    limits: OfferedFundedProtocolLimits,
-) -> Result<FreshLocalDeployStats, CasperError> {
-    if stored.is_empty() {
-        return Ok(FreshLocalDeployStats::default());
-    }
-    let buffered_ids: HashSet<Bytes> = rejected_deploy_buffer
-        .lock()?
-        .read_all_envelopes(limits.envelope)?
-        .iter()
-        .map(|envelope| envelope.identity().as_bytes().to_vec().into())
-        .collect();
-    // Changed by the dev merge of 2026-11-18 (DR-138): dev moved the deploy window
-    // to `models` (4241bab3c).
-    // let earliest_block_number = crate::rust::util::deploy_window::earliest_valid_after(
-    let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
-        block_number,
-        casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
-    )?;
-    let candidates: Vec<&DeployEnvelope> = stored
-        .iter()
-        .copied()
-        .filter(|envelope| {
-            let identity = envelope.identity().as_bytes();
-            let body = envelope.body();
-            !buffered_ids.contains(identity)
-                && !casper_snapshot.deploys_in_scope.contains(identity)
-                && body.valid_after_block_number < block_number
-                && body.valid_after_block_number > earliest_block_number
-                && !body.is_expired_at(current_time_millis)
-        })
-        .collect();
-    if candidates.is_empty() {
-        return Ok(FreshLocalDeployStats::default());
-    }
-    let canonical_scan_floor = candidates
-        .iter()
-        .map(|envelope| envelope.body().valid_after_block_number)
-        .min()
-        .map(|h| h.min(earliest_block_number))
-        .unwrap_or(earliest_block_number);
-    let canonical_won = canonical_won_over_parents(
-        floor_ctx,
-        casper_snapshot,
-        block_store,
-        canonical_scan_floor,
-    )?;
-    let mut count = 0usize;
-    let mut oldest_time = None;
-    for envelope in candidates {
-        if canonical_won.contains(envelope.identity().as_bytes()) {
-            continue;
-        }
-        let time_stamp = envelope.body().time_stamp;
-        count += 1;
-        oldest_time = Some(
-            oldest_time
-                .map(|current: i64| current.min(time_stamp))
-                .unwrap_or(time_stamp),
-        );
-    }
-    Ok(FreshLocalDeployStats {
-        count,
-        oldest_age_millis: oldest_time
-            .map(|time_stamp| current_time_millis.saturating_sub(time_stamp))
-            .unwrap_or(0),
-    })
+pub(crate) struct BufferSnapshot {
+    deploys: HashSet<Signed<DeployData>>,
+    sigs: HashSet<Bytes>,
 }
 
-#[allow(clippy::too_many_arguments)]
+impl BufferSnapshot {
+    fn read(
+        rejected_deploy_buffer: &Arc<Mutex<KeyValueRejectedDeployBuffer>>,
+    ) -> Result<Self, CasperError> {
+        let deploys = {
+            let guard = rejected_deploy_buffer.lock()?;
+            if guard.non_empty()? {
+                guard.read_all()?
+            } else {
+                HashSet::new()
+            }
+        };
+        let sigs = deploys.iter().map(|deploy| deploy.sig.clone()).collect();
+        Ok(Self { deploys, sigs })
+    }
+}
+
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1):
+// `fresh_local_envelope_stats`, the fresh-work count of pool envelopes for the legacy creator.
+// Restore:
+// git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '2834,2914p'
 fn fresh_local_deploy_stats(
     casper_snapshot: &CasperSnapshot,
     block_number: i64,
     current_time_millis: i64,
     stored_deploys: &HashSet<Signed<DeployData>>,
-    rejected_deploy_buffer: &Arc<Mutex<KeyValueRejectedDeployBuffer>>,
+    buffer: &BufferSnapshot,
     block_store: &KeyValueBlockStore,
     floor_ctx: Option<&FloorContext>,
-    _offered_limits: Option<OfferedFundedProtocolLimits>,
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+    // offered limits parameter retires with the creator's offered selection. It was
+    // `_offered_limits: Option<OfferedFundedProtocolLimits>,`.
 ) -> Result<FreshLocalDeployStats, CasperError> {
     if stored_deploys.is_empty() {
         return Ok(FreshLocalDeployStats::default());
     }
-    let buffered_sigs: HashSet<Bytes> = rejected_deploy_buffer
-        .lock()?
-        .read_all()?
-        .into_iter()
-        .map(|deploy| deploy.sig)
-        .collect();
+    let buffered_sigs = &buffer.sigs;
     let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         block_number,
         casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
@@ -2986,19 +2337,14 @@ fn in_scope_local_deploy_stats(
     block_number: i64,
     current_time_millis: i64,
     stored_deploys: &HashSet<Signed<DeployData>>,
-    rejected_deploy_buffer: &Arc<Mutex<KeyValueRejectedDeployBuffer>>,
+    buffer: &BufferSnapshot,
     block_store: &KeyValueBlockStore,
     floor_ctx: Option<&FloorContext>,
 ) -> Result<InScopeLocalDeployStats, CasperError> {
     if stored_deploys.is_empty() {
         return Ok(InScopeLocalDeployStats::default());
     }
-    let buffered_sigs: HashSet<Bytes> = rejected_deploy_buffer
-        .lock()?
-        .read_all()?
-        .into_iter()
-        .map(|deploy| deploy.sig)
-        .collect();
+    let buffered_sigs = &buffer.sigs;
     let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         block_number,
         casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
@@ -3066,17 +2412,11 @@ fn rejected_buffer_has_recoverable_deploys(
     casper_snapshot: &CasperSnapshot,
     block_number: i64,
     current_time_millis: i64,
-    rejected_deploy_buffer: &Arc<Mutex<KeyValueRejectedDeployBuffer>>,
+    buffer: &BufferSnapshot,
     block_store: &KeyValueBlockStore,
     floor_ctx: Option<&FloorContext>,
 ) -> Result<bool, CasperError> {
-    let buffered_deploys = {
-        let buffer_guard = rejected_deploy_buffer.lock()?;
-        if !buffer_guard.non_empty()? {
-            return Ok(false);
-        }
-        buffer_guard.read_all()?
-    };
+    let buffered_deploys = &buffer.deploys;
     if buffered_deploys.is_empty() {
         return Ok(false);
     }
@@ -3596,9 +2936,10 @@ pub async fn create(
     block_store: &mut KeyValueBlockStore,
     selection: super::proposer::DeploySelection,
 ) -> Result<BlockCreatorResult, CasperError> {
-    create_inner(
-        None,
-        false,
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; review F3 (a)): `create` calls
+    // `create_with_progress`, as in dev and 3c5d4fe4c. It was `create_inner(`, `None,` and
+    // `false,`.
+    create_with_progress(
         casper_snapshot,
         validator_identity,
         dummy_deploy_opt,
@@ -3612,98 +2953,11 @@ pub async fn create(
     .await
 }
 
-// Replaced by DR-99 (joined-node policy adoption): a proposal takes the
-// policy that the Casper instance adopted at start, because an LFS-joined
-// node's approved block is its restore anchor, not genesis.
-// pub async fn create_with_approved_genesis(
-//     approved_genesis: &BlockMessage,
-//     offered_funded_active: bool,
-//     casper_snapshot: &CasperSnapshot,
-//     validator_identity: &ValidatorIdentity,
-//     dummy_deploy_opt: Option<(PrivateKey, String)>,
-//     deploy_storage: Arc<KeyValueDeployStorage>,
-//     rejected_deploy_buffer: Arc<Mutex<block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer>>,
-//     runtime_manager: &RuntimeManager,
-//     block_store: &mut KeyValueBlockStore,
-//     selection: super::proposer::DeploySelection,
-// ) -> Result<BlockCreatorResult, CasperError> {
-//     create_inner(
-//         Some(approved_genesis),
-//         offered_funded_active,
-//         casper_snapshot,
-//         validator_identity,
-//         dummy_deploy_opt,
-//         deploy_storage,
-//         rejected_deploy_buffer,
-//         runtime_manager,
-//         block_store,
-//         selection,
-//     )
-//     .await
-// }
-
-/// A proposal on a chain whose genesis resource policy the Casper instance
-/// adopted at start (DR-99).
-pub async fn create_with_adopted_policy(
-    adopted_policy: Option<&AdoptedResourcePolicy>,
-    offered_funded_active: bool,
-    casper_snapshot: &CasperSnapshot,
-    validator_identity: &ValidatorIdentity,
-    dummy_deploy_opt: Option<(PrivateKey, String)>,
-    deploy_storage: Arc<KeyValueDeployStorage>,
-    rejected_deploy_buffer: Arc<
-        Mutex<block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer>,
-    >,
-    runtime_manager: &RuntimeManager,
-    block_store: &mut KeyValueBlockStore,
-    selection: super::proposer::DeploySelection,
-) -> Result<BlockCreatorResult, CasperError> {
-    create_inner(
-        adopted_policy,
-        offered_funded_active,
-        casper_snapshot,
-        validator_identity,
-        dummy_deploy_opt,
-        deploy_storage,
-        rejected_deploy_buffer,
-        runtime_manager,
-        block_store,
-        selection,
-        &mut FinalityProgress::default(),
-    )
-    .await
-}
-
-pub async fn create_with_adopted_policy_and_progress(
-    adopted_policy: Option<&AdoptedResourcePolicy>,
-    offered_funded_active: bool,
-    casper_snapshot: &CasperSnapshot,
-    validator_identity: &ValidatorIdentity,
-    dummy_deploy_opt: Option<(PrivateKey, String)>,
-    deploy_storage: Arc<KeyValueDeployStorage>,
-    rejected_deploy_buffer: Arc<
-        Mutex<block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer>,
-    >,
-    runtime_manager: &RuntimeManager,
-    block_store: &mut KeyValueBlockStore,
-    selection: super::proposer::DeploySelection,
-    finality_progress: &mut FinalityProgress,
-) -> Result<BlockCreatorResult, CasperError> {
-    create_inner(
-        adopted_policy,
-        offered_funded_active,
-        casper_snapshot,
-        validator_identity,
-        dummy_deploy_opt,
-        deploy_storage,
-        rejected_deploy_buffer,
-        runtime_manager,
-        block_store,
-        selection,
-        finality_progress,
-    )
-    .await
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F3
+// (a)): `create_with_adopted_policy` and `create_with_adopted_policy_and_progress`, with the DR-99
+// note on the replaced `create_with_approved_genesis`. The proposer calls `create_with_progress`
+// (proposer.rs). Restore:
+// git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '3615,3707p'
 
 pub async fn create_with_progress(
     casper_snapshot: &CasperSnapshot,
@@ -3718,39 +2972,10 @@ pub async fn create_with_progress(
     selection: super::proposer::DeploySelection,
     finality_progress: &mut FinalityProgress,
 ) -> Result<BlockCreatorResult, CasperError> {
-    create_inner(
-        None,
-        false,
-        casper_snapshot,
-        validator_identity,
-        dummy_deploy_opt,
-        deploy_storage,
-        rejected_deploy_buffer,
-        runtime_manager,
-        block_store,
-        selection,
-        finality_progress,
-    )
-    .await
-}
-
-async fn create_inner(
-    // Changed by DR-99: the adopted policy replaces the approved genesis.
-    // approved_genesis: Option<&BlockMessage>,
-    adopted_policy: Option<&AdoptedResourcePolicy>,
-    offered_funded_active: bool,
-    casper_snapshot: &CasperSnapshot,
-    validator_identity: &ValidatorIdentity,
-    dummy_deploy_opt: Option<(PrivateKey, String)>,
-    deploy_storage: Arc<KeyValueDeployStorage>,
-    rejected_deploy_buffer: Arc<
-        Mutex<block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer>,
-    >,
-    runtime_manager: &RuntimeManager,
-    block_store: &mut KeyValueBlockStore,
-    selection: super::proposer::DeploySelection,
-    finality_progress: &mut FinalityProgress,
-) -> Result<BlockCreatorResult, CasperError> {
+    // Retired by the ca-canary merge of 2026-11-28 (D.1; review F3 (a)): `create_inner` and its
+    // offered parameters (`adopted_policy`, `offered_funded_active`). Its body is the body of
+    // `create_with_progress` again, as in dev and 3c5d4fe4c. Restore:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '3721,3753p'
     // The one derivation of the floor (and its post-state) for this whole
     // propose; every walk and probe below reads it. `None` only for
     // parentless fixture shapes, where the floor requirement surfaces at
@@ -3841,68 +3066,49 @@ async fn create_inner(
 
     let shard_id = casper_snapshot.on_chain_state.shard_conf.shard_name.clone();
 
+    let floor_paced = floor_ctx.as_ref().is_some_and(|ctx| {
+        let floor_distance = casper_snapshot.max_block_num - ctx.floor.block_number;
+        let engaged = crate::rust::util::rholang::interpreter_util::floor_pacing_engaged(
+            floor_distance,
+            casper_snapshot
+                .on_chain_state
+                .shard_conf
+                .proposal_pacing_floor_distance,
+        );
+        if engaged {
+            metrics::counter!(
+                crate::rust::metrics_constants::FLOOR_PACING_ENGAGED_METRIC,
+                "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+            )
+            .increment(1);
+            tracing::info!(
+                target: "f1r3fly.casper.recovery",
+                floor_distance,
+                next_block = next_block_num,
+                "floor distance over the pacing threshold; proposing without user deploys"
+            );
+        }
+        engaged
+    });
+
     // Prepare deploys
-    // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). The prepared
-    // deploys no longer carry an offered legacy fallback.
-    // let (user_deploys, offered_legacy_fallback, _, _) = if selection
-    //     == super::proposer::DeploySelection::RecoveryEmpty
-    // {
-    //     (
-    //         Vec::<PendingDeployCandidate>::new(),
-    //         Vec::<PendingDeployCandidate>::new(),
-    //         0usize,
-    //         false,
-    //     )
-    // Changed by the dev merge of 2026-11-18 (DR-138): dev reports the cap and
-    // the cap hit in the admission of the block-created event.
-    // let (user_deploys, offered_alternates, _, _) = if selection
-    //     == super::proposer::DeploySelection::RecoveryEmpty
-    // {
-    //     (
-    //         Vec::<PendingDeployCandidate>::new(),
-    //         Vec::<DeployEnvelope>::new(),
-    //         0usize,
-    //         false,
-    //     )
-    let (user_deploys, offered_alternates, deploy_admission) = if selection
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+    // proposal reads legacy pending deploys only; the offered limits, the pool envelopes and
+    // `fresh_local_envelope_stats` leave with the creator's offered selection. It was:
+    // sed -n '3876,3980p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__src__rust__blocks__proposer__block_creator.rs
+    let (user_deploys, deploy_admission) = if selection
         == super::proposer::DeploySelection::RecoveryEmpty
+        || floor_paced
     {
-        (
-            Vec::<PendingDeployCandidate>::new(),
-            Vec::<DeployEnvelope>::new(),
-            None,
-        )
+        (HashSet::new(), None)
     } else {
         let t = std::time::Instant::now();
         let user_deploys_in_scope =
             scope_has_unfinalized_user_deploys(casper_snapshot, block_store)?;
-        let offered_limits = offered_funded_active
-            .then(models::rust::cost_protocol_limits::offered_funded_v6_limits);
-        let (stored_deploys, stored_candidates) = match offered_limits {
-            Some(limits) => (
-                HashSet::new(),
-                deploy_storage.read_all_envelopes(limits.envelope)?,
-            ),
-            None => (deploy_storage.read_all()?, Vec::new()),
-        };
-        let stored_offered: Vec<&DeployEnvelope> = stored_candidates
-            .iter()
-            .filter_map(|candidate| match candidate {
-                PendingDeployCandidate::Envelope(envelope)
-                    if envelope.format() == DeployEnvelopeFormat::OfferedFunded =>
-                {
-                    Some(envelope)
-                }
-                _ => None,
-            })
-            .collect();
+        let stored_deploys = deploy_storage.read_all()?;
+        let buffer = BufferSnapshot::read(&rejected_deploy_buffer)?;
         let storage_deploys_in_scope =
-            storage_has_unresolved_in_scope_deploys(casper_snapshot, &stored_deploys)
-                || stored_offered.iter().any(|envelope| {
-                    casper_snapshot
-                        .deploys_in_scope
-                        .contains(envelope.identity().as_bytes())
-                });
+            storage_has_unresolved_in_scope_deploys(casper_snapshot, &stored_deploys);
         let stale_in_scope_work = user_deploys_in_scope || storage_deploys_in_scope;
         let user_work_in_flight = stale_in_scope_work;
         // Recovery admission is unconditional: the buffer is OWNER-SCOPED
@@ -3922,35 +3128,21 @@ async fn create_inner(
             finality_lag_stats(casper_snapshot, block_store)?,
             finality_progress,
         );
-        let fresh_local_stats = if let Some(limits) = offered_limits {
-            fresh_local_envelope_stats(
-                casper_snapshot,
-                next_block_num,
-                now_millis,
-                &stored_offered,
-                &rejected_deploy_buffer,
-                block_store,
-                floor_ctx.as_ref(),
-                limits,
-            )?
-        } else {
-            fresh_local_deploy_stats(
-                casper_snapshot,
-                next_block_num,
-                now_millis,
-                &stored_deploys,
-                &rejected_deploy_buffer,
-                block_store,
-                floor_ctx.as_ref(),
-                offered_limits,
-            )?
-        };
+        let fresh_local_stats = fresh_local_deploy_stats(
+            casper_snapshot,
+            next_block_num,
+            now_millis,
+            &stored_deploys,
+            &buffer,
+            block_store,
+            floor_ctx.as_ref(),
+        )?;
         let in_scope_local_stats = in_scope_local_deploy_stats(
             casper_snapshot,
             next_block_num,
             now_millis,
             &stored_deploys,
-            &rejected_deploy_buffer,
+            &buffer,
             block_store,
             floor_ctx.as_ref(),
         )?;
@@ -3972,7 +3164,7 @@ async fn create_inner(
             casper_snapshot,
             next_block_num,
             now_millis,
-            &rejected_deploy_buffer,
+            &buffer,
             block_store,
             floor_ctx.as_ref(),
         )?;
@@ -4052,20 +3244,21 @@ async fn create_inner(
                 storage_deploys_in_scope
             );
         }
-        let prepared = prepare_user_deploys_with_policy_and_limits(
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+        // preparation takes no offered candidates or limits, and the dummy deploys no longer depend
+        // on offered activation. It was:
+        // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '4055,4117p'
+        let prepared = prepare_user_deploys_with_policy(
             casper_snapshot,
             next_block_num,
             now_millis,
             stored_deploys,
-            stored_candidates,
             deploy_storage.clone(),
             rejected_deploy_buffer.clone(),
             block_store,
             allow_recovered_deploys,
             admission_policy,
             floor_ctx.as_ref(),
-            offered_funded_active
-                .then(models::rust::cost_protocol_limits::offered_funded_v6_limits),
         )
         .await?;
         record_deploy_admission_metrics(
@@ -4083,10 +3276,7 @@ async fn create_inner(
         // re-inclusion now — the in-scope filter suppresses genuine
         // duplicates, and the merge's keep-one dedup reconciles the
         // transient two-copy window on-record.
-        let v = prepared.selected_candidates;
-        // Disabled: legacy accounting forbidden under v6 (epic 8946, D3).
-        // let fallback = prepared.offered_legacy_fallback;
-        let alternates = prepared.offered_alternates;
+        let v = prepared.deploys;
         tracing::debug!(
             target: "f1r3fly.block_creator.timing",
             "prepare_user_deploys_ms={}, user_deploys_count={}, user_deploy_cap={}, user_deploy_cap_hit={}",
@@ -4097,11 +3287,6 @@ async fn create_inner(
         );
         metrics::histogram!(BLOCK_CREATOR_PREPARE_USER_DEPLOYS_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
             .record(t.elapsed().as_secs_f64());
-        // Disabled: legacy accounting forbidden under v6 (epic 8946, D3).
-        // (v, fallback, prepared.effective_cap, prepared.cap_hit)
-        // Changed by the dev merge of 2026-11-18 (DR-138): dev reports the cap and
-        // the cap hit in the admission of the block-created event.
-        // (v, alternates, prepared.effective_cap, prepared.cap_hit)
         let admission = DeployAdmission {
             cap: prepared.effective_cap,
             cap_hit: prepared.cap_hit,
@@ -4110,11 +3295,9 @@ async fn create_inner(
             backpressure: admission_policy.backpressure,
             finality_lag: finality_lag_stats.lag,
         };
-        (v, alternates, Some(admission))
+        (v, Some(admission))
     };
-    let dummy_deploys = if offered_funded_active {
-        Vec::new()
-    } else {
+    let dummy_deploys = {
         let t = std::time::Instant::now();
         let v = prepare_dummy_deploy(next_block_num, shard_id.clone(), dummy_deploy_opt)?;
         tracing::debug!(
@@ -4157,17 +3340,22 @@ async fn create_inner(
         .collect();
     let local_validator: Validator =
         prost::bytes::Bytes::copy_from_slice(&validator_identity.public_key.bytes);
-    let merge_pre_info = interpreter_util::compute_parents_post_state(
-        block_store,
-        parents.clone(),
-        casper_snapshot,
-        runtime_manager,
-        &latest_messages,
-        Some(&rejected_deploy_buffer),
-        floor_ctx.as_ref(),
-        Some(&local_validator),
-        // Added by DR-134 (DR-66): the adopted policy for the recompute.
-        adopted_policy,
+    let merge_pre_info = crate::rust::util::offload::off_async_workers(
+        interpreter_util::compute_parents_post_state(
+            block_store,
+            parents.clone(),
+            casper_snapshot,
+            runtime_manager,
+            &latest_messages,
+            Some(&rejected_deploy_buffer),
+            floor_ctx.as_ref(),
+            Some(&local_validator),
+            // Retired by the ca-canary merge of 2026-11-28 (D.1; review F3 (a); the user's ruling
+            // of 2026-11-29): the adopted-policy argument. `compute_parents_post_state` takes the
+            // arguments of 3c5d4fe4c, because only the retired envelope replay read the policy.
+            // Restore:
+            // sed -n '4203,4204p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__src__rust__blocks__proposer__block_creator.rs
+        ),
     )
     .await?;
     metrics::histogram!(
@@ -4217,14 +3405,11 @@ async fn create_inner(
     // Only the FRESH copy is dropped, never the merge's, so reinstatement
     // stays intact. A false positive costs a round — the deploy stays in
     // storage and in the buffer — so this is delay, never loss.
-    // Changed by the dev merge of 2026-11-18 (DR-138): dev names a missing
-    // parent instead of indexing `parents[0]` (class a).
-    // let user_deploys: Vec<PendingDeployCandidate> = {
-    //     let base_lineage_root: BlockHash = merge_pre_info
-    //         .merge_base
-    //         .clone()
-    //         .unwrap_or_else(|| parents[0].block_hash.clone());
-    let user_deploys: Vec<PendingDeployCandidate> = {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+    // in-scope filter keeps legacy deploys by signature, as in dev; the pool candidates retire. It
+    // was:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '4220,4255p'
+    let user_deploys: HashSet<Signed<DeployData>> = {
         let base_lineage_root: BlockHash = match merge_pre_info.merge_base.clone() {
             Some(merge_base) => merge_base,
             None => parents
@@ -4238,21 +3423,20 @@ async fn create_inner(
                 .block_hash
                 .clone(),
         };
-        let mut kept = Vec::with_capacity(user_deploys.len());
+        let mut kept: HashSet<Signed<DeployData>> = HashSet::with_capacity(user_deploys.len());
         let mut dropped: Vec<String> = Vec::new();
         for deploy in user_deploys {
-            let identity = candidate_identity(&deploy);
-            let already_applied = merge_pre_info.applied_from_scope.contains(&identity)
+            let already_applied = merge_pre_info.applied_from_scope.contains(&deploy.sig)
                 || crate::rust::finality::deploy_lifecycle::effect_in_state_of(
                     block_store,
                     &base_lineage_root,
-                    &identity,
-                    candidate_valid_after(&deploy),
+                    &deploy.sig,
+                    deploy.data.valid_after_block_number,
                 )?;
             if already_applied {
-                dropped.push(hex::encode(&identity[..identity.len().min(8)]));
+                dropped.push(hex::encode(&deploy.sig[..deploy.sig.len().min(8)]));
             } else {
-                kept.push(deploy);
+                kept.insert(deploy);
             }
         }
         if !dropped.is_empty() {
@@ -4315,70 +3499,38 @@ async fn create_inner(
 
     // Compute checkpoint data
     let checkpoint_started = std::time::Instant::now();
-    let mut ordered_user_deploys = ordered_user_candidates(user_deploys);
-    let mut original_user_deploys = ordered_user_deploys.len();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+    // checkpoint runs the ordered legacy deploys through `compute_deploys_checkpoint`, as in dev;
+    // the offered alternates and the attempted offer ids retire. It was:
+    // sed -n '4353,4412p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__src__rust__blocks__proposer__block_creator.rs
+    let mut ordered_user_deploys = ordered_user_deploys(&user_deploys);
+    let original_user_deploys = ordered_user_deploys.len();
     let mut user_deploy_limit = original_user_deploys;
     let mut retry_count = 0usize;
-    // Disabled: legacy accounting forbidden under v6 (epic 8946, D3).
-    // let mut offered_fallback = Some(offered_legacy_fallback);
-    let mut offered_alternates = offered_alternates.into_iter();
     let checkpoint_data = loop {
-        let mut deploys: Vec<PendingDeployCandidate> = ordered_user_deploys
+        let mut deploys: Vec<Signed<DeployData>> = ordered_user_deploys
             .iter()
             .take(user_deploy_limit)
             .cloned()
             .collect();
-        // Changed by DR-134 (DR-65): no dummy deploy joins an offered batch of
-        // any size.
-        // if !matches!(deploys.as_slice(), [PendingDeployCandidate::Envelope(_)]) {
-        if !deploys
-            .iter()
-            .any(|candidate| matches!(candidate, PendingDeployCandidate::Envelope(_)))
-        {
-            deploys.extend(
-                dummy_deploys
-                    .iter()
-                    .cloned()
-                    .map(PendingDeployCandidate::Legacy),
-            );
-        }
+        deploys.extend(dummy_deploys.iter().cloned());
         let attempted_user_deploys = user_deploy_limit;
         let attempted_total_deploys = deploys.len();
-        // Disabled: legacy accounting forbidden under v6 (epic 8946, D3).
-        // let attempted_offered = matches!(deploys.as_slice(), [PendingDeployCandidate::Envelope(_)]);
-        // Changed by DR-134 (DR-65): the identities of every member of the
-        // attempted batch.
-        // let attempted_offered_id = match deploys.as_slice() {
-        //     [PendingDeployCandidate::Envelope(envelope)] => match envelope.identity() {
-        //         models::rust::deploy_id::DeployLookupId::V6(deploy_id) => Some(*deploy_id),
-        //         _ => None,
-        //     },
-        //     _ => None,
-        // };
-        let attempted_offered_ids: Vec<models::rust::deploy_id::DeployIdV6> = deploys
-            .iter()
-            .filter_map(|candidate| match candidate {
-                PendingDeployCandidate::Envelope(envelope) => match envelope.identity() {
-                    models::rust::deploy_id::DeployLookupId::V6(deploy_id) => Some(*deploy_id),
-                    _ => None,
-                },
-                PendingDeployCandidate::Legacy(_) => None,
-            })
-            .collect();
 
-        match interpreter_util::compute_deploys_checkpoint_envelopes(
-            block_store,
-            parents.clone(),
-            deploys,
-            system_deploys_converted.clone(),
-            casper_snapshot,
-            runtime_manager,
-            adopted_policy,
-            block_data.clone(),
-            invalid_blocks.clone(),
-            Some(&rejected_deploy_buffer),
-            floor_ctx.as_ref(),
-            Some(&local_validator),
+        match crate::rust::util::offload::off_async_workers(
+            interpreter_util::compute_deploys_checkpoint(
+                block_store,
+                parents.clone(),
+                deploys,
+                system_deploys_converted.clone(),
+                casper_snapshot,
+                runtime_manager,
+                block_data.clone(),
+                invalid_blocks.clone(),
+                Some(&rejected_deploy_buffer),
+                floor_ctx.as_ref(),
+                Some(&local_validator),
+            ),
         )
         .await
         {
@@ -4395,166 +3547,10 @@ async fn create_inner(
                 }
                 break data;
             }
-            // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). A failed offered
-            // candidate is quarantined and the next offered candidate is tried instead.
-            // Err(error) if attempted_offered && offered_fallback.is_some() => {
-            //     retry_count += 1;
-            //     tracing::warn!(
-            //         "Offered checkpoint candidate failed; retrying selected legacy fallback for block #{}: error={}",
-            //         next_block_num,
-            //         error
-            //     );
-            //     ordered_user_deploys = ordered_user_candidates(
-            //         offered_fallback.take().expect("fallback checked above"),
-            //     );
-            //     for candidate in &ordered_user_deploys {
-            //         if let PendingDeployCandidate::Legacy(deploy) = candidate {
-            //             tracing::info!(
-            //                 target: "f1r3fly.casper.deploy_lifecycle",
-            //                 event = "selected",
-            //                 reason = "offered_checkpoint_fallback",
-            //                 deploy_sig = %hex::encode(&deploy.sig),
-            //                 next_block = next_block_num,
-            //                 valid_after_block = deploy.data.valid_after_block_number,
-            //                 "deploy lifecycle"
-            //             );
-            //         }
-            //     }
-            //     original_user_deploys = ordered_user_deploys.len();
-            //     user_deploy_limit = original_user_deploys;
-            //     continue;
-            // }
-            // Changed by DR-134 (DR-65 items 4 and 6, O-5, O-6): a rejection
-            // names a member of the attempted batch, and a group rejection
-            // names the other members of the rejected groups. Each named member
-            // is quarantined, and the rest of the batch runs again from R0 as a
-            // fresh attempt (DR-63).
-            // Err(CasperError::OfferedCandidateRejected(rejection))
-            //     if attempted_offered_id == Some(rejection.deploy_id) =>
-            // {
-            Err(CasperError::OfferedCandidateRejected(rejection))
-                if attempted_offered_ids.contains(&rejection.deploy_id)
-                    && rejection
-                        .group
-                        .iter()
-                        .all(|member| attempted_offered_ids.contains(member)) =>
-            {
-                // Changed by DR-116 (gap G6): the quarantine also ends the
-                // envelope's recovery custody, as the legacy toxic quarantine does.
-                // let removed = deploy_storage
-                //     .lock()
-                //     .quarantine_envelope(EnvelopeRejection {
-                //         deploy_id: rejection.deploy_id,
-                //         pre_state_root: Some(rejection.pre_state_root.to_vec()),
-                //         block_number: next_block_num,
-                //         reason: rejection.reason.clone(),
-                //     })?;
-                // Changed by DR-134 (DR-65 items 4 and 6, O-5): every named
-                // member is quarantined.
-                // let (removed, removed_from_rejected_buffer) = quarantine_offered_candidate(
-                //     &deploy_storage,
-                //     &rejected_deploy_buffer,
-                //     EnvelopeRejection {
-                //         deploy_id: rejection.deploy_id,
-                //         pre_state_root: Some(rejection.pre_state_root.to_vec()),
-                //         block_number: next_block_num,
-                //         reason: rejection.reason.clone(),
-                //     },
-                // )?;
-                // tracing::warn!(
-                //     target: "f1r3fly.casper.deploy_lifecycle",
-                //     event = "rejected",
-                //     reason = "offered_candidate_rejected",
-                //     deploy_id = %hex::encode(rejection.deploy_id.as_array()),
-                //     pre_state_root = %hex::encode(&rejection.pre_state_root),
-                //     removed_from_deploy_storage = removed,
-                //     removed_from_rejected_buffer,
-                //     next_block = next_block_num,
-                //     error = %rejection.reason,
-                //     "deploy lifecycle"
-                // );
-                let mut rejected_members = Vec::with_capacity(rejection.group.len() + 1);
-                rejected_members.push(rejection.deploy_id);
-                rejected_members.extend(rejection.group.iter().copied());
-                for member in &rejected_members {
-                    let (removed, removed_from_rejected_buffer) = quarantine_offered_candidate(
-                        &deploy_storage,
-                        &rejected_deploy_buffer,
-                        EnvelopeRejection {
-                            deploy_id: *member,
-                            pre_state_root: Some(rejection.pre_state_root.to_vec()),
-                            block_number: next_block_num,
-                            reason: rejection.reason.clone(),
-                        },
-                    )?;
-                    tracing::warn!(
-                        target: "f1r3fly.casper.deploy_lifecycle",
-                        event = "rejected",
-                        reason = "offered_candidate_rejected",
-                        deploy_id = %hex::encode(member.as_array()),
-                        pre_state_root = %hex::encode(&rejection.pre_state_root),
-                        removed_from_deploy_storage = removed,
-                        removed_from_rejected_buffer,
-                        next_block = next_block_num,
-                        error = %rejection.reason,
-                        "deploy lifecycle"
-                    );
-                }
-                retry_count += 1;
-                // Changed by DR-134 (DR-65, DR-63): the rest of the batch is the
-                // next attempt. An empty batch falls back as before.
-                // ordered_user_deploys = match next_offered_attempt(
-                //     &mut offered_alternates,
-                //     has_slashing_deploys || has_recovered_rejected_slashes || allow_empty_blocks,
-                // ) {
-                //     OfferedAttempt::Candidate(envelope) => {
-                //         vec![PendingDeployCandidate::Envelope(envelope)]
-                //     }
-                //     OfferedAttempt::NoUserDeploys => Vec::new(),
-                //     OfferedAttempt::NoNewDeploys => return Ok(BlockCreatorResult::NoNewDeploys),
-                // };
-                let remaining: Vec<PendingDeployCandidate> = ordered_user_deploys
-                    .iter()
-                    .take(user_deploy_limit)
-                    .filter(|candidate| match candidate {
-                        PendingDeployCandidate::Envelope(envelope) => match envelope.identity() {
-                            models::rust::deploy_id::DeployLookupId::V6(deploy_id) => {
-                                !rejected_members.contains(deploy_id)
-                            }
-                            _ => true,
-                        },
-                        PendingDeployCandidate::Legacy(_) => true,
-                    })
-                    .cloned()
-                    .collect();
-                ordered_user_deploys = match remaining.is_empty() {
-                    false => remaining,
-                    // Changed by the dev merge of 2026-11-18 (DR-138): dev removed
-                    // the re-issue of merge-rejected slashes (fd344a87c), so no
-                    // recovered slash keeps a block alive.
-                    // true => match next_offered_attempt(
-                    //     &mut offered_alternates,
-                    //     has_slashing_deploys
-                    //         || has_recovered_rejected_slashes
-                    //         || allow_empty_blocks,
-                    // ) {
-                    true => match next_offered_attempt(
-                        &mut offered_alternates,
-                        has_slashing_deploys || allow_empty_blocks,
-                    ) {
-                        OfferedAttempt::Candidate(envelope) => {
-                            vec![PendingDeployCandidate::Envelope(envelope)]
-                        }
-                        OfferedAttempt::NoUserDeploys => Vec::new(),
-                        OfferedAttempt::NoNewDeploys => {
-                            return Ok(BlockCreatorResult::NoNewDeploys)
-                        }
-                    },
-                };
-                original_user_deploys = ordered_user_deploys.len();
-                user_deploy_limit = original_user_deploys;
-                continue;
-            }
+            // Retired by the ca-canary merge of 2026-11-28 (D.1 and D.2, deletion-manifest.md
+            // sections 1 and 2): the offered candidate rejection arms (the DR-65 group reads, the
+            // quarantine of the group and the retry with the next offered candidate). Restore:
+            // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '4398,4557p'
             Err(CasperError::SystemRuntimeError(
                 SystemDeployPlatformFailure::GasPaymentFailure(msg)
                 | SystemDeployPlatformFailure::GasRefundFailure(msg),
@@ -4610,52 +3606,15 @@ async fn create_inner(
                 // The oldest selected deploy fails on this pre-state by itself,
                 // so no block built on it can include that deploy.
                 let unexecutable = ordered_user_deploys.remove(0);
-                // Changed by the dev merge of 2026-11-18 (DR-138): a selected
-                // candidate is a legacy deploy or an offered envelope. An envelope
-                // takes the offered quarantine, which also ends its recovery
-                // custody (DR-116 gap G6).
-                // let (removed_from_deploy_storage, removed_from_rejected_buffer) =
-                //     quarantine_deploy(&deploy_storage, &rejected_deploy_buffer, &unexecutable.sig)?;
-                let (unexecutable_id, (removed_from_deploy_storage, removed_from_rejected_buffer)) =
-                    match &unexecutable {
-                        PendingDeployCandidate::Legacy(deploy) => (
-                            deploy.sig.to_vec(),
-                            quarantine_deploy(
-                                &deploy_storage,
-                                &rejected_deploy_buffer,
-                                &deploy.sig,
-                            )?,
-                        ),
-                        PendingDeployCandidate::Envelope(envelope) => {
-                            let identity = envelope.identity().as_bytes().to_vec();
-                            let removed = match envelope.identity() {
-                                models::rust::deploy_id::DeployLookupId::V6(deploy_id) => {
-                                    quarantine_offered_candidate(
-                                        &deploy_storage,
-                                        &rejected_deploy_buffer,
-                                        EnvelopeRejection {
-                                            deploy_id: *deploy_id,
-                                            pre_state_root: None,
-                                            block_number: next_block_num,
-                                            reason: err.to_string(),
-                                        },
-                                    )?
-                                }
-                                _ => quarantine_deploy(
-                                    &deploy_storage,
-                                    &rejected_deploy_buffer,
-                                    &identity,
-                                )?,
-                            };
-                            (identity, removed)
-                        }
-                    };
+                // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section
+                // 1): an unexecutable deploy is a legacy deploy again, quarantined by signature;
+                // the envelope arm retires. It was:
+                // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '4613,4658p'
+                let (removed_from_deploy_storage, removed_from_rejected_buffer) =
+                    quarantine_deploy(&deploy_storage, &rejected_deploy_buffer, &unexecutable.sig)?;
                 tracing::error!(
                     target: "f1r3fly.casper.recovery",
-                    // Changed by the dev merge of 2026-11-18 (DR-138): the identity of
-                    // either candidate form.
-                    // deploy_sig = %hex::encode(&unexecutable.sig),
-                    deploy_sig = %hex::encode(&unexecutable_id),
+                    deploy_sig = %hex::encode(&unexecutable.sig),
                     block_number = next_block_num,
                     removed_from_deploy_storage,
                     removed_from_rejected_buffer,
@@ -4686,7 +3645,10 @@ async fn create_inner(
     )
     .record(checkpoint_started.elapsed().as_secs_f64());
 
-    let interpreter_util::DeploysEnvelopeCheckpoint {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+    // checkpoint is `DeploysCheckpoint` again. It was
+    // `let interpreter_util::DeploysEnvelopeCheckpoint {`.
+    let interpreter_util::DeploysCheckpoint {
         pre_state_hash,
         post_state_hash,
         deploys: processed_deploys,
@@ -4736,7 +3698,10 @@ async fn create_inner(
     let package_started = std::time::Instant::now();
     let pre_state_hash_for_result = pre_state_hash.clone();
     let post_state_hash_for_result = post_state_hash.clone();
-    let unsigned_block = package_block_envelopes(
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1):
+    // `package_block` packages the block; `package_block_envelopes` retires. It was
+    // `let unsigned_block = package_block_envelopes(`.
+    let unsigned_block = package_block(
         &block_data,
         parents.iter().map(|p| p.block_hash.clone()).collect(),
         justifications.iter().cloned().collect(),
@@ -4801,10 +3766,10 @@ async fn create_inner(
     let selected_user_deploys_for_buffer_drain: Vec<Signed<DeployData>> = ordered_user_deploys
         .iter()
         .take(user_deploy_limit)
-        .filter_map(|candidate| match candidate {
-            PendingDeployCandidate::Legacy(deploy) => Some(deploy.clone()),
-            PendingDeployCandidate::Envelope(_) => None,
-        })
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+        // selected deploys are legacy deploys only. It was:
+        // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '4804,4807p'
+        .cloned()
         .collect();
     let removed_recovered_from_storage = drain_selected_recovered_deploys_from_deploy_storage(
         &deploy_storage,
@@ -4850,7 +3815,10 @@ async fn create_inner(
     ))
 }
 
-#[cfg(test)]
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1):
+// `package_block` is the packager of the creator again, as in dev; `package_block_envelopes`
+// retires, and the deploys convert to the body entries below. It was:
+// git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '4853,4909p'
 fn package_block(
     block_data: &BlockData,
     parents: Vec<Bytes>,
@@ -4868,45 +3836,6 @@ fn package_block(
     version: i64,
     block_hash_leaves: &[[u8; 32]],
 ) -> BlockMessage {
-    package_block_envelopes(
-        block_data,
-        parents,
-        justifications,
-        pre_state_hash,
-        post_state_hash,
-        deploys.into_iter().map(Into::into).collect(),
-        rejected_deploys,
-        system_deploys,
-        bonds_map,
-        applied_from_scope,
-        merge_base,
-        shard_id,
-        // Added by the dev merge of 2026-11-18 (DR-138): dev's chain identity.
-        chain_id,
-        version,
-        block_hash_leaves,
-    )
-}
-
-fn package_block_envelopes(
-    block_data: &BlockData,
-    parents: Vec<Bytes>,
-    justifications: Vec<Justification>,
-    pre_state_hash: Bytes,
-    post_state_hash: Bytes,
-    deploys: Vec<ProcessedUserDeploy>,
-    rejected_deploys: Vec<RejectedDeploy>,
-    system_deploys: Vec<ProcessedSystemDeploy>,
-    bonds_map: Vec<Bond>,
-    applied_from_scope: Vec<Bytes>,
-    merge_base: Option<BlockHash>,
-    shard_id: String,
-    // Added by the dev merge of 2026-11-18 (DR-138): dev's header carries the
-    // chain identity, as dev's `package_block` does.
-    chain_id: BlockHash,
-    version: i64,
-    block_hash_leaves: &[[u8; 32]],
-) -> BlockMessage {
     let state = F1r3flyState {
         pre_state_hash,
         post_state_hash,
@@ -4916,7 +3845,9 @@ fn package_block_envelopes(
 
     let body = Body {
         state,
-        deploys,
+        // Changed by the ca-canary merge of 2026-11-28 (D.1): the body holds `ProcessedUserDeploy`
+        // entries, so the legacy deploys convert. It was `deploys,`.
+        deploys: deploys.into_iter().map(Into::into).collect(),
         rejected_deploys,
         system_deploys,
         extra_bytes: Bytes::new(),
@@ -4924,6 +3855,7 @@ fn package_block_envelopes(
         // None = header-derivable (single-parent, genesis): recorded as
         // empty bytes per the field contract.
         merge_base: merge_base.unwrap_or_default(),
+        v6: None,
     };
 
     let header = Header {
@@ -4956,669 +3888,26 @@ fn not_future_deploy(current_block_number: i64, deploy_data: &DeployData) -> boo
 mod tests {
     use crypto::rust::public_key::PublicKey;
     use crypto::rust::signatures::secp256k1::Secp256k1;
-    use proptest::strategy::Strategy as _;
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+    // strategy import of the retired offered selection property. Restore:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '4959,4959p'
     use rspace_plus_plus::rspace::errors::HistoryError;
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
     use super::*;
 
-    fn offered_pending_envelope() -> DeployEnvelope { offered_pending_envelope_at(1) }
-
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes only the V3
-    // intent (decision 2), so the fixture wraps its V1 record in a V3 intent with no grant use and
-    // no conversion; the schedule price, the ceilings, the exposure, the source caps and the signed
-    // price are the U256 of the same literals.
-    fn offered_pending_envelope_at(time_stamp: i64) -> DeployEnvelope {
-        use crypto::rust::signatures::secp256k1::Secp256k1;
-        use crypto::rust::signatures::signed::Cosigned;
-        use models::rust::cost_deploy_data::DeployData as CostDeployData;
-        use models::rust::phlo_controls::PhloControlsV1;
-        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the V3 intent and the U256
-        // amounts. It was:
-        // use models::rust::phlo_intent::PhloFundingIntentV1;
-        use models::rust::phlo_intent::{
-            PhloConversionCompositionV3, PhloFundingIntentV1, PhloFundingIntentV3,
-            PhloFundingIntentV3Limits,
-        };
-        use models::rust::phlo_schedule::{PhloResourceClassV1, PhloScheduleV1};
-        use models::rust::phlo_source::{PhloSourceLimits, PhloSourcePolicyV1};
-        use models::rust::signed_phlo_deploy::OfferedFundedDeploy;
-        use shared::rust::u256::U256;
-
-        let limits = models::rust::cost_protocol_limits::offered_funded_v6_limits();
-        let schedule = PhloScheduleV1 {
-            protocol_version: 6,
-            network: b"test",
-            shard: b"test",
-            settlement_asset: b"REV",
-            settlement_unit: b"atomic-REV",
-            decimal_scale: 8,
-            classes: vec![PhloResourceClassV1 {
-                identity: b"compute",
-                measurement_unit: b"phlo",
-                measurement_rule: [1; 32],
-                valuation_rule: [2; 32],
-                weight: 1,
-            }],
-            actual_price: U256::from_u64(2),
-            compatibility_rule: [3; 32],
-        };
-        let digest = schedule
-            .digest(limits.envelope.payload.funding.controls().schedule(1))
-            .unwrap();
-        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the V1 record goes inside a V3
-        // intent, with U256 amounts. It was:
-        // let intent = PhloFundingIntentV1 {
-        //     controls: PhloControlsV1 {
-        //         limit: 10,
-        //         price_ceiling: 3,
-        //         required_owner_ceilings: vec![3],
-        //         permitted_schedules: vec![schedule],
-        //     },
-        //     schedule_commitment: digest,
-        //     total_exposure: 30,
-        //     sources: vec![PhloSourcePolicyV1::new(
-        //         b"custody",
-        //         100,
-        //         100,
-        //         true,
-        //         Vec::new(),
-        //         PhloSourceLimits {
-        //             wire: limits.envelope.payload.funding.wire,
-        //             resource_permissions: 0,
-        //             authority_nodes: 0,
-        //         },
-        //     )
-        //     .unwrap()],
-        // }
-        // .encode(limits.envelope.payload.funding)
-        // .unwrap();
-        let funding_limits = limits.envelope.payload.funding;
-        let intent = PhloFundingIntentV3 {
-            base: PhloFundingIntentV1 {
-                controls: PhloControlsV1 {
-                    limit: 10,
-                    price_ceiling: U256::from_u64(3),
-                    required_owner_ceilings: vec![U256::from_u64(3)],
-                    permitted_schedules: vec![schedule],
-                },
-                schedule_commitment: digest,
-                total_exposure: U256::from_u64(30),
-                sources: vec![PhloSourcePolicyV1::new(
-                    b"custody",
-                    U256::from_u64(100),
-                    U256::from_u64(100),
-                    true,
-                    Vec::new(),
-                    PhloSourceLimits {
-                        wire: funding_limits.wire,
-                        resource_permissions: 0,
-                        authority_nodes: 0,
-                    },
-                )
-                .expect("the source policy is valid")],
-            },
-            grant_uses: Vec::new(),
-            conversion: PhloConversionCompositionV3::NoConversion,
-        }
-        .encode(PhloFundingIntentV3Limits {
-            wire: funding_limits.wire,
-            base: funding_limits,
-            grant_uses: funding_limits.wire.total_bytes / 8,
-            grant_id_bytes: funding_limits.wire.field_bytes,
-            quote_evidence_bytes: funding_limits.wire.field_bytes,
-        })
-        .expect("the V3 funding intent encodes");
-        let body = CostDeployData {
-            parameters: Vec::new(),
-            term: "Nil".to_owned(),
-            language: "rholang".to_owned(),
-            time_stamp,
-            valid_after_block_number: 0,
-            shard_id: "test".to_owned(),
-            expiration_timestamp: None,
-            authority_presentations: Vec::new(),
-        };
-        let offer =
-            OfferedFundedDeploy::new(body, intent, 10, U256::from_u64(2), limits.envelope.payload)
-                .unwrap();
-        let signed = Cosigned::create_single_envelope(
-            offer,
-            Box::new(Secp256k1),
-            PrivateKey::from_bytes(&[9; 32]),
-        )
-        .unwrap();
-        DeployEnvelope::from_proto(
-            OfferedFundedDeploy::to_proto(&signed).unwrap(),
-            limits.envelope,
-        )
-        .unwrap()
-    }
-
-    #[tokio::test]
-    async fn offered_pending_candidate_retains_full_signed_format_under_typed_selection() {
-        let mut kvm = InMemoryStoreManager::new();
-        let deploy_storage = Arc::new(KeyValueDeployStorage::new(&mut kvm).await.unwrap());
-        let rejected_deploy_buffer = Arc::new(Mutex::new(
-            KeyValueRejectedDeployBuffer::new(&mut kvm).await.unwrap(),
-        ));
-        let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm).await.unwrap();
-        let offered = offered_pending_envelope();
-        deploy_storage.add_envelope_if_absent(&offered).unwrap();
-        let mut snapshot =
-            crate::rust::casper::test_helpers::TestCasperWithSnapshot::create_empty_snapshot();
-        snapshot
-            .on_chain_state
-            .shard_conf
-            .max_user_deploys_per_block = 8;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 500;
-        let prepared = prepare_user_deploys_with_policy_and_limits(
-            &snapshot,
-            20,
-            100,
-            deploy_storage.read_all().unwrap(),
-            deploy_storage
-                .read_all_envelopes(
-                    models::rust::cost_protocol_limits::offered_funded_v6_limits().envelope,
-                )
-                .unwrap(),
-            deploy_storage,
-            rejected_deploy_buffer,
-            &block_store,
-            false,
-            DeployAdmissionPolicy {
-                ordinary_cap_source: OrdinaryCapSource::Base,
-                in_scope_recovery_cap_source: OrdinaryCapSource::Base,
-                allow_ordinary: true,
-                ordinary_cap: 8,
-                allow_in_scope_recovery: false,
-                in_scope_recovery_cap: 0,
-                reserve_tail: false,
-                fallback: false,
-                backpressure: false,
-            },
-            None,
-            Some(models::rust::cost_protocol_limits::offered_funded_v6_limits()),
-        )
-        .await
-        .unwrap();
-        assert!(prepared.deploys.is_empty());
-        assert_eq!(prepared.selected_candidates.len(), 1);
-        assert!(matches!(
-            prepared.selected_candidates.as_slice(),
-            [PendingDeployCandidate::Envelope(candidate)] if candidate == &offered
-        ));
-        assert_eq!(prepared.selected_ordinary_count, 1);
-    }
-
-    #[tokio::test]
-    async fn active_funding_selects_offered_on_every_block_and_ignores_legacy_pending() {
-        let mut kvm = InMemoryStoreManager::new();
-        let deploy_storage = Arc::new(KeyValueDeployStorage::new(&mut kvm).await.unwrap());
-        let rejected_deploy_buffer = Arc::new(Mutex::new(
-            KeyValueRejectedDeployBuffer::new(&mut kvm).await.unwrap(),
-        ));
-        let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm).await.unwrap();
-        let offered = offered_pending_envelope();
-        let legacy =
-            construct_deploy::basic_deploy_data(73, None, Some("test".to_string())).unwrap();
-        deploy_storage.add(vec![legacy.clone()]).unwrap();
-        deploy_storage.add_envelope_if_absent(&offered).unwrap();
-        let mut snapshot =
-            crate::rust::casper::test_helpers::TestCasperWithSnapshot::create_empty_snapshot();
-        snapshot
-            .on_chain_state
-            .shard_conf
-            .max_user_deploys_per_block = 8;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 500;
-        let policy = DeployAdmissionPolicy {
-            ordinary_cap_source: OrdinaryCapSource::Base,
-            in_scope_recovery_cap_source: OrdinaryCapSource::Base,
-            allow_ordinary: true,
-            ordinary_cap: 8,
-            allow_in_scope_recovery: false,
-            in_scope_recovery_cap: 0,
-            reserve_tail: false,
-            fallback: false,
-            backpressure: false,
-        };
-        let limits = Some(models::rust::cost_protocol_limits::offered_funded_v6_limits());
-        let current_time = legacy.data.time_stamp + 1;
-        let even = prepare_user_deploys_with_policy_and_limits(
-            &snapshot,
-            20,
-            current_time,
-            deploy_storage.read_all().unwrap(),
-            deploy_storage
-                .read_all_envelopes(
-                    models::rust::cost_protocol_limits::offered_funded_v6_limits().envelope,
-                )
-                .unwrap(),
-            deploy_storage.clone(),
-            rejected_deploy_buffer.clone(),
-            &block_store,
-            false,
-            policy,
-            None,
-            limits,
-        )
-        .await
-        .unwrap();
-        assert!(even.deploys.is_empty());
-        assert!(matches!(
-            even.selected_candidates.as_slice(),
-            [PendingDeployCandidate::Envelope(candidate)] if candidate == &offered
-        ));
-        // Disabled: legacy accounting forbidden under v6 (epic 8946, D3).
-        // assert!(matches!(
-        //     even.offered_legacy_fallback.as_slice(),
-        //     [PendingDeployCandidate::Legacy(candidate)] if candidate == &legacy
-        // ));
-        let odd = prepare_user_deploys_with_policy_and_limits(
-            &snapshot,
-            21,
-            current_time,
-            deploy_storage.read_all().unwrap(),
-            deploy_storage
-                .read_all_envelopes(
-                    models::rust::cost_protocol_limits::offered_funded_v6_limits().envelope,
-                )
-                .unwrap(),
-            deploy_storage,
-            rejected_deploy_buffer,
-            &block_store,
-            false,
-            policy,
-            None,
-            limits,
-        )
-        .await
-        .unwrap();
-        // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). Odd blocks no
-        // longer select legacy deploys.
-        // assert!(odd.deploys.contains(&legacy));
-        // assert!(odd.offered_legacy_fallback.is_empty());
-        // assert!(odd
-        //     .selected_candidates
-        //     .iter()
-        //     .all(|candidate| matches!(candidate, PendingDeployCandidate::Legacy(_))));
-        assert!(odd.deploys.is_empty());
-        assert!(matches!(
-            odd.selected_candidates.as_slice(),
-            [PendingDeployCandidate::Envelope(candidate)] if candidate == &offered
-        ));
-    }
-
-    fn offered_selection_policy(ordinary_cap: usize) -> DeployAdmissionPolicy {
-        DeployAdmissionPolicy {
-            ordinary_cap_source: OrdinaryCapSource::Base,
-            in_scope_recovery_cap_source: OrdinaryCapSource::Base,
-            allow_ordinary: true,
-            ordinary_cap,
-            allow_in_scope_recovery: false,
-            in_scope_recovery_cap: 0,
-            reserve_tail: false,
-            fallback: false,
-            backpressure: false,
-        }
-    }
-
-    async fn prepare_offered_selection(
-        envelopes: &[DeployEnvelope],
-        ordinary_cap: usize,
-    ) -> (Arc<KeyValueDeployStorage>, PreparedUserDeploys) {
-        prepare_offered_selection_at(envelopes, ordinary_cap, 20).await
-    }
-
-    async fn prepare_offered_selection_at(
-        envelopes: &[DeployEnvelope],
-        ordinary_cap: usize,
-        block_number: i64,
-    ) -> (Arc<KeyValueDeployStorage>, PreparedUserDeploys) {
-        let mut kvm = InMemoryStoreManager::new();
-        let deploy_storage = Arc::new(
-            KeyValueDeployStorage::new(&mut kvm)
-                .await
-                .expect("in-memory deploy storage opens"),
-        );
-        let rejected_deploy_buffer = Arc::new(Mutex::new(
-            KeyValueRejectedDeployBuffer::new(&mut kvm)
-                .await
-                .expect("in-memory rejected buffer opens"),
-        ));
-        let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm)
-            .await
-            .expect("in-memory block store opens");
-        for envelope in envelopes {
-            assert!(deploy_storage
-                .add_envelope_if_absent(envelope)
-                .expect("pending envelope insert succeeds"));
-        }
-        let mut snapshot =
-            crate::rust::casper::test_helpers::TestCasperWithSnapshot::create_empty_snapshot();
-        snapshot
-            .on_chain_state
-            .shard_conf
-            .max_user_deploys_per_block = 8;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 500;
-        let prepared = prepare_user_deploys_with_policy_and_limits(
-            &snapshot,
-            block_number,
-            100,
-            deploy_storage.read_all().unwrap(),
-            deploy_storage
-                .read_all_envelopes(
-                    models::rust::cost_protocol_limits::offered_funded_v6_limits().envelope,
-                )
-                .unwrap(),
-            deploy_storage.clone(),
-            rejected_deploy_buffer,
-            &block_store,
-            false,
-            offered_selection_policy(ordinary_cap),
-            None,
-            Some(models::rust::cost_protocol_limits::offered_funded_v6_limits()),
-        )
-        .await
-        .expect("offered selection succeeds");
-        (deploy_storage, prepared)
-    }
-
-    // Disabled by DR-134 (DR-65, O-4): with G2 the stored offers join the
-    // batch up to the ordinary cap, and no offer becomes an alternate. The
-    // batch example below replaces this one.
-    // #[tokio::test]
-    // async fn deferred_offered_envelopes_become_bounded_canonical_alternates() {
-    //     let envelopes = [
-    //         offered_pending_envelope_at(3),
-    //         offered_pending_envelope_at(1),
-    //         offered_pending_envelope_at(2),
-    //     ];
-    //     let (_, wide) = prepare_offered_selection(&envelopes, 8).await;
-    //     assert!(matches!(
-    //         wide.selected_candidates.as_slice(),
-    //         [PendingDeployCandidate::Envelope(candidate)] if candidate == &envelopes[1]
-    //     ));
-    //     assert_eq!(wide.offered_alternates, vec![
-    //         envelopes[2].clone(),
-    //         envelopes[0].clone()
-    //     ]);
-    //
-    //     let (_, narrow) = prepare_offered_selection(&envelopes, 2).await;
-    //     assert!(matches!(
-    //         narrow.selected_candidates.as_slice(),
-    //         [PendingDeployCandidate::Envelope(candidate)] if candidate == &envelopes[1]
-    //     ));
-    //     assert_eq!(narrow.offered_alternates, vec![envelopes[2].clone()]);
-    // }
-
-    /// Added by DR-134 (DR-65, O-4): the stored offers join one batch, in
-    /// canonical order, up to the ordinary cap, and none becomes an alternate.
-    #[tokio::test]
-    async fn stored_offers_join_one_canonical_batch_up_to_the_ordinary_cap() {
-        let envelopes = [
-            offered_pending_envelope_at(3),
-            offered_pending_envelope_at(1),
-            offered_pending_envelope_at(2),
-        ];
-        let selected = |prepared: &PreparedUserDeploys| -> Vec<DeployEnvelope> {
-            ordered_user_candidates(prepared.selected_candidates.clone())
-                .into_iter()
-                .map(|candidate| match candidate {
-                    PendingDeployCandidate::Envelope(envelope) => envelope,
-                    PendingDeployCandidate::Legacy(_) => panic!("an offered shard selects offers"),
-                })
-                .collect()
-        };
-        let (_, wide) = prepare_offered_selection(&envelopes, 8).await;
-        assert_eq!(selected(&wide), vec![
-            envelopes[1].clone(),
-            envelopes[2].clone(),
-            envelopes[0].clone()
-        ]);
-        assert!(wide.offered_alternates.is_empty());
-
-        let (_, narrow) = prepare_offered_selection(&envelopes, 2).await;
-        assert_eq!(selected(&narrow), vec![
-            envelopes[1].clone(),
-            envelopes[2].clone()
-        ]);
-        assert!(narrow.offered_alternates.is_empty());
-    }
-
-    fn inactive_pending_envelope(seed: u8) -> DeployEnvelope {
-        use crypto::rust::signatures::secp256k1::Secp256k1;
-        use crypto::rust::signatures::signed::Cosigned;
-        use models::rust::cost_deploy_data::DeployData as CostDeployData;
-
-        DeployEnvelope::from_body_envelope(
-            Cosigned::create_single_envelope(
-                CostDeployData {
-                    parameters: Vec::new(),
-                    term: "Nil".to_owned(),
-                    language: "rholang".to_owned(),
-                    time_stamp: i64::from(seed) + 1,
-                    valid_after_block_number: 0,
-                    shard_id: "test".to_owned(),
-                    expiration_timestamp: None,
-                    authority_presentations: Vec::new(),
-                },
-                Box::new(Secp256k1),
-                PrivateKey::from_bytes(&[seed.wrapping_add(4); 32]),
-            )
-            .expect("body envelope signs"),
-        )
-        .expect("body envelope builds")
-    }
-
-    fn v6_identity(envelope: &DeployEnvelope) -> models::rust::deploy_id::DeployIdV6 {
-        let models::rust::deploy_id::DeployLookupId::V6(deploy_id) = envelope.identity() else {
-            panic!("expected a v6 identity")
-        };
-        *deploy_id
-    }
-
-    #[tokio::test]
-    async fn inactive_pending_envelope_is_quarantined_without_stopping_selection() {
-        let inactive = inactive_pending_envelope(0);
-        assert_ne!(inactive.format(), DeployEnvelopeFormat::OfferedFunded);
-        let models::rust::deploy_id::DeployLookupId::V6(inactive_id) = inactive.identity() else {
-            panic!("expected a v6 identity")
-        };
-        let inactive_id = *inactive_id;
-        let offered = offered_pending_envelope();
-        let (deploy_storage, prepared) =
-            prepare_offered_selection(&[inactive, offered.clone()], 8).await;
-        assert!(matches!(
-            prepared.selected_candidates.as_slice(),
-            [PendingDeployCandidate::Envelope(candidate)] if candidate == &offered
-        ));
-        let storage = deploy_storage;
-        assert!(!storage
-            .contains_envelope_id(&inactive_id)
-            .expect("envelope lookup succeeds"));
-        assert_eq!(
-            storage.envelope_rejection(&inactive_id),
-            Some(EnvelopeRejection {
-                deploy_id: inactive_id,
-                pre_state_root: None,
-                block_number: 20,
-                reason: "pending envelope has an inactive authorization format".to_string(),
-            })
-        );
-    }
-
-    #[derive(Debug, PartialEq, Eq)]
-    enum ModelOutcome {
-        Created,
-        NoNewDeploys,
-    }
-
-    proptest::proptest! {
-        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
-
-        /// Extracted from `OfferedCandidateQuarantine.tla`: one proposal driven through
-        /// `next_offered_attempt` exactly as `create_inner` drives it satisfies
-        /// `NoCandidateErrorEscapes`, `FundableWindowIncluded` (which replaces
-        /// `FirstFundableIncluded` since DR-134),
-        /// `RemovedOnlyByInclusionOrQuarantine`, `QuarantinedNeverIncluded`, and
-        /// `AttemptsBounded`.
-        // Changed by DR-134 (DR-65, O-6): `create_inner` drives a batch. A
-        // rejected member is quarantined and the rest of the batch runs again;
-        // `next_offered_attempt` runs only when the batch is empty. The model
-        // follows that loop: the included members are the fundable members of
-        // the window (FundableWindowIncluded), each unfundable member is
-        // quarantined, and the attempts stay at most cap + 1.
-        #[test]
-        fn offered_attempt_loop_matches_quarantine_model(
-            fundable in proptest::collection::vec(proptest::prelude::any::<bool>(), 0..8),
-            cap in 1usize..6,
-            other_work in proptest::prelude::any::<bool>(),
-        ) {
-            let window: Vec<usize> = (0..fundable.len().min(cap)).collect();
-            // Changed by DR-134 (DR-65, O-6): the batch loop of `create_inner`.
-            // The decision pass stops at the first member that fails alone, so
-            // each attempt quarantines that member and retries the rest.
-            let mut batch = window.clone();
-            let mut no_alternates = Vec::<usize>::new().into_iter();
-            let mut attempts = 0usize;
-            let mut quarantined = Vec::with_capacity(window.len());
-            let mut included = Vec::new();
-            let outcome = loop {
-                if batch.is_empty() {
-                    match next_offered_attempt(&mut no_alternates, other_work) {
-                        OfferedAttempt::NoNewDeploys => break ModelOutcome::NoNewDeploys,
-                        OfferedAttempt::NoUserDeploys => {
-                            attempts += 1;
-                            break ModelOutcome::Created;
-                        }
-                        OfferedAttempt::Candidate(_) => {
-                            panic!("a batch proposal has no alternates")
-                        }
-                    }
-                }
-                attempts += 1;
-                match batch.iter().position(|member| !fundable[*member]) {
-                    None => {
-                        included = batch.clone();
-                        break ModelOutcome::Created;
-                    }
-                    Some(position) => {
-                        quarantined.push(batch.remove(position));
-                    }
-                }
-            };
-            let fundable_window: Vec<usize> = window
-                .iter()
-                .copied()
-                .filter(|member| fundable[*member])
-                .collect();
-            proptest::prop_assert_eq!(&included, &fundable_window);
-            let unfundable_window: Vec<usize> = window
-                .iter()
-                .copied()
-                .filter(|member| !fundable[*member])
-                .collect();
-            proptest::prop_assert_eq!(&quarantined, &unfundable_window);
-            match fundable_window.is_empty() {
-                false => proptest::prop_assert_eq!(outcome, ModelOutcome::Created),
-                true => proptest::prop_assert_eq!(outcome == ModelOutcome::Created, other_work),
-            }
-            proptest::prop_assert!(quarantined.iter().all(|candidate| !fundable[*candidate]));
-            proptest::prop_assert!(attempts <= cap + 1);
-        }
-    }
-
-    proptest::proptest! {
-        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(32))]
-
-        /// Extracted from `OfferedCandidateQuarantine.tla` (`AttemptsBounded`: at most
-        /// `ordinary_cap - 1` alternates in canonical order) and from
-        /// `OfferedOnlyActivation.v` (`selection_is_height_independent`,
-        /// `selection_contains_only_offered`, and quarantine of inactive formats).
-        #[test]
-        fn offered_selection_window_is_canonical_bounded_and_height_independent(
-            stamps in proptest::collection::btree_set(1i64..1_000, 1..6)
-                .prop_flat_map(|stamps| {
-                    let ordered: Vec<i64> = stamps.into_iter().collect();
-                    proptest::strategy::Just(ordered).prop_shuffle()
-                }),
-            inactive in 0u8..3,
-            cap in 1usize..6,
-            first_height in 20i64..40,
-            second_height in 20i64..40,
-        ) {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("test runtime builds");
-            let offered: Vec<DeployEnvelope> =
-                stamps.iter().map(|stamp| offered_pending_envelope_at(*stamp)).collect();
-            let inactive: Vec<DeployEnvelope> = (0..inactive).map(inactive_pending_envelope).collect();
-            let mut pending = Vec::with_capacity(offered.len() + inactive.len());
-            pending.extend(offered.iter().cloned());
-            pending.extend(inactive.iter().cloned());
-            let mut canonical = offered.clone();
-            canonical.sort_by(|left, right| {
-                left.body()
-                    .time_stamp
-                    .cmp(&right.body().time_stamp)
-                    .then_with(|| left.identity().as_bytes().cmp(right.identity().as_bytes()))
-            });
-            let mut selections = Vec::with_capacity(2);
-            for height in [first_height, second_height] {
-                let (storage, prepared) =
-                    runtime.block_on(prepare_offered_selection_at(&pending, cap, height));
-                proptest::prop_assert!(prepared.deploys.is_empty());
-                // Changed by DR-134 (DR-65, O-4): a batch has no alternates.
-                // proptest::prop_assert!(prepared.offered_alternates.len() < cap);
-                proptest::prop_assert!(prepared.offered_alternates.is_empty());
-                let selected: Vec<DeployEnvelope> = prepared
-                    .selected_candidates
-                    .iter()
-                    .map(|candidate| match candidate {
-                        PendingDeployCandidate::Envelope(envelope) => envelope.clone(),
-                        PendingDeployCandidate::Legacy(_) => {
-                            panic!("active selection admitted a body-only deploy")
-                        }
-                    })
-                    .collect();
-                // Changed by DR-134 (DR-65, O-4): the batch is the canonical
-                // prefix of the offers, up to the ordinary cap.
-                // proptest::prop_assert_eq!(&selected, &canonical[..1].to_vec());
-                // let expected_alternates = canonical.len().min(cap) - 1;
-                // proptest::prop_assert_eq!(
-                //     &prepared.offered_alternates,
-                //     &canonical[1..=expected_alternates].to_vec()
-                // );
-                let selected: Vec<DeployEnvelope> = ordered_user_candidates(
-                    selected
-                        .into_iter()
-                        .map(PendingDeployCandidate::Envelope)
-                        .collect(),
-                )
-                .into_iter()
-                .map(|candidate| match candidate {
-                    PendingDeployCandidate::Envelope(envelope) => envelope,
-                    PendingDeployCandidate::Legacy(_) => panic!("an offered shard selects offers"),
-                })
-                .collect();
-                proptest::prop_assert_eq!(&selected, &canonical[..canonical.len().min(cap)].to_vec());
-                for envelope in &inactive {
-                    let deploy_id = v6_identity(envelope);
-                    proptest::prop_assert!(!storage
-                        .contains_envelope_id(&deploy_id)
-                        .expect("envelope lookup succeeds"));
-                    proptest::prop_assert_eq!(
-                        storage.envelope_rejection(&deploy_id).map(|rejection| rejection.pre_state_root),
-                        Some(None)
-                    );
-                }
-                selections.push((selected, prepared.offered_alternates));
-            }
-            proptest::prop_assert_eq!(&selections[0], &selections[1]);
-        }
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+    // F5): the tests of the offered selection of the creator and their helpers. Their surviving
+    // properties are checked on the protocol-6 engine: selection returns the offers of the pool
+    // unchanged, in canonical order, within the caps (v6/propose.rs tests, with the ports
+    // `selects_the_earliest_offers_up_to_the_envelope_cap` and
+    // `selection_is_canonical_bounded_and_height_independent`); a block skips body-only deploys and
+    // inactive envelope formats (casper/tests/v6/offer_status_spec.rs, port
+    // `a_block_orders_only_offers_and_skips_body_only_deploys_and_inactive_envelopes`); a refused
+    // offer is quarantined and the others stay (casper/tests/v6/offer_screen_spec.rs
+    // `a_refused_offer_reports_rejected_and_leaves_the_pool`). The attempt loop and the quarantine
+    // of inactive formats retire with the creator. Restore:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/block_creator.rs | sed -n '4965,5622p'
 
     fn validator(byte: u8) -> Validator { Bytes::from(vec![byte; models::rust::validator::LENGTH]) }
 
@@ -5945,10 +4234,11 @@ mod tests {
             100,
             10_000,
             &captured,
-            &rejected_deploy_buffer,
+            &BufferSnapshot::read(&rejected_deploy_buffer).unwrap(),
             &block_store,
             None,
-            None,
+            // Changed by the ca-canary merge of 2026-11-28 (D.1): the offered limits argument
+            // retires. It was `None,`.
         )
         .unwrap();
         let in_scope_stats = in_scope_local_deploy_stats(
@@ -5956,7 +4246,7 @@ mod tests {
             100,
             10_000,
             &captured,
-            &rejected_deploy_buffer,
+            &BufferSnapshot::read(&rejected_deploy_buffer).unwrap(),
             &block_store,
             None,
         )
@@ -6013,10 +4303,11 @@ mod tests {
             100,
             10_000,
             &next_capture,
-            &rejected_deploy_buffer,
+            &BufferSnapshot::read(&rejected_deploy_buffer).unwrap(),
             &block_store,
             None,
-            None,
+            // Changed by the ca-canary merge of 2026-11-28 (D.1): the offered limits argument
+            // retires. It was `None,`.
         )
         .unwrap();
         assert_eq!(next_fresh_stats.count, 2);
@@ -6037,6 +4328,123 @@ mod tests {
         .unwrap();
         assert!(next_prepared.deploys.contains(&later));
         assert!(!deploy_storage.contains_sig(&fresh.sig).unwrap());
+    }
+
+    #[tokio::test]
+    async fn buffer_snapshot_sigs_match_the_buffered_set() {
+        let mut kvm = InMemoryStoreManager::new();
+        let rejected_deploy_buffer = Arc::new(Mutex::new(
+            KeyValueRejectedDeployBuffer::new(&mut kvm)
+                .await
+                .expect("rejected deploy buffer"),
+        ));
+        let buffered: Vec<_> = (0..3)
+            .map(|seed| {
+                crate::rust::util::construct_deploy::basic_deploy_data(
+                    seed,
+                    None,
+                    Some("test".to_string()),
+                )
+                .expect("buffered deploy")
+            })
+            .collect();
+        rejected_deploy_buffer
+            .lock()
+            .expect("rejected buffer lock")
+            .add(buffered.clone())
+            .expect("seed rejected buffer");
+
+        let buffer = BufferSnapshot::read(&rejected_deploy_buffer).expect("snapshot read succeeds");
+
+        let expected_sigs: HashSet<Bytes> =
+            buffered.iter().map(|deploy| deploy.sig.clone()).collect();
+        assert_eq!(
+            buffer.sigs, expected_sigs,
+            "buffered_sigs must be the sig projection of buffered",
+        );
+        assert_eq!(
+            buffer
+                .deploys
+                .iter()
+                .map(|d| d.sig.clone())
+                .collect::<HashSet<_>>(),
+            buffer.sigs,
+            "buffered.map(sig) must equal buffered_sigs",
+        );
+    }
+
+    #[tokio::test]
+    async fn buffer_snapshot_captures_the_buffer_and_not_the_pool() {
+        let mut kvm = InMemoryStoreManager::new();
+        let deploy_storage = Arc::new(
+            KeyValueDeployStorage::new(&mut kvm)
+                .await
+                .expect("deploy storage"),
+        );
+        let rejected_deploy_buffer = Arc::new(Mutex::new(
+            KeyValueRejectedDeployBuffer::new(&mut kvm)
+                .await
+                .expect("rejected deploy buffer"),
+        ));
+
+        // Disjoint seeds ensure the stored and buffered sets never share a sig,
+        // so the snapshot's captured sides can be checked independently.
+        let stored: Vec<_> = [10, 11]
+            .iter()
+            .map(|seed| {
+                crate::rust::util::construct_deploy::basic_deploy_data(
+                    *seed,
+                    None,
+                    Some("test".to_string()),
+                )
+                .expect("stored deploy")
+            })
+            .collect();
+        let buffered: Vec<_> = [20, 21]
+            .iter()
+            .map(|seed| {
+                crate::rust::util::construct_deploy::basic_deploy_data(
+                    *seed,
+                    None,
+                    Some("test".to_string()),
+                )
+                .expect("buffered deploy")
+            })
+            .collect();
+        deploy_storage
+            .add(stored.clone())
+            .expect("seed deploy storage");
+        rejected_deploy_buffer
+            .lock()
+            .expect("rejected buffer lock")
+            .add(buffered.clone())
+            .expect("seed rejected buffer");
+
+        let buffer = BufferSnapshot::read(&rejected_deploy_buffer).expect("snapshot read succeeds");
+
+        let stored_set: HashSet<Signed<DeployData>> = stored.into_iter().collect();
+        let buffered_set: HashSet<Signed<DeployData>> = buffered.into_iter().collect();
+        assert_eq!(
+            buffer.deploys, buffered_set,
+            "buffered captures the rejected-deploy buffer",
+        );
+        assert!(
+            stored_set.is_disjoint(&buffer.deploys),
+            "distinct inputs must stay separated across the two captured sets",
+        );
+    }
+
+    #[tokio::test]
+    async fn buffer_snapshot_of_an_empty_buffer_is_empty() {
+        let mut kvm = InMemoryStoreManager::new();
+        let rejected_deploy_buffer = Arc::new(Mutex::new(
+            KeyValueRejectedDeployBuffer::new(&mut kvm)
+                .await
+                .expect("rejected deploy buffer"),
+        ));
+        let buffer = BufferSnapshot::read(&rejected_deploy_buffer).expect("snapshot read succeeds");
+        assert!(buffer.deploys.is_empty());
+        assert!(buffer.sigs.is_empty());
     }
 
     #[tokio::test]
@@ -7774,7 +6182,7 @@ mod tests {
             &snapshot,
             20,
             now,
-            &rejected_deploy_buffer,
+            &BufferSnapshot::read(&rejected_deploy_buffer).unwrap(),
             &block_store,
             None
         )
@@ -7797,7 +6205,7 @@ mod tests {
             &snapshot,
             20,
             now,
-            &rejected_deploy_buffer,
+            &BufferSnapshot::read(&rejected_deploy_buffer).unwrap(),
             &block_store,
             None
         )
@@ -8420,7 +6828,7 @@ mod tests {
             300,
             10_000,
             &stored_deploys,
-            &rejected_deploy_buffer,
+            &BufferSnapshot::read(&rejected_deploy_buffer).unwrap(),
             &block_store,
             None,
         )
@@ -8527,7 +6935,7 @@ mod tests {
             300,
             10_000,
             &stored_deploys,
-            &rejected_deploy_buffer,
+            &BufferSnapshot::read(&rejected_deploy_buffer).unwrap(),
             &block_store,
             None,
         )
@@ -8640,7 +7048,7 @@ mod tests {
             301,
             10_000,
             &stored_deploys,
-            &rejected_deploy_buffer,
+            &BufferSnapshot::read(&rejected_deploy_buffer).unwrap(),
             &block_store,
             None,
         )
@@ -8734,7 +7142,7 @@ mod tests {
             300,
             10_000,
             &stored_deploys,
-            &rejected_deploy_buffer,
+            &BufferSnapshot::read(&rejected_deploy_buffer).unwrap(),
             &block_store,
             None,
         )

@@ -182,7 +182,10 @@ fn node(
             .map(|(signature, body)| CostSignedTerm {
                 body,
                 signature,
-                held_price: None,
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                // held_price: None,
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
             })
             .collect(),
         cost_stacks: stacks,
@@ -580,9 +583,12 @@ fn deep_term(depth: usize) -> Par {
         match level % 6 {
             0 => outer.cost_signed_terms.push(CostSignedTerm {
                 // Added by G3 (DR-135, S3b): a surface signed term.
-                held_price: None,
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                // held_price: None,
                 body: Some(par),
                 signature: Some(ground(u8::try_from(level / 6 % 4).expect("small tag"))),
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
             }),
             1 => outer.news.push(New {
                 bind_count: 0,

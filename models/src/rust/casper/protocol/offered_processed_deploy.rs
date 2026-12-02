@@ -2,11 +2,11 @@ use crate::casper::{event_proto, EventProto, ProcessedDeployProto};
 use crate::rhoapi::PCost;
 use crate::rust::casper::protocol::casper_message::{ConsumeEvent, Event, ProduceEvent};
 use crate::rust::cost_protocol_limits::offered_funded_v6_limits;
-use crate::rust::deploy_envelope::{
-    DeployEnvelope, DeployEnvelopeFormat, DeployEnvelopeLimits, DeployEnvelopeRef,
-};
-use crate::rust::native_cost_evidence::{NativeCostEvidenceV1, NativeCostFailureClass};
-use crate::rust::native_wallet_receipt::{NativeWalletReceiptLimits, NativeWalletReceiptV1};
+// Changed by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections 1 and
+// 3.3; settled points: the branch's evidence-bearing body gives way, the ordered entry stays): the
+// evidence and wallet receipt types leave this file. It was:
+// git show 14b867d52:models/src/rust/casper/protocol/offered_processed_deploy.rs | sed -n '5,10p'
+use crate::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeFormat, DeployEnvelopeLimits};
 use crate::rust::phlo_wire::PhloWireLimits;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -15,29 +15,47 @@ pub struct OfferedProcessedDeploy {
     cost: PCost,
     deploy_log: Vec<Event>,
     is_failed: bool,
-    native_cost_evidence: Vec<u8>,
+    // Retired by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections 1
+    // and 3.3; settled points): the evidence bytes of the evidence-bearing body. An ordered entry
+    // has none. Restore:
+    // git show 14b867d52:models/src/rust/casper/protocol/offered_processed_deploy.rs | sed -n '18,18p'
     evidence_limits: PhloWireLimits,
 }
 
 impl OfferedProcessedDeploy {
-    pub fn new(
-        envelope: DeployEnvelope,
-        cost: PCost,
-        deploy_log: Vec<Event>,
-        is_failed: bool,
-        native_cost_evidence: Vec<u8>,
-        limits: PhloWireLimits,
-    ) -> Result<Self, String> {
-        let result = Self {
+    // Retired by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections 1
+    // and 3.3; settled points): the constructor of the evidence-bearing body. Restore:
+    // git show 14b867d52:models/src/rust/casper/protocol/offered_processed_deploy.rs | sed -n '23,42p'
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 4, note 30695 item 3): the entry
+    /// of a protocol-6 block body. The block orders the v6.1 envelope before it runs, so the
+    /// entry has cost 0, an empty log, no failure and no cost evidence. The block's V6Body
+    /// records hold the results.
+    pub fn ordered(envelope: DeployEnvelope) -> Result<Self, String> {
+        if envelope.format() != DeployEnvelopeFormat::OfferedFunded {
+            return Err("an ordered body entry requires an offered envelope".to_string());
+        }
+        Ok(Self {
             envelope,
-            cost,
-            deploy_log,
-            is_failed,
-            native_cost_evidence,
-            evidence_limits: limits,
-        };
-        result.validate(limits)?;
-        Ok(result)
+            cost: PCost { cost: 0 },
+            deploy_log: Vec::new(),
+            is_failed: false,
+            // Retired by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md
+            // sections 1 and 3.3; settled points): the empty evidence of an ordered entry; the
+            // field retires. Restore:
+            // sed -n '56,56p' ~/.claude/plans/ca-merge-d123-pre-apply/models__src__rust__casper__protocol__offered_processed_deploy.rs
+            evidence_limits: offered_funded_v6_limits().evidence,
+        })
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 4, note 30695 item 3): whether
+    /// this entry is an ordered protocol-6 body entry.
+    pub fn is_ordered(&self) -> bool {
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections
+        // 1 and 3.3; settled points): the evidence field retires, so an entry is ordered when it
+        // has cost 0, an empty log and no failure. It was:
+        // sed -n '64,67p' ~/.claude/plans/ca-merge-d123-pre-apply/models__src__rust__casper__protocol__offered_processed_deploy.rs
+        self.cost.cost == 0 && self.deploy_log.is_empty() && !self.is_failed
     }
 
     pub fn envelope(&self) -> &DeployEnvelope { &self.envelope }
@@ -46,64 +64,32 @@ impl OfferedProcessedDeploy {
 
     pub fn deploy_log(&self) -> &[Event] { &self.deploy_log }
 
-    pub fn native_cost_evidence_bytes(&self) -> &[u8] { &self.native_cost_evidence }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections 1
+    // and 3.3; settled points): the accessor of the retired evidence bytes. Its callers were two
+    // report tests, which now check the receipt of the record entry. Restore:
+    // git show 14b867d52:models/src/rust/casper/protocol/offered_processed_deploy.rs | sed -n '49,50p'
 
     pub fn is_failed(&self) -> bool { self.is_failed }
 
     pub fn identity_bytes(&self) -> &[u8] { self.envelope.identity().as_bytes() }
 
-    pub fn evidence(&self, limits: PhloWireLimits) -> Result<NativeCostEvidenceV1<'_>, String> {
-        let evidence = NativeCostEvidenceV1::decode(&self.native_cost_evidence, limits)
-            .map_err(|error| error.to_string())?;
-        if self.envelope.format() != DeployEnvelopeFormat::OfferedFunded {
-            return Err("processed funded deploy requires an offered envelope".to_string());
-        }
-        let DeployEnvelopeRef::OfferedFunded(signed) = self.envelope.view() else {
-            unreachable!("offered format checked")
-        };
-        if evidence.envelope_commitment.as_slice() != self.envelope.identity().as_bytes()
-            || i64::try_from(evidence.phlo_limit).ok() != Some(signed.data.phlo_limit())
-            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): both prices are dev's token
-            // amounts, so they compare directly. The line was
-            // `|| i64::try_from(evidence.phlo_price).ok() != Some(signed.data.phlo_price())`.
-            || evidence.phlo_price != signed.data.phlo_price()
-            || evidence.phlo_used != self.cost.cost
-            || (evidence.failure_class == NativeCostFailureClass::UserFailure) != self.is_failed
-        {
-            return Err(
-                "processed funded deploy differs from its signed offer or evidence".to_string(),
-            );
-        }
-        let protocol = offered_funded_v6_limits();
-        evidence
-            .decoded_sections(protocol.funding_case, protocol.prepaid_delta)
-            .map_err(|error| error.to_string())?;
-        let wallet =
-            NativeWalletReceiptV1::decode(evidence.wallet_settlement, NativeWalletReceiptLimits {
-                wire: PhloWireLimits {
-                    total_bytes: limits.field_bytes,
-                    field_bytes: limits.field_bytes,
-                },
-                payers: protocol.envelope.payload.funding.sources,
-            })
-            .map_err(|error| error.to_string())?;
-        let resource_rev = evidence.resource_rev().map_err(|error| error.to_string())?;
-        if wallet.resource_rev != resource_rev
-            || wallet.fee_rev != evidence.fee_rev
-            || wallet.rev_spent().map_err(|error| error.to_string())?
-                != evidence.rev_spent().map_err(|error| error.to_string())?
-        {
-            return Err(
-                "processed funded deploy wallet receipt differs from cost evidence".to_string(),
-            );
-        }
-        Ok(evidence)
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections 1
+    // and 3.3; settled points): the native cost evidence of the evidence-bearing body, with its
+    // wallet-receipt cross-check. Restore:
+    // git show 14b867d52:models/src/rust/casper/protocol/offered_processed_deploy.rs | sed -n '55,102p'
 
-    pub fn validate(&self, limits: PhloWireLimits) -> Result<(), String> {
+    pub fn validate(&self, _limits: PhloWireLimits) -> Result<(), String> {
         check_event_log(&self.deploy_log)?;
-        self.evidence(limits)?;
-        Ok(())
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 and D.3; settled points): only an
+        // ordered protocol-6 body entry is valid; the evidence-bearing body gives way. It was:
+        // sed -n '130,142p' ~/.claude/plans/ca-merge-d123-pre-apply/models__src__rust__casper__protocol__offered_processed_deploy.rs
+        match (self.is_ordered(), self.envelope.format()) {
+            (true, DeployEnvelopeFormat::OfferedFunded) => Ok(()),
+            (true, _) => Err("an ordered body entry requires an offered envelope".to_string()),
+            (false, _) => {
+                Err("a processed funded deploy must be an ordered body entry".to_string())
+            }
+        }
     }
 
     pub fn from_proto(
@@ -134,18 +120,30 @@ impl OfferedProcessedDeploy {
             .into_iter()
             .map(Event::from_proto)
             .collect::<Result<Vec<_>, _>>()?;
-        let native_cost_evidence = proto
-            .native_cost_evidence
-            .ok_or_else(|| "processed funded deploy requires native cost evidence".to_string())?;
-        let native_cost_evidence = native_cost_evidence.to_vec();
-        Self::new(
-            envelope,
-            cost,
-            deploy_log,
-            proto.errored,
-            native_cost_evidence,
-            evidence_limits,
-        )
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 4, note 30695 item 3): an
+        // entry without evidence is an ordered protocol-6 body entry, and it must have cost 0, an
+        // empty log and no failure. Present evidence must not be empty, so each entry has one
+        // encoding. The lines were:
+        // let native_cost_evidence = proto
+        //     .native_cost_evidence
+        //     .ok_or_else(|| "processed funded deploy requires native cost evidence".to_string())?;
+        // let native_cost_evidence = native_cost_evidence.to_vec();
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 and D.3; settled points; review
+        // decision F11): an entry that carries native cost evidence no longer decodes. Nodes on one
+        // binary agree, and P-WIRE already makes the data directories of the pre-merge branch
+        // unreadable. An entry without evidence is an ordered protocol-6 body entry. It was:
+        // sed -n '180,199p' ~/.claude/plans/ca-merge-d123-pre-apply/models__src__rust__casper__protocol__offered_processed_deploy.rs
+        match proto.native_cost_evidence {
+            None if cost.cost == 0 && deploy_log.is_empty() && !proto.errored => {
+                Self::ordered(envelope)
+            }
+            None => {
+                Err("an ordered body entry has cost 0, an empty log and no failure".to_string())
+            }
+            Some(_) => Err(
+                "a processed funded deploy with native cost evidence is not decodable".to_string(),
+            ),
+        }
     }
 
     pub fn to_proto_verified(&self) -> ProcessedDeployProto {
@@ -157,7 +155,14 @@ impl OfferedProcessedDeploy {
             deploy_log: self.deploy_log.iter().map(Event::to_proto).collect(),
             errored: self.is_failed,
             system_deploy_error: String::new(),
-            native_cost_evidence: Some(self.native_cost_evidence.clone().into()),
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 4, note 30695 item 3):
+            // an ordered entry has no evidence field. The line was
+            // `native_cost_evidence: Some(self.native_cost_evidence.clone().into()),`.
+            // Changed by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md
+            // sections 1 and 3.3; settled points): an entry has no evidence; the wire field stays
+            // (ruling 3). It was:
+            // sed -n '214,217p' ~/.claude/plans/ca-merge-d123-pre-apply/models__src__rust__casper__protocol__offered_processed_deploy.rs
+            native_cost_evidence: None,
         }
     }
 

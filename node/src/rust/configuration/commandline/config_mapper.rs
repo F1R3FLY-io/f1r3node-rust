@@ -334,6 +334,7 @@ impl ConfigMapper<Options> for NodeConf {
                 self.casper.genesis_ceremony.ceremony_master_mode = true;
             }
             Self::try_override_value(&mut self.casper.min_phlo_price, run.min_phlo_price);
+            Self::try_override_value(&mut self.casper.max_phlo_limit, run.max_phlo_limit);
 
             // Mergeable channel GC overrides
             if run.disable_mergeable_channel_gc {
@@ -509,6 +510,7 @@ mod tests {
         "--synchrony-constraint-threshold=111111",
         "--height-constraint-threshold=111111",
         "--max-user-deploys-per-block=777777",
+        "--max-phlo-limit=888888",
         "--frrd-max-peer-queue-size=111111",
         "--frrd-give-up-after-skipped=111111",
         "--frrd-drop-peer-after-retries=111111",
@@ -608,6 +610,18 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn test_parse_args_non_positive_max_phlo_limit_rejected() {
+        for value in ["0", "-1"] {
+            let arg = format!("--max-phlo-limit={value}");
+            let err = Options::try_parse_from(["rnode", "run", &arg])
+                .err()
+                .expect("a non-positive --max-phlo-limit must fail clap parse")
+                .to_string();
+            assert!(err.contains(&format!("{value} is not in 1..")), "{err}");
         }
     }
 
@@ -712,6 +726,7 @@ mod tests {
                 dev_mode: true,
                 deployer_private_key: Some("test-key".to_string()),
                 min_phlo_price: Some((1).into()),
+                max_phlo_limit: Some(888888),
                 ceremony_master_mode: false,
                 enable_mergeable_channel_gc: false,
                 disable_mergeable_channel_gc: false,
@@ -850,6 +865,7 @@ mod tests {
                     native_token_name: "F1R3CAP".to_string(),
                     native_token_symbol: "F1R3".to_string(),
                     native_token_decimals: 8,
+                    protocol_version: casper::rust::casper_conf::default_protocol_version(),
                 },
                 genesis_ceremony: casper::rust::casper_conf::GenesisCeremony {
                     required_signatures: 0,
@@ -860,6 +876,7 @@ mod tests {
                     ceremony_master_mode: false,
                 },
                 min_phlo_price: (1).into(),
+                max_phlo_limit: 20_000_000,
                 heartbeat_conf: casper::rust::casper_conf::HeartbeatConf {
                     enabled: false,
                     check_interval: Duration::from_secs(30),
@@ -872,12 +889,43 @@ mod tests {
                 mergeable_channels_gc_depth_buffer: 10,
                 enable_block_store_gc: false,
                 enable_history_pruning: false,
+                rejection_search_cap_from_height: None,
+                rejection_search_group_branch_cap:
+                    casper::rust::casper_conf::default_rejection_search_group_branch_cap(),
+                v6_retained_records: casper::rust::casper_conf::default_v6_retained_records(),
+                v6_conservation_audit_interval:
+                    casper::rust::casper_conf::default_v6_conservation_audit_interval(),
+                offer_rejection_log_capacity:
+                    casper::rust::casper_conf::default_offer_rejection_log_capacity(),
+                offer_rejection_reason_bytes:
+                    casper::rust::casper_conf::default_offer_rejection_reason_bytes(),
                 synchrony_recovery_stall_window: Duration::from_secs(60),
                 synchrony_recovery_cooldown: Duration::from_secs(20),
                 synchrony_recovery_max_bypasses: 2,
                 synchrony_finalized_baseline_enabled: true,
                 synchrony_finalized_baseline_max_distance: 2048,
                 max_user_deploys_per_block: 128,
+                finalizer_oracle_cache_justifications:
+                    casper::rust::casper_conf::default_finalizer_oracle_cache_justifications(),
+                finalizer_oracle_cache_self_justifications:
+                    casper::rust::casper_conf::default_finalizer_oracle_cache_self_justifications(),
+                finalizer_oracle_cache_ancestors:
+                    casper::rust::casper_conf::default_finalizer_oracle_cache_ancestors(),
+                finalizer_timeout_reruns:
+                    casper::rust::casper_conf::default_finalizer_timeout_reruns(),
+                finalizer_derivation_budget:
+                    casper::rust::casper_conf::default_finalizer_derivation_budget(),
+                finalizer_step_backstop: casper::rust::casper_conf::default_finalizer_step_backstop(
+                ),
+                finalizer_cursor_max_invalidations:
+                    casper::rust::casper_conf::default_finalizer_cursor_max_invalidations(),
+                deploy_pool_blocks_of_backlog:
+                    casper::rust::casper_conf::default_deploy_pool_blocks_of_backlog(),
+                proposal_pacing_floor_distance:
+                    casper::rust::casper_conf::default_proposal_pacing_floor_distance(),
+                v6_execution_lag_threshold:
+                    casper::rust::casper_conf::default_v6_execution_lag_threshold(),
+                v6_fallback_distance: casper::rust::casper_conf::default_v6_fallback_distance(),
             },
             metrics: crate::rust::configuration::model::Metrics {
                 prometheus: false,
@@ -1085,6 +1133,7 @@ mod tests {
         assert_eq!(default_config.casper.height_constraint_threshold, 111111);
         assert_eq!(default_config.casper.max_user_deploys_per_block, 777777);
         assert_eq!(default_config.casper.min_phlo_price, 1.into());
+        assert_eq!(default_config.casper.max_phlo_limit, 888888);
 
         // Heartbeat configuration
         // --heartbeat-disabled takes precedence over --heartbeat-enabled (both set in test options)

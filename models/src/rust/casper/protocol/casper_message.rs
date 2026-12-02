@@ -31,6 +31,7 @@ pub enum CasperMessage {
     ApprovedBlockRequest(ApprovedBlockRequest),
     BlockApproval(BlockApproval),
     BlockRequest(BlockRequest),
+    BlockPrunedResponse(BlockPrunedResponse),
     ForkChoiceTipRequest(ForkChoiceTipRequest),
     HasBlock(HasBlock),
     HasBlockRequest(HasBlockRequest),
@@ -92,6 +93,10 @@ impl CasperMessage {
 
     pub fn from_block_request(proto: BlockRequestProto) -> Self {
         CasperMessage::BlockRequest(BlockRequest::from_proto(proto))
+    }
+
+    pub fn from_block_pruned_response(proto: BlockPrunedResponseProto) -> Self {
+        CasperMessage::BlockPrunedResponse(BlockPrunedResponse::from_proto(proto))
     }
 
     pub fn from_fork_choice_tip_request(_proto: ForkChoiceTipRequestProto) -> Self {
@@ -203,6 +208,35 @@ impl BlockRequest {
     pub fn from_proto(proto: BlockRequestProto) -> Self { Self { hash: proto.hash } }
 
     pub fn to_proto(self) -> BlockRequestProto { BlockRequestProto { hash: self.hash } }
+}
+
+/// Peer's "this block has been retention-swept past my horizon" answer to a
+/// `BlockRequest`. Mirrors the client-API [`BlockPrunedError`] onto the
+/// peer-to-peer wire so a requester can tell deleted history from a late
+/// delivery. See `BlockPrunedResponseProto` for the field semantics.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockPrunedResponse {
+    pub hash: ByteString,
+    pub block_height: i64,
+    pub prune_floor: i64,
+}
+
+impl BlockPrunedResponse {
+    pub fn from_proto(proto: BlockPrunedResponseProto) -> Self {
+        Self {
+            hash: proto.hash,
+            block_height: proto.block_height,
+            prune_floor: proto.prune_floor,
+        }
+    }
+
+    pub fn to_proto(self) -> BlockPrunedResponseProto {
+        BlockPrunedResponseProto {
+            hash: self.hash,
+            block_height: self.block_height,
+            prune_floor: self.prune_floor,
+        }
+    }
 }
 
 // --- Snapshot chunk-fetch (Wave 3, Phase 7b-1) ---------------
@@ -909,6 +943,7 @@ pub struct BlockCommitment {
     pub applied_from_scope_root: [u8; 32],
     pub merge_base: ByteString,
     pub body_extra_bytes: ByteString,
+    pub v6: Option<V6Body>,
     pub sender: ByteString,
     pub sig_algorithm: String,
     pub seq_num: i32,
@@ -948,6 +983,7 @@ impl BlockCommitment {
             )?,
             merge_base: proto.merge_base,
             body_extra_bytes: proto.body_extra_bytes,
+            v6: proto.v6.map(V6Body::from_proto),
             sender: proto.sender,
             sig_algorithm: proto.sig_algorithm,
             seq_num: proto.seq_num,
@@ -971,6 +1007,7 @@ impl BlockCommitment {
             applied_from_scope_root: root(&self.applied_from_scope_root),
             merge_base: self.merge_base.clone(),
             body_extra_bytes: self.body_extra_bytes.clone(),
+            v6: self.v6.as_ref().map(V6Body::to_proto),
             sender: self.sender.clone(),
             sig_algorithm: self.sig_algorithm.clone(),
             seq_num: self.seq_num,
@@ -1013,6 +1050,42 @@ impl RejectedDeploy {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Attestation {
+    pub block_hash: ByteString,
+    pub root: ByteString,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct V6Body {
+    pub attestation: Option<Attestation>,
+    pub records: Vec<ByteString>,
+}
+
+impl V6Body {
+    pub fn record_bytes(&self) -> usize { self.records.iter().map(ByteString::len).sum() }
+
+    pub fn from_proto(proto: V6BodyProto) -> Self {
+        V6Body {
+            attestation: proto.attestation.map(|a| Attestation {
+                block_hash: a.block_hash,
+                root: a.root,
+            }),
+            records: proto.records,
+        }
+    }
+
+    pub fn to_proto(&self) -> V6BodyProto {
+        V6BodyProto {
+            attestation: self.attestation.as_ref().map(|a| AttestationProto {
+                block_hash: a.block_hash.clone(),
+                root: a.root.clone(),
+            }),
+            records: self.records.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
     pub state: F1r3flyState,
@@ -1022,6 +1095,7 @@ pub struct Body {
     pub extra_bytes: ByteString,
     pub applied_from_scope: Vec<ByteString>,
     pub merge_base: ByteString,
+    pub v6: Option<V6Body>,
 }
 
 impl Body {
@@ -1067,6 +1141,7 @@ impl Body {
             extra_bytes: proto.extra_bytes,
             applied_from_scope: proto.applied_from_scope,
             merge_base: proto.merge_base,
+            v6: proto.v6.map(V6Body::from_proto),
         })
     }
 
@@ -1094,6 +1169,7 @@ impl Body {
             extra_bytes: self.extra_bytes.clone(),
             applied_from_scope: self.applied_from_scope.clone(),
             merge_base: self.merge_base.clone(),
+            v6: self.v6.as_ref().map(V6Body::to_proto),
         }
     }
 }
@@ -2196,6 +2272,7 @@ mod approved_block_tests {
                     extra_bytes: Bytes::new(),
                     applied_from_scope: vec![],
                     merge_base: Bytes::new(),
+                    v6: None,
                 },
                 justifications: vec![],
                 sender: Bytes::new(),
@@ -2423,6 +2500,36 @@ mod tests {
     }
 
     #[test]
+    fn block_pruned_response_round_trip() {
+        let resp = BlockPrunedResponse {
+            hash: Bytes::from_static(b"pruned-hash"),
+            block_height: 12_345,
+            prune_floor: 12_000,
+        };
+        assert_eq!(
+            BlockPrunedResponse::from_proto(resp.clone().to_proto()),
+            resp
+        );
+    }
+
+    #[test]
+    fn block_pruned_response_from_casper_message_dispatch() {
+        let proto = BlockPrunedResponseProto {
+            hash: Bytes::from_static(b"abc"),
+            block_height: 7,
+            prune_floor: 3,
+        };
+        match CasperMessage::from_block_pruned_response(proto.clone()) {
+            CasperMessage::BlockPrunedResponse(resp) => {
+                assert_eq!(resp.hash, proto.hash);
+                assert_eq!(resp.block_height, proto.block_height);
+                assert_eq!(resp.prune_floor, proto.prune_floor);
+            }
+            other => panic!("expected BlockPrunedResponse variant, got {:?}", other),
+        }
+    }
+
+    #[test]
     fn identifier_messages_round_trip() {
         let block_hash_message = BlockHashMessage {
             block_hash: Bytes::from_static(b"hash"),
@@ -2622,6 +2729,7 @@ mod tests {
             applied_from_scope_root: [seed + 4; 32],
             merge_base: Bytes::new(),
             body_extra_bytes: Bytes::new(),
+            v6: None,
             sender: Bytes::from(vec![0x04; 65]),
             sig_algorithm: "secp256k1".to_string(),
             seq_num: 3,
@@ -3201,5 +3309,26 @@ mod tests {
             }
             _ => panic!("expected HasWalPayload variant"),
         }
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use prost::Message;
+
+    use super::*;
+
+    #[test]
+    fn an_event_with_the_reserved_refusal_tag_does_not_decode() {
+        let refusal_tag_four = [0x22u8, 0x00];
+        let proto = EventProto::decode(&refusal_tag_four[..]).unwrap();
+        assert!(proto.event_instance.is_none());
+        assert!(Event::from_proto(proto).is_err());
+        let comm = Event::Consume(ConsumeEvent {
+            channels_hashes: Vec::new(),
+            hash: Default::default(),
+            persistent: false,
+        });
+        assert_eq!(Event::from_proto(comm.to_proto()).unwrap(), comm);
     }
 }

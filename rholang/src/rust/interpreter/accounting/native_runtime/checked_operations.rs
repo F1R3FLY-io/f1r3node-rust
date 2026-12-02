@@ -11,6 +11,10 @@ use thiserror::Error;
 use super::index::NativeIndex;
 use super::operations::sort;
 use super::path_trie::{NativePathTrie, PathId};
+// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; Point 4): the derived firings.
+use super::NativeFiringUsage;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+use super::RefusedEvent;
 use super::{
     InterpreterError, NativeBudgetRecording, NativeObservationLink, NativeOperationRecord,
     NativeOperationSource,
@@ -95,6 +99,14 @@ pub enum NativeOperationJournalError {
     /// Added by G3 (DR-135, S4 review).
     #[error("native COMM attempt records restorations that differ from its peek")]
     Restoration,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format
+    /// F7, M6): the refused event of the recording differs from its truncated rows.
+    #[error("native operation journal truncated rows differ from the refused event")]
+    Truncation,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3, S4): a deferral row or a run
+    /// row breaks the rules of journal V4.
+    #[error("native operation journal deferral or run row is invalid")]
+    Deferral,
 }
 
 pub struct CheckedNativeOperationJournal {
@@ -133,12 +145,51 @@ impl CheckedNativeOperationJournal {
     /// `u128`. The copy keeps no arithmetic.
     pub fn owner_totals(&self) -> Option<OwnerTotals> {
         let ledger = self.budget.owner()?.ledger();
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3; step 5): the sums also
+        // hold the COMM and byte sums of each purse. It was:
+        // Some(OwnerTotals {
+        //     debits: ledger.debits().0.clone(),
+        //     usage: ledger.usage(),
+        //     rev: ledger.rev(),
+        //     table: ledger.table().clone(),
+        // })
+        // Changed by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 G item 6): the
+        // sums also hold the smallest signature of each billed purse. It was:
+        // Some(OwnerTotals {
+        //     debits: ledger.debits().0.clone(),
+        //     usage: ledger.usage(),
+        //     rev: ledger.rev(),
+        //     table: ledger.table().clone(),
+        //     per_purse: ledger.per_purse().clone(),
+        // })
         Some(OwnerTotals {
             debits: ledger.debits().0.clone(),
             usage: ledger.usage(),
             rev: ledger.rev(),
             table: ledger.table().clone(),
+            per_purse: ledger.per_purse().clone(),
+            signatures: ledger.signatures().clone(),
+            // Added by the ca-canary merge of 2026-12-01 (R-21; arbitration of 2026-11-30,
+            // section 3, R21-1).
+            priced_usage: ledger.priced_usage(),
         })
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; Point 4, rev1 :734-746): the
+    /// firings that the fold derived, the granted COMM attempts with a plan in attempt order, or
+    /// none for a journal checked without owner funding. Play and replay read them from the same
+    /// fold of the recording (`MeteredRun.firings`).
+    pub fn firings(&self) -> &[NativeFiringUsage] {
+        match self.budget.owner() {
+            Some(fold) => fold.firings(),
+            None => &[],
+        }
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; Point 3, rev1 :723-732): whether
+    /// a firing of the run ended exhausted, the `firing_exhausted` input of `run_failure`.
+    pub fn any_exhausted(&self) -> bool {
+        self.budget.owner().is_some_and(|fold| fold.any_exhausted())
     }
 }
 
@@ -372,6 +423,9 @@ fn check_link(
                 recording.attempts.len() + index,
             )
         }
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): a run row's link owns no
+        // attempt; the journal check reads it with `check_precharged`.
+        NativeObservationLink::Precharged(_) => return Err(NativeOperationJournalError::Deferral),
     };
     // Changed by C7b (DR-86): the link compares the session and the path ids.
     // work(
@@ -401,6 +455,124 @@ fn check_link(
         end,
         granted,
     })
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): the introduction of the run row
+/// at `position` names the deferral row `deferral`: an earlier row with the same source that
+/// completed `Deferred`, and no other run row names it. The link owns no attempt, so its interval
+/// is empty.
+fn check_precharged(
+    position: usize,
+    deferral: usize,
+    operations: &[NativeOperationRecord],
+    ran: &mut [bool],
+) -> Result<LinkDecision, NativeOperationJournalError> {
+    let row = &operations[position];
+    let target = operations
+        .get(deferral)
+        .filter(|_| deferral < position)
+        .ok_or(NativeOperationJournalError::Deferral)?;
+    if !matches!(
+        target.completion,
+        RSpaceOperationCompletion::Deferred { .. }
+    ) || target.source != row.source
+        || matches!(row.completion, RSpaceOperationCompletion::Deferred { .. })
+    {
+        return Err(NativeOperationJournalError::Deferral);
+    }
+    if std::mem::replace(&mut ran[deferral], true) {
+        return Err(NativeOperationJournalError::Deferral);
+    }
+    Ok(LinkDecision {
+        start: row.budget_start,
+        end: row.budget_start,
+        granted: true,
+    })
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): a deferral row of the firing
+/// `firing`. Its introduction is an Attempt or a Retry, it has no footprint, no predecessors and
+/// no refusals, and attempts[firing] is a granted COMM attempt that comes before the
+/// introduction: before the attempt a, or before the retry's `fresh_before`.
+fn check_deferral(
+    row: &NativeOperationRecord,
+    firing: usize,
+    recording: &NativeBudgetRecording,
+) -> Result<(), NativeOperationJournalError> {
+    let opened = recording.attempts.get(firing).is_some_and(|attempt| {
+        attempt.granted && attempt.occurrence.stage == NativeAttemptStage::Comm
+    });
+    let before = match row.introduction {
+        Some(NativeObservationLink::Attempt(index)) => firing < index,
+        Some(NativeObservationLink::Retry(index)) => recording
+            .retries
+            .get(index)
+            .is_some_and(|retry| firing < retry.fresh_before),
+        Some(NativeObservationLink::Precharged(_)) | None => false,
+    };
+    if !opened
+        || !before
+        || !row.footprint.is_empty()
+        || !row.predecessors.is_empty()
+        || !row.refusals.is_empty()
+    {
+        return Err(NativeOperationJournalError::Deferral);
+    }
+    // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 2 (a)
+    // and (d)): a precharge attempt carries the scope flag of its firing.
+    if let Some(NativeObservationLink::Attempt(index)) = row.introduction {
+        if recording
+            .attempts
+            .get(index)
+            .is_none_or(|attempt| attempt.scope != Some(firing))
+        {
+            return Err(NativeOperationJournalError::Deferral);
+        }
+    }
+    Ok(())
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 2 (c), (d)
+/// and (f)): the run rows agree with the fold's firings. A deferral row's firing is a firing of
+/// the fold. Its precharge is accepted when its attempt took no scope step or the fold accepted
+/// the step, and, for a Retry, when the firing ended within its bound. A run row names only an
+/// accepted precharge of a firing that ended within its bound (`ran`), and without a recorded
+/// limit (`limited` false) each such precharge has exactly one run row.
+fn check_run_rows(
+    operations: &[NativeOperationRecord],
+    budget: &CheckedNativeBudgetEvidence,
+    ran: &[bool],
+    limited: bool,
+) -> Result<(), NativeOperationJournalError> {
+    let fold = budget.owner();
+    let verdicts = fold.map(|fold| fold.firing_verdicts()).unwrap_or_default();
+    for (position, row) in operations.iter().enumerate() {
+        let RSpaceOperationCompletion::Deferred { firing } = row.completion else {
+            continue;
+        };
+        let within = match verdicts.get(&firing) {
+            Some(exhausted) => !exhausted,
+            None => return Err(NativeOperationJournalError::Deferral),
+        };
+        let accepted = match row.introduction {
+            Some(NativeObservationLink::Attempt(index)) => fold
+                .and_then(|fold| fold.scope_step(index))
+                .is_none_or(|step| step.accepted),
+            Some(NativeObservationLink::Retry(_)) => within,
+            Some(NativeObservationLink::Precharged(_)) | None => false,
+        };
+        let ran = ran
+            .get(position)
+            .copied()
+            .ok_or(NativeOperationJournalError::Deferral)?;
+        match (ran, accepted && within, limited) {
+            (true, false, _) | (false, true, false) => {
+                return Err(NativeOperationJournalError::Deferral);
+            }
+            (true, true, _) | (false, true, true) | (false, false, _) => {}
+        }
+    }
+    Ok(())
 }
 
 fn check_dependencies(
@@ -468,16 +640,53 @@ fn check_dependencies(
 //     OwnerTable::new(keyed, binding.table().room())
 //         .map_err(|_| NativeOperationJournalError::OwnerTable)
 // }
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 25; step 5): the record does not
+// carry the funded marks, which the binding recomputes from the pre-state (S3). The table of
+// the record takes the binding's marks of the purses that it lists, so a table that differs
+// from the binding's still fails the comparison of `ReplayOwnerChecks::bind`. It was:
+// fn checked_owner_table(
+//     binding: &OwnerFundingBinding,
+//     entries: &[OwnerTableEntry],
+// ) -> Result<OwnerTable, NativeOperationJournalError> {
+//     recorded_owner_table(
+//         entries,
+//         &|signature| binding.locate(signature),
+//         binding.table().room(),
+//     )
+//     .map_err(|_| NativeOperationJournalError::OwnerTable)
+// }
+// Changed by the ca-canary merge of 2026-11-28 (group C, option G; C1 owner-table switch;
+// recording-format revision 2, F10 G item 3): the record carries the custody key and the funded
+// byte of each entry, so the fold's table is the recorded table with the binding's room, and the
+// comparison of `ReplayOwnerChecks::bind` holds by construction when the binding binds the same
+// record. It was:
+// fn checked_owner_table(
+//     binding: &OwnerFundingBinding,
+//     entries: &[OwnerTableEntry],
+// ) -> Result<OwnerTable, NativeOperationJournalError> {
+//     let table = recorded_owner_table(
+//         entries,
+//         &|signature| binding.locate(signature),
+//         binding.table().room(),
+//     )
+//     .map_err(|_| NativeOperationJournalError::OwnerTable)?;
+//     let funded = binding
+//         .table()
+//         .funded()
+//         .iter()
+//         .filter(|custody| table.get(custody).is_some())
+//         .copied()
+//         .collect();
+//     table
+//         .with_funded(funded)
+//         .map_err(|_| NativeOperationJournalError::OwnerTable)
+// }
 fn checked_owner_table(
     binding: &OwnerFundingBinding,
-    entries: &[OwnerTableEntry],
+    entries: &[([u8; 32], OwnerTableEntry)],
 ) -> Result<OwnerTable, NativeOperationJournalError> {
-    recorded_owner_table(
-        entries,
-        &|signature| binding.locate(signature),
-        binding.table().room(),
-    )
-    .map_err(|_| NativeOperationJournalError::OwnerTable)
+    recorded_owner_table(entries, binding.table().room())
+        .map_err(|_| NativeOperationJournalError::OwnerTable)
 }
 
 // Changed by G3 (DR-135, S4 review): the restorations of a peek COMM come
@@ -555,7 +764,10 @@ fn check_restorations(
     let Some(comm) = row.comm.as_ref() else {
         return Ok(());
     };
-    let NativeObservationLink::Attempt(index) = comm.observation else {
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): a source-only
+    // COMM has no attempt. It was:
+    // let NativeObservationLink::Attempt(index) = comm.observation else {
+    let Some(NativeObservationLink::Attempt(index)) = comm.observation else {
         return Ok(());
     };
     let attempt = recording
@@ -584,14 +796,121 @@ fn check_restorations(
 /// and in order. Each consume source is refused once. A consume row is
 /// refused at most once and stays stored. Each refusal of a produce row
 /// holds the produce of the row.
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7,
+/// M6): whether the introduction or the COMM `link` was granted in `recording`. A retry repeats
+/// an accepted attempt.
+fn link_granted(recording: &NativeBudgetRecording, link: Option<NativeObservationLink>) -> bool {
+    match link {
+        Some(NativeObservationLink::Attempt(index)) => recording
+            .attempts
+            .get(index)
+            .is_some_and(|attempt| attempt.granted),
+        Some(NativeObservationLink::Retry(_)) => true,
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): a run row's link names a
+        // deferral row with a granted introduction.
+        Some(NativeObservationLink::Precharged(_)) => true,
+        None => false,
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7):
+/// whether a row is truncated: it has no introduction, a source-only COMM, or a granted
+/// introduction and no COMM and completes `Rejected`.
+fn is_truncated(row: &NativeOperationRecord, recording: &NativeBudgetRecording) -> bool {
+    row.introduction.is_none()
+        || row
+            .comm
+            .as_ref()
+            .is_some_and(|comm| comm.observation.is_none())
+        || (row.comm.is_none()
+            && matches!(row.completion, RSpaceOperationCompletion::Rejected)
+            && link_granted(recording, row.introduction))
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7,
+/// M6): the named row of the refused event has the state that its event leaves (revision 2,
+/// section 2, the table of cross-checks), and no other truncated row is one of its predecessors.
+/// A refused start names no row; replay checks it after the drain.
+fn check_refused_event(
+    operations: &[NativeOperationRecord],
+    recording: &NativeBudgetRecording,
+) -> Result<(), NativeOperationJournalError> {
+    let Some(event) = recording.limit else {
+        return Ok(());
+    };
+    let named = match event {
+        RefusedEvent::Start { .. } => return Ok(()),
+        RefusedEvent::Attempt { row, .. }
+        | RefusedEvent::Refusal { row }
+        | RefusedEvent::CommSource { row } => row,
+    };
+    let row = operations
+        .get(named)
+        .ok_or(NativeOperationJournalError::Truncation)?;
+    let rejected = matches!(row.completion, RSpaceOperationCompletion::Rejected);
+    let granted = link_granted(recording, row.introduction);
+    let source_only = row
+        .comm
+        .as_ref()
+        .is_some_and(|comm| comm.observation.is_none());
+    let introduction_stage = match row.source {
+        NativeOperationSource::Produce(_) => NativeAttemptStage::ProduceIntroduction,
+        NativeOperationSource::Consume(_) => NativeAttemptStage::ConsumeIntroduction,
+    };
+    let agrees = match event {
+        RefusedEvent::Attempt {
+            stage: NativeAttemptStage::Comm,
+            ..
+        } => source_only,
+        RefusedEvent::Attempt { stage, .. } => {
+            stage == introduction_stage && row.introduction.is_none()
+        }
+        RefusedEvent::Refusal { .. } => granted && source_only && rejected,
+        RefusedEvent::CommSource { .. } => granted && row.comm.is_none() && rejected,
+        RefusedEvent::Start { .. } => true,
+    };
+    if !agrees
+        || row.predecessors.iter().any(|&predecessor| {
+            predecessor != named
+                && operations
+                    .get(predecessor)
+                    .is_some_and(|other| is_truncated(other, recording))
+        })
+    {
+        return Err(NativeOperationJournalError::Truncation);
+    }
+    Ok(())
+}
+
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; L1): a Produce row
+// may carry refusals with `Rejected` under a refused event. It was:
+// fn check_refusals(
+//     row: &NativeOperationRecord,
+//     comm: Option<&LinkDecision>,
+// ) -> Result<(), NativeOperationJournalError> {
 fn check_refusals(
     row: &NativeOperationRecord,
     comm: Option<&LinkDecision>,
+    limited: bool,
 ) -> Result<(), NativeOperationJournalError> {
     if row.refusals.is_empty() {
         return Ok(());
     }
     match (&row.source, row.completion) {
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; L1): a
+        // truncated Produce row keeps the refusals before its refused event. A consume's
+        // truncations carry none.
+        (NativeOperationSource::Produce(produce), RSpaceOperationCompletion::Rejected)
+            if limited =>
+        {
+            if row
+                .refusals
+                .iter()
+                .any(|refusal| !refusal.source.produces.contains(produce))
+            {
+                return Err(NativeOperationJournalError::Refusal);
+            }
+        }
         (NativeOperationSource::Consume(_), RSpaceOperationCompletion::Stored) => {
             if row.refusals.len() > 1 {
                 return Err(NativeOperationJournalError::Refusal);
@@ -722,6 +1041,9 @@ impl NativePhloExecutionContract<'_> {
             }
         }
         let mut owned = vec![false; publication_count];
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): the deferral rows that a
+        // run row names.
+        let mut ran = vec![false; operations.len()];
         let mut operation_ids = NativeIndex::default();
         let mut last = NativeIndex::default();
         let mut previous_start = 0;
@@ -760,43 +1082,154 @@ impl NativePhloExecutionContract<'_> {
                 NativeOperationSource::Produce(_) => NativeAttemptStage::ProduceIntroduction,
                 NativeOperationSource::Consume(_) => NativeAttemptStage::ConsumeIntroduction,
             };
-            let intro = check_link(row, row.introduction, stage, recording, &mut owned)?;
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording
+            // format F7): under a refused event, a rejected row may lack its introduction, or its
+            // COMM after a granted introduction, or keep a source-only COMM. It was:
+            // let intro = check_link(row, row.introduction, stage, recording, &mut owned)?;
+            // let comm = row
+            //     .comm
+            //     .as_ref()
+            //     .map(|comm| {
+            //         check_link(
+            //             row,
+            //             comm.observation,
+            //             NativeAttemptStage::Comm,
+            //             recording,
+            //             &mut owned,
+            //         )
+            //     })
+            //     .transpose()?;
+            // if comm.as_ref().is_some_and(|comm| intro.end > comm.start) {
+            //     return Err(NativeOperationJournalError::Stage);
+            // }
+            // let valid = matches!(
+            //     (
+            //         intro.granted,
+            //         comm.as_ref().map(|comm| comm.granted),
+            //         row.completion
+            //     ),
+            //     (true, None, RSpaceOperationCompletion::Stored)
+            //         | (true, Some(true), RSpaceOperationCompletion::Matched)
+            //         | (false, None, RSpaceOperationCompletion::Rejected)
+            //         | (true, Some(false), RSpaceOperationCompletion::Rejected)
+            //         // Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5;
+            //         // recording format F6): a native-store row has a granted introduction
+            //         // and no COMM.
+            //         | (true, None, RSpaceOperationCompletion::NativeStored)
+            // );
+            // Changed by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): the introduction of a
+            // run row names its deferral row and owns no attempt. It was:
+            // let intro = row
+            //     .introduction
+            //     .map(|link| check_link(row, link, stage, recording, &mut owned))
+            //     .transpose()?;
+            let intro = match row.introduction {
+                Some(NativeObservationLink::Precharged(deferral)) => {
+                    Some(check_precharged(position, deferral, &operations, &mut ran)?)
+                }
+                link => link
+                    .map(|link| check_link(row, link, stage, recording, &mut owned))
+                    .transpose()?,
+            };
             let comm = row
                 .comm
                 .as_ref()
-                .map(|comm| {
-                    check_link(
-                        row,
-                        comm.observation,
-                        NativeAttemptStage::Comm,
-                        recording,
-                        &mut owned,
-                    )
-                })
+                .and_then(|comm| comm.observation)
+                .map(|link| check_link(row, link, NativeAttemptStage::Comm, recording, &mut owned))
                 .transpose()?;
-            if comm.as_ref().is_some_and(|comm| intro.end > comm.start) {
-                return Err(NativeOperationJournalError::Stage);
+            let source_only = row
+                .comm
+                .as_ref()
+                .is_some_and(|comm| comm.observation.is_none());
+            if let (Some(intro), Some(comm)) = (intro.as_ref(), comm.as_ref()) {
+                if intro.end > comm.start {
+                    return Err(NativeOperationJournalError::Stage);
+                }
             }
+            let limited = recording.limit.is_some();
             let valid = matches!(
                 (
-                    intro.granted,
+                    intro.as_ref().map(|intro| intro.granted),
                     comm.as_ref().map(|comm| comm.granted),
-                    row.completion
+                    source_only,
+                    row.completion,
+                    limited
                 ),
-                (true, None, RSpaceOperationCompletion::Stored)
-                    | (true, Some(true), RSpaceOperationCompletion::Matched)
-                    | (false, None, RSpaceOperationCompletion::Rejected)
-                    | (true, Some(false), RSpaceOperationCompletion::Rejected)
+                (
+                    Some(true),
+                    None,
+                    false,
+                    RSpaceOperationCompletion::Stored,
+                    _
+                ) | (
+                    Some(true),
+                    Some(true),
+                    false,
+                    RSpaceOperationCompletion::Matched,
+                    _
+                ) | (
+                    Some(false),
+                    None,
+                    false,
+                    RSpaceOperationCompletion::Rejected,
+                    _
+                ) | (
+                    Some(true),
+                    Some(false),
+                    false,
+                    RSpaceOperationCompletion::Rejected,
+                    _
+                ) | (
+                    Some(true),
+                    None,
+                    false,
+                    RSpaceOperationCompletion::NativeStored,
+                    _
+                ) | (
+                    Some(true),
+                    None,
+                    false,
+                    RSpaceOperationCompletion::Deferred { .. },
+                    _
+                ) | (None, None, false, RSpaceOperationCompletion::Rejected, true)
+                    | (
+                        Some(true),
+                        None,
+                        _,
+                        RSpaceOperationCompletion::Rejected,
+                        true
+                    )
             );
             if !valid {
                 return Err(NativeOperationJournalError::Lifecycle);
             }
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5; recording format
+            // F6): a native-store row has a Produce source.
+            if row.completion == RSpaceOperationCompletion::NativeStored
+                && !matches!(row.source, NativeOperationSource::Produce(_))
+            {
+                return Err(NativeOperationJournalError::Lifecycle);
+            }
             // Added by G3 (DR-135, S4): the refused COMMs of the row (R7).
-            check_refusals(row, comm.as_ref())?;
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; L1): the
+            // check knows whether the recording names a refused event. It was:
+            // check_refusals(row, comm.as_ref())?;
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3).
+            if let RSpaceOperationCompletion::Deferred { firing } = row.completion {
+                check_deferral(row, firing, recording)?;
+            }
+            check_refusals(row, comm.as_ref(), limited)?;
             // Added by G3 (DR-135, S4 review): the restorations of its COMM.
             check_restorations(row, recording, binding.is_some())?;
             check_dependencies(position, &operations, &mut last)?;
         }
+        // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 2 (c),
+        // (d) and (f)): a run row names an accepted precharge of a firing that ended within its
+        // bound, and without a recorded limit each such precharge has its run row (S1).
+        check_run_rows(&operations, &budget, &ran, recording.limit.is_some())?;
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format
+        // F7, M6): the truncated rows agree with the refused event.
+        check_refused_event(&operations, recording)?;
         if owned.iter().any(|owned| !owned) {
             return Err(NativeOperationJournalError::Ownership);
         }

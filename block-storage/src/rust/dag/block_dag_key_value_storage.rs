@@ -46,7 +46,7 @@ use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreMana
 use shared::rust::blocking::in_blocking;
 use shared::rust::dag::observation_work::{NoopWork, WorkKind, WorkMeter};
 use shared::rust::store::atomic_store::AtomicStoreGroup;
-use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
+use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError, MissingBlockContext};
 use shared::rust::store::key_value_typed_store::KeyValueTypedStore;
 use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
 use shared::rust::store::soak_snapshot::SnapshotError;
@@ -56,10 +56,12 @@ use super::block_metadata_store::BlockMetadataStore;
 use super::carrier_index::CarrierIndex;
 use super::dag_gc_store::DagGcStore;
 use super::dag_history_index::{DagHistoryIndex, HistoryPage};
-use super::dag_persistence::DagPersistence;
+use super::dag_persistence::{DagPersistence, FINALIZATION_MARKERS, FINALIZATION_POINTER};
 use super::deploy_lifecycle_types::{
     DeployLifecycleTables, LifecycleEvent, LifecycleEventKind, LifecycleEvents, TerminalRecord,
 };
+
+pub const V6_EXECUTOR_STATE_DB: &str = "v6-executor-state";
 
 pub type DeployId = shared::rust::ByteString;
 
@@ -364,6 +366,27 @@ impl KeyValueDagRepresentation {
         })
     }
     pub fn lookup(&self, block_hash: &BlockHash) -> Result<Option<BlockMetadata>, KvStoreError> {
+        self.lookup_in(&self.block_metadata_index.read(), block_hash)
+    }
+
+    /// Metadata of every block, read under one hold of the metadata index, so
+    /// no finalization lands between two of the reads.
+    pub fn lookup_many(
+        &self,
+        block_hashes: &[BlockHash],
+    ) -> Result<Vec<Option<BlockMetadata>>, KvStoreError> {
+        let block_metadata_index = self.block_metadata_index.read();
+        block_hashes
+            .iter()
+            .map(|block_hash| self.lookup_in(&block_metadata_index, block_hash))
+            .collect()
+    }
+
+    fn lookup_in(
+        &self,
+        block_metadata_index: &BlockMetadataStore,
+        block_hash: &BlockHash,
+    ) -> Result<Option<BlockMetadata>, KvStoreError> {
         let expected = if let Some(history) = &self.history {
             if block_hash.len() != block_hash::LENGTH {
                 return Ok(None);
@@ -387,16 +410,12 @@ impl KeyValueDagRepresentation {
             }
             None
         };
-        let metadata = self
-            .block_metadata_index
-            .read()
-            .get(block_hash)?
-            .ok_or_else(|| {
-                KvStoreError::KeyNotFound(format!(
-                    "published block metadata missing: {}",
-                    hex::encode(block_hash)
-                ))
-            })?;
+        let metadata = block_metadata_index.get(block_hash)?.ok_or_else(|| {
+            KvStoreError::KeyNotFound(format!(
+                "published block metadata missing: {}",
+                hex::encode(block_hash)
+            ))
+        })?;
         if let Some((height, invalid)) = expected {
             if metadata.block_hash != *block_hash
                 || metadata.block_number != height
@@ -1337,6 +1356,7 @@ pub struct BlockDagKeyValueStorage {
     pub(crate) global_lock: Arc<PlRwLock<()>>,
     pub(crate) latest_messages_index: KeyValueTypedStoreImpl<ValidatorSerde, BlockHashSerde>,
     pub(crate) block_metadata_index: Arc<PlRwLock<BlockMetadataStore>>,
+    pub(crate) store_mirror: Arc<PlRwLock<DagStoreMirror>>,
     /// Memoized justification-derived floor per block (block hash -> floor hash).
     pub(crate) floor_index: KeyValueTypedStoreImpl<BlockHashSerde, BlockHashSerde>,
     /// Memoized per-block finalized frontier (see `KeyValueDagRepresentation::frontier_index`).
@@ -1350,7 +1370,7 @@ pub struct BlockDagKeyValueStorage {
     pub(crate) dag_generation: Arc<AtomicU64>,
     /// Lower bound on `fault_tolerance_value` across `finalized_block_set`,
     /// held as `f32` bits (`f32::to_bits` / `from_bits`) so it fits an atomic.
-    /// `propagate_ft_to_finalized_blocks` reads it to skip a scan that could
+    /// `propagate_ft_locked` reads it to skip a scan that could
     /// only raise blocks already at or above `ft_value`.
     ///
     /// The invariant is one-sided: too LOW costs one needless scan, too HIGH
@@ -1360,7 +1380,7 @@ pub struct BlockDagKeyValueStorage {
     ///
     /// Both writers hold `global_lock` exclusively — the lowering in
     /// `record_directly_finalized`'s persist closure and the raise at the end
-    /// of `propagate_ft_to_finalized_blocks`. That is what makes `Relaxed`
+    /// of `propagate_ft_locked`. That is what makes `Relaxed`
     /// sufficient here; a reader outside the lock would need stronger
     /// ordering, and could observe a stale-high bound.
     pub(crate) ft_lower_bound: Arc<AtomicU32>,
@@ -1370,9 +1390,35 @@ pub struct BlockDagKeyValueStorage {
     /// LEARN it — hash only, never the block — during restore. Consumers
     /// that need a network-uniform genesis sentinel read this register.
     pub(crate) genesis_hash_index: KeyValueTypedStoreImpl<String, BlockHashSerde>,
+    pub(crate) commit_marker_index: KeyValueTypedStoreImpl<
+        Vec<u8>,
+        crate::rust::dag::finalization_commit::FinalizationCommitMarker,
+    >,
+    pub(crate) lfb_pointer_index:
+        KeyValueTypedStoreImpl<String, crate::rust::dag::finalization_commit::LfbPointer>,
+    pub(crate) v6_executor_state: Arc<dyn KeyValueStore>,
     /// Receives the hash of every block this storage inserts, in every mode,
     /// once the block is visible in the DAG.
     insert_observer: Arc<OnceLock<mpsc::UnboundedSender<BlockHash>>>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct DagStoreMirror {
+    latest: imbl::HashMap<Validator, BlockHash>,
+}
+
+impl DagStoreMirror {
+    fn load(
+        latest_messages_index: &KeyValueTypedStoreImpl<ValidatorSerde, BlockHashSerde>,
+    ) -> Result<Self, KvStoreError> {
+        Ok(Self {
+            latest: latest_messages_index
+                .to_map()?
+                .into_iter()
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect(),
+        })
+    }
 }
 
 impl BlockDagKeyValueStorage {
@@ -1534,6 +1580,25 @@ impl BlockDagKeyValueStorage {
         Self::new_with_hot_window(kvm, 1024).await
     }
 
+    pub const METADATA_SCHEMA: &'static [u8] = b"token-amount-v1";
+
+    pub async fn ensure_metadata_schema(
+        kvm: &mut (impl KeyValueStoreManager + ?Sized),
+    ) -> Result<(), KvStoreError> {
+        let schema_store = kvm.store("block-metadata-schema".to_string()).await?;
+        let schema_key = b"version".to_vec();
+        schema_store.put_one_if_absent(schema_key.clone(), Self::METADATA_SCHEMA.to_vec())?;
+        match schema_store.get_one(&schema_key)? {
+            Some(schema) if schema == Self::METADATA_SCHEMA => Ok(()),
+            other => Err(KvStoreError::InvalidArgument(format!(
+                "Incompatible block metadata schema {:?}; this node reads {:?}. Use an \
+                 explicitly migrated or fresh data directory.",
+                other.map(|schema| String::from_utf8_lossy(&schema).into_owned()),
+                String::from_utf8_lossy(Self::METADATA_SCHEMA),
+            ))),
+        }
+    }
+
     pub async fn new_with_hot_window(
         kvm: &mut (impl KeyValueStoreManager + ?Sized),
         hot_window: i64,
@@ -1567,10 +1632,13 @@ impl BlockDagKeyValueStorage {
         let lifecycle_tables =
             DeployLifecycleTables::new(lifecycle_events_kv_store, lifecycle_terminal_kv_store);
 
+        let v6_executor_state = kvm.store(V6_EXECUTOR_STATE_DB.to_string()).await?;
         let genesis_hash_kv_store = kvm.store("genesis-hash".to_string()).await?;
         let genesis_hash_db: KeyValueTypedStoreImpl<String, BlockHashSerde> =
             KeyValueTypedStoreImpl::new(genesis_hash_kv_store.clone());
 
+        let commit_marker_kv_store = kvm.store("finalization-commit-marker".to_string()).await?;
+        let lfb_pointer_kv_store = kvm.store("lfb-pointer".to_string()).await?;
         let mut atomic_stores = vec![
             block_metadata_kv_store,
             latest_messages_kv_store,
@@ -1587,6 +1655,8 @@ impl BlockDagKeyValueStorage {
         ] {
             atomic_stores.push(kvm.store(name.to_string()).await?);
         }
+        atomic_stores.push(commit_marker_kv_store.clone());
+        atomic_stores.push(lfb_pointer_kv_store.clone());
         let membership_store = atomic_stores[4].clone();
         let persistence = Arc::new(DagPersistence::new(
             Arc::new(AtomicStoreGroup::new(atomic_stores)?),
@@ -1595,10 +1665,12 @@ impl BlockDagKeyValueStorage {
         let block_metadata_store =
             BlockMetadataStore::open_windowed(block_metadata_db, persistence.clone(), hot_window)?;
 
+        let store_mirror = DagStoreMirror::load(&latest_messages_db)?;
         Ok(Self {
             persistence: Some(persistence),
             global_lock: Arc::new(PlRwLock::new(())),
             block_metadata_index: Arc::new(PlRwLock::new(block_metadata_store)),
+            store_mirror: Arc::new(PlRwLock::new(store_mirror)),
             floor_index: floor_index_db,
             frontier_index: frontier_index_db,
             lifecycle: Arc::new(PlRwLock::new(lifecycle_tables)),
@@ -1607,8 +1679,15 @@ impl BlockDagKeyValueStorage {
             dag_generation: Arc::new(AtomicU64::new(0)),
             ft_lower_bound: Arc::new(AtomicU32::new(0.0f32.to_bits())),
             genesis_hash_index: genesis_hash_db,
+            commit_marker_index: KeyValueTypedStoreImpl::new(commit_marker_kv_store),
+            lfb_pointer_index: KeyValueTypedStoreImpl::new(lfb_pointer_kv_store),
+            v6_executor_state,
             insert_observer: Arc::new(OnceLock::new()),
         })
+    }
+
+    pub fn v6_executor_state(&self) -> Arc<dyn KeyValueStore> {
+        Arc::clone(&self.v6_executor_state)
     }
 
     const GENESIS_HASH_KEY: &'static str = "genesis";
@@ -1720,9 +1799,12 @@ impl BlockDagKeyValueStorage {
         frontier_index: KeyValueTypedStoreImpl<BlockHashSerde, BlockHashSerde>,
         dag_generation: Arc<AtomicU64>,
     ) -> Self {
+        let store_mirror = DagStoreMirror::load(&latest_messages_index)
+            .expect("load the latest-message and invalid-block stores");
         Self {
             persistence: None,
             global_lock,
+            store_mirror: Arc::new(PlRwLock::new(store_mirror)),
             latest_messages_index,
             block_metadata_index,
             floor_index,
@@ -1734,6 +1816,15 @@ impl BlockDagKeyValueStorage {
             genesis_hash_index: KeyValueTypedStoreImpl::new(Arc::new(
                 rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore::new(),
             )),
+            commit_marker_index: KeyValueTypedStoreImpl::new(Arc::new(
+                rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore::new(),
+            )),
+            lfb_pointer_index: KeyValueTypedStoreImpl::new(Arc::new(
+                rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore::new(),
+            )),
+            v6_executor_state: Arc::new(
+                rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore::new(),
+            ),
             insert_observer: Arc::new(OnceLock::new()),
         }
     }
@@ -1827,12 +1918,7 @@ impl BlockDagKeyValueStorage {
         &self,
         allow_uninitialized: bool,
     ) -> Result<KeyValueDagRepresentation, KvStoreError> {
-        let latest_messages: imbl::HashMap<Validator, BlockHash> = self
-            .latest_messages_index
-            .to_map()?
-            .into_iter()
-            .map(|(k, v)| (k.into(), v.into()))
-            .collect();
+        let latest_messages = self.store_mirror.read().latest.clone();
 
         self.block_metadata_index.write().refresh_window()?;
 
@@ -2067,15 +2153,16 @@ impl BlockDagKeyValueStorage {
                 .map(|justification| &justification.validator)
                 .collect();
 
-            let mut newly_bonded_unseen = Vec::new();
-            for validator in newly_bonded_set.difference(&justification_validators) {
-                if !self
-                    .latest_messages_index
-                    .contains_key(ValidatorSerde((*validator).clone()))?
-                {
-                    newly_bonded_unseen.push((*validator).clone());
-                }
-            }
+            let newly_bonded_unseen: Vec<Validator> = newly_bonded_set
+                .difference(&justification_validators)
+                .filter_map(|validator| {
+                    if self.store_mirror.read().latest.contains_key(*validator) {
+                        None
+                    } else {
+                        Some((*validator).clone())
+                    }
+                })
+                .collect();
 
             let mut result = HashMap::new();
             if !newly_bonded_unseen.is_empty() {
@@ -2321,10 +2408,16 @@ impl BlockDagKeyValueStorage {
                     .add(block_metadata.clone())?;
                 self.latest_messages_index.put(
                     latest_to_publish
-                        .into_iter()
-                        .map(|(k, v)| (k.into(), v.into()))
+                        .iter()
+                        .map(|(k, v)| (k.clone().into(), v.clone().into()))
                         .collect(),
                 )?;
+            }
+            {
+                let mut mirror = self.store_mirror.write();
+                for (validator, hash) in latest_to_publish {
+                    mirror.latest.insert(validator, hash);
+                }
             }
             if self.persistence.is_none() {
                 self.dag_generation.fetch_add(1, Ordering::Relaxed);
@@ -2348,6 +2441,13 @@ impl BlockDagKeyValueStorage {
         self.capture_representation(true)
     }
 
+    pub fn contains_block(&self, hash: &BlockHash) -> bool {
+        let _lock_guard = self.global_lock.read();
+        let metadata = self.block_metadata_index.read();
+        let dag_state = metadata.dag_state().read();
+        dag_state.last_finalized_block.is_some() && dag_state.dag_set.contains(hash)
+    }
+
     /** Record that some hash is directly finalized (detected by finalizer and becomes LFB). */
     pub async fn record_directly_finalized<F, Fut>(
         &self,
@@ -2359,152 +2459,287 @@ impl BlockDagKeyValueStorage {
         F: FnMut(&HashSet<BlockHash>) -> Fut,
         Fut: std::future::Future<Output = Result<(), KvStoreError>>,
     {
-        // P5 (slashing audit): bound chosen because typical reconciliation
-        // converges in 1–4 loops under realistic block-insert load. A
-        // 128-loop ceiling prevents the (TOCTOU-driven) pathological case
-        // from spinning indefinitely while leaving generous headroom for
-        // catastrophic concurrency. The cap is observable: hitting it
-        // emits an `IoError(...)` so operators can detect the condition.
-        const MAX_FINALIZATION_RECONCILE_LOOPS: usize = 128;
-
-        // Close TOCTOU race by repeatedly applying effects for newly observed finalized
-        // hashes until the lock-protected snapshot is stable. Keep metadata persistence
-        // aligned with already-applied effects when exiting due to errors or retry cap.
-        let persist_effect_applied =
-            |force_direct: bool, effect_applied: &HashSet<BlockHash>| -> Result<(), KvStoreError> {
-                if !force_direct && effect_applied.is_empty() {
-                    return Ok(());
-                }
-
-                let indirectly_finalized: HashSet<BlockHash> = effect_applied
-                    .iter()
-                    .filter(|hash| *hash != &directly_finalized_hash)
-                    .cloned()
-                    .collect();
-
-                // P2-12: record_finalized mutates block metadata; exclusive lock.
-                let _lock_guard = self.global_lock.write();
-
-                // These blocks enter at `ft_value`, possibly below what earlier
-                // rounds propagated — the bound has to follow them down. Lowered
-                // BEFORE the fallible write, not after: `record_finalized` adds to
-                // `finalized_block_set` before it persists, so an error on the way
-                // out would leave those blocks in the set with the bound still
-                // high, and every later propagate at or under it would skip the
-                // scan that raises them. Lowering early can only cost one
-                // unnecessary scan.
-                let _ = self.ft_lower_bound.fetch_update(
-                    Ordering::Relaxed,
-                    Ordering::Relaxed,
-                    |bits| (ft_value < f32::from_bits(bits)).then(|| ft_value.to_bits()),
-                );
-
-                let mut block_metadata_index_guard = self.block_metadata_index.write();
-                block_metadata_index_guard.record_finalized(
-                    directly_finalized_hash.clone(),
-                    indirectly_finalized,
-                    ft_value,
-                )?;
-                drop(block_metadata_index_guard);
-                Ok(())
-            };
-
-        let mut effect_applied: HashSet<BlockHash> = HashSet::new();
-        for _attempt in 0..MAX_FINALIZATION_RECONCILE_LOOPS {
-            let pending_effect: HashSet<BlockHash> = {
-                // P2-12: snapshot read; shared lock allows concurrent readers.
-                let _lock_guard = self.global_lock.read();
-
-                let dag = self.get_representation_internal()?;
-                if !dag.contains(&directly_finalized_hash)? {
-                    return Err(KvStoreError::InvalidArgument(format!(
-                        "Attempting to finalize nonexistent hash {}",
-                        PrettyPrinter::build_string_bytes(&directly_finalized_hash)
-                    )));
-                }
-
-                // Held, unfinalized ancestry only. A parent edge can reach
-                // BELOW a restored node's truncation horizon — referenced but
-                // not held — and such an ancestor is settled by the restore
-                // contract (everything under the shipped window is finalized
-                // ancestry). Descending into it errored the whole finalizer
-                // run on the first sub-horizon parent, permanently: the same
-                // ancestry re-walks every run, so a restored node's LFB froze
-                // at its restore-era floor while the shard finalized on.
-                let indirectly_finalized = dag
-                    .held_ancestors(directly_finalized_hash.clone(), |hash| {
-                        Ok(!dag.is_finalized(hash)?)
-                    })?;
-
-                let mut all_finalized = indirectly_finalized.clone();
-                all_finalized.insert(directly_finalized_hash.clone());
-
-                let pending: HashSet<BlockHash> =
-                    all_finalized.difference(&effect_applied).cloned().collect();
-
-                pending
-            };
-
-            if pending_effect.is_empty() {
-                persist_effect_applied(true, &effect_applied)?;
-
-                // Propagate FT to all finalized blocks whose cached value is lower.
-                // This ensures FT converges toward 1.0 as later finalization
-                // rounds produce higher agreement. Covers orphaned branches
-                // not reachable via the new LFB's ancestor chain.
-                self.propagate_ft_to_finalized_blocks(ft_value)?;
-
-                return Ok(());
+        use crate::rust::dag::finalization_commit::{CommitOutcome, CommitRefusal};
+        match self.commit_lfb(directly_finalized_hash.clone(), ft_value, |_| Ok(()))? {
+            CommitOutcome::Committed(marker) => {
+                let finalized: HashSet<BlockHash> =
+                    marker.finalized_in_order().into_iter().collect();
+                finalization_effect(&finalized).await?;
+                self.mark_events_published(marker.commit_epoch)
             }
-
-            // Execute async effect without holding lock.
-            if let Err(err) = finalization_effect(&pending_effect).await {
-                persist_effect_applied(false, &effect_applied)?;
-                return Err(err);
+            CommitOutcome::Refused(CommitRefusal::NotInDag) => {
+                Err(KvStoreError::InvalidArgument(format!(
+                    "Attempting to finalize nonexistent hash {}",
+                    PrettyPrinter::build_string_bytes(&directly_finalized_hash)
+                )))
             }
-            effect_applied.extend(pending_effect);
+            CommitOutcome::Refused(_) => Ok(()),
         }
-
-        persist_effect_applied(false, &effect_applied)?;
-        Err(KvStoreError::IoError(format!(
-            "record_directly_finalized exceeded {} reconcile loops for {}",
-            MAX_FINALIZATION_RECONCILE_LOOPS,
-            PrettyPrinter::build_string_bytes(&directly_finalized_hash)
-        )))
     }
 
-    fn propagate_ft_to_finalized_blocks(&self, ft_value: f32) -> Result<(), KvStoreError> {
-        in_blocking(|| {
-            // P2-12: mutates `block_metadata_index`; exclusive lock.
+    pub fn commit_lfb<V>(
+        &self,
+        directly: BlockHash,
+        ft_value: f32,
+        validate: V,
+    ) -> Result<crate::rust::dag::finalization_commit::CommitOutcome, KvStoreError>
+    where
+        V: FnOnce(
+            &KeyValueDagRepresentation,
+        ) -> Result<(), crate::rust::dag::finalization_commit::CommitRefusal>,
+    {
+        use crate::rust::dag::finalization_commit::{
+            commit_epoch_key, CommitOutcome, CommitRefusal, FinalizationCommitMarker, LfbPointer,
+            LFB_POINTER_KEY,
+        };
+        let marker = {
             let _lock_guard = self.global_lock.write();
-
-            // Nothing is below the bound and this scan only raises, so it would
-            // rewrite nothing. Skipping keeps `global_lock` off an O(finalized) walk.
-            if ft_value <= f32::from_bits(self.ft_lower_bound.load(Ordering::Relaxed)) {
-                metrics::counter!("propagate_ft.skipped", "source" => "f1r3fly.casper.block-dag")
-                    .increment(1);
-                return Ok(());
+            let dag = self.get_representation_internal()?;
+            if !dag.contains(&directly)? {
+                return Ok(CommitOutcome::Refused(CommitRefusal::NotInDag));
+            }
+            let directly_number = dag.block_number_unsafe(&directly)?;
+            if let Some(order) = self
+                .lfb_pointer_index
+                .get_one(&crate::rust::dag::finalization_commit::ORDER_POINTER_KEY.to_string())?
+            {
+                if directly_number > order.height {
+                    return Ok(CommitOutcome::Refused(CommitRefusal::StateChanged(
+                        format!(
+                            "the candidate at {directly_number} is above the order floor at {}",
+                            order.height
+                        ),
+                    )));
+                }
+            }
+            if let Err(refusal) = validate(&dag) {
+                return Ok(CommitOutcome::Refused(refusal));
             }
 
-            // Update ALL finalized blocks with lower FT, not just ancestors of the
-            // current LFB. In a multi-parent DAG, finalized blocks on orphaned
-            // branches are not reachable via the ancestor chain of the new LFB.
-            let scan_started = std::time::Instant::now();
-            let mut block_metadata_index_guard = self.block_metadata_index.write();
-            let finalized_hashes = block_metadata_index_guard.finalized_block_hashes();
-            let scanned = finalized_hashes.len();
-            block_metadata_index_guard.update_ft_if_higher(finalized_hashes, ft_value)?;
-            drop(block_metadata_index_guard);
-            metrics::histogram!("propagate_ft.scan.time", "source" => "f1r3fly.casper.block-dag")
-                .record(scan_started.elapsed().as_secs_f64());
-            metrics::histogram!("propagate_ft.scan.blocks", "source" => "f1r3fly.casper.block-dag")
-                .record(scanned as f64);
+            let mut indirectly = dag.held_ancestors(directly.clone(), |hash| {
+                dag.is_finalized(hash).map(|value| !value)
+            })?;
+            indirectly.remove(&directly);
+            let mut indirect_sorted: Vec<(i64, BlockHash)> = indirectly
+                .iter()
+                .map(|hash| Ok((dag.block_number_unsafe(hash)?, hash.clone())))
+                .collect::<Result<_, KvStoreError>>()?;
+            indirect_sorted.sort();
 
-            // Every finalized block is now at or above `ft_value`.
-            self.ft_lower_bound
-                .store(ft_value.to_bits(), Ordering::Relaxed);
-            Ok(())
-        })
+            let previous_pointer = self
+                .lfb_pointer_index
+                .get_one(&LFB_POINTER_KEY.to_string())?;
+            let commit_epoch = previous_pointer
+                .as_ref()
+                .map_or(1, |pointer| pointer.commit_epoch + 1);
+            let marker = FinalizationCommitMarker {
+                directly: BlockHashSerde(directly.clone()),
+                height: directly_number,
+                indirect_sorted: indirect_sorted
+                    .into_iter()
+                    .map(|(_, hash)| BlockHashSerde(hash))
+                    .collect(),
+                ft_value,
+                commit_epoch,
+            };
+            let pointer = match previous_pointer {
+                Some(previous) if previous.height > directly_number => LfbPointer {
+                    commit_epoch,
+                    ..previous
+                },
+                _ => LfbPointer {
+                    hash: BlockHashSerde(directly.clone()),
+                    height: directly_number,
+                    commit_epoch,
+                },
+            };
+
+            let _ =
+                self.ft_lower_bound
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |bits| {
+                        (ft_value < f32::from_bits(bits)).then(|| ft_value.to_bits())
+                    });
+
+            let mut metadata_guard = self.block_metadata_index.write();
+            let marker_rows = vec![(
+                self.commit_marker_index
+                    .encode_key(&commit_epoch_key(commit_epoch))?,
+                self.commit_marker_index.encode_value(&marker)?,
+            )];
+            let pointer_rows = vec![(
+                self.lfb_pointer_index
+                    .encode_key(&LFB_POINTER_KEY.to_string())?,
+                self.lfb_pointer_index.encode_value(&pointer)?,
+            )];
+            if let Some(persistence) = &self.persistence {
+                let progress =
+                    persistence.finalize_with(&directly, &indirectly, ft_value, |tx| {
+                        for (key, value) in marker_rows {
+                            tx.put(FINALIZATION_MARKERS, key, value)?;
+                        }
+                        for (key, value) in pointer_rows {
+                            tx.put(FINALIZATION_POINTER, key, value)?;
+                        }
+                        Ok(())
+                    })?;
+                let metadata = metadata_guard.get_unsafe(&directly)?;
+                metadata_guard.publish_committed(&metadata, &progress)?;
+            } else {
+                let (metadata_rows, _) =
+                    metadata_guard.prepare_finalized_rows(&directly, &indirectly, ft_value)?;
+                shared::rust::store::lmdb_key_value_store::batched_put(vec![
+                    (metadata_guard.raw_store().as_ref(), metadata_rows),
+                    (self.commit_marker_index.raw_store().as_ref(), marker_rows),
+                    (self.lfb_pointer_index.raw_store().as_ref(), pointer_rows),
+                ])?;
+            }
+            metadata_guard.apply_finalized_in_memory(directly.clone(), directly_number, indirectly);
+            self.propagate_ft_locked(&mut metadata_guard, ft_value)?;
+            drop(metadata_guard);
+            marker
+        };
+        Ok(CommitOutcome::Committed(marker))
+    }
+
+    pub fn mark_events_published(&self, commit_epoch: u64) -> Result<(), KvStoreError> {
+        let key = crate::rust::dag::finalization_commit::commit_epoch_key(commit_epoch);
+        self.commit_marker_index.delete(vec![key])?;
+        Ok(())
+    }
+
+    pub fn pending_finalization_events(
+        &self,
+    ) -> Result<Vec<crate::rust::dag::finalization_commit::FinalizationCommitMarker>, KvStoreError>
+    {
+        if !self.commit_marker_index.raw_store().non_empty()? {
+            return Ok(Vec::new());
+        }
+        let mut markers: Vec<crate::rust::dag::finalization_commit::FinalizationCommitMarker> =
+            self.commit_marker_index.to_map()?.into_values().collect();
+        markers.sort_by_key(|marker| marker.commit_epoch);
+        Ok(markers)
+    }
+
+    pub fn lfb_pointer(
+        &self,
+    ) -> Result<Option<crate::rust::dag::finalization_commit::LfbPointer>, KvStoreError> {
+        self.lfb_pointer_index
+            .get_one(&crate::rust::dag::finalization_commit::LFB_POINTER_KEY.to_string())
+    }
+
+    pub fn order_pointer(
+        &self,
+    ) -> Result<Option<crate::rust::dag::finalization_commit::LfbPointer>, KvStoreError> {
+        self.lfb_pointer_index
+            .get_one(&crate::rust::dag::finalization_commit::ORDER_POINTER_KEY.to_string())
+    }
+
+    pub fn order_floor(&self) -> Result<BlockHash, KvStoreError> {
+        match self.order_pointer()? {
+            Some(pointer) => Ok(pointer.hash.0),
+            None => Ok(self.get_representation()?.last_finalized_block()),
+        }
+    }
+
+    pub fn commit_order<V>(
+        &self,
+        candidate: BlockHash,
+        validate: V,
+    ) -> Result<crate::rust::dag::finalization_commit::OrderOutcome, KvStoreError>
+    where
+        V: FnOnce(
+            &KeyValueDagRepresentation,
+            &BlockHash,
+        ) -> Result<(), crate::rust::dag::finalization_commit::CommitRefusal>,
+    {
+        use crate::rust::dag::finalization_commit::{
+            CommitRefusal, LfbPointer, OrderOutcome, ORDER_POINTER_KEY,
+        };
+        let _lock_guard = self.global_lock.write();
+        let dag = self.get_representation_internal()?;
+        if !dag.contains(&candidate)? {
+            return Ok(OrderOutcome::Refused(CommitRefusal::NotInDag));
+        }
+        let height = dag.block_number_unsafe(&candidate)?;
+        let previous = self
+            .lfb_pointer_index
+            .get_one(&ORDER_POINTER_KEY.to_string())?;
+        let order_now = previous.as_ref().map_or_else(
+            || dag.last_finalized_block(),
+            |pointer| pointer.hash.0.clone(),
+        );
+        let order_height = dag.block_number_unsafe(&order_now)?;
+        if order_now == candidate || order_height >= height {
+            return Ok(OrderOutcome::Refused(CommitRefusal::NotHigher {
+                lfb_height: order_height,
+            }));
+        }
+        if let Err(refusal) = validate(&dag, &order_now) {
+            return Ok(OrderOutcome::Refused(refusal));
+        }
+        let pointer = LfbPointer {
+            hash: BlockHashSerde(candidate),
+            height,
+            commit_epoch: previous.map_or(1, |pointer| pointer.commit_epoch + 1),
+        };
+        self.lfb_pointer_index
+            .put_one(ORDER_POINTER_KEY.to_string(), pointer.clone())?;
+        Ok(OrderOutcome::Committed(pointer))
+    }
+
+    pub fn check_floor_order(&self) -> Result<(), KvStoreError> {
+        let (Some(order), Some(lfb)) = (self.order_pointer()?, self.lfb_pointer()?) else {
+            return Ok(());
+        };
+        if order.height < lfb.height {
+            return Err(KvStoreError::InvalidArgument(format!(
+                "the order floor at {} is below the LFB at {}",
+                order.height, lfb.height
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn commit_lfb_is_transactional(&self) -> bool {
+        let metadata = self.block_metadata_index.read();
+        shared::rust::store::lmdb_key_value_store::shares_one_lmdb_env(&[
+            metadata.raw_store().as_ref(),
+            self.commit_marker_index.raw_store().as_ref(),
+            self.lfb_pointer_index.raw_store().as_ref(),
+        ])
+    }
+
+    /// Raises every finalized block below `ft_value` to it. The caller holds
+    /// `global_lock` and the metadata index exclusively.
+    fn propagate_ft_locked(
+        &self,
+        block_metadata_index: &mut BlockMetadataStore,
+        ft_value: f32,
+    ) -> Result<(), KvStoreError> {
+        // Nothing is below the bound and this scan only raises, so it would
+        // rewrite nothing. Skipping keeps `global_lock` off an O(finalized) walk.
+        if ft_value <= f32::from_bits(self.ft_lower_bound.load(Ordering::Relaxed)) {
+            metrics::counter!("propagate_ft.skipped", "source" => "f1r3fly.casper.block-dag")
+                .increment(1);
+            return Ok(());
+        }
+
+        // Update ALL finalized blocks with lower FT, not just ancestors of the
+        // current LFB. In a multi-parent DAG, finalized blocks on orphaned
+        // branches are not reachable via the ancestor chain of the new LFB.
+        let scan_started = std::time::Instant::now();
+        let finalized_hashes = block_metadata_index.finalized_block_hashes();
+        let scanned = finalized_hashes.len();
+        block_metadata_index.update_ft_if_higher(finalized_hashes, ft_value)?;
+        metrics::histogram!("propagate_ft.scan.time", "source" => "f1r3fly.casper.block-dag")
+            .record(scan_started.elapsed().as_secs_f64());
+        metrics::histogram!("propagate_ft.scan.blocks", "source" => "f1r3fly.casper.block-dag")
+            .record(scanned as f64);
+
+        // Every finalized block is now at or above `ft_value`.
+        self.ft_lower_bound
+            .store(ft_value.to_bits(), Ordering::Relaxed);
+        Ok(())
     }
 }
 
@@ -2578,7 +2813,7 @@ mod tests {
 
     use super::*;
 
-    const DAG_STORES: [&str; 17] = [
+    const DAG_STORES: [&str; 20] = [
         "block-metadata",
         "latest-messages",
         "dag-equivocations-v1",
@@ -2589,6 +2824,9 @@ mod tests {
         "carrier-index",
         "carrier-index-seeds",
         "carrier-index-meta",
+        "v6-executor-state",
+        "finalization-commit-marker",
+        "lfb-pointer",
         "genesis-hash",
         "dag-membership-v1",
         "dag-height-v1",
@@ -2642,8 +2880,9 @@ mod tests {
                 storage.insert(&block, InsertMode::Approved).unwrap();
                 parent = Some(block.block_hash);
             }
-            Arc::new(storage)
+            (Arc::new(storage), parent.unwrap())
         });
+        let (storage, tip) = storage;
 
         let (scan, largest_gap) = runtime.block_on(async move {
             let ticks = Arc::new(parking_lot::Mutex::new(Vec::<Instant>::new()));
@@ -2657,7 +2896,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
             let (started, finished) = tokio::spawn(async move {
                 let started = Instant::now();
-                storage.propagate_ft_to_finalized_blocks(0.5).unwrap();
+                storage
+                    .record_directly_finalized(tip, 0.5, |_| async { Ok(()) })
+                    .await
+                    .unwrap();
                 (started, Instant::now())
             })
             .await
@@ -2769,6 +3011,37 @@ mod tests {
             }
         };
         unchanged(&storage);
+        let key = b"rollback-check".to_vec();
+        assert!(storage
+            .persistence
+            .as_ref()
+            .unwrap()
+            .finalize_with(
+                &chain[9].block_hash,
+                &HashSet::from([chain[7].block_hash.clone()]),
+                0.9,
+                |tx| {
+                    tx.put(9, key.clone(), vec![1])?;
+                    tx.put(10, key.clone(), vec![1])?;
+                    Err(KvStoreError::InvalidArgument(
+                        "injected commit failure".into(),
+                    ))
+                },
+            )
+            .is_err());
+        assert!(storage
+            .commit_marker_index
+            .raw_store()
+            .get_one(&key)
+            .unwrap()
+            .is_none());
+        assert!(storage
+            .lfb_pointer_index
+            .raw_store()
+            .get_one(&key)
+            .unwrap()
+            .is_none());
+        unchanged(&storage);
         drop(storage);
         unchanged(&open());
     }
@@ -2818,7 +3091,13 @@ mod tests {
             .block_on(storage.record_directly_finalized(tip.clone(), 0.5, |_| async { Ok(()) }))
             .unwrap();
 
-        storage.propagate_ft_to_finalized_blocks(0.8).unwrap();
+        {
+            let _lock_guard = storage.global_lock.write();
+            let mut block_metadata_index = storage.block_metadata_index.write();
+            storage
+                .propagate_ft_locked(&mut block_metadata_index, 0.8)
+                .unwrap();
+        }
 
         let dag = storage.get_representation().unwrap();
         let ft = |hash: &BlockHash| dag.lookup_unsafe(hash).unwrap().fault_tolerance_value;
@@ -2827,6 +3106,106 @@ mod tests {
             ft(&chain[10].block_hash),
             0.5,
             "a finalized block that left memory keeps its value"
+        );
+    }
+
+    /// A reader of a chain's metadata never sees a finalized block above an
+    /// unfinalized parent, or a finalized parent's fault tolerance below its
+    /// finalized child's, while the chain is being finalized.
+    #[test]
+    fn a_chain_read_during_finalization_is_consistent() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let storage = Arc::new(runtime.block_on(async {
+            let mut kvm =
+                rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager::new();
+            BlockDagKeyValueStorage::new_with_hot_window(&mut kvm, 1024)
+                .await
+                .unwrap()
+        }));
+        let mut chain: Vec<BlockHash> = Vec::new();
+        for height in 0..400i64 {
+            let parents = chain.last().cloned().into_iter().collect();
+            let block = models::rust::block_implicits::get_random_block(
+                Some(height),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(parents),
+                Some(vec![]),
+                None,
+                None,
+                Some(vec![]),
+                None,
+                None,
+            );
+            let mode = if height == 0 {
+                InsertMode::Approved
+            } else {
+                InsertMode::Normal
+            };
+            storage.insert(&block, mode).unwrap();
+            chain.push(block.block_hash.clone());
+        }
+
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let storage = storage.clone();
+            let chain = chain.clone();
+            let done = done.clone();
+            std::thread::spawn(move || {
+                let mut reads = 0usize;
+                let mut inconsistent = Vec::new();
+                while !done.load(Ordering::Relaxed) {
+                    let dag = storage.get_representation().unwrap();
+                    let metadata: Vec<BlockMetadata> = dag
+                        .lookup_many(&chain)
+                        .unwrap()
+                        .into_iter()
+                        .map(Option::unwrap)
+                        .collect();
+                    for pair in metadata.windows(2) {
+                        let (parent, child) = (&pair[0], &pair[1]);
+                        if child.finalized
+                            && (!parent.finalized
+                                || parent.fault_tolerance_value < child.fault_tolerance_value)
+                        {
+                            inconsistent.push(format!(
+                                "#{} (finalized {}, {}) under #{} (finalized, {})",
+                                parent.block_number,
+                                parent.finalized,
+                                parent.fault_tolerance_value,
+                                child.block_number,
+                                child.fault_tolerance_value
+                            ));
+                        }
+                    }
+                    reads += 1;
+                }
+                (reads, inconsistent)
+            })
+        };
+
+        for (height, hash) in chain.iter().enumerate().skip(1) {
+            let ft = if height % 2 == 0 { 1.0 } else { 0.684 };
+            runtime
+                .block_on(storage.record_directly_finalized(hash.clone(), ft, |_| async { Ok(()) }))
+                .unwrap();
+        }
+        done.store(true, Ordering::Relaxed);
+        let (reads, inconsistent) = reader.join().unwrap();
+        assert!(reads > 0);
+        assert!(
+            inconsistent.is_empty(),
+            "{} of {reads} reads: {:?}",
+            inconsistent.len(),
+            &inconsistent[..1]
         );
     }
 }

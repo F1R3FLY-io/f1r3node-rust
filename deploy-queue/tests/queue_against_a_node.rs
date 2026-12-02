@@ -11,8 +11,8 @@ use axum::http::StatusCode;
 // offered deploys.
 // use common::{deploy, eventually, finalized_verdict, FakeNode, Queue};
 use common::{
-    body_only_deploy, deploy, eventually, finalized_verdict, offer, offer_proto, proto, FakeNode,
-    Queue,
+    body_only_deploy, deploy, eventually, finalized_verdict, offer, offer_proto,
+    offer_proto_with_phlo_limit, proto, FakeNode, Queue,
 };
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
@@ -58,6 +58,24 @@ const PEER: &str = "peer";
 // }
 fn signed(valid_after: i64, number: i64, key: [u8; 32]) -> QueuedDeploy {
     offer(valid_after, "root", number, key)
+}
+
+/// Added by the ca-canary merge of 2026-11-25: ca-canary's deploy of seed `seed`
+/// with the phlo limit `phlo_limit`, an offer that signs the limit.
+fn deploy_with_phlo_limit(
+    valid_after: i64,
+    shard_id: &str,
+    seed: u8,
+    phlo_limit: i64,
+) -> QueuedDeploy {
+    QueuedDeploy::offered(offer_proto_with_phlo_limit(
+        valid_after,
+        shard_id,
+        i64::from(seed),
+        [seed; 32],
+        phlo_limit,
+    ))
+    .expect("the queue takes the test offer")
 }
 
 /// The `number`th deployer's deploy, for lines longer than the seeds allow.
@@ -459,6 +477,15 @@ async fn refusals_follow_the_node_rules() {
         queue.handle.intake(deploy(90, "other", 3)).await,
         Err(IntakeError::IllegalArgument(_))
     ));
+    assert!(matches!(
+        queue.handle.intake(deploy_with_phlo_limit(90, "root", 5, 20_000_001)).await,
+        Err(IntakeError::IllegalArgument(message)) if message.contains("maximum limit 20000000")
+    ));
+    queue
+        .handle
+        .intake(deploy_with_phlo_limit(90, "root", 6, 20_000_000))
+        .await
+        .unwrap();
     assert!(matches!(
         queue.handle.intake(deploy(50, "root", 4)).await,
         Err(IntakeError::DeployExpired(_))

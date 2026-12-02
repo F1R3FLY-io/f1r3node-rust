@@ -139,7 +139,7 @@ fn service_replies() -> Vec<(&'static str, Par)> {
         ),
     ]));
     vec![
-        ("nil (grpc_tell, chroma_create_collection)", Par::default()),
+        ("nil (chroma_create_collection)", Par::default()),
         (
             "string (gpt4, dalle3, ollama, chroma upsert and delete)",
             RhoString::create_par("answer".to_owned()),
@@ -199,7 +199,10 @@ pub(crate) fn review_forgeries() -> Vec<(&'static str, Par)> {
             cost_signed_terms: vec![CostSignedTerm {
                 body: Some(Par::default()),
                 signature: Some(ground_signature()),
-                held_price: None,
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                // held_price: None,
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
             }],
             ..Default::default()
         }),

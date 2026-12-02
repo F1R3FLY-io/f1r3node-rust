@@ -813,8 +813,8 @@ The formal refinement deliberately spans complementary tools:
 | Concern | Primary artifacts |
 | --- | --- |
 | Calculus, linear authority, lollipop, conservation | Rocq `CostAccountedReduction.v`, `LocatedAuthoritySettlement.v`, `TokenConservation.v`, `CanonicalRevRedemption.v` |
-| Native SystemVault mapping | Rocq `WalletNaming.v`, `MintingInjection.v`, `VaultBackedCostLifecycle.v`, `AtomicVaultSettlementRefinement.v`, `WalletFundedLollipop.v`, `VaultBackedByteAccounting.v`, `PoSVaultAuthority.v`, `BoundedLedger.v`, `EndToEndAuthority.v` |
-| Concurrent protocol and replay | TLA+ `LocatedAuthoritySettlement.tla`, `VaultBackedCostLifecycle.tla`, `AtomicVaultSettlementRefinement.tla`, `WalletFundedLollipop.tla`, `VaultBackedByteAccounting.tla`, `StateBoundAdmission.tla`, `StateBoundValidatorConvergence.tla`, `ReplaySupplySnapshot.tla`, `ReplayRootMaterialization.tla`, `EndToEndCostConsensus.tla` |
+| Native SystemVault mapping | Rocq `WalletNaming.v`, `MintingInjection.v`, `VaultBackedCostLifecycle.v`, `AtomicVaultSettlementRefinement.v`, `WalletFundedLollipop.v`, `VaultBackedByteAccounting.v`, `PoSVaultAuthority.v`, `BoundedLedger.v`, `EndToEndAuthority.v` **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `AtomicVaultSettlementRefinement` (TLA+ and Rocq) retired with its code. Restore the replaced line: line 816 of `git show 14b867d52:docs/casper/theory/cost-accounting-impl/end-to-end-authority-settlement.md`. |
+| Concurrent protocol and replay | TLA+ `LocatedAuthoritySettlement.tla`, `VaultBackedCostLifecycle.tla`, `AtomicVaultSettlementRefinement.tla`, `WalletFundedLollipop.tla`, `VaultBackedByteAccounting.tla`, `StateBoundAdmission.tla`, `StateBoundValidatorConvergence.tla`, `ReplaySupplySnapshot.tla`, `ReplayRootMaterialization.tla`, `EndToEndCostConsensus.tla` **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `VaultBackedCostLifecycle` (TLA+ only; its Rocq theory stays), `AtomicVaultSettlementRefinement` (TLA+ and Rocq) and `ReplaySupplySnapshot` (TLA+) retired with their code. Restore the replaced line: line 817 of `git show 14b867d52:docs/casper/theory/cost-accounting-impl/end-to-end-authority-settlement.md`. |
 | Mint, fee, and scheduling interleavings | TLA+ `EvalScheduling.tla`, `PoSVaultAuthority.tla`; Sage `supply_accounting_model.sage` |
 | Slash and quarantine lifecycle | TLA+ `SlashFlow.tla`; Rocq slashing and redemption developments; Sage slashing models |
 | Concrete atomicity | Loom settlement, join, stack-frontier, stack-introduction rejection/cancellation, and concurrent-admission tests |
@@ -861,8 +861,8 @@ not use `/tmp`, which is RAM-backed on the development host.
 
 ```bash
 scripts/check-cost-accounted-rho-tla-invariants.sh --filter EndToEndCostConsensus
-scripts/check-cost-accounted-rho-tla-invariants.sh --filter VaultBackedCostLifecycle
-scripts/check-cost-accounted-rho-tla-invariants.sh --filter AtomicVaultSettlementRefinement
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the TLA+ model VaultBackedCostLifecycle retired with its code (its Rocq theory stays), so this filter selects nothing. Restore: git show 14b867d52:docs/casper/theory/cost-accounting-impl/end-to-end-authority-settlement.md | sed -n '864,864p'. It was: scripts/check-cost-accounted-rho-tla-invariants.sh --filter VaultBackedCostLifecycle
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): AtomicVaultSettlementRefinement (TLA+ and Rocq) retired with its code, so this filter selects nothing. Restore: git show 14b867d52:docs/casper/theory/cost-accounting-impl/end-to-end-authority-settlement.md | sed -n '865,865p'. It was: scripts/check-cost-accounted-rho-tla-invariants.sh --filter AtomicVaultSettlementRefinement
 scripts/check-cost-accounted-rho-tla-invariants.sh --filter LocatedAuthoritySettlement
 scripts/check-cost-accounted-rho-tla-invariants.sh --filter StateBoundAdmission
 scripts/check-cost-accounted-rho-tla-invariants.sh --filter StateBoundValidatorConvergence

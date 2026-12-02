@@ -18,19 +18,51 @@ use crate::util::genesis_builder::GenesisBuilder;
 // sibling `..._advance_finalization_monotonically_in_round_robin` already runs.)
 #[tokio::test]
 async fn multi_parent_casper_should_increment_last_finalized_block_as_appropriate_in_round_robin() {
-    fn assert_finalized_block(node: &TestNode, expected: &BlockMessage) {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P13, round 2): the
+    // finalizer runs as a detached cycle that block admission only wakes
+    // (finalization_runner.rs `update_last_finalized_block`), and on protocol 6 block creation runs
+    // no replay, so the read waits for a cycle that starts after the call (`finalize`), as window fix
+    // F14 does. It was `fn assert_finalized_block(node: &TestNode, expected: &BlockMessage) {`.
+    async fn assert_finalized_block(node: &TestNode, expected: &BlockMessage) {
+        node.casper.finalize().await.expect("a finalizer cycle");
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P13): on protocol
+        // 6 the finalizer commits the block that dev's rule finalizes as the order floor
+        // (finalization_runner.rs `adopt`, `commit_order`), and the last finalized block, the state
+        // floor, follows only after the engine executes the ordered blocks and validators attest
+        // the execution (`commit_state_floor`), as window fix F14 found. It was:
+        // let last_finalized_block_hash = node
+        //     .block_dag_storage
+        //     .get_representation()
+        //     .expect("dag representation")
+        //     .last_finalized_block();
         let last_finalized_block_hash = node
+            .block_dag_storage
+            .order_floor()
+            .expect("the order floor reads");
+
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P13, round 2):
+        // the message also names the block numbers. It was:
+        // assert_eq!(
+        //     last_finalized_block_hash,
+        //     expected.block_hash,
+        //     "Last finalized block mismatch\nExpected: {}\nGot: {}",
+        //     hex::encode(&expected.block_hash),
+        //     hex::encode(&last_finalized_block_hash)
+        // );
+        let got_number = node
             .block_dag_storage
             .get_representation()
             .expect("dag representation")
-            .last_finalized_block();
-
+            .block_number(&last_finalized_block_hash)
+            .expect("the DAG reads a block number");
         assert_eq!(
             last_finalized_block_hash,
             expected.block_hash,
-            "Last finalized block mismatch\nExpected: {}\nGot: {}",
+            "Last finalized block mismatch\nExpected: {} (#{})\nGot: {} (#{:?})",
             hex::encode(&expected.block_hash),
-            hex::encode(&last_finalized_block_hash)
+            expected.body.state.block_number,
+            hex::encode(&last_finalized_block_hash),
+            got_number
         );
     }
 
@@ -98,25 +130,28 @@ async fn multi_parent_casper_should_increment_last_finalized_block_as_appropriat
         .await
         .unwrap();
 
-    assert_finalized_block(&nodes[0], &block3);
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P13, round 2): each
+    // check below waits for its finalizer cycle. The four lines were
+    // `assert_finalized_block(&nodes[0], &block3);` and the same for block4, block5 and block6.
+    assert_finalized_block(&nodes[0], &block3).await;
 
     let block6 = TestNode::propagate_block_at_index(&mut nodes, 2, &[deploy_datas[5].clone()])
         .await
         .unwrap();
 
-    assert_finalized_block(&nodes[0], &block4);
+    assert_finalized_block(&nodes[0], &block4).await;
 
     let _block7 = TestNode::propagate_block_at_index(&mut nodes, 0, &[deploy_datas[6].clone()])
         .await
         .unwrap();
 
-    assert_finalized_block(&nodes[0], &block5);
+    assert_finalized_block(&nodes[0], &block5).await;
 
     let _block8 = TestNode::propagate_block_at_index(&mut nodes, 1, &[deploy_datas[7].clone()])
         .await
         .unwrap();
 
-    assert_finalized_block(&nodes[0], &block6);
+    assert_finalized_block(&nodes[0], &block6).await;
 }
 
 /// This test verifies that finalization advances monotonically (block number never

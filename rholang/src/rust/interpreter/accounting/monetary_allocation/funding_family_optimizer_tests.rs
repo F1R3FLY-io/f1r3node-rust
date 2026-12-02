@@ -1190,9 +1190,14 @@ proptest! {
 #[test]
 #[ignore = "DR-131 decision D-K: a measurement that can take hours"]
 fn funding_search_time_at_the_protocol_size_limits() {
-    let protocol = models::rust::cost_protocol_limits::offered_funded_v6_limits();
-    let n = protocol.funding_case.sources;
-    let obligation_limit = protocol.funding_case.obligations;
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3): the
+    // funding-case limits retire with the native evidence sections; the measurement keeps their
+    // values. It was:
+    // let protocol = models::rust::cost_protocol_limits::offered_funded_v6_limits();
+    // let n = protocol.funding_case.sources;
+    // let obligation_limit = protocol.funding_case.obligations;
+    let n = 64;
+    let obligation_limit = 4_096;
     let limits = FundingFamilyLimits {
         search: FundingSearchLimits {
             source_cap: NonZeroUsize::new(n).expect("a positive source limit"),
@@ -1248,7 +1253,10 @@ fn funding_search_time_at_the_protocol_size_limits() {
         println!(
             "D-K sources={n} obligations={m} cells={} cell_limit={} charge={charge} seconds={:.3}",
             n * m,
-            protocol.funding_case.cells,
+            // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3):
+            // the cell limit of the retired funding-case limits. It was:
+            // `protocol.funding_case.cells,`
+            65_536,
             elapsed.as_secs_f64()
         );
         if elapsed > std::time::Duration::from_secs(600) {

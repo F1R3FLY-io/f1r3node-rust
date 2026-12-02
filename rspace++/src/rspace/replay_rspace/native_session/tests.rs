@@ -14,6 +14,9 @@ use crate::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 mod installation;
 mod export;
 mod history;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in
+// native replay; step 5): the tests of the cell view.
+mod cells;
 
 #[derive(Clone, Default)]
 struct Epoch {

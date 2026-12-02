@@ -79,6 +79,10 @@
 //!    32-byte token amount that the runtime writes. The decoder accepts any
 //!    length, as the derived decoder does; the 32-byte rule is enforced where
 //!    the price is read.)
+//!    Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308): a region has
+//!    no caller and a signed term has no held price, so a region holds its `price` and then its
+//!    firing limit after its signature, and a signed term holds its firing limit after its
+//!    signature.
 //!
 //! ## The rejection set
 //!
@@ -118,15 +122,18 @@ use crate::rhoapi::var::{VarInstance, WildcardMsg};
 //     CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EAnd, EDiv, EEq, EGt, EGte,
 //     EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod, EMult, ENeg, ENeq, ENot,
 //     EOr, EPathMap, EPercentPercent, EPlus, EPlusPlus, ESet, ETuple, EVar, EZipper, Expr,
+// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no region records a
+// caller, so the machine builds no `CostCaller`. It was:
+// git show 14b867d52:models/src/rust/rholang/record_decoder.rs | sed -n '121,130p'
 use crate::rhoapi::{
-    BindPattern, Bundle, ConnFixedPointBody, Connective, ConnectiveBody, CostAuthority, CostCaller,
-    CostRegion, CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EAnd, EApp, EDiv,
-    EEq, EGt, EGte, ELambda, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod,
-    EMult, ENeg, ENeq, ENot, EOr, EPathMap, EPercentPercent, EPi, EPlus, EPlusPlus, ESet, ETuple,
-    EVar, EZipper, Expr, GAuthorityId, GBigRational, GDeployId, GDeployerId, GFixedPoint,
-    GPrincipalId, GPrivate, GSysAuthToken, GUnforgeable, If, KeyValuePair, ListBindPatterns,
-    ListParWithRandom, Match, MatchCase, New, Par, ParWithRandom, Receive, ReceiveBind, Send,
-    TaggedContinuation, Var, VarRef,
+    BindPattern, Bundle, ConnFixedPointBody, Connective, ConnectiveBody, CostAuthority, CostRegion,
+    CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EAnd, EApp, EDiv, EEq, EGt,
+    EGte, ELambda, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod, EMult,
+    ENeg, ENeq, ENot, EOr, EPathMap, EPercentPercent, EPi, EPlus, EPlusPlus, ESet, ETuple, EVar,
+    EZipper, Expr, GAuthorityId, GBigRational, GDeployId, GDeployerId, GFixedPoint, GPrincipalId,
+    GPrivate, GSysAuthToken, GUnforgeable, If, KeyValuePair, ListBindPatterns, ListParWithRandom,
+    Match, MatchCase, New, Par, ParWithRandom, Receive, ReceiveBind, Send, TaggedContinuation, Var,
+    VarRef,
 };
 use crate::rust::rholang::dismantle::dismantle_terms;
 
@@ -705,6 +712,10 @@ enum Op {
     // held price, an Option tag and then a u64.
     // (DR-138 item 22 corrected this text: the price after the tag is now a byte
     // sequence, not a u64.)
+    // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): after its held price,
+    // a signed term reads its firing limit, an Option tag and then a u64.
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): a signed term has no held
+    // price, so it reads its firing limit right after its signature.
     CostSignedTermBuild {
         has_body: bool,
         has_signature: bool,
@@ -716,19 +727,25 @@ enum Op {
     CostRegionStart,
     // Changed by G3 (DR-135): after its signature, a region reads its price
     // and the tag of its caller (SA3).
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a region reads its
+    // price and its firing limit; it has no caller.
     CostRegionBuild {
         has_signature: bool,
     },
-    /// Added by G3 (DR-135): closes a region whose caller the machine decoded
-    /// after the region's price. The price waits on `region_prices`.
-    CostRegionFinish {
-        has_signature: bool,
-    },
-    /// Added by G3 (DR-135): `CostCaller`: signature, price.
-    CostCallerStart,
-    CostCallerBuild {
-        has_signature: bool,
-    },
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no region records a
+    // caller, so no op decodes one. It was:
+    // /// Added by G3 (DR-135): closes a region whose caller the machine decoded
+    // /// after the region's price. The price waits on `region_prices`.
+    // /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): it reads the firing
+    // /// limit that follows the caller, an Option tag and then a u64.
+    // CostRegionFinish {
+    //     has_signature: bool,
+    // },
+    // /// Added by G3 (DR-135): `CostCaller`: signature, price.
+    // CostCallerStart,
+    // CostCallerBuild {
+    //     has_signature: bool,
+    // },
     CostAuthorityStart,
     CostAuthorityBuild {
         count: usize,
@@ -996,8 +1013,10 @@ struct Machine<'a> {
     cost_signed_terms: Vec<CostSignedTerm>,
     cost_stacks: Vec<CostStack>,
     cost_regions: Vec<CostRegion>,
-    /// Added by G3 (DR-135): the callers of the regions (A1).
-    cost_callers: Vec<CostCaller>,
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no region records a
+    // caller. It was:
+    // /// Added by G3 (DR-135): the callers of the regions (A1).
+    // cost_callers: Vec<CostCaller>,
     cost_authorities: Vec<CostAuthority>,
     news: Vec<New>,
     matches: Vec<Match>,
@@ -1018,10 +1037,12 @@ struct Machine<'a> {
     par_frames: Vec<ParFrame>,
     bind_tails: Vec<BindTail>,
     region_ids: Vec<Vec<u8>>,
-    /// Added by G3 (DR-135): the price of a region whose caller is still in
-    /// decode.
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `region_prices: Vec<u64>,`.
-    region_prices: Vec<Vec<u8>>,
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no region waits on the
+    // decode of a caller. It was:
+    // /// Added by G3 (DR-135): the price of a region whose caller is still in
+    // /// decode.
+    // // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `region_prices: Vec<u64>,`.
+    // region_prices: Vec<Vec<u8>>,
     receive_tails: Vec<ReceiveTail>,
     new_frames: Vec<NewFrame>,
     method_names: Vec<String>,
@@ -1045,11 +1066,14 @@ fn take_one<T>(stack: &mut Vec<T>, what: &'static str) -> Res<T> {
 /// Added by G3 (DR-135): moves the signatures of a partly decoded region, its
 /// own and its caller's, into the teardown list. Either can quote a deep
 /// `Par`, so neither may leave through the recursive derived `Drop`.
+/// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a region has no caller,
+/// so only its own signature moves.
 fn release_region(region: CostRegion, signatures: &mut Vec<CostSignature>) {
     signatures.extend(region.signature);
-    if let Some(caller) = region.caller {
-        signatures.extend(caller.signature);
-    }
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+    // if let Some(caller) = region.caller {
+    //     signatures.extend(caller.signature);
+    // }
 }
 
 /// Pops a `Par` when `present`, and gives `None` otherwise.
@@ -1085,8 +1109,9 @@ impl<'a> Machine<'a> {
             cost_signed_terms: Vec::new(),
             cost_stacks: Vec::new(),
             cost_regions: Vec::new(),
-            // Added by G3 (DR-135).
-            cost_callers: Vec::new(),
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146). It was:
+            // // Added by G3 (DR-135).
+            // cost_callers: Vec::new(),
             cost_authorities: Vec::new(),
             news: Vec::new(),
             matches: Vec::new(),
@@ -1105,8 +1130,9 @@ impl<'a> Machine<'a> {
             par_frames: Vec::new(),
             bind_tails: Vec::new(),
             region_ids: Vec::new(),
-            // Added by G3 (DR-135).
-            region_prices: Vec::new(),
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146). It was:
+            // // Added by G3 (DR-135).
+            // region_prices: Vec::new(),
             receive_tails: Vec::new(),
             new_frames: Vec::new(),
             method_names: Vec::new(),
@@ -1169,8 +1195,9 @@ impl<'a> Machine<'a> {
             ("cost_signed_terms", self.cost_signed_terms.len(), false),
             ("cost_stacks", self.cost_stacks.len(), false),
             ("cost_regions", self.cost_regions.len(), false),
-            // Added by G3 (DR-135).
-            ("cost_callers", self.cost_callers.len(), false),
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146). It was:
+            // // Added by G3 (DR-135).
+            // ("cost_callers", self.cost_callers.len(), false),
             ("cost_authorities", self.cost_authorities.len(), false),
             ("news", self.news.len(), false),
             ("matches", self.matches.len(), false),
@@ -1217,10 +1244,16 @@ impl<'a> Machine<'a> {
         //     || !self.bind_tails.is_empty()
         //     || !self.region_ids.is_empty()
         //     || !self.receive_tails.is_empty()
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no region price waits
+        // as a side frame. It was:
+        // if !self.par_frames.is_empty()
+        //     || !self.bind_tails.is_empty()
+        //     || !self.region_ids.is_empty()
+        //     || !self.region_prices.is_empty()
+        //     || !self.receive_tails.is_empty()
         if !self.par_frames.is_empty()
             || !self.bind_tails.is_empty()
             || !self.region_ids.is_empty()
-            || !self.region_prices.is_empty()
             || !self.receive_tails.is_empty()
             || !self.new_frames.is_empty()
             || !self.method_names.is_empty()
@@ -1582,10 +1615,22 @@ impl<'a> Machine<'a> {
                 has_body,
                 has_signature,
             } => {
-                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the held price is a byte
-                // sequence. The line was `Some(self.r.u64()?)`.
-                let held_price = if self.r.option_tag()? {
-                    Some(self.r.byte_seq()?)
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no term is held, so
+                // the stream carries no held price. It was:
+                // // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the held price is a byte
+                // // sequence. The line was `Some(self.r.u64()?)`.
+                // let held_price = if self.r.option_tag()? {
+                //     Some(self.r.byte_seq()?)
+                // } else {
+                //     None
+                // };
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the firing
+                // limit follows the held price, and is read before the signature and the body
+                // leave their stacks.
+                // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): the firing limit
+                // follows the signature.
+                let firing_limit = if self.r.option_tag()? {
+                    Some(self.r.u64()?)
                 } else {
                     None
                 };
@@ -1601,7 +1646,10 @@ impl<'a> Machine<'a> {
                 self.cost_signed_terms.push(CostSignedTerm {
                     body,
                     signature,
-                    held_price,
+                    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                    // held_price,
+                    // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                    firing_limit,
                 });
             }
             Op::CostStackStart => {
@@ -1639,43 +1687,62 @@ impl<'a> Machine<'a> {
             //         signature,
             //     });
             // }
+            // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): the firing limit
+            // follows the price, because no region records a caller. It was:
+            // Op::CostRegionBuild { has_signature } => {
+            //     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a byte
+            //     // sequence. The line was `let price = self.r.u64()?;`.
+            //     let price = self.r.byte_seq()?;
+            //     if self.r.option_tag()? {
+            //         self.region_prices.push(price);
+            //         self.ops.push(Op::CostRegionFinish { has_signature });
+            //         self.ops.push(Op::CostCallerStart);
+            //     } else {
+            //         // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the
+            //         // firing limit follows the caller tag. It was:
+            //         // self.push_region(has_signature, price, None)?;
+            //         let firing_limit = self.firing_limit()?;
+            //         self.push_region(has_signature, price, None, firing_limit)?;
+            //     }
+            // }
+            // Op::CostRegionFinish { has_signature } => {
+            //     // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the firing
+            //     // limit follows the caller, and is read before any value leaves its stack.
+            //     let firing_limit = self.firing_limit()?;
+            //     let caller = take_one(&mut self.cost_callers, "CostRegion.caller")?;
+            //     let price = take_one(&mut self.region_prices, "CostRegion.price")?;
+            //     // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the region
+            //     // takes its firing limit. It was:
+            //     // self.push_region(has_signature, price, Some(caller))?;
+            //     self.push_region(has_signature, price, Some(caller), firing_limit)?;
+            // }
+            // Op::CostCallerStart => {
+            //     let has_signature = self.r.option_tag()?;
+            //     self.ops.push(Op::CostCallerBuild { has_signature });
+            //     if has_signature {
+            //         self.ops.push(Op::CostSignatureStart);
+            //     }
+            // }
+            // Op::CostCallerBuild { has_signature } => {
+            //     // The price is read before the signature leaves its stack, so
+            //     // a truncated input never drops a deep signature through the
+            //     // recursive derived `Drop`.
+            //     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a byte
+            //     // sequence. The line was `let price = self.r.u64()?;`.
+            //     let price = self.r.byte_seq()?;
+            //     let signature = if has_signature {
+            //         Some(take_one(&mut self.cost_signatures, "CostCaller.signature")?)
+            //     } else {
+            //         None
+            //     };
+            //     self.cost_callers.push(CostCaller { signature, price });
+            // }
             Op::CostRegionBuild { has_signature } => {
                 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a byte
                 // sequence. The line was `let price = self.r.u64()?;`.
                 let price = self.r.byte_seq()?;
-                if self.r.option_tag()? {
-                    self.region_prices.push(price);
-                    self.ops.push(Op::CostRegionFinish { has_signature });
-                    self.ops.push(Op::CostCallerStart);
-                } else {
-                    self.push_region(has_signature, price, None)?;
-                }
-            }
-            Op::CostRegionFinish { has_signature } => {
-                let caller = take_one(&mut self.cost_callers, "CostRegion.caller")?;
-                let price = take_one(&mut self.region_prices, "CostRegion.price")?;
-                self.push_region(has_signature, price, Some(caller))?;
-            }
-            Op::CostCallerStart => {
-                let has_signature = self.r.option_tag()?;
-                self.ops.push(Op::CostCallerBuild { has_signature });
-                if has_signature {
-                    self.ops.push(Op::CostSignatureStart);
-                }
-            }
-            Op::CostCallerBuild { has_signature } => {
-                // The price is read before the signature leaves its stack, so
-                // a truncated input never drops a deep signature through the
-                // recursive derived `Drop`.
-                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a byte
-                // sequence. The line was `let price = self.r.u64()?;`.
-                let price = self.r.byte_seq()?;
-                let signature = if has_signature {
-                    Some(take_one(&mut self.cost_signatures, "CostCaller.signature")?)
-                } else {
-                    None
-                };
-                self.cost_callers.push(CostCaller { signature, price });
+                let firing_limit = self.firing_limit()?;
+                self.push_region(has_signature, price, firing_limit)?;
             }
             Op::CostAuthorityStart => {
                 let count = self.r.len()?;
@@ -2555,7 +2622,10 @@ impl<'a> Machine<'a> {
         has_signature: bool,
         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `price: u64,`.
         price: Vec<u8>,
-        caller: Option<CostCaller>,
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+        // caller: Option<CostCaller>,
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+        firing_limit: Option<u64>,
     ) -> Res<()> {
         let signature = if has_signature {
             Some(take_one(&mut self.cost_signatures, "CostRegion.signature")?)
@@ -2567,9 +2637,21 @@ impl<'a> Machine<'a> {
             instance_id,
             signature,
             price,
-            caller,
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+            // caller,
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+            firing_limit,
         });
         Ok(())
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the firing limit of a
+    /// region, an Option tag and then a u64.
+    fn firing_limit(&mut self) -> Res<Option<u64>> {
+        match self.r.option_tag()? {
+            true => Ok(Some(self.r.u64()?)),
+            false => Ok(None),
+        }
     }
 
     /// Pops the cost authority of a continuation or a datum when present.
@@ -2612,8 +2694,9 @@ impl<'a> Machine<'a> {
             && self.cost_signed_terms.is_empty()
             && self.cost_stacks.is_empty()
             && self.cost_regions.is_empty()
-            // Added by G3 (DR-135).
-            && self.cost_callers.is_empty()
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+            // // Added by G3 (DR-135).
+            // && self.cost_callers.is_empty()
             && self.cost_authorities.is_empty()
             && self.news.is_empty()
             && self.matches.is_empty()
@@ -2655,9 +2738,11 @@ impl<'a> Machine<'a> {
         for region in mem::take(&mut self.cost_regions) {
             release_region(region, &mut loose_cost_signatures);
         }
-        for caller in mem::take(&mut self.cost_callers) {
-            loose_cost_signatures.extend(caller.signature);
-        }
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no region records a
+        // caller. It was:
+        // for caller in mem::take(&mut self.cost_callers) {
+        //     loose_cost_signatures.extend(caller.signature);
+        // }
         for authority in mem::take(&mut self.cost_authorities) {
             for region in authority.regions {
                 release_region(region, &mut loose_cost_signatures);

@@ -49,24 +49,42 @@ impl std::error::Error for DeployFinalizationCorruption {}
 /// at the threshold crossing that makes them true, and persisted
 /// write-once in the DAG storage's lifecycle tables. Pending is DEFINED as
 /// "no terminal record exists" — this module computes nothing.
+// Added by the ca-canary merge of 2026-11-30 (D2; DR-142): the protocol-6 paragraph of each
+// variant doc below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DeployFinalizationState {
     /// A successful execution or a re-application of the deploy lies on the
     /// state lineage of the adopted LFB's floor. Terminal.
+    ///
+    /// On protocol 6 the first persisted status of the envelope is Included
+    /// at a record position at or below the adopted LFB's, or the genesis
+    /// anchor carried the envelope: the linear order ran it up to the LFB. A
+    /// run that failed also has an Included status.
     Finalized,
     /// Past the contestability bound, the deploy is not on the state lineage
     /// of the adopted LFB's floor, and an execution with `is_failed=true`
     /// (e.g., insufficient phlo, failed payment, contract error) lies in that
     /// floor's DAG closure. Effects will never apply. Terminal.
+    ///
+    /// On protocol 6 a body entry of a block after the genesis carries no
+    /// result, and the block's record holds the outcome of each run. So such
+    /// an inclusion is never failed, and a run that failed reads Finalized.
     Failed,
     /// Not yet settled: no terminal record has been determined. Covers
     /// unincluded deploys, inclusions the LFB's floor has not reached yet
     /// (including finalized ones above it), and contested histories still
     /// inside their validity window. Client should keep polling.
+    ///
+    /// On protocol 6 it also covers an Included status above the adopted
+    /// LFB's position, and a validity window that opens below the anchor of
+    /// a restored node.
     Pending,
     /// Past the contestability bound, the deploy is not on the state lineage
     /// of the adopted LFB's floor, and no execution with `is_failed=true` lies
     /// in that floor's DAG closure. The deploy can never land. Terminal.
+    ///
+    /// On protocol 6 the envelope has no Included status, and the bound is
+    /// still judged against the adopted LFB's floor.
     Expired,
 }
 

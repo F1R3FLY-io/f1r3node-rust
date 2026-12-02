@@ -7,7 +7,9 @@ pub mod hashable_set;
 pub mod metrics_constants;
 pub mod metrics_semaphore;
 pub mod shared;
+pub mod stack;
 pub mod store;
+pub mod test_tmpdir;
 pub mod token_amount;
 pub mod tracing_init;
 // Added by the dev merge of 2026-11-18 (DR-138 item 22): one token-amount type for exact

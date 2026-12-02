@@ -39,6 +39,7 @@ use rholang::rust::interpreter::accounting::{envelope_sig_compound, BillableKind
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::test_utils::resources::create_runtimes;
+use rholang::rust::interpreter::test_utils::signers::sign_for_source_seals;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 
@@ -424,6 +425,10 @@ async fn one_signed_scope_over_multiple_redexes_reserves_every_possible_firing()
     assert_eq!(bound.get(&lane), 4);
 
     let mut runtime = fresh_runtime().await;
+    // Added by the ca-canary merge of 2026-11-25 (F:307): a seal may name only
+    // a signer of the running deployment, so the deployment is co-signed by
+    // `payer`.
+    sign_for_source_seals(&runtime, &envelope_sig(), contract);
     let result = runtime
         .evaluate_with_phlo(contract, Cost::create(50_000_000, "signed scope bound"))
         .await

@@ -35,7 +35,7 @@ All HTTP endpoints return errors as structured JSON. Every non-2xx response body
 | `404` | Requested resource not found | `block_not_found`, `deploy_not_found`, `endpoint_not_found` |
 | `405` | HTTP method not allowed for this path | `method_not_allowed` |
 | `415` | Unsupported JSON content type | `invalid_request_body` |
-| `422` | Invalid JSON fields or execution failure | `invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `user_abort`, `aggregate_error` |
+| `422` | Invalid JSON fields or execution failure | `invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `signed_limit_exhausted`, `nesting_limit_exceeded`, `user_abort`, `aggregate_error` |
 | `409` | Expected state conflict (empty mempool, propose refused) | `no_new_deploys`, `validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized` |
 | `500` | Node-side failure | `interpreter_internal_error`, `runtime_error`, `replay_failure`, `signing_error`, `kv_store_error`, `history_error`, `system_runtime_error`, `stream_error`, `lock_error`, `other_error`, `unknown_error` |
 | `502` | Upstream or peer communication failure | `comm_error`, `external_service_error` |
@@ -47,15 +47,11 @@ JSON endpoints return `400 invalid_request_body` for malformed JSON. Valid JSON 
 
 Unsupported content types return `415 invalid_request_body`. Other extractor failures retain their HTTP status, including `413` for oversized request bodies.
 
-This contract applies to POST `/api/deploy`, `/api/explore-deploy`, `/api/explore-deploy-by-block-hash`, `/api/prepare-deploy`, `/api/data-at-name-by-block-hash`, and `/api/estimate-cost`.
+This contract applies to POST `/api/deploy/offered`, `/api/explore-deploy`, `/api/explore-deploy-by-block-hash`, `/api/prepare-deploy`, `/api/data-at-name-by-block-hash`, and `/api/estimate-cost`.
 
-Deploy `phloPrice` requires a canonical unsigned decimal string within uint256 bounds. JSON numbers, signs, leading zeros, fractions, exponents, and values above `2^256 - 1` return `422`.
+**Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of 2026-11-29).** The body-only route `POST /api/deploy` is retired; the offered route takes the same JSON extractor. Restore the replaced line: `git show 14b867d52:docs/node/api-reference.md | sed -n '50,50p'`.
 
-An `int` deploy parameter requires a canonical decimal string within int64 bounds. A `bigInt` parameter requires a canonical decimal string with absolute value below `2^512`.
-
-Deploy conversion returns `400 illegal_argument` for invalid amounts, hexadecimal values, public keys, signature algorithms, and signatures. The response preserves the validation message.
-
-Invalid deploy parameters return `422 invalid_request_body` during JSON deserialization. This includes invalid parameter names, such as `invalid:name`, and invalid parameter values.
+**Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of 2026-11-29).** The rules of the body-only deploy request: the string form of its `phloPrice`, the string forms of its `int` and `bigInt` parameters, its conversion errors, and its parameter errors. Restore: `git show 14b867d52:docs/node/api-reference.md | sed -n '52,58p'`.
 
 ### Read-only-only endpoints on validators
 
@@ -92,12 +88,16 @@ The JSON API therefore gives these values as decimal strings:
 | Vault balance | `balance` in `GET /api/balance/{address}` |
 | Validator stake | `stake` and `totalStake` in `GET /api/validators`, `stake` in `GET /api/validator/{pubkey}`, `bonds[].stake` in block info |
 | Transfer amount | `transfers[].amount` in block and deploy responses, `amount` in the `transfers-available` WebSocket event |
-| Phlo price | `phloPrice` in block, deploy, offered receipt, and `GET /api/pending-deploys` responses, `minPhloPrice` in `GET /api/status`, `data.phloPrice` in `POST /api/deploy` |
+| Phlo price | `phloPrice` in block, deploy and `GET /api/pending-deploys` responses, `minPhloPrice` in `GET /api/status` |
+
+**Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review F11).** The receipt of an offered deploy has no `phloPrice` now. The body-only route `POST /api/deploy` and its `data.phloPrice` retire too (D.1-D.3, API sweep; the user's ruling of 2026-11-29). Restore the replaced row: `git show 14b867d52:docs/node/api-reference.md | sed -n '95,95p'`.
 
 - Integer strings use base 10, without an exponent, a decimal point, a plus sign, or leading zeros. A negative value starts with `-`. Negative zero is not valid.
 - Token amounts use base units (dust) in the range `0..2^256−1`. Other Rholang integers keep their original meaning.
 - The type is always a string. The type does not change with the size of the value.
-- Requests accept only the string form. `POST /api/deploy` rejects a JSON number in `data.phloPrice`.
+- Requests accept only the string form.
+
+  **Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of 2026-11-29).** The sentence on the retired body-only route `POST /api/deploy` is removed. Restore the replaced line: `git show 14b867d52:docs/node/api-reference.md | sed -n '100,100p'`.
 - Parse these fields with an exact integer type, such as JavaScript `BigInt` or Python `int`.
 - Phlo quantities (`cost`, `phloLimit`) stay JSON numbers.
 - Deploy `parameters` give `int` and `bigInt` values as decimal strings. See [Deploy parameters](#deploy-parameters).
@@ -148,7 +148,8 @@ curl http://localhost:40403/api/status
   "latestBlockNumber": 31,
   "deployLifespan": 300,
   "maxUserDeploysPerBlock": 128,
-  "maxParentDepth": 25
+  "maxParentDepth": 25,
+  "maxPhloLimit": 20000000
 }
 ```
 
@@ -175,9 +176,10 @@ curl http://localhost:40403/api/status
 | `deployLifespan` | int/null | Blocks a deploy stays includable after its `validAfterBlockNumber`. `null` until casper is up |
 | `maxUserDeploysPerBlock` | int/null | Most user deploys one block carries. `null` until casper is up |
 | `maxParentDepth` | int/null | How far below the tip a block may cite, in blocks. `null` until casper is up |
+| `maxPhloLimit` | int/null | Largest `phloLimit` a deploy may declare, the chain-adopted cap. `null` until casper is up |
 
-The last four values let a deploy client, such as a [deploy queue](deploy-queue.md), choose `validAfterBlockNumber`
-and pace its deploys.
+The values from `latestBlockNumber` to `maxParentDepth` let a deploy client, such as a
+[deploy queue](deploy-queue.md), choose `validAfterBlockNumber` and pace its deploys.
 
 ---
 
@@ -293,60 +295,11 @@ curl http://localhost:40403/api/is-finalized/3bfdf56f...
 
 ### Deploy Endpoints
 
-#### `POST /api/deploy`
-
-Submit a signed deploy to the network. Validator nodes only.
-
-**Protocol 6 (DR-66).** A protocol-6 node accepts only offered-funded deploys. This route takes a body-only deploy, so a node that runs Casper refuses it with `400` (`illegal_argument`, message `new deploys require offered-funded cost accounting`). Submit an offered-funded envelope with [`POST /api/deploy/offered`](#post-apideployoffered) or with gRPC `doDeploy`. The [`node deploy`](#command-line-deploy) command signs an owner-direct offer.
-
-**Request body:**
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `data.term` | string | yes | Rholang source code |
-| `data.timestamp` | int | yes | Deploy timestamp (ms since epoch) |
-| `data.phloPrice` | decimal string | yes | Phlogiston price per unit in dust, in [0, 2^256-1]. JSON numbers are rejected. |
-| `data.phloLimit` | int | yes | Maximum phlogiston to consume |
-| `data.validAfterBlockNumber` | int | yes | Deploy valid after this block number. It must be above `latestBlockNumber - deployLifespan` and at most `latestBlockNumber + maxParentDepth` (see [`GET /api/status`](#get-apistatus)) |
-| `data.shardId` | string | yes | Target shard (e.g. `"root"`) |
-| `data.parameters` | array | no | Named Rholang values. The default is an empty array. |
-| `deployer` | string | yes | Deployer public key (hex) |
-| `signature` | string | yes | Deploy signature (hex) |
-| `sigAlgorithm` | string | yes | Signature algorithm (`"secp256k1"`) |
-
-```bash
-curl -X POST http://localhost:40413/api/deploy \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "data": {
-      "term": "new stdout(`rho:io:stdout`) in { stdout!(42) }",
-      "timestamp": 1700000000000,
-      "phloPrice": "10",
-      "phloLimit": 100000,
-      "validAfterBlockNumber": 0,
-      "shardId": "root"
-    },
-    "deployer": "04abc...",
-    "signature": "3044...",
-    "sigAlgorithm": "secp256k1"
-  }'
-```
-
-| Status | Condition |
-|--------|-----------|
-| `200` | Deploy accepted; body is the deploy ID (hex string) |
-| `400` | Malformed JSON causes `invalid_request_body`. Invalid amounts after decoding, hexadecimal values, public keys, algorithms, and signatures cause `illegal_argument`. An invalid term causes `rholang_bad_term`. Admission failures cause `illegal_argument`: read-only node, shard ID mismatch, forbidden key, phlo price below minimum, or a body-only deploy, which a node that runs Casper always refuses (DR-134). A closed validity window or a past expiration timestamp causes `deploy_expired`. A `validAfterBlockNumber` above `latestBlockNumber + maxParentDepth` causes `invalid_deploy_window`. |
-| `409` | The node already holds the signature (`duplicate_deploy`) |
-| `413` | The deploy record is larger than `casper.deploy-admission.max-bytes` (`deploy_too_large`); do not retry |
-| `415` | Unsupported content type (`invalid_request_body`) |
-| `422` | Invalid JSON field type or value, including deploy parameter names and values, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `user_abort`) |
-| `500` | Node-side failure (`interpreter_internal_error`, `replay_failure`, `signing_error`) |
-| `502` | Peer communication failure (`comm_error`) |
-| `503` | The deploy pool is at its record or byte limit (`deploy_pool_busy`), admission changed during its attempts or the submission limit is reached (`deploy_admission_busy`), or the node's validator is not bonded (`validator_not_bonded`). Retry the same signed deploy later, or send it to another validator |
+**Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of 2026-11-29).** `POST /api/deploy`, the body-only deploy route. A node that runs Casper refused every deploy on it (`illegal_argument`, `new deploys require offered-funded cost accounting`), so it could do nothing else. Deploys use [`POST /api/deploy/offered`](#post-apideployoffered). Deploy parameters stay: a protocol-6 deploy carries them in its protobuf (field 22). Restore: `sed -n '298,348p' ~/.claude/plans/ca-merge-d123-pre-apply/docs__node__api-reference.md`.
 
 Deploy admission checks the node's validator against the last finalized block's committee. Proposal checks the selected parent's committee. These sets can differ during the finality gap after a bond change.
 
-##### Deploy parameters
+#### Deploy parameters
 
 A deploy parameter supplies a typed value through `rho:deploy:param:<name>`.
 The deploy signature covers parameter names, values, and array order.
@@ -439,7 +392,7 @@ curl -X POST http://localhost:40413/api/deploy/offered \
 | Status | Condition |
 |--------|-----------|
 | `200` | Offer accepted. The body is `"Success!\nDeployId is: <hex>"`, where the deploy ID is the 32-byte envelope identity |
-| `400` | Invalid or noncanonical base64 or protobuf, read-only node, inactive genesis policy, schedule or price that differs from the signed terms, price below the adopted minimum, or deploy outside the block lifespan (`invalid_request_body`, `illegal_argument`). A closed validity window or a past expiration timestamp causes `deploy_expired`. A `validAfterBlockNumber` above `latestBlockNumber + maxParentDepth` causes `invalid_deploy_window`. |
+| `400` | Invalid or noncanonical base64 or protobuf, read-only node, inactive genesis policy, schedule or price that differs from the signed terms, price below the adopted minimum, phlo limit above `maxPhloLimit`, or deploy outside the block lifespan (`invalid_request_body`, `illegal_argument`). An invalid term causes `rholang_bad_term`. A closed validity window or a past expiration timestamp causes `deploy_expired`. A `validAfterBlockNumber` above `latestBlockNumber + maxParentDepth` causes `invalid_deploy_window`. |
 | `409` | The offer is already known (`duplicate_deploy`) |
 | `413` | The envelope record is larger than `casper.deploy-admission.max-bytes` (`deploy_too_large`); do not retry |
 | `415` | Unsupported content type (`invalid_request_body`) |
@@ -448,40 +401,52 @@ curl -X POST http://localhost:40413/api/deploy/offered \
 
 #### `GET /api/deploy/offered/{deploy_id}/receipt`
 
-Return the settlement receipt of an offered deploy that a block holds. `deploy_id` is the hex encoding of the 32-byte deploy ID. The node checks the stored receipt against the committed cost evidence of the deploy before it returns the receipt. The body is `null` when the deploy is not an offered deploy.
+**Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.3 and 10; review F3 (d) and F11).** The route returns the status of an offered deploy and the receipt of its entry in the block record. The settlement receipt of the pre-merge branch, with its purses and its check against the committed cost evidence, retires with the evidence-bearing body. Restore the replaced text: `git show 14b867d52:docs/node/api-reference.md | sed -n '451,476p'`.
+
+Return the status of an offered deploy (protocol 6). `deploy_id` is the hex encoding of the deploy ID.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `deployId` | string | The deploy ID (hex) |
-| `blockHash` | string | The block that holds the deploy (hex) |
-| `phloUsed` | int | The phlo that the run used |
-| `freshPhlo` | int | The part of `phloUsed` that no existing prepaid receipt covers |
-| `retainedPhlo` | int | The phlo of newly retained resources, a separate acquisition |
-| `phloLimit` | int | The signed phlo limit |
-| `phloPrice` | string | The signed phlo price per unit in dust, in [0, 2^256-1] |
-| `feeRev` | string | The fixed deploy fee in atomic REV |
-| `revSpent` | string | $`(\text{freshPhlo} - \text{ownerPhlo} + \text{retainedPhlo}) \times \text{phloPrice} + \text{ownerRev} + \text{feeRev}`$ |
-| `revCeiling` | string | $`\text{phloLimit} \times \text{phloPrice} + \text{feeRev}`$ |
-| `purses` | array | One entry for each paying vault: `address` (hex), `resourceRev`, `feeRev` and `postBalance`, all as decimal strings. The owner vaults of stored processes that the deploy used are included, and a vault that pays as a source and as an owner has one entry |
+| `status` | string | The status of the deploy, from the next table |
+| `blockHash` | string or `null` | The block that orders the deploy (hex). It is set for `ordered`, `notRetained` and `executed` |
+| `rejection` | object or `null` | It is set for `rejected`: `reason`, `preStateRoot` (hex, or `null`) and `blockNumber` |
+| `receipt` | object or `null` | It is set for `executed`: the receipt of the entry of the deploy in the block record |
 
-The price and the REV amounts are token amounts in the range `0..2^256−1`. They are decimal strings, as described in [64-bit integers and token amounts](#64-bit-integers-and-token-amounts).
+| `status` | Meaning |
+|----------|---------|
+| `unknown` | No block orders the deploy, and the pool of the node does not hold it |
+| `pending` | The deploy is in the pool of the node |
+| `rejected` | The node removed the deploy from its pool when it screened a block; `rejection` gives the reason |
+| `ordered` | A block orders the deploy, and the node did not execute that block yet |
+| `notRetained` | The node executed the block, but it does not keep the record of the block |
+| `executed` | The record of the block holds the run of the deploy; `receipt` gives it |
 
-`ownerPhlo` and `ownerRev` are the phlo and the REV that the owners of stored processes paid for this deploy (DR-135). They are fields of the committed cost evidence, not of the receipt. Each owner pays at the price that its stored region recorded, so `revSpent` can exceed `revCeiling` by `ownerRev`. The signed limit bounds only the work that the caller pays: $`\text{phloUsed} - \text{ownerPhlo} + \text{retainedPhlo} \le \text{phloLimit}`$, so `phloUsed` can exceed `phloLimit` by at most `ownerPhlo` (DR-135 item 13). Without owner charges, `revSpent` is $`(\text{freshPhlo} + \text{retainedPhlo}) \times \text{phloPrice} + \text{feeRev}`$.
+The `receipt` object has these fields:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `outcome` | string | The outcome of the run: `NotRun`, `Completed`, `UserFailure`, `Exhausted`, `Conflicted`, `Overdrawn`, `Voided`, `CertificateOverrun` or `FiringExhausted` |
+| `commPhlo` | int | The phlo of the COMMs of the run |
+| `computePhlo` | int | The phlo of the bytes that the run stored (DR-131) |
+| `eventCount` | int | The number of events in the user log of the run |
 
 | Status | Condition |
 |--------|-----------|
-| `200` | The receipt, or `null` for a deploy that is not offered |
-| `400` | The deploy ID is not 32 bytes of hex (`invalid_hash`) |
-| `404` | No block holds the deploy (`deploy_not_found`) |
-| `500` | The stored receipt differs from the committed cost evidence |
+| `200` | The status of the deploy. An ID that the node does not know gets the status `unknown` |
+| `400` | The deploy ID is empty or is not hex (`invalid_hash`) |
 
 #### Command-line deploy
 
-`node deploy` signs an owner-direct offer and submits it through gRPC `doDeploy`. In an owner-direct offer, the signer's own vault pays for every resource class of the signer's own lane. The positional arguments are the same as on dev: the phlo limit, the phlo price, the valid-after block number, the private key or the key file, the Rholang file and the shard ID. The source caps and the total exposure of the offer are its REV ceiling, so the signer accepts the same maximum cost as a dev deploy with the same limit and price.
+`node deploy` signs the exact offer of a protocol-6 deploy (`DeployRuntime::offer`) and submits it through gRPC `doDeploy`. Its sources are the paying wallets that the gate computes from the term. Each source caps the cost at the phlo price times the phlo limit, permits no fee and names no resource, and the total exposure of the offer is the same product, because protocol 6 has no fee. So the signer accepts the same maximum cost as a dev deploy with the same limit and price. The positional arguments are the same as on dev: the phlo limit, the phlo price, the valid-after block number, the private key or the key file, the Rholang file and the shard ID.
+
+**Changed by the ca-canary merge of 2026-11-28 (D.3; the user's ruling of 2026-11-29).** The owner-direct offer retires: every protocol-6 node refused its intent, and the CLI signs the exact offer of the paying wallets. Restore the replaced paragraph: `git show 14b867d52:docs/node/api-reference.md | sed -n '480,480p'`.
 
 | Option | Description |
 |--------|-------------|
-| `--resource-policy <hex>` | The hexadecimal genesis resource policy of the shard, as in `casper.genesis-block-data.resource-policy`. The offer signs its schedule at the given price. Without this option, the offer signs the default resource schedule of the shipped configurations for the given shard |
+| `--resource-policy <hex>` | The hexadecimal genesis resource policy of the shard, as in `casper.genesis-block-data.resource-policy`. The offer signs its schedule at the given price. Without this option, the offer signs the default resource schedule of the shipped configurations for the given shard. A resource policy whose schedule is of another protocol than 6 is refused |
+
+**Changed by the ca-canary merge of 2026-11-28 (D.3; the user's ruling of 2026-11-29).** `node deploy` refuses a resource policy of another protocol than 6: every node refused the offer that it signed for one. Restore the replaced row: `git show 14b867d52:docs/node/api-reference.md | sed -n '484,484p'`.
 
 The default resource schedule has four resource classes: compute, introduction, transfer and trace, each at weight 1. It settles in atomic REV at 8 decimals under the native compatibility rule. The shipped configurations (`docker/conf`, `run-local/conf` and the Helm chart) carry its policy for the `root` shard.
 
@@ -573,7 +538,9 @@ The queue is **node-local**: deploys never gossip between nodes, so an observer 
 
 Already-included, future (`validAfterBlockNumber` ahead of the tip), and expired deploys are filtered out; a signature sitting in both pools is reported once with `isRejected: true`.
 
-**Offered deploys (protocol 6, DR-66).** On a protocol-6 node the pools hold offered-funded envelopes, and the snapshot lists them under the same window, expiry, scope and duplicate rules. An envelope entry uses the same fields: `phloPrice` and `phloLimit` are the signed offer values, `deployer` is the public key of the primary signer, and `sig` is the hex encoding of the 32-byte deploy ID (the envelope identity), which the offered routes take as `deploy_id`.
+**Offered deploys (protocol 6, DR-66).** On a protocol-6 node the deploy pool holds offered-funded envelopes, and the snapshot lists them under the same window, expiry, scope and duplicate rules. An envelope entry uses the same fields: `phloPrice` and `phloLimit` are the signed offer values, `deployer` is the public key of the primary signer, and `sig` is the hex encoding of the 32-byte deploy ID (the envelope identity), which the offered routes take as `deploy_id`.
+
+**Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1).** The buffer of rejected deploys holds no envelopes now, because offered recovery retires; only the deploy pool holds them. Restore the replaced paragraph: `git show 14b867d52:docs/node/api-reference.md | sed -n '576,576p'`.
 
 **Parameters:**
 
@@ -698,7 +665,7 @@ curl -X POST http://localhost:40453/api/explore-deploy \
 | `200` | Execution succeeded; returns channel data |
 | `400` | Malformed body, invalid Rholang, or node is not read-only (`invalid_request_body`, `rholang_bad_term`, `readonly_node_required`) |
 | `415` | Unsupported content type (`invalid_request_body`) |
-| `422` | Invalid JSON field type or value, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `user_abort`) |
+| `422` | Invalid JSON field type or value, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`, `user_abort`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
 | `502` | External service failure (`external_service_error`) |
 | `503` | Exploratory capacity is occupied (`observer_busy`); carries `Retry-After` |
@@ -730,7 +697,7 @@ curl -X POST http://localhost:40453/api/explore-deploy-by-block-hash \
 | `400` | Malformed body, invalid Rholang, invalid block hash, or node is not read-only (`invalid_request_body`, `rholang_bad_term`, `invalid_hash`, `readonly_node_required`) |
 | `415` | Unsupported content type (`invalid_request_body`) |
 | `404` | Specified block not found (`block_not_found`) |
-| `422` | Invalid JSON field type or value, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `user_abort`) |
+| `422` | Invalid JSON field type or value, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`, `user_abort`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
 | `502` | External service failure (`external_service_error`) |
 | `503` | Exploratory capacity is occupied (`observer_busy`); carries `Retry-After` |
@@ -798,29 +765,25 @@ curl "http://localhost:40453/reporting/trace?blockHash=3bfdf56f...&forceReplay=f
 
 **Offered deploys (protocol 6, DR-70).** The report of an offered deploy has the same event batches as the report of a dev user deploy: the batch of the registry bootstrap for the first deploy (`REPORT_PHASE_UNSPECIFIED`), then the events of the user run (`REPORT_PHASE_USER`). It has no `PRECHARGE` or `REFUND` batch, because the cost settlement replaces them. Its entry also carries `offered`:
 
-- `nativeCostEvidence`: the committed native cost evidence of the deploy, in base64.
-- `receipt`: the settlement receipt. It has the same data as the receipt route `/deploy/offered/{deploy_id}/receipt`. The REV amounts are decimal strings, because they are 128-bit values.
+- `receipt`: the receipt of the entry of the deploy in the block record. It has the `outcome`, `commPhlo`, `computePhlo` and `eventCount` fields of the receipt in the receipt route `/deploy/offered/{deploy_id}/receipt`, and `blockHash`, the hash of the block in base64.
+
+**Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.3 and 10; review decision Q4 and F11).** `offered` holds the receipt of the entry of the deploy in the block record. The native cost evidence and the settlement receipt retire with the evidence-bearing body. Restore the replaced text: `git show 14b867d52:docs/node/api-reference.md | sed -n '801,827p'`.
 
 The node extracts transfers from the USER batch, as for any user deploy. System deploys keep their event batches.
 
+The block body orders an offered deploy before it runs, so `deployInfo.cost` is 0 and the receipt holds the phlo of the run.
+
 ```json
 {
-  "deployInfo": { "sig": "…", "cost": 412, "errored": false, … },
+  "deployInfo": { "sig": "…", "cost": 0, "errored": false, … },
   "report": [ { "phase": "REPORT_PHASE_USER", "events": [ … ] } ],
   "offered": {
-    "nativeCostEvidence": "AAEC…",
     "receipt": {
-      "phloUsed": 412,
-      "freshPhlo": 412,
-      "retainedPhlo": 0,
-      "phloLimit": 100000,
-      "phloPrice": 1,
-      "feeRev": "1",
-      "revSpent": "413",
-      "revCeiling": "100001",
-      "purses": [
-        { "address": "AbC…", "resourceRev": "412", "feeRev": "1", "postBalance": 9999587 }
-      ]
+      "outcome": "Completed",
+      "commPhlo": 2,
+      "computePhlo": 40,
+      "eventCount": 5,
+      "blockHash": "q83vEjRWeJA…"
     }
   }
 }
@@ -831,6 +794,7 @@ The node extracts transfers from the USER batch, as for any user deploy. System 
 | `200` | Trace report returned |
 | `400` | `blockHash` query parameter is missing, empty, or contains non-hex characters; or node is not read-only (`invalid_query_parameter`, `invalid_hash`, `readonly_node_required`) |
 | `404` | Specified block not found (`block_not_found`) |
+| `422` | The block carries a deploy whose phlo limit is above `maxPhloLimit`, so it is not replayed. Genesis is exempt |
 | `500` | Node-side failure (`replay_failure`, `kv_store_error`, `lock_error`, `unknown_error`) |
 
 ---
@@ -861,7 +825,7 @@ curl http://localhost:40453/api/balance/11112BpS5mG8...
 | `200` | Balance returned |
 | `400` | Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`) |
 | `404` | Specified block not found (`block_not_found`) |
-| `422` | Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`) |
+| `422` | Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
 
 #### `GET /api/registry/{uri}`
@@ -886,7 +850,7 @@ curl http://localhost:40453/api/registry/rho:id:abc...
 | `200` | Data returned |
 | `400` | Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`) |
 | `404` | Specified block not found (`block_not_found`) |
-| `422` | Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`) |
+| `422` | Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
 
 #### `GET /api/validators`
@@ -1084,7 +1048,7 @@ curl -X POST http://localhost:40453/api/estimate-cost \
  | `400` | Malformed body, invalid Rholang, invalid block hash, invalid deployer key, or node is not read-only (`invalid_request_body`, `illegal_argument`, `rholang_bad_term`, `invalid_hash`, `readonly_node_required`) |
 | `415` | Unsupported content type (`invalid_request_body`) |
 | `404` | Specified block not found (`block_not_found`) |
-| `422` | Invalid JSON field type or value, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`) |
+| `422` | Invalid JSON field type or value, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
 
 ---
@@ -1131,11 +1095,13 @@ curl -X POST http://localhost:40405/api/propose
 | `exploratoryDeploy` | `ExploratoryDeployQuery` | `ExploratoryDeployResponse` | Execute Rholang read-only. No block created, no phlo consumed. Returns result `Par`s, block context, and cost. Readonly only |
 | `bondStatus` | `BondStatusQuery` | `BondStatusResponse` | Check if a public key is bonded. Validates that the key is a 65-byte uncompressed secp256k1 point; returns error on invalid input. HTTP: `GET /api/bond-status/{pubkey}` |
 | `previewPrivateNames` | `PrivateNamePreviewQuery` | `PrivateNamePreviewResponse` | Generate unforgeable names from deployer key + timestamp + validAfterBlockNumber. Allows clients to compute signatures over names before deploying. Max 1024 names |
-| `getEventByHash` | `ReportQuery` | `EventInfoResponse` | Get full block execution trace — every COMM/produce/consume event per deploy and system deploy. Takes block hash + `forceReplay` flag. Used for debugging and auditing. An offered deploy reports its user-run events in a USER batch, and its `DeployInfoWithEventData.offered` also holds the native cost evidence and the settlement receipt (DR-70) |
+| `getEventByHash` | `ReportQuery` | `EventInfoResponse` | Get full block execution trace — every COMM/produce/consume event per deploy and system deploy. Takes block hash + `forceReplay` flag. Used for debugging and auditing. An offered deploy reports its user-run events in a USER batch, and its `DeployInfoWithEventData.offered` holds the receipt of its entry in the block record (DR-70) |
 | `visualizeDag` | `VisualizeDagQuery` | `stream VisualizeBlocksResponse` | DAG visualization in DOT format. Takes depth + startBlockNumber + showJustificationLines |
 | `machineVerifiableDag` | `MachineVerifyQuery` | `MachineVerifyResponse` | Machine-parseable DAG representation |
 | `status` | `google.protobuf.Empty` | `StatusResponse` | Node status — version, address, peers, network, native token metadata, LFB number, isValidator, isReadOnly, isReady, epoch |
 | `getPendingDeploys` | `PendingDeploysQuery` | `PendingDeploysResponse` | Bulk list of the node-local pending-deploy queue (deploy_storage + rejected-recovery buffer), optionally filtered by `deployerPubkey`. Capped at 1000 entries; `totalAvailable` reports the pre-cap count. Observers always answer empty. HTTP: `GET /api/pending-deploys` |
+
+**Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.3 and 10; review F11).** In the `getEventByHash` row, `offered` holds the receipt of the record entry; the native cost evidence and the settlement receipt retire. Restore the replaced rows: `git show 14b867d52:docs/node/api-reference.md | sed -n '1134,1139p'`.
 
 ### ProposeService (port 40402)
 

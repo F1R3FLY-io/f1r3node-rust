@@ -14,6 +14,9 @@ mod result;
 mod locks;
 mod history;
 mod installation;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in
+// native replay; step 5): the cell view of the REV natives.
+mod cells;
 use publication::PublicationGuard;
 
 type EpochCheckpoint<E> = <<E as NativeReplayEpoch>::Boundary as NativeReplayBoundary>::Checkpoint;
@@ -21,9 +24,9 @@ type EpochCheckpoint<E> = <<E as NativeReplayEpoch>::Boundary as NativeReplayBou
 pub struct NativeSessionCheckpoint<C, P, A, K, E>
 where
     C: Eq + Hash,
-    P: Clone + PartialEq,
+    P: Clone,
     A: Clone,
-    K: Clone + PartialEq,
+    K: Clone,
     E: NativeReplayEpoch,
 {
     identity: Arc<()>,
@@ -37,7 +40,7 @@ where
     waiting: i64,
 }
 
-pub struct NativeReplaySession<C, P: Clone + PartialEq, A: Clone, K: Clone + PartialEq, E> {
+pub struct NativeReplaySession<C, P: Clone, A: Clone, K: Clone, E> {
     space: ReplayRSpace<C, P, A, K>,
     /// D-C2c (D-S1, DR-96): the session's digest-keyed store.
     store: Arc<NativeHotStore<C, P, A, K>>,
@@ -90,7 +93,6 @@ where
         + Sync
         + Send,
     P: Clone
-        + PartialEq
         + Debug
         + Default
         + Serialize
@@ -109,7 +111,6 @@ where
         + Sync
         + Send,
     K: Clone
-        + PartialEq
         + Debug
         + Default
         + Serialize
@@ -322,6 +323,12 @@ where
         let evidence = boundary.completed_evidence()?;
         let preparation =
             PublicationGuard::with_invalidation(&self.unavailable, || self.epoch.invalidate());
+        // Added by the ca-canary merge of 2026-11-25 (issue #1061): the shared
+        // side of the prune guard covers the preparation, which skips nodes
+        // already stored, through the commit that writes the others.
+        let history = self.space.get_history_repository();
+        let prune_guard = history.prune_guard();
+        let _prune_write = prune_guard.enter_write();
         let prepared_result = (|| {
             // Changed by D-C2c (D-S1, DR-96): the native session uses its
             // digest-keyed store.
@@ -343,17 +350,23 @@ where
             //     })?;
             let dirty = self.store.dirty_entries();
             let changes = dirty.actions();
-            let history = self.space.get_history_repository();
+            // Changed by the ca-canary merge of 2026-11-25: the history
+            // repository is taken with the prune guard above.
+            // let history = self.space.get_history_repository();
             let prepared = history.prepare_native_checkpoint_borrowed(&changes)?;
             let root = prepared
                 .root
                 .as_ref()
                 .map_or(self.root.as_slice(), |root| root.0.as_slice());
             let export_root = Blake2b256Hash::from_bytes(root.to_vec());
-            Ok::<_, RSpaceError>((history, prepared, export_root))
+            // Changed by the ca-canary merge of 2026-11-25: `history` lives
+            // outside the preparation.
+            // Ok::<_, RSpaceError>((history, prepared, export_root))
+            Ok::<_, RSpaceError>((prepared, export_root))
         })();
         preparation.complete();
-        let (history, prepared, root) = prepared_result?;
+        // let (history, prepared, root) = prepared_result?;
+        let (prepared, root) = prepared_result?;
         let export = NativeReplayExport { root, evidence };
         let publication =
             PublicationGuard::with_invalidation(&self.unavailable, || self.epoch.invalidate());

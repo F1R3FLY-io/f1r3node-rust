@@ -17,6 +17,9 @@ use crate::rust::interpreter::rho_runtime::test_accounting_observer;
 
 mod histories;
 mod joins;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a): the
+// replay tests of a recorded evidence limit.
+mod limits;
 
 fn unmeasured(authority: &CostAuthority) -> IntroductionRecord {
     IntroductionRecord {
@@ -171,6 +174,30 @@ async fn exercise(
     );
     let recording = budget.native_budget_recording().unwrap().unwrap();
     let rows = budget.native_operation_recording().unwrap().unwrap();
+    // Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended; the forged operations run
+    // on a second session): a second session, built from the same record, runs the forged
+    // operations. An operation without a row marks its session and fails its completion check
+    // (`Unrecorded`), so the honest session does not run them.
+    let forged = with_contract(limit, [0, 1, 1, 0], |contract| {
+        contract
+            .check_operation_journal(
+                recording.session,
+                &recording,
+                rows.clone(),
+                journal_limits(),
+            )
+            .unwrap()
+    })
+    .bind_trace(log.clone().into(), NativeOperationTraceLimits {
+        events: 10,
+        source_entries: 100,
+        source_bytes: 100_000,
+        telemetry_items: 100,
+        telemetry_bytes: 100_000,
+    })
+    .unwrap()
+    .into_session(history.clone(), Arc::new(Box::new(Matcher)))
+    .unwrap();
     let trace = with_contract(limit, [0, 1, 1, 0], |contract| {
         contract
             .check_operation_journal(recording.session, &recording, rows, journal_limits())
@@ -192,12 +219,34 @@ async fn exercise(
         if produce {
             let mut altered = data.clone();
             altered.random_state[0] ^= 1;
-            assert!(replay
+            // Changed by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended; the forged
+            // operations run on a second session): the forged produce runs on `forged`. It was:
+            // assert!(replay
+            //     .produce(channel.clone(), altered, data_persistent, &auth)
+            //     .await
+            //     .is_err());
+            assert!(forged
                 .produce(channel.clone(), altered, data_persistent, &auth)
                 .await
                 .is_err());
         } else {
-            assert!(replay
+            // Changed by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended; the forged
+            // operations run on a second session): the forged consume runs on `forged`. It was:
+            // assert!(replay
+            //     .consume(
+            //         channels.clone(),
+            //         vec![BindPattern {
+            //             free_count: 1,
+            //             ..Default::default()
+            //         }],
+            //         continuation.clone(),
+            //         continuation_persistent,
+            //         BTreeSet::new(),
+            //         &auth
+            //     )
+            //     .await
+            //     .is_err());
+            assert!(forged
                 .consume(
                     channels.clone(),
                     vec![BindPattern {
@@ -215,6 +264,16 @@ async fn exercise(
     })
     .await;
     assert!(replay.check_complete().await.is_err());
+    // Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended; the forged operations run
+    // on a second session): the session that met the forged operation fails its completion check
+    // with `Unrecorded`.
+    assert_eq!(
+        forged.check_complete().await,
+        Err(RSpaceError::InterpreterError(
+            NativeReplayError::Unrecorded.to_string()
+        )),
+        "a session that meets a forged operation fails its completion check with `Unrecorded`"
+    );
     let rejected = operation_context::scope(order(), async {
         if produce {
             replay

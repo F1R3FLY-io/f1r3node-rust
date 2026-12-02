@@ -2,8 +2,15 @@
 (****************************************************************************)
 (* Withdrawal-flow model for Bug Fix #10 (T-9.10).                          *)
 (*                                                                          *)
-(* Models the post-quarantine withdrawal pipeline at PoS.rhox:608-637       *)
-(* (`removeQuarantinedWithdrawers`). Pre-fix, a failed `posVault.transfer`  *)
+(* Models the post-quarantine withdrawal pipeline at PoSV6.rhox:1219-1281   *)
+(* (`removeQuarantinedWithdrawers` in closeBlock), after PoSV6 withdraw     *)
+(* (:728) and the epoch move into releases (`movePendingWithdrawer`,        *)
+(* :1205-1218). On protocol 6 the payout is the rho:rev:bondAdmin release   *)
+(* native from the validator's bond escrow (rev_stack/bond.rs:68-75), and   *)
+(* posBalance is the sum of the escrows of the withdrawers. A failed        *)
+(* release puts the entry back for a later block (PoSV6.rhox:1262-1278).    *)
+(* Rewards stay 0 on protocol 6. The logic is unchanged.                    *)
+(* Pre-fix, a failed `posVault.transfer`                                    *)
 (* would still remove the validator from `withdrawers` and                  *)
 (* `committedRewards`, losing funds. Post-fix, the validator is removed     *)
 (* only when the transfer succeeds; failed transfers leave the per-         *)
@@ -27,6 +34,10 @@
 (*            formal/rocq/slashing/theories/BugFixWithdrawTransferFailure.v *)
 (*            (T-9.10, T-9.10', T-9.10″)                                    *)
 (****************************************************************************)
+\* Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the model is
+\* re-cited to PoSV6. It was:
+\*   Models the post-quarantine withdrawal pipeline at PoS.rhox:608-637
+\*   (`removeQuarantinedWithdrawers`). Pre-fix, a failed `posVault.transfer`
 
 EXTENDS Integers, FiniteSets, TLC
 

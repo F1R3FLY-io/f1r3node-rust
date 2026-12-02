@@ -15,9 +15,10 @@ use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::var::VarInstance;
 use models::rhoapi::{
-    BindPattern, Bundle, CostAuthority, CostSignedTerm, CostStack, EAnd, EDiv, EEq, EGt, EGte,
-    EList, ELt, ELte, EMatches, EMethod, EMinus, EMinusMinus, EMod, EMult, ENeq, EOr, EPathMap,
-    EPercentPercent, EPlus, EPlusPlus, ETuple, EVar, EZipper, Expr, GUnforgeable, If, KeyValuePair,
+    cost_signature, BindPattern, Bundle, CostAuthority, CostSignature, CostSignatureCompound,
+    CostSignedTerm, CostStack, EAnd, EDiv, EEq, EGt, EGte, EList, ELt, ELte, EMap, EMatches,
+    EMethod, EMinus, EMinusMinus, EMod, EMult, ENeq, EOr, EPathMap, EPercentPercent, EPlus,
+    EPlusPlus, ESet, ETuple, EVar, EZipper, Expr, GUnforgeable, If, KeyValuePair,
     ListParWithRandom, Match, New, Par, ParWithRandom, Receive, ReceiveBind, Send,
     TaggedContinuation, Var,
 };
@@ -37,6 +38,8 @@ use models::rust::utils::{
 };
 use prost::Message;
 use rspace_plus_plus::rspace::merger::merging_logic::MergeType;
+// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 items 5 and 6).
+use rspace_plus_plus::rspace::rspace_interface::DeferredOperation;
 use rspace_plus_plus::rspace::trace::event::{Consume, Produce};
 use rspace_plus_plus::rspace::util::unpack_option_with_peek;
 use tokio::sync::RwLock;
@@ -55,9 +58,13 @@ use tokio::task::{JoinError, JoinHandle};
 //     cost_signature_to_sig, extend_authority, priced_cost_region, resolve_system_residue,
 //     system_residue_authority, AuthorityError, ResidueContext,
 // };
+// Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, rule (ii)): the
+// reducer opens its signed regions through `signed_region`. It was:
+// use super::accounting::authority::{
+//     extend_authority, priced_cost_region, resolve_system_residue, AuthorityError, ResidueContext,
+// };
 use super::accounting::authority::{
-    cost_signature_to_sig, extend_authority, priced_cost_region, resolve_system_residue,
-    AuthorityError, ResidueContext,
+    extend_authority, resolve_system_residue, AuthorityError, ResidueContext,
 };
 use super::accounting::byte_accounting::{
     message_field_bytes, par_with_random_bytes, IntroductionMeasurement,
@@ -78,18 +85,58 @@ use super::accounting::costs::{
 use super::accounting::economic_failure::{
     classify_errors, EvaluationFailureSummary, FailureRecorder,
 };
+// Added by the ca-canary merge of 2026-11-25 (DR-140 items 8 and 9; step 6, part 2 items 3-6).
+use super::accounting::firing::{self, Finished, FiringScope, ScopeTask};
 // Added by G3 (DR-135): the context of a fired body (R1, A1).
 // Changed by G3 (DR-135, S3b): the context also holds the held map, and the
 // sends of Rule H record the holder of their datum.
 // use super::accounting::owner_funding::{BodyContext, RegionOwner};
-use super::accounting::owner_funding::{
-    held_term_holder, strip_held_markers, BodyContext, HeldMap, RegionOwner, SendRecord,
-};
+// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): Rule H is removed, so the context
+// holds no held map and a send records no holder. It was:
+// use super::accounting::owner_funding::{
+//     held_term_holder, strip_held_markers, BodyContext, HeldMap, RegionOwner, SendRecord,
+// };
+use super::accounting::owner_funding::{BodyContext, RegionOwner};
 use super::accounting::phlo_execution::PhloFailure;
-use super::accounting::RuntimeBudget;
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 17; step 5; round 3 arbitration,
+// F2): a stack payment keeps `kept`, which reads the reservation. It was:
+// use super::accounting::rev_stack::reserve::reservation;
+use super::accounting::rev_stack::close_hold::kept;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 6, request R-8).
+use super::accounting::rev_stack::close_order::CloseHandle;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order)
+use super::accounting::rev_stack::close_order::{close_call_active, in_close_call, CloseCall};
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order)
+use super::accounting::rev_stack::close_steps::{mint_in_close, pay_stacks_in_close};
+// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 19; step 6, part 2 item 7; F8,
+// C2-7).
+use super::accounting::rev_stack::close_steps::{
+    mint_in_close_charged, pay_stacks_in_close_charged,
+};
 // Changed by DR-132: the per-call scope of dev replaces the deterministic
 // scheduler, which D3-A deletes.
 // use super::deterministic_reduction::{self, DeterministicRSpace, ReductionCoordinator};
+// Added by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): the REV
+// stack hooks of the reducer read the branch's CostAuthority. Greg's seal
+// records (G6) and membranes (G1) are not adopted. Restore command:
+// git show 3c5d4fe4c:rholang/src/rust/interpreter/reduce.rs
+use super::accounting::rev_stack::journal::{
+    journal_open, journaled_transfers, record, JournalEntry,
+};
+// Added by the ca-canary merge of 2026-12-01 (R-18; arbitration of 2026-11-30, section 1, R18-a).
+use super::accounting::rev_stack::kind::signature_names_a_kind;
+use super::accounting::rev_stack::kind::{is_stack_body, stack_kind, KindStack, TokenKind};
+use super::accounting::rev_stack::process::{hash_seal_admissible, split_hash_seals};
+use super::accounting::rev_stack::region::{admissible, signature_owner};
+// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 19; step 6, part 2 item 7; F8,
+// C2-7).
+use super::accounting::rev_stack::store_meter::{
+    charge_move, move_charge, MoveCharge, NativeStoreMeter, SpaceStoreMeter, StoreCharge,
+};
+// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 24; step 6, part 2 item 7; F8).
+use super::accounting::rev_stack::CellStore;
+use super::accounting::rev_stack::{RevAmount, RevStackError, RevStacks, WalletOwner};
+use super::accounting::RuntimeBudget;
 use super::dispatch::{DispatchType, RhoDispatch, RholangAndScalaDispatcher};
 use super::env::Env;
 use super::errors::InterpreterError;
@@ -105,9 +152,10 @@ use super::metrics_constants::{
     REDUCER_EVAL_RECEIVE_CALLS_METRIC, REDUCER_EVAL_RECEIVE_TIME_NS_METRIC,
     REDUCER_EVAL_SEND_CALLS_METRIC, REDUCER_EVAL_SEND_TIME_NS_METRIC, RHOLANG_METRICS_SOURCE,
 };
+use super::nesting::{check_nesting, MAX_EVALUATION_DEPTH};
 use super::rho_runtime::RhoISpace;
 use super::rho_type::{bigint_to_bytes, bytes_to_bigint};
-use super::substitute::Substitute;
+use super::substitute::{Substitute, SubstituteTrait};
 use super::util::{
     allocate_new_bindings, evaluation_random, owned_evaluation_terms, GeneratedMessage,
 };
@@ -118,8 +166,11 @@ use crate::rust::interpreter::accounting::costs::{
     nth_method_call_cost, remove_cost, size_method_cost, slice_cost, take_cost, to_byte_array_cost,
     to_list_cost, union_cost, valid_utf8_prefix_len_cost,
 };
-use crate::rust::interpreter::matcher::spatial_matcher::SpatialMatcherContext;
+use crate::rust::interpreter::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
 use crate::rust::interpreter::rho_type::RhoTuple2;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 19; step 6, part 2 item 7; F8,
+// C2-1).
+use crate::rust::interpreter::rho_type::{RhoBoolean, RhoString};
 
 /// Minimum remaining stack space (in bytes) before growing.
 /// When the current stack has less than this amount remaining, a new stack segment is allocated.
@@ -131,6 +182,34 @@ const STACK_RED_ZONE: usize = 1024 * 1024; // 1 MB
 /// Size of each new stack segment allocated when the red zone is reached.
 const STACK_GROW_SIZE: usize = 2 * 1024 * 1024; // 2 MB
 const SINGLE_TERM_YIELD_INTERVAL: u64 = 256;
+
+// Synchronous expression evaluation never awaits, so the nesting it reaches on
+// a thread depends only on the expression and its values.
+thread_local! {
+    static EVALUATION_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+struct EvaluationDepth;
+
+impl EvaluationDepth {
+    fn enter() -> Result<Self, InterpreterError> {
+        EVALUATION_DEPTH.with(|depth| {
+            let next = depth.get() + 1;
+            if next > MAX_EVALUATION_DEPTH {
+                Err(InterpreterError::NestingLimitExceeded {
+                    limit: MAX_EVALUATION_DEPTH,
+                })
+            } else {
+                depth.set(next);
+                Ok(EvaluationDepth)
+            }
+        })
+    }
+}
+
+impl Drop for EvaluationDepth {
+    fn drop(&mut self) { EVALUATION_DEPTH.with(|depth| depth.set(depth.get() - 1)); }
+}
 
 /// A Future wrapper that dynamically grows the thread stack during polling.
 ///
@@ -215,6 +294,12 @@ struct DeferredDispatches {
     /// Added by DR-132 (D2-B): the progress of a native replay evaluation,
     /// which counts every task of the scope for the stall rule.
     progress: Option<Arc<dyn EvaluationProgress>>,
+    /// Added by the ca-canary merge of 2026-11-28 (open question 16; model NativeFiringRecord
+    /// control `SequentialDeferredRuns`): in a test, the deferred operations of the firings of
+    /// this evaluation run one at a time in deferral order. Production builds have no such
+    /// field.
+    #[cfg(test)]
+    sequential_deferred_runs: bool,
 }
 
 impl DeferredDispatches {
@@ -299,6 +384,42 @@ tokio::task_local! {
     static DEFERRED_DISPATCHES: Arc<DeferredDispatches>;
 }
 
+// Added by the ca-canary merge of 2026-11-28 (open question 16; model NativeFiringRecord control
+// `SequentialDeferredRuns`): the test-only switch of the sequential mode of
+// `spawn_deferred_operations`. Production builds have no switch.
+#[cfg(test)]
+tokio::task_local! {
+    static SEQUENTIAL_DEFERRED_RUNS: bool;
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (open question 16; model NativeFiringRecord control
+/// `SequentialDeferredRuns`): runs `future` so that each evaluation that it starts runs the
+/// deferred operations of its firings one at a time in deferral order. The evaluation reads the
+/// switch when it opens its deferred-dispatch scope, so `future` must start the evaluation in
+/// its own task.
+#[cfg(test)]
+pub(crate) async fn with_sequential_deferred_runs<F: Future>(future: F) -> F::Output {
+    SEQUENTIAL_DEFERRED_RUNS.scope(true, future).await
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (open question 16): whether the running test
+/// asks for the sequential mode.
+#[cfg(test)]
+fn sequential_deferred_runs_requested() -> bool {
+    SEQUENTIAL_DEFERRED_RUNS
+        .try_with(|sequential| *sequential)
+        .unwrap_or(false)
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (open question 16): whether the deferred-dispatch
+/// scope of the running task is in the sequential mode.
+#[cfg(test)]
+fn sequential_deferred_runs() -> bool {
+    DEFERRED_DISPATCHES
+        .try_with(|scope| scope.sequential_deferred_runs)
+        .unwrap_or(false)
+}
+
 /// Spawns a task that inherits the deferred-dispatch scope of the caller, if any.
 /// Every spawn in the evaluator must go through this function: a task without
 /// the scope runs COMM bodies inline and rebuilds the nested-future chain.
@@ -307,6 +428,9 @@ where
     F: Future + std::marker::Send + 'static,
     F::Output: std::marker::Send + 'static,
 {
+    // Added by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2 items 3 and 6):
+    // a task started in a firing scope runs in it and counts in it until it ends.
+    let future = firing::inherit(future);
     // Changed by DR-132 (D2-B): a task of a native replay evaluation counts
     // as live from before its spawn until its future ends. The token is bound
     // first, so it drops after the future and after any wait inside it.
@@ -328,6 +452,41 @@ where
         },
         Err(_) => tokio::spawn(future),
     })
+}
+
+fn split_kind(
+    signature: &CostSignature,
+) -> Result<Option<(KindStack, Option<CostSignature>)>, InterpreterError> {
+    let elements = match &signature.value {
+        Some(cost_signature::Value::Compound(compound)) => compound.elements.clone(),
+        _ => vec![signature.clone()],
+    };
+    // Changed by the ca-canary merge of 2026-12-01 (R-18; arbitration of 2026-11-30, section 1,
+    // R18-a): the kind elements are those of `signature_names_a_kind`, the predicate that A5
+    // (`comm_transferee`) shares, so that the two cannot drift apart. It was:
+    // let (kinds, payers): (Vec<_>, Vec<_>) = elements
+    //     .into_iter()
+    //     .partition(|element| stack_kind(element).is_some());
+    let (kinds, payers): (Vec<_>, Vec<_>) = elements.into_iter().partition(signature_names_a_kind);
+    let stack = match kinds.as_slice() {
+        [] => return Ok(None),
+        [kind] => stack_kind(kind).expect("a kind element"),
+        _ => {
+            return Err(InterpreterError::ReduceError(
+                "a token stack may name only one kind".to_string(),
+            ))
+        }
+    };
+    let payer = match payers.len() {
+        0 => None,
+        1 => payers.into_iter().next(),
+        _ => Some(CostSignature {
+            value: Some(cost_signature::Value::Compound(CostSignatureCompound {
+                elements: payers,
+            })),
+        }),
+    };
+    Ok(Some((stack, payer)))
 }
 
 fn join_error(err: JoinError) -> InterpreterError {
@@ -453,6 +612,75 @@ type DispatchFuture = Pin<
 /// `FailedNonDeterministicCall`; it counts as a failure. On its own it is
 /// returned unchanged, so `produce_inner` records the producing event as
 /// failed; with other errors it is aggregated with them.
+/// Added by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2 item 3): the progress
+/// of the evaluation in which the running task counts, if it is counted.
+fn current_progress() -> Option<Arc<dyn EvaluationProgress>> {
+    DEFERRED_DISPATCHES
+        .try_with(|scope| scope.progress.clone())
+        .ok()
+        .flatten()
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 item 4; open question
+/// 16): spawns the deferred operations of a firing in parallel, outside its scope. In an
+/// evaluation with a deferred-dispatch scope the drain of the evaluation awaits them with every
+/// other task and collects their errors; without one they are awaited here. No error cuts the
+/// others.
+async fn spawn_deferred_operations(deferred: Vec<firing::Deferred>) -> Vec<InterpreterError> {
+    // Added by the ca-canary merge of 2026-11-28 (open question 16; model NativeFiringRecord
+    // control `SequentialDeferredRuns`): in the test-only sequential mode, the operations run one
+    // at a time. Non-test builds do not have the mode.
+    #[cfg(test)]
+    if sequential_deferred_runs() {
+        return run_deferred_operations_in_sequence(deferred).await;
+    }
+    let mut handles = Vec::with_capacity(deferred.len());
+    handles.extend(deferred.into_iter().map(|operation| {
+        spawn_in_dispatch_scope(async move {
+            firing::dispatching(None, operation())
+                .await
+                .map(|()| DispatchType::Skip)
+        })
+    }));
+    match DEFERRED_DISPATCHES.try_with(Arc::clone) {
+        Ok(scope) => {
+            for handle in handles {
+                scope.push(handle);
+            }
+            Vec::new()
+        }
+        Err(_) => {
+            let mut errors = Vec::with_capacity(handles.len());
+            for handle in handles {
+                match handle.await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => errors.push(error),
+                    Err(error) => errors.push(join_error(error)),
+                }
+            }
+            errors
+        }
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (open question 16; recording-format revision 2,
+/// Part 4, step 6; model NativeFiringRecord control `SequentialDeferredRuns`, the `DStall` part):
+/// the test-only sequential mode of `spawn_deferred_operations`. The deferred operations run one
+/// at a time in deferral order, in the task that finishes the firing, and no error cuts the
+/// others.
+#[cfg(test)]
+async fn run_deferred_operations_in_sequence(
+    deferred: Vec<firing::Deferred>,
+) -> Vec<InterpreterError> {
+    let mut errors = Vec::with_capacity(deferred.len());
+    for operation in deferred {
+        if let Err(error) = firing::dispatching(None, operation()).await {
+            errors.push(error);
+        }
+    }
+    errors
+}
+
 async fn join_comm_tasks(futures: Vec<DispatchFuture>) -> Result<DispatchType, InterpreterError> {
     let handles: Vec<AbortOnDrop<Result<DispatchType, InterpreterError>>> =
         futures.into_iter().map(spawn_in_dispatch_scope).collect();
@@ -532,6 +760,138 @@ fn aggregate_evaluator_errors(
     }
 }
 
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 18; step 6, part 2 item 7; F8, R8): the
+/// reason of a stack payment or a mint whose owner cannot pay the stored bytes, the reason of
+/// `store_meter::refused_reply`.
+const STORED_BYTES_REFUSED: &str = "the owner cannot pay the stored bytes of this move";
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 19; step 6, part 2 item 7; F8,
+/// C2-1): a native reply, `(true, Nil)` or `(false, reason)`.
+fn native_reply(result: Result<(), String>) -> Par {
+    match result {
+        Ok(()) => RhoTuple2::create_par((RhoBoolean::create_par(true), Par::default())),
+        Err(reason) => {
+            RhoTuple2::create_par((RhoBoolean::create_par(false), RhoString::create_par(reason)))
+        }
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 19; step 6, part 2 item 7; F8,
+/// C2-1): the journal-closed effect of a stack payment on `wallets`, as a native reply. It is the
+/// direct path of `pay_stacks_from`, which `move_charge` runs on an overlay to find the datums that
+/// the payment writes (N1).
+fn stack_payment_reply(
+    wallets: &RevStacks,
+    writer: &WalletOwner,
+    held: RevAmount,
+    total: RevAmount,
+    payees: &[(WalletOwner, RevAmount)],
+) -> Par {
+    let effect = || -> Result<(), String> {
+        let balance = wallets.balance(writer).map_err(|e| e.to_string())?;
+        let needed = total
+            .checked_add(held)
+            .ok_or_else(|| RevStackError::Overflow.to_string())?;
+        if balance < needed {
+            return Err(format!(
+                "the writer's wallet holds {balance}, of which {held} is committed, and the stack needs {total}"
+            ));
+        }
+        for (payee, units) in payees {
+            wallets
+                .transfer_keeping(writer, payee, *units, held)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    };
+    native_reply(effect())
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 19; step 6, part 2 item 7; C2-1): the
+/// journal-closed effect of a mint on `wallets`, its deposits, as a native reply.
+fn mint_reply(wallets: &RevStacks, minted: &[JournalEntry]) -> Par {
+    let effect = || -> Result<(), String> {
+        for entry in minted {
+            wallets
+                .deposit(&entry.to, entry.amount)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    };
+    native_reply(effect())
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 19; step 6, part 2 item 7; F8,
+/// C2-7, Rule A): the rest of `pay_stacks_from` in the close, with the charge of the payment's
+/// stored bytes. The payment's dry run on the close's pre-state decides the charge (`move_charge`),
+/// and the payment's first accepted write pays it (C2-6). A dry run that refuses, or an owner who
+/// cannot pay (R8), fails the close (C2-7). A payment that the meter does not charge runs as
+/// before.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn pay_stacks_in_close_metered(
+    wallets: &RevStacks,
+    cells: &Arc<dyn CellStore>,
+    writer: &WalletOwner,
+    held: RevAmount,
+    total: RevAmount,
+    payees: Vec<(WalletOwner, RevAmount)>,
+    refused: &(dyn Fn(String) -> InterpreterError + std::marker::Send + Sync),
+    meter: &dyn NativeStoreMeter,
+) -> Result<(), InterpreterError> {
+    let dry_run = |overlay: Arc<dyn CellStore>| {
+        Some(stack_payment_reply(
+            &RevStacks::new(overlay).of_kind(wallets.kind()),
+            writer,
+            held,
+            total,
+            &payees,
+        ))
+    };
+    match move_charge(cells, meter, dry_run)? {
+        MoveCharge::Free => {
+            pay_stacks_in_close(wallets, writer, held, total, payees, refused).await
+        }
+        charge => {
+            pay_stacks_in_close_charged(
+                wallets,
+                writer,
+                held,
+                total,
+                payees,
+                refused,
+                Some(meter),
+                charge,
+            )
+            .await
+        }
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 19; step 6, part 2 item 7; C2-7,
+/// Rule A): the deposits of `mint_stacks` in the close, with the charge of the mint's stored bytes,
+/// decided and paid as `pay_stacks_in_close_metered` decides and pays a payment's.
+pub(crate) async fn mint_in_close_metered(
+    wallets: &RevStacks,
+    cells: &Arc<dyn CellStore>,
+    minted: Vec<JournalEntry>,
+    journaled: bool,
+    refused: &(dyn Fn(String) -> InterpreterError + std::marker::Send + Sync),
+    meter: &dyn NativeStoreMeter,
+) -> Result<(), InterpreterError> {
+    let dry_run = |overlay: Arc<dyn CellStore>| {
+        Some(mint_reply(
+            &RevStacks::new(overlay).of_kind(wallets.kind()),
+            &minted,
+        ))
+    };
+    match move_charge(cells, meter, dry_run)? {
+        MoveCharge::Free => mint_in_close(wallets, minted, journaled, refused).await,
+        charge => {
+            mint_in_close_charged(wallets, minted, journaled, refused, Some(meter), charge).await
+        }
+    }
+}
+
 /// Added by the dev merge of 2026-11-18 (DR-138): the allocation positions of
 /// the fresh binders of `new` that dev's `is_scope_trapped` reports trapped in
 /// the body. `allocate_new_bindings` pushes fresh binder `i` before the later
@@ -596,13 +956,20 @@ pub struct ReducerCore {
     /// Added by G3 (DR-135): the owner of a fired owner body. Its unsigned
     /// surfaces open regions of the owner at the owner's price (R1).
     pub(crate) owner: Option<RegionOwner>,
-    /// Added by G3 (DR-135): the caller of a system body. Its residue records
-    /// the caller, and a process that it holds runs for the caller (A1).
-    pub(crate) caller: Option<RegionOwner>,
-    /// Added by G3 (DR-135, S3b): the holders of the values that the fired
-    /// body binds, by env position (Rule H, H0 and H3). Empty without a
-    /// binding.
-    pub(crate) held: HeldMap,
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308): a system body has
+    // no caller and runs in residue mode with no owner, and a body holds no held map. It was:
+    // /// Added by G3 (DR-135): the caller of a system body. Its residue records
+    // /// the caller, and a process that it holds runs for the caller (A1).
+    // pub(crate) caller: Option<RegionOwner>,
+    // /// Added by G3 (DR-135, S3b): the holders of the values that the fired
+    // /// body binds, by env position (Rule H, H0 and H3). Empty without a
+    // /// binding.
+    // pub(crate) held: HeldMap,
+    /// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, rule (ii);
+    /// decision 2): whether this reducer runs the top level of the running deployment or a fired
+    /// body whose seal has a region of identity (i) with the running deploy id. Only then do the
+    /// regions that its code opens take identity (i).
+    pub(crate) own_origin: bool,
     /// Slice 31: phase-scoped URN visibility.  When `true` (the
     /// default), `eval_new` refuses to resolve any URN whose
     /// string starts with `FS_NATIVE_URN_PREFIX`
@@ -625,6 +992,7 @@ pub struct ReducerCore {
     /// rspace entries before the hot-store delta reaches the radix trie.
     /// See docs/rholang/garbage-collection.md.
     pub(crate) trapped_gprivates: Arc<std::sync::Mutex<std::collections::HashSet<Vec<u8>>>>,
+    pub genesis_phase: Arc<std::sync::atomic::AtomicBool>,
 }
 
 type Application = Option<(
@@ -676,40 +1044,10 @@ impl ReducerCore {
     //     }
     // }
 
-    /// DR-101: the reducer of a process that this reducer holds in a variable.
-    /// A held process keeps its sender's provenance, so it never runs as a
-    /// system body: inside a system body it runs outside the system seal.
-    /// Added by G3 (DR-135, A1): inside a system body it runs for the body's
-    /// caller, as an owner body runs for its owner. Outside a system body the
-    /// reducer stays as it is.
-    // Changed by G3 (DR-135, S3b T1): a caller on a client lane of the
-    // running binding gives no owner, so the running deployment pays, and the
-    // copy starts an empty held map.
-    // fn held_process_reducer(&self) -> std::borrow::Cow<'_, Self> {
-    //     if self.residue_seal {
-    //         std::borrow::Cow::Owned(ReducerCore {
-    //             residue_seal: false,
-    //             owner: self.caller.clone(),
-    //             caller: None,
-    //             ..self.clone()
-    //         })
-    //     } else {
-    //         std::borrow::Cow::Borrowed(self)
-    //     }
-    // }
-    fn held_process_reducer(&self) -> Result<std::borrow::Cow<'_, Self>, InterpreterError> {
-        if self.residue_seal {
-            Ok(std::borrow::Cow::Owned(ReducerCore {
-                residue_seal: false,
-                owner: self.residue_owner()?,
-                caller: None,
-                held: HeldMap::default(),
-                ..self.clone()
-            }))
-        } else {
-            Ok(std::borrow::Cow::Borrowed(self))
-        }
-    }
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308): a system body
+    // runs a process that it holds in residue mode, as itself, so no reducer switches for a held
+    // process (`held_process_reducer`). Restore (the pre-merge text):
+    // git show 14b867d52:rholang/src/rust/interpreter/reduce.rs | sed -n '679,712p'
 
     fn with_metering_child(&self, component: usize) -> Self {
         let metering = self.metering.child(component.min(u32::MAX as usize) as u32);
@@ -853,18 +1191,53 @@ impl ReducerCore {
         //         ..(**self).clone()
         //     })
         // };
+        // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, rule (ii);
+        // decision 2): the context also says whether the body is own-origin, so a body that is not
+        // never reuses the root reducer of the top level. It was:
+        // let reducer = if context.system == self.residue_seal
+        //     && context.owner == self.owner
+        //     && context.caller == self.caller
+        //     && context.held == self.held
+        // {
+        //     self.clone()
+        // } else {
+        //     Arc::new(ReducerCore {
+        //         residue_seal: context.system,
+        //         owner: context.owner,
+        //         caller: context.caller,
+        //         held: context.held,
+        //         ..(**self).clone()
+        //     })
+        // };
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308): a context has
+        // no caller and no held map. It was:
+        // let reducer = if context.system == self.residue_seal
+        //     && context.owner == self.owner
+        //     && context.caller == self.caller
+        //     && context.held == self.held
+        //     && context.own_origin == self.own_origin
+        // {
+        //     self.clone()
+        // } else {
+        //     Arc::new(ReducerCore {
+        //         residue_seal: context.system,
+        //         owner: context.owner,
+        //         caller: context.caller,
+        //         held: context.held,
+        //         own_origin: context.own_origin,
+        //         ..(**self).clone()
+        //     })
+        // };
         let reducer = if context.system == self.residue_seal
             && context.owner == self.owner
-            && context.caller == self.caller
-            && context.held == self.held
+            && context.own_origin == self.own_origin
         {
             self.clone()
         } else {
             Arc::new(ReducerCore {
                 residue_seal: context.system,
                 owner: context.owner,
-                caller: context.caller,
-                held: context.held,
+                own_origin: context.own_origin,
                 ..(**self).clone()
             })
         };
@@ -1065,6 +1438,25 @@ impl ReducerCore {
         self.inj_with_observation(par, rand).await.0
     }
 
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 6, request R-8): the
+    /// progress that counts the tasks of an evaluation (C1): the progress of the space, else the
+    /// close turns of a close replay, so that a forged close order stalls and ends Differs. The
+    /// play of the close and every run outside the close arm no close turns.
+    fn armed_progress(&self) -> Option<Arc<dyn EvaluationProgress>> {
+        match self.space.evaluation_progress() {
+            Some(progress) => Some(progress),
+            None => match self
+                .metering
+                .budget()
+                .close_holds()
+                .and_then(|holds| holds.close_order())
+            {
+                Some(CloseHandle::Replay(turns)) => Some(turns as Arc<dyn EvaluationProgress>),
+                Some(CloseHandle::Play(_)) | None => None,
+            },
+        }
+    }
+
     /// Changed by DR-132 (P10, F5): dev's `inj` (dev `reduce.rs:452-483`) with
     /// the failure recorder of the per-call scope. The deploy term runs inside
     /// the scope. Each continuation body, re-issue and parallel child runs as
@@ -1107,7 +1499,10 @@ impl ReducerCore {
         // returns. The root token is declared before `_close_on_drop`, so a
         // cancel closes the word before the root finishes.
         // let scope = Arc::new(DeferredDispatches::default());
-        let (progress, root) = match self.space.evaluation_progress() {
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 6, request R-8): a
+        // close replay counts its tasks through its close turns (C1). It was:
+        // let (progress, root) = match self.space.evaluation_progress() {
+        let (progress, root) = match self.armed_progress() {
             Some(progress) => match progress.begin() {
                 Ok(()) => (Some(progress.clone()), Some(LiveToken(progress))),
                 Err(err) => {
@@ -1121,6 +1516,10 @@ impl ReducerCore {
         };
         let scope = Arc::new(DeferredDispatches {
             progress,
+            // Added by the ca-canary merge of 2026-11-28 (open question 16; control
+            // `SequentialDeferredRuns`): a test may ask for the sequential mode.
+            #[cfg(test)]
+            sequential_deferred_runs: sequential_deferred_runs_requested(),
             ..DeferredDispatches::default()
         });
         let _close_on_drop = CloseOnDrop(scope.clone());
@@ -1249,6 +1648,22 @@ impl ReducerCore {
         introduction_authority: CostAuthority,
         measurement: Option<IntroductionMeasurement>,
     ) -> Result<DispatchType, InterpreterError> {
+        check_nesting(&chan)?;
+        check_nesting(&data)?;
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 item 6; design
+        // item 9): inside a firing scope the produce leaves the tuple space alone.
+        if let Some(scope) = firing::current() {
+            return self
+                .defer_produce(
+                    scope,
+                    chan,
+                    data,
+                    persistent,
+                    introduction_authority,
+                    measurement,
+                )
+                .await;
+        }
         self.update_mergeable_channels(&chan).await;
         let source = Produce::create(&chan, &data, persistent);
         // Changed by D-F2 (DR-118): the registration also carries the
@@ -1265,13 +1680,33 @@ impl ReducerCore {
             measurement,
         )?;
         let retry = persistent.then(|| (chan.clone(), data.clone()));
-        let produce_result = self.space.produce(chan, data, persistent).await?;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2 item 6;
+        // R3-8): the space operation also returns the link of the COMM that it forms. It was:
+        // let produce_result = self.space.produce(chan, data, persistent).await?;
+        let (produce_result, fired) =
+            firing::fired_comm(self.space.produce(chan, data, persistent)).await;
+        let produce_result = produce_result?;
         let is_replay = self.space.is_replay().await;
 
         match produce_result {
             Some((c, s, produce_event)) => {
-                let dispatch_type = self
-                    .continue_produce_process(
+                // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2 item
+                // 6; R3-8): the dispatch of the COMM's continuation opens its firing with the
+                // COMM's link. It was:
+                // let dispatch_type = self
+                //     .continue_produce_process(
+                //         unpack_option_with_peek(Some((c, s))),
+                //         retry,
+                //         is_replay,
+                //         produce_event.clone().output_value,
+                //         produce_event.failed,
+                //         introduction_authority,
+                //         measurement,
+                //     )
+                //     .await?;
+                let dispatch_type = firing::dispatching(
+                    fired,
+                    self.continue_produce_process(
                         unpack_option_with_peek(Some((c, s))),
                         retry,
                         is_replay,
@@ -1279,8 +1714,9 @@ impl ReducerCore {
                         produce_event.failed,
                         introduction_authority,
                         measurement,
-                    )
-                    .await?;
+                    ),
+                )
+                .await?;
 
                 match dispatch_type {
                     DispatchType::NonDeterministicCall(ref output) => {
@@ -1376,6 +1812,23 @@ impl ReducerCore {
         introduction_authority: CostAuthority,
         measurement: Option<IntroductionMeasurement>,
     ) -> Result<DispatchType, InterpreterError> {
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 item 6; design
+        // item 9): inside a firing scope the consume leaves the tuple space alone.
+        if let Some(scope) = firing::current() {
+            return self
+                .defer_consume(
+                    scope,
+                    binds,
+                    body,
+                    persistent,
+                    peek,
+                    guard,
+                    authority,
+                    introduction_authority,
+                    measurement,
+                )
+                .await;
+        }
         let retry = persistent.then(|| (binds.clone(), body.clone(), guard.clone()));
         let (patterns, sources): (Vec<BindPattern>, Vec<Par>) = binds.into_iter().unzip();
 
@@ -1394,6 +1847,9 @@ impl ReducerCore {
             guard,
             cost_authority: (!authority.regions.is_empty()).then_some(authority.clone()),
         };
+        check_nesting(&sources)?;
+        check_nesting(&patterns)?;
+        check_nesting(&continuation)?;
         let source = Consume::create(&sources, &patterns, &continuation, persistent);
         // Changed by D-F2 (DR-118): the registration also carries the
         // measurement of the body and the guard, which the observers reuse.
@@ -1408,23 +1864,255 @@ impl ReducerCore {
             &introduction_authority,
             measurement,
         )?;
-        let consume_result = self
-            .space
-            .consume(sources, patterns, continuation, persistent, peeks)
-            .await?;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2 item 6;
+        // R3-8): the space operation also returns the link of the COMM that it forms. It was:
+        // let consume_result = self
+        //     .space
+        //     .consume(sources, patterns, continuation, persistent, peeks)
+        //     .await?;
+        let (consume_result, fired) = firing::fired_comm(self.space.consume(
+            sources,
+            patterns,
+            continuation,
+            persistent,
+            peeks,
+        ))
+        .await;
+        let consume_result = consume_result?;
         let is_replay = self.space.is_replay().await;
 
-        self.continue_consume_process(
-            unpack_option_with_peek(consume_result),
-            retry,
-            peek,
-            is_replay,
-            Vec::new(),
-            authority,
-            introduction_authority,
-            measurement,
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2 item 6;
+        // R3-8): the dispatch of the COMM's continuation opens its firing with the COMM's link. It
+        // was:
+        // self.continue_consume_process(
+        //     unpack_option_with_peek(consume_result),
+        //     retry,
+        //     peek,
+        //     is_replay,
+        //     Vec::new(),
+        //     authority,
+        //     introduction_authority,
+        //     measurement,
+        // )
+        // .await
+        firing::dispatching(
+            fired,
+            self.continue_consume_process(
+                unpack_option_with_peek(consume_result),
+                retry,
+                peek,
+                is_replay,
+                Vec::new(),
+                authority,
+                introduction_authority,
+                measurement,
+            ),
         )
         .await
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 items 5 and 6;
+    /// design item 9): defers a produce inside the firing `scope`. The introduction of the datum
+    /// is charged now, inside the scope, by the deferral row of the produce. The produce runs
+    /// after the firing ends within its bound, marked with the deferral row, so that its
+    /// introduction is not charged again. A refused introduction defers nothing.
+    async fn defer_produce(
+        &self,
+        scope: Arc<FiringScope>,
+        chan: Par,
+        data: ListParWithRandom,
+        persistent: bool,
+        introduction_authority: CostAuthority,
+        measurement: Option<IntroductionMeasurement>,
+    ) -> Result<DispatchType, InterpreterError> {
+        let source = Produce::create(&chan, &data, persistent);
+        self.metering.budget().register_introduction(
+            super::accounting::byte_accounting::produce_introduction_identity(&source),
+            super::accounting::authority::AuthorityByteEventKind::ProduceIntroduction,
+            &introduction_authority,
+            measurement,
+        )?;
+        let operation = DeferredOperation::Produce {
+            channel: chan.clone(),
+            data: data.clone(),
+            persistent,
+        };
+        // Changed by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+        // (a); revision 1, Point 3): the deferral row completes as recorded, and then the produce
+        // fails with `FiringExhausted` when the firing scope rejected its precharge. It was:
+        // let deferral = match self
+        //     .space
+        //     .observe_deferred_operation(operation, scope.id())
+        //     .await
+        // {
+        let (observed, rejected) = super::accounting::scope_verdict(
+            self.space.observe_deferred_operation(operation, scope.id()),
+        )
+        .await;
+        let deferral = match observed {
+            // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+            // (a)).
+            Ok(_) if rejected => return Err(InterpreterError::FiringExhausted),
+            Ok(deferral) => deferral,
+            Err(rspace_plus_plus::rspace::errors::RSpaceError::IntroductionRefused) => {
+                return Ok(DispatchType::Skip)
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let reducer = self.clone();
+        scope.defer(Box::new(move || {
+            Box::pin(async move {
+                let run =
+                    reducer.produce(chan, data, persistent, introduction_authority, measurement);
+                match deferral {
+                    Some(row) => super::accounting::precharged(row, run).await,
+                    None => run.await,
+                }
+                .map(|_| ())
+            })
+        }));
+        Ok(DispatchType::Skip)
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 items 5 and 6;
+    /// design item 9): defers a consume inside the firing `scope`, as `defer_produce` defers a
+    /// produce.
+    async fn defer_consume(
+        &self,
+        scope: Arc<FiringScope>,
+        binds: Vec<(BindPattern, Par)>,
+        body: ParWithRandom,
+        persistent: bool,
+        peek: bool,
+        guard: Option<Par>,
+        authority: CostAuthority,
+        introduction_authority: CostAuthority,
+        measurement: Option<IntroductionMeasurement>,
+    ) -> Result<DispatchType, InterpreterError> {
+        let mut patterns = Vec::with_capacity(binds.len());
+        let mut sources = Vec::with_capacity(binds.len());
+        for (pattern, source) in &binds {
+            patterns.push(pattern.clone());
+            sources.push(source.clone());
+        }
+        let peeks = if peek {
+            BTreeSet::from_iter(0..sources.len() as i32)
+        } else {
+            BTreeSet::new()
+        };
+        let continuation = TaggedContinuation {
+            tagged_cont: Some(TaggedCont::ParBody(body.clone())),
+            guard: guard.clone(),
+            cost_authority: (!authority.regions.is_empty()).then_some(authority.clone()),
+        };
+        check_nesting(&sources)?;
+        check_nesting(&patterns)?;
+        check_nesting(&continuation)?;
+        let source = Consume::create(&sources, &patterns, &continuation, persistent);
+        self.metering.budget().register_introduction(
+            super::accounting::byte_accounting::consume_introduction_identity(&source),
+            super::accounting::authority::AuthorityByteEventKind::ConsumeIntroduction,
+            &introduction_authority,
+            measurement,
+        )?;
+        let operation = DeferredOperation::Consume {
+            channels: sources,
+            patterns,
+            continuation,
+            persistent,
+            peeks,
+        };
+        // Changed by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+        // (a); revision 1, Point 3): the deferral row completes as recorded, and then the consume
+        // fails with `FiringExhausted` when the firing scope rejected its precharge. It was:
+        // let deferral = match self
+        //     .space
+        //     .observe_deferred_operation(operation, scope.id())
+        //     .await
+        // {
+        let (observed, rejected) = super::accounting::scope_verdict(
+            self.space.observe_deferred_operation(operation, scope.id()),
+        )
+        .await;
+        let deferral = match observed {
+            // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+            // (a)).
+            Ok(_) if rejected => return Err(InterpreterError::FiringExhausted),
+            Ok(deferral) => deferral,
+            Err(rspace_plus_plus::rspace::errors::RSpaceError::IntroductionRefused) => {
+                return Ok(DispatchType::Skip)
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let reducer = self.clone();
+        scope.defer(Box::new(move || {
+            Box::pin(async move {
+                let run = reducer.consume(
+                    binds,
+                    body,
+                    persistent,
+                    peek,
+                    guard,
+                    authority,
+                    introduction_authority,
+                    measurement,
+                );
+                match deferral {
+                    Some(row) => super::accounting::precharged(row, run).await,
+                    None => run.await,
+                }
+                .map(|_| ())
+            })
+        }));
+        Ok(DispatchType::Skip)
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 items 8 and 9; step 6, part 2 items 3,
+    /// 4 and 6; design item 8): runs `body`, the evaluation of the continuation that a COMM fires,
+    /// in the firing `scope`. The firing finishes after every task that inherited the scope has
+    /// ended. Within its bound, its deferred operations are spawned in parallel and their errors
+    /// are drained with the body's own error; over its bound, the run fails with
+    /// `FiringExhausted` and the deferred operations are dropped.
+    pub(super) async fn run_in_firing<F>(
+        &self,
+        scope: Arc<FiringScope>,
+        body: F,
+    ) -> Result<(), InterpreterError>
+    where
+        F: Future<Output = Result<(), InterpreterError>>,
+    {
+        let own = ScopeTask::enter(Arc::clone(&scope));
+        let evaluated = firing::dispatching(None, firing::scope(Arc::clone(&scope), body)).await;
+        drop(own);
+        scope.tasks_ended(current_progress()).await;
+        // Changed by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+        // (c)): room for the error of the verdict check. It was:
+        // let mut errors = Vec::with_capacity(2);
+        let mut errors = Vec::with_capacity(3);
+        // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+        // (c)): in native replay, the live verdict of the firing equals the fold's
+        // (`FiringVerdict`).
+        if let Err(error) = self
+            .metering
+            .budget()
+            .check_firing_verdict(scope.id(), scope.is_exhausted())
+        {
+            errors.push(error);
+        }
+        match scope.finish() {
+            Finished::Within { deferred, .. } => {
+                errors.extend(spawn_deferred_operations(deferred).await);
+                errors.extend(evaluated.err());
+            }
+            Finished::Exhausted { .. } => {
+                match evaluated {
+                    Ok(()) | Err(InterpreterError::FiringExhausted) => {}
+                    Err(error) => errors.push(error),
+                }
+                errors.push(InterpreterError::FiringExhausted);
+            }
+        }
+        aggregate_evaluator_errors(errors).map(|_| ())
     }
 
     /// `retry` holds the channel and data of a persistent produce, which is
@@ -1764,9 +2452,18 @@ impl ReducerCore {
         match seal {
             Some(seal) => {
                 let budget = self.metering.budget();
+                // Changed by the ca-canary merge of 2026-11-28 (R-1): the context also holds the
+                // signed phloLimit of the deployment, so the residue that a system body stored
+                // resolves to the region that the body opened and registered (DR-140 item 4). The
+                // limit is the budget's, not the limit of this reducer's owner: only a system
+                // body, which has no owner, stores residue. It was:
+                // let context = ResidueContext::new(&budget.signature(), budget.deploy_id())
+                //     .map_err(|error| InterpreterError::ReduceError(error.to_string()))?
+                //     .with_price(budget.region_price());
                 let context = ResidueContext::new(&budget.signature(), budget.deploy_id())
                     .map_err(|error| InterpreterError::ReduceError(error.to_string()))?
-                    .with_price(budget.region_price());
+                    .with_price(budget.region_price())
+                    .with_firing_limit(budget.signed_firing_limit());
                 resolve_system_residue(seal, entropy, &context)
                     .map(std::borrow::Cow::into_owned)
                     .map_err(|error| InterpreterError::ReduceError(error.to_string()))
@@ -2040,6 +2737,9 @@ impl ReducerCore {
                 self.eval_cost_signed_term(&term, env, rand, authority)
                     .await
             }
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order):
+            // the stack payment's close call context takes the term's random state (C3). It was:
+            // GeneratedMessage::CostStack(term) => self.eval_cost_stack(&term, env, authority).await,
             GeneratedMessage::CostStack(term) => {
                 self.eval_cost_stack(&term, env, rand, authority).await
             }
@@ -2049,6 +2749,9 @@ impl ReducerCore {
                     // keeps its sender's provenance, so it never runs as a system body.
                     // Changed by G3 (DR-135): both exits take the held-process
                     // context of `held_process_reducer` (A1).
+                    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305, F:308): both
+                    // exits run the value in this reducer, under the membrane of the body that
+                    // received it; a system body runs it in residue mode, as itself.
                     ExprInstance::EVarBody(e) => {
                         let res = self.eval_var(
                             e.v.as_ref().expect("an EVar always holds a variable"),
@@ -2061,17 +2764,24 @@ impl ReducerCore {
                         // self.held_process_reducer()
                         //     .eval_with_authority(res, env, rand, authority.clone())
                         //     .await
-                        match self.held_switch(self.var_exit_holder(e.v.as_ref(), env))? {
-                            Some(held) => {
-                                held.eval_with_authority(res, env, rand, CostAuthority::default())
-                                    .await
-                            }
-                            None => {
-                                self.held_process_reducer()?
-                                    .eval_with_authority(res, env, rand, authority.clone())
-                                    .await
-                            }
-                        }
+                        // Changed by the ca-canary merge of 2026-12-01 (R-19; arbitration of
+                        // 2026-11-30, section 2, (a')): the switch takes the value. It was:
+                        // match self.held_switch(self.var_exit_holder(e.v.as_ref(), env))? {
+                        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305, F:308). It
+                        // was:
+                        // match self.held_switch(self.var_exit_holder(e.v.as_ref(), env), &res)? {
+                        //     Some(held) => {
+                        //         held.eval_with_authority(res, env, rand, CostAuthority::default())
+                        //             .await
+                        //     }
+                        //     None => {
+                        //         self.held_process_reducer()?
+                        //             .eval_with_authority(res, env, rand, authority.clone())
+                        //             .await
+                        //     }
+                        // }
+                        self.eval_with_authority(res, env, rand, authority.clone())
+                            .await
                     }
                     ExprInstance::EMethodBody(e) => {
                         let res = self.eval_expr_to_par(
@@ -2086,17 +2796,24 @@ impl ReducerCore {
                         // self.held_process_reducer()
                         //     .eval_with_authority(res, env, rand, authority.clone())
                         //     .await
-                        match self.held_switch(self.method_exit_holder(e, env)?)? {
-                            Some(held) => {
-                                held.eval_with_authority(res, env, rand, CostAuthority::default())
-                                    .await
-                            }
-                            None => {
-                                self.held_process_reducer()?
-                                    .eval_with_authority(res, env, rand, authority.clone())
-                                    .await
-                            }
-                        }
+                        // Changed by the ca-canary merge of 2026-12-01 (R-19; arbitration of
+                        // 2026-11-30, section 2, (a')): the switch takes the value. It was:
+                        // match self.held_switch(self.method_exit_holder(e, env)?)? {
+                        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305, F:308). It
+                        // was:
+                        // match self.held_switch(self.method_exit_holder(e, env)?, &res)? {
+                        //     Some(held) => {
+                        //         held.eval_with_authority(res, env, rand, CostAuthority::default())
+                        //             .await
+                        //     }
+                        //     None => {
+                        //         self.held_process_reducer()?
+                        //             .eval_with_authority(res, env, rand, authority.clone())
+                        //             .await
+                        //     }
+                        // }
+                        self.eval_with_authority(res, env, rand, authority.clone())
+                            .await
                     }
                     other => Err(InterpreterError::BugFoundError(format!(
                         "Undefined term: {:?}",
@@ -2134,6 +2851,8 @@ impl ReducerCore {
             authority.regions.is_empty() && self.metering.budget().has_comm_accounting_scope();
         // Changed by G3 (DR-135, S3b H5): the opened region is kept, so that
         // the send can record the holder of its datum on it.
+        // (The ca-canary merge of 2026-12-01, DR-146: the send records no holder, so the opened
+        // region only extends the authority.)
         // let authority = if opens_region {
         //     // Changed by G3 (DR-135): the opened region carries the region
         //     // price (R4).
@@ -2158,6 +2877,8 @@ impl ReducerCore {
         };
         // DR-101: a system body pays through its payer region but stores system residue.
         // Changed by G3 (DR-135): the residue records the body's caller (A1).
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a system body has no
+        // caller, so its residue records none.
         let seal = if opens_region && self.residue_seal {
             // system_residue_authority(&authority, &self.metering.budget().deploy_id())
             //     .map_err(|error| InterpreterError::ReduceError(error.to_string()))?
@@ -2195,12 +2916,19 @@ impl ReducerCore {
         // Added by G3 (DR-135, S3b H5): every run strips the held markers of
         // the data before the evaluation and the measured fold, so no held
         // term reaches a datum. The strip charges no phlo.
-        let (data, markers) = strip_held_markers(&send.data)?;
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no stored body holds a held
+        // marker, so no send strips one. It was:
+        // let (data, markers) = strip_held_markers(&send.data)?;
         // Changed by G3 (DR-135, S3b H5): the fold reads the stripped data.
         // let measured_data = send
         //     .data
         //     .iter()
-        let measured_data = data
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): the fold reads the data of
+        // the send. It was:
+        // let measured_data = data
+        //     .iter()
+        let measured_data = send
+            .data
             .iter()
             .map(|expr| {
                 let evaluated = self.eval_expr(expr, env)?;
@@ -2219,25 +2947,40 @@ impl ReducerCore {
         // Added by G3 (DR-135, S3b H5): the datum records the holder of its
         // code: an owner body on its opened region, a system body on its
         // residue.
-        let (authority, seal) =
-            match self.held_send_record(&data, &markers, &subst_data, env, opens_region)? {
-                SendRecord::Unchanged => (authority, seal),
-                SendRecord::Caller(caller) => {
-                    let mut region = opened.ok_or_else(|| {
-                        InterpreterError::BugFoundError(
-                            "a send records a holder without an opened region".to_string(),
-                        )
-                    })?;
-                    region.caller = Some(caller);
-                    let authority = extend_authority(&CostAuthority::default(), region)
-                        .map_err(|error| InterpreterError::ReduceError(error.to_string()))?;
-                    (authority.clone(), authority)
-                }
-                SendRecord::Residue(caller) => {
-                    let seal = self.residue_seal_with(&authority, caller.as_ref())?;
-                    (authority, seal)
-                }
-            };
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308): a datum
+        // records no holder and no caller. It takes the region that its context opens, and in a
+        // system body the residue seal. It was:
+        // let (authority, seal) =
+        //     match self.held_send_record(&data, &markers, &subst_data, env, opens_region)? {
+        //         SendRecord::Unchanged => (authority, seal),
+        //         SendRecord::Caller(caller) => {
+        //             // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution,
+        //             // decision 1): the region that records a caller keeps the entropy identity of
+        //             // its occurrence, so it never shares identity (i) with a region of other
+        //             // terms (CanonicalIds). It was:
+        //             // let mut region = opened.ok_or_else(|| {
+        //             //     InterpreterError::BugFoundError(
+        //             //         "a send records a holder without an opened region".to_string(),
+        //             //     )
+        //             // })?;
+        //             let mut region = match opened {
+        //                 Some(_) => self.entropy_opened_region(&rand.to_bytes(), 0)?,
+        //                 None => {
+        //                     return Err(InterpreterError::BugFoundError(
+        //                         "a send records a holder without an opened region".to_string(),
+        //                     ))
+        //                 }
+        //             };
+        //             region.caller = Some(caller);
+        //             let authority = extend_authority(&CostAuthority::default(), region)
+        //                 .map_err(|error| InterpreterError::ReduceError(error.to_string()))?;
+        //             (authority.clone(), authority)
+        //         }
+        //         SendRecord::Residue(caller) => {
+        //             let seal = self.residue_seal_with(&authority, caller.as_ref())?;
+        //             (authority, seal)
+        //         }
+        //     };
 
         self.produce(
             unbundled,
@@ -2319,19 +3062,42 @@ impl ReducerCore {
                             //     .map_err(|error| {
                             //         InterpreterError::ReduceError(error.to_string())
                             //     })?;
-                            let region = priced_cost_region(
-                                &signature,
-                                &entropy,
-                                (index + 1) as u32,
-                                self.region_price(),
-                            )
-                            .map_err(|error| InterpreterError::ReduceError(error.to_string()))?;
+                            // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14;
+                            // attribution, rule (ii); decision 2): at the top level and in an
+                            // own-origin fired body, the bind region takes identity (i) with the
+                            // running deploy id. It was:
+                            // let region = priced_cost_region(
+                            //     &signature,
+                            //     &entropy,
+                            //     (index + 1) as u32,
+                            //     self.region_price(),
+                            // )
+                            // .map_err(|error| InterpreterError::ReduceError(error.to_string()))?;
+                            let region = self
+                                .signed_region(
+                                    &signature,
+                                    &entropy,
+                                    (index + 1) as u32,
+                                    self.region_price(),
+                                    None,
+                                )
+                                .map_err(|error| {
+                                    InterpreterError::ReduceError(error.to_string())
+                                })?;
                             extend_authority(&authority, region)
                                 .map_err(|error| InterpreterError::ReduceError(error.to_string()))
                         }
                         None => Ok(authority),
                     }
                 })?;
+
+        for signature in receive
+            .binds
+            .iter()
+            .filter_map(|b| b.cost_signature.clone())
+        {
+            self.check_region_signature(signature, None, env).await?;
+        }
 
         // Optional `where`-clause guard. Substituted at depth=1 so any
         // variables in scope at the receive site (but not pattern-bound)
@@ -2418,10 +3184,18 @@ impl ReducerCore {
             .body
             .as_ref()
             .expect("Receive.body: normalizer post-condition");
-        let wrapped_body =
-            self.wrap_held_uses(stored_body, receive.bind_count, env, &receive_authority)?;
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:264, F:305): the stored body
+        // wraps no held use, so a captured value runs under the membrane of the stored receive.
+        // It was:
+        // let wrapped_body =
+        //     self.wrap_held_uses(stored_body, receive.bind_count, env, &receive_authority)?;
+        // let (subst_body, body_bytes) = self.substitute.substitute_no_sort_and_measure(
+        //     wrapped_body.as_ref().unwrap_or(stored_body),
+        //     0,
+        //     &env.shift(receive.bind_count),
+        // )?;
         let (subst_body, body_bytes) = self.substitute.substitute_no_sort_and_measure(
-            wrapped_body.as_ref().unwrap_or(stored_body),
+            stored_body,
             0,
             &env.shift(receive.bind_count),
         )?;
@@ -2509,7 +3283,9 @@ impl ReducerCore {
             let pattern =
                 self.substitute
                     .substitute_and_charge(unwrap_option_safe(case.pattern)?, 1, env)?;
-            let Some(free_map) = SpatialMatcherContext::new().match_result(&target, pattern) else {
+            let Some(free_map) = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX))
+                .match_result(&target, pattern)
+            else {
                 continue;
             };
             let case_env = add_to_env(env, free_map, case.free_count);
@@ -2529,10 +3305,22 @@ impl ReducerCore {
                 continue;
             }
 
-            let case_reducer = self.match_case_reducer(mat.target.as_ref(), env, case.free_count);
-            return case_reducer
-                .as_ref()
-                .unwrap_or(self)
+            // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): the case runs in this
+            // reducer, so the parts of a received value run under the membrane of the body. It
+            // was:
+            // let case_reducer = self.match_case_reducer(mat.target.as_ref(), env, case.free_count);
+            // return case_reducer
+            //     .as_ref()
+            //     .unwrap_or(self)
+            //     .eval_with_authority(
+            //         case.source
+            //             .expect("MatchCase.source: protobuf no_box invariant"),
+            //         &case_env,
+            //         rand,
+            //         authority.clone(),
+            //     )
+            //     .await;
+            return self
                 .eval_with_authority(
                     case.source
                         .expect("MatchCase.source: protobuf no_box invariant"),
@@ -2611,20 +3399,22 @@ impl ReducerCore {
         // Genesis composition toggles the flag off (yet-to-land
         // runtime slice) so FsGenesis can bind `fsRead`/`fsWrite`/...
         // directly in its outer new-scope.
-        if self
+        let fs_native_filtered = self
             .filter_fs_native_urns
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            for urn in &new.uri {
-                if urn.starts_with(super::io::FS_NATIVE_URN_PREFIX) {
-                    return Err(InterpreterError::TermStructureError(format!(
-                        "urn `{urn}` is not resolvable in this phase; \
-                         rho:io:fs:native:* URNs are reserved for the \
-                         genesis-blessed FsGenesis deploy — user code \
-                         must instead go through the Fs cap published \
-                         at genesis"
-                    )));
-                }
+            .load(std::sync::atomic::Ordering::Acquire);
+        let genesis = self
+            .genesis_phase
+            .load(std::sync::atomic::Ordering::Acquire);
+        let in_process_region = super::system_processes::in_process_region(authority);
+        for urn in &new.uri {
+            if let Some(reason) = super::system_processes::urn_refusal(
+                urn,
+                self.urn_map.get(urn),
+                fs_native_filtered,
+                genesis,
+                in_process_region,
+            ) {
+                return Err(InterpreterError::TermStructureError(reason));
             }
         }
 
@@ -2694,41 +3484,348 @@ impl ReducerCore {
         rand: Blake2b512Random,
         authority: &CostAuthority,
     ) -> Result<(), InterpreterError> {
-        // Added by G3 (DR-135, S3b H4): a held term runs for its holder with
-        // an empty authority, and opens no region of its own. Without a
-        // binding it runs as the current reducer runs its body. Its signature
-        // and price pass the guard in every run (T13, T14).
-        if let Some(holder) = held_term_holder(term)? {
-            let body = unwrap_option_safe(term.body.clone())?;
-            return match self.metering.budget().owner_binding() {
-                Some(_) => {
-                    self.held_reducer(&holder)?
-                        .eval_with_authority(body, env, rand, CostAuthority::default())
-                        .await
-                }
-                None => {
-                    self.eval_with_authority(body, env, rand, authority.clone())
-                        .await
-                }
-            };
-        }
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305; RT3 Q4): no term is held, so
+        // each signed term takes the surface path below, and its seal is checked against the
+        // running membrane (F:306). It was:
+        // // Added by G3 (DR-135, S3b H4): a held term runs for its holder with
+        // // an empty authority, and opens no region of its own. Without a
+        // // binding it runs as the current reducer runs its body. Its signature
+        // // and price pass the guard in every run (T13, T14).
+        // if let Some(holder) = held_term_holder(term)? {
+        //     let body = unwrap_option_safe(term.body.clone())?;
+        //     return match self.metering.budget().owner_binding() {
+        //         Some(_) => {
+        //             // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution,
+        //             // decision 9): a held term carries no origin, so its held reducer keeps the
+        //             // entropy identity (path 2, residual (g')). It was:
+        //             // self.held_reducer(&holder)?
+        //             self.held_reducer(&holder, false)?
+        //                 .eval_with_authority(body, env, rand, CostAuthority::default())
+        //                 .await
+        //         }
+        //         None => {
+        //             self.eval_with_authority(body, env, rand, authority.clone())
+        //                 .await
+        //         }
+        //     };
+        // }
         let native_error = |error: AuthorityError| InterpreterError::ReduceError(error.to_string());
         let signature = unwrap_option_safe(term.signature.clone())?;
         let signature = self
             .substitute
             .substitute_cost_signature(signature, 0, env)?;
+        let body = unwrap_option_safe(term.body.clone())?;
+        if is_stack_body(&body) {
+            if let Some((stack, payer)) = split_kind(&signature)? {
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close
+                // order): in the close, the whole stack branch, `mint_stacks` included, runs in
+                // its close call context, with the term's random state (C3, R3-7 (c)). It was:
+                // let writer = match payer {
+                //     Some(payer) => Some(self.check_region_signature(payer, None, env).await?),
+                //     None => None,
+                // };
+                // return if stack.mint {
+                //     self.mint_stacks(stack.kind, &body.cost_stacks, env).await
+                // } else {
+                //     self.pay_stacks_from(stack.kind, writer, &body.cost_stacks, env, authority)
+                //         .await
+                // };
+                let close_holds = self.metering.budget().close_holds();
+                let call = CloseCall::for_close(close_holds.as_deref(), || rand.to_bytes());
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 18; step 6, part 2 item
+                // 7; F8, C2-7): the payment and the mint take the term's random state, the source of
+                // the datums that they write, and the mint takes the payer of its stored bytes, the
+                // region of the term (N2). It was:
+                // return in_close_call(call, async {
+                //     let writer = match payer {
+                //         Some(payer) => Some(self.check_region_signature(payer, None, env).await?),
+                //         None => None,
+                //     };
+                //     if stack.mint {
+                //         self.mint_stacks(stack.kind, &body.cost_stacks, env).await
+                //     } else {
+                //         self.pay_stacks_from(stack.kind, writer, &body.cost_stacks, env, authority)
+                //             .await
+                //     }
+                // })
+                // .await;
+                return in_close_call(call, async {
+                    let writer = match payer {
+                        Some(payer) => Some(self.check_region_signature(payer, None, env).await?),
+                        None => None,
+                    };
+                    if stack.mint {
+                        self.mint_stacks(stack.kind, &body.cost_stacks, env, &rand, authority)
+                            .await
+                    } else {
+                        self.pay_stacks_from(
+                            stack.kind,
+                            writer,
+                            &body.cost_stacks,
+                            env,
+                            &rand,
+                            authority,
+                        )
+                        .await
+                    }
+                })
+                .await;
+            }
+        }
+        self.check_region_signature(signature.clone(), Some(&body), env)
+            .await?;
         let authority = {
             // Changed by G3 (DR-135): the region of a signed term carries the
             // price of the context that runs the term (R4).
             // let region = cost_region(&signature, &rand.to_bytes(), 0).map_err(native_error)?;
-            let region = priced_cost_region(&signature, &rand.to_bytes(), 0, self.region_price())
+            // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 4; step 6): the region
+            // takes the firing limit of its seal (F:366). It was:
+            // let region = priced_cost_region(&signature, &rand.to_bytes(), 0, self.region_price())
+            //     .map_err(native_error)?;
+            // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, rule (ii);
+            // decision 2): at the top level and in an own-origin fired body, the region takes
+            // identity (i) with the running deploy id. It was:
+            // let mut region =
+            //     priced_cost_region(&signature, &rand.to_bytes(), 0, self.region_price())
+            //         .map_err(native_error)?;
+            // region.firing_limit = term.firing_limit;
+            let region = self
+                .signed_region(
+                    &signature,
+                    &rand.to_bytes(),
+                    0,
+                    self.region_price(),
+                    term.firing_limit,
+                )
                 .map_err(native_error)?;
             extend_authority(authority, region).map_err(native_error)?
         };
-        self.eval_with_authority(unwrap_option_safe(term.body.clone())?, env, rand, authority)
-            .await
+        self.eval_with_authority(body, env, rand, authority).await
     }
 
+    // Changed by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): a
+    // token stack is a native REV payment of one unit per cell to the owner of
+    // each cell. The writer that `stack_writer` names pays (Greg's
+    // `pay_stacks_from`). The reducer no longer stores the branch's stack datum
+    // on the signature channel. The branch version before this merge:
+    // git show 14b867d52:rholang/src/rust/interpreter/reduce.rs
+    // async fn eval_cost_stack(
+    //     &self,
+    //     stack: &CostStack,
+    //     env: &Env<Par>,
+    //     rand: Blake2b512Random,
+    //     authority: &CostAuthority,
+    // ) -> Result<(), InterpreterError> {
+    //     let native_error = |error: AuthorityError| InterpreterError::ReduceError(error.to_string());
+    //     let stack = CostStack {
+    //         cells: stack
+    //             .cells
+    //             .iter()
+    //             .cloned()
+    //             .map(|signature| self.substitute.substitute_cost_signature(signature, 0, env))
+    //             .collect::<Result<Vec<_>, _>>()?,
+    //     };
+    //     let head = stack.cells.first().ok_or_else(|| {
+    //         InterpreterError::ReduceError("cost-accounting: empty token stack".to_string())
+    //     })?;
+    //     for cell in &stack.cells {
+    //         let cell_signature = cost_signature_to_sig(cell).map_err(native_error)?;
+    //         if cell_signature == super::accounting::Sig::Unit {
+    //             return Err(InterpreterError::ReduceError(
+    //                 "cost-accounting: unit cannot be stored as a token-stack cell".to_string(),
+    //             ));
+    //         }
+    //     }
+    //     let signature = cost_signature_to_sig(head).map_err(native_error)?;
+    //     let authority =
+    //         if authority.regions.is_empty() && self.metering.budget().has_comm_accounting_scope() {
+    //             // Changed by G3 (DR-135): the opened region carries the region
+    //             // price (R4).
+    //             // let payer = self.metering.budget().signature();
+    //             // let signature = sig_to_cost_signature(&payer).map_err(native_error)?;
+    //             // let region = cost_region(&signature, &rand.to_bytes(), 0).map_err(native_error)?;
+    //             let region = self.opened_region(&rand.to_bytes(), 0)?;
+    //             extend_authority(authority, region).map_err(native_error)?
+    //         } else {
+    //             authority.clone()
+    //         };
+    //     let channel = super::accounting::SignatureChannel::from_sig(&signature).par;
+    //     let datum = ListParWithRandom {
+    //         pars: Vec::new(),
+    //         random_state: rand.to_bytes(),
+    //         cost_authority: None,
+    //         cost_stack: Some(stack),
+    //     };
+    //     let datum_cells = &datum.cost_stack.as_ref().expect("cost stack").cells;
+    //     let cells = datum_cells.clone();
+    //     let source = Produce::create(&channel, &datum, false);
+    //     let produce_hash: [u8; 32] = source
+    //         .hash
+    //         .bytes()
+    //         .try_into()
+    //         .expect("RSpace produce hash length");
+    //     let reservation = self.metering.budget().prepare_authority_stack_transfer(
+    //         produce_hash,
+    //         cells,
+    //         &authority,
+    //     )?;
+    //     self.produce(channel, datum, false, authority, None).await?;
+    //     // Changed by G3 (DR-135, S4, SA5): an owner that cannot pay for the
+    //     // introduction refuses it, and the produce stores nothing. The stack
+    //     // transfer is then aborted, so no birth lacks its stack.
+    //     // reservation.commit();
+    //     let identity = super::accounting::byte_accounting::produce_introduction_identity(&source);
+    //     match self.metering.budget().introduction_refused(&identity) {
+    //         true => drop(reservation),
+    //         false => reservation.commit(),
+    //     }
+    //     Ok(())
+    // }
+
+    // Changed by the ca-canary merge of 2026-11-25 (F:307, Decisions 24 and
+    // 112): a signer of the running context is an atom of its signature, and
+    // the wallet owner that the atom names. A seal component that equals an
+    // atom is that signer, so a context whose atoms name no wallet still has
+    // its signers.
+    fn context_signers(&self) -> Result<(Vec<CostSignature>, Vec<WalletOwner>), InterpreterError> {
+        let mut atoms = Vec::new();
+        let mut pending = vec![self.context_signature()?];
+        while let Some(signature) = pending.pop() {
+            match signature.value {
+                Some(cost_signature::Value::Compound(compound)) => {
+                    pending.extend(compound.elements)
+                }
+                _ => atoms.push(signature),
+            }
+        }
+        let owners = atoms
+            .iter()
+            .filter_map(|atom| signature_owner(atom).ok())
+            .collect();
+        Ok((atoms, owners))
+    }
+
+    fn stack_writer(
+        &self,
+        authority: &CostAuthority,
+        refused: &(dyn Fn(String) -> InterpreterError + Sync),
+    ) -> Result<WalletOwner, InterpreterError> {
+        let signature = match authority.regions.as_slice() {
+            // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:308; RT3 Q4, change 4 (ii)): a
+            // body without a seal record (residue mode with no owner) has no payer for a stack
+            // outside every seal, and the refusal fails the deployment (DR-139 item 8). It was:
+            // [] => self.context_signature()?,
+            [] => match (self.residue_seal, self.owner.as_ref()) {
+                (true, None) => {
+                    return Err(refused(
+                        "a stack outside every seal has no payer".to_string(),
+                    ))
+                }
+                _ => self.context_signature()?,
+            },
+            [region] => region
+                .signature
+                .clone()
+                .ok_or_else(|| refused("its region has no signature".to_string()))?,
+            _ => {
+                return Err(refused(
+                    "a stack under more than one region has no single payer".to_string(),
+                ))
+            }
+        };
+        signature_owner(&signature).map_err(|e| refused(e.to_string()))
+    }
+
+    // Added by the ca-canary merge of 2026-12-01 (DR-146; F:305; ARB3 Q4): the payer of the stored
+    // bytes of a stack payment or a mint. It is built as `eval_send` builds the authority of a
+    // send: in a fired owner body, an authority without a region takes the region that the context
+    // opens (`opened_region`), with the random state of the stack's term and the discriminator 0.
+    // So the stored bytes go under the owner's region. A system body has no owner, so it keeps the
+    // fallback to the firer (`register_introduction`). An authority with a region stays as it is.
+    fn store_meter_authority(
+        &self,
+        authority: &CostAuthority,
+        rand: &Blake2b512Random,
+    ) -> Result<CostAuthority, InterpreterError> {
+        match (authority.regions.as_slice(), self.owner.as_ref()) {
+            ([], Some(_)) if self.metering.budget().has_comm_accounting_scope() => {
+                extend_authority(authority, self.opened_region(&rand.to_bytes(), 0)?)
+                    .map_err(|error| InterpreterError::ReduceError(error.to_string()))
+            }
+            _ => Ok(authority.clone()),
+        }
+    }
+
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): the check returns
+    // the substituted signature. Only a stack payment needs its wallet owner,
+    // and `pay_stacks_from` resolves it.
+    async fn check_region_signature(
+        &self,
+        signature: CostSignature,
+        body: Option<&Par>,
+        env: &Env<Par>,
+    ) -> Result<CostSignature, InterpreterError> {
+        let refused = |reason: String| {
+            InterpreterError::ReduceError(format!(
+                "a signed term may name only the signatures of the deployment's signers: {reason}"
+            ))
+        };
+        let signature = self
+            .substitute
+            .substitute_cost_signature(signature, 0, env)?;
+        let (hashes, others) = split_hash_seals(&signature);
+        if !hashes.is_empty() {
+            let Some(body) = body else {
+                return Err(InterpreterError::ReduceError(
+                    "a signed term may name `# P` only when its body is P".to_string(),
+                ));
+            };
+            let body = self.substitute.substitute(body.clone(), 0, env)?;
+            for process in &hashes {
+                hash_seal_admissible(process, &body).map_err(InterpreterError::ReduceError)?;
+            }
+        }
+        if !others.is_empty() {
+            // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:172, F:308; RT3 Q4, change 4
+            // (i)): a body without a seal record (residue mode with no owner) has no signers, so
+            // `held_or_signed` refuses each component that names a wallet and passes each
+            // unforgeable name, and the refusal fails the deployment (DR-139 item 8). It was:
+            // let (atoms, owners) = self.context_signers()?;
+            let (atoms, owners) = match (self.residue_seal, self.owner.as_ref()) {
+                (true, None) => (Vec::new(), Vec::new()),
+                _ => self.context_signers()?,
+            };
+            for component in &others {
+                if atoms.contains(component) {
+                    continue;
+                }
+                let owner = signature_owner(component).map_err(|e| refused(e.to_string()))?;
+                if !held_or_signed(&owner, &owners) {
+                    return Err(refused(format!("{owner:?}")));
+                }
+            }
+        }
+        Ok(signature)
+    }
+
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order): in the
+    // close, the payment runs in its close call context, with the term's random state (C3,
+    // R3-7). It was:
+    // async fn eval_cost_stack(
+    //     &self,
+    //     stack: &CostStack,
+    //     env: &Env<Par>,
+    //     authority: &CostAuthority,
+    // ) -> Result<(), InterpreterError> {
+    //     self.pay_stacks_from(
+    //         TokenKind::rev(),
+    //         None,
+    //         std::slice::from_ref(stack),
+    //         env,
+    //         authority,
+    //     )
+    //     .await
+    // }
     async fn eval_cost_stack(
         &self,
         stack: &CostStack,
@@ -2736,70 +3833,331 @@ impl ReducerCore {
         rand: Blake2b512Random,
         authority: &CostAuthority,
     ) -> Result<(), InterpreterError> {
-        let native_error = |error: AuthorityError| InterpreterError::ReduceError(error.to_string());
-        let stack = CostStack {
-            cells: stack
-                .cells
-                .iter()
-                .cloned()
-                .map(|signature| self.substitute.substitute_cost_signature(signature, 0, env))
-                .collect::<Result<Vec<_>, _>>()?,
+        let close_holds = self.metering.budget().close_holds();
+        let call = CloseCall::for_close(close_holds.as_deref(), || rand.to_bytes());
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 18; step 6, part 2 item 7; F8):
+        // the payment takes the term's random state, the source of the datums that it writes. It
+        // was:
+        // in_close_call(
+        //     call,
+        //     self.pay_stacks_from(
+        //         TokenKind::rev(),
+        //         None,
+        //         std::slice::from_ref(stack),
+        //         env,
+        //         authority,
+        //     ),
+        // )
+        // .await
+        in_close_call(
+            call,
+            self.pay_stacks_from(
+                TokenKind::rev(),
+                None,
+                std::slice::from_ref(stack),
+                env,
+                &rand,
+                authority,
+            ),
+        )
+        .await
+    }
+
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 18; step 6, part 2 item 7; F8): the
+    // payment takes `rand`, the random state of its term. It was:
+    // async fn pay_stacks_from(
+    //     &self,
+    //     kind: TokenKind,
+    //     writer: Option<CostSignature>,
+    //     stacks: &[CostStack],
+    //     env: &Env<Par>,
+    //     authority: &CostAuthority,
+    // ) -> Result<(), InterpreterError> {
+    async fn pay_stacks_from(
+        &self,
+        kind: TokenKind,
+        writer: Option<CostSignature>,
+        stacks: &[CostStack],
+        env: &Env<Par>,
+        rand: &Blake2b512Random,
+        authority: &CostAuthority,
+    ) -> Result<(), InterpreterError> {
+        let what = if kind.is_rev() {
+            "a token stack"
+        } else {
+            "a token stack of a kind"
         };
-        let head = stack.cells.first().ok_or_else(|| {
-            InterpreterError::ReduceError("cost-accounting: empty token stack".to_string())
-        })?;
-        for cell in &stack.cells {
-            let cell_signature = cost_signature_to_sig(cell).map_err(native_error)?;
-            if cell_signature == super::accounting::Sig::Unit {
-                return Err(InterpreterError::ReduceError(
-                    "cost-accounting: unit cannot be stored as a token-stack cell".to_string(),
-                ));
-            }
+        let refused = |reason: String| {
+            InterpreterError::ReduceError(format!("{what} cannot be paid: {reason}"))
+        };
+        let writer = match writer {
+            Some(writer) => signature_owner(&writer).map_err(|e| refused(e.to_string()))?,
+            None => self.stack_writer(authority, &refused)?,
+        };
+        let payees = self.stack_payees(stacks, env, &refused)?;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 24; step 6, part 2
+        // item 7; F8): the wallets are the cells of the space, so native replay runs the payment on
+        // the session's cell view (recfmt-design 9.7). It was:
+        // let store = self
+        //     .space
+        //     .hot_store()
+        //     .ok_or_else(|| refused("the native token layer is unavailable".to_string()))?;
+        // let wallets = RevStacks::over_hot_store(store).of_kind(&kind);
+        let cells = self
+            .space
+            .cells()
+            .ok_or_else(|| refused("the native token layer is unavailable".to_string()))?;
+        let wallets = RevStacks::new(Arc::clone(&cells)).of_kind(&kind);
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 3): the
+        // amounts are token amounts, and an overflow refuses. It was:
+        // let held = if kind.is_rev() {
+        //     reservation(wallets.cells(), &writer)
+        //         .map_err(|e| refused(e.to_string()))?
+        //         .held
+        // } else {
+        //     0
+        // };
+        // let total: RevAmount = payees.iter().map(|(_, units)| units).sum();
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 17; step 5; round 3
+        // arbitration, F2): a REV stack payment keeps `kept(W)`, the larger of the held
+        // reservation and the close hold, with the journal open or closed, so that a stack
+        // payment that the close fires cannot move REV that the close draws (S7b). It was:
+        // let held = if kind.is_rev() {
+        //     reservation(wallets.cells(), &writer)
+        //         .map_err(|e| refused(e.to_string()))?
+        //         .held
+        // } else {
+        //     RevAmount::ZERO
+        // };
+        let held = if kind.is_rev() {
+            let close_holds = self.metering.budget().close_holds();
+            kept(&wallets, &writer, close_holds.as_deref()).map_err(|e| refused(e.to_string()))?
+        } else {
+            RevAmount::ZERO
+        };
+        let total = payees
+            .iter()
+            .try_fold(RevAmount::ZERO, |sum, (_, units)| sum.checked_add(*units))
+            .ok_or_else(|| refused(RevStackError::Overflow.to_string()))?;
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 18; step 6, part 2 item 7; F8,
+        // C2-7): the payment pays the stored bytes of the datums that it writes before it writes,
+        // on both journal paths. The payer is `authority` (N2), the source of the i-th written
+        // datum is `rand ‖ i` (N4), and the written datums are those of the payment's
+        // journal-closed effect (N1).
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305; ARB3 Q4): the payer is
+        // `store_meter_authority`, so in a fired owner body a payment outside every seal pays its
+        // stored bytes under the owner's region. It was:
+        // let meter = SpaceStoreMeter::new(
+        //     self.space.clone(),
+        //     self.metering.budget(),
+        //     authority.clone(),
+        //     rand.to_bytes(),
+        // );
+        let meter = SpaceStoreMeter::new(
+            self.space.clone(),
+            self.metering.budget(),
+            self.store_meter_authority(authority, rand)?,
+            rand.to_bytes(),
+        );
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order): in
+        // the close, the balance read, each spend and each deposit take their turns, and each
+        // payee's transfer is a spend and a deposit (C3).
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 19; step 6, part 2
+        // item 7; C2-7, Rule A): the payment in the close pays its stored bytes
+        // (`pay_stacks_in_close_metered`). It was:
+        // if close_call_active() {
+        //     return pay_stacks_in_close(&wallets, &writer, held, total, payees, &refused).await;
+        // }
+        if close_call_active() {
+            return pay_stacks_in_close_metered(
+                &wallets, &cells, &writer, held, total, payees, &refused, &meter,
+            )
+            .await;
         }
-        let signature = cost_signature_to_sig(head).map_err(native_error)?;
-        let authority =
-            if authority.regions.is_empty() && self.metering.budget().has_comm_accounting_scope() {
-                // Changed by G3 (DR-135): the opened region carries the region
-                // price (R4).
-                // let payer = self.metering.budget().signature();
-                // let signature = sig_to_cost_signature(&payer).map_err(native_error)?;
-                // let region = cost_region(&signature, &rand.to_bytes(), 0).map_err(native_error)?;
-                let region = self.opened_region(&rand.to_bytes(), 0)?;
-                extend_authority(authority, region).map_err(native_error)?
-            } else {
-                authority.clone()
-            };
-        let channel = super::accounting::SignatureChannel::from_sig(&signature).par;
-        let datum = ListParWithRandom {
-            pars: Vec::new(),
-            random_state: rand.to_bytes(),
-            cost_authority: None,
-            cost_stack: Some(stack),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 18; step 6, part 2 item 7; F8):
+        // outside the close, a payment that its dry run refuses pays nothing and is refused below,
+        // and an owner who cannot pay the stored bytes refuses the payment (R8).
+        let dry_run = |overlay: Arc<dyn CellStore>| {
+            Some(stack_payment_reply(
+                &RevStacks::new(overlay).of_kind(&kind),
+                &writer,
+                held,
+                total,
+                &payees,
+            ))
         };
-        let datum_cells = &datum.cost_stack.as_ref().expect("cost stack").cells;
-        let cells = datum_cells.clone();
-        let source = Produce::create(&channel, &datum, false);
-        let produce_hash: [u8; 32] = source
-            .hash
-            .bytes()
-            .try_into()
-            .expect("RSpace produce hash length");
-        let reservation = self.metering.budget().prepare_authority_stack_transfer(
-            produce_hash,
-            cells,
-            &authority,
-        )?;
-        self.produce(channel, datum, false, authority, None).await?;
-        // Changed by G3 (DR-135, S4, SA5): an owner that cannot pay for the
-        // introduction refuses it, and the produce stores nothing. The stack
-        // transfer is then aborted, so no birth lacks its stack.
-        // reservation.commit();
-        let identity = super::accounting::byte_accounting::produce_introduction_identity(&source);
-        match self.metering.budget().introduction_refused(&identity) {
-            true => drop(reservation),
-            false => reservation.commit(),
+        // Changed by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+        // (a); revision 1, Point 3): every store charge of the payment is recorded, and then the
+        // payment fails with `FiringExhausted`, before it moves anything, when the firing scope
+        // rejected one of them. It was:
+        // match charge_move(&cells, &meter, dry_run).await? {
+        let (charged, rejected) =
+            super::accounting::scope_verdict(charge_move(&cells, &meter, dry_run)).await;
+        match charged? {
+            // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+            // (a)).
+            _ if rejected => return Err(InterpreterError::FiringExhausted),
+            StoreCharge::Paid => {}
+            StoreCharge::Refused => return Err(refused(STORED_BYTES_REFUSED.to_string())),
+        }
+        let balance = wallets
+            .balance(&writer)
+            .map_err(|e| refused(e.to_string()))?;
+        if journal_open(wallets.cells()) {
+            return journaled_transfers(wallets.cells(), balance, held, &kind, &writer, &payees)
+                .map_err(|e| refused(e.to_string()));
+        }
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 3).
+        // It was:
+        // if balance < total.saturating_add(held) {
+        let needed = total
+            .checked_add(held)
+            .ok_or_else(|| refused(RevStackError::Overflow.to_string()))?;
+        if balance < needed {
+            return Err(refused(format!(
+                "the writer's wallet holds {balance}, of which {held} is committed, and the stack needs {total}"
+            )));
+        }
+        for (payee, units) in payees {
+            wallets
+                .transfer_keeping(&writer, &payee, units, held)
+                .map_err(|e| refused(e.to_string()))?;
         }
         Ok(())
+    }
+
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 18; step 6, part 2 item 7; C2-7):
+    // the mint takes `rand`, the random state of its term, and `authority`, the payer of its
+    // stored bytes (N2). It was:
+    // async fn mint_stacks(
+    //     &self,
+    //     kind: TokenKind,
+    //     stacks: &[CostStack],
+    //     env: &Env<Par>,
+    // ) -> Result<(), InterpreterError> {
+    async fn mint_stacks(
+        &self,
+        kind: TokenKind,
+        stacks: &[CostStack],
+        env: &Env<Par>,
+        rand: &Blake2b512Random,
+        authority: &CostAuthority,
+    ) -> Result<(), InterpreterError> {
+        let refused = |reason: String| {
+            InterpreterError::ReduceError(format!(
+                "a token stack of a kind cannot be minted: {reason}"
+            ))
+        };
+        if kind.is_rev() {
+            return Err(refused(RevStackError::RevMint.to_string()));
+        }
+        let payees = self.stack_payees(stacks, env, &refused)?;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 24; step 6, part 2
+        // item 7; F8): the wallets are the cells of the space, as for a payment. It was:
+        // let store = self
+        //     .space
+        //     .hot_store()
+        //     .ok_or_else(|| refused("the native token layer is unavailable".to_string()))?;
+        // let wallets = RevStacks::over_hot_store(store).of_kind(&kind);
+        let cells = self
+            .space
+            .cells()
+            .ok_or_else(|| refused("the native token layer is unavailable".to_string()))?;
+        let wallets = RevStacks::new(Arc::clone(&cells)).of_kind(&kind);
+        let minted = payees
+            .into_iter()
+            .map(|(payee, units)| JournalEntry::mint(kind.clone(), payee, units))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| refused(e.to_string()))?;
+        let journaled = journal_open(wallets.cells());
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 18; step 6, part 2 item 7; C2-7):
+        // the mint pays the stored bytes of its deposits before it writes, on both journal paths,
+        // as a payment does (F:288).
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305; ARB3 Q4): the payer is
+        // `store_meter_authority`, so in a fired owner body a mint outside every seal pays the
+        // stored bytes of its deposits under the owner's region. It was:
+        // let meter = SpaceStoreMeter::new(
+        //     self.space.clone(),
+        //     self.metering.budget(),
+        //     authority.clone(),
+        //     rand.to_bytes(),
+        // );
+        let meter = SpaceStoreMeter::new(
+            self.space.clone(),
+            self.metering.budget(),
+            self.store_meter_authority(authority, rand)?,
+            rand.to_bytes(),
+        );
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order): in
+        // the close, each mint deposit takes its turn (R3-7 (c)).
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 19; step 6, part 2
+        // item 7; C2-7, Rule A): the mint in the close pays its stored bytes
+        // (`mint_in_close_metered`). It was:
+        // if close_call_active() {
+        //     return mint_in_close(&wallets, minted, journaled, &refused).await;
+        // }
+        if close_call_active() {
+            return mint_in_close_metered(&wallets, &cells, minted, journaled, &refused, &meter)
+                .await;
+        }
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 18; step 6, part 2 item 7; C2-7):
+        // outside the close, an owner who cannot pay the stored bytes refuses the mint (R8).
+        let dry_run = |overlay: Arc<dyn CellStore>| {
+            Some(mint_reply(&RevStacks::new(overlay).of_kind(&kind), &minted))
+        };
+        // Changed by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+        // (a); revision 1, Point 3): every store charge of the mint is recorded, and then the mint
+        // fails with `FiringExhausted`, before it deposits anything, when the firing scope rejected
+        // one of them. It was:
+        // match charge_move(&cells, &meter, dry_run).await? {
+        let (charged, rejected) =
+            super::accounting::scope_verdict(charge_move(&cells, &meter, dry_run)).await;
+        match charged? {
+            // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+            // (a)).
+            _ if rejected => return Err(InterpreterError::FiringExhausted),
+            StoreCharge::Paid => {}
+            StoreCharge::Refused => return Err(refused(STORED_BYTES_REFUSED.to_string())),
+        }
+        for entry in minted {
+            if journaled {
+                record(wallets.cells(), &entry)
+            } else {
+                wallets.deposit(&entry.to, entry.amount)
+            }
+            .map_err(|e| refused(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn stack_payees(
+        &self,
+        stacks: &[CostStack],
+        env: &Env<Par>,
+        refused: &dyn Fn(String) -> InterpreterError,
+    ) -> Result<Vec<(WalletOwner, RevAmount)>, InterpreterError> {
+        let mut payees: Vec<(WalletOwner, RevAmount)> = Vec::new();
+        for cell in stacks.iter().flat_map(|stack| &stack.cells) {
+            let signature = self
+                .substitute
+                .substitute_cost_signature(cell.clone(), 0, env)?;
+            let owner = signature_owner(&signature).map_err(|e| refused(e.to_string()))?;
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 3): a
+            // cell adds one unit, checked. It was:
+            // match payees.iter_mut().find(|(payee, _)| *payee == owner) {
+            //     Some((_, units)) => *units += 1,
+            //     None => payees.push((owner, 1)),
+            // }
+            match payees.iter_mut().find(|(payee, _)| *payee == owner) {
+                Some((_, units)) => {
+                    *units = units
+                        .checked_add(RevAmount::ONE)
+                        .ok_or_else(|| refused(RevStackError::Overflow.to_string()))?
+                }
+                None => payees.push((owner, RevAmount::ONE)),
+            }
+        }
+        Ok(payees)
     }
 
     // Public here for testing purposes
@@ -2843,6 +4201,7 @@ impl ReducerCore {
     }
 
     fn eval_expr_to_expr(&self, expr: &Expr, env: &Env<Par>) -> Result<Expr, InterpreterError> {
+        let _level = EvaluationDepth::enter()?;
         stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || {
             self.eval_expr_to_expr_inner(expr, env)
         })
@@ -3818,7 +5177,7 @@ impl ReducerCore {
                         self.substitute
                             .substitute_and_charge(pattern.clone().unwrap(), 1, env)?;
 
-                    let matched = SpatialMatcherContext::new()
+                    let matched = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX))
                         .into_match_result(subst_target, subst_pattern)
                         .is_some();
 
@@ -3906,14 +5265,15 @@ impl ReducerCore {
 
                     match (v1.expr_instance.unwrap(), v2.expr_instance.unwrap()) {
                         (ExprInstance::GString(lhs), ExprInstance::EMapBody(emap)) => {
-                            let rhs = ParMapTypeMapper::emap_to_par_map(emap).ps;
-                            if !lhs.is_empty() || !rhs.is_empty() {
-                                let key_value_pairs = rhs
-                                    .clone()
-                                    .into_iter()
-                                    .map(|(k, v)| {
-                                        let key_expr = self.eval_single_expr(&k, env)?;
-                                        let value_expr = self.eval_single_expr(&v, env)?;
+                            if !lhs.is_empty() || !emap.kvs.is_empty() {
+                                let key_value_pairs = emap
+                                    .kvs
+                                    .iter()
+                                    .map(|kv| {
+                                        let key_expr = self
+                                            .eval_single_expr(unwrap_option_ref(&kv.key)?, env)?;
+                                        let value_expr = self
+                                            .eval_single_expr(unwrap_option_ref(&kv.value)?, env)?;
                                         let result = eval_to_string_pair(key_expr, value_expr)?;
                                         Ok(result)
                                     })
@@ -3922,7 +5282,7 @@ impl ReducerCore {
                                 self.metering
                                     .reserve_incremental_primitive(interpolate_cost(
                                         lhs.len() as i64,
-                                        rhs.length() as i64,
+                                        emap.kvs.len() as i64,
                                     ))?;
 
                                 Ok(Expr {
@@ -3972,9 +5332,7 @@ impl ReducerCore {
 
                         (ExprInstance::GByteArray(lhs), ExprInstance::GByteArray(rhs)) => {
                             self.metering
-                                .reserve_incremental_primitive(byte_array_append_cost(
-                                    lhs.clone(),
-                                ))?;
+                                .reserve_incremental_primitive(byte_array_append_cost(lhs.len()))?;
                             Ok(Expr {
                                 expr_instance: Some(ExprInstance::GByteArray(
                                     lhs.into_iter().chain(rhs.into_iter()).collect(),
@@ -3984,7 +5342,7 @@ impl ReducerCore {
 
                         (ExprInstance::EListBody(lhs), ExprInstance::EListBody(rhs)) => {
                             self.metering
-                                .reserve_incremental_primitive(list_append_cost(lhs.clone().ps))?;
+                                .reserve_incremental_primitive(list_append_cost(lhs.ps.len()))?;
                             Ok(Expr {
                                 expr_instance: Some(ExprInstance::EListBody(EList {
                                     ps: lhs.ps.into_iter().chain(rhs.ps.into_iter()).collect(),
@@ -4111,8 +5469,8 @@ impl ReducerCore {
                         .collect::<Result<Vec<_>, InterpreterError>>()?;
 
                     let updated_ps: Vec<Par> = evaled_ps
-                        .iter()
-                        .map(|p| self.update_locally_free_par(p.clone()))
+                        .into_iter()
+                        .map(|p| self.update_locally_free_par(p))
                         .collect();
 
                     Ok(Expr {
@@ -4135,8 +5493,8 @@ impl ReducerCore {
                         .collect::<Result<Vec<_>, InterpreterError>>()?;
 
                     let updated_ps: Vec<Par> = evaled_ps
-                        .iter()
-                        .map(|p| self.update_locally_free_par(p.clone()))
+                        .into_iter()
+                        .map(|p| self.update_locally_free_par(p))
                         .collect();
 
                     Ok(Expr {
@@ -4151,46 +5509,69 @@ impl ReducerCore {
                 }
 
                 ExprInstance::ESetBody(eset) => {
-                    let set = ParSetTypeMapper::eset_to_par_set(eset.clone());
-                    let evaled_ps = set
+                    let evaled_ps = eset
                         .ps
-                        .sorted_pars
                         .iter()
                         .map(|p| self.eval_expr(p, env))
                         .collect::<Result<Vec<_>, InterpreterError>>()?;
 
                     let updated_ps: Vec<Par> = evaled_ps
-                        .iter()
-                        .map(|p| self.update_locally_free_par(p.clone()))
+                        .into_iter()
+                        .map(|p| self.update_locally_free_par(p))
                         .collect();
 
-                    let mut cloned_set = set.clone();
-                    cloned_set.ps = SortedParHashSet::create_from_vec(updated_ps);
+                    // Every set is built in canonical order, so a set whose
+                    // elements all evaluate to themselves needs no re-sort.
+                    if updated_ps == eset.ps {
+                        return Ok(Expr {
+                            expr_instance: Some(ExprInstance::ESetBody(eset.clone())),
+                        });
+                    }
+
+                    let evaled_set = ParSet {
+                        ps: SortedParHashSet::create_from_vec(updated_ps),
+                        connective_used: eset.connective_used,
+                        locally_free: eset.locally_free.clone(),
+                        remainder: eset.remainder.clone(),
+                    };
                     Ok(Expr {
                         expr_instance: Some(ExprInstance::ESetBody(
-                            ParSetTypeMapper::par_set_to_eset(cloned_set),
+                            ParSetTypeMapper::par_set_to_eset(evaled_set),
                         )),
                     })
                 }
 
                 ExprInstance::EMapBody(emap) => {
-                    let map = ParMapTypeMapper::emap_to_par_map(emap.clone());
-                    let evaled_ps = map
-                        .ps
-                        .clone()
-                        .into_iter()
-                        .map(|(k, v)| {
-                            let e_key = self.eval_expr(&k, env)?;
-                            let e_value = self.eval_expr(&v, env)?;
+                    let evaled_ps = emap
+                        .kvs
+                        .iter()
+                        .map(|kv| {
+                            let e_key = self.eval_expr(unwrap_option_ref(&kv.key)?, env)?;
+                            let e_value = self.eval_expr(unwrap_option_ref(&kv.value)?, env)?;
                             Ok((e_key, e_value))
                         })
                         .collect::<Result<Vec<_>, InterpreterError>>()?;
 
-                    let mut cloned_map = map.clone();
-                    cloned_map.ps = SortedParMap::create_from_vec(evaled_ps);
+                    // Every map is built in canonical order, so a map whose
+                    // entries all evaluate to themselves needs no re-sort.
+                    let unchanged = evaled_ps.iter().zip(&emap.kvs).all(|((key, value), kv)| {
+                        kv.key.as_ref() == Some(key) && kv.value.as_ref() == Some(value)
+                    });
+                    if unchanged {
+                        return Ok(Expr {
+                            expr_instance: Some(ExprInstance::EMapBody(emap.clone())),
+                        });
+                    }
+
+                    let evaled_map = ParMap {
+                        ps: SortedParMap::create_from_vec(evaled_ps),
+                        connective_used: emap.connective_used,
+                        locally_free: emap.locally_free.clone(),
+                        remainder: emap.remainder.clone(),
+                    };
                     Ok(Expr {
                         expr_instance: Some(ExprInstance::EMapBody(
-                            ParMapTypeMapper::par_map_to_emap(cloned_map),
+                            ParMapTypeMapper::par_map_to_emap(evaled_map),
                         )),
                     })
                 }
@@ -4204,8 +5585,8 @@ impl ReducerCore {
                         .collect::<Result<Vec<_>, InterpreterError>>()?;
 
                     let updated_ps: Vec<Par> = evaled_ps
-                        .iter()
-                        .map(|p| self.update_locally_free_par(p.clone()))
+                        .into_iter()
+                        .map(|p| self.update_locally_free_par(p))
                         .collect();
 
                     Ok(Expr {
@@ -4305,6 +5686,7 @@ impl ReducerCore {
                                 .iter()
                                 .map(|a| self.eval_expr(a, env))
                                 .collect::<Result<Vec<_>, InterpreterError>>()?;
+                            check_nesting(&evaled_args)?;
 
                             let new_env = env.extended(evaled_args.into_iter().rev());
 
@@ -4795,39 +6177,22 @@ impl ReducerCore {
                     other_expr.expr_instance.clone().unwrap(),
                 ) {
                     (ExprInstance::ESetBody(base_set), ExprInstance::ESetBody(other_set)) => {
-                        let base_par_set = ParSetTypeMapper::eset_to_par_set(base_set);
-                        let other_par_set = ParSetTypeMapper::eset_to_par_set(other_set);
-
-                        let base_ps = base_par_set.ps;
-                        let other_ps = other_par_set.ps;
-
                         self.outer
                             .metering
-                            .reserve_incremental_primitive(union_cost(other_ps.length() as i64))?;
+                            .reserve_incremental_primitive(union_cost(other_set.ps.len() as i64))?;
 
                         Ok(Expr {
-                            expr_instance: Some(ExprInstance::ESetBody(
-                                ParSetTypeMapper::par_set_to_eset(ParSet {
-                                    ps: base_ps.union(other_ps.ps),
-                                    connective_used: base_par_set.connective_used
-                                        || other_par_set.connective_used,
-                                    locally_free: union(
-                                        base_par_set.locally_free,
-                                        other_par_set.locally_free,
-                                    ),
-                                    remainder: None,
-                                }),
-                            )),
+                            expr_instance: Some(ExprInstance::ESetBody(ESet {
+                                ps: ParSetTypeMapper::union(base_set.ps, other_set.ps),
+                                connective_used: base_set.connective_used
+                                    || other_set.connective_used,
+                                locally_free: union(base_set.locally_free, other_set.locally_free),
+                                remainder: None,
+                            })),
                         })
                     }
 
                     (ExprInstance::EMapBody(base_map), ExprInstance::EMapBody(other_map)) => {
-                        let base_par_map = ParMapTypeMapper::emap_to_par_map(base_map);
-                        let other_par_map = ParMapTypeMapper::emap_to_par_map(other_map.clone());
-
-                        let mut base_sorted_par_map = base_par_map.ps;
-                        let other_sorted_par_map = other_par_map.ps;
-
                         self.outer
                             .metering
                             .reserve_incremental_primitive(
@@ -4835,17 +6200,13 @@ impl ReducerCore {
                             )?;
 
                         Ok(Expr {
-                            expr_instance: Some(ExprInstance::EMapBody(
-                                ParMapTypeMapper::par_map_to_emap(ParMap::new(
-                                    base_sorted_par_map
-                                        .extend(other_sorted_par_map.into_iter().collect())
-                                        .into_iter()
-                                        .collect(),
-                                    base_par_map.connective_used || other_par_map.connective_used,
-                                    union(base_par_map.locally_free, other_par_map.locally_free),
-                                    None,
-                                )),
-                            )),
+                            expr_instance: Some(ExprInstance::EMapBody(EMap {
+                                kvs: ParMapTypeMapper::union(base_map.kvs, other_map.kvs),
+                                connective_used: base_map.connective_used
+                                    || other_map.connective_used,
+                                locally_free: union(base_map.locally_free, other_map.locally_free),
+                                remainder: None,
+                            })),
                         })
                     }
 
@@ -4922,55 +6283,33 @@ impl ReducerCore {
                     other_expr.expr_instance.clone().unwrap(),
                 ) {
                     (ExprInstance::ESetBody(base_set), ExprInstance::ESetBody(other_set)) => {
-                        let base_par_set = ParSetTypeMapper::eset_to_par_set(base_set);
-                        let other_par_set = ParSetTypeMapper::eset_to_par_set(other_set);
-
-                        let base_ps = base_par_set.ps;
-                        let other_ps = other_par_set.ps;
-
-                        // diff is implemented in terms of foldLeft that at each step
-                        // removes one element from the collection.
                         self.outer
                             .metering
-                            .reserve_incremental_primitive(diff_cost(other_ps.length() as i64))?;
-
-                        let base_sorted_pars_set: HashSet<Par> =
-                            base_ps.sorted_pars.into_iter().collect();
-                        let other_sorted_pars_set: HashSet<Par> =
-                            other_ps.sorted_pars.into_iter().collect();
-                        let new_par_set = ParSet::create_from_vec(
-                            base_sorted_pars_set
-                                .difference(&other_sorted_pars_set)
-                                .into_iter()
-                                .cloned()
-                                .collect(),
-                        );
+                            .reserve_incremental_primitive(diff_cost(other_set.ps.len() as i64))?;
 
                         Ok(Expr {
                             expr_instance: Some(ExprInstance::ESetBody(
-                                ParSetTypeMapper::par_set_to_eset(new_par_set),
+                                ParSetTypeMapper::canonical_eset(ParSetTypeMapper::diff(
+                                    base_set.ps,
+                                    &other_set.ps,
+                                )),
                             )),
                         })
                     }
 
                     (ExprInstance::EMapBody(base_emap), ExprInstance::EMapBody(other_emap)) => {
-                        let base_par_map = ParMapTypeMapper::emap_to_par_map(base_emap);
-                        let other_par_map = ParMapTypeMapper::emap_to_par_map(other_emap);
-
-                        let mut base_ps = base_par_map.ps;
-                        let other_ps = other_par_map.ps;
-
                         self.outer
                             .metering
-                            .reserve_incremental_primitive(diff_cost(other_ps.length() as i64))?;
-
-                        let new_par_map = ParMap::create_from_sorted_par_map(
-                            base_ps.remove_multiple(other_ps.keys()),
-                        );
+                            .reserve_incremental_primitive(
+                                diff_cost(other_emap.kvs.len() as i64),
+                            )?;
 
                         Ok(Expr {
                             expr_instance: Some(ExprInstance::EMapBody(
-                                ParMapTypeMapper::par_map_to_emap(new_par_map),
+                                ParMapTypeMapper::canonical_emap(ParMapTypeMapper::diff(
+                                    base_emap.kvs,
+                                    &other_emap.kvs,
+                                )),
                             )),
                         })
                     }
@@ -7692,20 +9031,16 @@ impl ReducerCore {
             fn add(&self, base_expr: Expr, par: Par) -> Result<Expr, InterpreterError> {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
-                        ExprInstance::ESetBody(eset) => {
-                            let base = ParSetTypeMapper::eset_to_par_set(eset);
-                            let mut base_ps = base.ps;
+                        ExprInstance::ESetBody(mut eset) => {
+                            ParSetTypeMapper::insert(&mut eset.ps, &par);
 
                             Ok(Expr {
-                                expr_instance: Some(ExprInstance::ESetBody(
-                                    ParSetTypeMapper::par_set_to_eset(ParSet {
-                                        ps: base_ps.insert(par.clone()),
-                                        connective_used: base.connective_used
-                                            || par.connective_used,
-                                        locally_free: union(base.locally_free, par.locally_free),
-                                        remainder: None,
-                                    }),
-                                )),
+                                expr_instance: Some(ExprInstance::ESetBody(ESet {
+                                    ps: eset.ps,
+                                    connective_used: eset.connective_used || par.connective_used,
+                                    locally_free: union(eset.locally_free, par.locally_free),
+                                    remainder: None,
+                                })),
                             })
                         }
 
@@ -7758,37 +9093,29 @@ impl ReducerCore {
             fn delete(&self, base_expr: Expr, par: Par) -> Result<Expr, InterpreterError> {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
-                        ExprInstance::ESetBody(eset) => {
-                            let base = ParSetTypeMapper::eset_to_par_set(eset);
-                            let mut base_ps = base.ps;
+                        ExprInstance::ESetBody(mut eset) => {
+                            ParSetTypeMapper::remove(&mut eset.ps, &par);
 
                             Ok(Expr {
-                                expr_instance: Some(ExprInstance::ESetBody(
-                                    ParSetTypeMapper::par_set_to_eset(ParSet {
-                                        ps: base_ps.remove(par.clone()),
-                                        connective_used: base.connective_used
-                                            || par.connective_used,
-                                        locally_free: union(base.locally_free, par.locally_free),
-                                        remainder: None,
-                                    }),
-                                )),
+                                expr_instance: Some(ExprInstance::ESetBody(ESet {
+                                    ps: eset.ps,
+                                    connective_used: eset.connective_used || par.connective_used,
+                                    locally_free: union(eset.locally_free, par.locally_free),
+                                    remainder: None,
+                                })),
                             })
                         }
 
-                        ExprInstance::EMapBody(emap) => {
-                            let base = ParMapTypeMapper::emap_to_par_map(emap);
-                            let mut base_ps = base.ps;
+                        ExprInstance::EMapBody(mut emap) => {
+                            ParMapTypeMapper::remove(&mut emap.kvs, &par);
 
                             Ok(Expr {
-                                expr_instance: Some(ExprInstance::EMapBody(
-                                    ParMapTypeMapper::par_map_to_emap(ParMap {
-                                        ps: base_ps.remove(par.clone()),
-                                        connective_used: base.connective_used
-                                            || par.connective_used,
-                                        locally_free: union(base.locally_free, par.locally_free),
-                                        remainder: None,
-                                    }),
-                                )),
+                                expr_instance: Some(ExprInstance::EMapBody(EMap {
+                                    kvs: emap.kvs,
+                                    connective_used: emap.connective_used || par.connective_used,
+                                    locally_free: union(emap.locally_free, par.locally_free),
+                                    remainder: None,
+                                })),
                             })
                         }
 
@@ -7842,21 +9169,17 @@ impl ReducerCore {
             fn contains(&self, base_expr: Expr, par: Par) -> Result<Expr, InterpreterError> {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
-                        ExprInstance::ESetBody(eset) => {
-                            let base_ps = ParSetTypeMapper::eset_to_par_set(eset).ps;
+                        ExprInstance::ESetBody(eset) => Ok(Expr {
+                            expr_instance: Some(ExprInstance::GBool(ParSetTypeMapper::contains(
+                                &eset, &par,
+                            ))),
+                        }),
 
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GBool(base_ps.contains(par))),
-                            })
-                        }
-
-                        ExprInstance::EMapBody(emap) => {
-                            let base_ps = ParMapTypeMapper::emap_to_par_map(emap).ps;
-
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GBool(base_ps.contains(par))),
-                            })
-                        }
+                        ExprInstance::EMapBody(emap) => Ok(Expr {
+                            expr_instance: Some(ExprInstance::GBool(
+                                ParMapTypeMapper::contains_key(&emap, &par),
+                            )),
+                        }),
 
                         other => Err(InterpreterError::MethodNotDefined {
                             method: String::from("contains"),
@@ -7907,9 +9230,9 @@ impl ReducerCore {
             fn get(&self, base_expr: Expr, key: Par) -> Result<Par, InterpreterError> {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
+                        // `get` answers Nil for a missing key.
                         ExprInstance::EMapBody(emap) => {
-                            let base_ps = ParMapTypeMapper::emap_to_par_map(emap).ps;
-                            Ok(base_ps.get_or_else(key, Par::default()))
+                            Ok(ParMapTypeMapper::lookup(&emap, &key).unwrap_or_default())
                         }
 
                         other => Err(InterpreterError::MethodNotDefined {
@@ -7967,8 +9290,7 @@ impl ReducerCore {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
                         ExprInstance::EMapBody(emap) => {
-                            let base_ps = ParMapTypeMapper::emap_to_par_map(emap).ps;
-                            Ok(base_ps.get_or_else(key, default))
+                            Ok(ParMapTypeMapper::lookup(&emap, &key).unwrap_or(default))
                         }
 
                         other => Err(InterpreterError::MethodNotDefined {
@@ -8021,15 +9343,12 @@ impl ReducerCore {
             fn set(&self, base_expr: Expr, key: Par, value: Par) -> Result<Par, InterpreterError> {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
-                        ExprInstance::EMapBody(emap) => {
-                            let mut base_ps = ParMapTypeMapper::emap_to_par_map(emap).ps;
-                            // let sorted_par_map = base_ps.insert((key, value));
-                            let par_map =
-                                ParMap::create_from_sorted_par_map(base_ps.insert((key, value)));
+                        ExprInstance::EMapBody(mut emap) => {
+                            ParMapTypeMapper::insert(&mut emap.kvs, &key, &value);
 
                             Ok(Par::default().with_exprs(vec![Expr {
                                 expr_instance: Some(ExprInstance::EMapBody(
-                                    ParMapTypeMapper::par_map_to_emap(par_map),
+                                    ParMapTypeMapper::canonical_emap(emap.kvs),
                                 )),
                             }]))
                         }
@@ -8084,14 +9403,26 @@ impl ReducerCore {
             fn keys(&self, base_expr: Expr) -> Result<Par, InterpreterError> {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
+                        // A canonical map's keys are distinct and in canonical
+                        // set order: sets and maps sort by the same score.
                         ExprInstance::EMapBody(emap) => {
-                            let base_ps = ParMapTypeMapper::emap_to_par_map(emap).ps;
-                            let par_set = ParSet::create_from_vec(base_ps.keys());
+                            let keys: Vec<Par> = emap
+                                .kvs
+                                .into_iter()
+                                .map(|kv| kv.key.expect("EMap entry has a key"))
+                                .collect();
+                            let locally_free = keys
+                                .iter()
+                                .fold(Vec::new(), |acc, key| union(acc, key.locally_free.clone()));
+                            let connective_used = keys.iter().any(|key| key.connective_used);
 
                             Ok(Par::default().with_exprs(vec![Expr {
-                                expr_instance: Some(ExprInstance::ESetBody(
-                                    ParSetTypeMapper::par_set_to_eset(par_set),
-                                )),
+                                expr_instance: Some(ExprInstance::ESetBody(ESet {
+                                    ps: keys,
+                                    locally_free,
+                                    connective_used,
+                                    remainder: None,
+                                })),
                             }]))
                         }
 
@@ -8144,16 +9475,12 @@ impl ReducerCore {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
                         ExprInstance::EMapBody(emap) => {
-                            let base_ps = ParMapTypeMapper::emap_to_par_map(emap).ps;
-                            let size = base_ps.length() as i64;
-
+                            let size = emap.kvs.len() as i64;
                             Ok((size, new_gint_par(size, Vec::new(), false)))
                         }
 
                         ExprInstance::ESetBody(eset) => {
-                            let base_ps = ParSetTypeMapper::eset_to_par_set(eset).ps;
-                            let size = base_ps.length() as i64;
-
+                            let size = eset.ps.len() as i64;
                             Ok((size, new_gint_par(size, Vec::new(), false)))
                         }
 
@@ -8470,14 +9797,15 @@ impl ReducerCore {
                         }
 
                         ExprInstance::ESetBody(eset) => {
-                            let ps = ParSetTypeMapper::eset_to_par_set(eset).ps;
                             self.outer
                                 .metering
-                                .reserve_incremental_primitive(to_list_cost(ps.length() as i64))?;
+                                .reserve_incremental_primitive(
+                                    to_list_cost(eset.ps.len() as i64),
+                                )?;
 
                             Ok(Par::default().with_exprs(vec![Expr {
                                 expr_instance: Some(ExprInstance::EListBody(EList {
-                                    ps: ps.sorted_pars,
+                                    ps: eset.ps,
                                     locally_free: Vec::new(),
                                     connective_used: false,
                                     remainder: None,
@@ -8486,21 +9814,26 @@ impl ReducerCore {
                         }
 
                         ExprInstance::EMapBody(emap) => {
-                            let ps = ParMapTypeMapper::emap_to_par_map(emap).ps;
                             self.outer
                                 .metering
-                                .reserve_incremental_primitive(to_list_cost(ps.length() as i64))?;
+                                .reserve_incremental_primitive(to_list_cost(
+                                    emap.kvs.len() as i64
+                                ))?;
 
                             Ok(Par::default().with_exprs(vec![Expr {
                                 expr_instance: Some(ExprInstance::EListBody(EList {
-                                    ps: ps
-                                        .sorted_list
+                                    ps: emap
+                                        .kvs
                                         .into_iter()
-                                        .map(|(k, v)| {
+                                        .map(|kv| {
                                             Par::default().with_exprs(vec![Expr {
                                                 expr_instance: Some(ExprInstance::ETupleBody(
                                                     ETuple {
-                                                        ps: vec![k, v],
+                                                        ps: vec![
+                                                            kv.key.expect("EMap entry has a key"),
+                                                            kv.value
+                                                                .expect("EMap entry has a value"),
+                                                        ],
                                                         locally_free: Vec::new(),
                                                         connective_used: false,
                                                     },
@@ -8583,30 +9916,30 @@ impl ReducerCore {
                         }])),
 
                         ExprInstance::EMapBody(emap) => {
-                            let map = ParMapTypeMapper::emap_to_par_map(emap);
+                            let entries = emap
+                                .kvs
+                                .into_iter()
+                                .map(|kv| {
+                                    Par::default().with_exprs(vec![Expr {
+                                        expr_instance: Some(ExprInstance::ETupleBody(ETuple {
+                                            ps: vec![
+                                                kv.key.expect("EMap entry has a key"),
+                                                kv.value.expect("EMap entry has a value"),
+                                            ],
+                                            locally_free: Vec::new(),
+                                            connective_used: false,
+                                        })),
+                                    }])
+                                })
+                                .collect();
 
                             Ok(Par::default().with_exprs(vec![Expr {
-                                expr_instance: Some(ExprInstance::ESetBody(
-                                    ParSetTypeMapper::par_set_to_eset(ParSet::new(
-                                        map.ps
-                                            .into_iter()
-                                            .map(|t| {
-                                                Par::default().with_exprs(vec![Expr {
-                                                    expr_instance: Some(ExprInstance::ETupleBody(
-                                                        ETuple {
-                                                            ps: vec![t.0, t.1],
-                                                            locally_free: Vec::new(),
-                                                            connective_used: false,
-                                                        },
-                                                    )),
-                                                }])
-                                            })
-                                            .collect(),
-                                        map.connective_used,
-                                        map.locally_free,
-                                        map.remainder,
-                                    )),
-                                )),
+                                expr_instance: Some(ExprInstance::ESetBody(ESet {
+                                    ps: entries,
+                                    connective_used: emap.connective_used,
+                                    locally_free: emap.locally_free,
+                                    remainder: emap.remainder,
+                                })),
                             }]))
                         }
 
@@ -8710,15 +10043,12 @@ impl ReducerCore {
                             expr_instance: Some(ExprInstance::EMapBody(emap)),
                         }])),
 
-                        ExprInstance::ESetBody(eset) => {
-                            let base = ParSetTypeMapper::eset_to_par_set(eset);
-                            self.make_map(
-                                base.ps.sorted_pars,
-                                base.connective_used,
-                                base.locally_free,
-                                base.remainder,
-                            )
-                        }
+                        ExprInstance::ESetBody(eset) => self.make_map(
+                            eset.ps,
+                            eset.connective_used,
+                            eset.locally_free,
+                            eset.remainder,
+                        ),
 
                         ExprInstance::EListBody(elist) => self.make_map(
                             elist.ps,
@@ -9204,13 +10534,18 @@ impl ReducerCore {
             // Added by G3 (DR-135): the root reducer has no owner and no
             // caller.
             owner: None,
-            caller: None,
-            // Added by G3 (DR-135, S3b): nor held values.
-            held: super::accounting::owner_funding::HeldMap::default(),
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308). It was:
+            // caller: None,
+            // // Added by G3 (DR-135, S3b): nor held values.
+            // held: super::accounting::owner_funding::HeldMap::default(),
+            // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, rule (ii)):
+            // the root reducer runs the top level of each deployment.
+            own_origin: true,
             // Default: reject fs native URNs.  Genesis composition
             // flips the flag off via a yet-to-land runtime slice.
             filter_fs_native_urns: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             trapped_gprivates: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+            genesis_phase: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         });
 
         reducer_cell.set(Arc::downgrade(&core)).ok().unwrap();
@@ -9599,6 +10934,8 @@ fn extract_bool(par: &Par) -> Option<bool> {
         || !par.unforgeables.is_empty()
         || !par.connectives.is_empty()
         || !par.conditionals.is_empty()
+        || !par.cost_signed_terms.is_empty()
+        || !par.cost_stacks.is_empty()
         || par.exprs.len() != 1
     {
         return None;
@@ -9647,6 +10984,14 @@ fn describe_par_type(par: &Par) -> String {
     }
 }
 
+fn held_or_signed(owner: &WalletOwner, signers: &[WalletOwner]) -> bool {
+    match owner {
+        WalletOwner::Unforgeable(_) => true,
+        WalletOwner::Compound(components) => components.iter().all(|c| held_or_signed(c, signers)),
+        single => admissible(single, signers),
+    }
+}
+
 #[cfg(test)]
 #[path = "reduce_economic_failure_tests.rs"]
 mod economic_failure_tests;
@@ -9654,6 +10999,18 @@ mod economic_failure_tests;
 #[cfg(test)]
 #[path = "reduce_byte_receipts_tests.rs"]
 mod byte_receipts_tests;
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 6, request R-8): the close
+// replay counts its tasks through its close turns (C1).
+#[cfg(test)]
+#[path = "reduce_close_replay_tests.rs"]
+mod close_replay_tests;
+
+// Added by the ca-canary merge of 2026-11-25 (DR-140 items 8 and 9; step 6, part 2 items 3, 4, 6
+// and 8): the firing run of the reducer and its deferred operations (open question 16).
+#[cfg(test)]
+#[path = "reduce_firing_tests.rs"]
+mod firing_tests;
 
 #[cfg(test)]
 mod join_comm_tasks_tests {

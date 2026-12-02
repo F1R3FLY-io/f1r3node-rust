@@ -1,0 +1,82 @@
+' The lifecycle of one firing under the declared limit (DR-140 items 5 to 11).
+' A COMM whose continuation has a gated seal starts a firing. `firing_plan`
+' gives its bound, its payer and its holders. The COMM holds the bound at the
+' price of each holder, all or nothing. The fired body runs in a firing scope.
+' Each owner charge in the scope is one `firing_step`. Produce and consume are
+' charged at once and run later. At the finish, a firing within its bound moves
+' its draws to the owner ledger of the run and spawns its deferred operations.
+' An exhausted firing drops them, its payer pays the bound, and the run fails
+' with `FiringExhausted`.
+'
+' Source of truth: docs/casper/theory/cost-accounting-impl/firing-declared-limit.md
+' Palette: plan = control amber · holds = gate teal · scope = process lilac ·
+'   deferred operations = delta orange · within the bound = pool green ·
+'   refusal and exhaustion = reject red · no firing = note grey
+' Render:  ./render.sh firing-limit-lifecycle.puml
+
+@startuml firing-limit-lifecycle
+!include palette.iuml
+$ca_base_skin()
+skinparam state {
+  BorderColor #333333
+  ArrowColor $ca_neutral
+  StartColor #333333
+  EndColor #333333
+}
+skinparam maxMessageSize 320
+title The lifecycle of one firing under the declared limit (DR-140 items 5 to 11)
+
+state "No firing" as NoFiring $ca_note_grey : the body runs with no scope.\nIts charges go to the meter of its region.
+state "Candidate COMM" as Candidate $ca_control : the participants hook calls\nfiring_plan(continuation, binding):\nbound <latex>b</latex>, payer, holders <latex>H</latex>
+state "COMM refused" as Refused $ca_rejectfill : CommRefused. The receive and\nthe data stay stored (F:367).
+state "Holds taken" as Held $ca_gate : each holder <latex>w \in H</latex> holds <latex>b \cdot p_w</latex>.\nHolds only grow. They last\nuntil the run ends (F:368).
+
+state "Firing scope open (run_in_firing)" as Scope $ca_process {
+  state "Counting" as Counting $ca_process : every task that the body spawns\ninherits the scope (firing::inherit)
+  state "Exhausted (sticky)" as Exhausted $ca_rejectfill : pending draws and deferred\noperations are dropped
+  Counting --> Counting : an owner charge that fits (firing_step):\n<latex>u \gets u + \mathit{usage}</latex>, <latex>r_w \gets r_w + \mathit{draw}_w</latex>, the draw stays pending.\nA produce or a consume: charged now, run later (tag 3, completion 4).
+  Counting --> Exhausted : <latex>u > b</latex>, or <latex>r_w > \mathit{hold}(w)</latex>,\nor a purse that is no holder pays,\nor the holds cannot cover the charge (B2-1)
+  Exhausted --> Exhausted : every later charge\nfails with FiringExhausted
+}
+
+state "Within the bound" as Within $ca_pool : the pending draws move to\nthe owner ledger of the run
+state "Deferred operations" as Deferred $ca_delta : spawned in parallel, outside the scope.\nTheir errors are drained with no cut (OQ16).
+state "Payer pays the bound" as PaysBound $ca_rejectfill : the payer is debited <latex>b \cdot p_{\mathit{payer}}</latex>.\nNo operation of the firing runs (FX-19).
+state "The run fails" as RunFails $ca_rejectfill : FiringExhausted, class User (F:375).\nThe deployment pays its commitment.
+
+[*] --> NoFiring : the seal is Unit, a client seal,\nor a gated seal with no limit (item 5)
+[*] --> Candidate : a COMM matches a continuation\nwhose seal is gated (item 5)
+Candidate --> Refused : a hold does not fit\n<latex>h_w + d_w + n_w > B_w</latex>
+Candidate --> Held : one allocation takes the COMM share\nand every hold (hold_shares, item 7)
+Held --> Counting : dispatch opens the scope\n(comm_scope: id = the index of the COMM attempt)
+Counting --> Within : every inherited task has ended\nand the verdict check passes (finish)
+Exhausted --> PaysBound : every inherited task has ended (finish)
+Within --> Deferred
+PaysBound --> RunFails
+NoFiring --> [*]
+Refused --> [*]
+Deferred --> [*]
+RunFails --> [*]
+
+legend bottom
+  |= colour |= meaning |
+  |<$ca_control>| a candidate COMM and the plan of its firing |
+  |<$ca_gate>| the holds of the firing, taken at the COMM |
+  |<$ca_process>| the firing scope while the body runs |
+  |<$ca_delta>| the deferred produce and consume operations |
+  |<$ca_pool>| a firing that ends within its bound |
+  |<$ca_rejectfill>| a refused COMM, an exhausted firing and the failed run |
+  |<$ca_note_grey>| a COMM that opens no firing |
+
+  |= symbol |= meaning |
+  | <latex>b</latex> | the bound of the firing: the declared limit of the innermost seal, in phlo |
+  | payer, <latex>H</latex> | the holder that pays an exhausted bound, and the set of holders |
+  | <latex>p_w</latex> | the highest price that the plan records for the holder <latex>w</latex> |
+  | <latex>u</latex>, <latex>r_w</latex> | the phlo that the firing used, and the REV that it drew from the purse <latex>w</latex> |
+  | <latex>\mathit{hold}(w)</latex> | the hold of the purse <latex>w</latex>: the sum of <latex>b \cdot p_v</latex> over the holders <latex>v</latex> that contain <latex>w</latex> |
+  | <latex>h_w</latex>, <latex>d_w</latex>, <latex>n_w</latex>, <latex>B_w</latex> | the holds, the draws, the need and the budget of the purse <latex>w</latex> in the run |
+  | COMM | one RSpace communication event: a send that matches a receive |
+  | F:367 | line 367 of the F1R3Lang cost-accounting paper |
+endlegend
+
+@enduml

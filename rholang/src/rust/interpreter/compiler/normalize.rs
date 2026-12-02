@@ -142,6 +142,23 @@ pub fn normalize_ann_proc<'ast>(
             free_map: input.free_map.clone(),
         }),
 
+        // Changed by the ca-canary merge of 2026-11-25: these arms of Greg's
+        // duplicate the branch's arms below, which keep the declared-limit
+        // refusal (DR-138, P-LIMIT) until the per-firing limit is ported
+        // (report 2, step 6). Step 6 restores the limit argument.
+        // Proc::SignedTerm {
+        //     proc: inner,
+        //     sig,
+        //     limit,
+        // } => {
+        //     use crate::rust::interpreter::compiler::normalizer::cost_accounting::recognize::recognize_signed_term;
+        //     recognize_signed_term(inner, sig, *limit, input, _env, parser)
+        // }
+        // Proc::TokenStack { stack } => {
+        //     use crate::rust::interpreter::compiler::normalizer::cost_accounting::recognize::recognize_token_stack;
+        //     recognize_token_stack(stack, input, _env, parser)
+        // }
+
         // Ground literals
         Proc::Unit
         | Proc::BoolLiteral(_)
@@ -493,11 +510,15 @@ pub fn normalize_ann_proc<'ast>(
             sig,
             limit,
         } => {
-            if let Some(limit) = limit {
-                return Err(InterpreterError::DeclaredFiringLimitUnsupported { limit: *limit });
-            }
+            // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the declared
+            // limit is kept (F:365), and the recognized term carries it. It was:
+            // if let Some(limit) = limit {
+            //     return Err(InterpreterError::DeclaredFiringLimitUnsupported { limit: *limit });
+            // }
+            // use crate::rust::interpreter::compiler::normalizer::cost_accounting::recognize::recognize_signed_term;
+            // recognize_signed_term(inner, sig, input, _env, parser)
             use crate::rust::interpreter::compiler::normalizer::cost_accounting::recognize::recognize_signed_term;
-            recognize_signed_term(inner, sig, input, _env, parser)
+            recognize_signed_term(inner, sig, *limit, input, _env, parser)
         }
         Proc::TokenStack { stack } => {
             use crate::rust::interpreter::compiler::normalizer::cost_accounting::recognize::recognize_token_stack;

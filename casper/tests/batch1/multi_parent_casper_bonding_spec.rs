@@ -107,12 +107,15 @@ async fn multi_parent_casper_should_allow_uint256_bonding() {
         );
     }
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P19): the state
+    // hashes of a protocol-6 block are the root that it attests, the state before its own deploys
+    // (v6/validity.rs), so the bond is in the post-state root of b1's record. The record exists once
+    // the engines order and execute b1 (v6_network::record_post_root); n4 does not propose, because
+    // the genesis does not bond it (v6_network::least_recent_proposer). It was
+    // `.compute_bonds(&b1.body.state.post_state_hash)`.
+    let b1_root = crate::helper::v6_network::record_post_root(&mut nodes, &b1.block_hash).await;
     for node in &nodes {
-        let bonds = node
-            .runtime_manager
-            .compute_bonds(&b1.body.state.post_state_hash)
-            .await
-            .unwrap();
+        let bonds = node.runtime_manager.compute_bonds(&b1_root).await.unwrap();
         let bonded = bonds
             .iter()
             .find(|bond| bond.validator == DEFAULT_PUB.bytes)
@@ -127,6 +130,18 @@ async fn multi_parent_casper_should_allow_uint256_bonding() {
         let _ = TestNode::propagate_block_at_index(&mut nodes, (round as usize + 1) % 3, &[d])
             .await
             .expect("propagate a filler block");
+    }
+
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P19): `bond_status`
+    // reads the bonds at the state hashes of the last finalized block (block_api.rs `bond_status`). On
+    // protocol 6 that block is the state floor, which moves only to a block whose execution validators
+    // with more than two thirds of the stake attest (v6/core.rs `attested_position`), and its state
+    // hashes are the execution that its proposer attested. The network runs the protocol-6 pipeline
+    // until a finalized block attests b1's execution, within a bound.
+    let mut rounds = 0;
+    while !bonded_status(&DEFAULT_PUB, &nodes[0]).await && rounds < 40 {
+        crate::helper::v6_network::pipeline_round(&mut nodes).await;
+        rounds += 1;
     }
 
     // The bond took effect through consensus: n4 is now bonded.
@@ -187,8 +202,18 @@ async fn a_new_bond_enters_the_lfb_committee_after_an_epoch_boundary() {
         .expect("create 4-node network");
     let shard_id = genesis.genesis_block.shard_id.clone();
 
-    let bond_deploy = bonding_util::bonding_deploy(1000, &DEFAULT_SEC, Some(shard_id.clone()))
-        .expect("bond deploy");
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P23): on protocol 6
+    // the last finalized block moves only when validators with more than two thirds of the
+    // committee's stake attest, and the committee counts the stake of an active validator that has
+    // not attested yet (v6/core.rs `attested_position`). With epoch length 4, n4 is active from the
+    // first boundary after its bond, and with a bond of 1000 against the 9 units of the three running
+    // validators, n4's silence stopped the last finalized block at that boundary (round 3:
+    // `precondition: n4's bond must be in PoS allBonds at the finalized state`). n4 bonds 1 unit,
+    // under a third of the stake, as window fix F28 set stakes for the private-carrier test, and
+    // stays silent as before. It was
+    // `let bond_deploy = bonding_util::bonding_deploy(1000, &DEFAULT_SEC, Some(shard_id.clone()))`.
+    let bond_deploy =
+        bonding_util::bonding_deploy(1, &DEFAULT_SEC, Some(shard_id.clone())).expect("bond deploy");
     let _b1 = TestNode::propagate_block_at_index(&mut nodes, 0, &[bond_deploy])
         .await
         .expect("propagate the bond block");
@@ -247,6 +272,38 @@ async fn a_new_bond_enters_the_lfb_committee_after_an_epoch_boundary() {
     }
 
     let n4_pk = DEFAULT_PUB.bytes.to_vec();
+
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P19): on protocol 6
+    // the last finalized block is the state floor, which follows the attested execution (v6/core.rs
+    // `attested_position`), and a block's state hashes and committee are those of the execution
+    // that its proposer attested (v6/validity.rs, v6/validators.rs `floor_committee`). The network
+    // runs the protocol-6 pipeline, within a bound, until the last finalized block attests a block
+    // at or above the second epoch boundary (#8), so that its state has passed the boundaries that
+    // the walk above crossed.
+    // Added in round 3 (fix P19): the sibling blocks above reach the other nodes only through the
+    // network queues, and `TestNode::propagate_block` ignores a refusal for a missing dependency, so a
+    // node can lack blocks that the proposer holds. Each protocol-6 round broadcasts its block to
+    // every node (v6_network::broadcast), so every node first receives every block. Round 2 failed at
+    // the first broadcast with `block rejected: Left(MissingBlocks)`.
+    TestNode::sync_all(&mut nodes)
+        .await
+        .expect("full pairwise sync before the protocol-6 rounds");
+    let mut rounds = 0;
+    loop {
+        let lfb = nodes[0]
+            .casper
+            .finalize()
+            .await
+            .expect("last finalized block");
+        if crate::helper::v6_network::attested_block_number(&nodes[0], &lfb)
+            >= 2 * EPOCH_LENGTH as i64
+            || rounds >= 40
+        {
+            break;
+        }
+        crate::helper::v6_network::pipeline_round(&mut nodes).await;
+        rounds += 1;
+    }
 
     // Sanity: the bond reached PoS `allBonds` (compute_bonds over the LFB state).
     let lfb = nodes[0]
@@ -354,8 +411,14 @@ async fn a_finalized_bond_survives_an_epoch_boundary_merge() {
     let shard_id = genesis.genesis_block.shard_id.clone();
 
     // n4 bonds in block #1.
-    let bond_deploy = bonding_util::bonding_deploy(1000, &DEFAULT_SEC, Some(shard_id.clone()))
-        .expect("bond deploy");
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P23): as in
+    // `a_new_bond_enters_the_lfb_committee_after_an_epoch_boundary`, a silent n4 with 1000 against 9
+    // units stopped the last finalized block at the boundary that activates n4 (v6/core.rs
+    // `attested_position`; round 3: `n4 must be BONDED once its bond block finalizes` after 40
+    // rounds). n4 bonds 1 unit, under a third of the stake. It was
+    // `let bond_deploy = bonding_util::bonding_deploy(1000, &DEFAULT_SEC, Some(shard_id.clone()))`.
+    let bond_deploy =
+        bonding_util::bonding_deploy(1, &DEFAULT_SEC, Some(shard_id.clone())).expect("bond deploy");
     let _b1 = TestNode::propagate_block_at_index(&mut nodes, 0, &[bond_deploy])
         .await
         .expect("propagate the bond block");
@@ -368,6 +431,16 @@ async fn a_finalized_bond_survives_an_epoch_boundary_merge() {
         let _ = TestNode::propagate_block_at_index(&mut nodes, (round as usize + 1) % 3, &[d])
             .await
             .expect("propagate a filler block");
+    }
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P19): `bond_status`
+    // reads the state hashes of the last finalized block, which on protocol 6 is the state floor and
+    // holds the execution that its proposer attested (v6/core.rs `attested_position`,
+    // v6/validity.rs). The network runs the protocol-6 pipeline until a finalized block attests the
+    // bond's execution, within a bound.
+    let mut rounds = 0;
+    while !bonded_status(&DEFAULT_PUB, &nodes[0]).await && rounds < 40 {
+        crate::helper::v6_network::pipeline_round(&mut nodes).await;
+        rounds += 1;
     }
     assert!(
         bonded_status(&DEFAULT_PUB, &nodes[0]).await,

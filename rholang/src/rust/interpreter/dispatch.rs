@@ -5,6 +5,13 @@ use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::{ListParWithRandom, Par, TaggedContinuation};
 use prost::Message;
 
+// Added by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2 item 6).
+// Changed by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2, request R-10): the
+// import also names `close_firing`. It was:
+// use super::accounting::firing::{comm_scope, dispatched_comm, firing_plan, FiringScope};
+use super::accounting::firing::{
+    close_firing, comm_scope, dispatched_comm, firing_plan, FiringScope,
+};
 use super::env::Env;
 use super::errors::InterpreterError;
 use super::reduce::ReducerCore;
@@ -64,6 +71,9 @@ impl RholangAndScalaDispatcher {
             .cost_authority
             .as_ref()
             .is_some_and(crate::rust::interpreter::accounting::authority::is_system_seal);
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2 item 6; design
+        // item 8): the firing that the continuation starts, planned before the match moves it.
+        let firing = self.firing_scope(&continuation, &data_list)?;
         match continuation.tagged_cont {
             Some(cont) => match cont {
                 TaggedCont::ParBody(par_with_rand) => {
@@ -81,11 +91,20 @@ impl RholangAndScalaDispatcher {
                     // Added by G3 (DR-135): the body runs for the owner of its
                     // seal, and a system body for its caller (R1, A1). Without an
                     // owner binding the context is the DR-101 flag alone.
+                    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308):
+                    // a system body has no caller and runs in residue mode with no owner, and the
+                    // context reads no data. It was:
+                    // let context =
+                    //     crate::rust::interpreter::accounting::owner_funding::fired_body_context(
+                    //         &reducer.metering.budget(),
+                    //         continuation.cost_authority.as_ref(),
+                    //         &data_list,
+                    //         system_body,
+                    //     )?;
                     let context =
                         crate::rust::interpreter::accounting::owner_funding::fired_body_context(
                             &reducer.metering.budget(),
                             continuation.cost_authority.as_ref(),
-                            &data_list,
                             system_body,
                         )?;
                     // Changed by G3 (DR-135): the body takes its context.
@@ -93,9 +112,27 @@ impl RholangAndScalaDispatcher {
                     //     .eval_continuation(body, env, merged_rand, system_body)
                     //     .await?;
                     let env = build_env(data_list);
-                    reducer
-                        .eval_continuation(body, env, merged_rand, context)
-                        .await?;
+                    // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2
+                    // items 3 and 6; design item 8): a body with a firing plan runs in its firing
+                    // scope, which finishes after the body's tasks. It was:
+                    // reducer
+                    //     .eval_continuation(body, env, merged_rand, context)
+                    //     .await?;
+                    match firing {
+                        Some(scope) => {
+                            reducer
+                                .run_in_firing(
+                                    scope,
+                                    reducer.eval_continuation(body, env, merged_rand, context),
+                                )
+                                .await?
+                        }
+                        None => {
+                            reducer
+                                .eval_continuation(body, env, merged_rand, context)
+                                .await?
+                        }
+                    }
 
                     Ok(DispatchType::DeterministicCall)
                 }
@@ -148,6 +185,42 @@ impl RholangAndScalaDispatcher {
                 }
             },
             None => Ok(DispatchType::Skip),
+        }
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2 item 6; design
+    /// items 6 and 8; R3-8): the scope of the firing that `continuation` starts with `data_list`,
+    /// when the run has owner funding and the continuation has a firing plan. Its id is the COMM
+    /// attempt of the dispatched COMM.
+    fn firing_scope(
+        &self,
+        continuation: &TaggedContinuation,
+        data_list: &[ListParWithRandom],
+    ) -> Result<Option<Arc<FiringScope>>, InterpreterError> {
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2, request
+        // R-10): the random state of the body names a firing of the close. It was:
+        // let Some(TaggedCont::ParBody(_)) = continuation.tagged_cont.as_ref() else {
+        let Some(TaggedCont::ParBody(body)) = continuation.tagged_cont.as_ref() else {
+            return Ok(None);
+        };
+        let reducer = self.reducer()?;
+        let budget = reducer.metering.budget();
+        let Some(binding) = budget.owner_binding() else {
+            return Ok(None);
+        };
+        let mut data = Vec::with_capacity(data_list.len());
+        data.extend(data_list.iter());
+        match firing_plan(&binding, &budget, continuation, &data)? {
+            // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2, request
+            // R-10; rev1 Point 6): a firing of the close is collected when it finishes. It was:
+            // Some(plan) => Ok(Some(Arc::new(comm_scope(plan, dispatched_comm())?))),
+            Some(plan) => {
+                let close = close_firing(&budget, &plan, body, data_list)?;
+                Ok(Some(Arc::new(
+                    comm_scope(plan, dispatched_comm())?.collected_by(close),
+                )))
+            }
+            None => Ok(None),
         }
     }
 

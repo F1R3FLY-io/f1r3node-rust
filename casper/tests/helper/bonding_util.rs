@@ -24,12 +24,25 @@ pub fn bonding_deploy(
     // ) -> Result<Signed<DeployData>, CasperError> {
 ) -> Result<OfferedDeploy, CasperError> {
     let amount = amount.into();
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): PoSV6 `bond`
+    // takes a receipt of the `rho:rev:bond` `bond` native, which moves the stake from the
+    // deployer's wallet, and a name for the validator's handle. A deployer id does not act for
+    // its validator (P2-11 decision 4). The template was:
+    // new retCh, PoSCh, rl(`rho:registry:lookup`), stdout(`rho:io:stdout`), deployerId(`rho:system:deployerId`) in {{
+    //   rl!(`rho:system:pos`, *PoSCh) |
+    //   for(@(_, PoS) <- PoSCh) {{
+    //     @PoS!("bond", *deployerId, {amount}n, *retCh)
+    //   }}
+    // }}
     let source = format!(
         r#"
-new retCh, PoSCh, rl(`rho:registry:lookup`), stdout(`rho:io:stdout`), deployerId(`rho:system:deployerId`) in {{
+new retCh, PoSCh, rl(`rho:registry:lookup`), stdout(`rho:io:stdout`), deployerId(`rho:system:deployerId`), rb(`rho:rev:bond`), bonded, handleCh in {{
   rl!(`rho:system:pos`, *PoSCh) |
   for(@(_, PoS) <- PoSCh) {{
-    @PoS!("bond", *deployerId, {amount}n, *retCh)
+    rb!("bond", (*deployerId, {amount}n), *bonded) |
+    for (@(true, receipt) <- bonded) {{
+      @PoS!("bond", receipt, {amount}n, *retCh, *handleCh)
+    }}
   }}
 }}
 "#

@@ -5,9 +5,11 @@
 
 // Changed by DR-134 (DR-70): the offered deploy report.
 // use models::casper::{DeployInfo, DeployInfoWithEventData, TransferInfo};
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.3 and 10;
+// review decision Q4): the offered deploy report carries the receipt of its record entry. It was:
+// git show 14b867d52:node/src/rust/api/serde_types/deploy_info.rs | sed -n '8,11p'
 use models::casper::{
-    DeployInfo, DeployInfoWithEventData, OfferedDeployReport, OfferedPurseReport,
-    OfferedSettlementReport, TransferInfo,
+    DeployInfo, DeployInfoWithEventData, OfferedDeployReport, OfferedReceiptReport, TransferInfo,
 };
 use models::rust::deploy_parameters::{
     deserialize_parameters, parameters_from_proto, DeployParameter, ParameterError,
@@ -162,84 +164,39 @@ impl Default for DeployInfoSerde {
     }
 }
 
-/// Added by DR-134 (DR-70): one purse row of the settlement receipt of an
-/// offered deploy. The REV amounts are decimal strings, because they are
-/// 128-bit values.
-/// (DR-138 item 22 corrected this text: every amount is dev's token amount, up to
-/// 2^256 - 1, so the balance is a decimal string too.)
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.3 and 10;
+// review decision Q4): the JSON form of the offered deploy report carries the receipt of its record
+// entry, as the proto does. The purse rows, the wallet settlement receipt and the native cost
+// evidence retire. It was:
+// git show 14b867d52:node/src/rust/api/serde_types/deploy_info.rs | sed -n '165,274p'
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct OfferedPurseReportSerde {
-    #[serde(with = "base64_bytes")]
-    pub address: Vec<u8>,
-    #[serde(rename = "resourceRev")]
-    pub resource_rev: String,
-    #[serde(rename = "feeRev")]
-    pub fee_rev: String,
-    #[serde(rename = "postBalance")]
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balance is dev's token amount, a
-    // decimal string as in the proto (it was a u64).
-    // pub post_balance: u64,
-    pub post_balance: String,
+pub struct OfferedReceiptReportSerde {
+    pub outcome: String,
+    #[serde(rename = "commPhlo")]
+    pub comm_phlo: u64,
+    #[serde(rename = "computePhlo")]
+    pub compute_phlo: u64,
+    #[serde(rename = "eventCount")]
+    pub event_count: u64,
+    #[serde(rename = "blockHash", with = "base64_bytes")]
+    pub block_hash: Vec<u8>,
 }
 
-/// Added by DR-134 (DR-70): the settlement receipt of an offered deploy.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct OfferedSettlementReportSerde {
-    #[serde(rename = "phloUsed")]
-    pub phlo_used: u64,
-    #[serde(rename = "freshPhlo")]
-    pub fresh_phlo: u64,
-    #[serde(rename = "retainedPhlo")]
-    pub retained_phlo: u64,
-    #[serde(rename = "phloLimit")]
-    pub phlo_limit: u64,
-    #[serde(rename = "phloPrice")]
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is dev's token amount, a
-    // decimal string as in the proto (it was a u64).
-    // pub phlo_price: u64,
-    pub phlo_price: String,
-    #[serde(rename = "feeRev")]
-    pub fee_rev: String,
-    #[serde(rename = "revSpent")]
-    pub rev_spent: String,
-    #[serde(rename = "revCeiling")]
-    pub rev_ceiling: String,
-    pub purses: Vec<OfferedPurseReportSerde>,
-}
-
-/// Added by DR-134 (DR-70): the committed native cost evidence of an offered
-/// deploy and its settlement receipt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct OfferedDeployReportSerde {
-    #[serde(rename = "nativeCostEvidence", with = "base64_bytes")]
-    pub native_cost_evidence: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<OfferedSettlementReportSerde>,
+    pub receipt: Option<OfferedReceiptReportSerde>,
 }
 
 impl From<OfferedDeployReport> for OfferedDeployReportSerde {
     fn from(report: OfferedDeployReport) -> Self {
         Self {
-            native_cost_evidence: report.native_cost_evidence.to_vec(),
-            receipt: report.receipt.map(|receipt| OfferedSettlementReportSerde {
-                phlo_used: receipt.phlo_used,
-                fresh_phlo: receipt.fresh_phlo,
-                retained_phlo: receipt.retained_phlo,
-                phlo_limit: receipt.phlo_limit,
-                phlo_price: receipt.phlo_price,
-                fee_rev: receipt.fee_rev,
-                rev_spent: receipt.rev_spent,
-                rev_ceiling: receipt.rev_ceiling,
-                purses: receipt
-                    .purses
-                    .into_iter()
-                    .map(|purse| OfferedPurseReportSerde {
-                        address: purse.address.to_vec(),
-                        resource_rev: purse.resource_rev,
-                        fee_rev: purse.fee_rev,
-                        post_balance: purse.post_balance,
-                    })
-                    .collect(),
+            receipt: report.receipt.map(|receipt| OfferedReceiptReportSerde {
+                outcome: receipt.outcome,
+                comm_phlo: receipt.comm_phlo,
+                compute_phlo: receipt.compute_phlo,
+                event_count: receipt.event_count,
+                block_hash: receipt.block_hash.to_vec(),
             }),
         }
     }
@@ -248,26 +205,12 @@ impl From<OfferedDeployReport> for OfferedDeployReportSerde {
 impl From<OfferedDeployReportSerde> for OfferedDeployReport {
     fn from(report: OfferedDeployReportSerde) -> Self {
         Self {
-            native_cost_evidence: report.native_cost_evidence.into(),
-            receipt: report.receipt.map(|receipt| OfferedSettlementReport {
-                phlo_used: receipt.phlo_used,
-                fresh_phlo: receipt.fresh_phlo,
-                retained_phlo: receipt.retained_phlo,
-                phlo_limit: receipt.phlo_limit,
-                phlo_price: receipt.phlo_price,
-                fee_rev: receipt.fee_rev,
-                rev_spent: receipt.rev_spent,
-                rev_ceiling: receipt.rev_ceiling,
-                purses: receipt
-                    .purses
-                    .into_iter()
-                    .map(|purse| OfferedPurseReport {
-                        address: purse.address.into(),
-                        resource_rev: purse.resource_rev,
-                        fee_rev: purse.fee_rev,
-                        post_balance: purse.post_balance,
-                    })
-                    .collect(),
+            receipt: report.receipt.map(|receipt| OfferedReceiptReport {
+                outcome: receipt.outcome,
+                comm_phlo: receipt.comm_phlo,
+                compute_phlo: receipt.compute_phlo,
+                event_count: receipt.event_count,
+                block_hash: receipt.block_hash.into(),
             }),
         }
     }

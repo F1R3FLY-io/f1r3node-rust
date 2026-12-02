@@ -696,10 +696,14 @@ fn cost_schema_fields_match_derived_bincode_decoder() {
         cost_signed_terms: vec![CostSignedTerm {
             body: Some(Par::default()),
             signature: Some(compound),
-            // Added by G3 (DR-135, S3b): the largest held price.
-            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is dev's 32-byte
-            // token amount; it was `Some(u64::MAX)`.
-            held_price: Some(U256::MAX.to_be_bytes().to_vec()),
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+            // // Added by G3 (DR-135, S3b): the largest held price.
+            // // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is dev's 32-byte
+            // // token amount; it was `Some(u64::MAX)`.
+            // held_price: Some(U256::MAX.to_be_bytes().to_vec()),
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the widest
+            // firing limit.
+            firing_limit: Some(u64::MAX),
         }],
         cost_stacks: vec![stack.clone()],
         ..Default::default()
@@ -853,6 +857,7 @@ fn a_truncated_row_that_holds_a_deep_compound_is_rejected_on_a_small_stack() {
 
 // ===========================================================================
 // Added by G3 (DR-135): the price and the caller of a region (SA3)
+// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a region has no caller.
 // ===========================================================================
 
 /// Added by G3 (DR-135): every combination of a region's signature, price and
@@ -860,9 +865,15 @@ fn a_truncated_row_that_holds_a_deep_compound_is_rejected_on_a_small_stack() {
 /// with trailing bytes. The decoded regions hold the encoded prices and
 /// callers. A machine that skipped the two fields would misread every later
 /// region, and the field check names the first region that differs.
+///
+/// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a region has no caller,
+/// so the regions combine each signature with each price, and the truncations take one region of
+/// each price shape. The test was `record_decoder_decodes_prices_and_callers`.
 #[test]
-fn record_decoder_decodes_prices_and_callers() {
-    use models::rhoapi::{CostAuthority, CostCaller, CostRegion};
+fn record_decoder_decodes_prices_and_firing_limits() {
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+    // use models::rhoapi::{CostAuthority, CostCaller, CostRegion};
+    use models::rhoapi::{CostAuthority, CostRegion};
 
     let signatures = [
         None,
@@ -881,30 +892,49 @@ fn record_decoder_decodes_prices_and_callers() {
         vec![0xA5; 31],
         vec![0x5A; 33],
     ];
-    let callers = [
-        None,
-        Some(CostCaller {
-            signature: None,
-            price: U256::ZERO.to_be_bytes().to_vec(),
-        }),
-        Some(CostCaller {
-            signature: Some(corpus::compound_signature()),
-            price: U256::from_u64(2).to_be_bytes().to_vec(),
-        }),
-        Some(corpus::quoting_caller()),
-    ];
-    let mut regions = Vec::with_capacity(signatures.len() * prices.len() * callers.len());
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a region has no caller.
+    // It was:
+    // let callers = [
+    //     None,
+    //     Some(CostCaller {
+    //         signature: None,
+    //         price: U256::ZERO.to_be_bytes().to_vec(),
+    //     }),
+    //     Some(CostCaller {
+    //         signature: Some(corpus::compound_signature()),
+    //         price: U256::from_u64(2).to_be_bytes().to_vec(),
+    //     }),
+    //     Some(corpus::quoting_caller()),
+    // ];
+    // let mut regions = Vec::with_capacity(signatures.len() * prices.len() * callers.len());
+    // for signature in &signatures {
+    //     for price in &prices {
+    //         for caller in &callers {
+    //             let index = u8::try_from(regions.len()).expect("fewer than 256 regions");
+    //             regions.push(CostRegion {
+    //                 instance_id: vec![index; 32],
+    //                 signature: signature.clone(),
+    //                 price: price.clone(),
+    //                 caller: caller.clone(),
+    //                 // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): no limit,
+    //                 // the zero limit and the widest limit, with every caller shape.
+    //                 firing_limit: [None, Some(0), Some(u64::MAX)][usize::from(index) % 3],
+    //             });
+    //         }
+    //     }
+    // }
+    let mut regions = Vec::with_capacity(signatures.len() * prices.len());
     for signature in &signatures {
         for price in &prices {
-            for caller in &callers {
-                let index = u8::try_from(regions.len()).expect("fewer than 256 regions");
-                regions.push(CostRegion {
-                    instance_id: vec![index; 32],
-                    signature: signature.clone(),
-                    price: price.clone(),
-                    caller: caller.clone(),
-                });
-            }
+            let index = u8::try_from(regions.len()).expect("fewer than 256 regions");
+            regions.push(CostRegion {
+                instance_id: vec![index; 32],
+                signature: signature.clone(),
+                price: price.clone(),
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): no limit,
+                // the zero limit and the widest limit.
+                firing_limit: [None, Some(0), Some(u64::MAX)][usize::from(index) % 3],
+            });
         }
     }
     let authority = CostAuthority { regions };
@@ -933,14 +963,19 @@ fn record_decoder_decodes_prices_and_callers() {
     assert_eq!(decoded.len(), authority.regions.len());
     for (index, (decoded, encoded)) in decoded.iter().zip(&authority.regions).enumerate() {
         assert_eq!(decoded.price, encoded.price, "the price of region {index}");
-        assert_eq!(
-            decoded.caller, encoded.caller,
-            "the caller of region {index}"
-        );
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+        // assert_eq!(
+        //     decoded.caller, encoded.caller,
+        //     "the caller of region {index}"
+        // );
         assert_eq!(decoded, encoded, "region {index}");
     }
 
-    // Every truncation of one region of each caller shape is rejected exactly
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): one region of each
+    // price shape, because a region has no caller. It was:
+    // // Every truncation of one region of each caller shape is rejected exactly
+    // // when the derived decoder rejects it.
+    // Every truncation of one region of each price shape is rejected exactly
     // when the derived decoder rejects it.
     let short = ListParWithRandom {
         pars: Vec::new(),
@@ -949,7 +984,9 @@ fn record_decoder_decodes_prices_and_callers() {
             regions: authority
                 .regions
                 .iter()
-                .skip(signatures.len() * prices.len() * callers.len() - callers.len())
+                // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+                // .skip(signatures.len() * prices.len() * callers.len() - callers.len())
+                .skip(signatures.len() * prices.len() - prices.len())
                 .cloned()
                 .collect(),
         }),
@@ -967,29 +1004,70 @@ fn record_decoder_decodes_prices_and_callers() {
     }
 }
 
-/// Added by G3 (DR-135): the encoding of a datum row whose one region has a
-/// caller. The caller's signature is `depth` compounds of one element around
-/// `Unit(true)`. It is built by hand, because the derived encoder recurses
-/// once for each level. The region's price is 5 and the caller's price is 9.
-/// (DR-138 item 22: each price is written as a byte sequence, a u64 length and
-/// the 32-byte token amount; it was one u64.)
-fn encoded_row_with_deep_caller(depth: usize) -> Vec<u8> {
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): each price takes 8 + 32 bytes; the
-    // capacity was `8 + 8 + 1 + 8 + 8 + 32 + 1 + 8 + 2 + depth * 13 + 6 + 8 + 1`.
-    let mut row = Vec::with_capacity(8 + 8 + 1 + 8 + 8 + 32 + 1 + 40 + 2 + depth * 13 + 6 + 40 + 1);
+// Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a region has no caller, so
+// no row holds a caller signature, and the test that used this row is removed (restore:
+// `git show 14b867d52:models/tests/record_decoder_differential.rs | sed -n '1009,1091p'`).
+// `a_deep_region_signature_decodes_and_tears_down_on_a_small_stack` below takes its place. No
+// commit holds this text, so it stays here as a comment. It was:
+// /// Added by G3 (DR-135): the encoding of a datum row whose one region has a
+// /// caller. The caller's signature is `depth` compounds of one element around
+// /// `Unit(true)`. It is built by hand, because the derived encoder recurses
+// /// once for each level. The region's price is 5 and the caller's price is 9.
+// /// (DR-138 item 22: each price is written as a byte sequence, a u64 length and
+// /// the 32-byte token amount; it was one u64.)
+// fn encoded_row_with_deep_caller(depth: usize) -> Vec<u8> {
+//     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): each price takes 8 + 32 bytes; the
+//     // capacity was `8 + 8 + 1 + 8 + 8 + 32 + 1 + 8 + 2 + depth * 13 + 6 + 8 + 1`.
+//     // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the region ends with
+//     // the tag of its firing limit. The capacity was
+//     // `8 + 8 + 1 + 8 + 8 + 32 + 1 + 40 + 2 + depth * 13 + 6 + 40 + 1`.
+//     let mut row =
+//         Vec::with_capacity(8 + 8 + 1 + 8 + 8 + 32 + 1 + 40 + 2 + depth * 13 + 6 + 40 + 1 + 1);
+//     row.extend_from_slice(&0u64.to_le_bytes()); // pars: none
+//     row.extend_from_slice(&0u64.to_le_bytes()); // random_state: empty
+//     row.push(1); // cost_authority: Some
+//     row.extend_from_slice(&1u64.to_le_bytes()); // regions: one
+//     row.extend_from_slice(&32u64.to_le_bytes()); // instance_id: 32 bytes
+//     row.extend_from_slice(&[7; 32]);
+//     row.push(0); // signature: None
+//                  // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+//                  // `row.extend_from_slice(&5u64.to_le_bytes()); // price`.
+//     row.extend_from_slice(&32u64.to_le_bytes()); // price: 32 bytes
+//     row.extend_from_slice(&U256::from_u64(5).to_be_bytes());
+//     row.push(1); // caller: Some
+//     row.push(1); // caller.signature: Some
+//     for _ in 0..depth {
+//         row.push(1); // Some(value)
+//         row.extend_from_slice(&CS_COMPOUND.to_le_bytes());
+//         row.extend_from_slice(&1u64.to_le_bytes()); // one element
+//     }
+//     row.push(1); // Some(value)
+//     row.extend_from_slice(&CS_UNIT.to_le_bytes());
+//     row.push(1); // Unit(true)
+//                  // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+//                  // `row.extend_from_slice(&9u64.to_le_bytes()); // caller.price`.
+//     row.extend_from_slice(&32u64.to_le_bytes()); // caller.price: 32 bytes
+//     row.extend_from_slice(&U256::from_u64(9).to_be_bytes());
+//     // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+//     row.push(0); // firing_limit: None
+//     row.push(0); // cost_stack: None
+//     row
+// }
+
+/// Added by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): in place of the deep caller
+/// signature, the encoding of a datum row whose one region has a signature of `depth` compounds of
+/// one element around `Unit(true)`. It is built by hand, because the derived encoder recurses once
+/// for each level. The region's price is 5, written as a byte sequence: a u64 length and the
+/// 32-byte token amount.
+fn encoded_row_with_deep_region_signature(depth: usize) -> Vec<u8> {
+    let mut row = Vec::with_capacity(8 + 8 + 1 + 8 + 8 + 32 + 1 + depth * 13 + 6 + 40 + 1 + 1);
     row.extend_from_slice(&0u64.to_le_bytes()); // pars: none
     row.extend_from_slice(&0u64.to_le_bytes()); // random_state: empty
     row.push(1); // cost_authority: Some
     row.extend_from_slice(&1u64.to_le_bytes()); // regions: one
     row.extend_from_slice(&32u64.to_le_bytes()); // instance_id: 32 bytes
     row.extend_from_slice(&[7; 32]);
-    row.push(0); // signature: None
-                 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
-                 // `row.extend_from_slice(&5u64.to_le_bytes()); // price`.
-    row.extend_from_slice(&32u64.to_le_bytes()); // price: 32 bytes
-    row.extend_from_slice(&U256::from_u64(5).to_be_bytes());
-    row.push(1); // caller: Some
-    row.push(1); // caller.signature: Some
+    row.push(1); // signature: Some
     for _ in 0..depth {
         row.push(1); // Some(value)
         row.extend_from_slice(&CS_COMPOUND.to_le_bytes());
@@ -998,38 +1076,29 @@ fn encoded_row_with_deep_caller(depth: usize) -> Vec<u8> {
     row.push(1); // Some(value)
     row.extend_from_slice(&CS_UNIT.to_le_bytes());
     row.push(1); // Unit(true)
-                 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
-                 // `row.extend_from_slice(&9u64.to_le_bytes()); // caller.price`.
-    row.extend_from_slice(&32u64.to_le_bytes()); // caller.price: 32 bytes
-    row.extend_from_slice(&U256::from_u64(9).to_be_bytes());
+    row.extend_from_slice(&32u64.to_le_bytes()); // price: 32 bytes
+    row.extend_from_slice(&U256::from_u64(5).to_be_bytes());
+    row.push(0); // firing_limit: None
     row.push(0); // cost_stack: None
     row
 }
 
-/// Added by G3 (DR-135): takes the caller signature of the one region of a
-/// decoded row, checks the prices, counts its compound levels without
-/// recursion, and releases it with `dismantle_term`.
-fn caller_depth_and_release(row: ListParWithRandom) -> usize {
+/// Added by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): takes the signature of the
+/// one region of a decoded row, checks the price, counts its compound levels without recursion,
+/// and releases it with `dismantle_term`.
+fn region_signature_depth_and_release(row: ListParWithRandom) -> usize {
     let mut regions = row
         .cost_authority
         .expect("the row keeps its authority")
         .regions;
     assert_eq!(regions.len(), 1, "one region");
     let region = regions.pop().expect("one region");
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the prices are 32-byte token
-    // amounts; they were compared with the integers 5 and 9.
     assert_eq!(
         region.price,
         U256::from_u64(5).to_be_bytes().to_vec(),
         "the region price"
     );
-    let caller = region.caller.expect("the region keeps its caller");
-    assert_eq!(
-        caller.price,
-        U256::from_u64(9).to_be_bytes().to_vec(),
-        "the caller price"
-    );
-    let signature = caller.signature.expect("the caller keeps its signature");
+    let signature = region.signature.expect("the region keeps its signature");
     let mut depth = 0usize;
     let mut current = &signature;
     while let Some(CostValue::Compound(compound)) = current.value.as_ref() {
@@ -1050,42 +1119,44 @@ fn caller_depth_and_release(row: ListParWithRandom) -> usize {
     depth
 }
 
-/// Added by G3 (DR-135): a caller signature 100,000 levels deep decodes and
-/// tears down on a small stack. Two truncated rows are rejected on the same
-/// stack: one fails after the caller is complete, and one fails inside the
-/// caller's price, while the deep signature still waits on the machine's
-/// stack. The second case fails if the machine took the signature off its
-/// stack before it read the price.
+/// Added by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): in place of the deep caller
+/// signature, a region signature 100,000 levels deep decodes and tears down on a small stack. Two
+/// truncated rows are rejected on the same stack: one fails after the region is complete, and one
+/// fails inside the region's price, while the deep signature still waits on the machine's stack.
+/// The second case fails if the machine took the signature off its stack before it read the price.
 #[test]
-fn a_deep_caller_signature_decodes_and_tears_down_on_a_small_stack() {
-    let shallow = encoded_row_with_deep_caller(3);
+fn a_deep_region_signature_decodes_and_tears_down_on_a_small_stack() {
+    let shallow = encoded_row_with_deep_region_signature(3);
     let oracle: ListParWithRandom =
         bincode::deserialize(&shallow).expect("the hand-built row is the derived layout");
     let (machine, consumed) =
         ListParWithRandom::cold_decode_prefix(&shallow).expect("machine shallow decode");
     assert!(same_value(&machine, &oracle));
     assert_eq!(consumed, shallow.len());
-    assert_eq!(caller_depth_and_release(machine), 3);
+    assert_eq!(region_signature_depth_and_release(machine), 3);
 
-    let deep = encoded_row_with_deep_caller(DEEP_COMPOUND_NESTING);
+    let deep = encoded_row_with_deep_region_signature(DEEP_COMPOUND_NESTING);
     std::thread::Builder::new()
-        .name("deep-caller-decode".to_string())
+        .name("deep-region-signature-decode".to_string())
         .stack_size(SMALL_STACK_BYTES)
         .spawn(move || {
             let (value, consumed) =
-                ListParWithRandom::cold_decode_prefix(&deep).expect("deep caller decode");
+                ListParWithRandom::cold_decode_prefix(&deep).expect("deep region signature decode");
             assert_eq!(consumed, deep.len());
-            assert_eq!(caller_depth_and_release(value), DEEP_COMPOUND_NESTING);
+            assert_eq!(
+                region_signature_depth_and_release(value),
+                DEEP_COMPOUND_NESTING
+            );
             assert!(
                 ListParWithRandom::cold_decode_prefix(&deep[..deep.len() - 1]).is_err(),
                 "a row without its cost_stack tag must be REJECTED"
             );
             assert!(
                 ListParWithRandom::cold_decode_prefix(&deep[..deep.len() - 5]).is_err(),
-                "a row with a truncated caller price must be REJECTED"
+                "a row with a truncated region price must be REJECTED"
             );
         })
         .expect("spawn the small-stack thread")
         .join()
-        .expect("the deep caller decodes and tears down within a small stack");
+        .expect("the deep region signature decodes and tears down within a small stack");
 }

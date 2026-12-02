@@ -11,7 +11,10 @@ use proptest::prelude::*;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 
-use super::stack_safety_tests::{arb_program, render};
+// Changed by the ca-canary merge of 2026-11-25 (F:307): a run takes the
+// self-sealed programs. The import was:
+// use super::stack_safety_tests::{arb_program, render};
+use super::stack_safety_tests::{arb_program, render, sample_program_trees, self_sealed};
 use super::tests::schedule;
 use super::*;
 // Added by the dev merge of 2026-11-18 (DR-138 item 22): the region at the zero price. Its copy
@@ -35,6 +38,7 @@ use crate::rust::interpreter::compiler::compiler::Compiler;
 use crate::rust::interpreter::interpreter::EvaluateResult;
 use crate::rust::interpreter::rho_runtime::RhoRuntimeImpl;
 use crate::rust::interpreter::test_utils::resources::create_runtimes;
+use crate::rust::interpreter::test_utils::signers::cosigned_by_seals;
 
 const WEIGHTS: [u64; 4] = [1, 1, 1, 1];
 const LIMIT: u64 = 1_000_000_000_000;
@@ -171,13 +175,26 @@ async fn assert_measured_within_priced_estimate(
 ) -> Option<CostEstimate> {
     let mut runtime = fresh_runtime().await;
     let urn_map = runtime.reducer.urn_map.clone();
-    let program = Compiler::source_to_adt(source).ok()?;
+    // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 3; step 6): the run fills each
+    // seal that declares no limit with the signed limit, so the estimate first fills it with the
+    // longest limit, as `estimate_offered_term` does (estimate.rs:373-374). It was:
+    // let program = Compiler::source_to_adt(source).ok()?;
+    let mut program = Compiler::source_to_adt(source).ok()?;
+    fill_firing_limits(&mut program, u64::MAX);
+    // Added by the ca-canary merge of 2026-11-25 (F:307): a seal may name
+    // only a signer of the running deployment, so the deployment is co-signed
+    // by each identity that the program seals with. The estimate and the run
+    // take that signature.
+    let funding = cosigned_by_seals(&runtime_funding(), &program);
     let rand = Blake2b512Random::create_from_bytes(seed);
     let resolved = resolve_lexical_names_for_funding(&program, rand.clone(), &urn_map).ok()?;
     dismantle_term(program);
     let estimate = linear_cost_estimate(
         &resolved,
-        &runtime_funding(),
+        // Changed by the ca-canary merge of 2026-11-25 (F:307): the co-signed
+        // deployment. It was:
+        // &runtime_funding(),
+        &funding,
         // Changed by G3 (DR-135): the schedule at the price.
         // &schedule(WEIGHTS),
         &priced_schedule(price),
@@ -185,9 +202,12 @@ async fn assert_measured_within_priced_estimate(
     )
     .expect("the estimate runs");
     dismantle_term(resolved);
-    runtime
-        .cost
-        .set_deploy_signature_funded(seed, runtime_funding());
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): the co-signed
+    // deployment. It was:
+    // runtime
+    //     .cost
+    //     .set_deploy_signature_funded(seed, runtime_funding());
+    runtime.cost.set_deploy_signature_funded(seed, funding);
     // Changed by G3 (DR-135): the configuration at the price.
     // let evaluation = runtime
     //     .evaluate_with_native_phlo(source, HashMap::new(), rand, None, native_config())
@@ -262,8 +282,16 @@ fn named_complete_programs_bound_their_measurement() {
         "new x in { {% {% {% x!(0) | for (@n <- x) { Nil } %}[ a ] %}[ b ] %}[ c ] }",
         "new x in { x!(5) | for (@n <- x where n > 3) { Nil } }",
         "new x, y in { x!(1) | for (@n <- x) { y!(2) | for (@m <- y where m > n) { Nil } } }",
-        r#"new y in { {% y!(0) | for (_ <- y) { Nil } %}[ #"AAAA" ] }"#,
-        "new y in { {% y!(0) | for (_ <- y) { Nil } %}[ #*y ] }",
+        // Changed by the ca-canary merge of 2026-11-25 (F:307): the owner
+        // check admits `# P` only on the body P, and a quote that binds a
+        // variable names a dynamic lane. Each quote therefore seals only its
+        // own process, and the COMM on the fresh channel runs beside it. The
+        // quote of a closed process and the quote over a resolved name stay.
+        // The programs were:
+        // r#"new y in { {% y!(0) | for (_ <- y) { Nil } %}[ #"AAAA" ] }"#,
+        // "new y in { {% y!(0) | for (_ <- y) { Nil } %}[ #*y ] }",
+        r#"new y in { {% "AAAA" %}[ #"AAAA" ] | y!(0) | for (_ <- y) { Nil } }"#,
+        "new y in { {% y!(0) %}[ #{ y!(0) } ] | for (_ <- y) { Nil } }",
     ];
     block_on(async {
         for (index, source) in programs.iter().enumerate() {
@@ -298,7 +326,10 @@ proptest! {
     /// complete, the native meter measures at most the estimate.
     #[test]
     fn generated_complete_programs_bound_their_measurement(program in arb_program(true), seed in any::<[u8; 8]>()) {
-        let source = render(&program);
+        // Changed by the ca-canary merge of 2026-11-25 (F:307): the run takes
+        // the self-sealed program. It was:
+        // let source = render(&program);
+        let source = render(&self_sealed(&program));
         block_on(assert_measured_within_estimate(&source, &seed));
     }
 
@@ -330,7 +361,10 @@ proptest! {
             1_u64..(1_u64 << 35),
         ],
     ) {
-        let source = render(&program);
+        // Changed by the ca-canary merge of 2026-11-25 (F:307): the run takes
+        // the self-sealed program. It was:
+        // let source = render(&program);
+        let source = render(&self_sealed(&program));
         block_on(assert_measured_within_priced_estimate(&source, &seed, price));
     }
 }
@@ -438,7 +472,13 @@ fn the_estimate_leaves_the_runtime_budget_untouched() {
 /// native meter.
 #[test]
 fn generated_complete_programs_reach_the_runtime() {
-    let sources = super::stack_safety_tests::sample_programs(true, 32);
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): the runs take the
+    // self-sealed programs. It was:
+    // let sources = super::stack_safety_tests::sample_programs(true, 32);
+    let sources: Vec<String> = sample_program_trees(true, 32)
+        .iter()
+        .map(|program| render(&self_sealed(program)))
+        .collect();
     let complete = block_on(async {
         let mut complete = 0usize;
         for (index, source) in sources.iter().enumerate() {

@@ -130,10 +130,11 @@ impl GenesisBuilder {
         self
     }
 
-    pub fn with_resource_policy(mut self, policy: PhloGenesisPolicy) -> Self {
-        self.resource_policy = Some(policy);
-        self
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1; window gate 4.1): `with_resource_policy`,
+    // whose callers (the offered source-cap, gateway-slot and prepaid API tests and the funded API
+    // test's policy builder) the change deletes or retires. Every builder keeps the offered v6 policy
+    // that `new` sets. Restore:
+    // git show 14b867d52:casper/tests/util/genesis_builder.rs | sed -n '133,136p'
 
     /// Added by DR-134 (DR-66 item 5): the parameters of an offered-funded v6
     /// genesis, as `offered_v6` builds it: header version 6, a minimum phlo
@@ -212,6 +213,7 @@ impl GenesisBuilder {
             extra_bytes: bytes::Bytes::new(),
             applied_from_scope: vec![],
             merge_base: bytes::Bytes::new(),
+            v6: None,
         };
 
         let header = Header {
@@ -314,6 +316,14 @@ impl GenesisBuilder {
                 max_parent_depth: 15,
                 deploy_lifespan: 50,
                 min_phlo_price: (0).into(),
+                // Changed by the ca-canary merge of 2026-11-25 (D4): every
+                // offered test deploy signs `OFFER_PHLO_LIMIT` (1,000,000)
+                // phlo, so the test cap admits that limit. The cap tests use
+                // values relative to the cap. (Part 4b corrected the number
+                // in this note, which was 100,000,000 before part 4a, O-8.)
+                // It was:
+                // max_phlo_limit: 20_000_000,
+                max_phlo_limit: 100_000_000,
                 validators: bonds
                     .iter()
                     .map(|(pk, stake)| Validator {
@@ -432,10 +442,21 @@ impl GenesisBuilder {
                 rholang::rust::interpreter::external_services::ExternalServices::noop(),
             );
 
+            // Changed by the ca-canary merge of 2026-11-25 (row F2(a)): the
+            // genesis takes the composite policy, the default caps with the
+            // builder's schedule. It was:
+            // let genesis = Genesis::create_genesis_block_with_policy(
+            //     &runtime_manager,
+            //     &genesis_parameters,
+            //     self.resource_policy.as_ref(),
+            let policy = self
+                .resource_policy
+                .clone()
+                .map(casper::rust::v6::resource_policy::ShardGenesisPolicy::with_default_caps);
             let genesis = Genesis::create_genesis_block_with_policy(
                 &runtime_manager,
                 &genesis_parameters,
-                self.resource_policy.as_ref(),
+                policy.as_ref(),
             )
             .await?;
             let block_store = KeyValueBlockStore::create_from_kvm(&mut *kvs_manager).await?;
@@ -511,11 +532,56 @@ impl GenesisContext {
     }
 }
 
+// Moved by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3; review F5):
+// from casper/tests/helper/cursor_signers.rs, which retires with the cost cursors. The merging
+// specs keep it. The genesis of `GenesisBuilder::offered_v6` with a genesis vault for each signer
+// in `signers`, which `apply_offered_v6` raises to `OFFERED_TEST_VAULT_BALANCE`. The signers follow
+// the default keys in `genesis_vaults`. Restore the old path:
+// git restore --source=14b867d52 -- casper/tests/helper/cursor_signers.rs
+pub async fn offered_v6_genesis_with_signers(
+    validators: usize,
+    signers: &[(PrivateKey, PublicKey)],
+) -> GenesisContext {
+    let mut parameters =
+        GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(validators));
+    for signer in signers {
+        parameters.2.vaults.push(Vault {
+            vault_address: VaultAddress::from_public_key(&signer.1)
+                .expect("a signer key forms a vault address"),
+            initial_balance: 9_000_000.into(),
+        });
+        parameters.1.push(signer.clone());
+    }
+    GenesisBuilder::offered_v6()
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("offered v6 genesis builds")
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3; review F5):
+// `count` signers from the key chain Blake2b256("{label}-{index}"). It replaces
+// `disjoint_bucket_signers` of the retired helper/cursor_signers.rs, whose bucket search served the
+// cost cursors (DR-119), which retire. The chain does not depend on the run.
+pub fn chained_signers(label: &str, count: usize) -> Vec<(PrivateKey, PublicKey)> {
+    (0..count)
+        .map(|index| {
+            let secret =
+                PrivateKey::from_bytes(&Blake2b256::hash(format!("{label}-{index}").into_bytes()));
+            let public = Secp256k1.to_public(&secret);
+            (secret, public)
+        })
+        .collect()
+}
+
 /// Added by step F0 of gap G1: the funded vaults of an offered genesis.
 #[cfg(test)]
 mod offered_vault_tests {
-    use casper::rust::util::rholang::costacc::vault_payer::balance_query_source;
-    use rholang::rust::interpreter::rho_type::{RhoBigInt, RhoNumber};
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1 and
+    // 3.3): the wallet reader replaces the balance query of the retired vault payer. It was:
+    // git show 14b867d52:casper/tests/util/genesis_builder.rs | sed -n '517,518p'
+    use casper::rust::v6::genesis_wallets::read_wallet_balance;
+    use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
+    use shared::rust::u256::U256;
 
     use super::*;
     use crate::helper::test_node::TestNode;
@@ -530,8 +596,10 @@ mod offered_vault_tests {
             .await
             .expect("a standalone node starts on the offered genesis");
         let root = genesis.genesis_block.body.state.post_state_hash.clone();
-        let offered_balance =
-            i64::try_from(OFFERED_TEST_VAULT_BALANCE).expect("the offered balance fits in i64");
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1 and
+        // 3.3): the wallet balance is a U256 amount. It was:
+        // git show 14b867d52:casper/tests/util/genesis_builder.rs | sed -n '533,534p'
+        let offered_balance = OFFERED_TEST_VAULT_BALANCE;
         let funded = genesis
             .genesis_vaults
             .iter()
@@ -541,27 +609,21 @@ mod offered_vault_tests {
             .iter()
             .map(|(_, public)| (public, 0));
         for (public, expected) in funded.chain(validators) {
+            // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1
+            // and 3.3): a protocol-6 genesis holds each vault's balance in its REV wallet, so the
+            // test reads the wallet; the SystemVault balance query of the retired vault payer goes.
+            // It was:
+            // git show 14b867d52:casper/tests/util/genesis_builder.rs | sed -n '544,566p'
             let address =
                 VaultAddress::from_public_key(public).expect("a genesis key forms a vault address");
-            let (observed, _) = node
-                .runtime_manager
-                .play_exploratory_deploy(
-                    balance_query_source(&address),
-                    &root,
-                    None,
-                    node.adopted_policy(),
-                    Vec::new(),
-                )
+            let owner = WalletOwner::from_public_key(public).expect("a genesis key names a wallet");
+            let balance = read_wallet_balance(&node.runtime_manager, &root, &owner)
                 .await
-                .expect("the balance query runs on the genesis root");
-            let [balance] = observed.as_slice() else {
-                panic!("the balance query returns one value, got {observed:?}");
-            };
+                .expect("the wallet balance reads at the genesis root");
             assert_eq!(
-                RhoBigInt::unapply(balance)
-                    .or_else(|| RhoNumber::unapply(balance).map(num_bigint::BigInt::from)),
-                Some(num_bigint::BigInt::from(expected)),
-                "vault {} at genesis",
+                balance,
+                U256::from_u64(expected),
+                "wallet {} at genesis",
                 address.to_base58()
             );
         }

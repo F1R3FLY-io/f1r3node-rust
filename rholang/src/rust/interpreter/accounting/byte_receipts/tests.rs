@@ -329,6 +329,8 @@ fn paired_row(identity: u8) -> Arc<ByteObservation> {
             trace_bytes: 3,
         }),
         legacy_amount: Some(6),
+        // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+        data_only: Vec::new(),
     })
 }
 
@@ -653,4 +655,40 @@ proptest! {
         };
         prop_assert_eq!(sorted_rows(snapshot), sorted_rows(reordered.byte_observations()));
     }
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the data-only mask
+/// numbers the region positions from the least significant bit of its first byte, and a mask is
+/// canonical only when it is empty, or has one byte for each eight regions (rounded up), zero
+/// padding bits, a set bit and a clear bit.
+#[test]
+fn the_data_only_mask_is_canonical_and_least_significant_bit_first() {
+    let mask = data_only_mask(10, [0, 9]);
+    assert_eq!(mask, vec![0b0000_0001, 0b0000_0010]);
+    assert!(data_only_bit(&mask, 0) && data_only_bit(&mask, 9));
+    assert!((1..9).all(|position| !data_only_bit(&mask, position)));
+    assert!(!data_only_bit(&mask, 16) && !data_only_bit(&[], 0));
+    assert!(canonical_data_only(&mask, 10));
+    assert!(canonical_data_only(&[], 10) && canonical_data_only(&[], 0));
+    assert!(canonical_data_only(&[0b10], 2));
+    assert!(
+        !canonical_data_only(&[0b00], 2),
+        "a non-empty mask has a set bit"
+    );
+    assert!(
+        !canonical_data_only(&[0b11], 2),
+        "a non-empty mask has a clear bit"
+    );
+    assert!(!canonical_data_only(&[0b101], 2), "padding bits are zero");
+    assert!(
+        !canonical_data_only(&[0b01, 0], 2),
+        "the length is the region byte count"
+    );
+    assert!(
+        !canonical_data_only(&[0b01], 1),
+        "one region has no canonical mask"
+    );
+    assert!(!canonical_data_only(&[0b01], 0));
+    assert_eq!(data_only_mask(3, [5]), vec![0b0010_0000]);
+    assert!(!canonical_data_only(&data_only_mask(3, [5]), 3));
 }

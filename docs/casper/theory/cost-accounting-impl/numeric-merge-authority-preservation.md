@@ -342,11 +342,11 @@ It does not permit a new global snapshot-equality rule for validator acceptance.
 | --- | --- | --- |
 | `NumericMergeAuthority` | Retained regions and independent validator read orders. | Purse backing, later consumption, settlement, and replay. |
 | `StateBoundFrontierExpansion` | Capacity growth and speculative rollback. | Zero backing, exact per-purse obligations, and independent immutable pre-states. |
-| `FeeCandidateSettlement` | A local fee plan, conservation, and top-up. | Sibling validators and root-bound evidence. Its `Fresh` predicate is not a consensus commit rule. |
+| `FeeCandidateSettlement` **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCandidateSettlement` (TLA+) retired with its code. Restore the replaced line: line 345 of `git show 14b867d52:docs/casper/theory/cost-accounting-impl/numeric-merge-authority-preservation.md`. | A local fee plan, conservation, and top-up. | Sibling validators and root-bound evidence. Its `Fresh` predicate is not a consensus commit rule. |
 
 [`NumericMergeFundingCorrespondence.tla`](../../../../formal/tlaplus/cost_accounted_rho/NumericMergeFundingCorrespondence.tla) now connects retained regions to later funding and replay.
 It imports the existing `MonetaryAllocation` operators.
-It does not import the global settlement actions from `FeeCandidateSettlement`.
+It does not import the global settlement actions from `FeeCandidateSettlement`. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCandidateSettlement` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/numeric-merge-authority-preservation.md | sed -n '349,349p'`.
 
 Each validator independently collects writer effects, captures a root, discovers funding, settles, and replays.
 Validator views can advance after root capture without invalidating the captured balances.

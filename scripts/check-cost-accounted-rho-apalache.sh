@@ -143,41 +143,44 @@ run_check search-frontier \
 run_check replay-root \
   "two-validator, two-deploy root materialization and replay agreement through length 8" \
   --config=ReplayRootMaterializationApalache.cfg --length=8 ReplayRootMaterialization.tla || overall=1
-run_check replay-supply-snapshot \
-  "maximal-prefix admission and independent root-bound replay preserve exact validator fuel settlement" \
-  --config=ReplaySupplySnapshotApalache.cfg --length=12 MCReplaySupplySnapshot.tla || overall=1
-run_expected_violation replay-supply-live-query-unsafe \
-  "querying validator fuel after replay rigging is independently refuted" \
-  ExactRecordedReplayTrace \
-  --config=ReplaySupplySnapshotLiveQueryUnsafeApalache.cfg --length=8 MCReplaySupplySnapshot.tla || overall=1
-run_expected_violation replay-supply-replay-runtime-unsafe \
-  "capturing validator fuel through ReplayRSpace is independently refuted" \
-  SnapshotsUseOrdinaryRuntime \
-  --config=ReplaySupplySnapshotReplayRuntimeUnsafeApalache.cfg --length=6 MCReplaySupplySnapshot.tla || overall=1
-run_expected_violation replay-supply-late-capture-unsafe \
-  "capturing validator fuel after certificate rigging is independently refuted" \
-  SnapshotsPrecedeRigging \
-  --config=ReplaySupplySnapshotLateCaptureUnsafeApalache.cfg --length=6 MCReplaySupplySnapshot.tla || overall=1
-run_expected_violation replay-supply-wrong-root-unsafe \
-  "capturing validator fuel from a different state root is independently refuted" \
-  SnapshotsUseCurrentRoot \
-  --config=ReplaySupplySnapshotWrongRootUnsafeApalache.cfg --length=6 MCReplaySupplySnapshot.tla || overall=1
-run_expected_violation replay-supply-wrong-proposer-unsafe \
-  "binding validator fuel to a different proposer is independently refuted" \
-  SnapshotsUseCertifiedProposer \
-  --config=ReplaySupplySnapshotWrongProposerUnsafeApalache.cfg --length=6 MCReplaySupplySnapshot.tla || overall=1
-run_expected_violation replay-supply-recorded-balance-unsafe \
-  "reusing the recorded initial balance at a later root is independently refuted" \
-  SnapshotsMatchActualFuel \
-  --config=ReplaySupplySnapshotRecordedBalanceUnsafeApalache.cfg --length=10 MCReplaySupplySnapshot.tla || overall=1
-run_expected_violation replay-supply-no-settlement-unsafe \
-  "trusting a snapshot without applying physical settlement is independently refuted" \
-  ActualSettlementRequired \
-  --config=ReplaySupplySnapshotNoSettlementUnsafeApalache.cfg --length=8 MCReplaySupplySnapshot.tla || overall=1
-run_expected_violation replay-supply-deferred-burn-unsafe \
-  "burning validator fuel for a deferred candidate is independently refuted" \
-  DeferredCandidatesDoNotBurn \
-  --config=ReplaySupplySnapshotDeferredBurnUnsafeApalache.cfg --length=4 MCReplaySupplySnapshot.tla || overall=1
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the checks of
+# ReplaySupplySnapshot below retired with the model. To restore them, restore the model files from
+# 14b867d52 and remove the comment marks.
+# run_check replay-supply-snapshot \
+#   "maximal-prefix admission and independent root-bound replay preserve exact validator fuel settlement" \
+#   --config=ReplaySupplySnapshotApalache.cfg --length=12 MCReplaySupplySnapshot.tla || overall=1
+# run_expected_violation replay-supply-live-query-unsafe \
+#   "querying validator fuel after replay rigging is independently refuted" \
+#   ExactRecordedReplayTrace \
+#   --config=ReplaySupplySnapshotLiveQueryUnsafeApalache.cfg --length=8 MCReplaySupplySnapshot.tla || overall=1
+# run_expected_violation replay-supply-replay-runtime-unsafe \
+#   "capturing validator fuel through ReplayRSpace is independently refuted" \
+#   SnapshotsUseOrdinaryRuntime \
+#   --config=ReplaySupplySnapshotReplayRuntimeUnsafeApalache.cfg --length=6 MCReplaySupplySnapshot.tla || overall=1
+# run_expected_violation replay-supply-late-capture-unsafe \
+#   "capturing validator fuel after certificate rigging is independently refuted" \
+#   SnapshotsPrecedeRigging \
+#   --config=ReplaySupplySnapshotLateCaptureUnsafeApalache.cfg --length=6 MCReplaySupplySnapshot.tla || overall=1
+# run_expected_violation replay-supply-wrong-root-unsafe \
+#   "capturing validator fuel from a different state root is independently refuted" \
+#   SnapshotsUseCurrentRoot \
+#   --config=ReplaySupplySnapshotWrongRootUnsafeApalache.cfg --length=6 MCReplaySupplySnapshot.tla || overall=1
+# run_expected_violation replay-supply-wrong-proposer-unsafe \
+#   "binding validator fuel to a different proposer is independently refuted" \
+#   SnapshotsUseCertifiedProposer \
+#   --config=ReplaySupplySnapshotWrongProposerUnsafeApalache.cfg --length=6 MCReplaySupplySnapshot.tla || overall=1
+# run_expected_violation replay-supply-recorded-balance-unsafe \
+#   "reusing the recorded initial balance at a later root is independently refuted" \
+#   SnapshotsMatchActualFuel \
+#   --config=ReplaySupplySnapshotRecordedBalanceUnsafeApalache.cfg --length=10 MCReplaySupplySnapshot.tla || overall=1
+# run_expected_violation replay-supply-no-settlement-unsafe \
+#   "trusting a snapshot without applying physical settlement is independently refuted" \
+#   ActualSettlementRequired \
+#   --config=ReplaySupplySnapshotNoSettlementUnsafeApalache.cfg --length=8 MCReplaySupplySnapshot.tla || overall=1
+# run_expected_violation replay-supply-deferred-burn-unsafe \
+#   "burning validator fuel for a deferred candidate is independently refuted" \
+#   DeferredCandidatesDoNotBurn \
+#   --config=ReplaySupplySnapshotDeferredBurnUnsafeApalache.cfg --length=4 MCReplaySupplySnapshot.tla || overall=1
 run_check execution-result-reuse \
   "validation reuses one exact user execution result and publishes it only after complete validation" \
   --config=ExecutionResultReuseApalache.cfg --length=8 ExecutionResultReuse.tla || overall=1
@@ -284,37 +287,43 @@ run_expected_violation checkpoint-nondecreasing-retry-unsafe \
   "a retry that does not reduce its user window is independently refuted" \
   RetryLimitsStrictlyDecrease \
   --config=CheckpointAdmissionRecertificationNonDecreasingRetryUnsafeApalache.cfg --length=2 CheckpointAdmissionRecertification.tla || overall=1
-run_check same-block-funding-groups \
-  "three-member DR-65 batches: groups all or none, no overdraft, later holds kept, and truncated batches replay equal through length 11" \
-  --config=SameBlockFundingGroupsApalache.cfg --length=11 SameBlockFundingGroups.tla || overall=1
-run_expected_violation same-block-prefix-admission-unsafe \
-  "prefix admission that splits a funding group is independently refuted" \
-  GroupAllOrNone \
-  --config=SameBlockFundingGroupsPrefixAdmissionUnsafeApalache.cfg --length=3 SameBlockFundingGroups.tla || overall=1
-run_expected_violation same-block-independent-capacity-unsafe \
-  "independent full capacity that overdraws a shared purse is independently refuted" \
-  NoOverdraft \
-  --config=SameBlockFundingGroupsIndependentCapacityUnsafeApalache.cfg --length=5 SameBlockFundingGroups.tla || overall=1
-run_expected_violation same-block-no-held-guard-unsafe \
-  "a guard without the later holds is independently refuted" \
-  HeldCapacityGuard \
-  --config=SameBlockFundingGroupsNoHeldGuardUnsafeApalache.cfg --length=4 SameBlockFundingGroups.tla || overall=1
-run_expected_violation same-block-keep-truncated-results-unsafe \
-  "shipping a truncated prefix without its re-run is independently refuted" \
-  TruncationConsistency \
-  --config=SameBlockFundingGroupsKeepTruncatedResultsUnsafeApalache.cfg --length=6 SameBlockFundingGroups.tla || overall=1
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the checks of
+# SameBlockFundingGroups below retired with the model. To restore them, restore the model files from
+# 14b867d52 and remove the comment marks.
+# run_check same-block-funding-groups \
+#   "three-member DR-65 batches: groups all or none, no overdraft, later holds kept, and truncated batches replay equal through length 11" \
+#   --config=SameBlockFundingGroupsApalache.cfg --length=11 SameBlockFundingGroups.tla || overall=1
+# run_expected_violation same-block-prefix-admission-unsafe \
+#   "prefix admission that splits a funding group is independently refuted" \
+#   GroupAllOrNone \
+#   --config=SameBlockFundingGroupsPrefixAdmissionUnsafeApalache.cfg --length=3 SameBlockFundingGroups.tla || overall=1
+# run_expected_violation same-block-independent-capacity-unsafe \
+#   "independent full capacity that overdraws a shared purse is independently refuted" \
+#   NoOverdraft \
+#   --config=SameBlockFundingGroupsIndependentCapacityUnsafeApalache.cfg --length=5 SameBlockFundingGroups.tla || overall=1
+# run_expected_violation same-block-no-held-guard-unsafe \
+#   "a guard without the later holds is independently refuted" \
+#   HeldCapacityGuard \
+#   --config=SameBlockFundingGroupsNoHeldGuardUnsafeApalache.cfg --length=4 SameBlockFundingGroups.tla || overall=1
+# run_expected_violation same-block-keep-truncated-results-unsafe \
+#   "shipping a truncated prefix without its re-run is independently refuted" \
+#   TruncationConsistency \
+#   --config=SameBlockFundingGroupsKeepTruncatedResultsUnsafeApalache.cfg --length=6 SameBlockFundingGroups.tla || overall=1
 # G3 (DR-135): owner draws in a batch.
-run_check same-block-owner-draws \
-  "two-member G3 batches: owner budgets, owner-aware selection, and truncation condition (c) through length 8" \
-  --config=SameBlockFundingGroupsOwnerApalache.cfg --length=8 SameBlockFundingGroups.tla || overall=1
-run_expected_violation same-block-owner-straddle-ignored-unsafe \
-  "a truncation that ignores a dropped hold on a shipped owner table is independently refuted" \
-  TruncationConsistency \
-  --config=SameBlockFundingGroupsOwnerStraddleIgnoredUnsafeApalache.cfg --length=6 SameBlockFundingGroups.tla || overall=1
-run_expected_violation same-block-owner-blind-selection-unsafe \
-  "a settlement selection that ignores the member's owner debits is independently refuted" \
-  NoOverdraft \
-  --config=SameBlockFundingGroupsOwnerBlindSelectionUnsafeApalache.cfg --length=4 SameBlockFundingGroups.tla || overall=1
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the checks of
+# SameBlockFundingGroups below retired with the model. To restore them, restore the model files from
+# 14b867d52 and remove the comment marks.
+# run_check same-block-owner-draws \
+#   "two-member G3 batches: owner budgets, owner-aware selection, and truncation condition (c) through length 8" \
+#   --config=SameBlockFundingGroupsOwnerApalache.cfg --length=8 SameBlockFundingGroups.tla || overall=1
+# run_expected_violation same-block-owner-straddle-ignored-unsafe \
+#   "a truncation that ignores a dropped hold on a shipped owner table is independently refuted" \
+#   TruncationConsistency \
+#   --config=SameBlockFundingGroupsOwnerStraddleIgnoredUnsafeApalache.cfg --length=6 SameBlockFundingGroups.tla || overall=1
+# run_expected_violation same-block-owner-blind-selection-unsafe \
+#   "a settlement selection that ignores the member's owner debits is independently refuted" \
+#   NoOverdraft \
+#   --config=SameBlockFundingGroupsOwnerBlindSelectionUnsafeApalache.cfg --length=4 SameBlockFundingGroups.tla || overall=1
 # G3 (DR-135): owner refusals in native play and native replay.
 # Changed on 2026-10-20: Apalache does not check the safe configuration or
 # the late-budget-start control. Neither finished in the gate timeout of
@@ -325,11 +334,14 @@ run_expected_violation same-block-owner-blind-selection-unsafe \
 #   - The late-budget-start control needs step 10. It stopped at step 10 with
 #     all constants (8 GB heap) and with the constants of its TLC
 #     counterexample (default heap).
-# TLC checks the same constants exhaustively. NativeOwnerRefusal.cfg passes
-# with 5,677,543 distinct states, a complete state graph of depth 12. TLC
-# refutes the late-budget-start control with the same configuration file by
-# StoredClaimIsHonest. The five other controls below refuted at step 9 in
-# 105 s to 311 s (8 GB heap).
+# TLC checks the same constants exhaustively. Changed by the ca-canary merge
+# of 2026-11-29 (DR-139; lane K3's measurements of 2026-11-28, after design
+# C+): NativeOwnerRefusal.cfg passes with 22,243,491 distinct states, a
+# complete state graph of depth 12. TLC refutes the late-budget-start control
+# with the same configuration file by StoredClaimIsHonest. The five other
+# controls below use SpecUnpaid and refute at step 9 in 188 s to 582 s
+# (default heap). On 2026-10-20 the counts were 5,677,543 distinct states
+# and 105 s to 311 s (8 GB heap).
 # run_check native-owner-refusal \
 #   "racing owner refusals: honest records replay, and accepted Stored claims and refusals are honest through length 12" \
 #   --config=NativeOwnerRefusalApalache.cfg --length=12 NativeOwnerRefusal.tla || overall=1
@@ -589,25 +601,28 @@ run_expected_violation oslf-candidate-credit-unsafe \
   "crediting candidate-created supply during authenticated funding is independently refuted" \
   AuthenticatedFundingOnly \
   --config=OslfLocatedTypingCandidateCreditUnsafe.cfg --length=1 OslfLocatedTyping.tla || overall=1
-run_check atomic-vault-application-composition \
-  "application transfers, physical burn, byte burn, and fees share one aggregate vault bound" \
-  --config=MCAtomicVaultSettlementRefinement.cfg --length=4 MCAtomicVaultSettlementRefinement.tla || overall=1
-run_expected_violation atomic-vault-application-debit-omission-unsafe \
-  "checking aggregate solvency without the application debit is independently refuted" \
-  FinalizedAggregateIsFunded \
-  --config=AtomicVaultSettlementRefinementApplicationDebitOmissionUnsafe.cfg --length=3 MCAtomicVaultSettlementRefinement.tla || overall=1
-run_expected_violation atomic-vault-physical-burn-omission-unsafe \
-  "checking aggregate solvency without physical settlement is independently refuted" \
-  FinalizedAggregateIsFunded \
-  --config=AtomicVaultSettlementRefinementPhysicalBurnOmissionUnsafe.cfg --length=3 MCAtomicVaultSettlementRefinement.tla || overall=1
-run_expected_violation atomic-vault-byte-burn-omission-unsafe \
-  "checking aggregate solvency without byte settlement is independently refuted" \
-  FinalizedAggregateIsFunded \
-  --config=AtomicVaultSettlementRefinementByteBurnOmissionUnsafe.cfg --length=3 MCAtomicVaultSettlementRefinement.tla || overall=1
-run_expected_violation atomic-vault-fee-omission-unsafe \
-  "checking aggregate solvency without fee settlement is independently refuted" \
-  FinalizedAggregateIsFunded \
-  --config=AtomicVaultSettlementRefinementFeeOmissionUnsafe.cfg --length=3 MCAtomicVaultSettlementRefinement.tla || overall=1
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the checks of
+# AtomicVaultSettlementRefinement below retired with the model. To restore them, restore the model
+# files from 14b867d52 and remove the comment marks.
+# run_check atomic-vault-application-composition \
+#   "application transfers, physical burn, byte burn, and fees share one aggregate vault bound" \
+#   --config=MCAtomicVaultSettlementRefinement.cfg --length=4 MCAtomicVaultSettlementRefinement.tla || overall=1
+# run_expected_violation atomic-vault-application-debit-omission-unsafe \
+#   "checking aggregate solvency without the application debit is independently refuted" \
+#   FinalizedAggregateIsFunded \
+#   --config=AtomicVaultSettlementRefinementApplicationDebitOmissionUnsafe.cfg --length=3 MCAtomicVaultSettlementRefinement.tla || overall=1
+# run_expected_violation atomic-vault-physical-burn-omission-unsafe \
+#   "checking aggregate solvency without physical settlement is independently refuted" \
+#   FinalizedAggregateIsFunded \
+#   --config=AtomicVaultSettlementRefinementPhysicalBurnOmissionUnsafe.cfg --length=3 MCAtomicVaultSettlementRefinement.tla || overall=1
+# run_expected_violation atomic-vault-byte-burn-omission-unsafe \
+#   "checking aggregate solvency without byte settlement is independently refuted" \
+#   FinalizedAggregateIsFunded \
+#   --config=AtomicVaultSettlementRefinementByteBurnOmissionUnsafe.cfg --length=3 MCAtomicVaultSettlementRefinement.tla || overall=1
+# run_expected_violation atomic-vault-fee-omission-unsafe \
+#   "checking aggregate solvency without fee settlement is independently refuted" \
+#   FinalizedAggregateIsFunded \
+#   --config=AtomicVaultSettlementRefinementFeeOmissionUnsafe.cfg --length=3 MCAtomicVaultSettlementRefinement.tla || overall=1
 run_check vault-byte-accounting \
   "REV-backed byte tariffs, fixed reservation, atomic rejection, persistence, top-up isolation, and replay" \
   --config=VaultBackedByteAccountingApalache.cfg --length=16 VaultBackedByteAccounting.tla || overall=1
@@ -643,25 +658,28 @@ run_expected_violation vault-byte-overflow-wrap-unsafe \
   "wrapping byte arithmetic instead of rejecting overflow is independently refuted" \
   ExactCanonicalDebit \
   --config=VaultBackedByteAccountingOverflowWrapUnsafe.cfg --length=4 VaultBackedByteAccounting.tla || overall=1
-run_check located-vault-byte-settlement \
-  "located and compound byte draws, fixed per-purse reservations, top-up isolation, and exact replay" \
-  --config=LocatedVaultByteSettlementApalache.cfg --length=12 LocatedVaultByteSettlement.tla || overall=1
-run_expected_violation located-vault-byte-envelope-collapse-unsafe \
-  "collapsing a located byte draw into the deploy envelope is independently refuted" \
-  ExactLocatedDebit \
-  --config=LocatedVaultByteSettlementEnvelopeCollapseUnsafe.cfg --length=2 LocatedVaultByteSettlement.tla || overall=1
-run_expected_violation located-vault-byte-cross-purse-rescue-unsafe \
-  "using outer-purse surplus to rescue an underfunded continuation is independently refuted" \
-  UnderfundedContinuationCannotUseAnotherPurse \
-  --config=LocatedVaultByteSettlementCrossPurseRescueUnsafe.cfg --length=2 LocatedVaultByteSettlement.tla || overall=1
-run_expected_violation located-vault-byte-top-up-expansion-unsafe \
-  "allowing a top-up to expand an in-flight local reservation is independently refuted" \
-  ReservationSnapshotImmutable \
-  --config=LocatedVaultByteSettlementTopUpExpandsReservationUnsafe.cfg --length=2 LocatedVaultByteSettlement.tla || overall=1
-run_expected_violation located-vault-byte-replay-envelope-unsafe \
-  "replaying a located byte event against the deploy envelope is independently refuted" \
-  ReplayAllocationIsExact \
-  --config=LocatedVaultByteSettlementReplayUsesEnvelopeUnsafe.cfg --length=10 LocatedVaultByteSettlement.tla || overall=1
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the checks of
+# LocatedVaultByteSettlement below retired with the model. To restore them, restore the model files
+# from 14b867d52 and remove the comment marks.
+# run_check located-vault-byte-settlement \
+#   "located and compound byte draws, fixed per-purse reservations, top-up isolation, and exact replay" \
+#   --config=LocatedVaultByteSettlementApalache.cfg --length=12 LocatedVaultByteSettlement.tla || overall=1
+# run_expected_violation located-vault-byte-envelope-collapse-unsafe \
+#   "collapsing a located byte draw into the deploy envelope is independently refuted" \
+#   ExactLocatedDebit \
+#   --config=LocatedVaultByteSettlementEnvelopeCollapseUnsafe.cfg --length=2 LocatedVaultByteSettlement.tla || overall=1
+# run_expected_violation located-vault-byte-cross-purse-rescue-unsafe \
+#   "using outer-purse surplus to rescue an underfunded continuation is independently refuted" \
+#   UnderfundedContinuationCannotUseAnotherPurse \
+#   --config=LocatedVaultByteSettlementCrossPurseRescueUnsafe.cfg --length=2 LocatedVaultByteSettlement.tla || overall=1
+# run_expected_violation located-vault-byte-top-up-expansion-unsafe \
+#   "allowing a top-up to expand an in-flight local reservation is independently refuted" \
+#   ReservationSnapshotImmutable \
+#   --config=LocatedVaultByteSettlementTopUpExpandsReservationUnsafe.cfg --length=2 LocatedVaultByteSettlement.tla || overall=1
+# run_expected_violation located-vault-byte-replay-envelope-unsafe \
+#   "replaying a located byte event against the deploy envelope is independently refuted" \
+#   ReplayAllocationIsExact \
+#   --config=LocatedVaultByteSettlementReplayUsesEnvelopeUnsafe.cfg --length=10 LocatedVaultByteSettlement.tla || overall=1
 run_check wallet-lollipop \
   "atomic two-purse funding, post-funding activation, located certification, exact settlement, and replay" \
   --config=WalletFundedLollipopApalache.cfg --length=10 MCWalletFundedLollipop.tla || overall=1

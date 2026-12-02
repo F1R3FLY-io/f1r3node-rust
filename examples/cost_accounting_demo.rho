@@ -1,107 +1,100 @@
 // =============================================================================
-//  NATIVE SEMANTICS NOTE (f1r3node-rust, W1 surface-syntax integration)
-// =============================================================================
-//  This file is ported from the cost-accounting TRANSPILER. The header below
-//  describes the transpiler's PART-B lowering — `s :: ()` ⟿ a `Σ⟦s⟧` SEND and
-//  `{% P %}[s]` ⟿ a `for(t <- Σ⟦s⟧){ *t | P }` GATE that parks when unfunded.
-//
-//  f1r3node's NATIVE integration does NOT lower to those gates (W1 §0/§3,
-//  MAJOR-2): a signed term / token stack is RECOGNIZED — its signature is
-//  resolved + validated to a native `accounting::Sig`, and the inner process is
-//  lowered ORDINARILY — so the normalized `Par` has the SAME COMM-node count as
-//  the unsigned program (no double-metering). Metering is per-COMM at the
-//  reducer, keyed by the deploy's envelope signature (the s₀ collapse).
-//
-//  CONSEQUENCE (MAJOR-4): in-program PARKING does NOT occur natively — the
-//  `eve` / `Zed` / free-`diSig` "thief" gates have no parking gate to block on,
-//  so those processes RUN. The native model replaces in-program parking with
-//  DEPLOY-LEVEL admission-rejection: a deploy whose signer pool `Σ⟦s⟧` is
-//  unfunded is rejected at the acceptance gate (`admit_by_funding` / `is_funded`,
-//  F-A), not parked mid-program. What STILL holds verbatim are the GUARD-enforced
-//  conservation invariants — the SWAP/MOVE `match` on funds+stock conserves both
-//  resources in every interleaving regardless of which gates "run": MONEY total
-//  stays 410; WIDGET total stays 67 (opening) + 16 (produced) = 83; no cell ever
-//  goes negative; exactly one flash-sale winner. The native integration test
-//  `rholang/tests/accounting/cost_accounting_demo_spec.rs` asserts exactly those.
+//  Cost-Accounted Rholang -- a BUYER-SELLER ECOSYSTEM on REV stacks
 // =============================================================================
 //
-// =============================================================================
-//  Cost-Accounted Rholang -- a token-gated BUYER-SELLER ECOSYSTEM
-// =============================================================================
+//  Rewritten by the ca-canary merge of 2026-11-25 for REV stacks and the owner
+//  check. The W1 version, whose tokens were sends on signature channels, is
+//  `git show 14b867d52:examples/cost_accounting_demo.rho`.
 //
-//  Run it:
-//    cargo run -p rholang --bin rholang-cli --                       examples/cost_accounting_demo.rho   (full: + final ledgers)
-//    cargo run -p rholang --bin rholang-cli -- --quiet               examples/cost_accounting_demo.rho   (display/audit lines only)
-//    cargo run -p rholang --bin rholang-cli -- --unmatched-sends-only examples/cost_accounting_demo.rho   (parked fuel-denied gates)
+//  Run it (signed and funded):
+//    cargo nextest run --release -p rholang --test mod -E 'test(/cost_accounting_demo_spec/)'
+//  The integration test signs the deployment with one key, funds the REV wallet
+//  of that key, and runs this file as one deployment. It then runs each attempt
+//  of the THIEVES section as a deployment of its own. `rholang-cli` runs a file
+//  without a deployer wallet, so there each `::` payment fails with "the
+//  signature names no wallet".
 //
-//  THE ONE MECHANIC (everything below is built from this).  Cost-accounting adds just
-//  TWO surface forms, and BOTH lower to ordinary Rholang -- see signed_term.rs / token.rs:
-//      mint a token    s :: ()        ⟿   Σ⟦s⟧!(Nil)                 a SEND on s's unforgeable channel
-//      fuel-gate P     {% P %}[ s ]   ⟿   for(t <- Σ⟦s⟧){ *t | P }   a RECEIVE; P runs once a token arrives
-//  Spending fuel IS a COMM: the gate consumes one token-send, re-releases its payload (*t),
-//  then P runs. No token on Σ⟦s⟧  ⇒  the gate parks forever  ⇒  P never runs -- THAT is metering (⊥).
-//  A stack  a :: b :: ()  is a nested send  Σ⟦a⟧!( Σ⟦b⟧!(Nil) ): its DEPTH = how many ops it funds.
-//  Every feature below -- compound, lollipop, ring-fencing, per-clause bind -- is a variation on this.
+//  THE TWO SURFACE FORMS.  Cost accounting adds two forms to Rholang:
+//      pay a wallet    s :: ()        the writer pays one REV unit into the wallet
+//                                     that `s` names; `a :: b :: ()` pays a and b
+//      seal work       {% P %}[ s ]   the wallet that `s` names pays for the work
+//                                     of P; under `s1 (*) s2` each wallet pays
+//  A cell names a wallet: a key, a `new`-bound name, a compound `a (*) b`, or a
+//  process `# P`. Every stack below sits outside any seal, so the running
+//  deployment writes it, and the REV comes from the deployer's wallet. The node
+//  meters compute per COMM and storage per stored byte, and nothing else.
+//
+//  THE OWNER CHECK.  At run time the node refuses any seal naming a wallet that
+//  is neither a signer of the running deployment nor held by it. Every actor
+//  below is a `new`-bound name, which the deployment holds, so its seals pass.
+//  A seal that spells a name the deployment does not sign -- see THIEVES -- is
+//  refused, and the refusal fails that whole deployment.
 //
 //  THE STORY.  A supply chain. Factories PRODUCE widgets; carriers SHIP them to a
 //  warehouse; sellers WHOLESALE-buy them into their stores; buyers RETAIL-buy them
 //  to their homes; buyers may RETURN a widget for resale. Two resources flow in
 //  opposite directions and are both conserved: MONEY (cash cells) and INVENTORY
-//  (stock/home cells, fungible counts). EVERY operation is gated by a cost-
-//  accounting TOKEN -- the fuel IS the authorization to act.
+//  (stock/home cells, fungible counts). Every operation is sealed by the actor
+//  whose wallet pays for it.
 //
 //  THREE DISTINCT QUANTITIES (do not conflate them):
-//    * FUEL tokens  -- authorization, consumed once per operation, on the
-//                      unforgeable signature channels Sigma[s]. A token stack's
-//                      depth is an actor's operation BUDGET (it depletes).
+//    * REV          -- the native token. `s :: ()` moves it between wallets; a seal
+//                      names the wallets that pay for work. It never appears in
+//                      the cash cells.
 //    * MONEY        -- conserved value (cash cells). Payments move it; total constant.
 //    * INVENTORY    -- conserved-after-production counts (stock/home cells).
 //                      Factories MINT it; every other op MOVES it.
 //
 //  TWO "MULTIPLICATIONS" (do not conflate them):
-//    * s1 (*) s2    SIGNATURE multiplication -- joint authority. Lowers to TWO nested gates;
-//                   BOTH s1 and s2 must fund. Has nothing to do with numbers.
+//    * s1 (*) s2    SIGNATURE multiplication -- joint authority: the wallets of s1
+//                   and of s2 each pay the full charge of the sealed work. A wallet
+//                   at the compound itself pays once. Nothing to do with numbers.
 //    * price * qty  ARITHMETIC multiplication -- an ordinary integer (the line total).
 //
-//  FEATURE INDEX (the file runs in STORY order; this maps the formal names to scenes;
-//  see docs/cost-accounting/demo.md for the full table + the rho-calculus proof):
-//    R1  single ground sig [s] ........ RETAIL buys (Ada, Ben) & the flash sale (Fae/Gus)
-//    R2  compound s1 (*) s2 ........... SHIPPING -- joint gate funded by TWO SEPARATE tokens:
-//                                       fab1 :: () | carrier :: ()
-//    R3  combined-cell token .......... WHOLESALE -- the SAME joint gate funded by ONE COMBINED
-//                                       token + an auto-splitter:  sueMkt1 (*) sueMkt2 :: ()
-//    R4  # P section signature ........ PRODUCTION -- a factory signs as its own identity
-//    ::  multi-token BUDGET ........... Ada funds 2 buys; Ben's budget-2 meters out his 3rd
-//    -o  lollipop delegation .......... Cy -- principal funds the order, agent the settlement
-//    new-bound sig (ring-fencing) ..... Di's wallet -- a free-`diSig` thief is blocked (⊥)
-//    {% y<-x %}[s] per-clause bind .... ORDER DESKS (Axis-C join) -- meters the RECEIVE, not a
-//                                       send: Sue funded, Zed not (⊥); plus the bid/ask match
+//  FEATURE INDEX (the file runs in STORY order; this maps the formal names to scenes):
+//    R1  single seal [s] .............. RETAIL buys (Ada, Ben) & the flash sale (Fae/Gus)
+//    R2  compound s1 (*) s2 ........... SHIPPING -- a joint seal; each component wallet is
+//                                       paid separately:  fab1 :: () | carrier :: ()
+//    R3  joint wallet ................. WHOLESALE -- the same joint seal; the wallet at the
+//                                       compound is paid once:  sueMkt1 (*) sueMkt2 :: ()
+//    R4  # P self-seal ................ PRODUCTION -- a production request pays for its own
+//                                       work from the wallet at its own hash
+//    ::  depth-2 stack ................ Ada's and Ben's wallets each receive two units
+//    -o  lollipop delegation .......... Cy -- the principal seals the order, the agent the
+//                                       settlement
+//    new-bound sig (ring-fencing) ..... Di's wallet -- a free `diSig` names another wallet,
+//                                       and the owner check refuses it (THIEVES)
+//    {% y<-x %}[s] per-clause bind .... ORDER DESKS (Axis-C join) -- the seal covers the
+//                                       RECEIVE; plus the bid/ask match
 //    &   N-ary atomic JOIN ............ the 4-cell SWAP (money + goods, all-or-nothing)
-//    guard true / false / ⊥ .......... every swap answers; three rejection modes (see footer)
+//    guard true / false ............... every swap answers
 //    mutex lock ....................... the multi-step warehouse->store RESTOCK critical section
 //
 //  TRANSACTIONAL / CONCURRENCY MACHINERY.  A purchase is an ATOMIC SWAP over BOTH
 //  resources at once (money one way, goods the other, all-or-nothing -- you never
 //  pay without receiving goods, nor receive goods without paying). A guarded
 //  contract REJECTS insufficient funds / out-of-stock and answers true/false on a
-//  response channel; the caller handles the result; a fuel-denied op answers
-//  NOTHING (the handler parks). A MUTEX lock serializes a multi-step restock
-//  critical section. CONTENTION is embraced: two buyers race for the last unit;
-//  exactly one wins (nondeterministic which), the other is told "out of stock".
+//  response channel; the caller handles the result. A MUTEX lock serializes a
+//  multi-step restock critical section. CONTENTION is embraced: two buyers race
+//  for the last unit; exactly one wins (nondeterministic which), the other is told
+//  "out of stock".
 //
 //  WHAT IS DETERMINISTIC.  Everything is one FLAT parallel composition: no
-//  sequential execution, textual order is irrelevant, the only ordering is
-//  fuel-gated rendezvous + the atomic JOINs + the lock. Opening inventory/cash
-//  cover every authorized op in EVERY interleaving, so the SAFETY invariants hold
-//  every run: MONEY total stays 410; WIDGET total stays 67 (opening) + 16 (produced)
-//  = 83; no cell ever goes negative (the guards). The last-unit flash sale is a
-//  genuine race -- exactly ONE of the two claimants wins and the other is correctly
-//  told "out of stock" (no double-spend of the unit). The rho calculus permits
-//  EITHER winner; this reducer happens to resolve the race deterministically.
-//  Print order is the only visibly schedule-dependent thing.
+//  sequential execution, textual order is irrelevant, the only ordering is the
+//  rendezvous of the atomic JOINs + the lock. Opening inventory/cash cover every
+//  op in EVERY interleaving, so the SAFETY invariants hold every run: MONEY total
+//  stays 410; WIDGET total stays 67 (opening) + 16 (produced) = 83; no cell ever
+//  goes negative (the guards); the deployer pays exactly one REV unit per stack
+//  cell. The last-unit flash sale is a genuine race -- exactly ONE of the two
+//  claimants wins and the other is correctly told "out of stock" (no double-spend
+//  of the unit). The rho calculus permits EITHER winner. Print order is the only
+//  visibly schedule-dependent thing.
 // =============================================================================
 
-new stdout(`rho:io:stdout`) in {
+new stdout(`rho:io:stdout`),
+    fab1, fab2, carrier, sueMkt1, sueMkt2, samMkt1, samMkt2,
+    ada, ben, cyPrincipal, cyAgent, faeSig, gusSig, benBig, adaRet,
+    sueDesk, bidSig, askSig, restock1, restock2 in {
 
   // ---- MONEY ledger (cash cells); total = 410, conserved ---------------------
   @"Ada_cash"!(100)
@@ -116,7 +109,7 @@ new stdout(`rho:io:stdout`) in {
 
   // ---- INVENTORY ledger (widget counts); opening total = 67 ------------------
   //  Factories start empty (production mints); stores/warehouse pre-stocked so
-  //  every authorized buy succeeds in any interleaving (only Flash_stk is scarce).
+  //  every buy succeeds in any interleaving (only Flash_stk is scarce).
   | @"Fab1_out"!(0)
   | @"Fab2_out"!(0)
   | @"Whse_stk"!(24)
@@ -140,7 +133,8 @@ new stdout(`rho:io:stdout`) in {
   }
 
   // ===========================================================================
-  //  INFRASTRUCTURE CONTRACTS (unmetered; only the request *sends* are token-wrapped)
+  //  INFRASTRUCTURE CONTRACTS (unsealed; the deployment pays for their work,
+  //  and each request below is sealed by the actor who makes it)
   // ===========================================================================
 
   // -- SWAP : the atomic money<->goods exchange (retail, wholesale, AND return).
@@ -228,31 +222,32 @@ new stdout(`rho:io:stdout`) in {
     }
 
   // ===========================================================================
-  //  PRODUCTION -- # P  section/hash signature (a factory authorizes via its own
-  //  identity hash; a complex principal would be wrapped `# { P }`).
-  //    # "Fab1"  ⟿  Σ keyed on the HASH of "Fab1": only code that can name "Fab1" mints its
-  //    fuel. The token `# "Fab1" :: ()` and the gate `[ # "Fab1" ]` rendezvous on that channel.
+  //  PRODUCTION -- # P self-seal: a production request pays for its own work.
+  //  {% P %}[ # { P } ] charges the work of P to the wallet at the hash of P. The
+  //  owner check admits `# P` only when the sealed body is P itself. Anyone may
+  //  fund that wallet; here the deployment pays it one unit with `# { P } :: ()`.
   // ===========================================================================
   | new r in {
-    {% @"produce"!("Fab1_out", 10, *r) %}[ # "Fab1" ]
+    {% @"produce"!("Fab1_out", 10, *r) %}[ # { @"produce"!("Fab1_out", 10, *r) } ]
+    | # { @"produce"!("Fab1_out", 10, *r) } :: ()
     | for (@ok <- r) {
       @"audit"!(("Fab1 produced 10", ok))
     }
   }
-  | # "Fab1" :: ()
   | new r in {
-    {% @"produce"!("Fab2_out", 6, *r) %}[ # "Fab2" ]
+    {% @"produce"!("Fab2_out", 6, *r) %}[ # { @"produce"!("Fab2_out", 6, *r) } ]
+    | # { @"produce"!("Fab2_out", 6, *r) } :: ()
     | for (@ok <- r) {
       @"audit"!(("Fab2 produced 6", ok))
     }
   }
-  | # "Fab2" :: ()
 
   // ===========================================================================
   //  SHIPPING -- R2 compound  fab (*) carrier  (signature MULTIPLICATION; joint authority).
-  //  {% P %}[ fab1 (*) carrier ]  ⟿  TWO nested gates: P runs only after BOTH a `fab1` token
-  //  AND a `carrier` token arrive. Here each is minted SEPARATELY: `fab1 :: () | carrier :: ()`.
-  //  CONTRAST WHOLESALE (R3) below -- the same joint gate, funded by ONE combined-cell token.
+  //  Under {% P %}[ fab1 (*) carrier ] the wallet of the factory AND the wallet of the
+  //  carrier each pay the full charge of P. Here each component wallet is paid
+  //  SEPARATELY: `fab1 :: () | carrier :: ()`.
+  //  CONTRAST WHOLESALE (R3) below -- the same joint seal, with one wallet at the compound.
   // ===========================================================================
   | new r in {
     {% @"move"!("Fab1_out", "Whse_stk", 10, *r) %}[ fab1 (*) carrier ]
@@ -272,12 +267,11 @@ new stdout(`rho:io:stdout`) in {
   | carrier :: ()
 
   // ===========================================================================
-  //  WHOLESALE -- R3 combined-cell token + splitter (seller buys from warehouse).
-  //  Same joint gate shape as SHIPPING (R2), but funded by ONE combined token, not two:
-  //  `sueMkt1 (*) sueMkt2 :: ()` mints on the compound channel Σ⟦sueMkt1 ∘ sueMkt2⟧. Because the
-  //  gates listen on the COMPONENTS, the transpiler auto-emits a SPLITTER that destructures the
-  //  combined token into the two component tokens the gates consume. Same authority, different
-  //  token packaging.
+  //  WHOLESALE -- R3 joint wallet (seller buys from warehouse).
+  //  Same joint seal shape as SHIPPING (R2), but the stack pays ONE wallet: the
+  //  wallet at the compound `sueMkt1 (*) sueMkt2` itself. A wallet at the compound
+  //  pays the sealed work once; without REV there, each component pays. Same
+  //  authority, different wallet packaging.
   // ===========================================================================
   | new r in {
     {% @"swap"!("Sue_cash","Whse_cash","Whse_stk","Sue_stk", 2, 8, *r) %}[ sueMkt1 (*) sueMkt2 ]
@@ -295,9 +289,9 @@ new stdout(`rho:io:stdout`) in {
   | samMkt1 (*) samMkt2 :: ()
 
   // ===========================================================================
-  //  RETAIL -- Ada: R1 single sig + a depth-2 BUDGET funding TWO distinct buys
+  //  RETAIL -- Ada: R1 single seal + a depth-2 stack that pays Ada's wallet twice
   // ===========================================================================
-  | ada :: ada :: ()                                           // budget = 2 purchases
+  | ada :: ada :: ()                                           // two units into Ada's wallet
   | new r in {
     {% @"swap"!("Ada_cash","Sue_cash","Sue_stk","Ada_home", 5, 3, *r) %}[ ada ]
     | for (@ok <- r) {
@@ -312,10 +306,11 @@ new stdout(`rho:io:stdout`) in {
   }
 
   // ===========================================================================
-  //  RETAIL -- Ben: a depth-2 budget, THREE identical buys => exactly 2 fire,
-  //  the third is METERED OUT (its fuel is gone; the handler parks -- bottom)
+  //  RETAIL -- Ben: a depth-2 stack and THREE identical buys. A seal names the
+  //  wallet that pays for the work; it does not count operations, so all three
+  //  buys run, and the funds guard of SWAP keeps every cell non-negative.
   // ===========================================================================
-  | ben :: ben :: ()                                           // budget = 2; demand = 3
+  | ben :: ben :: ()                                           // two units into Ben's wallet
   | new r in {
     {% @"swap"!("Ben_cash","Sam_cash","Sam_stk","Ben_home", 4, 1, *r) %}[ ben ]
     | for (@ok <- r) {
@@ -336,11 +331,11 @@ new stdout(`rho:io:stdout`) in {
   }
 
   // ===========================================================================
-  //  RETAIL -- Cy: -o LOLLIPOP delegation (principal funds the order rendezvous,
-  //  agent funds the settlement) -- Cy delegates buying to an agent.
-  //  [ cyPrincipal -o cyAgent ]  ⟿  {% for(R){ {swap}_cyAgent } %}[ cyPrincipal ]: the OUTER
-  //  rendezvous is funded by `cyPrincipal`, the continuation re-signed so the settlement needs a
-  //  SEPARATE `cyAgent` token -- two distinct fuels, hence `cyPrincipal :: () | cyAgent :: ()`.
+  //  RETAIL -- Cy: -o LOLLIPOP delegation (the principal seals the order
+  //  rendezvous, the agent seals the settlement) -- Cy delegates buying to an agent.
+  //  [ cyPrincipal -o cyAgent ]  means  {% for(R){ {% swap %}[ cyAgent ] } %}[ cyPrincipal ]:
+  //  the wallet of `cyPrincipal` pays for the rendezvous, and the continuation is
+  //  re-sealed so that the wallet of `cyAgent` pays for the settlement.
   // ===========================================================================
   | new r in {
     {% for (@q <- @"cyOrder") {
@@ -355,27 +350,19 @@ new stdout(`rho:io:stdout`) in {
   | @"cyOrder"!(2)
 
   // ===========================================================================
-  //  RING-FENCING via a `new`-bound signature -- Di's fuel for `diSig` lives in
-  //  her own `new diSig` scope (channel Σ⟦bound diSig⟧, keyed on the binder), so
-  //  a thief OUTSIDE that scope signs with a FREE `diSig` (Σ⟦free diSig⟧, a
-  //  different channel) and can never reach the ring-fenced fuel -- Di keeps her
-  //  money. (Greg's concrete syntax has no located purse; `new`-bound signatures
-  //  ARE the unforgeable capability.) Under --unmatched-sends-only you can SEE Di's ring-fenced
-  //  token resting unconsumed -- direct evidence the thief's free-`diSig` gate never fired.
+  //  RING-FENCING via a `new`-bound signature -- Di's wallet is the wallet of the
+  //  name that the `new diSig` scope of Di binds. A thief OUTSIDE that scope can
+  //  only spell a FREE `diSig`, which names a different wallet that the thief's
+  //  deployment neither signs nor holds, so the owner check refuses the thief's
+  //  seal (see THIEVES). Di's cash and Di's wallet are untouched.
   // ===========================================================================
   | new diSig in {
     diSig :: ()
   }
-  | new r in {
-    {% @"swap"!("Di_cash","Whse_cash","Sue_stk","Cy_home", 5, 2, *r) %}[ diSig ]
-    | for (@ok <- r) {
-      @"audit"!(("Di-drain by a thief (must never run)", ok))
-    }
-  }
 
   // ===========================================================================
   //  CONTENTION (embraced) -- Fae & Gus both want the LAST flash-sale unit.
-  //  Both are funded and can afford it; Flash_stk = 1. Exactly ONE swap wins
+  //  Both can afford it; Flash_stk = 1. Exactly ONE swap wins
   //  (nondeterministic which); the other reads stock 0 and is DENIED.
   // ===========================================================================
   | new r in {
@@ -395,7 +382,7 @@ new stdout(`rho:io:stdout`) in {
 
   // ===========================================================================
   //  GUARD-FAIL (deterministic false) -- Ben tries to buy 5 units @ 100 = 500,
-  //  far beyond any balance he can ever hold. The gate FIRES (funded), but the
+  //  far beyond any balance he can ever hold. The sealed request runs, but the
   //  funds guard fails in every interleaving => SWAP-DENIED, ret = false.
   // ===========================================================================
   | new r in {
@@ -405,17 +392,6 @@ new stdout(`rho:io:stdout`) in {
     }
   }
   | benBig :: ()
-
-  // ===========================================================================
-  //  METERING (unfunded) -- Eve forges a drain of Sue's stock but funds nothing.
-  //  No token on Sigma[eve] => the gate parks forever, the swap never runs.
-  // ===========================================================================
-  | new r in {
-    {% @"swap"!("Sue_cash","Whse_cash","Sue_stk","Cy_home", 5, 3, *r) %}[ eve ]
-    | for (@ok <- r) {
-      @"audit"!(("Eve theft (must never run)", ok))
-    }
-  }
 
   // ===========================================================================
   //  RETURN (reverse swap) -- Ada returns 1 widget to Sue for a 4 refund
@@ -431,18 +407,15 @@ new stdout(`rho:io:stdout`) in {
   | adaRet :: ()
 
   // ===========================================================================
-  //  METERED INTAKE -- per-clause signed bind  {% y <- x %}[ s ]  (Axis-C join).
-  //  Every scene ABOVE meters a SEND ({% P %}[s] funds a process to RUN). A
-  //  per-clause bind meters the OTHER side -- a RENDEZVOUS: pulling a message off
-  //  a channel costs fuel, so an order desk can intake an order only while it
-  //  holds intake fuel (ONE token per clause; the continuation is NOT re-signed).
-  //    for( {% y <- x %}[ s ] ){ P }  ⟿  gate the RECEIVE:  for(t <- Σ⟦s⟧){ *t | for(y <- x){ P } }
-  //  -- the fuel wraps the whole `for`; P itself is left unsigned (contrast a signed *term*).
+  //  SEALED INTAKE -- per-clause signed bind  {% y <- x %}[ s ]  (Axis-C join).
+  //  Every scene ABOVE seals a SEND ({% P %}[s] names who pays for P to RUN). A
+  //  per-clause bind seals the OTHER side -- the RECEIVE: the wallet of `s` pays
+  //  for pulling a message off a channel, and the continuation is NOT re-sealed.
   //  Conservation-neutral: these use their own queues, not the cash/stock cells.
   // ===========================================================================
 
   //  (a) single per-clause bind -- Sue's desk pulls ONE buyer order off its queue,
-  //      the intake metered by `sueDesk`. Funded => the order is taken & audited.
+  //      the intake sealed by `sueDesk`. The order is taken & audited.
   | @"Sue_orders"!("ada: 3 widgets")
   | for ( {% @ord <- @"Sue_orders" %}[ sueDesk ] ) {
     @"audit"!(("Sue desk intake", ord))
@@ -450,8 +423,8 @@ new stdout(`rho:io:stdout`) in {
   | sueDesk :: ()
 
   //  (b) two-clause signed JOIN (the Axis-C product bidSig (*) askSig) -- a deal
-  //      matcher atomically pairs a buyer BID and a seller ASK, EACH leg metered
-  //      independently. Fires only when both messages AND both fuels are present.
+  //      matcher atomically pairs a buyer BID and a seller ASK, EACH leg sealed
+  //      independently. Fires only when both messages are present.
   | @"bids"!("Cy bids 50")
   | @"asks"!("Sue asks 48")
   | for ( {% @bid <- @"bids" %}[ bidSig ] & {% @ask <- @"asks" %}[ askSig ] ) {
@@ -460,14 +433,10 @@ new stdout(`rho:io:stdout`) in {
   | bidSig :: ()
   | askSig :: ()
 
-  //  (c) UNFUNDED per-clause bind (metering / bottom) -- Zed's desk has an order
-  //      waiting but NO intake fuel, so the rendezvous PARKS: the order rests
-  //      unconsumed (visible under --unmatched-sends-only) and is never audited,
-  //      even though the queue HAS a message. This is the receive-side metering.
+  //  (c) Zed's desk has an order waiting, but its intake would be sealed by a
+  //      name that no deployment here signs (see THIEVES), so the order rests
+  //      unconsumed (visible under --unmatched-sends-only) and is never audited.
   | @"Zed_orders"!("ben: 1 widget (never intaken)")
-  | for ( {% @ord <- @"Zed_orders" %}[ zedDesk ] ) {
-    @"audit"!(("Zed desk intake (must never run)", ord))
-  }
 
   // ===========================================================================
   //  MUTEX -- two RESTOCK requests; the lock serializes their critical sections
@@ -487,4 +456,21 @@ new stdout(`rho:io:stdout`) in {
     }
   }
   | restock2 :: ()
+
+  // ===========================================================================
+  //  THIEVES -- what the owner check refuses. A refused seal fails the whole
+  //  deployment that names it, so these attempts are not part of this
+  //  deployment: the integration test runs each one as a deployment of its own,
+  //  signed by a key that is none of these names. Each seal spells a name that
+  //  the deployment neither signs nor holds, so the node refuses the seal, the
+  //  deployment fails, and its effects are reverted. The cells of this
+  //  deployment are untouched.
+  //
+  //    Eve forges a drain of Sue's stock under the spelled name `eve`:
+  //      new r in { {% @"swap"!("Sue_cash","Whse_cash","Sue_stk","Cy_home", 5, 3, *r) %}[ eve ] }
+  //    A thief outside Di's `new diSig` scope spells `diSig`, a different wallet:
+  //      new r in { {% @"swap"!("Di_cash","Whse_cash","Sue_stk","Cy_home", 5, 2, *r) %}[ diSig ] }
+  //    Zed's desk intakes the waiting order under a name the deployment does not sign:
+  //      for ( {% @ord <- @"Zed_orders" %}[ zedDesk ] ) { @"audit"!(("Zed desk intake", ord)) }
+  // ===========================================================================
 }

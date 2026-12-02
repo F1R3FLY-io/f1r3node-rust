@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 370fd0a91ab92380de9736984a151545064b26f1b97177d44b299aac475b6aeb # shrinks to owners = 1, price = 1, value = 0
 cc b1c88a9e92b620f840d553c4d4ed17cf71806be3cce1ecf4ec670735c1d5f3b0 # shrinks to owners = 1, price = 4, value = 694
+cc 12c3d110927a5ae4d38455ea1564f6af8c33d4bfc6fb7b012adf8f31071d466d # shrinks to owners = 8, price = 7, value = 887

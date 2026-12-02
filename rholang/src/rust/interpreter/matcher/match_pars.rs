@@ -79,6 +79,7 @@ pub fn compare_receive_binds_without_locally_free(a: &ReceiveBind, b: &ReceiveBi
         && match_pars(a.source.as_ref().unwrap(), b.source.as_ref().unwrap())
         && a.remainder == b.remainder
         && a.free_count == b.free_count
+        && a.cost_signature == b.cost_signature
 }
 
 pub fn match_pars(target: &Par, pattern: &Par) -> bool {

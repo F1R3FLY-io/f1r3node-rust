@@ -19,7 +19,9 @@ use super::conflict_set_merger::{self, Branch};
 use super::deploy_chain_index::DeployChainIndex;
 use crate::rust::errors::CasperError;
 use crate::rust::system_deploy::{is_slash_deploy_id, is_system_deploy_id};
-use crate::rust::util::rholang::costacc::v6_merge::{ordered, MergeRule};
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the import of
+// the v6_merge module, which retires. Restore:
+// git show 14b867d52:casper/src/rust/merging/dag_merger.rs | sed -n '22,22p'
 
 pub fn cost_optimal_rejection_alg() -> impl Fn(&DeployChainIndex) -> u64 {
     |deploy_chain_index: &DeployChainIndex| {
@@ -133,7 +135,10 @@ fn branch_mergeable_channels(
     Ok(branch_mergeable)
 }
 
-pub(crate) fn split_unavailable_branch_consumes(
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): private
+// again, as in dev, since v6_merge retires. It was
+// `pub(crate) fn split_unavailable_branch_consumes(`.
+fn split_unavailable_branch_consumes(
     branch: HashableSet<DeployChainIndex>,
     depends: &impl Fn(&DeployChainIndex, &DeployChainIndex) -> bool,
     mergeable_channels: &impl Fn(&DeployChainIndex) -> NumberChannelsDiff,
@@ -769,7 +774,9 @@ fn resolve_conflicts_with_unavailable_retry<E>(
 /// Rejected chains are recorded like any other loser; the block-expired
 /// selection filter uses the same bound, so recovery never re-proposes
 /// them. Chains with no window entries (system-only) are exempt.
-pub(crate) fn split_window_closed_chains(
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): private
+// again, as in dev, since v6_merge retires. It was `pub(crate) fn split_window_closed_chains(`.
+fn split_window_closed_chains(
     chains: Vec<DeployChainIndex>,
     floor_block_number: i64,
     deploy_lifespan: i64,
@@ -805,52 +812,10 @@ pub fn partition_base_conflicts(
         .partition(|chain| !merging_logic::are_conflicting(&chain.event_log_index, base_event_log))
 }
 
-/// Added by DR-120 (gap G9): dev's signature, which merges under dev's rule.
-pub fn merge(
-    dag: &KeyValueDagRepresentation,
-    base: &BlockHash,
-    base_post_state: &Blake2b256Hash,
-    index: impl Fn(&BlockHash) -> Result<Vec<DeployChainIndex>, CasperError>,
-    history_repository: &RhoHistoryRepository,
-    rejection_cost_f: impl Fn(&DeployChainIndex) -> u64,
-    scope: Option<HashSet<BlockHash>>,
-    floor_block_number: i64,
-    deploy_lifespan: i64,
-    sig_settled_in_base: &dyn Fn(&Bytes) -> Result<bool, CasperError>,
-    sig_settled_in_floor: &dyn Fn(&Bytes) -> Result<bool, CasperError>,
-    base_lineage_blocks: &HashSet<BlockHash>,
-    prior_rejection_counts: &HashMap<Bytes, u64>,
-    // Added by the dev merge of 2026-11-18 (DR-138, P-SEED): dev's name-seed rule.
-    name_seeds: &NameSeeds,
-) -> Result<
-    (
-        Blake2b256Hash,
-        Vec<RejectedDeploy>,
-        // Changed by the dev merge of 2026-11-18 (DR-138): dev removed the
-        // merge-rejected slash pairs (fd344a87c).
-        // Vec<(Bytes, BlockHash)>,
-        HashSet<Bytes>,
-    ),
-    CasperError,
-> {
-    merge_with_rule(
-        MergeRule::Dev,
-        dag,
-        base,
-        base_post_state,
-        index,
-        history_repository,
-        rejection_cost_f,
-        scope,
-        floor_block_number,
-        deploy_lifespan,
-        sig_settled_in_base,
-        sig_settled_in_floor,
-        base_lineage_blocks,
-        prior_rejection_counts,
-        name_seeds,
-    )
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the DR-120
+// wrapper `merge`, which merged under `MergeRule::Dev`. The function below is dev's `merge` again,
+// with the name seeds and the rejection search that the wrapper passed. Restore:
+// sed -n '808,861p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__src__rust__merging__dag_merger.rs
 
 /// The unforgeable-name seeds a merge needs to keep at most one deploy per
 /// seed: the seed of every user deploy in the scope, and, for those seeds,
@@ -933,8 +898,10 @@ impl NameSeeds {
 /// content. It is NOT the LFB, and has not been since the base moved off the
 /// floor; the merge only ever needed a committed state to build on and the
 /// block hash that names it.
-pub fn merge_with_rule(
-    rule: MergeRule,
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): dev's
+// `merge`, without the merge rule of DR-120. It was `pub fn merge_with_rule(` and
+// `rule: MergeRule,`.
+pub fn merge(
     dag: &KeyValueDagRepresentation,
     base: &BlockHash,
     base_post_state: &Blake2b256Hash,
@@ -973,6 +940,7 @@ pub fn merge_with_rule(
     // instead of starving to expiry.
     prior_rejection_counts: &HashMap<Bytes, u64>,
     name_seeds: &NameSeeds,
+    rejection_search: conflict_set_merger::RejectionSearch,
 ) -> Result<
     (
         Blake2b256Hash,
@@ -1871,6 +1839,7 @@ pub fn merge_with_rule(
             &compute_branches_fn,
             &compute_conflict_map_fn,
             &pinned,
+            rejection_search,
         )
         .map_err(CasperError::HistoryError)
     };
@@ -1917,63 +1886,16 @@ pub fn merge_with_rule(
         Ok(rejected)
     };
 
-    let (mut resolved, unavailable_rejected_count) = match rule {
-        // Changed by the dev merge of 2026-11-18 (DR-138): dev's retry returns
-        // `CasperError`, because its split step now also runs the sibling and
-        // lineage rejections (ba68292de). The Dev rule stays dev's merger byte
-        // for byte (DR-120).
-        // MergeRule::Dev => resolve_conflicts_with_unavailable_retry(
-        //     &actual_seq_all,
-        //     &late_seq_all,
-        //     &resolve_once,
-        //     &split_unavailable,
-        // )
-        // .map_err(CasperError::HistoryError)?,
-        MergeRule::Dev => resolve_conflicts_with_unavailable_retry(
-            &actual_seq_all,
-            &late_seq_all,
-            &resolve_once,
-            &split_unavailable,
-        )?,
-        // Added by DR-120 (gap G9): one ordered pass replaces the option search.
-        // Changed by the dev merge of 2026-11-18 (DR-138, M-SIB): the ordered pass
-        // is the round of dev's retry, so dev's split applies its availability,
-        // untagged, sibling and lineage rules to the v6 rule too (ba68292de). The
-        // pass no longer reads the DAG or the base- and settled-conflicting
-        // chains, because dev's split reads them.
-        // MergeRule::OfferedV6 => ordered::ordered_pass(&ordered::OrderedPassInputs {
-        //     dag,
-        //     actual: &actual_seq_all,
-        //     late: &late_seq_all,
-        //     pinned: &pinned,
-        //     base_conflicting: &base_conflicting,
-        //     settled_conflicting: &settled_conflicting,
-        //     depends: &depends_fn,
-        //     compute_branches: &compute_branches_fn,
-        //     compute_conflict_map: &compute_conflict_map_fn,
-        //     history_reader: &history_reader,
-        // })?,
-        MergeRule::OfferedV6 => resolve_conflicts_with_unavailable_retry(
-            &actual_seq_all,
-            &late_seq_all,
-            &|actual_seq: Vec<DeployChainIndex>, late_seq: Vec<DeployChainIndex>| {
-                ordered::ordered_pass(&ordered::OrderedPassInputs {
-                    actual: &actual_seq,
-                    late: &late_seq,
-                    pinned: &pinned,
-                    depends: &depends_fn,
-                    compute_branches: &compute_branches_fn,
-                    compute_conflict_map: &compute_conflict_map_fn,
-                    history_reader: &history_reader,
-                })
-                // Changed by the dev merge of 2026-11-18 (DR-138 item 19,
-                // ruling of 2026-11-23): the pass runs no availability walk, so
-                // it returns no count of walk rejections.
-                // .map(|(resolved, _)| resolved)
-            },
-            &split_unavailable,
-        )?,
-    };
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; keystone
+    // ruling): dev's single retry; the ordered pass of `MergeRule::OfferedV6` retires with
+    // v6_merge, and order-then-execute replaces it. It was:
+    // git show 14b867d52:casper/src/rust/merging/dag_merger.rs | sed -n '1920,1976p'
+    let (mut resolved, unavailable_rejected_count) = resolve_conflicts_with_unavailable_retry(
+        &actual_seq_all,
+        &late_seq_all,
+        &resolve_once,
+        &split_unavailable,
+    )?;
 
     // Chains the base's own content precluded, and chains settled
     // carriers' content precluded. Folded in here so they travel the
@@ -2852,6 +2774,7 @@ mod tests {
             &compute_branches,
             &compute_conflict_map,
             &pinned,
+            conflict_set_merger::RejectionSearch::EXHAUSTIVE,
         )
         .expect("conflict resolution");
 
@@ -2941,6 +2864,7 @@ mod tests {
             &compute_branches,
             &compute_conflict_map,
             &pinned,
+            conflict_set_merger::RejectionSearch::EXHAUSTIVE,
         )
         .expect("resolution must still succeed — refusing here is a propose wedge");
 
@@ -3013,6 +2937,7 @@ mod tests {
                 &compute_branches,
                 &compute_conflict_map,
                 &HashSet::new(),
+                conflict_set_merger::RejectionSearch::EXHAUSTIVE,
             )
         };
         let split_unavailable =
@@ -3181,6 +3106,7 @@ mod tests {
                     &compute_branches,
                     &compute_conflict_map,
                     &HashSet::new(),
+                    conflict_set_merger::RejectionSearch::EXHAUSTIVE,
                 )
             };
             // Exactly what `merge` runs per iteration: availability, then the
@@ -3332,6 +3258,7 @@ mod tests {
                 &one_branch,
                 &no_conflicts,
                 &HashSet::new(),
+                conflict_set_merger::RejectionSearch::EXHAUSTIVE,
             )
             .expect("conflict resolution should succeed")
         };
@@ -3454,6 +3381,7 @@ mod tests {
                 &compute_branches,
                 &compute_conflict_map,
                 &HashSet::new(),
+                conflict_set_merger::RejectionSearch::EXHAUSTIVE,
             )
         };
         let split_unavailable =

@@ -10,12 +10,15 @@ use std::time::{Duration, Instant};
 // base64 here.
 // use base64::engine::general_purpose::STANDARD;
 // use base64::Engine;
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10): the branch
+// settlement receipt retires. It was:
+// git show 14b867d52:node/src/rust/api/web_api.rs | sed -n '13,16p'
 use casper::rust::api::block_api::{
     BlockAPI, DeployNotFoundError, DeployValidationError, InvalidHashError, InvalidPublicKeyError,
-    OfferedSettlementReceipt,
 };
 use casper::rust::api::block_report_api::BlockReportAPI;
 use casper::rust::engine::engine_cell::EngineCell;
+use casper::rust::v6::receipt::OfferedStatus;
 use casper::rust::ProposeFunction;
 use comm::rust::discovery::node_discovery::NodeDiscovery;
 use comm::rust::rp::connect::ConnectionsCell;
@@ -24,11 +27,15 @@ use eyre::{eyre, Result};
 use hex;
 use models::casper::{DeployDataProto, LightBlockInfo};
 use models::rust::deploy_parameters::{DeployParameter, RholangValue};
-use models::rust::deploy_request::DeployRequest;
+// Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+// 2026-11-29): the import of `DeployRequest`, the body of the retired body-only deploy route.
+// Restore: git show 14b867d52:node/src/rust/api/web_api.rs | sed -n '27,27p'
 use num_bigint::BigInt;
 // Changed by the dev merge of 2026-11-18 (DR-138 item 18): only the tests
 // encode protobuf here.
 // use prost::Message;
+use rholang::rust::interpreter::accounting::rev_stack::native;
+use rholang::rust::interpreter::util::vault_address::VaultAddress;
 use serde::{Deserialize, Serialize};
 use shared::rust::token_amount::TokenAmount;
 use tokio::time::sleep;
@@ -36,6 +43,7 @@ use tracing::warn;
 use utoipa::ToSchema;
 
 use crate::rust::api::serde_types::block_info::BlockInfoSerde;
+use crate::rust::api::serde_types::blocks_by_heights_response::BlocksByHeightsResponseSerde;
 use crate::rust::api::serde_types::deploy_info::TransferInfoSerde;
 use crate::rust::api::serde_types::light_block_info::LightBlockInfoSerde;
 use crate::rust::web::block_info_enricher::extract_transfers_from_report;
@@ -98,8 +106,11 @@ pub trait WebApi {
     /// Prepare deploy request
     async fn prepare_deploy(&self, request: Option<PrepareRequest>) -> Result<PrepareResponse>;
 
-    /// Deploy a contract
-    async fn deploy(&self, request: DeployRequest) -> Result<String>;
+    // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): `deploy`, the body-only deploy of the retired route `POST /api/deploy`. Its
+    // implementation called `BlockAPI::deploy`, which refuses every body-only deploy; deploys take
+    // `deploy_offered`. Restore:
+    // git show 14b867d52:node/src/rust/api/web_api.rs | sed -n '101,102p'
 
     async fn deploy_offered(&self, _request: OfferedDeployRequest) -> Result<String> {
         Err(eyre!(
@@ -107,14 +118,10 @@ pub trait WebApi {
         ))
     }
 
-    async fn offered_settlement_receipt(
-        &self,
-        _deploy_id: String,
-    ) -> Result<Option<OfferedReceiptResponse>> {
-        Err(eyre!(
-            "offered-funded settlement receipt lookup is unavailable"
-        ))
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10): the
+    // trait default of the branch settlement receipt. `offered_receipt` serves the receipt route.
+    // Restore:
+    // sed -n '114,121p' ~/.claude/plans/ca-merge-d123-pre-apply/node__src__rust__api__web_api.rs
 
     /// Get data at a par (parallel expression)
     async fn get_data_at_par(
@@ -134,6 +141,10 @@ pub trait WebApi {
     /// Find a deploy by ID with the specified view.
     async fn find_deploy(&self, deploy_id: String, view: ViewMode) -> Result<DeployResponse>;
 
+    async fn offered_receipt(&self, _deploy_id: String) -> Result<OfferedReceiptResponse> {
+        Err(eyre!("offer status is not available on this node"))
+    }
+
     /// Perform exploratory deploy against the requested block or the LFB post-state.
     async fn exploratory_deploy(
         &self,
@@ -142,13 +153,21 @@ pub trait WebApi {
         use_pre_state_hash: bool,
     ) -> Result<RhoDataResponse>;
 
-    /// Get blocks by height range
+    /// Get blocks by height range. The envelope carries `pruned`
+    /// entries (`block_height <= prune_floor`, permanent on this node)
+    /// and `unavailable` entries (`block_height > prune_floor`, body
+    /// missing but the retention sweep has not reached the height —
+    /// retry may succeed), plus the `prune_floor` captured at the
+    /// moment of the walk. The route turns this into either the
+    /// pre-#1087 bare array (default) or the full envelope
+    /// (`include_missing=true`); the trait always returns the envelope
+    /// so the handler can decide the wire shape.
     async fn get_blocks_by_heights(
         &self,
         start_block_number: i64,
         end_block_number: i64,
         view: ViewMode,
-    ) -> Result<Vec<BlockInfoSerde>>;
+    ) -> Result<BlocksByHeightsResponseSerde>;
 
     /// Check if a block is finalized
     async fn is_finalized(&self, hash: String) -> Result<bool>;
@@ -182,6 +201,18 @@ pub trait WebApi {
     /// Get active validator set via exploratory deploy against PoS contract.
     /// Queries against `block_hash` if provided, otherwise LFB.
     async fn get_validators(&self, block_hash: Option<String>) -> Result<ValidatorsResponse>;
+
+    /// Get full delegation state via exploratory deploy against PoS contract.
+    /// Queries against `block_hash` if provided, otherwise LFB.
+    async fn get_delegations(&self, block_hash: Option<String>) -> Result<DelegationsResponse>;
+
+    /// Get delegation state for one delegator via exploratory deploy against PoS contract.
+    /// Queries against `block_hash` if provided, otherwise LFB.
+    async fn get_delegator(
+        &self,
+        pubkey: String,
+        block_hash: Option<String>,
+    ) -> Result<DelegatorStateResponse>;
 
     /// Get epoch info via exploratory deploy against PoS contract.
     /// Queries against `block_hash` if provided, otherwise LFB.
@@ -293,6 +324,67 @@ pub struct WebApiImpl {
     epoch_length: i32,
     quarantine_length: i32,
     is_ready: Arc<AtomicBool>,
+    wallet_path: WalletPath,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WalletPath {
+    #[default]
+    Legacy,
+    Native,
+}
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): a protocol-6 shard
+// keeps REV in `rho:rev:wallet`, so its balance query takes the native path.
+impl WalletPath {
+    pub fn for_protocol(version: i64) -> Self {
+        match version {
+            casper::rust::v6::resource_policy::PROTOCOL_V6 => WalletPath::Native,
+            _ => WalletPath::Legacy,
+        }
+    }
+}
+
+fn balance_query_term(
+    wallet_path: WalletPath,
+    address: &str,
+) -> Result<(String, Vec<DeployParameter>)> {
+    if !VaultAddress::is_valid(address) {
+        return Err(eyre!("Invalid REV address {}", address));
+    }
+    match wallet_path {
+        WalletPath::Native => Ok((
+            native::balance_term(address).map_err(|e| eyre!(e))?,
+            Vec::new(),
+        )),
+        WalletPath::Legacy => Ok((BALANCE_RHOLANG_TEMPLATE.to_string(), vec![
+            DeployParameter {
+                name: "address".to_string(),
+                value: RholangValue::String(address.to_string()),
+            },
+        ])),
+    }
+}
+
+fn balance_from_result(wallet_path: WalletPath, address: &str, pars: Vec<Par>) -> Result<String> {
+    match wallet_path {
+        WalletPath::Native => {
+            let first = pars
+                .first()
+                .ok_or_else(|| eyre!("No balance result for address {}", address))?;
+            native::parse_balance(first)
+                .map(|balance| balance.to_string())
+                .map_err(|e| eyre!("Balance lookup for address {} failed: {}", address, e))
+        }
+        WalletPath::Legacy => {
+            let exprs: Vec<RhoExpr> = pars.into_iter().filter_map(expr_from_par_proto).collect();
+            match exprs.first() {
+                Some(RhoExpr::ExprBigInt { data }) => Ok(data.clone()),
+                Some(RhoExpr::ExprInt { data }) => Ok(data.to_string()),
+                _ => Err(eyre!("Unexpected balance result for address {}", address)),
+            }
+        }
+    }
 }
 
 impl WebApiImpl {
@@ -339,7 +431,13 @@ impl WebApiImpl {
             epoch_length,
             quarantine_length,
             is_ready,
+            wallet_path: WalletPath::default(),
         }
+    }
+
+    pub fn with_wallet_path(mut self, wallet_path: WalletPath) -> Self {
+        self.wallet_path = wallet_path;
+        self
     }
     /// Resolve a block hash to query against. If provided, use it; otherwise use LFB.
     /// Returns (block_hash, block_number).
@@ -362,6 +460,61 @@ impl WebApiImpl {
                 Ok((bi.block_hash.clone(), bi.block_number))
             }
         }
+    }
+
+    async fn get_pos_value(&self, method: &str, resolved_hash: &str) -> Result<RhoExpr> {
+        let term = format!(
+            r#"new return, rl(`rho:registry:lookup`), poSCh in {{
+  rl!(`rho:system:pos`, *poSCh) |
+  for(@(_, PoS) <- poSCh) {{
+    @PoS!("{method}", *return)
+  }}
+}}"#
+        );
+
+        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+            &self.engine_cell,
+            term,
+            Some(resolved_hash.to_string()),
+            false,
+            self.dev_mode,
+            None,
+            Vec::new(),
+        )
+        .await?;
+
+        let exprs: Vec<RhoExpr> = pars.into_iter().filter_map(expr_from_par_proto).collect();
+        exprs
+            .into_iter()
+            .next()
+            .ok_or_else(|| eyre!("No result from PoS method {}", method))
+    }
+
+    async fn get_pos_amount_map(
+        &self,
+        method: &str,
+        resolved_hash: &str,
+    ) -> Result<HashMap<String, TokenAmount>> {
+        let expr = self.get_pos_value(method, resolved_hash).await?;
+        parse_amount_map(method, &expr)
+    }
+
+    async fn get_pos_nested_amount_map(
+        &self,
+        method: &str,
+        resolved_hash: &str,
+    ) -> Result<HashMap<String, HashMap<String, TokenAmount>>> {
+        let expr = self.get_pos_value(method, resolved_hash).await?;
+        parse_nested_amount_map(method, &expr)
+    }
+
+    async fn get_pos_pending_undelegations(
+        &self,
+        method: &str,
+        resolved_hash: &str,
+    ) -> Result<HashMap<String, HashMap<String, PendingUndelegationInfo>>> {
+        let expr = self.get_pos_value(method, resolved_hash).await?;
+        parse_pending_undelegation_map(method, &expr)
     }
 
     /// Enrich a BlockInfoSerde with transfer data from the block report.
@@ -528,6 +681,7 @@ impl WebApi for WebApiImpl {
             deploy_lifespan: pacing.map(|p| p.deploy_lifespan),
             max_user_deploys_per_block: pacing.map(|p| p.max_user_deploys_per_block),
             max_parent_depth: pacing.map(|p| p.max_parent_depth),
+            max_phlo_limit: pacing.map(|p| p.max_phlo_limit),
         })
     }
 
@@ -556,23 +710,9 @@ impl WebApi for WebApiImpl {
         Ok(PrepareResponse { names, seq_number })
     }
 
-    async fn deploy(&self, request: DeployRequest) -> Result<String> {
-        let signed_deploy = request.to_signed().map_err(|error| {
-            eyre::Report::new(DeployValidationError {
-                message: error.to_string(),
-            })
-        })?;
-
-        // Deploy using BlockAPI
-        BlockAPI::deploy(
-            &self.engine_cell,
-            signed_deploy,
-            &self.trigger_propose_f,
-            self.is_node_read_only,
-            &self.shard_id,
-        )
-        .await
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): the body-only `deploy` of the retired route. Restore:
+    // git show 14b867d52:node/src/rust/api/web_api.rs | sed -n '559,575p'
 
     async fn deploy_offered(&self, request: OfferedDeployRequest) -> Result<String> {
         let proto = decode_offered_deploy_proto(&request)?;
@@ -586,19 +726,9 @@ impl WebApi for WebApiImpl {
         .await
     }
 
-    async fn offered_settlement_receipt(
-        &self,
-        deploy_id: String,
-    ) -> Result<Option<OfferedReceiptResponse>> {
-        let deploy_id_bytes = hex::decode(deploy_id.trim_start_matches("0x"))
-            .map_err(|_| eyre::Report::new(InvalidHashError(deploy_id.clone())))?;
-        if deploy_id_bytes.len() != 32 {
-            return Err(eyre::Report::new(InvalidHashError(deploy_id)));
-        }
-        BlockAPI::find_offered_settlement_receipt(&self.engine_cell, &deploy_id_bytes.into())
-            .await
-            .map(|receipt| receipt.map(OfferedReceiptResponse::from))
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10): the
+    // branch settlement receipt lookup. `offered_receipt` serves the receipt route. Restore:
+    // sed -n '740,752p' ~/.claude/plans/ca-merge-d123-pre-apply/node__src__rust__api__web_api.rs
 
     async fn get_data_at_par(
         &self,
@@ -658,6 +788,15 @@ impl WebApi for WebApiImpl {
                 .map(|block| BlockInfoSerde::from_light(LightBlockInfoSerde::from(block)))
                 .collect())
         }
+    }
+
+    async fn offered_receipt(&self, deploy_id: String) -> Result<OfferedReceiptResponse> {
+        let id = parse_offered_id(&deploy_id)?;
+        let status = BlockAPI::offered_status(&self.engine_cell, &id).await?;
+        Ok(OfferedReceiptResponse::from_status(
+            hex::encode(&id),
+            status,
+        ))
     }
 
     async fn find_deploy(&self, deploy_id: String, view: ViewMode) -> Result<DeployResponse> {
@@ -813,31 +952,25 @@ impl WebApi for WebApiImpl {
         start_block_number: i64,
         end_block_number: i64,
         view: ViewMode,
-    ) -> Result<Vec<BlockInfoSerde>> {
+    ) -> Result<BlocksByHeightsResponseSerde> {
         if view == ViewMode::Full {
-            let blocks = BlockAPI::get_blocks_by_heights_full(
+            let response = BlockAPI::get_blocks_by_heights_full(
                 &self.engine_cell,
                 start_block_number,
                 end_block_number,
                 self.api_max_blocks_limit,
             )
             .await?;
-            Ok(blocks
-                .into_iter()
-                .map(BlockInfoSerde::try_from)
-                .collect::<Result<Vec<_>, _>>()?)
+            BlocksByHeightsResponseSerde::from_full(response)
         } else {
-            let blocks = BlockAPI::get_blocks_by_heights(
+            let response = BlockAPI::get_blocks_by_heights(
                 &self.engine_cell,
                 start_block_number,
                 end_block_number,
                 self.api_max_blocks_limit,
             )
             .await?;
-            Ok(blocks
-                .into_iter()
-                .map(|block| BlockInfoSerde::from_light(LightBlockInfoSerde::from(block)))
-                .collect())
+            Ok(BlocksByHeightsResponseSerde::from_light(response))
         }
     }
 
@@ -968,12 +1101,7 @@ impl WebApi for WebApiImpl {
         address: String,
         block_hash: Option<String>,
     ) -> Result<BalanceResponse> {
-        let term = BALANCE_RHOLANG_TEMPLATE.to_string();
-
-        let parameters = vec![DeployParameter {
-            name: "address".to_string(),
-            value: RholangValue::String(address.clone()),
-        }];
+        let (term, parameters) = balance_query_term(self.wallet_path, &address)?;
 
         let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
 
@@ -988,12 +1116,7 @@ impl WebApi for WebApiImpl {
         )
         .await?;
 
-        let exprs: Vec<RhoExpr> = pars.into_iter().filter_map(expr_from_par_proto).collect();
-        let balance = match exprs.first() {
-            Some(RhoExpr::ExprBigInt { data }) => data.clone(),
-            Some(RhoExpr::ExprInt { data }) => data.to_string(),
-            _ => return Err(eyre!("Unexpected balance result for address {}", address)),
-        };
+        let balance = balance_from_result(self.wallet_path, &address, pars)?;
 
         Ok(BalanceResponse {
             address,
@@ -1039,61 +1162,81 @@ impl WebApi for WebApiImpl {
     }
 
     async fn get_validators(&self, block_hash: Option<String>) -> Result<ValidatorsResponse> {
-        let term = r#"new return, rl(`rho:registry:lookup`), poSCh in {
-  rl!(`rho:system:pos`, *poSCh) |
-  for(@(_, PoS) <- poSCh) {
-    @PoS!("getBonds", *return)
-  }
-}"#
-        .to_string();
-
         let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
-            &self.engine_cell,
-            term,
-            Some(resolved_hash.clone()),
-            false,
-            self.dev_mode,
-            None,
-            Vec::new(),
-        )
-        .await?;
-
-        let exprs: Vec<RhoExpr> = pars.into_iter().filter_map(expr_from_par_proto).collect();
+        let self_bonds = self.get_pos_amount_map("getBonds", &resolved_hash).await?;
+        let effective_bonds = self
+            .get_pos_amount_map("getEffectiveBonds", &resolved_hash)
+            .await?;
 
         let mut validators = Vec::new();
-
-        // getBonds returns a Rholang map: {pubkey: stake, ...}
-        // ExprMap keys are already String (extracted by extract_key_from_expr)
-        if let Some(RhoExpr::ExprMap { data }) = exprs.first() {
-            for (public_key, value) in data {
-                let stake = match value {
-                    RhoExpr::ExprBigInt { data } => {
-                        TokenAmount::parse(data).map_err(|e| eyre!(e))?
-                    }
-                    other => {
-                        return Err(eyre!(
-                            "Unexpected stake type for validator {}: {:?}",
-                            public_key,
-                            other
-                        ))
-                    }
-                };
-                validators.push(ValidatorInfo {
-                    public_key: public_key.clone(),
-                    stake,
-                });
-            }
+        for (public_key, effective_stake) in effective_bonds {
+            let self_stake = self_bonds
+                .get(&public_key)
+                .cloned()
+                .unwrap_or_else(TokenAmount::zero);
+            let delegated_stake =
+                delegated_part("getEffectiveBonds", &effective_stake, &self_stake)?;
+            validators.push(ValidatorInfo {
+                public_key,
+                stake: effective_stake,
+                self_stake,
+                delegated_stake,
+            });
         }
 
         let total_stake = sum_validator_stakes(&validators);
+        let total_self_stake = validators.iter().map(|v| v.self_stake.as_bigint()).sum();
+        let total_delegated_stake = validators
+            .iter()
+            .map(|v| v.delegated_stake.as_bigint())
+            .sum();
         Ok(ValidatorsResponse {
             validators,
             total_stake,
+            total_self_stake,
+            total_delegated_stake,
             block_number,
             block_hash: resolved_hash,
         })
+    }
+
+    async fn get_delegations(&self, block_hash: Option<String>) -> Result<DelegationsResponse> {
+        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
+        let delegations = self
+            .get_pos_nested_amount_map("getDelegations", &resolved_hash)
+            .await?;
+        let delegated_totals = self
+            .get_pos_amount_map("getDelegatedTotals", &resolved_hash)
+            .await?;
+        let delegator_rewards = parse_reward_map(
+            "getDelegatorRewards",
+            &self
+                .get_pos_value("getDelegatorRewards", &resolved_hash)
+                .await?,
+        )?;
+        let pending_undelegations = self
+            .get_pos_pending_undelegations("getPendingUndelegations", &resolved_hash)
+            .await?;
+
+        Ok(DelegationsResponse {
+            delegations,
+            delegated_totals,
+            delegator_rewards,
+            pending_undelegations,
+            block_number,
+            block_hash: resolved_hash,
+        })
+    }
+
+    async fn get_delegator(
+        &self,
+        pubkey: String,
+        block_hash: Option<String>,
+    ) -> Result<DelegatorStateResponse> {
+        let _ = validate_and_decode_pubkey(&pubkey)?;
+        let snapshot = self.get_delegations(block_hash).await?;
+
+        Ok(delegator_state_from_snapshot(pubkey, snapshot))
     }
 
     async fn get_epoch(&self, block_hash: Option<String>) -> Result<EpochResponse> {
@@ -1207,43 +1350,27 @@ impl WebApi for WebApiImpl {
     ) -> Result<ValidatorStatusResponse> {
         let _ = validate_and_decode_pubkey(&pubkey)?;
 
-        let term = r#"new return, rl(`rho:registry:lookup`), poSCh in {
-            rl!(`rho:system:pos`, *poSCh) |
-            for(@(_, PoS) <- poSCh) { @PoS!("getBonds", *return) }
-        }"#
-        .to_string();
-
         let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
-            &self.engine_cell,
-            term,
-            Some(resolved_hash.clone()),
-            false,
-            self.dev_mode,
-            None,
-            Vec::new(),
-        )
-        .await?;
-
-        let exprs: Vec<RhoExpr> = pars.into_iter().filter_map(expr_from_par_proto).collect();
-
-        let mut is_bonded = false;
-        let mut stake = None;
-
-        if let Some(RhoExpr::ExprMap { data }) = exprs.first() {
-            if let Some(value) = data.get(&pubkey) {
-                is_bonded = true;
-                if let RhoExpr::ExprBigInt { data } = value {
-                    stake = Some(TokenAmount::parse(data).map_err(|e| eyre!(e))?);
-                }
+        let self_bonds = self.get_pos_amount_map("getBonds", &resolved_hash).await?;
+        let effective_bonds = self
+            .get_pos_amount_map("getEffectiveBonds", &resolved_hash)
+            .await?;
+        let self_stake = self_bonds.get(&pubkey).cloned();
+        let effective_stake = effective_bonds.get(&pubkey).cloned();
+        let is_bonded = self_stake.as_ref().is_some_and(|stake| !stake.is_zero());
+        let delegated_stake = match (effective_stake.as_ref(), self_stake.as_ref()) {
+            (Some(effective), Some(own)) => {
+                Some(delegated_part("getEffectiveBonds", effective, own)?)
             }
-        }
+            _ => None,
+        };
 
         Ok(ValidatorStatusResponse {
             public_key: pubkey,
             is_bonded,
-            stake,
+            stake: effective_stake,
+            self_stake,
+            delegated_stake,
             block_number,
             block_hash: resolved_hash,
         })
@@ -1687,6 +1814,9 @@ pub struct ApiStatus {
     /// How far below the tip a block may cite. `null` until casper is up.
     #[serde(rename = "maxParentDepth")]
     pub max_parent_depth: Option<i32>,
+    /// Largest phlo limit a deploy may declare. `null` until casper is up.
+    #[serde(rename = "maxPhloLimit")]
+    pub max_phlo_limit: Option<i64>,
 }
 
 /// The chain values a deploy client needs to pace and window its deploys,
@@ -1697,6 +1827,7 @@ pub struct DeployPacing {
     pub deploy_lifespan: i64,
     pub max_user_deploys_per_block: u32,
     pub max_parent_depth: i32,
+    pub max_phlo_limit: i64,
 }
 
 impl DeployPacing {
@@ -1710,6 +1841,7 @@ impl DeployPacing {
             deploy_lifespan: shard_conf.deploy_lifespan,
             max_user_deploys_per_block: shard_conf.max_user_deploys_per_block,
             max_parent_depth: shard_conf.max_parent_depth,
+            max_phlo_limit: shard_conf.max_phlo_limit,
         }))
     }
 }
@@ -1720,77 +1852,94 @@ pub struct VersionInfo {
     pub node: String,
 }
 
-/// Unified deploy response. Default (full) includes all fields.
-/// Summary view (`?view=summary`) omits Optional fields for lightweight polling.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct OfferedPurseSettlementResponse {
-    pub address: String,
-    #[serde(rename = "resourceRev")]
-    pub resource_rev: String,
-    #[serde(rename = "feeRev")]
-    pub fee_rev: String,
-    #[serde(rename = "postBalance")]
-    pub post_balance: String,
+#[serde(rename_all = "camelCase")]
+pub struct OfferedRejectionJson {
+    pub reason: String,
+    pub pre_state_root: Option<String>,
+    pub block_number: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OfferedReceiptJson {
+    pub outcome: String,
+    pub comm_phlo: u64,
+    pub compute_phlo: u64,
+    pub event_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct OfferedReceiptResponse {
-    #[serde(rename = "deployId")]
     pub deploy_id: String,
-    #[serde(rename = "blockHash")]
-    pub block_hash: String,
-    #[serde(rename = "phloUsed")]
-    pub phlo_used: u64,
-    #[serde(rename = "freshPhlo")]
-    pub fresh_phlo: u64,
-    #[serde(rename = "retainedPhlo")]
-    pub retained_phlo: u64,
-    #[serde(rename = "phloLimit")]
-    pub phlo_limit: u64,
-    #[serde(rename = "phloPrice")]
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is dev's token amount,
-    // shown as a decimal string as dev shows amounts (it was a u64).
-    // pub phlo_price: u64,
-    pub phlo_price: String,
-    #[serde(rename = "feeRev")]
-    pub fee_rev: String,
-    #[serde(rename = "revSpent")]
-    pub rev_spent: String,
-    #[serde(rename = "revCeiling")]
-    pub rev_ceiling: String,
-    pub purses: Vec<OfferedPurseSettlementResponse>,
+    pub status: String,
+    pub block_hash: Option<String>,
+    pub rejection: Option<OfferedRejectionJson>,
+    pub receipt: Option<OfferedReceiptJson>,
 }
 
-impl From<OfferedSettlementReceipt> for OfferedReceiptResponse {
-    fn from(receipt: OfferedSettlementReceipt) -> Self {
-        Self {
-            deploy_id: hex::encode(receipt.deploy_id),
-            block_hash: hex::encode(receipt.block_hash),
-            phlo_used: receipt.phlo_used,
-            fresh_phlo: receipt.fresh_phlo,
-            retained_phlo: receipt.retained_phlo,
-            phlo_limit: receipt.phlo_limit,
-            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the U256 price is shown as
-            // its decimal string.
-            // phlo_price: receipt.phlo_price,
-            phlo_price: receipt.phlo_price.to_string(),
-            fee_rev: receipt.fee_rev.to_string(),
-            rev_spent: receipt.rev_spent.to_string(),
-            rev_ceiling: receipt.rev_ceiling.to_string(),
-            purses: receipt
-                .purses
-                .into_iter()
-                .map(|purse| OfferedPurseSettlementResponse {
-                    address: hex::encode(purse.address),
-                    resource_rev: purse.resource_rev.to_string(),
-                    fee_rev: purse.fee_rev.to_string(),
-                    post_balance: purse.post_balance.to_string(),
-                })
-                .collect(),
-        }
+pub fn parse_offered_id(deploy_id: &str) -> Result<Vec<u8>> {
+    match hex::decode(deploy_id.trim_start_matches("0x")) {
+        Ok(id) if !id.is_empty() => Ok(id),
+        _ => Err(eyre::Report::new(InvalidHashError(format!(
+            "'{}' is not a hex deploy id",
+            deploy_id
+        )))),
     }
 }
 
+impl OfferedReceiptResponse {
+    pub fn from_status(deploy_id: String, status: OfferedStatus) -> Self {
+        let mut response = OfferedReceiptResponse {
+            deploy_id,
+            status: String::new(),
+            block_hash: None,
+            rejection: None,
+            receipt: None,
+        };
+        response.status = match status {
+            OfferedStatus::Unknown => "unknown",
+            OfferedStatus::Pending => "pending",
+            OfferedStatus::Rejected(rejection) => {
+                response.rejection = Some(OfferedRejectionJson {
+                    reason: rejection.reason,
+                    pre_state_root: rejection.pre_state_root.map(hex::encode),
+                    block_number: rejection.block_number,
+                });
+                "rejected"
+            }
+            OfferedStatus::Ordered { block_hash } => {
+                response.block_hash = Some(hex::encode(block_hash));
+                "ordered"
+            }
+            OfferedStatus::NotRetained { block_hash } => {
+                response.block_hash = Some(hex::encode(block_hash));
+                "notRetained"
+            }
+            OfferedStatus::Executed(receipt) => {
+                response.block_hash = Some(hex::encode(&receipt.block_hash));
+                response.receipt = Some(OfferedReceiptJson {
+                    outcome: format!("{:?}", receipt.outcome),
+                    comm_phlo: receipt.comm_phlo,
+                    compute_phlo: receipt.compute_phlo,
+                    event_count: receipt.event_count,
+                });
+                "executed"
+            }
+        }
+        .to_string();
+        response
+    }
+}
+
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10): the branch
+// settlement receipt response (`OfferedPurseSettlementResponse`,
+// `OfferedSettlementReceiptResponse`). `OfferedReceiptResponse` serves the receipt route. Restore:
+// sed -n '1959,2032p' ~/.claude/plans/ca-merge-d123-pre-apply/node__src__rust__api__web_api.rs
+
+/// Unified deploy response. Default (full) includes all fields.
+/// Summary view (`?view=summary`) omits Optional fields for lightweight polling.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct DeployResponse {
     // === Always present (summary + full) ===
@@ -1877,6 +2026,12 @@ pub struct ValidatorInfo {
     pub public_key: String,
     #[schema(value_type = String)]
     pub stake: TokenAmount,
+    #[serde(rename = "selfStake")]
+    #[schema(value_type = String)]
+    pub self_stake: TokenAmount,
+    #[serde(rename = "delegatedStake")]
+    #[schema(value_type = String)]
+    pub delegated_stake: TokenAmount,
 }
 
 /// Active validator set response
@@ -1887,6 +2042,81 @@ pub struct ValidatorsResponse {
     #[serde(with = "shared::rust::decimal::unsigned")]
     #[schema(value_type = String)]
     pub total_stake: BigInt,
+    #[serde(rename = "totalSelfStake")]
+    #[serde(with = "shared::rust::decimal::unsigned")]
+    #[schema(value_type = String)]
+    pub total_self_stake: BigInt,
+    #[serde(rename = "totalDelegatedStake")]
+    #[serde(with = "shared::rust::decimal::unsigned")]
+    #[schema(value_type = String)]
+    pub total_delegated_stake: BigInt,
+    #[serde(rename = "blockNumber")]
+    pub block_number: i64,
+    #[serde(rename = "blockHash")]
+    pub block_hash: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct PendingUndelegationInfo {
+    #[schema(value_type = String)]
+    pub amount: TokenAmount,
+    #[serde(rename = "unlockBlock")]
+    pub unlock_block: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct DelegationEntry {
+    #[serde(rename = "validatorPublicKey")]
+    pub validator_public_key: String,
+    #[schema(value_type = String)]
+    pub amount: TokenAmount,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct PendingUndelegationEntry {
+    #[serde(rename = "validatorPublicKey")]
+    pub validator_public_key: String,
+    #[schema(value_type = String)]
+    pub amount: TokenAmount,
+    #[serde(rename = "unlockBlock")]
+    pub unlock_block: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DelegationsResponse {
+    #[schema(value_type = HashMap<String, HashMap<String, String>>)]
+    pub delegations: HashMap<String, HashMap<String, TokenAmount>>,
+    #[serde(rename = "delegatedTotals")]
+    #[schema(value_type = HashMap<String, String>)]
+    pub delegated_totals: HashMap<String, TokenAmount>,
+    #[serde(rename = "delegatorRewards")]
+    pub delegator_rewards: HashMap<String, String>,
+    #[serde(rename = "pendingUndelegations")]
+    pub pending_undelegations: HashMap<String, HashMap<String, PendingUndelegationInfo>>,
+    #[serde(rename = "blockNumber")]
+    pub block_number: i64,
+    #[serde(rename = "blockHash")]
+    pub block_hash: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DelegatorStateResponse {
+    #[serde(rename = "publicKey")]
+    pub public_key: String,
+    #[serde(rename = "activeDelegations")]
+    pub active_delegations: Vec<DelegationEntry>,
+    #[serde(rename = "pendingUndelegations")]
+    pub pending_undelegations: Vec<PendingUndelegationEntry>,
+    #[serde(rename = "claimableRewards")]
+    pub claimable_rewards: String,
+    #[serde(rename = "totalActiveDelegated")]
+    #[serde(with = "shared::rust::decimal::unsigned")]
+    #[schema(value_type = String)]
+    pub total_active_delegated: BigInt,
+    #[serde(rename = "totalPendingUndelegation")]
+    #[serde(with = "shared::rust::decimal::unsigned")]
+    #[schema(value_type = String)]
+    pub total_pending_undelegation: BigInt,
     #[serde(rename = "blockNumber")]
     pub block_number: i64,
     #[serde(rename = "blockHash")]
@@ -1960,6 +2190,12 @@ pub struct ValidatorStatusResponse {
     pub is_bonded: bool,
     #[schema(value_type = Option<String>)]
     pub stake: Option<TokenAmount>,
+    #[serde(rename = "selfStake")]
+    #[schema(value_type = Option<String>)]
+    pub self_stake: Option<TokenAmount>,
+    #[serde(rename = "delegatedStake")]
+    #[schema(value_type = Option<String>)]
+    pub delegated_stake: Option<TokenAmount>,
     #[serde(rename = "blockNumber")]
     pub block_number: i64,
     #[serde(rename = "blockHash")]
@@ -1973,6 +2209,147 @@ pub struct BondStatusResponse {
     pub public_key: String,
     #[serde(rename = "isBonded")]
     pub is_bonded: bool,
+}
+
+fn parse_stake_amount(method: &str, value: &RhoExpr) -> Result<TokenAmount> {
+    let amount = match value {
+        RhoExpr::ExprInt { data } => BigInt::from(*data),
+        RhoExpr::ExprBigInt { data } => data.parse::<BigInt>()?,
+        _ => {
+            return Err(eyre!(
+                "Expected an integer amount from {}: {:?}",
+                method,
+                value
+            ))
+        }
+    };
+    TokenAmount::new(amount)
+        .map_err(|error| eyre!("Invalid staking amount from {}: {}", method, error))
+}
+
+fn delegated_part(method: &str, effective: &TokenAmount, own: &TokenAmount) -> Result<TokenAmount> {
+    TokenAmount::new(effective.as_bigint() - own.as_bigint()).map_err(|error| {
+        eyre!(
+            "Effective stake below self stake from {}: {}",
+            method,
+            error
+        )
+    })
+}
+
+fn parse_amount_map(method: &str, expr: &RhoExpr) -> Result<HashMap<String, TokenAmount>> {
+    let RhoExpr::ExprMap { data } = expr else {
+        return Err(eyre!("Expected map result from {}: {:?}", method, expr));
+    };
+    data.iter()
+        .map(|(key, value)| Ok((key.clone(), parse_stake_amount(method, value)?)))
+        .collect()
+}
+
+fn parse_reward_map(method: &str, expr: &RhoExpr) -> Result<HashMap<String, String>> {
+    let RhoExpr::ExprMap { data } = expr else {
+        return Err(eyre!("Expected map result from {}: {:?}", method, expr));
+    };
+
+    data.iter()
+        .map(|(public_key, value)| {
+            let amount = match value {
+                RhoExpr::ExprBigInt { data } => data.clone(),
+                RhoExpr::ExprInt { data } => data.to_string(),
+                _ => {
+                    return Err(eyre!(
+                        "Unexpected reward value type from {} for key {}: {:?}",
+                        method,
+                        public_key,
+                        value
+                    ));
+                }
+            };
+            Ok((public_key.clone(), amount))
+        })
+        .collect()
+}
+
+fn parse_nested_amount_map(
+    method: &str,
+    expr: &RhoExpr,
+) -> Result<HashMap<String, HashMap<String, TokenAmount>>> {
+    let RhoExpr::ExprMap { data } = expr else {
+        return Err(eyre!(
+            "Expected nested map result from {}: {:?}",
+            method,
+            expr
+        ));
+    };
+    data.iter()
+        .map(|(key, value)| Ok((key.clone(), parse_amount_map(method, value)?)))
+        .collect()
+}
+
+fn parse_pending_undelegation_map(
+    method: &str,
+    expr: &RhoExpr,
+) -> Result<HashMap<String, HashMap<String, PendingUndelegationInfo>>> {
+    let RhoExpr::ExprMap { data } = expr else {
+        return Err(eyre!(
+            "Expected pending-undelegation map result from {}: {:?}",
+            method,
+            expr
+        ));
+    };
+
+    let mut values = HashMap::new();
+    for (delegator, validator_expr) in data {
+        let RhoExpr::ExprMap {
+            data: validator_map,
+        } = validator_expr
+        else {
+            return Err(eyre!(
+                "Unexpected pending-undelegation inner type from {} for delegator {}: {:?}",
+                method,
+                delegator,
+                validator_expr
+            ));
+        };
+
+        let mut parsed_validators = HashMap::new();
+        for (validator, pending_expr) in validator_map {
+            let RhoExpr::ExprTuple { data } = pending_expr else {
+                return Err(eyre!(
+                    "Unexpected pending-undelegation value type from {} for {}/{}: {:?}",
+                    method,
+                    delegator,
+                    validator,
+                    pending_expr
+                ));
+            };
+            let [amount_expr, unlock_expr] = data.as_slice() else {
+                return Err(eyre!(
+                    "Unexpected pending-undelegation tuple arity from {} for {}/{}: {:?}",
+                    method,
+                    delegator,
+                    validator,
+                    pending_expr
+                ));
+            };
+            let amount = parse_stake_amount(method, amount_expr)?;
+            let RhoExpr::ExprInt { data: unlock_block } = unlock_expr else {
+                return Err(eyre!(
+                    "Unexpected pending-undelegation unlock type from {} for {}/{}: {:?}",
+                    method,
+                    delegator,
+                    validator,
+                    unlock_expr
+                ));
+            };
+            parsed_validators.insert(validator.clone(), PendingUndelegationInfo {
+                amount,
+                unlock_block: *unlock_block,
+            });
+        }
+        values.insert(delegator.clone(), parsed_validators);
+    }
+    Ok(values)
 }
 
 // Error types
@@ -2007,6 +2384,61 @@ fn validate_and_decode_pubkey(pubkey_hex: &str) -> Result<Vec<u8>> {
         eyre::Report::new(InvalidPublicKeyError(format!("invalid public key: {}", e)))
     })?;
     Ok(bytes)
+}
+
+fn delegator_state_from_snapshot(
+    pubkey: String,
+    snapshot: DelegationsResponse,
+) -> DelegatorStateResponse {
+    let mut active_delegations = snapshot
+        .delegations
+        .get(&pubkey)
+        .into_iter()
+        .flat_map(|validator_map| validator_map.iter())
+        .map(|(validator_public_key, amount)| DelegationEntry {
+            validator_public_key: validator_public_key.clone(),
+            amount: amount.clone(),
+        })
+        .collect::<Vec<_>>();
+    active_delegations.sort_by(|a, b| a.validator_public_key.cmp(&b.validator_public_key));
+
+    let mut pending_undelegations = snapshot
+        .pending_undelegations
+        .get(&pubkey)
+        .into_iter()
+        .flat_map(|validator_map| validator_map.iter())
+        .map(|(validator_public_key, pending)| PendingUndelegationEntry {
+            validator_public_key: validator_public_key.clone(),
+            amount: pending.amount.clone(),
+            unlock_block: pending.unlock_block,
+        })
+        .collect::<Vec<_>>();
+    pending_undelegations.sort_by(|a, b| a.validator_public_key.cmp(&b.validator_public_key));
+
+    let total_active_delegated = active_delegations
+        .iter()
+        .map(|entry| entry.amount.as_bigint())
+        .sum();
+    let total_pending_undelegation = pending_undelegations
+        .iter()
+        .map(|entry| entry.amount.as_bigint())
+        .sum();
+    let claimable_rewards = snapshot
+        .delegator_rewards
+        .get(&pubkey)
+        .cloned()
+        .unwrap_or_else(|| "0".to_string());
+
+    DelegatorStateResponse {
+        public_key: pubkey,
+        active_delegations,
+        pending_undelegations,
+        claimable_rewards,
+        total_active_delegated,
+        total_pending_undelegation,
+        block_number: snapshot.block_number,
+        block_hash: snapshot.block_hash,
+    }
 }
 
 // Conversion functions for protobuf generated types
@@ -2438,22 +2870,183 @@ mod tests {
     // the offered requests that they decode.
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
-    use casper::rust::api::block_api::OfferedPurseSettlement;
+    // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10): an
+    // import of the branch settlement receipt test, which retires. Restore:
+    // git show 14b867d52:node/src/rust/api/web_api.rs | sed -n '2441,2441p'
     use crypto::rust::signatures::signatures_alg::SignaturesAlg;
     use models::rhoapi::expr::ExprInstance;
     use models::rhoapi::g_unforgeable::UnfInstance;
     use models::rhoapi::{
         Bundle, EList, EMap, ESet, ETuple, GDeployId, GDeployerId, GPrivate, KeyValuePair,
     };
-    use models::rust::casper::protocol::casper_message::DeployData;
+    // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): the import of `DeployData` for `test_deploy_request_serialization`, which
+    // retires. Restore:
+    // git show 14b867d52:node/src/rust/api/web_api.rs | sed -n '2448,2448p'
     use models::rust::deploy_parameters::RholangValue;
     use prost::Message;
     use rholang::rust::interpreter::compiler::compiler::Compiler;
-    // Added by the dev merge of 2026-11-18 (DR-138 item 22): the token amounts of the offered
-    // receipt.
-    use shared::rust::u256::U256;
 
+    // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10): the
+    // token amounts of the branch settlement receipt test, which retires. Restore:
+    // git show 14b867d52:node/src/rust/api/web_api.rs | sed -n '2452,2454p'
     use super::*;
+
+    fn tuple(flag: bool, value: Par) -> Par {
+        Par::default().with_exprs(vec![Expr {
+            expr_instance: Some(ExprInstance::ETupleBody(ETuple {
+                ps: vec![
+                    Par::default().with_exprs(vec![Expr {
+                        expr_instance: Some(ExprInstance::GBool(flag)),
+                    }]),
+                    value,
+                ],
+                locally_free: Vec::new(),
+                connective_used: false,
+            })),
+        }])
+    }
+
+    fn int(n: i64) -> Par {
+        Par::default().with_exprs(vec![Expr {
+            expr_instance: Some(ExprInstance::GInt(n)),
+        }])
+    }
+
+    const ADDRESS: &str = "1111gW5kkGxHg7xDg6dRkZx2f7qxTizJzaCH9VEM1oJKWRvSX9Sk5";
+
+    #[test]
+    fn balance_query_uses_the_selected_wallet_path() {
+        let (native, native_params) = balance_query_term(WalletPath::Native, ADDRESS).unwrap();
+        assert!(native.contains("rho:rev:wallet"));
+        assert!(!native.contains("findOrCreate"));
+        assert!(native_params.is_empty());
+        let (legacy, legacy_params) = balance_query_term(WalletPath::Legacy, ADDRESS).unwrap();
+        assert!(legacy.contains("findOrCreate"));
+        assert!(!legacy.contains(ADDRESS));
+        assert_eq!(legacy_params.len(), 1);
+        assert_eq!(WalletPath::default(), WalletPath::Legacy);
+    }
+
+    #[test]
+    fn balance_query_rejects_addresses_that_are_not_valid() {
+        let injected = format!("{ADDRESS}\", *vaultCh) | @\"x\"!(\"y");
+        for path in [WalletPath::Native, WalletPath::Legacy] {
+            for bad in ["", "lala", injected.as_str()] {
+                assert!(balance_query_term(path, bad).is_err(), "{path:?} {bad}");
+            }
+        }
+    }
+
+    #[test]
+    fn native_balance_results_parse() {
+        let ok = balance_from_result(WalletPath::Native, ADDRESS, vec![tuple(true, int(42))]);
+        assert_eq!(ok.unwrap(), "42");
+        let failed = balance_from_result(WalletPath::Native, ADDRESS, vec![tuple(false, int(0))]);
+        assert!(failed.is_err());
+        assert!(balance_from_result(WalletPath::Native, ADDRESS, vec![]).is_err());
+        let legacy = balance_from_result(WalletPath::Legacy, ADDRESS, vec![int(7)]);
+        assert_eq!(legacy.unwrap(), "7");
+    }
+
+    // Added by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port).
+    #[test]
+    fn wallet_path_follows_the_protocol_version() {
+        assert_eq!(
+            WalletPath::for_protocol(casper::rust::v6::resource_policy::PROTOCOL_V6),
+            WalletPath::Native
+        );
+        for version in [0, 1, 5, 7] {
+            assert_eq!(
+                WalletPath::for_protocol(version),
+                WalletPath::Legacy,
+                "{version}"
+            );
+        }
+    }
+
+    #[test]
+    fn offered_ids_are_non_empty_hex() {
+        let id = "ab".repeat(70);
+        assert_eq!(parse_offered_id(&id).unwrap(), vec![0xab; 70]);
+        assert_eq!(parse_offered_id(&format!("0x{id}")).unwrap(), vec![
+            0xab;
+            70
+        ]);
+        for bad in ["zz", "abc", "", "0x"] {
+            assert!(parse_offered_id(bad)
+                .unwrap_err()
+                .downcast_ref::<InvalidHashError>()
+                .is_some());
+        }
+    }
+
+    #[test]
+    fn offered_statuses_serialize_with_their_details() {
+        // Changed by the ca-canary merge of 2026-11-25 (deletion manifest row G10): a
+        // rejected offer is the branch's envelope rejection, keyed by the 32-byte deploy id.
+        // It was:
+        // use block_storage::rust::deploy::offer_rejection::OfferRejection;
+        use block_storage::rust::deploy::key_value_deploy_storage::EnvelopeRejection;
+        use casper::rust::v6::block_record::EnvelopeOutcome;
+        use casper::rust::v6::receipt::OfferedReceipt;
+        use models::rust::deploy_id::DeployIdV6;
+
+        let unknown = serde_json::to_value(OfferedReceiptResponse::from_status(
+            "aa".into(),
+            OfferedStatus::Unknown,
+        ))
+        .unwrap();
+        assert_eq!(unknown["status"], "unknown");
+        assert!(unknown["receipt"].is_null());
+
+        let rejected = serde_json::to_value(OfferedReceiptResponse::from_status(
+            "aa".into(),
+            // Changed by the ca-canary merge of 2026-11-25 (deletion manifest row G10). It was:
+            // OfferedStatus::Rejected(OfferRejection {
+            //     deploy_id: vec![7; 70],
+            OfferedStatus::Rejected(EnvelopeRejection {
+                deploy_id: DeployIdV6::try_from(vec![7; 32]).expect("a 32-byte deploy id"),
+                pre_state_root: Some(vec![1, 2]),
+                block_number: 9,
+                reason: "unfunded".into(),
+            }),
+        ))
+        .unwrap();
+        assert_eq!(rejected["status"], "rejected");
+        assert_eq!(rejected["rejection"]["reason"], "unfunded");
+        assert_eq!(rejected["rejection"]["preStateRoot"], "0102");
+        assert_eq!(rejected["rejection"]["blockNumber"], 9);
+
+        let not_retained = serde_json::to_value(OfferedReceiptResponse::from_status(
+            "aa".into(),
+            OfferedStatus::NotRetained {
+                block_hash: vec![0xcd].into(),
+            },
+        ))
+        .unwrap();
+        assert_eq!(not_retained["status"], "notRetained");
+        assert_eq!(not_retained["blockHash"], "cd");
+
+        let executed = serde_json::to_value(OfferedReceiptResponse::from_status(
+            "aa".into(),
+            OfferedStatus::Executed(OfferedReceipt {
+                block_hash: vec![0xef].into(),
+                outcome: EnvelopeOutcome::Completed,
+                comm_phlo: 2,
+                compute_phlo: 40,
+                event_count: 5,
+            }),
+        ))
+        .unwrap();
+        assert_eq!(executed["status"], "executed");
+        assert_eq!(executed["blockHash"], "ef");
+        let receipt = &executed["receipt"];
+        assert_eq!(receipt["outcome"], "Completed");
+        assert_eq!(receipt["commPhlo"], 2);
+        assert_eq!(receipt["computePhlo"], 40);
+        assert_eq!(receipt["eventCount"], 5);
+    }
 
     fn param_env(name: &str, value: RholangValue) -> HashMap<String, Par> {
         let mut env = HashMap::new();
@@ -2538,11 +3131,13 @@ mod tests {
             (BigInt::from(1) << 128usize).to_string(),
             max.to_string(),
         ] {
-            let info = serde_json::json!({"publicKey": "validator", "stake": stake});
+            let info = serde_json::json!({"publicKey": "validator", "stake": stake,
+                "selfStake": stake, "delegatedStake": "0"});
             let value: ValidatorInfo = serde_json::from_value(info.clone()).unwrap();
             assert_eq!(serde_json::to_value(value).unwrap(), info);
             let status = serde_json::json!({"publicKey": "validator", "isBonded": true,
-                "stake": stake, "blockNumber": 0, "blockHash": "hash"});
+                "stake": stake, "selfStake": stake, "delegatedStake": "0",
+                "blockNumber": 0, "blockHash": "hash"});
             let value: ValidatorStatusResponse = serde_json::from_value(status.clone()).unwrap();
             assert_eq!(serde_json::to_value(value).unwrap(), status);
         }
@@ -2557,7 +3152,8 @@ mod tests {
             serde_json::json!((max + 1u8).to_string()),
         ] {
             assert!(serde_json::from_value::<ValidatorInfo>(serde_json::json!(
-                {"publicKey": "validator", "stake": stake}))
+                {"publicKey": "validator", "stake": stake,
+                 "selfStake": "0", "delegatedStake": "0"}))
             .is_err());
             assert!(
                 serde_json::from_value::<ValidatorStatusResponse>(serde_json::json!(
@@ -2568,13 +3164,18 @@ mod tests {
         }
         let status: ValidatorStatusResponse = serde_json::from_value(serde_json::json!(
             {"publicKey": "validator", "isBonded": false, "stake": null,
+             "selfStake": null, "delegatedStake": null,
              "blockNumber": 0, "blockHash": "hash"}))
         .unwrap();
         assert!(status.stake.is_none());
         let total = TokenAmount::max().into_bigint() * 2u8;
         let response: ValidatorsResponse = serde_json::from_value(serde_json::json!(
-            {"validators": [], "totalStake": total.to_string(), "blockNumber": 0, "blockHash": "hash"})).unwrap();
+            {"validators": [], "totalStake": total.to_string(),
+             "totalSelfStake": total.to_string(), "totalDelegatedStake": "0",
+             "blockNumber": 0, "blockHash": "hash"}))
+        .unwrap();
         assert_eq!(response.total_stake, total);
+        assert_eq!(response.total_self_stake, total);
     }
 
     #[test]
@@ -2614,9 +3215,11 @@ mod tests {
 
     #[test]
     fn validator_totals_preserve_sums_above_uint256() {
-        let validator = |stake| ValidatorInfo {
+        let validator = |stake: TokenAmount| ValidatorInfo {
             public_key: "validator".to_string(),
+            self_stake: stake.clone(),
             stake,
+            delegated_stake: TokenAmount::zero(),
         };
         assert_eq!(sum_validator_stakes(&[]), BigInt::from(0));
         let max = TokenAmount::max();
@@ -2630,6 +3233,8 @@ mod tests {
         let json = serde_json::to_value(ValidatorsResponse {
             validators,
             total_stake: total_stake.clone(),
+            total_self_stake: total_stake.clone(),
+            total_delegated_stake: BigInt::from(0),
             block_number: 1,
             block_hash: "block".to_string(),
         })
@@ -2643,6 +3248,8 @@ mod tests {
         let response = |stake: Option<TokenAmount>| ValidatorStatusResponse {
             public_key: "validator".to_string(),
             is_bonded: stake.is_some(),
+            self_stake: stake.clone(),
+            delegated_stake: stake.as_ref().map(|_| TokenAmount::zero()),
             stake,
             block_number: 1,
             block_hash: "block".to_string(),
@@ -2727,41 +3334,11 @@ mod tests {
         assert_eq!(json["phloPrice"], TokenAmount::max().to_string());
     }
 
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the receipt amounts are U256 token
-    // amounts, the U256 of the former literals 2, 1, 15, 21, 14, 1 and 100, and the price is a
-    // decimal string in the JSON (it was the number 2).
-    #[test]
-    fn offered_receipt_json_preserves_rev_amounts_and_post_balance() {
-        let response = OfferedReceiptResponse::from(OfferedSettlementReceipt {
-            deploy_id: vec![1; 32],
-            block_hash: vec![2; 32].into(),
-            phlo_used: 7,
-            fresh_phlo: 5,
-            retained_phlo: 2,
-            phlo_limit: 10,
-            phlo_price: U256::from_u64(2),
-            fee_rev: U256::ONE,
-            rev_spent: U256::from_u64(15),
-            rev_ceiling: U256::from_u64(21),
-            purses: vec![OfferedPurseSettlement {
-                address: vec![3; 32],
-                resource_rev: U256::from_u64(14),
-                fee_rev: U256::ONE,
-                post_balance: U256::from_u64(100),
-            }],
-        });
-        let json = serde_json::to_value(response).unwrap();
-        assert_eq!(json["phloUsed"], 7);
-        assert_eq!(json["freshPhlo"], 5);
-        assert_eq!(json["retainedPhlo"], 2);
-        assert_eq!(json["phloLimit"], 10);
-        assert_eq!(json["phloPrice"], "2");
-        assert_eq!(json["feeRev"], "1");
-        assert_eq!(json["revSpent"], "15");
-        assert_eq!(json["revCeiling"], "21");
-        assert_eq!(json["purses"][0]["resourceRev"], "14");
-        assert_eq!(json["purses"][0]["postBalance"], "100");
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review
+    // decision F5): `offered_receipt_json_preserves_rev_amounts_and_post_balance`, a test of the
+    // branch settlement receipt, whose wallet settlement retires.
+    // `offered_statuses_serialize_with_their_details` tests the JSON of the receipt route. Restore:
+    // sed -n '3423,3457p' ~/.claude/plans/ca-merge-d123-pre-apply/node__src__rust__api__web_api.rs
 
     #[test]
     fn test_deploy_response_full_view_includes_all_fields() {
@@ -2886,31 +3463,10 @@ mod tests {
         assert!(decode_offered_deploy_proto(&noncanonical).is_err());
     }
 
-    #[test]
-    fn test_deploy_request_serialization() {
-        let request = DeployRequest {
-            data: DeployData {
-                term: "contract".to_string(),
-                time_stamp: 1234567890,
-                phlo_price: (1).into(),
-                phlo_limit: 1000000,
-                valid_after_block_number: 0,
-                shard_id: "".to_string(),
-                expiration_timestamp: None,
-                parameters: Vec::new(),
-            },
-            deployer: "0123456789abcdef".to_string(),
-            signature: "fedcba9876543210".to_string(),
-            sig_algorithm: "secp256k1".to_string(),
-        };
-
-        let json = serde_json::to_string(&request).unwrap();
-        let deserialized: DeployRequest = serde_json::from_str(&json).unwrap();
-
-        assert_eq!(request.deployer, deserialized.deployer);
-        assert_eq!(request.signature, deserialized.signature);
-        assert_eq!(request.sig_algorithm, deserialized.sig_algorithm);
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): `test_deploy_request_serialization`, a test of the retired body-only request.
+    // Restore:
+    // git show 14b867d52:node/src/rust/api/web_api.rs | sed -n '2889,2913p'
 
     #[test]
     fn test_rho_expr_serialization() {
@@ -3799,6 +4355,200 @@ mod tests {
         let (_sk, pk) = crypto::rust::signatures::secp256k1::Secp256k1.new_key_pair();
         let valid = validate_and_decode_pubkey(&hex::encode(&pk.bytes)).unwrap();
         assert_eq!(valid, pk.bytes.to_vec());
+    }
+
+    #[test]
+    fn staking_json_preserves_large_amounts_as_decimal_strings() {
+        let amount = "100000000000000000001";
+        let response = ValidatorInfo {
+            public_key: "validator".to_string(),
+            stake: amount.parse().unwrap(),
+            self_stake: amount.parse().unwrap(),
+            delegated_stake: TokenAmount::zero(),
+        };
+        let json = serde_json::to_value(&response).unwrap();
+        assert_eq!(json["stake"], amount);
+        assert_eq!(json["selfStake"], amount);
+        assert_eq!(json["delegatedStake"], "0");
+        assert_eq!(
+            serde_json::from_value::<ValidatorInfo>(json).unwrap().stake,
+            response.stake
+        );
+        let pending = PendingUndelegationInfo {
+            amount: response.stake,
+            unlock_block: 7,
+        };
+        let json = serde_json::to_value(&pending).unwrap();
+        assert_eq!(json["amount"], amount);
+        assert_eq!(json["unlockBlock"], 7);
+        assert_eq!(
+            serde_json::from_value::<PendingUndelegationInfo>(json).unwrap(),
+            pending
+        );
+    }
+
+    #[test]
+    fn test_delegator_state_from_snapshot_sorts_and_totals() {
+        let secp = crypto::rust::signatures::secp256k1::Secp256k1;
+        let (_sk0, delegator_pk) = secp.new_key_pair();
+        let (_sk1, validator_a_pk) = secp.new_key_pair();
+        let (_sk2, validator_b_pk) = secp.new_key_pair();
+        let delegator = hex::encode(&delegator_pk.bytes);
+        let validator_a = hex::encode(&validator_a_pk.bytes);
+        let validator_b = hex::encode(&validator_b_pk.bytes);
+        validate_and_decode_pubkey(&delegator).unwrap();
+
+        let snapshot = DelegationsResponse {
+            delegations: HashMap::from([(
+                delegator.clone(),
+                HashMap::from([
+                    (validator_b.clone(), 7.into()),
+                    (validator_a.clone(), 5.into()),
+                ]),
+            )]),
+            delegated_totals: HashMap::from([
+                (validator_a.clone(), 5.into()),
+                (validator_b.clone(), 7.into()),
+            ]),
+            delegator_rewards: HashMap::from([(
+                delegator.clone(),
+                "9223372036854775808".to_string(),
+            )]),
+            pending_undelegations: HashMap::from([(
+                delegator.clone(),
+                HashMap::from([
+                    (validator_b.clone(), PendingUndelegationInfo {
+                        amount: 3.into(),
+                        unlock_block: 99,
+                    }),
+                    (validator_a.clone(), PendingUndelegationInfo {
+                        amount: 2.into(),
+                        unlock_block: 88,
+                    }),
+                ]),
+            )]),
+            block_number: 42,
+            block_hash: "block-hash".to_string(),
+        };
+
+        let absent = delegator_state_from_snapshot("absent".to_string(), snapshot.clone());
+        assert_eq!(absent.claimable_rewards, "0");
+        let state = delegator_state_from_snapshot(delegator.clone(), snapshot);
+        let mut expected_active_delegations = vec![
+            DelegationEntry {
+                validator_public_key: validator_a.clone(),
+                amount: 5.into(),
+            },
+            DelegationEntry {
+                validator_public_key: validator_b.clone(),
+                amount: 7.into(),
+            },
+        ];
+        expected_active_delegations
+            .sort_by(|a, b| a.validator_public_key.cmp(&b.validator_public_key));
+        let mut expected_pending_undelegations = vec![
+            PendingUndelegationEntry {
+                validator_public_key: validator_a,
+                amount: 2.into(),
+                unlock_block: 88,
+            },
+            PendingUndelegationEntry {
+                validator_public_key: validator_b,
+                amount: 3.into(),
+                unlock_block: 99,
+            },
+        ];
+        expected_pending_undelegations
+            .sort_by(|a, b| a.validator_public_key.cmp(&b.validator_public_key));
+
+        assert_eq!(state.public_key, delegator);
+        assert_eq!(state.active_delegations, expected_active_delegations);
+        assert_eq!(state.pending_undelegations, expected_pending_undelegations);
+        assert_eq!(state.claimable_rewards, "9223372036854775808");
+        assert_eq!(state.total_active_delegated, BigInt::from(12));
+        assert_eq!(state.total_pending_undelegation, BigInt::from(5));
+        assert_eq!(state.block_number, 42);
+        assert_eq!(state.block_hash, "block-hash");
+    }
+
+    #[test]
+    fn delegation_reward_map_preserves_bigint_and_legacy_int_values() {
+        let expr = RhoExpr::ExprMap {
+            data: HashMap::from([
+                ("large".to_string(), RhoExpr::ExprBigInt {
+                    data: "184467440737095516160000".to_string(),
+                }),
+                ("legacy".to_string(), RhoExpr::ExprInt { data: 42 }),
+            ]),
+        };
+        let rewards = parse_reward_map("getDelegatorRewards", &expr).unwrap();
+        assert_eq!(rewards["large"], "184467440737095516160000");
+        assert_eq!(rewards["legacy"], "42");
+        assert_eq!(
+            serde_json::to_value(rewards).unwrap()["large"],
+            "184467440737095516160000"
+        );
+    }
+
+    #[test]
+    fn delegation_reward_map_rejects_non_numeric_values() {
+        let value = RhoExpr::ExprString {
+            data: "42".to_string(),
+        };
+        assert!(parse_reward_map("getDelegatorRewards", &value).is_err());
+        let expr = RhoExpr::ExprMap {
+            data: HashMap::from([("delegator".to_string(), value)]),
+        };
+        assert!(parse_reward_map("getDelegatorRewards", &expr).is_err());
+    }
+
+    #[test]
+    fn test_delegation_state_parsers() {
+        let delegations_expr = RhoExpr::ExprMap {
+            data: [("delegator".to_string(), RhoExpr::ExprMap {
+                data: [("validator".to_string(), RhoExpr::ExprBigInt {
+                    data: "30".to_string(),
+                })]
+                .into_iter()
+                .collect(),
+            })]
+            .into_iter()
+            .collect(),
+        };
+        let delegations = parse_nested_amount_map("getDelegations", &delegations_expr).unwrap();
+        assert_eq!(delegations["delegator"]["validator"], 30.into());
+
+        let pending_expr = RhoExpr::ExprMap {
+            data: [("delegator".to_string(), RhoExpr::ExprMap {
+                data: [("validator".to_string(), RhoExpr::ExprTuple {
+                    data: vec![
+                        RhoExpr::ExprBigInt {
+                            data: "7".to_string(),
+                        },
+                        RhoExpr::ExprInt { data: 55 },
+                    ],
+                })]
+                .into_iter()
+                .collect(),
+            })]
+            .into_iter()
+            .collect(),
+        };
+        let pending =
+            parse_pending_undelegation_map("getPendingUndelegations", &pending_expr).unwrap();
+        assert_eq!(pending["delegator"]["validator"], PendingUndelegationInfo {
+            amount: 7.into(),
+            unlock_block: 55,
+        });
+    }
+
+    #[test]
+    fn delegation_amounts_reject_negative_values() {
+        let expr = RhoExpr::ExprMap {
+            data: HashMap::from([("validator".to_string(), RhoExpr::ExprInt { data: -1 })]),
+        };
+        assert!(parse_amount_map("getDelegatedTotals", &expr).is_err());
+        assert!(delegated_part("getEffectiveBonds", &1.into(), &2.into()).is_err());
     }
 
     #[test]

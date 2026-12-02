@@ -37,6 +37,20 @@
      run whose own work and owner work at price 0 exceed the limit, so the
      conclusion of caller_run_total_work_bounded fails for it.
 
+   Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration
+   verdict), with no axiom: the limit counts each region once.
+   - caller_run_client_part_within_limit and
+     caller_run_ignores_priced_owner_usage now state the once-usage of the
+     counted shares (bound_usage).
+   - caller_run_total_work_bounded: the total work of a successful run is
+     at most the units cap times the limit plus the priced owner work.
+   - caller_run_each_payer_within_limit (new): each payer is charged the
+     once-usage of the shares it pays, and that charge is within the limit.
+   - nc_units_multiplied_count_refuses_a_run_within_every_commitment (new):
+     a proved negative control. The count before R-17 compares the whole
+     usage of a region with two leaves with the limit and refuses a run
+     whose every payer is charged within the limit.
+
    Formulations rejected before any proof attempt (reasoned):
    - A run over a decidable, finite purse type would need a list of all
      purses. The section variable can_debit_dec keeps the purse type
@@ -454,7 +468,11 @@ Qed.
 
    The native meter of a caller's run reserves each charge against the
    signed limit (reserve_with_owner_usage in native_phlo_rules/execution.rs).
-   A charge is a list of shares, one for each region. The total usage
+   A charge is a list of shares, one for each region of a row. The usage
+   of a share follows design C+ (CommRowAttribution.v): the share of a
+   region of the continuation's seal carries the whole measurement, and
+   when some region of that seal has units > 0, the share of a data-seal
+   region outside it carries only its COMM cell. The total usage
    always grows by the whole charge. A limit rule names the shares that
    count against the limit. The S11 rule counts every share except an
    owner share at a price of 1 or more: the shares of client regions and
@@ -462,12 +480,29 @@ Qed.
    counts only against the budget of its owner, which
    run_debits_within_initial_balance bounds. A charge whose counted part
    does not fit the limit is denied and changes nothing, and a denied
-   charge ends the run (DR-113). *)
+   charge ends the run (DR-113). The results of this section hold for
+   every usage of the shares, so design C+ leaves them unchanged.
+
+   Changed by the ca-canary merge of 2026-11-28 (DR-139, design C+ of the
+   attribution ruling of 2026-11-28): the usage of a share follows the
+   side of its region, and the last sentence of the paragraph above is
+   new. It was: "A charge is a list of shares, one for each region."
+
+   Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration
+   verdict): the limit counts each region once. A share carries the units
+   of the signature of its region, the meter's usage of the share is those
+   units times its once-usage, and the limit counts the once-usage of the
+   counted shares (bound_usage). Each payer is charged the once-usage of
+   the shares it pays, so its charge stays within the limit
+   (caller_run_each_payer_within_limit). The whole usage of the counted
+   shares can exceed the limit; caller_run_total_work_bounded bounds it by
+   the units cap times the limit. *)
 
 Record meter_share := {
   share_usage : nat;
   share_is_owner : bool;
-  share_price : nat
+  share_price : nat;
+  share_units : nat
 }.
 
 (* An owner share at a price of 1 or more. *)
@@ -507,6 +542,24 @@ Definition counted_usage
     0
     charge.
 
+(* The usage of a share that the limit counts: each region once, the
+   usage divided by the units of the signature of its region
+   (priced_once_usage in owner_funding.rs). The meter's units count the
+   leaves of that signature, so the division is exact. A share with no
+   units counts 0, as in the code, because n / 0 = 0; its usage is 0,
+   because the meter multiplies each region amount by its units. *)
+Definition share_once_usage (share : meter_share) : nat :=
+  share_usage share / share_units share.
+
+(* The once-usage of the shares that a rule selects. *)
+Definition bound_usage
+  (rule : limit_rule)
+  (charge : list meter_share) : nat :=
+  fold_right
+    (fun share total => (if rule share then share_once_usage share else 0) + total)
+    0
+    charge.
+
 Record caller_meter := {
   caller_meter_used : nat;
   caller_meter_client_used : nat
@@ -521,12 +574,12 @@ Definition reserve_caller_charge
   (meter : caller_meter)
   (charge : list meter_share)
   : option caller_meter :=
-  if Nat.leb (caller_meter_client_used meter + counted_usage rule charge) limit
+  if Nat.leb (caller_meter_client_used meter + bound_usage rule charge) limit
   then
     Some {|
       caller_meter_used := caller_meter_used meter + charge_usage charge;
       caller_meter_client_used :=
-        caller_meter_client_used meter + counted_usage rule charge
+        caller_meter_client_used meter + bound_usage rule charge
     |}
   else None.
 
@@ -553,6 +606,11 @@ Definition caller_run_counted_usage
   (charges : list (list meter_share)) : nat :=
   fold_right (fun charge total => counted_usage rule charge + total) 0 charges.
 
+Definition caller_run_bound_usage
+  (rule : limit_rule)
+  (charges : list (list meter_share)) : nat :=
+  fold_right (fun charge total => bound_usage rule charge + total) 0 charges.
+
 Lemma caller_meter_run_totals :
   forall rule limit charges meter final,
     caller_meter_run rule limit meter charges = Some final ->
@@ -560,7 +618,7 @@ Lemma caller_meter_run_totals :
       = caller_meter_used meter + caller_run_usage charges /\
     caller_meter_client_used final
       = caller_meter_client_used meter
-        + caller_run_counted_usage rule charges /\
+        + caller_run_bound_usage rule charges /\
     (caller_meter_client_used meter <= limit ->
      caller_meter_client_used final <= limit).
 Proof.
@@ -568,20 +626,20 @@ Proof.
   induction charges as [| charge rest IH]; intros meter final result.
   - cbn [caller_meter_run] in result.
     inversion result; subst; clear result.
-    cbn [caller_run_usage caller_run_counted_usage fold_right].
+    cbn [caller_run_usage caller_run_bound_usage fold_right].
     repeat split; lia.
   - cbn [caller_meter_run] in result.
     unfold reserve_caller_charge in result.
     destruct (Nat.leb (caller_meter_client_used meter
-                         + counted_usage rule charge) limit)
+                         + bound_usage rule charge) limit)
       eqn:fits; try discriminate.
     apply Nat.leb_le in fits.
     cbn beta iota in result.
     destruct (IH _ final result) as [used_total [client_total client_bound]].
     cbn [caller_meter_used caller_meter_client_used] in used_total,
       client_total, client_bound.
-    cbn [caller_run_usage caller_run_counted_usage fold_right].
-    unfold caller_run_usage, caller_run_counted_usage
+    cbn [caller_run_usage caller_run_bound_usage fold_right].
+    unfold caller_run_usage, caller_run_bound_usage
       in used_total, client_total.
     split; [lia |].
     split; [lia |].
@@ -596,9 +654,9 @@ Theorem caller_run_client_part_within_limit :
     caller_meter_run s11_limit_rule limit empty_caller_meter charges
       = Some final ->
     caller_meter_client_used final
-      = caller_run_counted_usage s11_limit_rule charges /\
+      = caller_run_bound_usage s11_limit_rule charges /\
     caller_meter_used final = caller_run_usage charges /\
-    caller_run_counted_usage s11_limit_rule charges <= limit.
+    caller_run_bound_usage s11_limit_rule charges <= limit.
 Proof.
   intros limit charges final result.
   destruct (caller_meter_run_totals s11_limit_rule limit charges
@@ -620,30 +678,30 @@ Qed.
 Lemma priced_owner_shares_count_nothing :
   forall extra charge,
     Forall (fun share => priced_owner_share share = true) extra ->
-    counted_usage s11_limit_rule (extra ++ charge)
-      = counted_usage s11_limit_rule charge.
+    bound_usage s11_limit_rule (extra ++ charge)
+      = bound_usage s11_limit_rule charge.
 Proof.
   intros extra charge priced.
   induction priced as [| share rest share_priced _ IH].
   - reflexivity.
   - assert (zero :
-      (if s11_limit_rule share then share_usage share else 0) = 0).
+      (if s11_limit_rule share then share_once_usage share else 0) = 0).
     { unfold s11_limit_rule.
       rewrite share_priced.
       reflexivity. }
-    change ((if s11_limit_rule share then share_usage share else 0)
-              + counted_usage s11_limit_rule (rest ++ charge)
-            = counted_usage s11_limit_rule charge).
+    change ((if s11_limit_rule share then share_once_usage share else 0)
+              + bound_usage s11_limit_rule (rest ++ charge)
+            = bound_usage s11_limit_rule charge).
     rewrite zero.
     exact IH.
 Qed.
 
-Lemma caller_meter_run_depends_on_counted_usage :
+Lemma caller_meter_run_depends_on_bound_usage :
   forall limit left right left_meter right_meter,
     caller_meter_client_used left_meter
       = caller_meter_client_used right_meter ->
-    map (counted_usage s11_limit_rule) left
-      = map (counted_usage s11_limit_rule) right ->
+    map (bound_usage s11_limit_rule) left
+      = map (bound_usage s11_limit_rule) right ->
     option_map caller_meter_client_used
       (caller_meter_run s11_limit_rule limit left_meter left)
     = option_map caller_meter_client_used
@@ -662,7 +720,7 @@ Proof.
     unfold reserve_caller_charge.
     rewrite same_client, same_charge.
     destruct (Nat.leb (caller_meter_client_used right_meter
-                         + counted_usage s11_limit_rule right_charge) limit).
+                         + bound_usage s11_limit_rule right_charge) limit).
     + cbn beta iota.
       apply IH.
       * reflexivity.
@@ -671,20 +729,20 @@ Proof.
 Qed.
 
 (* The decision of the meter and the counted part never depend on the
-   priced owner work: two runs whose charges count the same usage under
-   the S11 rule both succeed with the same counted part or both end
+   priced owner work: two runs whose charges have the same bound usage
+   under the S11 rule both succeed with the same counted part or both end
    denied, whatever priced owner shares they hold. *)
 Theorem caller_run_ignores_priced_owner_usage :
   forall limit left right,
-    map (counted_usage s11_limit_rule) left
-      = map (counted_usage s11_limit_rule) right ->
+    map (bound_usage s11_limit_rule) left
+      = map (bound_usage s11_limit_rule) right ->
     option_map caller_meter_client_used
       (caller_meter_run s11_limit_rule limit empty_caller_meter left)
     = option_map caller_meter_client_used
         (caller_meter_run s11_limit_rule limit empty_caller_meter right).
 Proof.
   intros limit left right same_counts.
-  apply caller_meter_run_depends_on_counted_usage.
+  apply caller_meter_run_depends_on_bound_usage.
   - reflexivity.
   - exact same_counts.
 Qed.
@@ -699,7 +757,7 @@ Lemma share_usage_splits :
       = (if client_share share then share_usage share else 0)
         + (if zero_priced_owner_share share then share_usage share else 0).
 Proof.
-  intros [usage owner price].
+  intros [usage owner price units].
   unfold client_share, zero_priced_owner_share, priced_owner_share,
     s11_limit_rule.
   cbn [share_usage share_is_owner share_price].
@@ -742,41 +800,157 @@ Proof.
     split; lia.
 Qed.
 
+(* The usage of a counted share is its units times its once-usage, and
+   its units are at most the cap. *)
+Definition units_within (units_cap : nat) (share : meter_share) : Prop :=
+  share_usage share = share_units share * share_once_usage share /\
+  share_units share <= units_cap.
+
+Lemma counted_usage_within_units_cap :
+  forall rule units_cap charge,
+    (forall share, In share charge -> rule share = true ->
+       units_within units_cap share) ->
+    counted_usage rule charge <= units_cap * bound_usage rule charge.
+Proof.
+  intros rule units_cap charge.
+  induction charge as [| share rest IH]; intros within.
+  - cbn. lia.
+  - specialize (IH (fun share' inside selected =>
+                      within share' (or_intror inside) selected)).
+    unfold counted_usage, bound_usage in *.
+    cbn [fold_right].
+    destruct (rule share) eqn:selected; cbn beta iota.
+    + destruct (within share (or_introl eq_refl) selected)
+        as [exact_usage units_capped].
+      rewrite exact_usage.
+      assert (share_units share * share_once_usage share
+                <= units_cap * share_once_usage share)
+        by (apply Nat.mul_le_mono_r; exact units_capped).
+      rewrite Nat.mul_add_distr_l.
+      lia.
+    + rewrite Nat.mul_add_distr_l.
+      lia.
+Qed.
+
+Lemma caller_run_counted_within_units_cap :
+  forall rule units_cap charges,
+    (forall charge share, In charge charges -> In share charge ->
+       rule share = true -> units_within units_cap share) ->
+    caller_run_counted_usage rule charges
+      <= units_cap * caller_run_bound_usage rule charges.
+Proof.
+  intros rule units_cap charges.
+  induction charges as [| charge rest IH]; intros within.
+  - cbn. lia.
+  - specialize (IH (fun charge' share inside_rest =>
+                      within charge' share (or_intror inside_rest))).
+    pose proof (counted_usage_within_units_cap rule units_cap charge
+                  (fun share inside selected =>
+                     within charge share (or_introl eq_refl) inside selected))
+      as charge_within.
+    unfold caller_run_counted_usage, caller_run_bound_usage in *.
+    cbn [fold_right].
+    rewrite Nat.mul_add_distr_l.
+    lia.
+Qed.
+
 (* The total work of a successful run is the caller's own work, the owner
-   work at price 0 and the priced owner work. The first two count for the
-   caller and stay within its limit, so the total work never exceeds the
-   limit plus the priced owner work, which the owner budgets bound. *)
+   work at price 0 and the priced owner work. The once-usage of the first
+   two counts for the caller and stays within its limit. Their whole usage
+   is at most the units cap times the limit, so the total work never
+   exceeds the units cap times the limit plus the priced owner work, which
+   the owner budgets bound. With a cap of 1 this is the bound before
+   R-17. *)
 Theorem caller_run_total_work_bounded :
-  forall limit charges final,
+  forall limit units_cap charges final,
+    (forall charge share, In charge charges -> In share charge ->
+       s11_limit_rule share = true -> units_within units_cap share) ->
     caller_meter_run s11_limit_rule limit empty_caller_meter charges
       = Some final ->
     caller_meter_used final
       = caller_run_counted_usage client_share charges
         + caller_run_counted_usage zero_priced_owner_share charges
         + caller_run_counted_usage priced_owner_share charges /\
-    caller_run_counted_usage client_share charges
-      + caller_run_counted_usage zero_priced_owner_share charges <= limit /\
+    caller_run_bound_usage s11_limit_rule charges <= limit /\
     caller_meter_used final
-      <= limit + caller_run_counted_usage priced_owner_share charges.
+      <= units_cap * limit + caller_run_counted_usage priced_owner_share charges.
 Proof.
-  intros limit charges final result.
+  intros limit units_cap charges final capped result.
   destruct (caller_run_client_part_within_limit limit charges final result)
     as [_ [used_total within]].
   destruct (caller_run_usage_splits charges) as [usage_split counted_split].
-  rewrite counted_split in within.
+  pose proof (caller_run_counted_within_units_cap s11_limit_rule units_cap
+                charges capped) as counted_within.
+  assert (units_cap * caller_run_bound_usage s11_limit_rule charges
+            <= units_cap * limit)
+    by (apply Nat.mul_le_mono_l; exact within).
   split; [lia |].
-  split; lia.
+  split; [exact within |].
+  lia.
+Qed.
+
+Lemma bound_usage_monotone :
+  forall (pays rule : limit_rule) charge,
+    (forall share, pays share = true -> rule share = true) ->
+    bound_usage pays charge <= bound_usage rule charge.
+Proof.
+  intros pays rule charge narrower.
+  induction charge as [| share rest IH].
+  - cbn. lia.
+  - unfold bound_usage in *.
+    cbn [fold_right].
+    destruct (pays share) eqn:paid; cbn beta iota.
+    + rewrite (narrower share paid).
+      cbn beta iota.
+      lia.
+    + destruct (rule share); cbn beta iota; lia.
+Qed.
+
+Lemma caller_run_bound_usage_monotone :
+  forall (pays rule : limit_rule) charges,
+    (forall share, pays share = true -> rule share = true) ->
+    caller_run_bound_usage pays charges <= caller_run_bound_usage rule charges.
+Proof.
+  intros pays rule charges narrower.
+  induction charges as [| charge rest IH].
+  - cbn. lia.
+  - pose proof (bound_usage_monotone pays rule charge narrower) as charge_le.
+    unfold caller_run_bound_usage in *.
+    cbn [fold_right].
+    lia.
+Qed.
+
+(* Settlement charges each payer the weight times the quantity of each
+   region it pays once (F:343, F:345), which is the once-usage of the
+   share. A payer pays only shares that the limit counts, so its charge in
+   a successful run is at most the limit. *)
+Theorem caller_run_each_payer_within_limit :
+  forall limit charges final (pays : limit_rule),
+    (forall share, pays share = true -> s11_limit_rule share = true) ->
+    caller_meter_run s11_limit_rule limit empty_caller_meter charges
+      = Some final ->
+    caller_run_bound_usage pays charges <= limit.
+Proof.
+  intros limit charges final pays narrower result.
+  destruct (caller_run_client_part_within_limit limit charges final result)
+    as [_ [_ within]].
+  pose proof (caller_run_bound_usage_monotone pays s11_limit_rule charges
+                narrower).
+  lia.
 Qed.
 
 (* Shares for the controls. *)
 Definition client_unit_share (usage : nat) : meter_share :=
-  {| share_usage := usage; share_is_owner := false; share_price := 1 |}.
+  {| share_usage := usage; share_is_owner := false; share_price := 1;
+     share_units := 1 |}.
 
 Definition priced_owner_unit_share (usage : nat) : meter_share :=
-  {| share_usage := usage; share_is_owner := true; share_price := 1 |}.
+  {| share_usage := usage; share_is_owner := true; share_price := 1;
+     share_units := 1 |}.
 
 Definition zero_priced_owner_unit_share (usage : nat) : meter_share :=
-  {| share_usage := usage; share_is_owner := true; share_price := 0 |}.
+  {| share_usage := usage; share_is_owner := true; share_price := 0;
+     share_units := 1 |}.
 
 (* Control 1: a fee-only caller with limit 1 runs a charge with its own
    work 1 and a priced owner share 3. The S11 rule grants it, with total
@@ -796,15 +970,37 @@ Qed.
    an owner share 1 at price 0. The S11 rule denies the run, because the
    owner work at price 0 counts for the caller. A rule that drops that
    work grants the run, and the conclusion of caller_run_total_work_bounded
-   fails for it: the caller's own work and the owner work at price 0 are 2,
-   above the limit 1. *)
+   fails for it: the bound usage of the caller's own work and the owner
+   work at price 0 is 2, above the limit 1. *)
 Theorem nc_uncounted_zero_price_work_exceeds_the_bound :
   let charges := [[client_unit_share 1; zero_priced_owner_unit_share 1]] in
   caller_meter_run s11_limit_rule 1 empty_caller_meter charges = None /\
   caller_meter_run client_only_limit_rule 1 empty_caller_meter charges
     = Some {| caller_meter_used := 2; caller_meter_client_used := 1 |} /\
-  1 < caller_run_counted_usage client_share charges
-        + caller_run_counted_usage zero_priced_owner_share charges.
+  1 < caller_run_bound_usage s11_limit_rule charges.
+Proof.
+  cbv zeta.
+  split; [reflexivity |].
+  split; [reflexivity |].
+  cbv.
+  lia.
+Qed.
+
+(* Control 3 (R-17): a units-multiplied count refuses a run that fits
+   every payer's commitment. A client share of a region with two leaves has
+   the usage 2 and the once-usage 1. At limit 1 the S11 rule grants the
+   run, each payer is charged 1, and the whole usage 2, which the count
+   before R-17 compared with the limit, is above it. *)
+Definition two_leaf_client_share : meter_share :=
+  {| share_usage := 2; share_is_owner := false; share_price := 1;
+     share_units := 2 |}.
+
+Theorem nc_units_multiplied_count_refuses_a_run_within_every_commitment :
+  let charges := [[two_leaf_client_share]] in
+  caller_meter_run s11_limit_rule 1 empty_caller_meter charges
+    = Some {| caller_meter_used := 2; caller_meter_client_used := 1 |} /\
+  caller_run_bound_usage client_share charges = 1 /\
+  1 < caller_run_counted_usage s11_limit_rule charges.
 Proof.
   cbv zeta.
   split; [reflexivity |].

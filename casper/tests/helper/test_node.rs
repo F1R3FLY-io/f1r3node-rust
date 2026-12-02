@@ -61,6 +61,9 @@ struct ShardSetup<'a> {
     /// Fixed by the constructor, not by a per-spec override: only
     /// `standalone_with_state_exporter` wants the exporter running.
     disable_state_exporter: bool,
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F11): the network
+    // has one node, so the node has no peer, as a production node started without a bootstrap.
+    standalone: bool,
 }
 
 /// Shard-conf overrides for a test network; `None` takes the shipped default.
@@ -74,10 +77,71 @@ pub struct ShardOverrides {
     pub finalization_rate: Option<i32>,
     pub deploy_admission:
         Option<block_storage::rust::deploy::key_value_deploy_storage::DeployPoolLimits>,
+    pub v6: Option<V6TestConfig>,
     /// Each node keeps its own RSpace, seeded with the genesis state, so it
     /// holds only the state roots it computed itself. Otherwise the nodes
     /// share one RSpace.
     pub own_rspace: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct V6TestConfig {
+    pub start_engine: bool,
+    pub max_user_deploys_per_block: Option<u32>,
+    pub retained_records: usize,
+    pub lag_threshold: Option<u64>,
+    pub audit_interval: Option<u64>,
+}
+
+impl Default for V6TestConfig {
+    fn default() -> Self {
+        V6TestConfig {
+            start_engine: true,
+            max_user_deploys_per_block: None,
+            retained_records: casper::rust::casper::V6_RETAINED_RECORDS_DEFAULT,
+            lag_threshold: None,
+            audit_interval: None,
+        }
+    }
+}
+
+fn v6_engine_for_test(
+    config: &V6TestConfig,
+    genesis: &BlockMessage,
+    runtime_manager: Arc<RuntimeManager>,
+    block_store: KeyValueBlockStore,
+    block_dag_storage: BlockDagKeyValueStorage,
+    deploy_storage: Arc<KeyValueDeployStorage>,
+) -> Arc<casper::rust::v6::V6Engine> {
+    // Added by the ca-canary merge of 2026-11-25 (DR-139 item 3, P2-03): as casper.rs does when it
+    // starts the engine, the shard runs protocol 6, so each later runtime registers
+    // `rho:rev:wallet`.
+    runtime_manager.set_protocol_v6(true);
+    let engine = casper::rust::v6::V6Engine::new(
+        genesis,
+        runtime_manager,
+        block_store,
+        block_dag_storage,
+        deploy_storage,
+        config
+            .lag_threshold
+            .unwrap_or_else(casper::rust::casper_conf::default_v6_execution_lag_threshold),
+        casper::rust::casper_conf::default_v6_fallback_distance(),
+        casper::rust::v6::resource_policy::ShardResourcePolicy::default(),
+        config.retained_records,
+        config
+            .audit_interval
+            .unwrap_or(casper::rust::v6::conservation::CONSERVATION_AUDIT_INTERVAL_DEFAULT),
+        casper::rust::casper::DEPLOY_LIFESPAN_DEFAULT,
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 6; step 5): the executor and the
+        // screen read the meter policy at their first root.
+        None,
+    )
+    .expect("the v6 engine opens its executor state");
+    if config.start_engine {
+        engine.start();
+    }
+    engine
 }
 
 /// Copies every RSpace store of `from_scope` into `to_scope`.
@@ -240,26 +304,32 @@ impl TestNode {
         })?;
 
         // Create block using block_creator
-        // Changed by DR-99: a proposal takes the policy adopted at start.
-        // block_creator::create_with_approved_genesis(
-        //     self.casper.get_approved_block()?,
-        block_creator::create_with_adopted_policy(
-            self.casper.adopted_resource_policy.as_ref(),
-            self.casper.offered_funded_active,
-            &snapshot,
-            &validator,
-            None, // dummy_deploy_opt
-            self.deploy_storage.clone(),
-            self.rejected_deploy_buffer.clone(),
-            &self.runtime_manager.clone(),
-            &mut self.block_store.clone(),
-            if self.allow_empty_blocks {
-                casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty
-            } else {
-                casper::rust::blocks::proposer::proposer::DeploySelection::Standard
-            },
-        )
-        .await
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B, deletion-manifest.md section
+        // 1; keystone ruling; review F3 (a)): a node with the v6 engine builds its block with the
+        // engine, as proposer.rs does, and another node with dev's creator, as dev and 3c5d4fe4c
+        // do. The branch's creator of offered blocks retires. It was:
+        // git show 14b867d52:casper/tests/helper/test_node.rs | sed -n '243,262p'
+        let selection = if self.allow_empty_blocks {
+            casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty
+        } else {
+            casper::rust::blocks::proposer::proposer::DeploySelection::Standard
+        };
+        match self.casper.v6.clone() {
+            Some(engine) => engine.create_block(&snapshot, &validator, selection).await,
+            None => {
+                block_creator::create(
+                    &snapshot,
+                    &validator,
+                    None, // dummy_deploy_opt
+                    self.deploy_storage.clone(),
+                    self.rejected_deploy_buffer.clone(),
+                    &self.runtime_manager.clone(),
+                    &mut self.block_store.clone(),
+                    selection,
+                )
+                .await
+            }
+        }
     }
 
     /// Creates a block with the given deploys, assuming success (equivalent to Scala createBlockUnsafe, line 242-255).
@@ -835,6 +905,50 @@ impl TestNode {
         Ok(nodes.into_iter().next().unwrap())
     }
 
+    pub async fn create_v6_network(
+        genesis: GenesisContext,
+        network_size: usize,
+    ) -> Result<Vec<TestNode>, CasperError> {
+        Self::create_v6_network_with(genesis, network_size, V6TestConfig::default()).await
+    }
+
+    pub async fn create_v6_network_with_block_deploys(
+        genesis: GenesisContext,
+        network_size: usize,
+        max_user_deploys_per_block: u32,
+    ) -> Result<Vec<TestNode>, CasperError> {
+        Self::create_v6_network_with(genesis, network_size, V6TestConfig {
+            max_user_deploys_per_block: Some(max_user_deploys_per_block),
+            ..V6TestConfig::default()
+        })
+        .await
+    }
+
+    pub async fn create_v6_network_driven(
+        genesis: GenesisContext,
+        network_size: usize,
+        lag_threshold: Option<u64>,
+    ) -> Result<Vec<TestNode>, CasperError> {
+        Self::create_v6_network_with(genesis, network_size, V6TestConfig {
+            start_engine: false,
+            lag_threshold,
+            ..V6TestConfig::default()
+        })
+        .await
+    }
+
+    pub async fn create_v6_network_with(
+        genesis: GenesisContext,
+        network_size: usize,
+        config: V6TestConfig,
+    ) -> Result<Vec<TestNode>, CasperError> {
+        Self::create_network_with_overrides(genesis, network_size, ShardOverrides {
+            v6: Some(config),
+            ..Default::default()
+        })
+        .await
+    }
+
     /// Creates a network of TestNodes
     pub async fn create_network(
         genesis: GenesisContext,
@@ -991,6 +1105,9 @@ impl TestNode {
                     genesis: &genesis_context,
                     overrides: &overrides,
                     disable_state_exporter,
+                    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix
+                    // F11).
+                    standalone: n == 1,
                 },
             )
             .await;
@@ -1025,10 +1142,13 @@ impl TestNode {
         bootstrap_peer: Option<PeerNode>,
         setup: ShardSetup<'_>,
     ) -> TestNode {
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F11): the
+        // setup also says whether the node is alone. The pattern held only the first three fields.
         let ShardSetup {
             genesis: genesis_context,
             overrides,
             disable_state_exporter,
+            standalone,
         } = setup;
         let genesis = genesis_context.genesis_block.clone();
         let synchrony_constraint_threshold =
@@ -1040,6 +1160,14 @@ impl TestNode {
         let deploy_lifespan = overrides.deploy_lifespan;
         let finalization_rate = overrides.finalization_rate;
         let deploy_admission = overrides.deploy_admission.unwrap_or_default();
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B, deletion-manifest.md section
+        // 1; keystone ruling): a node whose genesis is protocol 6 builds the v6 engine, as
+        // casper.rs starts the engine for a protocol-6 approved block; a test passes `v6` for other
+        // engine settings. It was `let v6_config = overrides.v6.clone();`.
+        let v6_config = overrides.v6.clone().or_else(|| {
+            (genesis.header.version == casper::rust::v6::resource_policy::PROTOCOL_V6)
+                .then(V6TestConfig::default)
+        });
 
         let tle = Arc::new(TransportLayerTestImpl::new(test_network.clone()));
         let tls =
@@ -1108,6 +1236,15 @@ impl TestNode {
             Genesis::default_mergeable_tags_arc(),
             rholang::rust::interpreter::external_services::ExternalServices::noop(),
         );
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 30, ruling O3; step 5): a node
+        // whose genesis is protocol 6 sets the protocol flag when it is created, as casper.rs does
+        // from the approved block, so each runtime registers `rho:rev:wallet`.
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B, deletion-manifest.md section
+        // 1; keystone ruling): every protocol-6 genesis now builds the engine (`v6_config` above).
+        // The text of ruling O3 ended: "The engine is still built only for a v6 configuration."
+        if genesis.header.version == casper::rust::v6::resource_policy::PROTOCOL_V6 {
+            runtime_manager.set_protocol_v6(true);
+        }
         let connections_cell = ConnectionsCell::new();
         let _clique_oracle = CliqueOracleImpl;
         let estimator = Estimator::apply();
@@ -1164,12 +1301,12 @@ impl TestNode {
             floor_seed: None,
             sigs: vec![],
         };
-        let epoch_length = runtime_manager
+        let consensus_parameters = runtime_manager
             .get_consensus_parameters(&genesis.body.state.post_state_hash)
             .await
             .expect("consensus parameters read from the test genesis")
-            .expect("test genesis exposes getConsensusParameters")
-            .epoch_length;
+            .expect("test genesis exposes getConsensusParameters");
+        let epoch_length = consensus_parameters.epoch_length;
         let shard_conf = CasperShardConf {
             fault_tolerance_threshold: 0.1,
             fault_tolerance_threshold_ppm: 100_000,
@@ -1194,12 +1331,35 @@ impl TestNode {
             epoch_length,
             quarantine_length: 20000,
             min_phlo_price: (1).into(),
+            max_phlo_limit: consensus_parameters.max_phlo_limit,
             deploy_heartbeat_wake_enabled: false, // Disabled to prevent deploy loss
-            disable_validator_progress_check: false,
+            // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F11): a
+            // node without a peer skips the progress check, as casper_launch.rs sets it for a
+            // standalone node (`disable_validator_progress_check: standalone`). A protocol-6 block
+            // has no system deploy, so an empty one is never the heartbeat block that validate.rs
+            // exempts, and the only validator of a one-node network can make progress only with
+            // its own empty blocks (v6_network.rs `records_of`). It was
+            // `disable_validator_progress_check: false,`.
+            disable_validator_progress_check: standalone,
             enable_mergeable_channel_gc: false, // Keep mergeable data unless GC is explicitly enabled
             mergeable_channels_gc_depth_buffer: 10,
+            v6_order_then_execute: v6_config.is_some(),
+            max_user_deploys_per_block: v6_config
+                .as_ref()
+                .and_then(|config| config.max_user_deploys_per_block)
+                .unwrap_or(CasperShardConf::new().max_user_deploys_per_block),
             ..CasperShardConf::new()
         };
+        let v6_engine = v6_config.as_ref().map(|config| {
+            v6_engine_for_test(
+                config,
+                &genesis,
+                Arc::new(runtime_manager.clone()),
+                block_store.clone(),
+                block_dag_storage.clone(),
+                deploy_storage.clone(),
+            )
+        });
 
         // DR-99: the harness adopts the genesis policy once, as hash_set_casper
         // does. A shard configuration that differs from the genesis policy
@@ -1238,6 +1398,7 @@ impl TestNode {
             ),
             deploy_storage: deploy_storage.clone(),
             shard_conf,
+            v6: v6_engine.clone(),
         };
         let casper_impl = MultiParentCasperImpl {
             observer: finalization.observer.clone(),
@@ -1258,7 +1419,7 @@ impl TestNode {
                 .find_genesis_resource_policy(&genesis.body.state.post_state_hash)
                 .await
                 .expect("test genesis resource policy query must succeed")
-                .is_some_and(|policy| policy.offered_funded_v6_active()),
+                .is_some_and(|policy| policy.schedule.offered_funded_v6_active()),
             adopted_resource_policy,
             effective_anchor: std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0)),
             finalizer: casper::rust::engine::multi_parent_casper::Finalizer::start(finalization),
@@ -1267,6 +1428,7 @@ impl TestNode {
             active_validators_cache: std::sync::Arc::new(tokio::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),
+            v6: v6_engine,
             judged_twins: std::sync::Arc::new(
                 casper::rust::util::bounded_cache::BoundedCache::new(
                     MultiParentCasperImpl::MAX_JUDGED_TWINS,

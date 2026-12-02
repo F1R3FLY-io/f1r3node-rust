@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc db6eb3af800ba09c293af2285cd2f6817f74c49a4f819a5dda44fc0bbeefbdf7 # shrinks to ops = [ViewContinuations([2, 1]), RetireMatch { channels: [1, 2], persistent: false }]
+cc 2679de8a70a6ba59654ddc1813b942b3ffd2f52aba50361934efb0a45d615953 # shrinks to ops = [Consume { channels: [2, 2], body: 0, persist: true, peek: true }, Consume { channels: [2, 2], body: 0, persist: true, peek: true }]

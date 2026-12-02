@@ -112,20 +112,36 @@ async fn hash_set_casper_should_handle_multi_parent_blocks_correctly() {
     assert!(nodes[1].contains(&multiparent_block.block_hash));
     assert_eq!(multiparent_block.body.rejected_deploys.len(), 0);
 
-    let data0 = rspace_util::get_data_at_public_channel_block(
-        &multiparent_block,
-        0,
-        &nodes[0].runtime_manager,
-    )
-    .await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P11): the body of a
+    // protocol-6 block holds the root that it attests, the state before its own deploys. The engine
+    // executes the multi-parent block after both of its parents, so the effects of block0 and block1
+    // are at the post-state root of the multi-parent block's record. It was:
+    // let data0 = rspace_util::get_data_at_public_channel_block(
+    //     &multiparent_block,
+    //     0,
+    //     &nodes[0].runtime_manager,
+    // )
+    // .await;
+    // assert_eq!(data0, vec!["0"]);
+    //
+    // let data1 = rspace_util::get_data_at_public_channel_block(
+    //     &multiparent_block,
+    //     1,
+    //     &nodes[1].runtime_manager,
+    // )
+    // .await;
+    // assert_eq!(data1, vec!["1"]);
+    let multiparent_root =
+        crate::helper::v6_network::record_post_root(&mut nodes, &multiparent_block.block_hash)
+            .await;
+    let data0 =
+        rspace_util::get_data_at_public_channel(&multiparent_root, 0, &nodes[0].runtime_manager)
+            .await;
     assert_eq!(data0, vec!["0"]);
 
-    let data1 = rspace_util::get_data_at_public_channel_block(
-        &multiparent_block,
-        1,
-        &nodes[1].runtime_manager,
-    )
-    .await;
+    let data1 =
+        rspace_util::get_data_at_public_channel(&multiparent_root, 1, &nodes[1].runtime_manager)
+            .await;
     assert_eq!(data1, vec!["1"]);
 
     // Under deploy-inclusion leadership only the leader may package deploy2, and
@@ -168,9 +184,15 @@ async fn hash_set_casper_should_handle_multi_parent_blocks_correctly() {
     }
     let deploy2_block = deploy2_block.expect("deploy2 should be packaged by the inclusion leader");
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P11): the read is at
+    // the post-state root of the record of the block that carries deploy2. It was:
+    // let data2 =
+    //     rspace_util::get_data_at_public_channel_block(&deploy2_block, 2, &nodes[0].runtime_manager)
+    //         .await;
+    let deploy2_root =
+        crate::helper::v6_network::record_post_root(&mut nodes, &deploy2_block.block_hash).await;
     let data2 =
-        rspace_util::get_data_at_public_channel_block(&deploy2_block, 2, &nodes[0].runtime_manager)
-            .await;
+        rspace_util::get_data_at_public_channel(&deploy2_root, 2, &nodes[0].runtime_manager).await;
     assert_eq!(data2, vec!["2"]);
 }
 
@@ -318,110 +340,12 @@ new getBlockData(`rho:block:data`), stdout(`rho:io:stdout`), tCh in {
     let _b2n2 = nodes[1].create_block(&[reg]).await.unwrap();
 }
 
-// Ported from the Scala `MultiParentCasperMergeSpec`, where it was `ignore`d.
-// The Scala design refused to merge conflicting blocks, so the child had a
-// single parent. The Rust multi-parent design instead links every validator's
-// latest message as a parent and resolves the conflict by rejecting one of the
-// conflicting deploys (asserted below via `rejected_deploys`).
-#[tokio::test]
-async fn hash_set_casper_should_not_merge_blocks_that_touch_the_same_channel_involving_joins() {
-    let genesis = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(
-            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(3)),
-        ))
-        .await
-        .expect("Failed to build genesis");
-
-    let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)
-        .await
-        .unwrap();
-
-    let shard_id = genesis.genesis_block.shard_id.clone();
-
-    let deploy0 = construct_deploy::source_deploy(
-        "@1!(47)".to_string(),
-        1,
-        None,
-        None,
-        Some(construct_deploy::DEFAULT_SEC2.clone()),
-        None,
-        Some(shard_id.clone()),
-    )
-    .unwrap();
-
-    let deploy1 = construct_deploy::source_deploy(
-        "for(@x <- @1 & @y <- @2){ @1!(x) }".to_string(),
-        2,
-        None,
-        None,
-        None,
-        None,
-        Some(shard_id.clone()),
-    )
-    .unwrap();
-
-    let deploy2 = construct_deploy::basic_deploy_data(2, None, Some(shard_id.clone())).unwrap();
-
-    let deploys = [deploy0, deploy1, deploy2];
-
-    let block0 = nodes[0]
-        .add_block_from_deploys(&[deploys[0].clone()])
-        .await
-        .unwrap();
-
-    let block1 = nodes[1]
-        .add_block_from_deploys(&[deploys[1].clone()])
-        .await
-        .unwrap();
-
-    let nodes_refs: Vec<&mut TestNode> = nodes.iter_mut().collect();
-    TestNode::propagate(&mut nodes_refs.into_iter().collect::<Vec<_>>())
-        .await
-        .unwrap();
-
-    let single_parent_block = nodes[0]
-        .add_block_from_deploys(&[deploys[2].clone()])
-        .await
-        .unwrap();
-
-    nodes[1]
-        .pump_until_knows(&single_parent_block.block_hash)
-        .await
-        .unwrap();
-
-    // Under multi-parent merging, a proposed block links the latest message of
-    // every bonded validator as a parent. The genesis is bonded to three
-    // validators but only two nodes exist; the third's slot holds the genesis
-    // placeholder, which is abstained, so the parents are block0 and block1.
-    assert_eq!(single_parent_block.header.parents_hash_list.len(), 2);
-    assert!(single_parent_block
-        .header
-        .parents_hash_list
-        .contains(&block0.block_hash));
-    assert!(single_parent_block
-        .header
-        .parents_hash_list
-        .contains(&block1.block_hash));
-
-    // block0 (`@1!(47)`) produces on channel @1, while block1
-    // (`for(@x <- @1 & @y <- @2){ @1!(x) }`) consumes from @1 through a join.
-    // The two blocks therefore conflict on @1, so their effects must NOT be
-    // merged together: conflict resolution rejects exactly one of the two
-    // conflicting deploys (observed: block0's `@1!(47)` producer), so the
-    // volatile join never fires. This is the multi-parent-merge analogue of the
-    // original Scala expectation that the blocks are "not merged" — contrast the
-    // non-conflicting multi-parent case above, whose merge block carries an
-    // empty `rejected_deploys`.
-    assert_eq!(single_parent_block.body.rejected_deploys.len(), 1);
-    let rejected_sig = &single_parent_block.body.rejected_deploys[0].sig;
-    assert!(
-        *rejected_sig == deploys[0].sig || *rejected_sig == deploys[1].sig,
-        "the rejected deploy must be one of the two conflicting deploys (the @1 producer or the @1 & @2 join)"
-    );
-
-    assert!(nodes[0].contains(&single_parent_block.block_hash));
-    assert!(nodes[1].knows_about(&single_parent_block.block_hash));
-}
+// Retired by the ca-canary merge of 2026-11-28 (the user's ruling of 2026-11-30, "Remove all 18"; removals.tsv row R1):
+// `hash_set_casper_should_not_merge_blocks_that_touch_the_same_channel_involving_joins`, which checks
+// that the merge of two conflicting blocks rejects one deploy. A protocol-6 block carries no rejected
+// deploys (v6/validity.rs), and deploys in different blocks run in one linear order (v6/linearizer.rs).
+// Restore:
+// sed -n '343,446p' ~/.claude/plans/ca-merge-post-window-pre-removal/casper__tests__batch1__multi_parent_casper_merge_spec.rs
 
 /// This test verifies the determinism fix for LCA computation and merge ordering.
 /// Before the fix, validators could compute different post-states for the same

@@ -7,6 +7,12 @@ use std::collections::HashMap;
 
 use casper::rust::api::block_api::BlockAPI;
 use casper::rust::util::construct_deploy::{DEFAULT_PUB, DEFAULT_PUB2, DEFAULT_SEC};
+// Added by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F33): the phlo limit
+// of the exploratory deploy, which the real deploy signs.
+use casper::rust::util::rholang::runtime_manager::ExploratoryDeployConfig;
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the post-root
+// of a protocol-6 record.
+use casper::rust::v6::record::ExecutionRecord;
 use crypto::rust::public_key::PublicKey;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GDeployId, Par};
@@ -128,12 +134,18 @@ async fn exploratory_deploy_should_get_data_from_read_only_node() {
         .expect("n1 should create and propagate b1");
 
     // b2: n1 creates block with produceDeploy(0) and propagates to all
-    let b2 = TestNode::propagate_block_at_index(&mut nodes, 0, &[produce_deploy_0])
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): b2 named
+    // a block that the retired check of the last finalized block expected (below). The line was
+    // `let b2 = TestNode::propagate_block_at_index(&mut nodes, 0, &[produce_deploy_0])`.
+    let _b2 = TestNode::propagate_block_at_index(&mut nodes, 0, &[produce_deploy_0])
         .await
         .expect("n1 should create and propagate b2");
 
     // b3: n2 creates block with produceDeploy(1) and propagates to all
-    let b3 = TestNode::propagate_block_at_index(&mut nodes, 1, &[produce_deploy_1])
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): b3 named
+    // a block that the retired check of the last finalized block expected (below). The line was
+    // `let b3 = TestNode::propagate_block_at_index(&mut nodes, 1, &[produce_deploy_1])`.
+    let _b3 = TestNode::propagate_block_at_index(&mut nodes, 1, &[produce_deploy_1])
         .await
         .expect("n2 should create and propagate b3");
 
@@ -143,78 +155,54 @@ async fn exploratory_deploy_should_get_data_from_read_only_node() {
         .await
         .expect("n3 should create and propagate b4");
 
-    // Get the read-only node (index 3)
-    let read_only_node = &nodes[3];
-
-    // Use node's existing engine_cell instead of creating a new one
-    // This ensures we use the same casper instance that processed the blocks
-    let engine_cell = &read_only_node.engine_cell;
-
-    // Run exploratory deploy to retrieve stored data
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): an
+    // unpinned read serves the post-state of the last finalized block (block_api.rs
+    // `exploratory_deploy`), and the pre-state and the post-state of a protocol-6 block are the
+    // root that its proposer attests (engine.rs `create_block`). That root holds b1's effect once a
+    // block that attests a root at or after b1 in the order is finalized, so the validators propose
+    // empty blocks in turn until the read-only node reads the data. Which block is then finalized
+    // depends on the order, so the check that the last finalized block is b2 or b3 retires. It was:
+    // git show 14b867d52:casper/tests/api/exploratory_deploy_api_test.rs | sed -n '146,218p'
     let exploratory_term = r#"new return in { for (@data <- @"store") { return!(data) } }"#;
-
-    let result = BlockAPI::exploratory_deploy(
-        engine_cell,
-        exploratory_term.to_string(),
-        None,  // block_hash: None reads the last finalized block post-state
-        false, // use_pre_state_hash
-        false, // dev_mode
-        None,  // deployer
-        Vec::new(),
-    )
-    .await;
-
-    // Verify result
-    match result {
-        Ok((pars, last_finalized_block, _cost)) => {
-            // Verify we got the stored data back
-            assert!(!pars.is_empty(), "Exploratory deploy should return data");
-
-            // The result should contain our stored data "data"
-            let result_str = format!("{:?}", pars);
-            assert!(
-                result_str.contains(stored_data),
-                "Result should contain stored data '{}', got: {:?}",
-                stored_data,
-                pars
-            );
-
-            // Verify last finalized block is in the expected finalized set.
-            // Depending on parent tie-breaks, either b2 or b3 can be the current LFB here.
-            let b2_hash_hex = hex::encode(&b2.block_hash);
-            let b3_hash_hex = hex::encode(&b3.block_hash);
-            let expected_lfb_hashes = [b2_hash_hex.clone(), b3_hash_hex.clone()];
-            if !expected_lfb_hashes.contains(&last_finalized_block.block_hash) {
-                let mut saw_expected_lfb = false;
-                for _ in 0..20 {
-                    tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
-                    let maybe_lfb = BlockAPI::last_finalized_block(engine_cell).await;
-                    if let Ok(lfb) = maybe_lfb {
-                        if let Some(block_info) = lfb.block_info {
-                            if expected_lfb_hashes.contains(&block_info.block_hash) {
-                                saw_expected_lfb = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-                assert!(
-                    saw_expected_lfb,
-                    "Last finalized block should eventually be one of {:?}. observed={}",
-                    expected_lfb_hashes, last_finalized_block.block_hash
-                );
-            }
-
-            tracing::info!(
-                "Exploratory deploy result: {:?}, LFB: {}",
-                pars,
-                last_finalized_block.block_hash
-            );
+    let mut round = 0;
+    let (pars, last_finalized_block) = loop {
+        let (pars, last_finalized_block, _cost) = BlockAPI::exploratory_deploy(
+            &nodes[3].engine_cell,
+            exploratory_term.to_string(),
+            None,  // block_hash: None reads the last finalized block post-state
+            false, // use_pre_state_hash
+            false, // dev_mode
+            None,  // deployer
+            Vec::new(),
+        )
+        .await
+        .expect("the exploratory deploy runs");
+        if !pars.is_empty() || round == 60 {
+            break (pars, last_finalized_block);
         }
-        Err(e) => {
-            panic!("Exploratory deploy failed: {:?}", e);
-        }
-    }
+        TestNode::propagate_block_at_index(&mut nodes, round % 3, &[])
+            .await
+            .expect("a validator proposes an empty block");
+        round += 1;
+    };
+
+    // Verify we got the stored data back
+    assert!(!pars.is_empty(), "Exploratory deploy should return data");
+
+    // The result should contain our stored data "data"
+    let result_str = format!("{:?}", pars);
+    assert!(
+        result_str.contains(stored_data),
+        "Result should contain stored data '{}', got: {:?}",
+        stored_data,
+        pars
+    );
+
+    tracing::info!(
+        "Exploratory deploy result: {:?}, LFB: {}",
+        pars,
+        last_finalized_block.block_hash
+    );
 }
 
 /// An unpinned exploratory read serves the last finalized block post-state, so
@@ -259,10 +247,9 @@ async fn unpinned_exploratory_read_does_not_see_unfinalized_state() {
     let b1 = TestNode::propagate_block_at_index(&mut nodes, 0, &[put_data_deploy])
         .await
         .expect("n1 should create and propagate b1");
-    assert!(
-        !b1.body.deploys[0].is_failed(),
-        "the deploy must succeed for this test to be about visibility"
-    );
+    // Moved by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the check
+    // that the deploy succeeded follows the unpinned read, on the record of b1 (below). It was:
+    // git show 14b867d52:casper/tests/api/exploratory_deploy_api_test.rs | sed -n '262,265p'
 
     let engine_cell = &nodes[3].engine_cell;
     let exploratory_term = r#"new return in { for (@data <- @"store") { return!(data) } }"#;
@@ -290,22 +277,36 @@ async fn unpinned_exploratory_read_does_not_see_unfinalized_state() {
         unpinned_pars
     );
 
-    let (pinned_pars, pinned_block, _cost) = BlockAPI::exploratory_deploy(
-        engine_cell,
-        exploratory_term.to_string(),
-        Some(hex::encode(&b1.block_hash)),
-        false,
-        false,
-        None,
-        Vec::new(),
-    )
-    .await
-    .expect("pinned exploratory deploy should succeed");
-
-    assert_eq!(pinned_block.block_hash, hex::encode(&b1.block_hash));
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // pre-state and the post-state of a protocol-6 block are the root that its proposer attests
+    // (engine.rs `create_block`), so a read pinned to b1 does not show b1's effect. The control is
+    // the record of b1, which the engines fix once a finalizing stake orders b1 (v6_network.rs
+    // records_of; the validators propose, the read-only node cannot): the deploy completed, and a
+    // dry run at the post-root of the record sees its effect. It was:
+    // git show 14b867d52:casper/tests/api/exploratory_deploy_api_test.rs | sed -n '293,311p'
+    let record = crate::helper::v6_network::records_of(&mut nodes[..3], &b1.block_hash)
+        .await
+        .remove(0);
+    assert!(
+        record.executed().iter().all(|run| {
+            run.outcome == casper::rust::v6::block_record::EnvelopeOutcome::Completed
+        }),
+        "the deploy must succeed for this test to be about visibility"
+    );
+    let (pinned_pars, _cost) = nodes[0]
+        .runtime_manager
+        .play_exploratory_dry_run(
+            exploratory_term.to_string(),
+            record.post_root(),
+            None,
+            nodes[0].adopted_policy(),
+            Vec::new(),
+        )
+        .await
+        .expect("the dry run at the post-root of b1's record runs");
     assert!(
         format!("{:?}", pinned_pars).contains(stored_data),
-        "a read pinned to b1 must see b1's effect, got: {:?}",
+        "the post-root of b1's record must hold b1's effect, got: {:?}",
         pinned_pars
     );
 }
@@ -419,39 +420,77 @@ async fn estimate_cost_with_deployer_matches_real_deploy_cost() {
     // The RevAddress is derived from the deployer's identity via deployerId,
     // so the execution path and cost depend on who the deployer is.
     // DEFAULT_SEC has a genesis vault with 9M balance.
+    // Changed by the ca-canary merge of 2026-12-01 (DR-139 item 13 (h); decision 70, FX-11
+    // decision 2 as amended): on protocol 6 the vault facade (SystemVaultV6.rho) answers
+    // `findOrCreate` with the same read-only vault object for every owner that `rho:rev:wallet`
+    // accepts, and it refuses a vault `transfer` and `deployerAuthKey` for every deployer. The
+    // term below therefore did the same work under every key and moved no REV. Its cost differed
+    // only by the stored bytes of the deployer's Base58 vault address, 53 or 54 characters, and
+    // the exploratory key is random in each process (runtime.rs `exploratory_key_pair`), so step 6
+    // passed in about half of the runs (lane CF2: 7 of 16 runs; without the key 127356 against
+    // 127364 when it passed). Decision 70 moves REV with `rho:rev:wallet` at the top level of the
+    // payer's own deployment, as `vault_transfer_target_test.rs` does. The funded wallet of
+    // DEFAULT_PUB moves 100 and writes two token cells. The wallet of the ephemeral key holds
+    // nothing, so the same transfer is refused and writes nothing. It was:
+    // let vault_transfer_term = r#"
+    //     new
+    //         rl(`rho:registry:lookup`), SystemVaultCh,
+    //         deployerId(`rho:system:deployerId`),
+    //         vaultAddressOps(`rho:vault:address`),
+    //         vaultAddrCh, vaultCh, targetVaultCh, authKeyCh, ret
+    //     in {
+    //         rl!(`rho:vault:system`, *SystemVaultCh) |
+    //         for (@(_, SystemVault) <- SystemVaultCh) {
+    //             vaultAddressOps!("fromDeployerId", *deployerId, *vaultAddrCh) |
+    //             for (@vaultAddr <- vaultAddrCh) {
+    //                 @SystemVault!("findOrCreate", vaultAddr, *vaultCh) |
+    //                 @SystemVault!("findOrCreate", "1111111111111111111111111111111111111111111111111111", *targetVaultCh) |
+    //                 @SystemVault!("deployerAuthKey", *deployerId, *authKeyCh) |
+    //                 for (@(true, vault) <- vaultCh & @(true, _) <- targetVaultCh & key <- authKeyCh) {
+    //                     @vault!("transfer", "1111111111111111111111111111111111111111111111111111", 100, *key, *ret)
+    //                 }
+    //             }
+    //         }
+    //     }
+    // "#;
     let vault_transfer_term = r#"
         new
-            rl(`rho:registry:lookup`), SystemVaultCh,
-            deployerId(`rho:system:deployerId`),
-            vaultAddressOps(`rho:vault:address`),
-            vaultAddrCh, vaultCh, targetVaultCh, authKeyCh, ret
+            w(`rho:rev:wallet`), deployerId(`rho:system:deployerId`), target, ret
         in {
-            rl!(`rho:vault:system`, *SystemVaultCh) |
-            for (@(_, SystemVault) <- SystemVaultCh) {
-                vaultAddressOps!("fromDeployerId", *deployerId, *vaultAddrCh) |
-                for (@vaultAddr <- vaultAddrCh) {
-                    @SystemVault!("findOrCreate", vaultAddr, *vaultCh) |
-                    @SystemVault!("findOrCreate", "1111111111111111111111111111111111111111111111111111", *targetVaultCh) |
-                    @SystemVault!("deployerAuthKey", *deployerId, *authKeyCh) |
-                    for (@(true, vault) <- vaultCh & @(true, _) <- targetVaultCh & key <- authKeyCh) {
-                        @vault!("transfer", "1111111111111111111111111111111111111111111111111111", 100, *key, *ret)
-                    }
-                }
-            }
+            w!("transfer", (*deployerId, *target, 100), *ret)
         }
     "#;
 
     // Step 1: Deploy as a real deploy signed with DEFAULT_SEC
-    let real_deploy = construct_deploy::source_deploy(
-        vault_transfer_term.to_string(),
-        1,
-        Some(5_000_000),
-        None,
-        Some(DEFAULT_SEC.clone()),
-        None,
-        Some(shard_id.clone()),
-    )
-    .expect("Failed to create deploy");
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F33): the real
+    // deploy is an offer that signs the phlo limit of the exploratory deploy, as dev's real deploy
+    // signed 5,000,000, the exploratory limit of the test runtime manager
+    // (`ExploratoryDeployConfig::for_tests`). The offered builder `source_deploy` ignores the limit
+    // that it takes and signs `OFFER_PHLO_LIMIT`, 1,000,000. An implicit seal of a run takes the
+    // signed limit of its deployment (owner_funding.rs `implicit_firing_limit`, DR-140 item 4), and
+    // a cost region that the run stores holds it as a varint (`CostRegion.firing_limit`), so the
+    // stored bytes of a run depend on the encoded length of its signed limit, and the record was 15
+    // phlo below the estimate. It was:
+    // let real_deploy = construct_deploy::source_deploy(
+    //     vault_transfer_term.to_string(),
+    //     1,
+    //     Some(5_000_000),
+    //     None,
+    //     Some(DEFAULT_SEC.clone()),
+    //     None,
+    //     Some(shard_id.clone()),
+    // )
+    // .expect("Failed to create deploy");
+    let real_deploy =
+        construct_deploy::OfferedDeploy::from_proto(construct_deploy::owner_offer_limited(
+            &(DEFAULT_SEC.clone(), DEFAULT_PUB.clone()),
+            1,
+            vault_transfer_term.to_string(),
+            0,
+            shard_id.clone(),
+            u64::try_from(ExploratoryDeployConfig::for_tests().phlo_limit)
+                .expect("the exploratory limit of the tests is positive"),
+        ));
 
     // Propagate a block with the real deploy
     let transfer_block = TestNode::propagate_block_at_index(&mut nodes, 0, &[real_deploy])
@@ -467,14 +506,19 @@ async fn estimate_cost_with_deployer_matches_real_deploy_cost() {
     // the measured phlo of its settlement receipt. DR-71 makes the exploratory
     // estimate of the same term, key and root equal to that phlo.
     // let actual_cost = transfer_block.body.deploys[0].cost().cost;
-    let actual_cost = BlockAPI::find_offered_settlement_receipt(
-        &nodes[0].engine_cell,
-        &transfer_block.body.deploys[0].identity_bytes().to_vec(),
-    )
-    .await
-    .expect("the settlement receipt query should succeed")
-    .expect("the transfer block should hold the settlement receipt of the offer")
-    .phlo_used;
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; plan
+    // section 7, risk R3): the measured phlo of a protocol-6 offer is the COMM and stored-byte phlo
+    // of its record entry, which exists once the engine executes the block. The validators propose
+    // empty blocks until each holds the record; the read-only node proposes nothing. The wallet
+    // settlement receipt retires. It was:
+    // git show 14b867d52:casper/tests/api/exploratory_deploy_api_test.rs | sed -n '470,477p'
+    let record = crate::helper::v6_network::records_of(&mut nodes[..3], &transfer_block.block_hash)
+        .await
+        .into_iter()
+        .next()
+        .expect("the validators hold the record of the transfer block");
+    let entry = &record.entries()[0].executed;
+    let actual_cost = entry.comm_phlo.saturating_add(entry.byte_phlo);
     tracing::info!("Real deploy cost: {}", actual_cost);
 
     // Step 2: Get the parent block's post-state hash (state before the transfer)

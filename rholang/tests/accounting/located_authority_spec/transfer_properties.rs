@@ -36,6 +36,15 @@ async fn check_parallel_chains(chains: &[Vec<u8>], reverse_sends: bool, payload:
     }
     let mut runtime = runtime().await;
     evaluate(&mut runtime, &processes.join(" | ")).await;
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): the deployment is
+    // co-signed by the payers that its seals name, so it is not system
+    // authority, and each unsigned send pays one unit on the deployment's
+    // lane in its COMM. The assertions in the loop were:
+    // assert_eq!(demand.0.len(), 1);
+    // assert_eq!(demand.0.values().sum::<u64>(), 1);
+    let deployment = runtime.cost.signature().lane_hash();
+    assert!(!expected.contains_key(&deployment));
+    expected.insert(deployment, expected_comms as u64);
     assert_eq!(runtime.cost.authority_realized().0, expected);
     assert_eq!(comm_count(&runtime), expected_comms);
     let events = runtime.cost.authority_events();
@@ -43,8 +52,9 @@ async fn check_parallel_chains(chains: &[Vec<u8>], reverse_sends: bool, payload:
     for event in events {
         event.verify_authority().unwrap();
         let demand = authority_demand(&event.authority).unwrap();
-        assert_eq!(demand.0.len(), 1);
-        assert_eq!(demand.0.values().sum::<u64>(), 1);
+        assert_eq!(demand.0.len(), 2);
+        assert_eq!(demand.get(&deployment), 1);
+        assert_eq!(demand.0.values().sum::<u64>(), 2);
         assert!(demand.0.keys().all(|payer| expected.contains_key(payer)));
     }
     let byte_events = runtime.cost.authority_byte_events();
@@ -108,12 +118,23 @@ async fn check_staged_chains(chains: &[Vec<u8>], priorities: &[u16], payload: i3
             positions[chain] += 1;
         }
         evaluate(&mut runtime, &format!("@\"chain{chain}stage{stage}\"!(0)")).await;
-        assert_eq!(runtime.cost.authority_realized().0, expected);
+        // Changed by the ca-canary merge of 2026-11-25 (F:307): every
+        // deployment of the test is co-signed by the payers that the stored
+        // chains seal with, so it is not system authority, and each send pays
+        // one unit on the deployment's lane in its COMM. The assertions were:
+        // assert_eq!(runtime.cost.authority_realized().0, expected);
+        // assert_eq!(event.debit.0.values().sum::<u64>(), 1);
+        let comms = expected.values().sum::<u64>();
+        let deployment = runtime.cost.signature().lane_hash();
+        let mut realized = runtime.cost.authority_realized().0;
+        assert_eq!(realized.remove(&deployment).unwrap_or_default(), comms);
+        assert_eq!(realized, expected);
         let events = runtime.cost.authority_events();
-        assert_eq!(events.len() as u64, expected.values().sum::<u64>());
+        assert_eq!(events.len() as u64, comms);
         for event in events {
             event.verify_authority().unwrap();
-            assert_eq!(event.debit.0.values().sum::<u64>(), 1);
+            assert_eq!(event.debit.get(&deployment), 1);
+            assert_eq!(event.debit.0.values().sum::<u64>(), 2);
         }
         for (index, payers) in chains.iter().enumerate() {
             let output = new_gstring_par(format!("output{index}"), Vec::new(), false);

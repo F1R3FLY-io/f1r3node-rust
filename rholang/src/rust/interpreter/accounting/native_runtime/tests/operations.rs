@@ -266,6 +266,9 @@ fn native_operation_completion_accepts_exactly_model_outcomes() {
                 RSpaceOperationCompletion::Stored,
                 RSpaceOperationCompletion::Matched,
                 RSpaceOperationCompletion::Rejected,
+                // Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5; recording
+                // format F6).
+                RSpaceOperationCompletion::NativeStored,
             ] {
                 let budget = RuntimeBudget::new(Cost::unsafe_max());
                 let limit = u64::from(intro == Some(true));
@@ -337,6 +340,14 @@ fn native_operation_completion_accepts_exactly_model_outcomes() {
                     RSpaceOperationCompletion::Rejected => {
                         intro == Some(false) || comm == Some(false)
                     }
+                    // Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5; recording
+                    // format F6): a produce row with a granted introduction and no COMM.
+                    RSpaceOperationCompletion::NativeStored => {
+                        intro == Some(true) && comm.is_none()
+                    }
+                    // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): only a deferral
+                    // row completes `Deferred`, and this test starts none.
+                    RSpaceOperationCompletion::Deferred { .. } => false,
                 };
                 assert_eq!(
                     budget.native_operation_recording().is_ok(),
@@ -412,7 +423,9 @@ proptest! {
             prop_assert_eq!(row.predecessors.as_ref(), predecessors);
             prop_assert_eq!(row.budget_start, start);
             prop_assert_eq!(row.budget_end, end);
-            prop_assert_eq!(row.introduction, link);
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+            // prop_assert_eq!(row.introduction, link);
+            prop_assert_eq!(row.introduction, Some(link));
             prop_assert_eq!(charges.paths.segments(row.occurrence.path), vec![(index as u64, 0)]);
             prop_assert!(row.comm.is_none());
             prop_assert_eq!(row.completion, RSpaceOperationCompletion::Stored);

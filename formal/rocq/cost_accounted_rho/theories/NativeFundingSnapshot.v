@@ -107,7 +107,18 @@ Proof. intros; split; reflexivity. Qed.
     range", casper/src/rust/util/rholang/costacc/supply_reader.rs), so the
     capture of a cohort succeeds exactly when every wallet of the cohort is
     within [bound]. Before the widening, [bound] is [i64::MAX]. After it,
-    [bound] is the token maximum of dev, [2^256 - 1] (U256Settlement.v). *)
+    [bound] is the token maximum of dev, [2^256 - 1] (U256Settlement.v).
+    Added by the ca-canary merge of 2026-11-30 (DR-139): the combined
+    deletion of DR-139 item 29 removes supply_reader.rs, because the REV
+    stacks retire the vault settlement. After that deletion, the bound of
+    the supply read, and so [checked_native_capture] and its three results
+    ([checked_native_capture_refines_capture],
+    [checked_native_capture_wallets_within_bound] and
+    [checked_native_capture_refuses_exactly]), describe code that no longer
+    exists. The protocol-6 wallets keep dev's token range: their amounts
+    have the shared U256 type ([RevAmount] of
+    rholang/src/rust/interpreter/accounting/rev_stack/mod.rs).
+    U256Settlement.v has the same note for CE-1. *)
 Definition checked_native_capture (bound : nat) store root cohort
   : option native_funding_snapshot :=
   if forallb (fun custody => native_wallet_at store root custody <=? bound) cohort

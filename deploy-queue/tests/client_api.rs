@@ -26,7 +26,11 @@ use models::deployqueue::v1::WatchDeploysQuery;
 use models::rust::casper::protocol::casper_message::DeployData;
 // Changed by the dev merge of 2026-11-18 (DR-138 item 18).
 // use models::rust::deploy_request::DeployRequest;
-use models::rust::deploy_request::{DeployRequest, OfferedDeployRequest};
+// Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+// 2026-11-29): the body-only `DeployRequest` served the retired routes `/api/deploy` and
+// `/api/v1/deploy`. It was:
+// git show 14b867d52:deploy-queue/tests/client_api.rs | sed -n '29,29p'
+use models::rust::deploy_request::OfferedDeployRequest;
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
 use tonic::transport::server::TcpIncoming;
@@ -71,15 +75,9 @@ async fn serve(queue: &Queue, node_url: &str) -> Served {
     }
 }
 
-async fn post_deploy(served: &Served, body: String) -> reqwest::Response {
-    reqwest::Client::new()
-        .post(format!("{}/api/deploy", served.http))
-        .header("content-type", "application/json")
-        .body(body)
-        .send()
-        .await
-        .unwrap()
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+// 2026-11-29): `post_deploy`, which posted to the retired body-only route `/api/deploy`. Restore:
+// git show 14b867d52:deploy-queue/tests/client_api.rs | sed -n '74,83p'
 
 // Added by the dev merge of 2026-11-18 (DR-138 item 18): posts to the node's
 // offered route.
@@ -103,9 +101,9 @@ fn request_body(deploy: &QueuedDeploy) -> String {
     serde_json::to_string(&OfferedDeployRequest::from_wire(deploy.wire())).unwrap()
 }
 
-fn body_only_request_body(deploy: &crypto::rust::signatures::signed::Signed<DeployData>) -> String {
-    serde_json::to_string(&DeployRequest::from_signed(deploy)).unwrap()
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+// 2026-11-29): `body_only_request_body`, the body of the retired body-only route. Restore:
+// git show 14b867d52:deploy-queue/tests/client_api.rs | sed -n '106,109p'
 
 async fn get_json(url: String) -> (reqwest::StatusCode, Value) {
     let response = reqwest::get(url).await.unwrap();
@@ -181,14 +179,10 @@ async fn http_refusals_keep_the_node_error_envelope() {
         )
     };
 
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 18): the deploys are
-    // offers on the node's offered route; both routes answer a malformed body
-    // as the node does.
-    let (code, kind, _) = refusal(post_deploy(&served, "{".to_string()).await).await;
-    assert_eq!(
-        (code.as_u16(), kind.as_str()),
-        (400, "invalid_request_body")
-    );
+    // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): the deploys are offers on the node's offered route, which answers a malformed
+    // body as the node does; the body-only route retires. It was:
+    // git show 14b867d52:deploy-queue/tests/client_api.rs | sed -n '184,191p'
     let (code, kind, _) = refusal(post_offer(&served, "{".to_string()).await).await;
     assert_eq!(
         (code.as_u16(), kind.as_str()),
@@ -486,19 +480,11 @@ async fn a_body_only_deploy_gets_the_nodes_refusal() {
     };
 
     let body_only = body_only_deploy(95, "root", 7);
-    let (code, kind, message) =
-        refusal(post_deploy(&served, body_only_request_body(&body_only)).await).await;
-    assert_eq!(
-        (code, kind.as_str(), message.as_str()),
-        (400, "illegal_argument", BODY_ONLY_REFUSAL)
-    );
-
-    let mut forged = DeployRequest::from_signed(&body_only_deploy(95, "root", 8));
-    forged.signature = hex::encode([0u8; 64]);
-    let (code, kind, message) =
-        refusal(post_deploy(&served, serde_json::to_string(&forged).unwrap()).await).await;
-    assert_eq!((code, kind.as_str()), (400, "illegal_argument"));
-    assert_ne!(message, BODY_ONLY_REFUSAL);
+    // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): the body-only HTTP routes retire, as on the node; a body-only deploy still meets
+    // the refusal on gRPC `doDeploy` below, and the offered route refuses a body-only protobuf. It
+    // was:
+    // git show 14b867d52:deploy-queue/tests/client_api.rs | sed -n '489,501p'
 
     let wrong_format = OfferedDeployRequest::from_proto(&DeployData::to_proto_ref(&body_only));
     let (code, kind, message) =

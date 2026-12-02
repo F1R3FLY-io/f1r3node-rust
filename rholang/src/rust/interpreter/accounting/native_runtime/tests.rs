@@ -359,12 +359,19 @@ fn native_runtime_rejects_missing_measurements_and_preserves_usage_across_partia
     assert_eq!(before.rows.len(), 1);
 }
 
+// Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the bound counts the
+// region of the `owners`-leaf authority once, so the bound is 6 for every number of leaves, and it
+// refuses the same rows as the bound `owners * 6` of the per-leaf count. The native usage keeps the
+// whole charges. The reset was:
+//         budget
+//             .reset_for_native_execution(config(owners as u64 * 6, [2, 0, 1, 0]))
+//             .unwrap();
 #[test]
 fn native_runtime_parallel_acceptance_never_overdraws_and_retains_exact_receipts() {
     for owners in [1, 3, 65] {
         let budget = RuntimeBudget::new(Cost::unsafe_max());
         budget
-            .reset_for_native_execution(config(owners as u64 * 6, [2, 0, 1, 0]))
+            .reset_for_native_execution(config(6, [2, 0, 1, 0]))
             .unwrap();
         let scope = budget.enter_comm_accounting_scope();
         let auth = authority(owners);
@@ -387,7 +394,15 @@ fn native_runtime_parallel_acceptance_never_overdraws_and_retains_exact_receipts
             .map(|row| (2 + row.measurement.unwrap().transfer_bytes) * owners as u64)
             .sum();
         assert_eq!(budget.native_phlo_usage(), Some(sum));
-        assert!(sum <= owners as u64 * 6);
+        // Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the
+        // accepted rows, each counted once, stay within the bound. It was:
+        // assert!(sum <= owners as u64 * 6);
+        let once: u64 = observed
+            .rows
+            .iter()
+            .map(|row| 2 + row.measurement.unwrap().transfer_bytes)
+            .sum();
+        assert!(once <= 6);
         assert_eq!(budget.authority_events().len(), observed.rows.len());
         drop(scope);
     }
@@ -531,8 +546,14 @@ async fn native_runtime_real_comm_replays_native_usage_and_complete_measurements
             for row in rows.iter() {
                 assert!(row.budget_start <= row.budget_end);
                 assert!(row.budget_end <= budget.attempts.len());
-                for link in std::iter::once(row.introduction)
-                    .chain(row.comm.as_ref().map(|comm| comm.observation))
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+                // for link in std::iter::once(row.introduction)
+                //     .chain(row.comm.as_ref().map(|comm| comm.observation))
+                // {
+                for link in row
+                    .introduction
+                    .into_iter()
+                    .chain(row.comm.as_ref().and_then(|comm| comm.observation))
                 {
                     match link {
                         NativeObservationLink::Attempt(index) => {
@@ -546,6 +567,9 @@ async fn native_runtime_real_comm_replays_native_usage_and_complete_measurements
                                 .contains(&budget.retries[index].fresh_before));
                             assert_eq!(budget.retries[index].occurrence.path, row.occurrence.path);
                         }
+                        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): this test
+                        // defers no operation, so no row names a deferral row.
+                        NativeObservationLink::Precharged(_) => panic!("no operation is deferred"),
                     }
                 }
             }
@@ -603,7 +627,9 @@ async fn native_runtime_ceiling_stops_comm_before_its_continuation_runs() {
         }).collect();
         assert_eq!(denied.len(), 1);
         let comm = denied[0].comm.as_ref().unwrap();
-        let NativeObservationLink::Attempt(index) = comm.observation else {
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+        // let NativeObservationLink::Attempt(index) = comm.observation else {
+        let Some(NativeObservationLink::Attempt(index)) = comm.observation else {
             panic!("denied COMM cannot reference an accepted retry");
         };
         assert!(!recording.attempts[index].granted);
@@ -701,21 +727,35 @@ proptest! {
         let _scope = budget.enter_comm_accounting_scope();
         let auth = authority(3);
         let mut expected_usage = 0_u64;
+        // Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the client
+        // part, which counts the region of the three-leaf authority once.
+        let mut expected_client = 0_u64;
         let mut expected_rows = 0;
         let mut identities = BTreeMap::new();
         let mut invalid = false;
         for (id, kind, raw) in operations {
             let idempotent = kind == 2 || id.is_multiple_of(2);
-            let cost = (u64::from(kind == 2) * 2 + raw * 5) * 3;
+            // Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the
+            // bound decides on the cost counted once, and the native usage keeps the whole cost.
+            // It was:
+            // let cost = (u64::from(kind == 2) * 2 + raw * 5) * 3;
+            // let prior = if idempotent { identities.get(&(id, kind)).copied() } else { None };
+            // let accepted = !invalid && match prior {
+            //     Some(old_raw) => old_raw == raw,
+            //     None => expected_usage + cost <= limit,
+            // };
+            let once = u64::from(kind == 2) * 2 + raw * 5;
+            let cost = once * 3;
             let prior = if idempotent { identities.get(&(id, kind)).copied() } else { None };
             let accepted = !invalid && match prior {
                 Some(old_raw) => old_raw == raw,
-                None => expected_usage + cost <= limit,
+                None => expected_client + once <= limit,
             };
             prop_assert_eq!(reserve(&budget, &auth, id, kind, raw).is_ok(), accepted);
             invalid |= prior.is_some_and(|old_raw| old_raw != raw);
             if accepted && prior.is_none() {
                 expected_usage += cost;
+                expected_client += once;
                 expected_rows += 1;
                 if idempotent { identities.insert((id, kind), raw); }
             }
@@ -759,6 +799,64 @@ proptest! {
                 assert_eq!(checked.finish().unwrap(), recording.used);
             });
         }
+    }
+}
+
+// Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B'', test (i)): play and
+// the fold of replay (`check_budget_trace`, which runs `check_budget_evidence`) take the same
+// decision for a lane of two leaves at the bound. The work counted once at the bound is granted,
+// and one phlo more is refused. The native usage of a granted lane is twice its work, because each
+// leaf pays the full charge (F:296).
+#[test]
+fn play_and_the_replay_fold_agree_on_a_two_leaf_lane_at_the_bound() {
+    const BOUND: u64 = 30;
+    const WEIGHTS: [u64; 4] = [2, 0, 1, 0];
+    let auth = authority(2);
+    for (transfer, granted) in [(BOUND - 2, true), (BOUND - 1, false)] {
+        let work = 2 + transfer;
+        let usage = if granted { 2 * work } else { 0 };
+        let budget = RuntimeBudget::new(Cost::unsafe_max());
+        budget
+            .reset_for_native_execution(config(BOUND, WEIGHTS))
+            .expect("the native budget resets");
+        let _scope = budget.enter_comm_accounting_scope();
+        assert_eq!(
+            reserve(&budget, &auth, 2, 2, transfer).is_ok(),
+            granted,
+            "play decides the work {work} against the bound {BOUND}"
+        );
+        assert_eq!(budget.native_phlo_usage(), Some(usage));
+        let recording = budget
+            .native_budget_recording()
+            .expect("the recording of play is valid")
+            .expect("the run has a recording");
+        assert_eq!(recording.used, usage);
+        assert_eq!(recording.attempts.len(), 1);
+        assert_eq!(recording.attempts[0].granted, granted);
+        let settings = config(BOUND, WEIGHTS);
+        with_contract(BOUND, WEIGHTS, |contract| {
+            let mut checked = contract
+                .check_budget_trace(
+                    recording.session,
+                    recording.attempts.clone(),
+                    settings.limits,
+                )
+                .expect("the fold accepts the recording of play");
+            assert_eq!(checked.total(), usage);
+            let attempt = &recording.attempts[0];
+            let decision = checked
+                .consume(&attempt.occurrence, &attempt.observation)
+                .expect("the fold consumes the recorded attempt");
+            assert_eq!(
+                matches!(
+                    decision,
+                    super::super::native_phlo_rules::NativeBudgetReplayDecision::Accepted { .. }
+                ),
+                granted,
+                "the fold decides the work {work} as play does"
+            );
+            assert_eq!(checked.finish().expect("the fold finishes"), usage);
+        });
     }
 }
 
@@ -807,6 +905,42 @@ mod region_price_tests;
 // system body for its caller (plan S3).
 #[path = "tests/body_owner.rs"]
 mod body_owner_tests;
+
+// Added by the ca-canary merge of 2026-12-01 (DR-146; Greg's route matrix of received data
+// (seal_record_spec.rs@3c5d4fe4c), the guard K1 and the stack part of A8: received data runs under
+// the continuation's membrane, and code without a seal record has no authority).
+#[path = "tests/received_data_routes.rs"]
+mod received_data_route_tests;
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 items 6 and 17; step 5; round 3
+// arbitration, F2): the close's owner-only mode, its hold and its observation window (S7, S7b).
+#[path = "tests/close_hold.rs"]
+mod close_hold_tests;
+
+// Added by the ca-canary merge of 2026-11-28 (request R-11 of S5-C; C2-2 option α): the close's
+// owner charges under the close budgets of its binding, in play and in replay.
+#[path = "tests/close_budgets.rs"]
+mod close_budget_tests;
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 16; step 5): the public κ entry point
+// of record tags 16 and 20 (S5).
+#[path = "tests/native_kappa.rs"]
+mod native_kappa_tests;
+
+// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3, S4): the deferral rows and the
+// tag-3 run rows of journal V4.
+#[path = "tests/deferral_rows.rs"]
+mod deferral_row_tests;
+
+// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; point 5, S2 (b)): the firing field
+// and the scope flag of budget V5.
+#[path = "tests/firing_field.rs"]
+mod firing_field_tests;
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the play tests of the
+// evidence limits (recording format F3, F5, F7).
+#[path = "tests/evidence_limits.rs"]
+mod evidence_limits_tests;
 
 /// DR-113: a native charge past a signed limit is the classified user failure
 /// `SignedLimitExhausted`, and its charge is retained. The same charge past a
@@ -899,3 +1033,4 @@ fn a_signed_limit_bound_is_the_signed_limit() {
 // (plan S4).
 #[path = "tests/owner_ledger.rs"]
 mod owner_ledger_tests;
+mod residue_restore;

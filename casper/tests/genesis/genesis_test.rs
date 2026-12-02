@@ -260,6 +260,10 @@ async fn from_input_files(
             // dev's `TokenAmount`.
             // min_phlo_price: 1,
             min_phlo_price: (1).into(),
+            // Changed by the ca-canary merge of 2026-11-25 (D4): the test cap covers
+            // the signed limit of the offered test deploys, OFFER_PHLO_LIMIT. It was:
+            // max_phlo_limit: 20_000_000,
+            max_phlo_limit: 100_000_000,
             validators,
             pos_multi_sig_public_keys: DEFAULT_POS_MULTI_SIG_PUBLIC_KEYS.to_vec(),
             pos_multi_sig_quorum: DEFAULT_POS_MULTI_SIG_PUBLIC_KEYS.len() as u32 - 1,
@@ -285,7 +289,7 @@ async fn from_input_files(
     let genesis_block = Genesis::create_genesis_block_with_policy(
         runtime_manager,
         &genesis,
-        Some(&crate::helper::offered_deploy::offered_v6_policy()),
+        Some(&crate::helper::offered_deploy::offered_v6_shard_policy()),
     )
     .await?;
 
@@ -583,11 +587,24 @@ async fn rev_vault_balance(node: &mut TestNode, shard_id: &str, rev_address: &st
         .await
         .expect("Failed to add balance-query block");
 
-    let data = rspace_util::get_data_at_private_channel(
-        &block,
-        // Changed by DR-134 (DR-66 item 1).
-        // &calculate_unforgeable_name(deploy.data.time_stamp),
-        &calculate_unforgeable_name(&deploy.envelope),
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P8): the body of a
+    // protocol-6 block holds the root that it attests, the state before its own deploys, so the
+    // balance is read at the post-state root of the block's record (v6_network::record_post_root).
+    // It was:
+    // let data = rspace_util::get_data_at_private_channel(
+    //     &block,
+    //     // Changed by DR-134 (DR-66 item 1).
+    //     // &calculate_unforgeable_name(deploy.data.time_stamp),
+    //     &calculate_unforgeable_name(&deploy.envelope),
+    //     &node.runtime_manager,
+    // )
+    // .await;
+    let block_root =
+        crate::helper::v6_network::record_post_root(std::slice::from_mut(node), &block.block_hash)
+            .await;
+    let data = rspace_util::get_data_at(
+        &block_root,
+        &crate::helper::v6_network::private_channel(&calculate_unforgeable_name(&deploy.envelope)),
         &node.runtime_manager,
     )
     .await;
@@ -644,8 +661,11 @@ async fn genesis_from_input_files_should_parse_the_wallets_file_and_create_corre
 
     // Build a genesis whose vault set includes the parsed wallet vault(s). Explicit parameters keep
     // the custom vault set in the genesis-cache key (no sharing with default-vault geneses).
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P8): the node alone
+    // fixes the record of the query block only when the genesis bonds one validator (window fix F22).
+    // It was `GenesisBuilder::build_genesis_parameters_with_defaults(None, None);`.
     let (validator_key_pairs, genesis_vaults, mut genesis_params) =
-        GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+        GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
     genesis_params.vaults.extend(parsed_vaults.clone());
 
     // Changed by DR-134 (DR-66 item 1): the offered genesis builder raises every

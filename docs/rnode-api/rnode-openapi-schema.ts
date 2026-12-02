@@ -124,28 +124,6 @@ export interface definitions {
     usePreStateHash: boolean;
   };
   /**
-   * DeployData
-   */
-  DeployData: {
-    /**
-     * conventionally in milliseconds though not constrained by real time
-     */
-    timestamp: number;
-    term: string;
-    /**
-     * bound on computation to be paid for.
-     */
-    phloLimit: number;
-    /**
-     * price in dust of each unit of computation, as a canonical decimal integer
-     */
-    phloPrice: string;
-    /**
-     * number of a recent block
-     */
-    validAfterBlockNumber: number;
-  };
-  /**
    * DeployInfo
    */
   DeployInfo: {
@@ -175,13 +153,52 @@ export interface definitions {
    */
   JustificationInfo: { validator?: string; latestBlockHash?: string };
   /**
-   * DeployRequest
+   * OfferedDeployRequest
    */
-  DeployRequest: {
-    data: definitions["DeployData"];
-    deployer: string;
-    signature: string;
-    sigAlgorithm: "secp256k1" | "secp256k1:eth";
+  OfferedDeployRequest: {
+    /**
+     * The canonical base64 of the deploy's canonical DeployDataProto encoding
+     */
+    deployDataProtoBase64: string;
+  };
+  /**
+   * OfferedReceiptResponse
+   */
+  OfferedReceiptResponse: {
+    deployId: string;
+    status:
+      | "unknown"
+      | "pending"
+      | "rejected"
+      | "ordered"
+      | "notRetained"
+      | "executed";
+    /**
+     * null unless the status is ordered, notRetained or executed
+     */
+    blockHash?: string;
+    rejection?: definitions["OfferedRejectionJson"];
+    receipt?: definitions["OfferedReceiptJson"];
+  };
+  /**
+   * OfferedRejectionJson: present when the status is rejected
+   */
+  OfferedRejectionJson: {
+    reason: string;
+    /**
+     * hex; null when the rejection names no pre-state root
+     */
+    preStateRoot?: string;
+    blockNumber: number;
+  };
+  /**
+   * OfferedReceiptJson: present when the status is executed
+   */
+  OfferedReceiptJson: {
+    outcome: string;
+    commPhlo: number;
+    computePhlo: number;
+    eventCount: number;
   };
   /**
    * ExprBool

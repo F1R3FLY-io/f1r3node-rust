@@ -22,15 +22,18 @@ type DataReader<'a, C, A> = &'a dyn Fn(&C, StoreKey) -> Result<NativeDataView<C,
 type ContinuationReader<'a, C, P, K> =
     &'a dyn Fn(&[C], &GroupKeys) -> Result<Vec<Arc<WaitingContinuation<P, K>>>>;
 
-pub(in crate::rspace::replay_rspace) struct CandidateReader<
-    'a,
-    C,
-    P: Clone + PartialEq,
-    A: Clone,
-    K: Clone + PartialEq,
-> {
+pub(in crate::rspace::replay_rspace) struct CandidateReader<'a, C, P: Clone, A: Clone, K: Clone> {
     pub(in crate::rspace::replay_rspace) data: DataReader<'a, C, A>,
     pub(in crate::rspace::replay_rspace) continuations: ContinuationReader<'a, C, P, K>,
+    /// Added by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+    /// amended 12:12 UTC): whether a walk with no recorded identity is the
+    /// COMM-stage candidate search of a row that the recorded limit truncated
+    /// after a granted introduction and before a COMM source, named or not.
+    /// That search counts a continuation whose commit can veto by its spatial
+    /// and item match, and does not evaluate its guard (DR-129 E3-a; residual
+    /// R1). The Stored check keeps the skip, and a search with a recorded
+    /// identity evaluates the guard.
+    pub(in crate::rspace::replay_rspace) counts_guarded: bool,
 }
 
 /// D-D5 (DR-107): the datum index of the incoming datum of a produce
@@ -41,12 +44,7 @@ const INCOMING_INDEX: i32 = -1;
 /// D-D5 (DR-107): the selection of a produce owns the incoming datum. A
 /// produce that matches nothing gets its datum back to store it, and a
 /// matched produce gets its source back for the counter and the trace.
-pub(in crate::rspace::replay_rspace) enum ProduceSelection<
-    C,
-    P: Clone + PartialEq,
-    A: Clone,
-    K: Clone + PartialEq,
-> {
+pub(in crate::rspace::replay_rspace) enum ProduceSelection<C, P: Clone, A: Clone, K: Clone> {
     Unmatched(Datum<A>),
     Matched {
         prepared: PreparedProduceCandidate<C, P, A, K>,
@@ -162,9 +160,9 @@ fn channel_position<C: Eq, A: Clone>(
 impl<C, P, A, K> ReplayRSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + PartialEq + Debug + Default + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + PartialEq + Debug + Default + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     pub(in crate::rspace::replay_rspace) fn prepare_produce_counter(
         &'_ self,
@@ -387,6 +385,19 @@ where
     /// Changed by G3 (DR-135, S6): with `owner`, the owner checks and the
     /// persistence of `continuation`, a datum whose item test fails is a
     /// miss, as in play (R5).
+    // Changed by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+    // amended 12:12 UTC): `evaluate_guard` decides whether the commit check of
+    // `continuation` runs. It was:
+    // fn match_data(
+    //     &self,
+    //     channels: &[C],
+    //     positions: &[usize],
+    //     patterns: &[P],
+    //     continuation: &K,
+    //     data: &[ChannelData<'_, C, A>],
+    //     owner: Option<(&dyn NativeOwnerFilter<C, P, A, K>, bool)>,
+    // ) -> Result<Option<Vec<ConsumeCandidate<C, A>>>> {
+    #[allow(clippy::too_many_arguments)]
     fn match_data(
         &self,
         channels: &[C],
@@ -395,6 +406,7 @@ where
         continuation: &K,
         data: &[ChannelData<'_, C, A>],
         owner: Option<(&dyn NativeOwnerFilter<C, P, A, K>, bool)>,
+        evaluate_guard: bool,
     ) -> Result<Option<Vec<ConsumeCandidate<C, A>>>> {
         if positions.len() != channels.len() {
             return Err(RSpaceError::BugFoundError(
@@ -481,6 +493,19 @@ where
                 found = true;
                 break;
             }
+            // Added by the ca-canary merge of 2026-11-28 (group C, option G;
+            // recording-format revision 2, F10 common part item 3; rule RC):
+            // the walk of the channel ends. Its consultations count when no
+            // datum passes, or when the join names the channel more than once
+            // (E1, `order_repeated_channels`).
+            if let Some((filter, _)) = owner {
+                let repeated = channels
+                    .iter()
+                    .filter(|other| *other == channel)
+                    .nth(1)
+                    .is_some();
+                filter.settle_channel(!found || repeated);
+            }
             if !found {
                 complete = false;
             }
@@ -502,9 +527,19 @@ where
         // Disabled by D-M1 (DR-88): check_commit_metered reserves every read
         // of the continuation (its guard); this walk read nothing.
         // native_backing::inspect(continuation, meter)?;
-        if !self
-            .matcher
-            .check_commit_by_reference(continuation, &matched)
+        // Changed by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+        // amended 12:12 UTC): the candidate search of a truncated row does not
+        // evaluate the guard. It was:
+        // if !self
+        //     .matcher
+        //     .check_commit_by_reference(continuation, &matched)
+        // {
+        //     return Ok(None);
+        // }
+        if evaluate_guard &&
+            !self
+                .matcher
+                .check_commit_by_reference(continuation, &matched)
         {
             return Ok(None);
         }
@@ -625,7 +660,14 @@ where
         // Stored check (`native_session/operations.rs`). It skips a
         // continuation whose commit can veto, because play, in dev's random
         // order, may have tried another tuple and stored.
-        if expected.is_none() && self.matcher.commit_may_veto(continuation) {
+        // Changed by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+        // amended 12:12 UTC): the candidate search of a truncated row counts
+        // such a continuation. It was:
+        // if expected.is_none() && self.matcher.commit_may_veto(continuation) {
+        if expected.is_none() &&
+            !reader.counts_guarded &&
+            self.matcher.commit_may_veto(continuation)
+        {
             return Ok(None);
         }
         // Added by G3 (DR-135, S6): the Stored check also skips a consume
@@ -658,8 +700,25 @@ where
         // else {
         //     return Ok(None);
         // };
-        let Some(data) =
-            self.match_data(channels, &positions, patterns, continuation, &data, owner)?
+        // Changed by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+        // amended 12:12 UTC): the guard runs unless this is the candidate search
+        // of a truncated row. It was:
+        // let Some(data) =
+        //     self.match_data(channels, &positions, patterns, continuation, &data,
+        //         owner)?
+        // else {
+        //     return Ok(None);
+        // };
+        let evaluate_guard = expected.is_some() || !reader.counts_guarded;
+        let Some(data) = self.match_data(
+            channels,
+            &positions,
+            patterns,
+            continuation,
+            &data,
+            owner,
+            evaluate_guard,
+        )?
         else {
             return Ok(None);
         };
@@ -757,7 +816,16 @@ where
                 }
                 // Added by DR-129 (E3-a): the Stored check (no recorded
                 // identity) skips a continuation whose commit can veto.
-                if expected.is_none() && self.matcher.commit_may_veto(&continuation.continuation) {
+                // Changed by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+                // amended 12:12 UTC): the candidate search of a truncated row counts
+                // such a continuation. It was:
+                // if expected.is_none() &&
+                //     self.matcher.commit_may_veto(&continuation.continuation)
+                // {
+                if expected.is_none() &&
+                    !reader.counts_guarded &&
+                    self.matcher.commit_may_veto(&continuation.continuation)
+                {
                     continue;
                 }
                 // Added by G3 (DR-135, S6): the Stored check also skips a
@@ -777,6 +845,10 @@ where
                     // Added by G3 (DR-135, S6): the item test of the owner
                     // checks (R5).
                     owner.map(|filter| (filter, continuation.persist)),
+                    // Added by the ca-canary merge of 2026-11-28 (CommSource guard ruling, amended
+                    // 12:12 UTC): the guard runs unless this is the candidate search of a
+                    // truncated row.
+                    expected.is_some() || !reader.counts_guarded,
                 )?
                 else {
                     continue;
@@ -922,6 +994,9 @@ where
                     &continuation.continuation,
                     &data,
                     None,
+                    // Added by the ca-canary merge of 2026-11-28 (CommSource guard ruling, amended
+                    // 12:12 UTC): the refused tuple keeps its guard.
+                    true,
                 )?
                 else {
                     continue;
@@ -951,12 +1026,7 @@ where
 
 /// Added by G3 (DR-135, S6): the tuple of a refused COMM of a produce (R7):
 /// its waiting continuation, its data and the COMM.
-pub(in crate::rspace::replay_rspace) struct RefusedProduceTuple<
-    C,
-    P: Clone + PartialEq,
-    A: Clone,
-    K: Clone + PartialEq,
-> {
+pub(in crate::rspace::replay_rspace) struct RefusedProduceTuple<C, P: Clone, A: Clone, K: Clone> {
     pub(in crate::rspace::replay_rspace) continuation: WaitingContinuation<P, K>,
     pub(in crate::rspace::replay_rspace) data: Vec<ConsumeCandidate<C, A>>,
     pub(in crate::rspace::replay_rspace) comm: COMM,

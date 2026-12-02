@@ -428,15 +428,11 @@ pub async fn key_value_rejected_deploy_buffer_from_dyn(
 
     let buffer_kv_store = store_from_dyn(kvm, REJECTED_DEPLOY_BUFFER_DB).await?;
     let quarantine_kv_store = store_from_dyn(kvm, REJECTED_DEPLOY_BUFFER_QUARANTINE_DB).await?;
-    // Changed by the dev merge of 2026-11-18 (DR-138, P-SEED): the branch's
-    // envelope store and dev's seed store.
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // rejected-deploy buffer has no envelope table; it opens the stores of 3c5d4fe4c. It was:
+    // git show 14b867d52:casper/tests/util/rholang/resources.rs | sed -n '431,439p'
     let seeds_kv_store = store_from_dyn(kvm, REJECTED_DEPLOY_BUFFER_SEEDS_DB).await?;
-    KeyValueRejectedDeployBuffer::from_stores(
-        buffer_kv_store,
-        quarantine_kv_store,
-        store_from_dyn(kvm, "rejected_envelope_buffer").await?,
-        seeds_kv_store,
-    )
+    KeyValueRejectedDeployBuffer::from_stores(buffer_kv_store, quarantine_kv_store, seeds_kv_store)
 }
 
 async fn store_from_dyn(

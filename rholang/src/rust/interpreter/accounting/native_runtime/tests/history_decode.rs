@@ -87,12 +87,14 @@ fn authority() -> impl Strategy<Value = Option<CostAuthority>> {
     // (D4), so the generator stores token amounts over the whole token range (it was any::<u64>()).
     // let caller = (prop::option::of(signature()), any::<u64>())
     //     .prop_map(|(signature, price)| models::rhoapi::CostCaller { signature, price });
-    let caller = (prop::option::of(signature()), token_amount()).prop_map(|(signature, price)| {
-        models::rhoapi::CostCaller {
-            signature,
-            price: stored_price_bytes(price),
-        }
-    });
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no region records a
+    // caller. It was:
+    // let caller = (prop::option::of(signature()), token_amount()).prop_map(|(signature, price)| {
+    //     models::rhoapi::CostCaller {
+    //         signature,
+    //         price: stored_price_bytes(price),
+    //     }
+    // });
     prop::option::of(
         prop::collection::vec(
             (
@@ -103,16 +105,22 @@ fn authority() -> impl Strategy<Value = Option<CostAuthority>> {
                 // zero or any::<u64>()).
                 // prop_oneof![Just(0_u64), any::<u64>()],
                 token_amount(),
-                prop::option::of(caller),
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+                // prop::option::of(caller),
             )
-                .prop_map(|(instance_id, signature, price, caller)| CostRegion {
+                // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+                // .prop_map(|(instance_id, signature, price, caller)| CostRegion {
+                .prop_map(|(instance_id, signature, price)| CostRegion {
                     instance_id,
                     signature: Some(signature),
                     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region stores
                     // the 32 bytes of the price (D4).
                     // price,
                     price: stored_price_bytes(price),
-                    caller,
+                    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+                    // caller,
+                    // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                    firing_limit: None,
                 }),
             0..3,
         )

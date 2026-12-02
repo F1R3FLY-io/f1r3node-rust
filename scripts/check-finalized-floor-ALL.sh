@@ -12,6 +12,9 @@
 #   2. TLA+  (fail-soft)     — TLC on the POST-fix MC_FinalizedFloor.cfg + the
 #      H3/T-PS MC_FinalizedFloorScan.cfg (both must pass) and the two PRE-fix cfgs
 #      (both must reproduce their counterexample). SKIPPED if no TLC jar.
+#      Added by the ca-canary merge of 2026-11-30 (D2): SettleWalkLinearized.tla, the
+#      settle of the deploy register on protocol 6. Two configurations must pass and
+#      three must reproduce their counterexample.
 #   3. Z3    (fail-soft)     — ft_algebra + BitVec-64 IntegerAdd launder witnesses.
 #   4. Sage  (fail-soft)     — FT-algebra identity + finalization-margin monotonicity.
 #   5. Wolfram (fail-soft)   — delta_ratchet.wl (ratchet instability). SKIPPED if
@@ -48,6 +51,10 @@ ROCQ_DIR="$REPO_ROOT/formal/rocq/finalized_floor"
 TLA_DIR="$REPO_ROOT/formal/tlaplus/finalized_floor"
 WL_DIR="$REPO_ROOT/formal/wolfram/finalized_floor"
 ROCQ_MEMMAX="${ROCQ_MEMMAX:-16G}"
+# Added by the ca-canary merge of 2026-11-30 (D2): the logs of the D2 checks go to
+# target/tmp, not /tmp (tmpfs). The older checks keep their paths.
+FF_LOG_DIR="${FF_LOG_DIR:-$REPO_ROOT/target/tmp}"
+mkdir -p "$FF_LOG_DIR"
 
 rc=0
 pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
@@ -83,11 +90,14 @@ if command -v coqc >/dev/null 2>&1 || [[ -x "$HOME/.opam/default/bin/coqc" ]]; t
     # strict-majority Finalized for ALL num, incl the default θ=0) and BridgeFt's
     # guard_constant_committee_transparent_ft (T-CACHE directly over Finalized_ft
     # via L_ANC_ft, so cache transparency covers θ≤0 without the num>0 bridge).
+    # Added by the ca-canary merge of 2026-11-30 (D2): the SettledStateWalk import and
+    # its Print Assumptions lines.
     cat > "$chk" <<'EOF'
 From FinalizedFloor Require Import MainTheorem.
 From FinalizedFloor Require Import GuardBridge.
 From FinalizedFloor Require Import CliqueOracle.
 From FinalizedFloor Require Import SettledEffectProbe.
+From FinalizedFloor Require Import SettledStateWalk.
 Print Assumptions finalized_floor_merge_correct.
 Print Assumptions finalized_floor_selection_correct.
 Print Assumptions finalized_floor_arithmetic_correct.
@@ -106,6 +116,22 @@ Print Assumptions walk_collect_equiv.
 Print Assumptions walk_segment_composition.
 Print Assumptions walk_memo_false_stable.
 Print Assumptions walk_true_stable.
+Print Assumptions SettledStateWalk.pruned_walk_exact.
+Print Assumptions SettledStateWalk.prefix_is_closure.
+Print Assumptions SettledStateWalk.state_walk_exact.
+Print Assumptions SettledStateWalk.state_walk_exact_mixed.
+Print Assumptions SettledStateWalk.state_walk_exact_linearized.
+Print Assumptions SettledStateWalk.included_at_or_below_iff_ran_within_window.
+Print Assumptions SettledStateWalk.status_finalized_iff_executed.
+Print Assumptions SettledStateWalk.status_never_expires_an_executed_deploy.
+Print Assumptions SettledStateWalk.status_finalized_is_stable.
+Print Assumptions SettledStateWalk.finalized_stays_finalized_on_a_later_lfb.
+Print Assumptions SettledStateWalk.expired_safe_under_p_late.
+Print Assumptions SettledStateWalk.restored_anchor_closure_holds_no_carrier.
+Print Assumptions SettledStateWalk.windowed_within_validity.
+Print Assumptions SettledStateWalk.main_parent_walk_misses_secondary_carrier.
+Print Assumptions SettledStateWalk.expired_unsafe_without_p_late.
+Print Assumptions SettledStateWalk.status_misses_a_run_outside_the_window.
 EOF
     out=$(coqc -Q "$ROCQ_DIR/theories" FinalizedFloor "$chk" 2>&1)
     # The expected count derives from the assertion list itself, so adding
@@ -120,13 +146,17 @@ EOF
         "guard⇒AdjDC bridge: guard_constant_committee_transparent, upgo_finalized, chain_adj_AdjDC" \
         "C1/C5 sweep: finalized_floor_thetaexact_advance_correct, Finalized_ft_refines_Finalized, snap_extends_snap_advances" \
         "C1' θ≤0 hard-gate: Finalized_ft_hg_refines_Finalized; BridgeFt θ-exact cache transparency: guard_constant_committee_transparent_ft" \
-        "CLAIM-FINALITY-001 settled-effect probe algebra: walk_collect_equiv, walk_segment_composition, walk_memo_false_stable, walk_true_stable"
+        "CLAIM-FINALITY-001 settled-effect probe algebra: walk_collect_equiv, walk_segment_composition, walk_memo_false_stable, walk_true_stable" \
+        "D2 protocol-6 settle by persisted status: pruned_walk_exact, prefix_is_closure, state_walk_exact(_mixed, _linearized), included_at_or_below_iff_ran_within_window, status_finalized_iff_executed, status_never_expires_an_executed_deploy, status_finalized_is_stable, finalized_stays_finalized_on_a_later_lfb, expired_safe_under_p_late, restored_anchor_closure_holds_no_carrier, windowed_within_validity; controls main_parent_walk_misses_secondary_carrier, expired_unsafe_without_p_late, status_misses_a_run_outside_the_window"
     else
       fail "headline results NOT all axiom-free ($n_closed/$n_expected Closed):"; echo "$out" | sed 's/^/      /'
     fi
     # Independent kernel re-check (coqchk) — the TRUSTED kernel re-verifies every
     # capstone + dependency `.vo`, not just the elaborator's Print Assumptions.
-    if capped coqchk -Q "$ROCQ_DIR/theories" FinalizedFloor FinalizedFloor.MainTheorem \
+    # Changed by the ca-canary merge of 2026-11-30 (D2): the check also names
+    # FinalizedFloor.SettledStateWalk, which MainTheorem does not import. It was:
+    #   if capped coqchk -Q "$ROCQ_DIR/theories" FinalizedFloor FinalizedFloor.MainTheorem \
+    if capped coqchk -Q "$ROCQ_DIR/theories" FinalizedFloor FinalizedFloor.MainTheorem FinalizedFloor.SettledStateWalk \
          >/tmp/ff_coqchk.log 2>&1 && grep -q "Modules were successfully checked" /tmp/ff_coqchk.log; then
       pass "coqchk kernel re-check (MainTheorem + all deps)"
     else
@@ -176,6 +206,29 @@ if [[ -f "$TLC_JAR" ]] || command -v tlc >/dev/null 2>&1; then
       fail "TLA+ scan bug failed for the wrong reason (see /tmp/ff_tlc_scan_bug.log)"
     fi
   fi
+  # Added by the ca-canary merge of 2026-11-30 (D2): the settle of the deploy register
+  # on protocol 6. The status rule must pass on the shape of the design and on a floor
+  # that lags the LFB. The merge_base walk, the late side chain and the closure walk
+  # from a lagging floor must violate their target invariants.
+  for d2_cfg in SettleWalkLinearized SettleWalkLinearizedFloorLag; do
+    if tlc_run "$(tlc_metadir "ff_${d2_cfg}_gate")" "$TLA_DIR/$d2_cfg.cfg" "$TLA_DIR/SettleWalkLinearized.tla" >"$FF_LOG_DIR/ff_tlc_$d2_cfg.log" 2>&1; then
+      pass "TLA+ D2 $d2_cfg (Inv_EmittedIsClosure, Inv_PositionsFollowEmission, Inv_FinalizedIffExecuted, Inv_NeverExpiredWhenExecuted)"
+    else
+      fail "TLA+ D2 $d2_cfg did NOT pass (see $FF_LOG_DIR/ff_tlc_$d2_cfg.log)"
+    fi
+  done
+  for d2_case in "SettleWalkLinearizedMainParentUnsafe Inv_FinalizedIffExecuted the merge_base walk misses the secondary carrier" \
+                 "SettleWalkLinearizedLateSideChainUnsafe Inv_NeverExpiredWhenExecuted the late side chain needs premise P-late" \
+                 "SettleWalkLinearizedFloorLagClosureUnsafe Inv_NeverExpiredWhenExecuted a closure walk from a lagging floor misses a carrier of the LFB"; do
+    read -r d2_cfg d2_inv d2_what <<<"$d2_case"
+    if tlc_run "$(tlc_metadir "ff_${d2_cfg}_gate")" "$TLA_DIR/$d2_cfg.cfg" "$TLA_DIR/SettleWalkLinearized.tla" >"$FF_LOG_DIR/ff_tlc_$d2_cfg.log" 2>&1; then
+      fail "TLA+ D2 $d2_cfg should VIOLATE $d2_inv but passed"
+    elif grep -q "Invariant $d2_inv is violated" "$FF_LOG_DIR/ff_tlc_$d2_cfg.log"; then
+      pass "TLA+ D2 $d2_cfg: $d2_what"
+    else
+      fail "TLA+ D2 $d2_cfg failed for the wrong reason (see $FF_LOG_DIR/ff_tlc_$d2_cfg.log)"
+    fi
+  done
 else
   skip "no TLC jar (\$TLC_JAR) or 'tlc' on PATH"
 fi

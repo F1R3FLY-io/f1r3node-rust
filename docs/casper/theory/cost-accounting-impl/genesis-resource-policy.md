@@ -53,10 +53,48 @@ The contract contains a constant byte array and exposes no policy update method.
 The existing registry entry provides its read-only interface. No new registry signing authority is introduced.
 Existing name, symbol, decimals, and aggregate metadata methods retain their meanings.
 
+A genesis requires the record (DR-134). Genesis construction refuses a configuration without `resource-policy`.
+The loader rejects a missing record. It does not substitute local configuration or the submitted schedule.
+
+<details>
+<summary>Text before DR-134</summary>
+
 An omitted record preserves the existing policy-free genesis construction path.
 Such a genesis does not authorize offered funded admission through the genesis-policy binding.
 The loader rejects a missing record. It does not substitute local configuration or the submitted schedule.
 This distinction preserves existing fixtures and declared historical formats without silently activating the new funding contract.
+
+</details>
+
+### The shard genesis policy (DR-139 item F2)
+
+The `ca-canary` merge of 2026-11-25 joins two genesis records into one record.
+
+- The REV-stack design of `ca-canary` stores the resource caps of the shard, [`ShardResourcePolicy`](../../../../casper/src/rust/v6/resource_policy.rs).
+- The branch stores the phlo schedule record, `PhloGenesisPolicy`, described above.
+
+The genesis stores one record, `ShardGenesisPolicy`, through the same `TokenMetadata` method.
+
+| Part | Bytes | Meaning |
+| --- | --- | --- |
+| Caps | 57, with encoding version 3 | The resource caps of the shard. |
+| Schedule | All remaining bytes | The canonical phlo schedule record. |
+
+The decoder rejects a record without a schedule part, caps of another encoding version, invalid caps, and a malformed schedule.
+The schedule decoder rejects trailing bytes.
+One reader decodes the record: `find_genesis_resource_policy` of the runtime manager.
+The REV-stack reader `read_genesis_policy` delegates to it.
+
+The configuration setting `resource-policy` supplies the schedule. Genesis uses the default caps (`ShardGenesisPolicy::with_default_caps`).
+The configuration setting `protocol-version` decides the protocol version of the genesis.
+
+- Genesis construction requires protocol version 6.
+- The schedule must state the same version as the genesis header.
+- Each ceremony approver checks that the header version of the candidate equals the version of its configured schedule.
+- A mismatch fails. A configuration with `resource-policy` and the default `protocol-version = 1` fails at genesis with an error that names both versions.
+
+The shipped Docker, run-local, and Helm configurations set `protocol-version = 6`.
+`GenesisVersionAdoption.create_genesis` models this rule (see the [proof index](../../../../formal/rocq/cost_accounted_rho/PROOF_ARTIFACTS.md)).
 
 ## Authenticated loading and funding
 

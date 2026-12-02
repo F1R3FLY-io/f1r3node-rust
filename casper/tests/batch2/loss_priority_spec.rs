@@ -12,11 +12,9 @@
 // (`InvalidRejectedDeploy`), so cross-node acceptance proves the proposer and
 // validators computed identical rejection sets from the same on-DAG data.
 
-// Changed by DR-116 (gap G6): unused after the port to offered envelopes.
-// use casper::rust::casper::{Casper, MultiParentCasper};
-use casper::rust::casper::MultiParentCasper;
-use casper::rust::finality::floor::floor_of_block;
-use casper::rust::safety::clique_oracle::FtThreshold;
+// Retired by the ca-canary merge of 2026-11-28 (the user's ruling of 2026-11-30; removals.tsv rows R6-R7):
+// imports whose only users retire, with the DR-116 note of the first. Restore:
+// sed -n '15,19p' ~/.claude/plans/ca-merge-post-window-pre-removal/casper__tests__batch2__loss_priority_spec.rs
 use crypto::rust::private_key::PrivateKey;
 // Changed by DR-116 (gap G6): unused after the port to offered envelopes.
 // use crypto::rust::signatures::signed::Signed;
@@ -26,7 +24,9 @@ use models::rhoapi::Par;
 // use models::rust::casper::protocol::casper_message::DeployData;
 use serial_test::serial;
 
-use super::staging::mint_on_parents;
+// Retired by the ca-canary merge of 2026-11-28 (the user's ruling of 2026-11-30; removals.tsv rows R6-R7):
+// an import whose only users retire. Restore:
+// sed -n '29,29p' ~/.claude/plans/ca-merge-post-window-pre-removal/casper__tests__batch2__loss_priority_spec.rs
 // Changed by DR-116 (gap G6): the recovery family runs on offered envelopes.
 // use casper::rust::util::construct_deploy;
 use crate::helper::offered_deploy as construct_deploy;
@@ -112,9 +112,13 @@ async fn key_landed(node: &TestNode, state_hash: &prost::bytes::Bytes, key: &str
         r#"new return in {{ for (@m <<- @"m") {{ return!(m.getOrElse("{}", -999)) }} }}"#,
         key
     );
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // exploratory dry run, which the retired wrapper `play_exploratory_deploy` called with the same
+    // arguments. The line was
+    // `.play_exploratory_deploy(term, state_hash, None, node.adopted_policy(), Vec::new())`.
     match node
         .runtime_manager
-        .play_exploratory_deploy(term, state_hash, None, node.adopted_policy(), Vec::new())
+        .play_exploratory_dry_run(term, state_hash, None, node.adopted_policy(), Vec::new())
         .await
     {
         Ok((res, _)) => res.first().and_then(par_to_i64) != Some(-999),
@@ -122,212 +126,10 @@ async fn key_landed(node: &TestNode, state_hash: &prost::bytes::Bytes, key: &str
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial]
-async fn three_validator_neutral_base_applies_prior_loss_priority() {
-    let ctx = build_genesis(3).await;
-    let shard_id = ctx.genesis_block.shard_id.clone();
-    let mut nodes = TestNode::create_network(ctx, 3, None, None, None, None)
-        .await
-        .expect("create_network");
-    for node in nodes.iter_mut() {
-        node.allow_empty_blocks = true;
-    }
-
-    let starved_sec = construct_deploy::DEFAULT_SEC.clone();
-    // Changed by DR-116 (gap G6): one key signs the cell seed and its readers until gap G3.
-    // Changed by G3 (DR-135): dev's signer returns, and the writer's purse
-    // funds the read.
-    // let contender_sec = construct_deploy::DEFAULT_SEC.clone();
-    let contender_sec = construct_deploy::DEFAULT_SEC2.clone();
-    let init = construct_deploy::source_deploy_now_full(
-        r#"@"m"!({})"#.to_string(),
-        None,
-        None,
-        Some(starved_sec.clone()),
-        None,
-        Some(shard_id.clone()),
-    )
-    .expect("build init");
-    // Changed by DR-116 (gap G6): TestNode::deploy submits both deploy formats.
-    // nodes[0].casper.deploy(init).expect("init deploy");
-    nodes[0].deploy(init).expect("init deploy");
-    let init_block = nodes[0].create_block_unsafe(&[]).await.expect("init block");
-    for node in nodes.iter_mut() {
-        node.process_block(init_block.clone())
-            .await
-            .expect("process init");
-    }
-
-    let starved = cheap_write("starved", &starved_sec, &shard_id);
-    let starved_sig = starved.sig.clone();
-    // Changed by DR-116 (gap G6): TestNode::deploy submits both deploy formats.
-    // nodes[0].casper.deploy(starved).expect("starved deploy");
-    nodes[0].deploy(starved).expect("starved deploy");
-    let starved_sibling =
-        mint_on_parents(&mut nodes[0], vec![init_block.clone()], "starved sibling").await;
-
-    let first_contender = costly_write("first", 1, &contender_sec, &shard_id);
-    nodes[1]
-        // Changed by DR-116 (gap G6): TestNode::deploy submits both deploy formats.
-        // .casper
-        .deploy(first_contender)
-        .expect("first contender deploy");
-    let contender_sibling =
-        mint_on_parents(&mut nodes[1], vec![init_block.clone()], "contender sibling").await;
-    let neutral_sibling = mint_on_parents(&mut nodes[2], vec![init_block], "neutral sibling").await;
-
-    for (owner, block) in [
-        (0usize, &starved_sibling),
-        (1usize, &contender_sibling),
-        (2usize, &neutral_sibling),
-    ] {
-        for (index, node) in nodes.iter_mut().enumerate() {
-            if index != owner {
-                node.process_block(block.clone())
-                    .await
-                    .expect("deliver first siblings");
-            }
-        }
-    }
-
-    let first_merge = mint_on_parents(
-        &mut nodes[2],
-        vec![neutral_sibling.clone(), starved_sibling, contender_sibling],
-        "first neutral-base merge",
-    )
-    .await;
-    for node in nodes.iter_mut().take(2) {
-        node.process_block(first_merge.clone())
-            .await
-            .expect("deliver first merge");
-    }
-    assert_eq!(
-        first_merge.header.parents_hash_list.first(),
-        Some(&neutral_sibling.block_hash)
-    );
-    assert!(first_merge
-        .body
-        .rejected_deploys
-        .iter()
-        .any(|record| record.sig == starved_sig));
-
-    let first_merge_height = first_merge.body.state.block_number;
-    let mut gate_tip = None;
-    for round in 0..30i32 {
-        let marker = construct_deploy::basic_deploy_data(
-            100 + round,
-            Some(construct_deploy::DEFAULT_SEC2.clone()),
-            Some(shard_id.clone()),
-        )
-        .expect("settle marker");
-        let block = nodes[2]
-            .add_block_from_deploys(std::slice::from_ref(&marker))
-            .await
-            .expect("settle round");
-        for node in nodes.iter_mut().take(2) {
-            node.process_block(block.clone())
-                .await
-                .expect("deliver settle round");
-        }
-        let dag = nodes[0].casper.block_dag().await.expect("dag");
-        let floor = floor_of_block(
-            &dag,
-            &nodes[0].block_store,
-            &block.block_hash,
-            FtThreshold::from_f32_lossy(0.0),
-        )
-        .await
-        .expect("floor_of_block");
-        let covered = floor.hash == first_merge.block_hash
-            || (floor.block_number >= first_merge_height
-                && dag
-                    .is_dag_ancestor(&first_merge.block_hash, &floor.hash)
-                    .expect("ancestor query"));
-        if covered {
-            gate_tip = Some(block);
-            break;
-        }
-    }
-    let gate_tip = gate_tip.expect("the floor must cover the first rejection");
-
-    let retry_sibling =
-        mint_on_parents(&mut nodes[0], vec![gate_tip.clone()], "retry sibling").await;
-    assert!(retry_sibling
-        .body
-        .deploys
-        .iter()
-        .any(|processed| processed.identity_bytes() == starved_sig.as_ref()));
-
-    let second_contender = costly_write("second", 2, &contender_sec, &shard_id);
-    let second_contender_sig = second_contender.sig.clone();
-    nodes[1]
-        // Changed by DR-116 (gap G6): TestNode::deploy submits both deploy formats.
-        // .casper
-        .deploy(second_contender)
-        .expect("second contender deploy");
-    let second_contender_sibling = mint_on_parents(
-        &mut nodes[1],
-        vec![gate_tip.clone()],
-        "second contender sibling",
-    )
-    .await;
-    let second_neutral_sibling =
-        mint_on_parents(&mut nodes[2], vec![gate_tip], "second neutral sibling").await;
-
-    for (owner, block) in [
-        (0usize, &retry_sibling),
-        (1usize, &second_contender_sibling),
-        (2usize, &second_neutral_sibling),
-    ] {
-        for (index, node) in nodes.iter_mut().enumerate() {
-            if index != owner {
-                node.process_block(block.clone())
-                    .await
-                    .expect("deliver second siblings");
-            }
-        }
-    }
-
-    let second_merge = mint_on_parents(
-        &mut nodes[2],
-        vec![
-            second_neutral_sibling.clone(),
-            retry_sibling,
-            second_contender_sibling,
-        ],
-        "second neutral-base merge",
-    )
-    .await;
-    for node in nodes.iter_mut().take(2) {
-        node.process_block(second_merge.clone())
-            .await
-            .expect("deliver second merge");
-    }
-
-    assert_eq!(
-        second_merge.header.parents_hash_list.first(),
-        Some(&second_neutral_sibling.block_hash)
-    );
-    assert!(!second_merge
-        .body
-        .rejected_deploys
-        .iter()
-        .any(|record| record.sig == starved_sig));
-    assert!(second_merge
-        .body
-        .rejected_deploys
-        .iter()
-        .any(|record| record.sig == second_contender_sig));
-    assert!(
-        key_landed(
-            &nodes[2],
-            &second_merge.body.state.post_state_hash,
-            "starved"
-        )
-        .await
-    );
-}
+// Retired by the ca-canary merge of 2026-11-28 (the user's ruling of 2026-11-30, "Remove all 18"; removals.tsv row R7):
+// `three_validator_neutral_base_applies_prior_loss_priority`, which checks that the first merge rejects
+// the starved deploy and that a neutral base then applies the prior loss priority. As row R6. Restore:
+// sed -n '129,334p' ~/.claude/plans/ca-merge-post-window-pre-removal/casper__tests__batch2__loss_priority_spec.rs
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
@@ -487,186 +289,9 @@ async fn repeatedly_rejected_deploy_gains_priority_and_lands() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial]
-async fn rotating_merge_proposers_land_repeatedly_rejected_deploy_before_expiry() {
-    let ctx = build_genesis(2).await;
-    let shard_id = ctx.genesis_block.shard_id.clone();
-    let mut nodes = TestNode::create_network(ctx, 2, None, None, None, None)
-        .await
-        .expect("create_network");
-    for node in nodes.iter_mut() {
-        node.allow_empty_blocks = true;
-    }
-    let starved_sec = construct_deploy::DEFAULT_SEC.clone();
-    // Changed by DR-116 (gap G6): one key signs the cell seed and its readers until gap G3.
-    // Changed by G3 (DR-135): dev's signer returns, and the writer's purse
-    // funds the read.
-    // let contender_sec = construct_deploy::DEFAULT_SEC.clone();
-    let contender_sec = construct_deploy::DEFAULT_SEC2.clone();
-
-    let init = construct_deploy::source_deploy_now_full(
-        r#"@"m"!({})"#.to_string(),
-        None,
-        None,
-        Some(starved_sec.clone()),
-        None,
-        Some(shard_id.clone()),
-    )
-    .expect("build init");
-    // Changed by DR-116 (gap G6): TestNode::deploy submits both deploy formats.
-    // nodes[0].casper.deploy(init).expect("init deploy");
-    nodes[0].deploy(init).expect("init deploy");
-    let init_block = nodes[0].create_block_unsafe(&[]).await.expect("init block");
-    for node in nodes.iter_mut() {
-        node.process_block(init_block.clone())
-            .await
-            .expect("process init");
-    }
-
-    let starved = cheap_write("starved", &starved_sec, &shard_id);
-    let starved_sig = starved.sig.clone();
-    let sibling_starved = nodes[0]
-        .add_block_from_deploys(std::slice::from_ref(&starved))
-        .await
-        .expect("starved sibling");
-    let contender = costly_write("y1", 1, &contender_sec, &shard_id);
-    let sibling_contender = nodes[1]
-        .add_block_from_deploys(std::slice::from_ref(&contender))
-        .await
-        .expect("contender sibling");
-    for node in nodes.iter_mut() {
-        node.process_block(sibling_starved.clone())
-            .await
-            .expect("cross-add starved sibling");
-        node.process_block(sibling_contender.clone())
-            .await
-            .expect("cross-add contender sibling");
-    }
-    let merge1 = nodes[0]
-        .create_block_unsafe(&[])
-        .await
-        .expect("first merge block");
-    for node in nodes.iter_mut() {
-        node.process_block(merge1.clone())
-            .await
-            .expect("validators accept first merge");
-    }
-    assert!(
-        merge1
-            .body
-            .rejected_deploys
-            .iter()
-            .any(|r| r.sig == starved_sig),
-        "FIXTURE: round 1 must reject the cheap write on content order; \
-         raise the contender's arithmetic cost if this fails"
-    );
-
-    let mut rejected_again = false;
-    for round in 2..=3 {
-        let contender = costly_write(
-            &format!("y{}", round),
-            round as i64,
-            &contender_sec,
-            &shard_id,
-        );
-        // Changed by DR-116 (gap G6): TestNode::deploy submits both deploy formats.
-        // nodes[1].casper.deploy(contender).expect("contender deploy");
-        nodes[1].deploy(contender).expect("contender deploy");
-        let contender_block = nodes[1]
-            .create_block_unsafe(&[])
-            .await
-            .expect("contender sibling");
-        let owner_block = nodes[0]
-            .create_block_unsafe(&[])
-            .await
-            .expect("owner sibling");
-        for node in nodes.iter_mut() {
-            node.process_block(contender_block.clone())
-                .await
-                .expect("validators accept contender sibling");
-            node.process_block(owner_block.clone())
-                .await
-                .expect("validators accept owner sibling");
-        }
-        let merge = nodes[1]
-            .create_block_unsafe(&[])
-            .await
-            .expect("contender-owner merge");
-        for node in nodes.iter_mut() {
-            node.process_block(merge.clone())
-                .await
-                .expect("validators accept contender-owner merge");
-        }
-        rejected_again |= merge
-            .body
-            .rejected_deploys
-            .iter()
-            .any(|rejected| rejected.sig == starved_sig);
-    }
-    assert!(
-        rejected_again,
-        "FIXTURE: the racing retry must receive a second rejection before proposer rotation"
-    );
-
-    let max_rounds = 16;
-    let mut first_eligible_round = None;
-    let mut landed_round = None;
-    for round in 4..=max_rounds {
-        let contender = costly_write(
-            &format!("y{}", round),
-            round as i64,
-            &contender_sec,
-            &shard_id,
-        );
-        // Changed by DR-116 (gap G6): TestNode::deploy submits both deploy formats.
-        // nodes[1].casper.deploy(contender).expect("contender deploy");
-        nodes[1].deploy(contender).expect("contender deploy");
-        let contender_block = nodes[1]
-            .create_block_unsafe(&[])
-            .await
-            .expect("contender block");
-        for node in nodes.iter_mut() {
-            node.process_block(contender_block.clone())
-                .await
-                .expect("validators accept contender block");
-        }
-        let owner_block = nodes[0]
-            .create_block_unsafe(&[])
-            .await
-            .expect("owner block");
-        for node in nodes.iter_mut() {
-            node.process_block(owner_block.clone())
-                .await
-                .expect("validators accept owner block");
-        }
-        if owner_block
-            .body
-            .deploys
-            .iter()
-            .any(|processed| processed.identity_bytes() == starved_sig.as_ref())
-        {
-            first_eligible_round.get_or_insert(round);
-        }
-        if key_landed(
-            &nodes[0],
-            &owner_block.body.state.post_state_hash,
-            "starved",
-        )
-        .await
-        {
-            landed_round = Some(round);
-            break;
-        }
-    }
-
-    assert!(
-        first_eligible_round.is_some(),
-        "the rejected deploy was not eligible within {} rotating-proposer rounds",
-        max_rounds
-    );
-    assert_eq!(
-        landed_round, first_eligible_round,
-        "the rejected deploy must land on its first eligible covered-frontier round"
-    );
-}
+// Retired by the ca-canary merge of 2026-11-28 (the user's ruling of 2026-11-30, "Remove all 18"; removals.tsv row R6):
+// `rotating_merge_proposers_land_repeatedly_rejected_deploy_before_expiry`, which checks that rotating
+// merges reject the cheap write first and that the repeatedly rejected deploy then lands before expiry.
+// Merge rejection and loss priority do not exist on protocol 6 (v6/validity.rs: a v6 block carries no
+// merge results). Restore:
+// sed -n '494,676p' ~/.claude/plans/ca-merge-post-window-pre-removal/casper__tests__batch2__loss_priority_spec.rs

@@ -98,12 +98,18 @@ async fn integration_t_invalid_transaction() {
     //     "expected the offered replay mismatch, got: {:?}",
     //     status
     // );
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+    // F5): every node runs protocol 6, whose structural check requires both state hashes of a block
+    // to equal its attested root (validity.rs check_structure), so the receiving node refuses the
+    // changed post-state as InvalidFormat; a protocol-6 node replays no block on the consensus path
+    // (validation_dispatcher.rs skips the checkpoint when it has a v6 engine). It was:
+    // git show 14b867d52:casper/tests/slashing/integration_t_invalid_transaction.rs | sed -n '101,108p'
     assert!(
         matches!(
             status,
-            Either::Left(BlockError::Invalid(InvalidBlock::InvalidTransaction))
+            Either::Left(BlockError::Invalid(InvalidBlock::InvalidFormat))
         ),
-        "expected InvalidTransaction, got: {:?}",
+        "expected InvalidFormat, got: {:?}",
         status
     );
     let dag = nodes[1]
@@ -129,7 +135,9 @@ async fn integration_t_invalid_transaction() {
     let has_v0 = (0..=10).any(|b| <_ as SlashingObserver>::has_record(&snapshot, "v0", b));
     assert!(
         !has_v0,
-        "demoted: InvalidTransaction is judged against local replay state \
-         and mints no slash evidence"
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5): the verdict of protocol 6. It was:
+        // git show 14b867d52:casper/tests/slashing/integration_t_invalid_transaction.rs | sed -n '132,133p'
+        "demoted: InvalidFormat is judged against the block and mints no slash evidence"
     );
 }

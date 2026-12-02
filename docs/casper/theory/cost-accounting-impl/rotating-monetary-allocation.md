@@ -158,7 +158,7 @@ This stronger serial-equivalence question does not block native fee integration.
 The cursor's actual consume and update operations must remain in the committed lifecycle log because the cursor is shared mutable state.
 It must not append query logs from discarded snapshots as if those queries belonged to the retained execution.
 
-[`FeeCandidateSettlement.tla`](../../../../formal/tlaplus/cost_accounted_rho/FeeCandidateSettlement.tla) separates visible pre-state, each worker's retained user state, and atomic publication.
+`FeeCandidateSettlement.tla` separates visible pre-state, each worker's retained user state, and atomic publication. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCandidateSettlement` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/rotating-monetary-allocation.md | sed -n '161,161p'`.
 Its checked instance uses three payer positions, two workers, two transactions, and initial payer balances from zero through one.
 An external purse starts with two units, and each candidate can transfer at most one unit from it into a payer purse.
 The safe model and two negative controls passed.
@@ -335,7 +335,7 @@ The extended native rejection test checks this guard against the complete input 
 
 ### Native verification evidence
 
-[`FeeCursorCells.tla`](../../../../formal/tlaplus/cost_accounted_rho/FeeCursorCells.tla) models two workers and two scopes with separate numeric publication steps.
+`FeeCursorCells.tla` models two workers and two scopes with separate numeric publication steps. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCursorCells` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/rotating-monetary-allocation.md | sed -n '338,338p'`.
 Its invariants cover pair uniqueness, coherent acquisition, publication correspondence, and one revision per accepted fee.
 The safe configuration and four negative controls passed before the native contract changes.
 The controls remove initialization rechecking, revision validation, actual-value restoration, or position publication.
@@ -380,7 +380,7 @@ These results cover the public system-deploy checkpoint boundary, not the comple
 
 A regression found that the initial cursor decoder accepted a reply with an additional private name alongside its list.
 The shared `RhoList`, `RhoBoolean`, and `RhoNumber` extractors can project values while ignoring some other `Par` content.
-The failed test is `monetary_cursor_snapshot_rejects_parallel_names_in_response_and_fields`.
+The failed test is `monetary_cursor_snapshot_rejects_parallel_names_in_response_and_fields`. **Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1).** The test retires with `monetary_cursor.rs`. Restore: `git restore --source=14b867d52 -- casper/src/rust/util/rholang/costacc/monetary_cursor.rs`.
 Its pre-fix result is in `fee-cursor-shape-before.log`.
 This defect concerns the new reader, not an observed consensus failure or unauthorized vault mutation.
 
@@ -392,13 +392,13 @@ That equality intentionally ignores the transient `locally_free` analysis cache,
 A separate regression preserves this existing cache behavior.
 An initial test incorrectly required cache equality and was corrected after this source review.
 
-[`FeeCursorReadBoundary.tla`](../../../../formal/tlaplus/cost_accounted_rho/FeeCursorReadBoundary.tla) checks this boundary before the decoder correction.
+`FeeCursorReadBoundary.tla` checks this boundary before the decoder correction. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCursorReadBoundary` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/rotating-monetary-allocation.md | sed -n '395,395p'`.
 Its safe configuration passes, and its extra-content control violates `AcceptedContainsExactlyOneTypedReply`.
 The model varies response count, field count, field typing, presence, numeric bounds, and extra content at all four projected locations.
 It uses payer counts one through three and a maximum revision of three.
 It treats extra content abstractly and does not implement the complete `Par` grammar.
 This is a pure reply-validation model, not a concurrency model.
-`FeeCursorCells` and the native concurrent-initialization test cover the separate storage synchronization boundary.
+`FeeCursorCells` and the native concurrent-initialization test cover the separate storage synchronization boundary. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCursorCells` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/rotating-monetary-allocation.md | sed -n '401,401p'`.
 
 | Reply-model invariant | Regression or property |
 | --- | --- |
@@ -433,7 +433,7 @@ The system-deploy source requires exactly one element and passes that element to
 Malformed transport produces an explicit error.
 The wrapper does not create cursor authority or replace the authenticated SystemVault guard.
 
-[`FeeCursorTransport.tla`](../../../../formal/tlaplus/cost_accounted_rho/FeeCursorTransport.tla) separates encoding, injection, delivery, and vault validation.
+`FeeCursorTransport.tla` separates encoding, injection, delivery, and vault validation. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCursorTransport` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/rotating-monetary-allocation.md | sed -n '436,436p'`.
 Its safe model and bare-`Nil` negative control passed before the transport correction.
 The negative control violates `ValidInputCanReachVault` at the injection stage.
 The model represents absent or valid cursor values and zero or one fee unit.
@@ -491,7 +491,7 @@ Distinct payer and recipient purses isolate cursor conflicts from monetary confl
 Competing branches propose different successor positions to detect mixed cursor state.
 The fixture does not test block signatures, finality, or the ordinary certificate-to-cohort authorization boundary.
 
-[`FeeCursorBranchMerge.tla`](../../../../formal/tlaplus/cost_accounted_rho/FeeCursorBranchMerge.tla) models separate branch preparation and two independently interleaved validator merges.
+`FeeCursorBranchMerge.tla` models separate branch preparation and two independently interleaved validator merges. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCursorBranchMerge` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/rotating-monetary-allocation.md | sed -n '494,494p'`.
 Both validators receive the same two effects, pre-state, and canonical priority order.
 The checked domain includes two scopes, all initial presence combinations, both priority orders, and all zero-or-one successor positions.
 The safe model and all three negative controls passed.
@@ -534,7 +534,7 @@ DR-119 replaces the global lock with two rules:
 The cursor map is a TreeHashMap of depth 2, so a leaf is the first two bytes of the same hash.
 One leaf therefore lies in one bucket, and two creations in one leaf take one lock.
 
-`FeeCursorBranchMerge.tla` now models the lock rule with `LockMode` ("global", "bucket" or "none").
+`FeeCursorBranchMerge.tla` now models the lock rule with `LockMode` ("global", "bucket" or "none"). **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCursorBranchMerge` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/rotating-monetary-allocation.md | sed -n '537,537p'`.
 `BucketsRespectLeaves` states that one leaf has one bucket.
 The merge keeps an effect only when its claimed base datums do not intersect the claims that it already kept, as the race rule does.
 
@@ -556,20 +556,20 @@ So the creation lock, not the numeric-cell guard, now meets the native requireme
 The empty-cell control removes both the guard and the creation lock, and it still violates `CursorCellUnique`.
 The gate passes all 7 configurations, with 6 expected refutations.
 
-`FeeCursorCells.tla` adds the lock-free lookup as the `Peek` action, enabled by `FastPath`.
+`FeeCursorCells.tla` adds the lock-free lookup as the `Peek` action, enabled by `FastPath`. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCursorCells` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/rotating-monetary-allocation.md | sed -n '559,559p'`.
 A creation after a lookup that found no cursor must check again under the lock.
-The control `FeeCursorCellsCreateOnStaleReadUnsafe` skips that check and violates `ExactlyOnePairPerInitializedScope`.
+The control `FeeCursorCellsCreateOnStaleReadUnsafe` skips that check and violates `ExactlyOnePairPerInitializedScope`. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCursorCells` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/rotating-monetary-allocation.md | sed -n '561,561p'`.
 The safe configuration passes with 3,568 distinct states.
 
-`CostCursorBuckets.v` proves the same rules over an abstract hash.
-The property test `settlement_conflict_iff_same_scope_or_same_bucket_first_use` compares dev's conflict test on real settlement logs with the rule in 256 cases.
+`CostCursorBuckets.v` proves the same rules over an abstract hash. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `CostCursorBuckets` (Rocq) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/rotating-monetary-allocation.md | sed -n '564,564p'`.
+The property test `settlement_conflict_iff_same_scope_or_same_bucket_first_use` compares dev's conflict test on real settlement logs with the rule in 256 cases. **Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3).** The test retires with `cost_vault_settlement_test.rs`. Restore: `git restore --source=14b867d52 -- casper/tests/util/rholang/cost_vault_settlement_test.rs`.
 
 ## Verification and correspondence limits
 
 | Artifact | Checked property | Current limit |
 |---|---|---|
 | [`RotatingMonetaryAllocation.tla`](../../../../formal/tlaplus/cost_accounted_rho/RotatingMonetaryAllocation.tla) | Exact total, capacity bounds, integer max-min fairness, valid cursor, zero-charge stability, and single-fee rotation. | Four positions, each capacity from zero through three, every funded amount, and every cursor. |
-| [`RotatingFeeSettlement.tla`](../../../../formal/tlaplus/cost_accounted_rho/RotatingFeeSettlement.tla) | Concurrent preparation, fresh atomic settlement, one fee per transaction, receipt correspondence, abort preservation, and no duplicate settlement. | One abstract cohort, three positions, capacities zero through two, two workers, and two transactions. |
+| `RotatingFeeSettlement.tla` **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `RotatingFeeSettlement` (TLA+) retired with its code. Restore the replaced line: line 572 of `git show 14b867d52:docs/casper/theory/cost-accounting-impl/rotating-monetary-allocation.md`. | Concurrent preparation, fresh atomic settlement, one fee per transaction, receipt correspondence, abort preservation, and no duplicate settlement. | One abstract cohort, three positions, capacities zero through two, two workers, and two transactions. |
 | Three unsafe settlement configurations | Stale-plan acceptance, lost cursor writes, and cursor advancement on abort each violate the named invariant. | These are model defects introduced deliberately, not three demonstrated production defects. |
 | [`RotatingMonetaryAllocation.v`](../../../../formal/rocq/cost_accounted_rho/theories/RotatingMonetaryAllocation.v) | Seven arbitrary-list theorems cover payer count, residual conservation, no overdraw, one-unit spread, funded totals, and the water-level boundary. | The proofs do not establish Rust binary-search refinement, custody authentication, cursor persistence, or native concurrent settlement. |
 | [Rust tests](../../../../rholang/src/rust/interpreter/accounting/monetary_allocation/tests.rs) | Exhaustive small allocations, independent unit-at-a-time oracle, configured-cap boundaries, rotation, saturation, maximum amounts, and generated invariants. | Tests do not prove arbitrary executions or native vault integration. |

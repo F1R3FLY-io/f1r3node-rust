@@ -13,23 +13,27 @@
 // stays silent; nodes[1] and nodes[2] (8/9 of the stake) progress. The floor
 // advances only while both of them propose and see each other.
 
-use std::collections::{BTreeMap, HashMap};
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the invalid blocks of the retired checkpoint go. It was
+// `use std::collections::{BTreeMap, HashMap};`.
+use std::collections::BTreeMap;
 
-// Added by the dev merge of 2026-11-18 (DR-138): the offered checkpoint takes
-// envelope candidates.
-use block_storage::rust::deploy::key_value_deploy_storage::PendingDeployCandidate;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the pending candidates of the retired checkpoint. Restore:
+// git show 14b867d52:casper/tests/batch2/floor_lag_repeat_deploy_spec.rs | sed -n '18,20p'
 use casper::rust::block_status::{BlockError, InvalidBlock};
 use casper::rust::casper::Casper;
-use casper::rust::finality::floor::floor_committee;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the floor committee of the retired block assembly; the engine records the bonds. Restore:
+// git show 14b867d52:casper/tests/batch2/floor_lag_repeat_deploy_spec.rs | sed -n '23,23p'
 use casper::rust::finality::floor_context::FloorContext;
 use casper::rust::safety::clique_oracle::FtThreshold;
-// Changed by the dev merge of 2026-11-18 (DR-138): offered deploys (DR-134,
-// DR-66 item 1).
-// use casper::rust::util::{construct_deploy, proto_util};
-use casper::rust::util::proto_util;
-use casper::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
-use casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
-use casper::rust::util::rholang::{interpreter_util, system_deploy_util};
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the block proto of the retired block assembly. Restore:
+// git show 14b867d52:casper/tests/batch2/floor_lag_repeat_deploy_spec.rs | sed -n '26,29p'
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the close block and the checkpoint of the retired block assembly. Restore:
+// git show 14b867d52:casper/tests/batch2/floor_lag_repeat_deploy_spec.rs | sed -n '30,32p'
 use casper::rust::ValidBlockProcessing;
 use crypto::rust::private_key::PrivateKey;
 // use crypto::rust::signatures::signed::Signed;
@@ -37,12 +41,17 @@ use models::rust::block_hash::BlockHash;
 // use models::rust::casper::protocol::casper_message::{
 //     BlockMessage, Body, DeployData, F1r3flyState, Header, ProcessedDeploy,
 // };
-use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Body, F1r3flyState, Header, ProcessedUserDeploy,
-};
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the engine builds the body and the header of the block. It was:
+// git show 14b867d52:casper/tests/batch2/floor_lag_repeat_deploy_spec.rs | sed -n '40,42p'
+use models::rust::casper::protocol::casper_message::{BlockMessage, ProcessedUserDeploy};
 use models::rust::validator::Validator;
-use prost::bytes::Bytes;
-use rholang::rust::interpreter::system_processes::BlockData;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the extra bytes of the retired block assembly. Restore:
+// git show 14b867d52:casper/tests/batch2/floor_lag_repeat_deploy_spec.rs | sed -n '44,44p'
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the block data of the retired checkpoint. Restore:
+// git show 14b867d52:casper/tests/batch2/floor_lag_repeat_deploy_spec.rs | sed -n '45,45p'
 use rspace_plus_plus::rspace::history::Either;
 use serial_test::serial;
 
@@ -172,189 +181,30 @@ struct DishonestBlock {
     play_error: String,
 }
 
-/// A block by `node`'s validator on its current snapshot that carries
-/// `carried` (the processed form of `deploy` taken from its first carrier)
-/// on top of the real merged pre-state, rejected records, state facts, close
-/// block and floor committee. The block records the post-state of the same
-/// block without the deploy, so its body is inconsistent with its claimed
-/// state regardless of whether the executor is willing to play `deploy`
-/// again on the pre-state; the receiver's verdict comes from
-/// `validate::repeat_deploy`, a signature-based ancestry scan that runs
-/// before replay, so it is independent of any executor behaviour on the
-/// repeat pre-state.
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the offered checkpoint of the runtime manager refuses offers (compute_state_with_bonds_envelopes:
+// "offered envelopes execute in the v6 executor"), and every node of the network runs protocol 6,
+// so the block comes from the engine of the node without deploys and carries `carried` as its only
+// deploy before it is signed again. The receiver's verdict still comes from
+// `validate::repeat_deploy` and the expiry check of `block_summary`, which run before the
+// protocol-6 structural check (validation_dispatcher.rs). The diagnostic is the node's answer to
+// the repeated deploy. It was:
+// sed -n '175,361p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__tests__batch2__floor_lag_repeat_deploy_spec.rs
 async fn block_carrying_again(
     node: &mut TestNode,
-    // Changed by the dev merge of 2026-11-18 (DR-138): an offered deploy and its
-    // processed form.
-    // deploy: &Signed<DeployData>,
-    // carried: &ProcessedDeploy,
     deploy: &OfferedDeploy,
     carried: &ProcessedUserDeploy,
 ) -> DishonestBlock {
-    // Added by the dev merge of 2026-11-18 (DR-138): both checkpoints run under
-    // the node's adopted policy, as the offered proposer's checkpoint does.
-    let adopted = node.adopted_policy().clone();
-    let snapshot = node.casper.get_snapshot().await.expect("snapshot");
     let validator_identity = node.validator_id_opt.clone().expect("validator identity");
-    let runtime_manager = node.runtime_manager.clone();
-    let parents = snapshot.parents.clone();
-    let parent_hashes: Vec<BlockHash> = parents.iter().map(|p| p.block_hash.clone()).collect();
-    let latest_messages: BTreeMap<Validator, BlockHash> = snapshot
-        .justifications
-        .iter()
-        .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
-        .collect();
-    let floor_ctx = FloorContext::derive(
-        &snapshot.dag,
-        &node.block_store,
-        &parent_hashes,
-        &latest_messages,
-        FtThreshold::from_ppm(
-            snapshot
-                .on_chain_state
-                .shard_conf
-                .fault_tolerance_threshold_ppm,
-        ),
-    )
-    .await
-    .expect("floor context");
-
-    let block_number = snapshot.max_block_num + 1;
-    let seq_num = snapshot
-        .max_seq_nums
-        .get(&validator_identity.public_key.bytes)
-        .map(|seq| *seq as i32 + 1)
-        .unwrap_or(1);
-    let now_millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock")
-        .as_millis() as i64;
-    let timestamp = parents
-        .iter()
-        .map(|p| p.header.timestamp)
-        .max()
-        .map_or(now_millis, |parent_ts| parent_ts.max(now_millis));
-    let block_data = BlockData {
-        time_stamp: timestamp,
-        block_number,
-        sender: validator_identity.public_key.clone(),
-        seq_num,
-    };
-    let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {
-        initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
-            validator_identity.public_key.clone(),
-            seq_num,
-        ),
-    })];
-    // `InvalidRepeatDeploy` is a signature-based check in
-    // `validate::repeat_deploy` that runs before replay, so the receiver's
-    // verdict does not depend on whether the executor refuses the deploy
-    // here. The outcome is captured only as a diagnostic that is folded into
-    // the final assertion's failure message.
-    // Changed by the dev merge of 2026-11-18 (DR-138): the offered checkpoint with
-    // the adopted policy (DR-134).
-    // let play_error = match interpreter_util::compute_deploys_checkpoint(
-    //     &mut node.block_store,
-    //     parents.clone(),
-    //     vec![deploy.clone()],
-    //     system_deploys.clone(),
-    //     &snapshot,
-    //     &runtime_manager,
-    //     block_data.clone(),
-    //     HashMap::new(),
-    //     None,
-    //     Some(&floor_ctx),
-    //     None,
-    // )
-    // .await
-    // {
-    //     Ok(_) => "<executor played the repeated deploy on the repeat pre-state>".to_string(),
-    //     Err(error) => error.to_string(),
-    // };
-    // let checkpoint = interpreter_util::compute_deploys_checkpoint(
-    //     &mut node.block_store,
-    //     parents,
-    //     Vec::new(),
-    //     system_deploys,
-    //     &snapshot,
-    //     &runtime_manager,
-    //     block_data,
-    //     HashMap::new(),
-    //     None,
-    //     Some(&floor_ctx),
-    //     None,
-    // )
-    // .await
-    // .expect("deploy-less checkpoint");
-    let play_error = match interpreter_util::compute_deploys_checkpoint_envelopes(
-        &mut node.block_store,
-        parents.clone(),
-        vec![PendingDeployCandidate::Envelope(deploy.envelope.clone())],
-        system_deploys.clone(),
-        &snapshot,
-        &runtime_manager,
-        Some(&adopted),
-        block_data.clone(),
-        HashMap::new(),
-        None,
-        Some(&floor_ctx),
-        None,
-    )
-    .await
-    {
-        Ok(_) => "<executor played the repeated deploy on the repeat pre-state>".to_string(),
-        Err(error) => error.to_string(),
-    };
-    let checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-        &mut node.block_store,
-        parents,
-        Vec::new(),
-        system_deploys,
-        &snapshot,
-        &runtime_manager,
-        Some(&adopted),
-        block_data,
-        HashMap::new(),
-        None,
-        Some(&floor_ctx),
-        None,
-    )
-    .await
-    .expect("deploy-less checkpoint");
-    let bonds = floor_committee(&runtime_manager, &floor_ctx.floor_state)
-        .await
-        .expect("floor committee");
-
-    let body = Body {
-        state: F1r3flyState {
-            pre_state_hash: checkpoint.pre_state_hash,
-            post_state_hash: checkpoint.post_state_hash,
-            bonds,
-            block_number,
-        },
-        deploys: vec![carried.clone()],
-        rejected_deploys: checkpoint.rejected_deploys,
-        system_deploys: checkpoint.system_deploys,
-        extra_bytes: Bytes::new(),
-        applied_from_scope: checkpoint.applied_from_scope,
-        merge_base: checkpoint.merge_base.unwrap_or_default(),
-    };
-    let header = Header {
-        parents_hash_list: parent_hashes,
-        timestamp,
-        version: snapshot.on_chain_state.shard_conf.casper_version,
-        extra_bytes: Bytes::new(),
-        chain_id: snapshot.chain_id.clone(),
-    };
-    let unsigned = proto_util::unsigned_block_proto(
-        body,
-        header,
-        snapshot.justifications.iter().cloned().collect(),
-        snapshot.on_chain_state.shard_conf.shard_name.clone(),
-        Some(seq_num),
-    );
+    let play_error = format!("{:?}", node.deploy(deploy.clone()));
+    let allow_empty_blocks = node.allow_empty_blocks;
+    node.allow_empty_blocks = true;
+    let created = node.create_block_unsafe(&Vec::<OfferedDeploy>::new()).await;
+    node.allow_empty_blocks = allow_empty_blocks;
+    let mut block = created.expect("the engine creates the block");
+    block.body.deploys = vec![carried.clone()];
     DishonestBlock {
-        block: validator_identity.sign_block(&unsigned),
+        block: validator_identity.sign_block(&block),
         play_error,
     }
 }
@@ -517,6 +367,20 @@ async fn a_block_re_executing_a_deploy_already_applied_on_its_ancestry_is_reject
         staged.tip
     );
 
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P4; disposition (a),
+    // dev's non-v6 arm): dev's repeat-deploy rule stays on the non-v6 arm, and Greg's protocol-6 skip
+    // stays (validate.rs `repeat_deploy`: a block that carries a v6 body extension is Valid). The skip
+    // reads the shape of the block, so the re-execution block leaves out the v6 extension, and dev's
+    // rule judges it in `block_summary`, which runs before the protocol-6 structural check
+    // (validation_dispatcher.rs). No genesis of this branch is non-v6 (genesis.rs requires the
+    // protocol-6 policy), so this block is the non-v6 case of the rule.
+    let proposer_identity = staged.nodes[PROPOSER]
+        .validator_id_opt
+        .clone()
+        .expect("validator identity");
+    staged.re_execution.body.v6 = None;
+    staged.re_execution = proposer_identity.sign_block(&staged.re_execution);
+
     let status: ValidBlockProcessing = staged.nodes[RECEIVER]
         .process_block(staged.re_execution.clone())
         .await
@@ -524,8 +388,11 @@ async fn a_block_re_executing_a_deploy_already_applied_on_its_ancestry_is_reject
     assert_eq!(
         status,
         Either::Left(BlockError::Invalid(InvalidBlock::InvalidRepeatDeploy)),
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5): the diagnostic is the proposer node's answer to the repeated deploy. It was:
+        // git show 14b867d52:casper/tests/batch2/floor_lag_repeat_deploy_spec.rs | sed -n '527,528p'
         "a block re-executing a deploy already applied at height {} (valid after {}, floor {}, \
-         tip {}, lifespan {}; the proposer's executor refused to play it: {})",
+         tip {}, lifespan {}; the proposer's node answered the repeated deploy with: {})",
         staged.carrier.body.state.block_number,
         staged.valid_after,
         staged.floor,

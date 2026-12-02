@@ -1,0 +1,107 @@
+' The stored-byte charge of a native REV move (DR-139 items 18 and 19, S1a,
+' F9, rule A). A metered move runs dry on an overlay before it writes. With the
+' journal open, the overlay reads the live cells. With the journal closed, as
+' in the close, it reads the pre-state of the close. A dry run that succeeds
+' gives the written datums, and the store meter charges one produce
+' introduction for each, to the region of the call's reply. A charge that the
+' owner cannot pay refuses the move, and the move writes nothing. In the close,
+' a dry run that refuses ends the call with its own reply (rule A).
+'
+' Source of truth: docs/casper/theory/cost-accounting-impl/protocol-6-native-rev-cells.md
+' Palette: native call = process lilac · charge decision = control amber ·
+'   store meter = supply blue · writes = pool green · refusals and bugs = reject red ·
+'   no charge = note grey
+' Render:  ./render.sh protocol-6-native-store-charge.puml
+
+@startuml protocol-6-native-store-charge
+!include palette.iuml
+$ca_base_skin()
+skinparam ActivityBorderColor #333333
+skinparam ActivityDiamondBorderColor #333333
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ArrowColor $ca_neutral
+skinparam SwimlaneBorderColor #666666
+skinparam maxMessageSize 320
+title The stored-byte charge of a native REV move (DR-139 items 18 and 19)
+
+|$ca_process|The native call or the stack payment|
+start
+:a REV wallet or bond native (handle_metered),
+a stack payment or a mint starts a move
+with the random state <latex>r</latex> of its message or term;
+
+|$ca_control|The charge decision (move_charge)|
+if (the context of the call meters stored bytes?) then (no)
+  :Free: no charge.
+  The move keeps live acceptance; <<$ca_note_grey>>
+else (yes)
+  if (the journal of the run is open?) then (yes)
+    :the base of the overlay is
+    the live cells of the run;
+  else (no, a journal-closed move)
+    :the base of the overlay is
+    the pre-state of the close (F9);
+  endif
+  :CellOverlay over the base.
+  Dry run of the move on the overlay,
+  under turn_free: it takes no turn;
+  if (the dry run gives a reply?) then (no)
+    :BugFoundError: a metered move
+    always replies; <<$ca_rejectfill>>
+    stop
+  else (yes)
+  endif
+  if (the reply accepts the move?) then (no)
+    if (the call runs in the close?) then (yes)
+      :rule A: the call replies with the reply of its dry run.
+      No step, no write, no charge; <<$ca_rejectfill>>
+      stop
+    else (no)
+      :the move pays nothing.
+      The live move gives its own reply; <<$ca_note_grey>>
+    endif
+  else (yes)
+    :Due: the datums written(move) on the overlay,
+    less each put that is byte-identical
+    to a datum that the move removed;
+
+    |$ca_supply|The store meter (SpaceStoreMeter)|
+    :the payer: the region of the call's reply,
+    or the region of the term for a stack payment or a mint;
+    :charge one produce introduction for each datum <latex>j</latex>.
+    Its source is the datum with the random state <latex>r \Vert j</latex>.
+    In the close, the first accepted write applies the charge;
+    if (the payer can pay every datum?) then (no)
+      :Refused: a native replies refused_reply,
+      and a stack payment or a mint fails.
+      The move writes nothing; <<$ca_rejectfill>>
+      stop
+    else (yes)
+      :Paid; <<$ca_supply>>
+    endif
+  endif
+endif
+
+|$ca_pool|The move|
+:the live move runs. It writes the cells
+that it accepts, and it replies; <<$ca_pool>>
+stop
+
+legend bottom
+  |= colour |= meaning |
+  |<$ca_process>| the call of a REV native, a stack payment or a mint |
+  |<$ca_control>| the charge decision of a move |
+  |<$ca_supply>| the store meter, which pays the produce introductions |
+  |<$ca_pool>| the writes of the move |
+  |<$ca_rejectfill>| a refused move, or a bug |
+  |<$ca_note_grey>| a move that pays nothing |
+
+  |= symbol |= meaning |
+  | <latex>r</latex> | the random state of the message of the call, or of the paying term |
+  | <latex>j</latex> | the index of a written datum, as 8 big-endian bytes |
+  | <latex>r \Vert j</latex> | the concatenation of <latex>r</latex> and <latex>j</latex> |
+  | written(move) | the datums that the move puts, as a dry run on the overlay gives them |
+  | F9 | the rule of DR-139 item 18: a journal-closed move pays on the pre-state of the close |
+endlegend
+
+@enduml

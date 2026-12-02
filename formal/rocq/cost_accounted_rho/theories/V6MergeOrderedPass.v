@@ -1821,7 +1821,7 @@ Qed.
     S6.2 and the repair loop are gone, so [repair], [ordered_pass] and their
     theorems above describe the pass before DR-138. The three negative
     controls at the end of this file show what the retry changes. TLA+:
-    [JointS5], [Round], [Split] and [Retry] in V6MergeSerialization.tla. *)
+    [JointS5], [Round], [Split] and [Retry] in the retired V6MergeSerialization.tla. *)
 
 Section Retry.
 
@@ -3731,7 +3731,7 @@ Qed.
 
     Added by DR-138 (M-SIB). Each control runs the pass of DR-120, S5 and
     then the removal-only repair loop S6, on a witness that TLC found for
-    the matching control of MCV6MergeSerialization. Dev's merge runs its
+    the matching control of the retired MCV6MergeSerialization. Dev's merge runs its
     rejection search inside [resolve_conflicts_with_unavailable_retry]
     (dag_merger.rs:706-747), whose split (:1892-1918) forces the chains it
     removes and runs the search again. *)

@@ -45,7 +45,6 @@ where
         + Sync
         + Send,
     P: Clone
-        + PartialEq
         + Debug
         + Default
         + Serialize
@@ -64,7 +63,6 @@ where
         + Sync
         + Send,
     K: Clone
-        + PartialEq
         + Debug
         + Default
         + Serialize
@@ -96,6 +94,15 @@ where
             NativeReplayOutcome::Matched |
             NativeReplayOutcome::DeniedIntroduction |
             NativeReplayOutcome::DeniedComm => Err(self.epoch.denial()),
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5;
+            // recording format F6).
+            NativeReplayOutcome::NativeStored => Err(self.epoch.denial()),
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a,
+            // replay step 5a): a row that the recorded limit truncated fails as play did.
+            NativeReplayOutcome::LimitRefused => Err(RSpaceError::RecordingLimitExceeded),
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): a deferral row is
+            // published after its granted introduction, never as a denial.
+            NativeReplayOutcome::Deferred => Err(self.epoch.denial()),
         }
     }
 
@@ -180,9 +187,23 @@ where
                 require(decision, NativeReplayDecision::OwnerRefused)?;
                 return self.publish_denial(ticket, outcome).map(|()| None);
             }
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a,
+            // replay step 5a): the recorded limit refused the introduction.
+            NativeReplayOutcome::LimitRefused if decision == NativeReplayDecision::LimitRefused => {
+                return self.publish_denial(ticket, outcome).map(|()| None);
+            }
             NativeReplayOutcome::Stored |
             NativeReplayOutcome::Matched |
             NativeReplayOutcome::DeniedComm => {}
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5;
+            // recording format F6): a native-store row is not a produce or a consume.
+            NativeReplayOutcome::NativeStored => return Err(mismatch()),
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): a deferral row is
+            // replayed only through its deferral.
+            NativeReplayOutcome::Deferred => return Err(mismatch()),
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a,
+            // replay step 5a): a granted introduction of a truncated row reaches its COMM.
+            NativeReplayOutcome::LimitRefused => {}
         }
         require(decision, NativeReplayDecision::Granted)?;
         // D-C2c (D-S1, DR-96): the group key of the consume's channels.
@@ -213,9 +234,17 @@ where
         // self.read_continuation_views(channels);
         let read_continuations =
             |channels: &[C], group: &GroupKeys| self.read_continuation_views(channels, group);
+        // Changed by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+        // amended 12:12 UTC): the ticket tells the candidate search of a
+        // truncated row from the Stored check. It was:
+        // let reader = CandidateReader {
+        //     data: &read_data,
+        //     continuations: &read_continuations,
+        // };
         let reader = CandidateReader {
             data: &read_data,
             continuations: &read_continuations,
+            counts_guarded: ticket.counts_guarded_candidates(),
         };
         // Added by G3 (DR-135, S6): the refused COMM of the row, which the
         // ticket verifies with its live tuple (R7, SA4). A consume refuses at
@@ -280,10 +309,14 @@ where
             // let store = self.space.get_store();
             // let (inserted, depth) = store.store_consume_metered(&channels, waiting,
             // &reserve)?;
-            let (inserted, depth) = self.store.store_consume(&channels, &keys, waiting)?;
-            if inserted {
-                self.space.inc_replay_waiting_continuations_depth(depth);
-            }
+            // Changed by the ca-canary merge of 2026-11-25: dev c9a4c3245
+            // counts every stored consume, so the depth is always counted.
+            // let (inserted, depth) = self.store.store_consume(&channels, &keys, waiting)?;
+            // if inserted {
+            //     self.space.inc_replay_waiting_continuations_depth(depth);
+            // }
+            let depth = self.store.store_consume(&channels, &keys, waiting)?;
+            self.space.inc_replay_waiting_continuations_depth(depth);
             completion.publish();
             publication.complete();
             // Added by DR-134 (DR-70).
@@ -304,6 +337,13 @@ where
             ticket.observe_comm(&prepared.comm, &continuation, persist, &prepared.data)?;
         if outcome == NativeReplayOutcome::DeniedComm {
             require(decision, NativeReplayDecision::Denied)?;
+            return self.publish_denial(ticket, outcome).map(|()| None);
+        }
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a,
+        // replay step 5a): the recorded limit refused the COMM source or the
+        // COMM attempt.
+        if outcome == NativeReplayOutcome::LimitRefused {
+            require(decision, NativeReplayDecision::LimitRefused)?;
             return self.publish_denial(ticket, outcome).map(|()| None);
         }
         require(decision, NativeReplayDecision::Granted)?;
@@ -421,9 +461,23 @@ where
                 require(decision, NativeReplayDecision::OwnerRefused)?;
                 return self.publish_denial(ticket, outcome).map(|()| None);
             }
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a,
+            // replay step 5a): the recorded limit refused the introduction.
+            NativeReplayOutcome::LimitRefused if decision == NativeReplayDecision::LimitRefused => {
+                return self.publish_denial(ticket, outcome).map(|()| None);
+            }
             NativeReplayOutcome::Stored |
             NativeReplayOutcome::Matched |
             NativeReplayOutcome::DeniedComm => {}
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5;
+            // recording format F6): a native-store row is not a produce or a consume.
+            NativeReplayOutcome::NativeStored => return Err(mismatch()),
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): a deferral row is
+            // replayed only through its deferral.
+            NativeReplayOutcome::Deferred => return Err(mismatch()),
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a,
+            // replay step 5a): a granted introduction of a truncated row reaches its COMM.
+            NativeReplayOutcome::LimitRefused => {}
         }
         require(decision, NativeReplayDecision::Granted)?;
         // D-C2c (D-S1, DR-96): the keys of the joins, one digest per channel,
@@ -461,9 +515,17 @@ where
         // self.read_continuation_views(channels);
         let read_continuations =
             |channels: &[C], group: &GroupKeys| self.read_continuation_views(channels, group);
+        // Changed by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+        // amended 12:12 UTC): the ticket tells the candidate search of a
+        // truncated row from the Stored check. It was:
+        // let reader = CandidateReader {
+        //     data: &read_data,
+        //     continuations: &read_continuations,
+        // };
         let reader = CandidateReader {
             data: &read_data,
             continuations: &read_continuations,
+            counts_guarded: ticket.counts_guarded_candidates(),
         };
         // Changed by D-D5 (DR-107): the selection owns the incoming datum.
         // It gives the datum back when nothing matches, and the source back
@@ -619,6 +681,13 @@ where
             require(decision, NativeReplayDecision::Denied)?;
             return self.publish_denial(ticket, outcome).map(|()| None);
         }
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a,
+        // replay step 5a): the recorded limit refused the COMM source or the
+        // COMM attempt.
+        if outcome == NativeReplayOutcome::LimitRefused {
+            require(decision, NativeReplayDecision::LimitRefused)?;
+            return self.publish_denial(ticket, outcome).map(|()| None);
+        }
         require(decision, NativeReplayDecision::Granted)?;
         // Added by DR-134 (DR-70): a reporting session logs the matched
         // produce and its COMM, as dev's ReplayRSpace does.
@@ -675,5 +744,209 @@ where
                 .log_comm(&data_candidates, &channels, &waiting, &comm, "comm.produce");
         }
         Ok(Some((continuation, result.data, returned)))
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5;
+    /// recording format F6): replays a `NativeStored` row, the introduction
+    /// of the native cell datum `data` on `channel`, whose identity is the
+    /// produce of `source`. It runs the hooks of the Stored branch of
+    /// `produce_with_authority` without the selection, the store and the
+    /// counter, and it logs nothing: the native writes its cells through
+    /// the cell view.
+    pub async fn native_store_with_authority<F, R>(
+        &self,
+        channel: C,
+        source: A,
+        data: A,
+        resolve: F,
+    ) -> Result<(), RSpaceError>
+    where
+        F: FnOnce(&Produce) -> Result<R, RSpaceError>,
+        R: Borrow<Authority<C, P, A, K, E>>,
+    {
+        let source = self.produce_source(&channel, &source, false)?;
+        let key = StoreKey::from_digest(&source.channel_hash)?;
+        let authority = resolve(&source)?;
+        let authority = authority.borrow();
+        let (_shared, _channels, mut ticket) = loop {
+            self.ensure_open()?;
+            self.epoch
+                .wait_ready(RSpaceOperationSource::Produce(&source))
+                .await?;
+            let shared = self.gate.read().await;
+            self.ensure_open()?;
+            let locked = self.produce_lock(&channel, key).await?;
+            self.ensure_open()?;
+            if let Some(ticket) = self
+                .epoch
+                .begin_operation(RSpaceOperationSource::Produce(&source))?
+            {
+                break (shared, locked, ticket);
+            }
+        };
+        let joins = self.read_joins(&channel, key)?;
+        ticket.authenticate_footprint(std::slice::from_ref(&channel), &joins)?;
+        let outcome = ticket.outcome();
+        let decision = ticket.observe_produce(&source, &channel, &data, authority)?;
+        match outcome {
+            NativeReplayOutcome::NativeStored => {
+                require(decision, NativeReplayDecision::Granted)?;
+                let mut completion = ticket.prepare(outcome)?;
+                let publication = PublicationGuard::with_invalidation(&self.unavailable, || {
+                    self.epoch.invalidate()
+                });
+                completion.publish();
+                publication.complete();
+                Ok(())
+            }
+            NativeReplayOutcome::DeniedIntroduction => {
+                require(decision, NativeReplayDecision::Denied)?;
+                self.publish_denial(ticket, outcome)
+            }
+            NativeReplayOutcome::SkippedIntroduction => {
+                require(decision, NativeReplayDecision::OwnerRefused)?;
+                self.publish_denial(ticket, outcome)
+            }
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a,
+            // replay step 5a): the recorded limit refused the native store.
+            NativeReplayOutcome::LimitRefused => {
+                require(decision, NativeReplayDecision::LimitRefused)?;
+                self.publish_denial(ticket, outcome)
+            }
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): a deferral row is
+            // replayed only through its deferral.
+            NativeReplayOutcome::Deferred => Err(mismatch()),
+            NativeReplayOutcome::Stored |
+            NativeReplayOutcome::Matched |
+            NativeReplayOutcome::DeniedComm => Err(mismatch()),
+        }
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part
+    /// 2 item 5; S3, S4): replays the deferral row of `operation` in the
+    /// firing that the COMM attempt `firing` opened: the first available
+    /// row with that source and firing, with no wait, because a
+    /// deferral row has no footprint and no predecessors. The introduction is
+    /// checked with the authority that `resolve` gives, as for any
+    /// introduction. A granted precharge publishes the row and returns its
+    /// journal index, which the run of the operation names; a denied, skipped
+    /// or limit-refused precharge fails as play did, and the operation is not
+    /// deferred.
+    pub async fn defer_with_authority<F, R>(
+        &self,
+        operation: crate::rspace::rspace_interface::DeferredOperation<C, P, A, K>,
+        firing: usize,
+        resolve: F,
+    ) -> Result<usize, RSpaceError>
+    where
+        F: FnOnce(RSpaceOperationSource<'_>) -> Result<R, RSpaceError>,
+        R: Borrow<Authority<C, P, A, K, E>>,
+    {
+        use crate::rspace::rspace_interface::DeferredOperation;
+        match operation {
+            DeferredOperation::Produce {
+                channel,
+                data,
+                persistent,
+            } => {
+                let source = self.produce_source(&channel, &data, persistent)?;
+                let authority = resolve(RSpaceOperationSource::Produce(&source))?;
+                self.ensure_open()?;
+                let _shared = self.gate.read().await;
+                self.ensure_open()?;
+                let mut ticket = self
+                    .epoch
+                    .begin_deferred_operation(RSpaceOperationSource::Produce(&source), firing)?
+                    .ok_or_else(mismatch)?;
+                // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 9;
+                // step 6, part 2 item 5; S3): S5-R's `reserve_deferral` now
+                // authenticates the empty footprint of the deferral row, so a
+                // second check would fail at the introduction stage. It was:
+                // ticket.authenticate_footprint(&[], &[])?;
+                let outcome = ticket.outcome();
+                let decision =
+                    ticket.observe_produce(&source, &channel, &data, authority.borrow())?;
+                self.finish_deferral(ticket, outcome, decision)
+            }
+            DeferredOperation::Consume {
+                channels,
+                patterns,
+                continuation,
+                persistent,
+                peeks,
+            } => {
+                if channels.is_empty() || channels.len() != patterns.len() {
+                    return Err(mismatch());
+                }
+                let (source, _channel_keys) =
+                    self.consume_source(&channels, &patterns, &continuation, persistent)?;
+                let authority = resolve(RSpaceOperationSource::Consume(&source))?;
+                self.ensure_open()?;
+                let _shared = self.gate.read().await;
+                self.ensure_open()?;
+                let mut ticket = self
+                    .epoch
+                    .begin_deferred_operation(RSpaceOperationSource::Consume(&source), firing)?
+                    .ok_or_else(mismatch)?;
+                // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 9;
+                // step 6, part 2 item 5; S3): S5-R's `reserve_deferral` now
+                // authenticates the empty footprint of the deferral row, so a
+                // second check would fail at the introduction stage. It was:
+                // ticket.authenticate_footprint(&[], &[])?;
+                let outcome = ticket.outcome();
+                let decision = ticket.observe_consume(
+                    &source,
+                    &channels,
+                    &patterns,
+                    &continuation,
+                    &peeks,
+                    authority.borrow(),
+                )?;
+                self.finish_deferral(ticket, outcome, decision)
+            }
+        }
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part
+    /// 2 item 5; S3): the end of a replayed deferral row, by its recorded
+    /// outcome and the live decision of its introduction.
+    fn finish_deferral(
+        &self,
+        ticket: E::Ticket,
+        outcome: NativeReplayOutcome,
+        decision: NativeReplayDecision,
+    ) -> Result<usize, RSpaceError> {
+        match outcome {
+            NativeReplayOutcome::Deferred => {
+                require(decision, NativeReplayDecision::Granted)?;
+                let row = ticket.journal_row().ok_or_else(mismatch)?;
+                let mut completion = ticket.prepare(outcome)?;
+                let publication = PublicationGuard::with_invalidation(&self.unavailable, || {
+                    self.epoch.invalidate()
+                });
+                completion.publish();
+                publication.complete();
+                Ok(row)
+            }
+            NativeReplayOutcome::DeniedIntroduction => {
+                require(decision, NativeReplayDecision::Denied)?;
+                self.publish_denial(ticket, outcome)
+                    .and_then(|()| Err(mismatch()))
+            }
+            NativeReplayOutcome::SkippedIntroduction => {
+                require(decision, NativeReplayDecision::OwnerRefused)?;
+                self.publish_denial(ticket, outcome)
+                    .and_then(|()| Err(mismatch()))
+            }
+            NativeReplayOutcome::LimitRefused => {
+                require(decision, NativeReplayDecision::LimitRefused)?;
+                self.publish_denial(ticket, outcome)
+                    .and_then(|()| Err(mismatch()))
+            }
+            NativeReplayOutcome::Stored |
+            NativeReplayOutcome::Matched |
+            NativeReplayOutcome::DeniedComm |
+            NativeReplayOutcome::NativeStored => Err(mismatch()),
+        }
     }
 }

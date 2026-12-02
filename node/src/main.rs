@@ -1,15 +1,23 @@
 use std::path::PathBuf;
 
-use casper::rust::util::comm::deploy_runtime::DeployRuntime;
+use casper::rust::util::comm::deploy_runtime::{DeployParams, DeployRuntime};
 use casper::rust::util::comm::grpc_deploy_service::GrpcDeployService;
 use casper::rust::util::comm::grpc_propose_service::GrpcProposeService;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use crypto::rust::private_key::PrivateKey;
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 4, A4 row G9): only the
+// Cosign subcommand used it. It was:
+// use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use crypto::rust::util::key_util::KeyUtil;
 use eyre::Result;
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 4, A4 row G9): the
+// Cosign subcommand is not dispatched. It was:
+// use node::rust::configuration::commandline::options::{
+//     CosignAction, OptionsSubCommand, GRPC_EXTERNAL_PORT, GRPC_INTERNAL_PORT,
+// };
 use node::rust::configuration::commandline::options::{
     OptionsSubCommand, GRPC_EXTERNAL_PORT, GRPC_INTERNAL_PORT,
 };
@@ -209,6 +217,96 @@ fn run_cli(options: Options, rt: &Runtime, console: &mut impl ConsoleIO) -> Resu
                     &location,
                     &shard_id,
                     resource_policy.as_deref(),
+                ));
+                Ok(())
+            }
+            OptionsSubCommand::Transfer(transfer) => {
+                let mut deploy_client = deploy_client()?;
+
+                let private_key =
+                    get_private_key(transfer.private_key, transfer.private_key_path, console)?;
+                let params = DeployParams {
+                    phlo_limit: transfer.phlo_limit,
+                    phlo_price: transfer.phlo_price,
+                    valid_after_block: transfer.valid_after_block_number,
+                    shard_id: transfer.shard_id,
+                };
+                rt.block_on(DeployRuntime::transfer_program(
+                    &mut deploy_client,
+                    &transfer.to,
+                    transfer.amount,
+                    &params,
+                    &private_key,
+                ));
+                Ok(())
+            }
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 4, A4 row G9): Greg's
+            // cosigned-envelope tooling is not taken, and the branch's wire numbers stand (F3), so
+            // the Cosign subcommand is not dispatched. It was:
+            // OptionsSubCommand::Cosign(cosign) => match cosign.action {
+            //     CosignAction::Prepare {
+            //         phlo_limit,
+            //         phlo_price,
+            //         valid_after_block_number,
+            //         private_key,
+            //         private_key_path,
+            //         shard_id,
+            //         cosigners,
+            //         envelope,
+            //         location,
+            //     } => {
+            //         let private_key = get_private_key(private_key, private_key_path, console)?;
+            //         let cosigners = cosigners
+            //             .iter()
+            //             .map(|key| {
+            //                 hex::decode(key)
+            //                     .map(|bytes| PublicKey::from_bytes(&bytes))
+            //                     .map_err(|e| eyre::eyre!("Bad cosigner key {key}: {e}"))
+            //             })
+            //             .collect::<Result<Vec<_>, _>>()?;
+            //         let params = DeployParams {
+            //             phlo_limit,
+            //             phlo_price,
+            //             valid_after_block: valid_after_block_number,
+            //             shard_id,
+            //         };
+            //         rt.block_on(DeployRuntime::envelope_prepare_program(
+            //             &location,
+            //             &envelope,
+            //             &params,
+            //             &cosigners,
+            //             &private_key,
+            //         ));
+            //         Ok(())
+            //     }
+            //     CosignAction::Sign {
+            //         envelope,
+            //         private_key,
+            //         private_key_path,
+            //     } => {
+            //         let private_key = get_private_key(private_key, private_key_path, console)?;
+            //         rt.block_on(DeployRuntime::envelope_cosign_program(
+            //             &envelope,
+            //             &private_key,
+            //         ));
+            //         Ok(())
+            //     }
+            //     CosignAction::Submit { envelope } => {
+            //         let mut deploy_client = deploy_client()?;
+            //         rt.block_on(DeployRuntime::envelope_submit_program(
+            //             &mut deploy_client,
+            //             &envelope,
+            //         ));
+            //         Ok(())
+            //     }
+            // },
+            OptionsSubCommand::WalletBalance(query) => {
+                let mut deploy_client = deploy_client()?;
+
+                rt.block_on(DeployRuntime::wallet_balance_program(
+                    &mut deploy_client,
+                    &query.address,
+                    query.block_hash,
                 ));
                 Ok(())
             }

@@ -1,7 +1,10 @@
 // See casper/src/test/scala/coop/rchain/casper/util/rholang/DeployerIdTest.scala
 
+// Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P10): the dry run takes
+// the record root, so no block body state is read. It was
+// `use casper::rust::util::{construct_deploy, proto_util};`.
+use casper::rust::util::construct_deploy;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
-use casper::rust::util::{construct_deploy, proto_util};
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
@@ -48,10 +51,20 @@ async fn deployer_id_should_be_equal_to_the_deployers_public_key() {
         .unwrap();
 
         let empty_state_hash = RuntimeManager::empty_state_hash_fixed();
-        let result = runtime_manager
-            .capture_results(&empty_state_hash, &deploy, &adopted)
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // exploratory dry run of the deploy's term, signer key and parameters, which the retired
+        // wrapper `capture_results` ran. It was:
+        // git show 14b867d52:casper/tests/util/rholang/deployer_id_test.rs | sed -n '51,54p'
+        let (result, _) = runtime_manager
+            .play_exploratory_dry_run(
+                deploy.data.term.clone(),
+                &empty_state_hash,
+                Some(deploy.pk.clone()),
+                &adopted,
+                deploy.data.parameters.clone(),
+            )
             .await
-            .unwrap();
+            .expect("the dry run of the deploy runs");
 
         assert_eq!(result.len(), 1);
 
@@ -104,8 +117,12 @@ new return, auth(`rho:system:deployerId`), ret in {
 }"#;
 
     let mut genesis_builder = GenesisBuilder::new();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P10): the contract
+    // is installed at the post-state root of its block's record, and the node alone fixes a record
+    // only when the genesis bonds one validator (window fix F22). It was
+    // `GenesisBuilder::build_genesis_parameters_with_defaults(None, None);`.
     let genesis_parameters_tuple =
-        GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+        GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
     let genesis_context = genesis_builder
         .build_genesis_with_parameters(Some(genesis_parameters_tuple))
         .await
@@ -140,15 +157,29 @@ new return, auth(`rho:system:deployerId`), ret in {
     )
     .unwrap();
 
-    let result = node
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // exploratory dry run of the deploy's term, signer key and parameters, which the retired
+    // wrapper `capture_results` ran. It was:
+    // git show 14b867d52:casper/tests/util/rholang/deployer_id_test.rs | sed -n '143,151p'
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P10): the dry run
+    // reads the post-state root of the block's record, where the contract is installed. The root
+    // argument was `&proto_util::post_state_hash(&block),`.
+    let block_root = crate::helper::v6_network::record_post_root(
+        std::slice::from_mut(&mut node),
+        &block.block_hash,
+    )
+    .await;
+    let (result, _) = node
         .runtime_manager
-        .capture_results(
-            &proto_util::post_state_hash(&block),
-            &check_auth_deploy,
+        .play_exploratory_dry_run(
+            check_auth_deploy.data.term.clone(),
+            &block_root,
+            Some(check_auth_deploy.pk.clone()),
             node.adopted_policy(),
+            check_auth_deploy.data.parameters.clone(),
         )
         .await
-        .unwrap();
+        .expect("the dry run of the authorization check runs");
 
     assert_eq!(result.len(), 1);
     let expected = Par {

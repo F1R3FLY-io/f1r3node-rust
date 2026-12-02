@@ -20,7 +20,7 @@ use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{BlockMessage, DeployData};
-use models::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeFormat};
+use models::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeFormat, DeployEnvelopeRef};
 use models::rust::normalizer_env::normalizer_env_from_envelope;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::history::Either;
@@ -87,9 +87,39 @@ pub(crate) fn admit_deploy_envelope(
             "only offered-funded envelopes use funded admission".to_string(),
         ));
     }
+    // Added by the ca-canary merge of 2026-11-25: ca-canary's per-deploy phlo
+    // cap (max-phlo-limit) applies to the signed offered limit.
+    let DeployEnvelopeRef::OfferedFunded(signed) = envelope.view() else {
+        return Err(CasperError::RuntimeError(
+            "only offered-funded envelopes use funded admission".to_string(),
+        ));
+    };
+    let phlo_limit = signed.data.phlo_limit();
+    let max_phlo_limit = this.casper_shard_conf.max_phlo_limit;
+    if phlo_limit > max_phlo_limit {
+        return Ok(Either::Left(DeployError::PhloLimitAboveCap {
+            phlo_limit,
+            max_phlo_limit,
+        }));
+    }
     let deploy_id = envelope.identity().as_bytes().to_vec();
     if deploy_is_known(this, &deploy_id)? {
         return Ok(Either::Left(DeployError::duplicate_deploy(deploy_id)));
+    }
+    // Added by the ca-canary merge of 2026-11-25: ca-canary's pool cap refuses
+    // a submission while the pool holds a full backlog, before the parse.
+    let cap = deploy_pool_cap(
+        this.casper_shard_conf.max_user_deploys_per_block,
+        this.casper_shard_conf.deploy_pool_blocks_of_backlog,
+    );
+    if let Some(error) = pool_admission(this.deploy_storage.pending_count()?, cap) {
+        tracing::info!(
+            target: "f1r3fly.casper.deploy_lifecycle",
+            event = "pool_full",
+            cap,
+            "deploy lifecycle"
+        );
+        return Ok(Either::Left(error));
     }
     let normalizer_env = normalizer_env_from_envelope(&envelope)
         .map_err(|error| CasperError::RuntimeError(error.to_string()))?;
@@ -107,6 +137,16 @@ pub(crate) fn admit_deploy_envelope(
     let prepared = this.deploy_storage.prepare_envelope(&envelope)?;
     if let Some(refusal) = this.deploy_storage.envelope_refusal(&prepared, limits)? {
         return Ok(Either::Left(pool_refusal(refusal)));
+    }
+    // Added by the ca-canary merge of 2026-11-25: ca-canary checks the pool
+    // cap again before it opens the lifecycle row.
+    if let Some(error) = pool_admission(this.deploy_storage.pending_count()?, cap) {
+        tracing::info!(
+            target: "f1r3fly.casper.deploy_lifecycle",
+            event = "pool_full",
+            "deploy lifecycle"
+        );
+        return Ok(Either::Left(error));
     }
     // Added by the dev merge of 2026-11-18 (DR-138, P-POOL): dev opens the
     // deploy's lifecycle row before the pool insert (4241bab3c, 241683829), so an
@@ -133,6 +173,17 @@ pub(crate) fn admit_deploy_envelope(
         }
     }
     Ok(Either::Right(deploy_id))
+}
+
+pub(crate) fn deploy_pool_cap(max_user_deploys_per_block: u32, blocks_of_backlog: usize) -> usize {
+    (max_user_deploys_per_block.max(1) as usize).saturating_mul(blocks_of_backlog)
+}
+
+pub(crate) fn pool_admission(pending: Option<usize>, cap: usize) -> Option<DeployError> {
+    match pending {
+        Some(pending) if pending >= cap => Some(DeployError::pool_full(pending, cap)),
+        _ => None,
+    }
 }
 
 fn deploy_is_known(
@@ -164,6 +215,10 @@ fn deploy_is_known(
 // envelope in `admit_deploy_envelope`: the identity check covers the seed
 // check (P-SEED), the envelope opens its lifecycle row, and dev's pool bound
 // covers the envelope pool (P-POOL).
+// Changed by the ca-canary merge of 2026-11-25 (ruling 3): ca-canary's
+// `Reservation`, `reserve_deploy` and `add_deploy` stay deleted for the same
+// reason; its phlo cap and pool cap apply in `admit_deploy_envelope`. Restore:
+// git show 3c5d4fe4c:casper/src/rust/engine/multi_parent_casper/block_admission.rs
 fn pool_refusal(refusal: PoolRefusal) -> DeployError {
     metrics::counter!(DEPLOY_ADMISSION_REFUSED_METRIC, "source" => CASPER_METRICS_SOURCE)
         .increment(1);
@@ -447,39 +502,26 @@ pub(crate) async fn admit_list_pending_deploys(
         }
     }
 
-    // Added by DR-134 (DR-66): the offered envelopes of both pools, under the
-    // rules of the legacy deploys above. An envelope in both pools is emitted
-    // once, as rejected.
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; D1-F4):
+    // the pending listing reads the offered envelopes of the deploy pool only; the
+    // rejected-envelope buffer of the retired offered recovery is not read. It was:
+    // git show 14b867d52:casper/src/rust/engine/multi_parent_casper/block_admission.rs | sed -n '450,468p'
     let envelope_limits = models::rust::cost_protocol_limits::offered_funded_v6_limits().envelope;
-    let rejected_envelopes = this
-        .rejected_deploy_buffer
-        .lock()
-        .map_err(|e| CasperError::LockError(e.to_string()))?
-        .read_all_envelopes(envelope_limits)
-        .map_err(|e| {
-            CasperError::RuntimeError(format!(
-                "Failed to read rejected deploy buffer envelopes: {:?}",
-                e
-            ))
-        })?;
-    let buffered_ids: HashSet<Vec<u8>> = rejected_envelopes
-        .iter()
-        .map(|envelope| envelope.identity().as_bytes().to_vec())
-        .collect();
     let fresh_envelopes = this
         .deploy_storage
         .read_all_envelopes(envelope_limits)
         .map_err(|e| {
             CasperError::RuntimeError(format!("Failed to read deploy storage envelopes: {:?}", e))
         })?;
-    out.reserve(fresh_envelopes.len() + rejected_envelopes.len());
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; D1-F4):
+    // the reservation counts the pool envelopes, and no envelope is skipped for the retired buffer.
+    // It was:
+    // git show 14b867d52:casper/src/rust/engine/multi_parent_casper/block_admission.rs | sed -n '475,482p'
+    out.reserve(fresh_envelopes.len());
     for candidate in fresh_envelopes {
         let PendingDeployCandidate::Envelope(envelope) = candidate else {
             continue;
         };
-        if buffered_ids.contains(envelope.identity().as_bytes()) {
-            continue;
-        }
         if stored_envelope_is_queued(
             &snapshot,
             earliest_block_number,
@@ -489,24 +531,48 @@ pub(crate) async fn admit_list_pending_deploys(
             out.push((PendingDeployCandidate::Envelope(envelope), false));
         }
     }
-    for envelope in rejected_envelopes {
-        if stored_envelope_is_queued(
-            &snapshot,
-            earliest_block_number,
-            current_time_millis,
-            &envelope,
-        ) {
-            out.push((PendingDeployCandidate::Envelope(envelope), true));
-        }
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; D1-F4):
+    // the listing of the envelopes of the rejected-envelope buffer, as recovered, which offered
+    // recovery wrote. Restore:
+    // git show 14b867d52:casper/src/rust/engine/multi_parent_casper/block_admission.rs | sed -n '492,501p'
 
     Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::stored_deploy_is_pending_for_snapshot;
+    use super::{deploy_pool_cap, pool_admission, stored_deploy_is_pending_for_snapshot};
     use crate::rust::casper::test_helpers::TestCasperWithSnapshot;
+    use crate::rust::casper::{
+        DeployError, DEPLOY_POOL_BLOCKS_OF_BACKLOG_DEFAULT as DEPLOY_POOL_BLOCKS_OF_BACKLOG,
+    };
+
+    #[test]
+    fn the_pool_cap_scales_with_the_per_block_limit() {
+        assert_eq!(
+            deploy_pool_cap(128, DEPLOY_POOL_BLOCKS_OF_BACKLOG),
+            128 * DEPLOY_POOL_BLOCKS_OF_BACKLOG
+        );
+        assert_eq!(
+            deploy_pool_cap(0, DEPLOY_POOL_BLOCKS_OF_BACKLOG),
+            DEPLOY_POOL_BLOCKS_OF_BACKLOG
+        );
+    }
+
+    #[test]
+    fn admission_refuses_only_at_or_over_the_cap() {
+        assert_eq!(pool_admission(Some(0), 10), None);
+        assert_eq!(pool_admission(Some(9), 10), None);
+        assert_eq!(
+            pool_admission(Some(10), 10),
+            Some(DeployError::PoolFull {
+                pending: 10,
+                cap: 10
+            })
+        );
+        assert!(pool_admission(Some(11), 10).is_some());
+        assert_eq!(pool_admission(None, 0), None);
+    }
     use crate::rust::util::construct_deploy;
 
     #[test]

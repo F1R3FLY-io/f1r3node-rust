@@ -107,10 +107,10 @@ sub-theorems, one per projection:
 
 ## 10.6 Theorem T-14 (Weak barbed equivalence)
 
-**Statement.** *(`weak_barbed_equiv` (relation, `Bisimulation.v:466`),
-`weak_barbed_equiv_refl` (`Bisimulation.v:475`),
-`weak_barbed_equiv_sym` (`Bisimulation.v:487`), and
-`weak_barbed_equiv_trans` (`Bisimulation.v:502`).)* The five-component
+**Statement.** *(`weak_barbed_equiv` (relation, `Bisimulation.v:472`),
+`weak_barbed_equiv_refl` (`Bisimulation.v:481`),
+`weak_barbed_equiv_sym` (`Bisimulation.v:493`), and
+`weak_barbed_equiv_trans` (`Bisimulation.v:508`).)* The five-component
 relation
 `weak_barbed_equiv` is reflexive, symmetric, and transitive.
 

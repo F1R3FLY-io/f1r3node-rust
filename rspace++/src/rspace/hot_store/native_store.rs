@@ -15,16 +15,19 @@ use crate::rspace::rspace_interface::RSpaceResult;
 
 type Continuations<P, K> = Vec<Arc<WaitingContinuation<P, K>>>;
 
-/// Changed by DR-131 S6: the identity of a waiting continuation, with the
-/// format of `InMemHotStore::continuation_identity`.
-fn continuation_identity<P: Clone + Debug, K: Clone + Debug>(
-    waiting: &WaitingContinuation<P, K>,
-) -> String {
-    format!(
-        "{:?}|{:?}|{}|{:?}",
-        waiting.patterns, waiting.continuation, waiting.persist, waiting.peeks
-    )
-}
+// Changed by the ca-canary merge of 2026-11-25: dev c9a4c3245 removed the
+// waiting-continuation dedup and `InMemHotStore::continuation_identity`, so
+// the native store keeps every stored consume and needs no identity.
+// /// Changed by DR-131 S6: the identity of a waiting continuation, with the
+// /// format of `InMemHotStore::continuation_identity`.
+// fn continuation_identity<P: Clone + Debug, K: Clone + Debug>(
+//     waiting: &WaitingContinuation<P, K>,
+// ) -> String {
+//     format!(
+//         "{:?}|{:?}|{}|{:?}",
+//         waiting.patterns, waiting.continuation, waiting.persist,
+// waiting.peeks     )
+// }
 
 /// Changed by DR-131 S6: `left` followed by `right`, in one allocation.
 fn merge<T>(left: Vec<T>, right: Vec<T>) -> Vec<T> {
@@ -223,6 +226,58 @@ impl<C, P: Clone, A: Clone, K: Clone> NativeDirtyEntries<C, P, A, K> {
     }
 }
 
+impl<C: Clone, P: Clone, A: Clone, K: Clone> NativeDirtyEntries<C, P, A, K> {
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives
+    /// in native replay; step 5): the changes of `actions` as owned
+    /// actions, in the same order, for the merge of a replayed run. Each
+    /// value is copied once, into a vector with room for every dirty entry.
+    pub(crate) fn owned_actions(&self) -> Vec<HotStoreAction<C, P, A, K>> {
+        let mut actions =
+            Vec::with_capacity(self.continuations.len() + self.data.len() + self.joins.len());
+        for entry in &self.continuations {
+            let channels = entry.key.as_ref().clone();
+            actions.push(match entry.value.is_empty() {
+                true => {
+                    HotStoreAction::Delete(DeleteAction::DeleteContinuations(DeleteContinuations {
+                        channels,
+                    }))
+                }
+                false => {
+                    let mut continuations = Vec::with_capacity(entry.value.len());
+                    for value in &entry.value {
+                        continuations.push(value.as_ref().clone());
+                    }
+                    HotStoreAction::Insert(InsertAction::InsertContinuations(InsertContinuations {
+                        channels,
+                        continuations,
+                    }))
+                }
+            });
+        }
+        for entry in &self.data {
+            let channel = entry.key.as_ref().clone();
+            actions.push(match entry.value.is_empty() {
+                true => HotStoreAction::Delete(DeleteAction::DeleteData(DeleteData { channel })),
+                false => HotStoreAction::Insert(InsertAction::InsertData(InsertData {
+                    channel,
+                    data: entry.value.clone(),
+                })),
+            });
+        }
+        for entry in &self.joins {
+            let channel = entry.key.as_ref().clone();
+            actions.push(match entry.value.is_empty() {
+                true => HotStoreAction::Delete(DeleteAction::DeleteJoins(DeleteJoins { channel })),
+                false => HotStoreAction::Insert(InsertAction::InsertJoins(InsertJoins {
+                    channel,
+                    joins: entry.value.clone(),
+                })),
+            });
+        }
+        actions
+    }
+}
+
 pub(crate) struct NativeHotStore<C, P: Clone, A: Clone, K: Clone> {
     data: DigestShards<C, Vec<Datum<A>>>,
     continuations: DigestShards<Vec<C>, Continuations<P, K>>,
@@ -363,6 +418,78 @@ where
             self.data
                 .insert_new(&mut shard, key, Arc::new(channel.clone()), values, false)?;
         Ok(NativeDataView::from_entry(entry))
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives
+    /// in native replay; step 5; review finding V1): the entry of
+    /// `channel`'s data for a caller that does not hold the channel lock,
+    /// as the cell view of a native call. A cold read takes the write guard
+    /// and checks the key again, so an entry that another reader stored first
+    /// is kept, as play's HotStore fills idempotently. The callers that
+    /// hold the channel lock keep `data`.
+    pub(crate) fn warm_data(
+        &self,
+        channel: &C,
+        key: StoreKey,
+        read: &dyn Fn() -> Result<Vec<Datum<A>>, RSpaceError>,
+    ) -> Result<Arc<NativeEntry<C, Vec<Datum<A>>>>, RSpaceError> {
+        let warm = {
+            let shard = self.data.read(&key);
+            match DigestShards::get(&shard, &key) {
+                Some(entry) => {
+                    check_channel(entry.key.as_ref(), channel)?;
+                    Some(Arc::clone(entry))
+                }
+                None => None,
+            }
+        };
+        if let Some(entry) = warm {
+            return Ok(entry);
+        }
+        let values = read()?;
+        let mut shard = self.data.write(&key);
+        match DigestShards::get(&shard, &key) {
+            Some(entry) => {
+                check_channel(entry.key.as_ref(), channel)?;
+                Ok(Arc::clone(entry))
+            }
+            None => self
+                .data
+                .insert_new(&mut shard, key, Arc::new(channel.clone()), values, false),
+        }
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives
+    /// in native replay; step 5): removes the datum at `index` from the
+    /// cached data of a channel, as `HotStore::remove_datum` does, with the
+    /// same bounds error.
+    pub(crate) fn remove_datum(
+        &self,
+        channel: &C,
+        key: StoreKey,
+        index: i32,
+    ) -> Result<(), RSpaceError> {
+        let mut shard = self.data.write(&key);
+        let entry = DigestShards::get(&shard, &key).ok_or_else(|| {
+            RSpaceError::InterpreterError("native datum cache is absent at removal".to_owned())
+        })?;
+        check_channel(entry.key.as_ref(), channel)?;
+        let values = &entry.value;
+        let position = match usize::try_from(index) {
+            Ok(position) if position < values.len() => position,
+            _ => {
+                return Err(RSpaceError::BugFoundError(format!(
+                    "Index {} out of bounds when removing datum (len={})",
+                    index,
+                    values.len()
+                )));
+            }
+        };
+        let mut updated = Vec::with_capacity(values.len() - 1);
+        updated.extend(values[..position].iter().cloned());
+        updated.extend(values[position + 1..].iter().cloned());
+        DigestShards::replace(&mut shard, &key, updated);
+        Ok(())
     }
 
     /// The joins of `channel`, installed joins first.
@@ -575,14 +702,17 @@ where
         Ok(result)
     }
 
-    /// Stores a waiting continuation and its joins. Returns whether the
-    /// continuation was new, and the number of continuations of its group.
+    /// Stores a waiting continuation and its joins. Returns the number of
+    /// continuations of its group.
+    // Changed by the ca-canary merge of 2026-11-25 (dev c9a4c3245): every
+    // stored consume is new, so only the depth is returned.
+    // ) -> Result<(bool, usize), RSpaceError> {
     pub(crate) fn store_consume(
         &self,
         channels: &[C],
         keys: &GroupKeys,
         waiting: WaitingContinuation<P, K>,
-    ) -> Result<(bool, usize), RSpaceError> {
+    ) -> Result<usize, RSpaceError> {
         // Changed by D-O1 (DR-108): block accounting charges inline bytes
         // once per enclosing block.
         // native_backing::reserve_cleanup(&waiting, meter)?;
@@ -590,7 +720,8 @@ where
             return Err(mismatched_keys("channel keys and channels"));
         }
         let key = keys.group;
-        let mut identity: Option<String> = None;
+        // Changed by the ca-canary merge of 2026-11-25 (dev c9a4c3245).
+        // let mut identity: Option<String> = None;
         let installed = {
             let shard = self.installed_continuations.read(&key);
             // Changed by D-C2e (D-S1, DR-96): a found entry must hold the
@@ -620,34 +751,41 @@ where
         })?;
         check_group(entry.key.as_ref(), channels)?;
         let existing = &entry.value;
-        let mut duplicate = false;
-        // D-S4 (DR-90): identities are built and compared only for stored
-        // continuations with the same source hash.
-        for value in existing {
-            if value.source.hash != waiting.source.hash {
-                continue;
-            }
-            if identity.is_none() {
-                identity = Some(continuation_identity(&waiting));
-            }
-            let identity = identity.as_ref().expect("identity built above");
-            if continuation_identity(value) == *identity {
-                duplicate = true;
-                break;
-            }
-        }
-        let depth = existing.len() + usize::from(!duplicate) + installed;
-        let continuation_update = if duplicate {
-            None
-        } else {
-            // Changed by D-O1 (DR-108): block accounting charges inline bytes
-            // once per enclosing block.
-            // native_backing::reserve_shared_copy_and_cleanup(existing, meter)?;
-            let mut values = existing.clone();
-            values.reserve_exact(1);
-            values.insert(0, Arc::new(waiting));
-            Some(values)
-        };
+        // Changed by the ca-canary merge of 2026-11-25: dev c9a4c3245 removed
+        // the waiting-continuation dedup, because it lost a waiting receive.
+        // The native store keeps every stored consume, as dev's store does.
+        // let mut duplicate = false;
+        // // D-S4 (DR-90): identities are built and compared only for stored
+        // // continuations with the same source hash.
+        // for value in existing {
+        //     if value.source.hash != waiting.source.hash {
+        //         continue;
+        //     }
+        //     if identity.is_none() {
+        //         identity = Some(continuation_identity(&waiting));
+        //     }
+        //     let identity = identity.as_ref().expect("identity built above");
+        //     if continuation_identity(value) == *identity {
+        //         duplicate = true;
+        //         break;
+        //     }
+        // }
+        // let depth = existing.len() + usize::from(!duplicate) + installed;
+        // let continuation_update = if duplicate {
+        //     None
+        // } else {
+        //     // Changed by D-O1 (DR-108): block accounting charges inline bytes
+        //     // once per enclosing block.
+        //     // native_backing::reserve_shared_copy_and_cleanup(existing, meter)?;
+        //     let mut values = existing.clone();
+        //     values.reserve_exact(1);
+        //     values.insert(0, Arc::new(waiting));
+        //     Some(values)
+        // };
+        let depth = existing.len() + 1 + installed;
+        let mut continuation_update = existing.clone();
+        continuation_update.reserve_exact(1);
+        continuation_update.insert(0, Arc::new(waiting));
 
         let mut requested = [false; NUM_SHARDS];
         for channel_key in &keys.channels {
@@ -728,9 +866,11 @@ where
             // join_updates.push((*channel_key, updated));
             join_updates.push((*channel_key, position, updated));
         }
-        if let Some(values) = continuation_update {
-            DigestShards::replace(&mut continuation_shard, &key, values);
-        }
+        // Changed by the ca-canary merge of 2026-11-25 (dev c9a4c3245).
+        // if let Some(values) = continuation_update {
+        //     DigestShards::replace(&mut continuation_shard, &key, values);
+        // }
+        DigestShards::replace(&mut continuation_shard, &key, continuation_update);
         // Changed by D-C2e (D-S1, DR-96): the updates carry positions.
         // for (channel_key, values) in join_updates {
         for (channel_key, _, values) in join_updates {
@@ -741,7 +881,9 @@ where
                 .expect("requested join shard");
             DigestShards::replace(shard, &channel_key, values);
         }
-        Ok((!duplicate, depth))
+        // Changed by the ca-canary merge of 2026-11-25 (dev c9a4c3245).
+        // Ok((!duplicate, depth))
+        Ok(depth)
     }
 
     // Changed by D-C2e (D-S1, DR-96): the publication takes the channel for

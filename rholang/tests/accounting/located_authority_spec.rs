@@ -8,14 +8,20 @@ use rholang::rust::interpreter::accounting::authority::{
     authority_demand, cost_signature_to_sig, AuthorityByteEventKind,
 };
 use rholang::rust::interpreter::accounting::costs::Cost;
-use rholang::rust::interpreter::accounting::{BillableKind, Sig, SignatureChannel};
+// Changed by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): only the
+// retired stack-datum tests read the signature channel. The import was:
+// use rholang::rust::interpreter::accounting::{BillableKind, Sig, SignatureChannel};
+use rholang::rust::interpreter::accounting::{principal_ground_v61, BillableKind, Sig};
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::env::Env;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::test_utils::resources::create_runtimes;
+use rholang::rust::interpreter::test_utils::signers::sign_for_source_seals;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-use rspace_plus_plus::rspace::trace::event::{Event as RSpaceEvent, IOEvent};
+// Changed by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): only the
+// retired stack-birth tests read the event trace. The import was:
+// use rspace_plus_plus::rspace::trace::event::{Event as RSpaceEvent, IOEvent};
 
 mod transfer_properties;
 
@@ -34,7 +40,13 @@ fn lane(signature: &str) -> [u8; 32] {
         .lane_hash()
 }
 
+fn deployment() -> Sig { Sig::Ground(b"located authority deployment".to_vec()) }
+
 async fn evaluate(runtime: &mut RhoRuntimeImpl, source: &str) {
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): a seal may name
+    // only a signer of the running deployment, so the deployment is co-signed
+    // by each identity that the source seals with.
+    sign_for_source_seals(runtime, &deployment(), source);
     let result = runtime
         .evaluate_with_phlo(source, Cost::create(1_000_000, "located authority test"))
         .await
@@ -125,10 +137,18 @@ async fn bare_surfaces_are_wrapped_independently_by_construction() {
         .set_deploy_signature_funded(b"default payer deploy", payer.clone());
     evaluate(&mut runtime, r#"for(_ <- @"x"){ Nil } | @"x"!(0)"#).await;
     let realized = runtime.cost.authority_realized();
-    assert_eq!(realized.get(&payer.lane_hash()), 2);
+    // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, rule (ii)): each
+    // surface still opens its own region, and both regions take identity (i) with the deploy id of
+    // the run, so they are one region of one membrane and the COMM realizes one cell (F:204, F:220,
+    // r28:628). It was:
+    // assert_eq!(realized.get(&payer.lane_hash()), 2);
+    assert_eq!(realized.get(&payer.lane_hash()), 1);
     let events = runtime.cost.authority_events();
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].authority.regions.len(), 2);
+    // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, rule (ii)). It
+    // was:
+    // assert_eq!(events[0].authority.regions.len(), 2);
+    assert_eq!(events[0].authority.regions.len(), 1);
     events[0].verify_authority().unwrap();
 }
 
@@ -163,9 +183,16 @@ async fn processed_cost_is_exactly_comm_units_plus_quantitative_bytes() {
         runtime.get_cost_event_log()
     );
     assert_eq!(comm_units, 1);
+    // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, rule (ii)): the
+    // send and the receive of the run are one region, so the COMM realizes one cell (F:204, F:220,
+    // r28:628). It was:
+    // assert_eq!(
+    //     result.authority_realized.0.values().copied().sum::<u64>(),
+    //     2
+    // );
     assert_eq!(
         result.authority_realized.0.values().copied().sum::<u64>(),
-        2
+        1
     );
 }
 
@@ -220,6 +247,12 @@ async fn explicit_region_authority_overrides_the_deploy_default() {
     let explicit = lane("explicit");
     let realized = runtime.cost.authority_realized();
     assert_eq!(realized.get(&explicit), 1);
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): the deployment
+    // that runs the region is co-signed by `explicit`, so its default lane is
+    // the lane of that compound. The assertion was:
+    // assert_eq!(realized.get(&default.lane_hash()), 0);
+    assert_ne!(runtime.cost.signature(), default);
+    assert_eq!(realized.get(&runtime.cost.signature().lane_hash()), 0);
     assert_eq!(realized.get(&default.lane_hash()), 0);
     assert_eq!(realized.0.len(), 1);
     assert_eq!(runtime.cost.authority_events().len(), 1);
@@ -229,118 +262,124 @@ async fn explicit_region_authority_overrides_the_deploy_default() {
     );
 }
 
-fn stack_birth_and_first_comm_positions(
-    trace: &[RSpaceEvent],
-    produce_hash: &[u8; 32],
-) -> (usize, usize) {
-    let birth = trace
-        .iter()
-        .position(|event| {
-            matches!(
-                event,
-                RSpaceEvent::IoEvent(IOEvent::Produce(produce))
-                    if produce.hash.bytes().as_slice() == produce_hash.as_slice()
-            )
-        })
-        .unwrap();
-    let comm = trace
-        .iter()
-        .position(|event| matches!(event, RSpaceEvent::Comm(_)))
-        .unwrap();
-    (birth, comm)
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn parallel_cost_stack_is_materialized_before_sibling_reduction() {
-    let mut runtime = runtime().await;
-    runtime.cost.set_deploy_signature_funded(
-        b"parallel stack declaration deploy",
-        Sig::Ground(b"parallel stack declaration payer".to_vec()),
-    );
-    let result = runtime
-        .evaluate_with_phlo(
-            r#"t :: t :: () | {% for(_ <- @"x"){ Nil } %}[ t ] | @"x"!(0)"#,
-            Cost::create(1_000_000, "parallel stack declaration"),
-        )
-        .await
-        .unwrap();
-    assert!(result.errors.is_empty(), "{:?}", result.errors);
-    assert_eq!(result.authority_stack_births.len(), 1);
-    let trace = runtime.take_event_log().await;
-    let (birth, comm) = stack_birth_and_first_comm_positions(
-        &trace,
-        &result.authority_stack_births[0].produce_hash,
-    );
-    assert!(birth < comm, "birth={birth}, comm={comm}, trace={trace:?}");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn continuation_cost_stack_is_materialized_after_parent_reduction() {
-    let mut runtime = runtime().await;
-    runtime.cost.set_deploy_signature_funded(
-        b"continuation stack declaration deploy",
-        Sig::Ground(b"continuation stack declaration payer".to_vec()),
-    );
-    let result = runtime
-        .evaluate_with_phlo(
-            r#"for(_ <- @"x"){ t :: () } | @"x"!(0)"#,
-            Cost::create(1_000_000, "continuation stack declaration"),
-        )
-        .await
-        .unwrap();
-    assert!(result.errors.is_empty(), "{:?}", result.errors);
-    assert_eq!(result.authority_stack_births.len(), 1);
-    let trace = runtime.take_event_log().await;
-    let (birth, comm) = stack_birth_and_first_comm_positions(
-        &trace,
-        &result.authority_stack_births[0].produce_hash,
-    );
-    assert!(comm < birth, "comm={comm}, birth={birth}, trace={trace:?}");
-}
-
-#[tokio::test]
-async fn continuation_cost_stack_introduction_is_charged_to_continuation_authority() {
-    let mut runtime = runtime().await;
-    runtime.cost.set_deploy_signature_funded(
-        b"continuation stack byte deploy",
-        Sig::Ground(b"continuation stack byte payer".to_vec()),
-    );
-    let result = runtime
-        .evaluate_with_phlo(
-            r#"{% for(_ <- @"x"){ continuation :: () } %}[ outer -o continuation ] | @"x"!(0)"#,
-            Cost::create(1_000_000, "continuation stack byte authority"),
-        )
-        .await
-        .unwrap();
-    assert!(result.errors.is_empty(), "{:?}", result.errors);
-
-    let outer = lane("outer");
-    let continuation = lane("continuation");
-    let event = result
-        .authority_byte_events
-        .iter()
-        .find(|event| {
-            event.kind == AuthorityByteEventKind::ProduceIntroduction
-                && authority_demand(&event.authority)
-                    .is_ok_and(|demand| demand.get(&continuation) == 1)
-        })
-        .unwrap();
-    let demand = authority_demand(&event.authority).unwrap();
-    assert_eq!(demand.get(&outer), 0);
-    assert!(event.amount > 0);
-
-    let stack = Compiler::source_to_adt(r#"continuation :: ()"#)
-        .unwrap()
-        .cost_stacks
-        .remove(0);
-    let channel =
-        SignatureChannel::from_sig(&cost_signature_to_sig(stack.cells.first().unwrap()).unwrap())
-            .par;
-    let data = runtime.get_data(&channel).await;
-    assert_eq!(data.len(), 1);
-    assert_eq!(data[0].a.cost_stack.as_ref(), Some(&stack));
-    assert!(data[0].a.cost_authority.is_none());
-}
+// Retired by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): a token
+// stack is a native REV payment of one unit per cell from the writer's wallet.
+// The reducer no longer stores the stack datum on the signature channel or
+// records a stack birth, which these tests check. Greg's signed_region_spec and
+// rev_wallet_spec cover the REV stacks. Restore:
+// git show 14b867d52:rholang/tests/accounting/located_authority_spec.rs
+// fn stack_birth_and_first_comm_positions(
+//     trace: &[RSpaceEvent],
+//     produce_hash: &[u8; 32],
+// ) -> (usize, usize) {
+//     let birth = trace
+//         .iter()
+//         .position(|event| {
+//             matches!(
+//                 event,
+//                 RSpaceEvent::IoEvent(IOEvent::Produce(produce))
+//                     if produce.hash.bytes().as_slice() == produce_hash.as_slice()
+//             )
+//         })
+//         .unwrap();
+//     let comm = trace
+//         .iter()
+//         .position(|event| matches!(event, RSpaceEvent::Comm(_)))
+//         .unwrap();
+//     (birth, comm)
+// }
+//
+// #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+// async fn parallel_cost_stack_is_materialized_before_sibling_reduction() {
+//     let mut runtime = runtime().await;
+//     runtime.cost.set_deploy_signature_funded(
+//         b"parallel stack declaration deploy",
+//         Sig::Ground(b"parallel stack declaration payer".to_vec()),
+//     );
+//     let result = runtime
+//         .evaluate_with_phlo(
+//             r#"t :: t :: () | {% for(_ <- @"x"){ Nil } %}[ t ] | @"x"!(0)"#,
+//             Cost::create(1_000_000, "parallel stack declaration"),
+//         )
+//         .await
+//         .unwrap();
+//     assert!(result.errors.is_empty(), "{:?}", result.errors);
+//     assert_eq!(result.authority_stack_births.len(), 1);
+//     let trace = runtime.take_event_log().await;
+//     let (birth, comm) = stack_birth_and_first_comm_positions(
+//         &trace,
+//         &result.authority_stack_births[0].produce_hash,
+//     );
+//     assert!(birth < comm, "birth={birth}, comm={comm}, trace={trace:?}");
+// }
+//
+// #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+// async fn continuation_cost_stack_is_materialized_after_parent_reduction() {
+//     let mut runtime = runtime().await;
+//     runtime.cost.set_deploy_signature_funded(
+//         b"continuation stack declaration deploy",
+//         Sig::Ground(b"continuation stack declaration payer".to_vec()),
+//     );
+//     let result = runtime
+//         .evaluate_with_phlo(
+//             r#"for(_ <- @"x"){ t :: () } | @"x"!(0)"#,
+//             Cost::create(1_000_000, "continuation stack declaration"),
+//         )
+//         .await
+//         .unwrap();
+//     assert!(result.errors.is_empty(), "{:?}", result.errors);
+//     assert_eq!(result.authority_stack_births.len(), 1);
+//     let trace = runtime.take_event_log().await;
+//     let (birth, comm) = stack_birth_and_first_comm_positions(
+//         &trace,
+//         &result.authority_stack_births[0].produce_hash,
+//     );
+//     assert!(comm < birth, "comm={comm}, birth={birth}, trace={trace:?}");
+// }
+//
+// #[tokio::test]
+// async fn continuation_cost_stack_introduction_is_charged_to_continuation_authority() {
+//     let mut runtime = runtime().await;
+//     runtime.cost.set_deploy_signature_funded(
+//         b"continuation stack byte deploy",
+//         Sig::Ground(b"continuation stack byte payer".to_vec()),
+//     );
+//     let result = runtime
+//         .evaluate_with_phlo(
+//             r#"{% for(_ <- @"x"){ continuation :: () } %}[ outer -o continuation ] | @"x"!(0)"#,
+//             Cost::create(1_000_000, "continuation stack byte authority"),
+//         )
+//         .await
+//         .unwrap();
+//     assert!(result.errors.is_empty(), "{:?}", result.errors);
+//
+//     let outer = lane("outer");
+//     let continuation = lane("continuation");
+//     let event = result
+//         .authority_byte_events
+//         .iter()
+//         .find(|event| {
+//             event.kind == AuthorityByteEventKind::ProduceIntroduction
+//                 && authority_demand(&event.authority)
+//                     .is_ok_and(|demand| demand.get(&continuation) == 1)
+//         })
+//         .unwrap();
+//     let demand = authority_demand(&event.authority).unwrap();
+//     assert_eq!(demand.get(&outer), 0);
+//     assert!(event.amount > 0);
+//
+//     let stack = Compiler::source_to_adt(r#"continuation :: ()"#)
+//         .unwrap()
+//         .cost_stacks
+//         .remove(0);
+//     let channel =
+//         SignatureChannel::from_sig(&cost_signature_to_sig(stack.cells.first().unwrap()).unwrap())
+//             .par;
+//     let data = runtime.get_data(&channel).await;
+//     assert_eq!(data.len(), 1);
+//     assert_eq!(data[0].a.cost_stack.as_ref(), Some(&stack));
+//     assert!(data[0].a.cost_authority.is_none());
+// }
 
 #[tokio::test]
 async fn lollipop_receiver_introduction_is_paid_by_its_outer_authority() {
@@ -349,9 +388,16 @@ async fn lollipop_receiver_introduction_is_paid_by_its_outer_authority() {
     runtime
         .cost
         .set_deploy_signature_funded(b"lollipop receiver deploy", creator.clone());
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): a seal may name
+    // only a signer of the running deployment, so the creator's deployment is
+    // co-signed by `outer` and `continuation`, and its default lane is the
+    // lane of that compound.
+    let source = r#"{% for(_ <- @"waiting"){ Nil } %}[ outer -o continuation ]"#;
+    sign_for_source_seals(&runtime, &deployment(), source);
+    let creator = runtime.cost.signature();
     let result = runtime
         .evaluate_with_phlo(
-            r#"{% for(_ <- @"waiting"){ Nil } %}[ outer -o continuation ]"#,
+            source,
             Cost::create(1_000_000, "lollipop receiver introduction payer"),
         )
         .await
@@ -463,7 +509,13 @@ async fn lollipop_does_not_charge_an_inert_continuation() {
     let realized = runtime.cost.authority_realized();
     assert_eq!(realized.get(&lane("a")), 1);
     assert_eq!(realized.get(&lane("b")), 0);
-    assert_eq!(realized.0.len(), 1);
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): the deployment is
+    // co-signed by the seal identities, so it is not system authority, and
+    // each of its unsigned sends pays one unit on its own lane. The assertion
+    // was:
+    // assert_eq!(realized.0.len(), 1);
+    assert_eq!(realized.get(&runtime.cost.signature().lane_hash()), 1);
+    assert_eq!(realized.0.len(), 2);
     assert_eq!(comm_count(&runtime), 1);
     let continuation = lane("b");
     assert!(runtime.cost.authority_byte_events().iter().all(|event| {
@@ -484,7 +536,13 @@ async fn uniform_signing_does_not_charge_an_inert_continuation() {
     .await;
     let realized = runtime.cost.authority_realized();
     assert_eq!(realized.get(&lane("a")), 1);
-    assert_eq!(realized.0.len(), 1);
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): the deployment is
+    // co-signed by the seal identities, so it is not system authority, and
+    // each of its unsigned sends pays one unit on its own lane. The assertion
+    // was:
+    // assert_eq!(realized.0.len(), 1);
+    assert_eq!(realized.get(&runtime.cost.signature().lane_hash()), 1);
+    assert_eq!(realized.0.len(), 2);
     assert_eq!(comm_count(&runtime), 1);
 }
 
@@ -500,7 +558,13 @@ async fn right_associative_lollipop_chain_threads_each_authority_once() {
     assert_eq!(realized.get(&lane("a")), 1);
     assert_eq!(realized.get(&lane("b")), 1);
     assert_eq!(realized.get(&lane("c")), 1);
-    assert_eq!(realized.0.len(), 3);
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): the deployment is
+    // co-signed by the seal identities, so it is not system authority, and
+    // each of its unsigned sends pays one unit on its own lane. The assertion
+    // was:
+    // assert_eq!(realized.0.len(), 3);
+    assert_eq!(realized.get(&runtime.cost.signature().lane_hash()), 3);
+    assert_eq!(realized.0.len(), 4);
     assert_eq!(comm_count(&runtime), 3);
 }
 
@@ -517,13 +581,26 @@ async fn compound_lollipop_requires_the_joint_outer_purse_then_continuation_purs
     assert_eq!(realized.get(&lane("a")), 0);
     assert_eq!(realized.get(&lane("b")), 0);
     assert_eq!(realized.get(&lane("c")), 1);
-    assert_eq!(realized.0.len(), 2);
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): the deployment is
+    // co-signed by the seal identities, so it is not system authority, and
+    // each of its unsigned sends pays one unit on its own lane. The assertion
+    // was:
+    // assert_eq!(realized.0.len(), 2);
+    assert_eq!(realized.get(&runtime.cost.signature().lane_hash()), 1);
+    assert_eq!(realized.0.len(), 3);
     assert_eq!(comm_count(&runtime), 2);
 }
 
 #[tokio::test]
 async fn unit_cannot_be_materialized_as_a_stack_cell() {
     let runtime = runtime().await;
+    // Changed by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): a
+    // token stack is a native REV payment, so its writer is the wallet of a
+    // key, and its Unit cell names no wallet.
+    runtime.cost.set_deploy_signature_funded(
+        b"unit stack cell deploy",
+        Sig::Ground(principal_ground_v61(&[4; 65])),
+    );
     let result = runtime
         .inj(
             Par {
@@ -539,10 +616,19 @@ async fn unit_cannot_be_materialized_as_a_stack_cell() {
         )
         .await;
     let error = result.unwrap_err();
+    // Changed by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): the
+    // assertion was:
+    // assert!(
+    //     error
+    //         .to_string()
+    //         .contains("unit cannot be stored as a token-stack cell"),
+    //     "{:?}",
+    //     error
+    // );
     assert!(
         error
             .to_string()
-            .contains("unit cannot be stored as a token-stack cell"),
+            .contains("a token stack cannot be paid: invalid wallet owner: the signature names no wallet: Some(Unit(true))"),
         "{:?}",
         error
     );
@@ -594,23 +680,28 @@ async fn signed_send_payload_retains_its_authority_when_received_and_run() {
     assert_eq!(runtime.cost.authority_realized().get(&lane("payload")), 1);
 }
 
-#[tokio::test]
-async fn token_stack_send_payload_retains_order_when_received_and_run() {
-    let mut runtime = runtime().await;
-    evaluate(
-        &mut runtime,
-        r#"for(@p <- @"carrier"){ p } | @"carrier"!( first :: second :: () )"#,
-    )
-    .await;
-    let par = Compiler::source_to_adt(r#"first :: second :: ()"#).unwrap();
-    let stack = par.cost_stacks[0].clone();
-    let signature = cost_signature_to_sig(&stack.cells[0]).unwrap();
-    let data = runtime
-        .get_data(&SignatureChannel::from_sig(&signature).par)
-        .await;
-    assert_eq!(data.len(), 1);
-    assert_eq!(data[0].a.cost_stack.as_ref(), Some(&stack));
-}
+// Retired by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): a token
+// stack is a native REV payment of one unit per cell from the writer's wallet,
+// and the reducer no longer stores the stack datum on the signature channel,
+// which this test checks. Restore:
+// git show 14b867d52:rholang/tests/accounting/located_authority_spec.rs
+// #[tokio::test]
+// async fn token_stack_send_payload_retains_order_when_received_and_run() {
+//     let mut runtime = runtime().await;
+//     evaluate(
+//         &mut runtime,
+//         r#"for(@p <- @"carrier"){ p } | @"carrier"!( first :: second :: () )"#,
+//     )
+//     .await;
+//     let par = Compiler::source_to_adt(r#"first :: second :: ()"#).unwrap();
+//     let stack = par.cost_stacks[0].clone();
+//     let signature = cost_signature_to_sig(&stack.cells[0]).unwrap();
+//     let data = runtime
+//         .get_data(&SignatureChannel::from_sig(&signature).par)
+//         .await;
+//     assert_eq!(data.len(), 1);
+//     assert_eq!(data[0].a.cost_stack.as_ref(), Some(&stack));
+// }
 
 #[tokio::test]
 async fn checkpoint_reset_preserves_payload_sorts_and_continuation_authority() {

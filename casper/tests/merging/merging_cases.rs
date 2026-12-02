@@ -1,23 +1,35 @@
 // See casper/src/test/scala/coop/rchain/casper/merging/MergingCases.scala
 
-use std::collections::HashMap;
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+// plan section 8.4): the executor holds the runtime manager in an Arc, and the invalid blocks of
+// the retired play go. It was `use std::collections::HashMap;`.
+use std::sync::Arc;
 
-// Added by DR-134 (DR-65, gap G2): the offered play takes pending candidates.
-use block_storage::rust::deploy::key_value_deploy_storage::PendingDeployCandidate;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+// plan section 8.4): the pending candidates of the offered play, which retires. Restore:
+// git show 14b867d52:casper/tests/merging/merging_cases.rs | sed -n '5,6p'
 use casper::rust::merging::block_index;
 // Changed by DR-134 (DR-65, gap G2): offered deploys.
 // use casper::rust::util::construct_deploy;
-use casper::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
-use casper::rust::util::rholang::system_deploy_util;
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+// plan section 8.4): the block runs on the executor, without the close deploy. It was:
+// git show 14b867d52:casper/tests/merging/merging_cases.rs | sed -n '10,11p'
+use casper::rust::v6::executor::EnvelopeExecutor;
 use rholang::rust::interpreter::system_processes::BlockData;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::merger::merging_logic;
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+// plan section 8.4): the empty diff of number channels. It was
+// `use rspace_plus_plus::rspace::merger::merging_logic;`.
+use rspace_plus_plus::rspace::merger::merging_logic::{self, NumberChannelsDiff};
 
 // Added by DR-134 (DR-65, gap G2): offered deploys.
 use crate::helper::offered_deploy as construct_deploy;
 // Changed by DR-134 (DR-65, gap G2): the adopted policy of the test genesis.
 // use crate::util::rholang::resources::with_runtime_manager;
-use crate::util::rholang::resources::{adopted_policy, with_runtime_manager};
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+// plan section 8.4): the executor reads no adopted policy. It was
+// `use crate::util::rholang::resources::{adopted_policy, with_runtime_manager};`.
+use crate::util::rholang::resources::with_runtime_manager;
 
 /**
  * Two deploys inside single state transition are using the same PVV for precharge and refund.
@@ -27,10 +39,9 @@ use crate::util::rholang::resources::{adopted_policy, with_runtime_manager};
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_deploys_executed_inside_single_state_transition_should_be_dependent() {
     with_runtime_manager(|runtime_manager, genesis_context, _| async move {
-        // Added by DR-134 (DR-65, gap G2): the offered play takes the adopted
-        // policy of the test genesis. It reads the genesis block before the
-        // line below moves the post-state out of it.
-        let adopted = adopted_policy(&runtime_manager, &genesis_context.genesis_block).await;
+        // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the adopted policy, which only the offered play read. Restore:
+        // git show 14b867d52:casper/tests/merging/merging_cases.rs | sed -n '30,33p'
         let base_state = genesis_context.genesis_block.body.state.post_state_hash;
         let payer1_key = &genesis_context.genesis_vaults[0].0;
         let payer2_key = &genesis_context.genesis_vaults[1].0;
@@ -38,8 +49,13 @@ async fn two_deploys_executed_inside_single_state_transition_should_be_dependent
         let seq_num = 1;
         let block_num = 1;
 
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F23): each
+        // deploy sends on its own channel. A protocol-6 run charges its payer natively, so the
+        // event log of a `Nil` run is empty, the two event-log indexes are equal, and the set that
+        // `compute_related_sets` takes holds one index. The precharge and the refund of each payer
+        // made the two logs differ before. The terms were `"Nil".to_string(),`.
         let d1 = construct_deploy::source_deploy_now_full(
-            "Nil".to_string(),
+            r#"@"merging case d1"!(1)"#.to_string(),
             None,
             None,
             Some(payer1_key.clone()),
@@ -49,7 +65,7 @@ async fn two_deploys_executed_inside_single_state_transition_should_be_dependent
         .unwrap();
 
         let d2 = construct_deploy::source_deploy_now_full(
-            "Nil".to_string(),
+            r#"@"merging case d2"!(2)"#.to_string(),
             None,
             None,
             Some(payer2_key.clone()),
@@ -69,77 +85,37 @@ async fn two_deploys_executed_inside_single_state_transition_should_be_dependent
             sender: state_transition_creator.clone(),
         };
 
-        let invalid_blocks = HashMap::new();
-        // Changed by DR-134 (DR-65, gap G2): one block carries the batch of both
-        // offers.
-        // let user_deploys = vec![d1, d2];
-        let user_deploys = vec![
-            PendingDeployCandidate::Envelope(d1.envelope),
-            PendingDeployCandidate::Envelope(d2.envelope),
-        ];
-        let system_deploys = vec![
-            casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum::Close(
-                CloseBlockDeploy {
-                    initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
-                        state_transition_creator.clone(),
-                        seq_num,
-                    ),
-                },
-            ),
-        ];
-
-        // Changed by DR-134 (DR-65, gap G2): the offered play of the batch.
-        // let (post_state_hash, processed_deploys, _) = runtime_manager
-        //     .compute_state(
-        //         &base_state,
-        //         user_deploys,
-        //         system_deploys,
-        //         block_data,
-        //         Some(invalid_blocks),
-        //     )
-        //     .await
-        //     .unwrap();
-        let (post_state_hash, processed_deploys, _, _, _leaves) = runtime_manager
-            .compute_state_with_bonds_envelopes(
-                &base_state,
-                user_deploys,
-                system_deploys,
-                block_data,
-                Some(invalid_blocks),
-                None,
-                Some(&adopted),
-            )
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the offered play of the runtime manager retires, and the two
+        // offers run as one protocol-6 block on the executor (plan section 8.4, the seam). The
+        // executor takes no invalid blocks, and the close of a protocol-6 block is not a run of the
+        // block, so the close deploy goes too. It was:
+        // git show 14b867d52:casper/tests/merging/merging_cases.rs | sed -n '72,113p'
+        let envelopes = vec![d1.envelope, d2.envelope];
+        let played = EnvelopeExecutor::new(Arc::new(runtime_manager.clone()), 2)
+            .execute(&base_state, envelopes, block_data)
             .await
-            .expect("the batch of two offers plays");
+            .expect("the block of two offers executes");
 
-        assert_eq!(processed_deploys.len(), 2);
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the processed entries of the played block. It was
+        // `assert_eq!(processed_deploys.len(), 2);`.
+        assert_eq!(played.processed.len(), 2);
 
-        let mergeable_channels = runtime_manager
-            .load_mergeable_channels(
-                &post_state_hash,
-                state_transition_creator.bytes.clone(),
-                seq_num,
-            )
-            .unwrap();
-
-        // Combine processed deploys with cached mergeable channels data
-        let processed_deploys_with_mergeable = processed_deploys
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the executor stores no mergeable channels of a protocol-6 block
+        // (executor.rs and meter.rs never call save_mergeable_channels), so the index of each run
+        // takes an empty diff of number channels. It was:
+        // git show 14b867d52:casper/tests/merging/merging_cases.rs | sed -n '117,145p'
+        let idxs = played
+            .processed
             .iter()
-            .cloned()
-            .zip(mergeable_channels)
-            .collect::<Vec<_>>();
-
-        let idxs = processed_deploys_with_mergeable
-            .into_iter()
-            .map(|(d, merge_chs)| {
+            .map(|d| {
                 block_index::create_event_log_index(
-                    // Changed by DR-134 (DR-65, gap G2): the log of a processed
-                    // offer.
-                    // &d.deploy_log,
-                    d.deploy_log(),
+                    &d.deploy_log,
                     runtime_manager.get_history_repo(),
                     &Blake2b256Hash::from_bytes_prost(&base_state),
-                    merge_chs,
+                    NumberChannelsDiff::new(),
                 )
             })
             .collect::<Vec<_>>();

@@ -467,7 +467,9 @@ mod tests {
                     KeyValueRejectedDeployBuffer::from_stores(
                         live.clone(),
                         quarantine.clone(),
-                        Arc::new(InMemoryKeyValueStore::new()),
+                        // Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of
+                        // 2026-11-29): the envelope table of the rejected-deploy buffer. Restore:
+                        // git show 14b867d52:block-storage/src/rust/deploy/deploy_record_quarantine.rs | sed -n '470,470p'
                         in_memory(),
                     )
                     .unwrap(),
@@ -821,6 +823,12 @@ mod tests {
             assert_eq!(pool.read_all().unwrap(), expected, "{name}");
         }
     }
+
+    // Changed by the ca-canary merge of 2026-11-25 (ruling 3): cosigning rides
+    // in the v6.1 envelope, so ca-canary's named-cosigner check and its test
+    // `a_deploy_that_lacks_a_named_cosigner_is_not_written_and_not_read_back`
+    // are not taken. Restore them with
+    // `git show 3c5d4fe4c:block-storage/src/rust/deploy/deploy_record_quarantine.rs`.
 
     #[test]
     fn open_quarantines_a_record_in_an_earlier_format() {
@@ -1334,9 +1342,12 @@ mod tests {
                 DEPLOY_STORAGE_DB => DeployStorageName::ENVELOPE_NAME,
                 _ => RejectedDeployBufferName::ENVELOPE_NAME,
             };
-            // let mapping = [name, quarantine.as_str(), seeds.as_str()]
-            let mapping = [name, quarantine.as_str(), seeds.as_str(), envelopes]
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+            // a pool opens an envelope database only when it names one. It was:
+            // git show 14b867d52:block-storage/src/rust/deploy/deploy_record_quarantine.rs | sed -n '1337,1339p'
+            let mapping = [name, quarantine.as_str(), seeds.as_str()]
                 .into_iter()
+                .chain(envelopes)
                 .map(|name| {
                     (
                         Db::new(name.to_string(), None),
@@ -1683,7 +1694,9 @@ mod tests {
             _ => KeyValueRejectedDeployBuffer::from_stores(
                 live.clone(),
                 quarantine.clone(),
-                Arc::new(InMemoryKeyValueStore::new()),
+                // Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of
+                // 2026-11-29): the envelope table of the rejected-deploy buffer. Restore:
+                // git show 14b867d52:block-storage/src/rust/deploy/deploy_record_quarantine.rs | sed -n '1686,1686p'
                 in_memory(),
             )
             .map(Pool::Buffer),

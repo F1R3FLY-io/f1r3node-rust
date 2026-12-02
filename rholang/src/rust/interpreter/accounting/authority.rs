@@ -8,9 +8,14 @@ use models::rhoapi::g_unforgeable::UnfInstance;
 // use models::rhoapi::{
 //     CostAuthority, CostRegion, CostSignature, CostSignatureCompound, GPrivate, GUnforgeable, Par,
 // };
+// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no region records a caller.
+// It was:
+// use models::rhoapi::{
+//     CostAuthority, CostCaller, CostRegion, CostSignature, CostSignatureCompound, GPrivate,
+//     GUnforgeable, Par,
+// };
 use models::rhoapi::{
-    CostAuthority, CostCaller, CostRegion, CostSignature, CostSignatureCompound, GPrivate,
-    GUnforgeable, Par,
+    CostAuthority, CostRegion, CostSignature, CostSignatureCompound, GPrivate, GUnforgeable, Par,
 };
 use models::rust::rholang::sorter::cost_accounting_sorter::sort_signature;
 use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
@@ -32,9 +37,15 @@ pub use monetary::monetary_funding_signatures;
 //     is_system_seal, is_unit_cost_signature, resolve_system_residue, system_residue_authority,
 //     system_residue_region, ResidueContext,
 // };
+// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a system body records no
+// caller. It was:
+// pub use residue::{
+//     is_system_seal, is_unit_cost_signature, resolve_system_residue, system_residue_authority,
+//     system_residue_authority_with_caller, system_residue_region, ResidueContext,
+// };
 pub use residue::{
     is_system_seal, is_unit_cost_signature, resolve_system_residue, system_residue_authority,
-    system_residue_authority_with_caller, system_residue_region, ResidueContext,
+    system_residue_region, ResidueContext,
 };
 pub use valuation::AuthorityResourceDemand;
 
@@ -43,6 +54,8 @@ const WITNESS_DOMAIN: &[u8] = b"f1r3node:authority-cost-witness:v9";
 pub const AUTHORITY_ACCOUNTING_PROTOCOL_VERSION: u32 = 9;
 const REGION_DOMAIN: &[u8] = b"f1r3node:cost-accounted-rho:region:v1";
 const REGION_OCCURRENCE_DOMAIN: &[u8] = b"f1r3node:cost-accounted-rho:region-occurrence:v1";
+// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, identity (i)).
+const ORIGIN_REGION_DOMAIN: &[u8] = b"f1r3node:cost-accounted-rho:origin-region:v1";
 const STACK_TRANSFER_EVENT_DOMAIN: &[u8] = b"f1r3node:cost-accounted-rho:stack-transfer-event:v1";
 
 pub fn stack_transfer_event_id(produce_hash: &[u8; 32], cell_index: u64) -> [u8; 32] {
@@ -89,14 +102,400 @@ fn validate_cost_signature(signature: &CostSignature) -> Result<(), AuthorityErr
     }
 }
 
+pub use seal_identity::{identity_encoding, signature_identity_encoding};
+
+/// Added by the ca-canary merge of 2026-11-28 (R-6): the one encoding from which accounting
+/// derives a seal identity. It is the prost encoding of a copy in which every `locally_free` is
+/// empty. That is the form that the history store keeps (models/build.rs writes every
+/// `locally_free` as empty bytes), so a stored process keeps its owner, its lane and its regions.
+/// Every other field stays, the declared firing limits too (R-7). The walk runs on an explicit
+/// work stack, and each message is destructured completely, so a new field or variant of the
+/// generated types does not compile until the walk names it.
+mod seal_identity {
+    use models::rhoapi::connective::ConnectiveInstance;
+    use models::rhoapi::cost_signature::Value;
+    use models::rhoapi::expr::ExprInstance;
+    use models::rhoapi::{
+        Bundle, ConnFixedPointBody, Connective, ConnectiveBody, CostSignature,
+        CostSignatureCompound, CostSignedTerm, CostStack, EAnd, EApp, EDiv, EEq, EGt, EGte,
+        ELambda, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod, EMult, ENeg,
+        ENeq, ENot, EOr, EPathMap, EPercentPercent, EPi, EPlus, EPlusPlus, ESet, ETuple, EZipper,
+        Expr, If, KeyValuePair, Match, MatchCase, New, Par, Receive, ReceiveBind, Send,
+    };
+    use prost::Message;
+
+    enum Node<'a> {
+        Par(&'a mut Par),
+        Signature(&'a mut CostSignature),
+    }
+
+    pub fn identity_encoding(mut par: Par) -> Vec<u8> {
+        clear_locally_free(Node::Par(&mut par));
+        par.encode_to_vec()
+    }
+
+    pub fn signature_identity_encoding(mut signature: CostSignature) -> Vec<u8> {
+        clear_locally_free(Node::Signature(&mut signature));
+        signature.encode_to_vec()
+    }
+
+    fn clear_locally_free(root: Node<'_>) {
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            match node {
+                Node::Signature(CostSignature { value }) => match value {
+                    Some(Value::Quote(par)) | Some(Value::Name(par)) => {
+                        pending.push(Node::Par(par))
+                    }
+                    Some(Value::Compound(CostSignatureCompound { elements })) => {
+                        pending.extend(elements.iter_mut().map(Node::Signature))
+                    }
+                    Some(Value::Ground(_))
+                    | Some(Value::BoundLevel(_))
+                    | Some(Value::Unit(_))
+                    | None => {}
+                },
+                Node::Par(Par {
+                    sends,
+                    receives,
+                    news,
+                    exprs,
+                    matches,
+                    unforgeables: _,
+                    bundles,
+                    connectives,
+                    conditionals,
+                    locally_free,
+                    connective_used: _,
+                    cost_signed_terms,
+                    cost_stacks,
+                }) => {
+                    locally_free.clear();
+                    for Send {
+                        chan,
+                        data,
+                        persistent: _,
+                        locally_free,
+                        connective_used: _,
+                    } in sends
+                    {
+                        locally_free.clear();
+                        pending.extend(chan.iter_mut().chain(data.iter_mut()).map(Node::Par));
+                    }
+                    for Receive {
+                        binds,
+                        body,
+                        persistent: _,
+                        peek: _,
+                        bind_count: _,
+                        locally_free,
+                        connective_used: _,
+                        condition,
+                    } in receives
+                    {
+                        locally_free.clear();
+                        for ReceiveBind {
+                            patterns,
+                            source,
+                            remainder: _,
+                            free_count: _,
+                            cost_signature,
+                        } in binds
+                        {
+                            pending.extend(
+                                patterns.iter_mut().chain(source.iter_mut()).map(Node::Par),
+                            );
+                            pending.extend(cost_signature.iter_mut().map(Node::Signature));
+                        }
+                        pending.extend(body.iter_mut().chain(condition.iter_mut()).map(Node::Par));
+                    }
+                    for New {
+                        bind_count: _,
+                        p,
+                        uri: _,
+                        injections,
+                        locally_free,
+                    } in news
+                    {
+                        locally_free.clear();
+                        pending.extend(p.iter_mut().chain(injections.values_mut()).map(Node::Par));
+                    }
+                    for Expr { expr_instance } in exprs {
+                        expression_pars(expr_instance, &mut pending);
+                    }
+                    for Match {
+                        target,
+                        cases,
+                        locally_free,
+                        connective_used: _,
+                    } in matches
+                    {
+                        locally_free.clear();
+                        pending.extend(target.iter_mut().map(Node::Par));
+                        for MatchCase {
+                            pattern,
+                            source,
+                            free_count: _,
+                            guard,
+                        } in cases
+                        {
+                            pending.extend(
+                                pattern
+                                    .iter_mut()
+                                    .chain(source.iter_mut())
+                                    .chain(guard.iter_mut())
+                                    .map(Node::Par),
+                            );
+                        }
+                    }
+                    for Bundle {
+                        body,
+                        write_flag: _,
+                        read_flag: _,
+                    } in bundles
+                    {
+                        pending.extend(body.iter_mut().map(Node::Par));
+                    }
+                    for Connective {
+                        connective_instance,
+                    } in connectives
+                    {
+                        connective_pars(connective_instance, &mut pending);
+                    }
+                    for If {
+                        condition,
+                        if_true,
+                        if_false,
+                        locally_free,
+                        connective_used: _,
+                    } in conditionals
+                    {
+                        locally_free.clear();
+                        pending.extend(
+                            condition
+                                .iter_mut()
+                                .chain(if_true.iter_mut())
+                                .chain(if_false.iter_mut())
+                                .map(Node::Par),
+                        );
+                    }
+                    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): a signed term
+                    // has no held price. It was:
+                    // for CostSignedTerm {
+                    //     body,
+                    //     signature,
+                    //     held_price: _,
+                    //     firing_limit: _,
+                    // } in cost_signed_terms
+                    for CostSignedTerm {
+                        body,
+                        signature,
+                        firing_limit: _,
+                    } in cost_signed_terms
+                    {
+                        pending.extend(body.iter_mut().map(Node::Par));
+                        pending.extend(signature.iter_mut().map(Node::Signature));
+                    }
+                    for CostStack { cells } in cost_stacks {
+                        pending.extend(cells.iter_mut().map(Node::Signature));
+                    }
+                }
+            }
+        }
+    }
+
+    fn connective_pars<'a>(
+        instance: &'a mut Option<ConnectiveInstance>,
+        pending: &mut Vec<Node<'a>>,
+    ) {
+        match instance {
+            Some(ConnectiveInstance::ConnAndBody(ConnectiveBody { ps }))
+            | Some(ConnectiveInstance::ConnOrBody(ConnectiveBody { ps })) => {
+                pending.extend(ps.iter_mut().map(Node::Par))
+            }
+            Some(ConnectiveInstance::ConnNotBody(par)) => pending.push(Node::Par(par)),
+            Some(ConnectiveInstance::ConnFixedPointBody(ConnFixedPointBody { scale })) => {
+                pending.extend(scale.iter_mut().map(Node::Par))
+            }
+            Some(ConnectiveInstance::VarRefBody(_))
+            | Some(ConnectiveInstance::ConnBool(_))
+            | Some(ConnectiveInstance::ConnInt(_))
+            | Some(ConnectiveInstance::ConnString(_))
+            | Some(ConnectiveInstance::ConnUri(_))
+            | Some(ConnectiveInstance::ConnByteArray(_))
+            | Some(ConnectiveInstance::ConnInt32(_))
+            | Some(ConnectiveInstance::ConnUint64(_))
+            | Some(ConnectiveInstance::ConnUint32(_))
+            | Some(ConnectiveInstance::ConnUint16(_))
+            | Some(ConnectiveInstance::ConnUint8(_))
+            | Some(ConnectiveInstance::ConnFloat64(_))
+            | Some(ConnectiveInstance::ConnFloat32(_))
+            | Some(ConnectiveInstance::ConnBigInt(_))
+            | Some(ConnectiveInstance::ConnBigRat(_))
+            | Some(ConnectiveInstance::ConnType(_))
+            | None => {}
+        }
+    }
+
+    fn expression_pars<'a>(instance: &'a mut Option<ExprInstance>, pending: &mut Vec<Node<'a>>) {
+        match instance {
+            Some(ExprInstance::ENotBody(ENot { p })) | Some(ExprInstance::ENegBody(ENeg { p })) => {
+                pending.extend(p.iter_mut().map(Node::Par))
+            }
+            Some(ExprInstance::EMultBody(EMult { p1, p2 }))
+            | Some(ExprInstance::EDivBody(EDiv { p1, p2 }))
+            | Some(ExprInstance::EModBody(EMod { p1, p2 }))
+            | Some(ExprInstance::EPlusBody(EPlus { p1, p2 }))
+            | Some(ExprInstance::EMinusBody(EMinus { p1, p2 }))
+            | Some(ExprInstance::ELtBody(ELt { p1, p2 }))
+            | Some(ExprInstance::ELteBody(ELte { p1, p2 }))
+            | Some(ExprInstance::EGtBody(EGt { p1, p2 }))
+            | Some(ExprInstance::EGteBody(EGte { p1, p2 }))
+            | Some(ExprInstance::EEqBody(EEq { p1, p2 }))
+            | Some(ExprInstance::ENeqBody(ENeq { p1, p2 }))
+            | Some(ExprInstance::EAndBody(EAnd { p1, p2 }))
+            | Some(ExprInstance::EOrBody(EOr { p1, p2 }))
+            | Some(ExprInstance::EPercentPercentBody(EPercentPercent { p1, p2 }))
+            | Some(ExprInstance::EPlusPlusBody(EPlusPlus { p1, p2 }))
+            | Some(ExprInstance::EMinusMinusBody(EMinusMinus { p1, p2 })) => {
+                pending.extend(p1.iter_mut().chain(p2.iter_mut()).map(Node::Par))
+            }
+            Some(ExprInstance::EMatchesBody(EMatches { target, pattern })) => {
+                pending.extend(target.iter_mut().chain(pattern.iter_mut()).map(Node::Par))
+            }
+            Some(ExprInstance::EListBody(EList {
+                ps,
+                locally_free,
+                connective_used: _,
+                remainder: _,
+            }))
+            | Some(ExprInstance::ESetBody(ESet {
+                ps,
+                locally_free,
+                connective_used: _,
+                remainder: _,
+            }))
+            | Some(ExprInstance::EPathmapBody(EPathMap {
+                ps,
+                locally_free,
+                connective_used: _,
+                remainder: _,
+            }))
+            | Some(ExprInstance::ETupleBody(ETuple {
+                ps,
+                locally_free,
+                connective_used: _,
+            })) => {
+                locally_free.clear();
+                pending.extend(ps.iter_mut().map(Node::Par));
+            }
+            Some(ExprInstance::EMapBody(EMap {
+                kvs,
+                locally_free,
+                connective_used: _,
+                remainder: _,
+            })) => {
+                locally_free.clear();
+                for KeyValuePair { key, value } in kvs {
+                    pending.extend(key.iter_mut().chain(value.iter_mut()).map(Node::Par));
+                }
+            }
+            Some(ExprInstance::EMethodBody(EMethod {
+                method_name: _,
+                target,
+                arguments,
+                locally_free,
+                connective_used: _,
+            })) => {
+                locally_free.clear();
+                pending.extend(target.iter_mut().chain(arguments.iter_mut()).map(Node::Par));
+            }
+            Some(ExprInstance::EZipperBody(EZipper {
+                pathmap,
+                current_path: _,
+                is_write_zipper: _,
+                locally_free,
+                connective_used: _,
+            })) => {
+                locally_free.clear();
+                if let Some(EPathMap {
+                    ps,
+                    locally_free,
+                    connective_used: _,
+                    remainder: _,
+                }) = pathmap
+                {
+                    locally_free.clear();
+                    pending.extend(ps.iter_mut().map(Node::Par));
+                }
+            }
+            Some(ExprInstance::ELambdaBody(ELambda {
+                bind_count: _,
+                body,
+                locally_free,
+                connective_used: _,
+            })) => {
+                locally_free.clear();
+                pending.extend(body.iter_mut().map(Node::Par));
+            }
+            Some(ExprInstance::EAppBody(EApp {
+                fun,
+                args,
+                locally_free,
+                connective_used: _,
+            })) => {
+                locally_free.clear();
+                pending.extend(fun.iter_mut().chain(args.iter_mut()).map(Node::Par));
+            }
+            Some(ExprInstance::EPiBody(EPi {
+                bind_count: _,
+                param_types,
+                codomain,
+                locally_free,
+                connective_used: _,
+            })) => {
+                locally_free.clear();
+                pending.extend(
+                    param_types
+                        .iter_mut()
+                        .chain(codomain.iter_mut())
+                        .map(Node::Par),
+                );
+            }
+            Some(ExprInstance::GBool(_))
+            | Some(ExprInstance::GInt(_))
+            | Some(ExprInstance::GString(_))
+            | Some(ExprInstance::GUri(_))
+            | Some(ExprInstance::GByteArray(_))
+            | Some(ExprInstance::EVarBody(_))
+            | Some(ExprInstance::GDouble(_))
+            | Some(ExprInstance::GBigInt(_))
+            | Some(ExprInstance::GBigRat(_))
+            | Some(ExprInstance::GFixedPoint(_))
+            | Some(ExprInstance::GUint64(_))
+            | Some(ExprInstance::GFloat32(_))
+            | Some(ExprInstance::GInt32(_))
+            | Some(ExprInstance::GUint32(_))
+            | Some(ExprInstance::GUint16(_))
+            | Some(ExprInstance::GUint8(_))
+            | None => {}
+        }
+    }
+}
+
 pub fn cost_signature_to_sig(signature: &CostSignature) -> Result<Sig, AuthorityError> {
     let canonical = canonical_cost_signature(signature)?;
     match canonical.value {
         Some(CostSignatureValue::Ground(bytes)) => Ok(Sig::Ground(bytes)),
         Some(CostSignatureValue::Unit(true)) => Ok(Sig::Unit),
         Some(CostSignatureValue::Unit(false)) => Err(AuthorityError::NonCanonicalSignature),
-        Some(CostSignatureValue::Quote(par)) => Ok(Sig::Quote(par.encode_to_vec())),
-        Some(CostSignatureValue::Name(par)) => Ok(Sig::Ground(par.encode_to_vec())),
+        // Changed by the ca-canary merge of 2026-11-28 (R-6): the bytes of a `Quote` or a `Name`
+        // seal are the identity encoding of its process, which holds no `locally_free`, so a
+        // stored process keeps its lane. It was:
+        // Some(CostSignatureValue::Quote(par)) => Ok(Sig::Quote(par.encode_to_vec())),
+        // Some(CostSignatureValue::Name(par)) => Ok(Sig::Ground(par.encode_to_vec())),
+        Some(CostSignatureValue::Quote(par)) => Ok(Sig::Quote(identity_encoding(par))),
+        Some(CostSignatureValue::Name(par)) => Ok(Sig::Ground(identity_encoding(par))),
         Some(CostSignatureValue::Compound(compound)) => {
             let mut elements = compound
                 .elements
@@ -163,7 +562,11 @@ pub fn cost_region(
     discriminator: u32,
 ) -> Result<CostRegion, AuthorityError> {
     let signature = canonical_cost_signature(signature)?;
-    let signature_bytes = signature.encode_to_vec();
+    // Changed by the ca-canary merge of 2026-11-28 (R-6): the identity of a region hashes the
+    // identity encoding of its seal, which holds no `locally_free`, so the region of a stored seal
+    // is the region of the seal. The region still keeps the seal as it is. It was:
+    // let signature_bytes = signature.encode_to_vec();
+    let signature_bytes = signature_identity_encoding(signature.clone());
     let mut bytes = Vec::with_capacity(
         REGION_DOMAIN.len() + entropy.len() + signature_bytes.len() + std::mem::size_of::<u32>(),
     );
@@ -185,7 +588,11 @@ pub fn cost_region(
         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a price is 32
         // bytes, so the zero price is 32 zero bytes (D4). It was `price: 0`.
         price: stored_price_bytes(U256::ZERO),
-        caller: None,
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+        // caller: None,
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the region has no
+        // firing limit. The context that creates it sets one (DR-140 item 4).
+        firing_limit: None,
     })
 }
 
@@ -221,6 +628,64 @@ pub fn stored_price(bytes: &[u8]) -> Result<U256, AuthorityError> {
         .map_err(|_| AuthorityError::InvalidPrice)
 }
 
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, identity (i)): the
+/// region that the code of the deployment `origin` opens for `signature` at `price` with
+/// `firing_limit`. Its identity hashes the origin, the price, the firing limit and the identity
+/// encoding of the signature, so two regions with one identity have equal terms (SA2), and the
+/// regions of one membrane of one deployment are one region (F:204). The identity is 32 bytes,
+/// as the entropy identity of `cost_region` is, so no measure changes.
+pub fn origin_cost_region(
+    signature: &CostSignature,
+    origin: &[u8; 32],
+    price: U256,
+    firing_limit: Option<u64>,
+) -> Result<CostRegion, AuthorityError> {
+    let signature = canonical_cost_signature(signature)?;
+    let signature_bytes = signature_identity_encoding(signature.clone());
+    let price_bytes = stored_price_bytes(price);
+    let mut bytes = Vec::with_capacity(
+        ORIGIN_REGION_DOMAIN.len()
+            + origin.len()
+            + price_bytes.len()
+            + 1
+            + 2 * std::mem::size_of::<u64>()
+            + signature_bytes.len(),
+    );
+    bytes.extend_from_slice(ORIGIN_REGION_DOMAIN);
+    bytes.extend_from_slice(origin);
+    bytes.extend_from_slice(&price_bytes);
+    match firing_limit {
+        Some(limit) => {
+            bytes.push(1);
+            bytes.extend_from_slice(&limit.to_le_bytes());
+        }
+        None => bytes.push(0),
+    }
+    bytes.extend_from_slice(&(signature_bytes.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(&signature_bytes);
+    Ok(CostRegion {
+        instance_id: Blake2b256::hash(bytes),
+        signature: Some(signature),
+        price: price_bytes,
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+        // caller: None,
+        firing_limit,
+    })
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, rule (ii) and collapse
+/// (iii)): whether `region` has the identity (i) of the deployment `origin`, that is, whether its
+/// identity recomputes under `origin_cost_region` with its own signature, price and firing limit.
+pub fn has_origin_identity(region: &CostRegion, origin: &[u8; 32]) -> bool {
+    match (region.signature.as_ref(), stored_price(&region.price)) {
+        (Some(signature), Ok(price)) => {
+            origin_cost_region(signature, origin, price, region.firing_limit)
+                .is_ok_and(|recomputed| recomputed.instance_id == region.instance_id)
+        }
+        _ => false,
+    }
+}
+
 /// Added by D-F1 (DR-117): an authority that canonicalization produced. Its
 /// regions have 32-byte identities in strictly ascending order, and each
 /// signature is canonical, so a new canonicalization returns it unchanged.
@@ -236,6 +701,23 @@ impl CanonicalAuthority {
     pub(crate) fn into_authority(self) -> CostAuthority { self.0 }
 
     pub(crate) fn is_empty(&self) -> bool { self.0.regions.is_empty() }
+
+    /// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the regions, in
+    /// strictly ascending identity order.
+    pub(crate) fn regions(&self) -> &[CostRegion] { &self.0.regions }
+
+    /// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, collapse (iii)):
+    /// the witness without the regions whose positions `dropped` marks. The other regions keep
+    /// their identity order, so the witness stays canonical.
+    pub(crate) fn without(self, dropped: &[bool]) -> CanonicalAuthority {
+        let mut regions = Vec::with_capacity(self.0.regions.len());
+        for (position, region) in self.0.regions.into_iter().enumerate() {
+            if !dropped.get(position).copied().unwrap_or(false) {
+                regions.push(region);
+            }
+        }
+        CanonicalAuthority(CostAuthority { regions })
+    }
 }
 
 // Changed by D-F1 (DR-117): the body moved, unchanged, into
@@ -330,11 +812,18 @@ pub(crate) fn canonical_regions<'a>(
 /// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is the U256 that the
 /// region stores as 32 bytes (D4), so `of` and `matches` take the price that the caller read
 /// with `stored_price`, and `into_region` stores it as 32 bytes. The price was the stored `u64`.
+///
+/// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a region has no caller,
+/// so the terms are the canonical signature, the price and the firing limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RegionTerms {
     signature: CostSignature,
     price: U256,
-    caller: Option<CostCaller>,
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+    // caller: Option<CostCaller>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the firing limit.
+    /// Two regions with one identity must agree on it too (SA2).
+    firing_limit: Option<u64>,
 }
 
 impl RegionTerms {
@@ -351,7 +840,10 @@ impl RegionTerms {
         Self {
             signature,
             price,
-            caller: region.caller.clone(),
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+            // caller: region.caller.clone(),
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+            firing_limit: region.firing_limit,
         }
     }
 
@@ -360,8 +852,23 @@ impl RegionTerms {
     //     &self.signature == signature && self.price == region.price && self.caller == region.caller
     // }
     /// Whether `region`, with its canonical `signature` and its stored `price`, has these terms.
+    // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the terms also
+    // compare the firing limit (SA2). It was:
+    // fn matches(&self, signature: &CostSignature, price: U256, region: &CostRegion) -> bool {
+    //     &self.signature == signature && self.price == price && self.caller == region.caller
+    // }
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): the terms compare no
+    // caller. It was:
+    // fn matches(&self, signature: &CostSignature, price: U256, region: &CostRegion) -> bool {
+    //     &self.signature == signature
+    //         && self.price == price
+    //         && self.caller == region.caller
+    //         && self.firing_limit == region.firing_limit
+    // }
     fn matches(&self, signature: &CostSignature, price: U256, region: &CostRegion) -> bool {
-        &self.signature == signature && self.price == price && self.caller == region.caller
+        &self.signature == signature
+            && self.price == price
+            && self.firing_limit == region.firing_limit
     }
 
     fn into_region(self, instance_id: Vec<u8>) -> CostRegion {
@@ -370,7 +877,10 @@ impl RegionTerms {
             signature: Some(self.signature),
             // price: self.price,
             price: stored_price_bytes(self.price),
-            caller: self.caller,
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+            // caller: self.caller,
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+            firing_limit: self.firing_limit,
         }
     }
 }
@@ -1045,6 +1555,29 @@ pub(crate) fn rekey(
     })
 }
 
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, the mask): the
+/// identity that `rekey` gives the region with identity `key`: the occurrence identity of the key
+/// when the key is persistent, else the key.
+pub(crate) fn rekeyed_key(
+    key: [u8; 32],
+    persistent_regions: &BTreeSet<[u8; 32]>,
+    occurrence: [u8; 32],
+) -> [u8; 32] {
+    match persistent_regions.contains(&key) {
+        false => key,
+        true => {
+            let mut bytes =
+                Vec::with_capacity(REGION_OCCURRENCE_DOMAIN.len() + key.len() + occurrence.len());
+            bytes.extend_from_slice(REGION_OCCURRENCE_DOMAIN);
+            bytes.extend_from_slice(&key);
+            bytes.extend_from_slice(&occurrence);
+            Blake2b256::hash(bytes)
+                .try_into()
+                .expect("Blake2b-256 digest length")
+        }
+    }
+}
+
 /// Added by D-F1 (DR-117): the rekey of a witness with an arbitrary identity
 /// map, so that a test can force a collision of new identities. The regions
 /// are visited in identity order, as the canonicalization visits them.
@@ -1083,7 +1616,10 @@ fn rekey_by(
         let terms = RegionTerms {
             signature: region.signature.ok_or(AuthorityError::MissingSignature)?,
             price: stored_price(&region.price)?,
-            caller: region.caller,
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+            // caller: region.caller,
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+            firing_limit: region.firing_limit,
         };
         let instance_id = new_identity(region.instance_id)?;
         match regions.get(&instance_id) {
@@ -4896,26 +5432,33 @@ mod tests {
     /// participants, the instantiation and the rekey of persistent regions. A
     /// repeated identity with another price or another caller conflicts, as
     /// one with another signature does.
+    ///
+    /// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a region has no
+    /// caller, so the test keeps the prices and the price conflict.
     #[test]
     fn canonical_merge_keeps_prices_and_rejects_a_price_conflict() {
-        let caller = CostCaller {
-            signature: Some(ground(b"caller")),
-            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
-            // so the literal amounts widen. It was: `price: 9,`
-            price: stored_price_bytes(U256::from_u64(9)),
-        };
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+        // let caller = CostCaller {
+        //     signature: Some(ground(b"caller")),
+        //     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+        //     // so the literal amounts widen. It was: `price: 9,`
+        //     price: stored_price_bytes(U256::from_u64(9)),
+        // };
         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
         // the literal amounts widen. It was: `let priced = priced_cost_region(&ground(b"a"),
         // b"redex", 0, 3).expect("a region");`
         let priced =
             priced_cost_region(&ground(b"a"), b"redex", 0, U256::from_u64(3)).expect("a region");
-        let called = CostRegion {
-            caller: Some(caller.clone()),
-            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
-            // so the literal amounts widen. It was: `..priced_cost_region(&ground(b"b"), b"redex",
-            // 1, 0).expect("a region")`
-            ..priced_cost_region(&ground(b"b"), b"redex", 1, U256::ZERO).expect("a region")
-        };
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): the second region
+        // records no caller. It was:
+        // let called = CostRegion {
+        //     caller: Some(caller.clone()),
+        //     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+        //     // so the literal amounts widen. It was: `..priced_cost_region(&ground(b"b"), b"redex",
+        //     // 1, 0).expect("a region")`
+        //     ..priced_cost_region(&ground(b"b"), b"redex", 1, U256::ZERO).expect("a region")
+        // };
+        let called = priced_cost_region(&ground(b"b"), b"redex", 1, U256::ZERO).expect("a region");
         let plain = cost_region(&ground(b"c"), b"redex", 2).expect("a region");
         let left = CostAuthority {
             regions: vec![called.clone(), priced.clone(), called.clone()],
@@ -4961,47 +5504,52 @@ mod tests {
         // 32 bytes (D4).
         // assert_eq!(fresh.price, 3);
         assert_eq!(fresh.price, stored_price_bytes(U256::from_u64(3)));
-        assert_eq!(fresh.caller, None);
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+        // assert_eq!(fresh.caller, None);
         assert!(instantiated.regions.contains(&called));
         assert!(instantiated.regions.contains(&plain));
 
-        for conflict in [
-            CostRegion {
-                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256
-                // (D1), so the literal amounts widen. It was: `price: 4,`
-                price: stored_price_bytes(U256::from_u64(4)),
-                ..priced.clone()
-            },
-            CostRegion {
-                caller: Some(caller.clone()),
-                ..priced.clone()
-            },
-            CostRegion {
-                caller: Some(CostCaller {
-                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are
-                    // U256 (D1), so the literal amounts widen. It was: `price: 10,`
-                    price: stored_price_bytes(U256::from_u64(10)),
-                    ..caller.clone()
-                }),
-                ..called.clone()
-            },
-            CostRegion {
-                caller: None,
-                ..called.clone()
-            },
-        ] {
-            let conflicting = CostAuthority {
-                regions: vec![conflict],
-            };
-            assert_eq!(
-                merge_authorities([&merged, &conflicting]),
-                Err(AuthorityError::RegionIdentityConflict)
-            );
-            assert_eq!(
-                merge_canonical([&merged, &conflicting]).map(CanonicalAuthority::into_authority),
-                Err(AuthorityError::RegionIdentityConflict)
-            );
-        }
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): one conflicting
+        // region is left, so the loop over the conflicts is one check. It was:
+        // for conflict in [
+        let conflict = CostRegion {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256
+            // (D1), so the literal amounts widen. It was: `price: 4,`
+            price: stored_price_bytes(U256::from_u64(4)),
+            ..priced.clone()
+        };
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a region has no
+        // caller to conflict on. It was:
+        // CostRegion {
+        //     caller: Some(caller.clone()),
+        //     ..priced.clone()
+        // },
+        // CostRegion {
+        //     caller: Some(CostCaller {
+        //         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are
+        //         // U256 (D1), so the literal amounts widen. It was: `price: 10,`
+        //         price: stored_price_bytes(U256::from_u64(10)),
+        //         ..caller.clone()
+        //     }),
+        //     ..called.clone()
+        // },
+        // CostRegion {
+        //     caller: None,
+        //     ..called.clone()
+        // },
+        // ] {
+        let conflicting = CostAuthority {
+            regions: vec![conflict],
+        };
+        assert_eq!(
+            merge_authorities([&merged, &conflicting]),
+            Err(AuthorityError::RegionIdentityConflict)
+        );
+        assert_eq!(
+            merge_canonical([&merged, &conflicting]).map(CanonicalAuthority::into_authority),
+            Err(AuthorityError::RegionIdentityConflict)
+        );
+        // }
 
         let collide = |_: Vec<u8>| Ok(vec![9; 32]);
         let priced_at = |entropy: &[u8], price: u64| {
@@ -5109,6 +5657,9 @@ mod tests {
     /// price as exactly 32 unsigned big-endian bytes (D4), also for the zero price. Prost encodes
     /// the fields in tag order. The price is not part of the identity. The bytes of a region
     /// before G3 hold no price, and the price that they decode to is refused (D5).
+    ///
+    /// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): field 4 is reserved,
+    /// because no region records a caller.
     #[test]
     fn region_prices_encode_as_32_bytes_outside_the_identity() {
         fn legacy_bytes(region: &CostRegion) -> Vec<u8> {
@@ -5175,19 +5726,122 @@ mod tests {
                     prost::encoding::bytes::encode(5, &stored_price_bytes(price), &mut expected);
                     assert_eq!(priced.encode_to_vec(), expected);
                 }
-                let caller = CostCaller {
-                    signature: Some(signature.clone()),
-                    price: stored_price_bytes(U256::from_u64(5)),
-                };
-                let called = CostRegion {
-                    caller: Some(caller.clone()),
-                    ..region.clone()
-                };
-                let mut expected = legacy_bytes(&region);
-                prost::encoding::message::encode(4, &caller, &mut expected);
-                prost::encoding::bytes::encode(5, &stored_price_bytes(U256::ZERO), &mut expected);
-                assert_eq!(called.encode_to_vec(), expected);
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): field 4 is
+                // reserved, because no region records a caller. It was:
+                // let caller = CostCaller {
+                //     signature: Some(signature.clone()),
+                //     price: stored_price_bytes(U256::from_u64(5)),
+                // };
+                // let called = CostRegion {
+                //     caller: Some(caller.clone()),
+                //     ..region.clone()
+                // };
+                // let mut expected = legacy_bytes(&region);
+                // prost::encoding::message::encode(4, &caller, &mut expected);
+                // prost::encoding::bytes::encode(5, &stored_price_bytes(U256::ZERO), &mut expected);
+                // assert_eq!(called.encode_to_vec(), expected);
             }
         }
+    }
+
+    /// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, the mask): the
+    /// identity that `rekeyed_key` gives a region is the identity that `rekey` gives it, for a
+    /// persistent region and for any other, so the mask finds each region of the data seals at
+    /// its position in the rekeyed witness.
+    #[test]
+    fn rekeyed_key_is_the_identity_that_rekey_gives() {
+        let region = |identity: u8| CostRegion {
+            instance_id: vec![identity; 32],
+            signature: Some(ground(&[identity])),
+            price: stored_price_bytes(U256::ZERO),
+            ..Default::default()
+        };
+        let witness =
+            canonical_regions(&[region(1), region(2), region(3)]).expect("a canonical witness");
+        let occurrence = [9_u8; 32];
+        for persistent in [Vec::new(), vec![[1_u8; 32]], vec![[2; 32], [3; 32]], vec![
+            [1; 32], [2; 32], [3; 32],
+        ]] {
+            let persistent: BTreeSet<[u8; 32]> = persistent.into_iter().collect();
+            let rekeyed = rekey(witness.clone(), &persistent, occurrence).expect("no conflict");
+            assert_eq!(rekeyed.regions().len(), 3);
+            for identity in [1_u8, 2, 3] {
+                let key = rekeyed_key([identity; 32], &persistent, occurrence);
+                assert_eq!(key == [identity; 32], !persistent.contains(&[identity; 32]));
+                let position = rekeyed
+                    .regions()
+                    .binary_search_by(|region| region.instance_id.as_slice().cmp(key.as_slice()))
+                    .expect("the rekeyed identity is in the witness");
+                assert_eq!(
+                    rekeyed.regions()[position].signature,
+                    Some(ground(&[identity]))
+                );
+            }
+        }
+    }
+
+    /// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, identity (i)):
+    /// identity (i) commits the origin, the price, the firing limit and the identity encoding of
+    /// the signature, and `has_origin_identity` recomputes it from the terms of the region. Another
+    /// origin, price, limit or signature gives another identity. A region whose terms differ from
+    /// those of its identity, an entropy region, a region without a signature and a region whose
+    /// price is not 32 bytes have no identity (i) of the origin. Identity (i) has 32 bytes, as the
+    /// entropy identity has, so the region encodes to the length of the entropy region of the same
+    /// terms.
+    #[test]
+    fn origin_identity_commits_its_terms_and_recomputes() {
+        let origin = [7_u8; 32];
+        let signature = ground(b"a");
+        let price = U256::from_u64(11);
+        let region =
+            origin_cost_region(&signature, &origin, price, Some(5)).expect("an origin region");
+        assert_eq!(region.instance_id.len(), 32);
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+        // assert_eq!(region.caller, None);
+        assert!(has_origin_identity(&region, &origin));
+        assert!(!has_origin_identity(&region, &[8; 32]));
+        for (from, terms_price, limit, terms_signature) in [
+            ([8_u8; 32], price, Some(5), signature.clone()),
+            (origin, U256::from_u64(12), Some(5), signature.clone()),
+            (origin, price, Some(6), signature.clone()),
+            (origin, price, Some(0), signature.clone()),
+            (origin, price, None, signature.clone()),
+            (origin, price, Some(5), ground(b"b")),
+        ] {
+            let other = origin_cost_region(&terms_signature, &from, terms_price, limit)
+                .expect("an origin region");
+            assert_ne!(other.instance_id, region.instance_id);
+            assert!(has_origin_identity(&other, &from));
+        }
+        for forged in [
+            CostRegion {
+                price: stored_price_bytes(U256::from_u64(12)),
+                ..region.clone()
+            },
+            CostRegion {
+                firing_limit: None,
+                ..region.clone()
+            },
+            CostRegion {
+                signature: Some(ground(b"b")),
+                ..region.clone()
+            },
+            CostRegion {
+                signature: None,
+                ..region.clone()
+            },
+            CostRegion {
+                price: Vec::new(),
+                ..region.clone()
+            },
+        ] {
+            assert!(!has_origin_identity(&forged, &origin), "{forged:?}");
+        }
+        let entropy = CostRegion {
+            firing_limit: Some(5),
+            ..priced_cost_region(&signature, b"entropy", 0, price).expect("an entropy region")
+        };
+        assert!(!has_origin_identity(&entropy, &origin));
+        assert_eq!(entropy.encoded_len(), region.encoded_len());
     }
 }

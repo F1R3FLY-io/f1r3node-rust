@@ -1,5 +1,11 @@
 # Slashing — TLA+ Specifications and Model Checking
 
+> **PR #54 proposal scope:** The verdict lists and formal taxonomy below describe historical behavior.
+> They do not prove the current Rust verdict set or the BigInt proposal.
+> Current production code permits slashing only for admissible or ignorable equivocation.
+> Retired by the ca-canary merge of 2026-11-28 (D.4, approval A4 row G7): the sentence on the proposal's non-slashable admission rejection `InvalidDeployCost`, which the merge does not adopt. Restore: `git show 3c5d4fe4c:formal/tlaplus/slashing/README.md | sed -n '6,6p'`
+> The models do not include that verdict. Updating the historical taxonomy proofs remains separate work.
+
 This directory contains seven TLA+ specifications and their TLC model-checking
 instances for the slashing subsystem. The verification model complements the
 Rocq proofs at `formal/rocq/slashing/` by exhaustively model-checking finite
@@ -54,7 +60,7 @@ tlc -workers 12 MC_WithdrawFlow.tla
 | ConcurrentTracker (temporal) | `[]<>RecordPersists` | Once recorded, a record persists. |
 | SlashFlow | `Inv_SlashedExcludedFromFC` | After `SlashDeploy` succeeds, the offender's latest message is filtered from the fork-choice estimator. |
 | SlashFlow | `Inv_BondsZeroAfterSlash` | `bondsMap[offender] = 0` after a successful slash. |
-| SlashFlow | `Inv_ForfeitedToCoopVault` | `coopVaultBalance` increases by exactly the offender's pre-slash bond. |
+| SlashFlow | `Inv_ForfeitedToComputeWallet` | `computeWalletBalance` increases by exactly the offender's pre-slash stake, that is the bond plus the stake in quarantine. |
 | SlashFlow (temporal) | `<>SlashedEventually` | Every detected equivocation eventually results in a slash, given a live proposer schedule. |
 | TwoLevelSlashing | `Inv_ActiveSetAboveQuorum` | `|activeValidators| ≥ n − ⌊(n−1)/3⌋` at every reachable state. |
 | TwoLevelSlashing | `Inv_ActiveStakeAboveWeightedQuorum` | Active stake remains above the weighted quorum bound when the weighted closure bound is enforced. |
@@ -94,7 +100,7 @@ tlc -workers 12 MC_WithdrawFlow.tla
 | AuthorizedSlashFlow | `Inv_RecoveredSlashHasEvidence` / `Inv_RecoveredSlashCoveredByPendingOrExecuted` / `Inv_PendingSlashHashUnique` | Merge-rejected slash recovery preserves evidence, avoids uncovered recovered entries, and keeps one pending entry per invalid hash. |
 | AuthorizedSlashFlow | `Inv_AuthorizationUsesParentPreState` / `Inv_AmbientZeroDoesNotBlockParentPositiveAuth` / `Inv_ParentZeroRejectsEvenAmbientPositive` | Received Slash deploy authorization depends on the block's parent-pre-state bond view, not the receiver's ambient snapshot. |
 | SlashFlow | `Inv_PendingSlashHasEvidence` / `Inv_RecoveredSlashHasEvidence` / `Inv_RecoveredSlashCovered` / `Inv_SlashSeedInputInjectiveByHash` | Recovered slashes have invalid-block evidence, are pending or already executed, and use seed inputs injective in invalid hash. |
-| SlashFlow | `Inv_ZeroBondSlashNoTransfer` | A duplicate Slash deploy against a zero-bond offender cleans pending work without increasing the Coop vault. |
+| SlashFlow | `Inv_ZeroBondSlashNoTransfer` | A duplicate Slash deploy against a zero-bond offender cleans pending work and does not increase the compute wallet. |
 | JustificationProjection | `Inv_DuplicateJustificationsRejected` | A justification list with duplicate validator keys is rejected before projection. |
 | JustificationProjection | `Inv_AcceptedImpliesUniqueJustifications` / `Inv_AcceptedProjectionCardinality` | Accepted justification lists preserve one entry per validator under map/set projection. |
 | WithdrawFlow | `Inv_NoFundsLost` | A failed `posVault.transfer` does not remove the validator from `withdrawers`; equivalently, every removed validator was paid in full (T-9.10). |
@@ -114,7 +120,7 @@ table. In summary:
 | `Inv_FixedDetectorTotal`, `Inv_MissingPointerNonContributing`, `Inv_DuplicateChildNeedsDistinctChildren`, `Inv_TwoDistinctChildrenDetect`, `Inv_DetectedHashDetects` | T-9.11 (`fixed_detectable_*` in `EquivocationDetector.v`) |
 | `Inv_RecordMonotone` (with Locked=TRUE) | T-9.2 (`t_9_2_atomic_no_overwrite` in `BugFixAtomicTracker.v`) |
 | `Inv_BondsZeroAfterSlash` | T-7 (`slash_zeros_bond` in `PoSContract.v`) |
-| `Inv_ForfeitedToCoopVault` | T-8 (`slash_transfers_stake` in `PoSContract.v`) |
+| `Inv_ForfeitedToComputeWallet` | T-8 (`slash_transfers_stake` in `PoSContract.v`) |
 | `Inv_SlashedExcludedFromFC` | T-10 (`fork_choice_exclusion` in `ForkChoice.v`) |
 | `Inv_StakeConservation` | T-7 + T-8 corollary (combination of `slash_zeros_bond` and `slash_transfers_stake`) |
 | `Inv_LevelClosureTerminates` | T-11 (`t_11_level_2_termination` in `TwoLevelSlashing.v`) |
@@ -147,7 +153,7 @@ table. In summary:
 | `PartitionGossipDivergenceClass` / `ObjectiveGuidedDivergenceClass` / `PreconditionFuzzingClass` / `RustReplayDivergenceClass` / `DeepThreatModelDivergenceClass` / `DagTraceDivergenceClass` / `AdversarialCampaignDivergenceClass` / `DifferentialOraclePipelineClass` | `frontier_expansion_reasons_require_review` in `Bisimulation.v`; `deep_threat_chain_closure_bound_assumption_needed` in `TwoLevelSlashing.v` |
 | `Inv_LivenessAsSafety` (Eager) | T-2 (`detection_complete` in `EquivocationDetector.v`) |
 | `Inv_StaleEvidenceCannotSlashRebondedKey`, `Inv_OnlyAuthorizedSlashCanBePending`, `Inv_RejectedSlashWithoutEvidenceNoPending`, `Inv_InvalidAuthSlashNoPending`, `Inv_BondsZeroAfterSlash`, `Inv_AuthorizationUsesParentPreState`, `Inv_AmbientZeroDoesNotBlockParentPositiveAuth`, `Inv_ParentZeroRejectsEvenAmbientPositive` | `ValidatorLifetime.v`, `BugFixSlashAuthorization.v`, and `SlashDeploy.v` authorization/no-op theorems |
-| `Inv_RecoveredSlashHasEvidence`, `Inv_RecoveredSlashCoveredByPendingOrExecuted`, `Inv_PendingSlashHashUnique`, `Inv_SlashSeedInputInjectiveByHash`, `Inv_ZeroBondSlashNoTransfer` | `BlockCreator.v` recoverable rejected-slash hash theorems, `SlashDeploy.v` seed-input injectivity, and `PoSContract.v` zero-bond no-op theorem |
+| `Inv_RecoveredSlashHasEvidence`, `Inv_RecoveredSlashCoveredByPendingOrExecuted`, `Inv_PendingSlashHashUnique`, `Inv_SlashSeedInputInjectiveByHash`, `Inv_ZeroBondSlashNoTransfer` | `BlockCreator.v` recoverable rejected-slash hash theorems, `SlashDeploy.v` seed-input injectivity, and `PoSContract.v` zero-exposure no-op theorem |
 | `Inv_NoInvalidLatestLivenessGap` | `BlockCreator.deploy_epoch_matches_target` and `BugFixSlashAuthorization.authorized_execution_zeros_offender` |
 | `Inv_DuplicateJustificationsRejected`, `Inv_AcceptedImpliesUniqueJustifications`, `Inv_AcceptedProjectionCardinality` | `BugFixDuplicateJustifications.v` |
 

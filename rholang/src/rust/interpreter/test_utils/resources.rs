@@ -122,6 +122,88 @@ pub async fn create_runtimes(
     .await
 }
 
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 4; P2-03):
+// `with_runtime` for a protocol-6 shard, whose runtime registers
+// `rho:rev:wallet`.
+pub async fn with_v6_runtime<F, Fut, R>(prefix: &str, f: F) -> R
+where
+    F: FnOnce(RhoRuntimeImpl) -> Fut,
+    Fut: Future<Output = R>,
+{
+    use crate::rust::interpreter::accounting::rev_stack::native::rev_wallet_definition;
+    let temp_dir = Builder::new()
+        .prefix(prefix)
+        .tempdir()
+        .expect("Failed to create temp dir");
+    let mut store_manager = mk_rspace_store_manager(temp_dir.path().to_path_buf(), 100 * MB);
+    let rspace_store = store_manager
+        .r_space_stores()
+        .await
+        .expect("a store manager makes the space stores");
+    let runtime = rho_runtime::create_runtime_from_kv_store(
+        rspace_store,
+        Arc::new(default_mergeable_tags()),
+        false,
+        &mut vec![rev_wallet_definition()],
+        Arc::new(Box::new(Matcher)),
+        ExternalServices::noop(),
+    )
+    .await
+    .expect("a protocol-6 runtime");
+    f(runtime).await
+}
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 4; P2-03):
+// the runtimes of a protocol-6 shard, which register `rho:rev:wallet` in play
+// and in replay. Each runtime takes its own definition, because a runtime
+// drains the extra processes that it is given.
+pub async fn create_v6_runtimes(
+    stores: RSpaceStore,
+    init_registry: bool,
+) -> (
+    RhoRuntimeImpl,
+    RhoRuntimeImpl,
+    Arc<
+        Box<
+            dyn HistoryRepository<Par, BindPattern, ListParWithRandom, TaggedContinuation>
+                + Send
+                + Sync
+                + 'static,
+        >,
+    >,
+) {
+    use crate::rust::interpreter::accounting::rev_stack::native::rev_wallet_definition;
+    let (space, replay) =
+        RSpace::<Par, BindPattern, ListParWithRandom, TaggedContinuation>::create_with_replay(
+            stores,
+            Arc::new(Box::new(Matcher)),
+        )
+        .expect("an in-memory store makes a space and its replay");
+    let rho_runtime = create_rho_runtime(
+        space.clone(),
+        Arc::new(default_mergeable_tags()),
+        init_registry,
+        &mut vec![rev_wallet_definition()],
+        ExternalServices::noop(),
+    )
+    .await
+    .expect("a protocol-6 play runtime");
+    let replay_rho_runtime = create_replay_rho_runtime(
+        replay,
+        Arc::new(default_mergeable_tags()),
+        init_registry,
+        &mut vec![rev_wallet_definition()],
+        ExternalServices::noop(),
+    )
+    .await
+    .expect("a protocol-6 replay runtime");
+    (
+        rho_runtime,
+        replay_rho_runtime,
+        space.get_history_repository(),
+    )
+}
+
 /// Create runtimes with custom external services for testing
 pub async fn create_runtimes_with_services(
     stores: RSpaceStore,

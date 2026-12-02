@@ -7,7 +7,7 @@
 # Source: cost-accounted-rho.pdf (Meredith)
 # Companion doc: docs/casper/theory/cost-accounted-rho-verification.md
 #
-# 132 modules with kernel-checked theorem bodies. The development is
+# 296 modules with kernel-checked theorem bodies. The development is
 # parameterized over a single
 # hash_process function and 3 structural/cryptographic hypotheses on
 # it; all consensus-critical results (ca_cost_deterministic,
@@ -516,8 +516,11 @@ theories/NativeFrontierArrival.v
 theories/SelectedNativeWitness.v
 theories/RuntimeBoundAuthority.v
 theories/PayloadSortPersistence.v
-theories/SettlementMergeVisibility.v
-theories/FailedSettlementMergeIndex.v
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the modules below
+# retired with their code. To restore them, restore the files from 14b867d52 and remove the comment
+# marks.
+# theories/SettlementMergeVisibility.v
+# theories/FailedSettlementMergeIndex.v
 theories/SignedLimitExhaustion.v
 theories/RecordedExternalReplay.v
 theories/CanonicalAuthorityWitness.v
@@ -531,14 +534,20 @@ theories/CursorLinearity.v
 theories/V6MergeLedger.v
 theories/V6MergeOrder.v
 theories/V6MergeOrderedPass.v
-theories/CostCursorBuckets.v
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the module below retired
+# with its code. To restore it, restore the file from 14b867d52 and remove the comment marks.
+# theories/CostCursorBuckets.v
 theories/EstimateDemandWalk.v
 theories/EstimateBinderKinds.v
 theories/ClosedDemandBound.v
 theories/BoundKindSoundness.v
 theories/PlanComputeDominates.v
-theories/HeldCapacityGuard.v
-theories/SameBlockFundingGroups.v
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the module below retired
+# with its code. To restore it, restore the file from 14b867d52 and remove the comment marks.
+# theories/HeldCapacityGuard.v
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the module below retired
+# with its code. To restore it, restore the file from 14b867d52 and remove the comment marks.
+# theories/SameBlockFundingGroups.v
 theories/PrepaidOccurrenceSelection.v
 theories/RuntimeAuthorityScope.v
 theories/StackTransferConservation.v
@@ -570,7 +579,9 @@ theories/SignedPhloSource.v
 theories/SignedPhloIntentWire.v
 theories/NumericMergeAuthority.v
 theories/VaultBackedCostLifecycle.v
-theories/AtomicVaultSettlementRefinement.v
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the module below retired
+# with its code. To restore it, restore the file from 14b867d52 and remove the comment marks.
+# theories/AtomicVaultSettlementRefinement.v
 theories/WalletFundedLollipop.v
 theories/FundingSlotBootstrap.v
 theories/PoSVaultAuthority.v
@@ -667,6 +678,7 @@ theories/IncrementalTreeBacking.v
 theories/OrderedLookupBound.v
 theories/NativeSharedReads.v
 theories/SystemResidueSeal.v
+theories/SystemResidueFiringLimit.v
 theories/FreeMapBindings.v
 theories/MatcherReadsByReference.v
 theories/FreeVariableFastPath.v
@@ -678,3 +690,17 @@ theories/GenesisVersionAdoption.v
 theories/NativePathDeltaCodec.v
 theories/MeteredComparison.v
 theories/QuoteExactOutput.v
+theories/NativeSettlementU256.v
+theories/FirstComeGate.v
+theories/OwnerShare.v
+theories/WalletOutflowAdmission.v
+theories/FiringLimit.v
+theories/DelegationEscrow.v
+theories/RecordReplay.v
+theories/RetryOrVerdict.v
+theories/NativeCellStorage.v
+theories/NativeCellView.v
+theories/NativeCloseOrder.v
+theories/NativeFiringRecord.v
+theories/NativeOwnerRefusal.v
+theories/CommRowAttribution.v

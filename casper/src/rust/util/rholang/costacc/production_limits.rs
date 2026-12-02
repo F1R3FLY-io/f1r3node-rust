@@ -1,35 +1,20 @@
-use std::num::NonZeroUsize;
-
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1): the imports
+// of the retired production limits go. It was:
+// git show 14b867d52:casper/src/rust/util/rholang/costacc/production_limits.rs | sed -n '1,30p'
 use models::rust::cost_protocol_limits::offered_funded_v6_limits;
-use models::rust::phlo_obligation::PhloObligationKeyLimits;
-use models::rust::phlo_schedule::PhloScheduleLimits;
 use models::rust::phlo_wire::PhloWireLimits;
-use rholang::rust::interpreter::accounting::monetary_allocation::FundingSearchLimits;
 use rholang::rust::interpreter::accounting::native_phlo_rules::{
-    NativeBudgetTraceLimits, NativePhloAcquisitionLimits, NativePhloPurseLimits,
-    NativePhloRegionLimits,
-};
-use rholang::rust::interpreter::accounting::phlo_execution::{
-    PhloCaptureLimits, PhloConsentLimits, PhloExecutionLimits, PhloFamilyFundingLimits,
-    PhloFundingLimits, PhloOutcomeMatchLimits, RetainedBirthFundingLimits,
-    RetainedCellBackingLimits, SignedPhloConsentLimits,
+    NativeBudgetTraceLimits, NativePhloRegionLimits,
 };
 use rholang::rust::interpreter::accounting::{
     NativeOperationJournalLimits, NativeOperationTraceLimits, NativeRecordingWireLimits,
 };
 
-use super::direct_wallet_funding::{
-    NativeAttemptSettlementLimits, NativeFundedReplayLimits, NativeOfferedFamilyLimits,
-    NativeOfferedProductionLimits,
-};
-use super::prepaid_receipts::{
-    NativeMeasuredSettlementLimits, NativePrepaidCellLimits, NativePrepaidDemandLimits,
-    NativePrepaidInventoryLimits, NativeRetainedBirthLimits, NativeRetainedRecordLimits,
-    NativeRetainedSettlementLimits, PrepaidCellLimits, PrepaidReceiptBucketLimits,
-    PrepaidReceiptLimits, PrepaidStackCaptureLimits, PrepaidStackPopLimits,
-};
-
 const V6_NATIVE_PATH_SEGMENTS: usize = 1_024;
+// Added by the ca-canary merge of 2026-11-28 (D.3; C-1 ruling, c1-ruling.md:6-7, "No limit
+// changes"): the encoded authority bytes of a native region. The value was `funding_case.key_bytes`
+// of the protocol limits, which retire with the native evidence sections.
+const V6_ENCODED_AUTHORITY_BYTES: usize = 262_144;
 
 pub fn offered_funded_v6_trace_limits() -> NativeBudgetTraceLimits {
     let protocol = offered_funded_v6_limits();
@@ -38,7 +23,10 @@ pub fn offered_funded_v6_trace_limits() -> NativeBudgetTraceLimits {
         path_segments: V6_NATIVE_PATH_SEGMENTS,
         regions: NativePhloRegionLimits {
             regions: protocol.envelope.payload.funding.authority_nodes,
-            encoded_authority_bytes: protocol.funding_case.key_bytes,
+            // Changed by the ca-canary merge of 2026-11-28 (D.3; C-1 ruling): the bound is a named
+            // constant with the same value. It was:
+            // encoded_authority_bytes: protocol.funding_case.key_bytes,
+            encoded_authority_bytes: V6_ENCODED_AUTHORITY_BYTES,
         },
     }
 }
@@ -58,6 +46,14 @@ pub fn offered_funded_v6_recording_limits() -> NativeRecordingWireLimits {
         predecessor_edges: protocol.deploy_log_items,
         total_path_segments: protocol.deploy_log_items,
     }
+}
+
+// Moved by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.2) from
+// direct_wallet_funding/execution/replay.rs:155-159, which retires; unchanged.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeFundedReplayLimits {
+    pub journal: NativeOperationJournalLimits,
+    pub trace: NativeOperationTraceLimits,
 }
 
 pub fn offered_funded_v6_replay_limits() -> NativeFundedReplayLimits {
@@ -83,223 +79,18 @@ pub fn offered_funded_v6_replay_limits() -> NativeFundedReplayLimits {
     }
 }
 
-pub fn offered_funded_v6_production_limits() -> NativeOfferedProductionLimits {
-    let protocol = offered_funded_v6_limits();
-    let funding = protocol.envelope.payload.funding;
-    let case = protocol.funding_case;
-    let prepaid = protocol.prepaid_delta;
-    let one_case = NonZeroUsize::new(1).expect("one selected case");
-    let source_cap = NonZeroUsize::new(funding.sources).expect("positive source limit");
-    let obligation_cap = NonZeroUsize::new(case.obligations).expect("positive obligation limit");
-    let execution = PhloExecutionLimits {
-        resource_entries: case.obligations,
-        authority_nodes: funding.authority_nodes,
-        key_bytes: case.key_bytes,
-    };
-    let key = PhloObligationKeyLimits {
-        wire: PhloWireLimits {
-            total_bytes: case.wire.field_bytes,
-            field_bytes: case.wire.field_bytes,
-        },
-        authority_nodes: funding.authority_nodes,
-    };
-    let receipt_bucket = PrepaidReceiptBucketLimits {
-        occurrences: prepaid.positions,
-        wire: prepaid.wire,
-    };
-    let prepaid_cell = NativePrepaidCellLimits {
-        wire: prepaid.wire,
-        authority_nodes: funding.authority_nodes,
-        sources: funding.sources,
-    };
-    let cells = PrepaidCellLimits {
-        cells: prepaid.positions,
-        wire: prepaid.wire,
-    };
-    let receipts = PrepaidReceiptLimits {
-        entries: prepaid.replacements,
-        value_bytes: prepaid.wire.field_bytes,
-        batch_bytes: prepaid.wire.total_bytes,
-    };
-    let retained = NativeRetainedBirthLimits {
-        funding: RetainedBirthFundingLimits {
-            births: prepaid.births,
-            cells: prepaid.positions,
-            obligations: case.obligations,
-            authority_bytes: case.key_bytes,
-        },
-        physical_cells: prepaid.positions,
-        physical_bytes: protocol.deploy_log_bytes,
-    };
-    let matching = PhloOutcomeMatchLimits {
-        execution,
-        key,
-        aggregate_key_bytes: case.key_bytes,
-        cases: one_case,
-    };
-    let capture = PhloCaptureLimits {
-        funding: FundingSearchLimits {
-            source_cap,
-            obligation_cap,
-        },
-        key,
-        aggregate_key_bytes: case.key_bytes,
-    };
-    NativeOfferedProductionLimits {
-        family: NativeOfferedFamilyLimits {
-            measured: NativeAttemptSettlementLimits {
-                observations: protocol.deploy_log_events,
-                regions: NativePhloRegionLimits {
-                    regions: funding.authority_nodes,
-                    encoded_authority_bytes: case.key_bytes,
-                },
-                purses: NativePhloPurseLimits {
-                    bindings: funding.authority_nodes,
-                    encoded_binding_bytes: case.custody_bytes,
-                },
-                acquisition: NativePhloAcquisitionLimits {
-                    schedule: PhloScheduleLimits {
-                        wire: funding.controls.wire,
-                        classes: funding.controls.total_classes,
-                    },
-                    entries: case.obligations,
-                    key,
-                },
-                demand: NativePrepaidDemandLimits {
-                    draws: prepaid.draws,
-                    authority_bytes: case.key_bytes,
-                    execution,
-                },
-                settlement: NativeMeasuredSettlementLimits { matching, capture },
-            },
-            signed: SignedPhloConsentLimits {
-                members: protocol.envelope.members,
-                intent: funding,
-                consent: PhloConsentLimits {
-                    sources: funding.sources,
-                    permission_entries: funding.resource_permissions,
-                    case_cells: case.cells,
-                    authority_nodes: funding.authority_nodes,
-                    key_bytes: case.key_bytes,
-                },
-            },
-            policy: PhloFamilyFundingLimits {
-                funding: PhloFundingLimits {
-                    sources: source_cap,
-                    cases: one_case,
-                    obligations: obligation_cap,
-                    assignment_cells: case.cells,
-                    custody_bytes: case.custody_bytes,
-                },
-                keys: key,
-                aggregate_key_bytes: case.key_bytes,
-            },
-            retained,
-        },
-        stack_capture: PrepaidStackCaptureLimits {
-            stacks: prepaid.draws,
-            physical_cells: prepaid.positions,
-            physical_bytes: protocol.deploy_log_bytes,
-            bucket: receipt_bucket,
-            cells,
-            native_cell: prepaid_cell,
-            receipts,
-        },
-        retained_record: NativeRetainedRecordLimits {
-            backing: RetainedCellBackingLimits {
-                cells: prepaid.positions,
-                contributions: case.cells,
-            },
-            cell: prepaid_cell,
-            stack: cells,
-            aggregate_bytes: prepaid.wire.total_bytes,
-        },
-        receipt_bucket,
-        retained_settlement: NativeRetainedSettlementLimits {
-            births: retained,
-            receipts,
-        },
-        stack_pop: PrepaidStackPopLimits {
-            draws: prepaid.draws,
-            bucket: receipt_bucket,
-            cells,
-            receipts,
-        },
-        prepaid_cell,
-        physical_cells: prepaid.positions,
-        physical_bytes: protocol.deploy_log_bytes,
-        execution,
-        recording: offered_funded_v6_recording_limits(),
-    }
-}
-
-pub fn offered_funded_v6_prepaid_inventory_limits() -> NativePrepaidInventoryLimits {
-    let production = offered_funded_v6_production_limits();
-    NativePrepaidInventoryLimits {
-        cells: production.stack_capture.cells,
-        cell: production.stack_capture.native_cell,
-        execution: production.execution,
-    }
-}
-
-pub fn offered_funded_v6_prepaid_receipt_limits() -> PrepaidReceiptLimits {
-    offered_funded_v6_production_limits().stack_capture.receipts
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1): the
+// production, prepaid-inventory and prepaid-receipt limits of the vault settlement, which REV
+// stacks replace. Restore:
+// git show 14b867d52:casper/src/rust/util/rholang/costacc/production_limits.rs | sed -n '86,247p'
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn v6_nested_production_caps_are_finite_and_bound_to_wire() {
-        let protocol = offered_funded_v6_limits();
-        let limits = offered_funded_v6_production_limits();
-        let family = limits.family;
-        assert_eq!(
-            family.signed.intent.sources,
-            protocol.envelope.payload.funding.sources
-        );
-        assert_eq!(family.signed.members, protocol.envelope.members);
-        assert_eq!(family.policy.funding.cases.get(), 1);
-        assert_eq!(family.measured.settlement.matching.cases.get(), 1);
-        assert_eq!(
-            family.policy.funding.assignment_cells,
-            protocol.funding_case.cells
-        );
-        assert_eq!(
-            family.measured.settlement.capture.funding.source_cap.get(),
-            protocol.funding_case.sources
-        );
-        assert_eq!(
-            family.measured.acquisition.schedule.classes,
-            protocol.envelope.payload.funding.controls.total_classes
-        );
-        assert_eq!(
-            family.retained.funding.births,
-            protocol.prepaid_delta.births
-        );
-        assert_eq!(
-            limits.stack_capture.cells.cells,
-            protocol.prepaid_delta.positions
-        );
-        assert_eq!(limits.stack_pop.draws, protocol.prepaid_delta.draws);
-        assert_eq!(
-            limits.retained_record.backing.contributions,
-            protocol.funding_case.cells
-        );
-        assert_eq!(
-            limits.retained_settlement.receipts.entries,
-            protocol.prepaid_delta.replacements
-        );
-        assert_eq!(
-            limits.receipt_bucket.wire.total_bytes,
-            protocol.prepaid_delta.wire.total_bytes
-        );
-        assert!(limits.prepaid_cell.wire.field_bytes <= limits.prepaid_cell.wire.total_bytes);
-        assert!(limits.physical_bytes < usize::MAX);
-        assert!(limits.execution.resource_entries < usize::MAX);
-        assert!(limits.recording.wire.total_bytes <= protocol.evidence.field_bytes);
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1): the
+    // test of the retired production limits. Restore:
+    // git show 14b867d52:casper/src/rust/util/rholang/costacc/production_limits.rs | sed -n '253,303p'
 
     #[test]
     fn v6_recording_and_replay_share_exact_structural_caps() {
@@ -325,16 +116,13 @@ mod tests {
         assert_eq!(replay.trace.telemetry_bytes, protocol.deploy_log_bytes);
         assert!(recording.wire.field_bytes <= recording.wire.total_bytes);
         assert!(recording.wire.total_bytes <= protocol.evidence.field_bytes);
+        // Added by the ca-canary merge of 2026-11-28 (D.3; C-1 ruling): the region bounds keep
+        // their values.
+        assert_eq!(trace.regions.regions, 4_096);
+        assert_eq!(trace.regions.encoded_authority_bytes, 262_144);
     }
 
-    #[test]
-    fn v6_prepaid_entry_profiles_match_producer_limits() {
-        let production = offered_funded_v6_production_limits();
-        let inventory = offered_funded_v6_prepaid_inventory_limits();
-        let receipts = offered_funded_v6_prepaid_receipt_limits();
-        assert_eq!(inventory.cells, production.stack_capture.cells);
-        assert_eq!(inventory.cell, production.stack_capture.native_cell);
-        assert_eq!(inventory.execution, production.execution);
-        assert_eq!(receipts, production.stack_capture.receipts);
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1): the
+    // test of the retired prepaid limits. Restore:
+    // git show 14b867d52:casper/src/rust/util/rholang/costacc/production_limits.rs | sed -n '330,339p'
 }

@@ -165,13 +165,15 @@ The activity flow:
      an honest deployer by submitting a bogus `blockHash`). The
      stricter rejection is intentional and is the only safe choice
      under Bug #12 / T-9.13.
-6. **Read the offender's bond:** `valBond ← state.allBonds[validator]`.
-7. **Zero-bond branch:** if `valBond ≤ 0`, return `(true, Nil)` with no
-   state mutation. This is the idempotent recovery path used by
-   merge-rejected slash reissue.
-8. **Transfer** positive `valBond` to the Coop vault via
-   `@posVault!("transfer", coopMultiVaultAddr, valBond, posAuthKey,
-   *transferDoneCh)`.
+6. **Read the offender's slash exposure:** `valBond ← state.allBonds[validator]`,
+   `valDelegated ← state.delegatedTotals[validator]`, and
+   `slashedPending` from pending undelegations for the validator.
+7. **Zero-exposure branch:** if `valBond + valDelegated + slashedPending ≤ 0`,
+   return `(true, Nil)` with no state mutation. This is the idempotent
+   recovery path used by merge-rejected slash reissue.
+8. **Transfer** positive slash exposure to the Coop vault via
+   `@posVault!("transfer", coopMultiVaultAddr,
+   valBond + valDelegated + slashedPending, posAuthKey, *transferDoneCh)`.
 9. **Handle transfer result** on `transferDoneCh`:
    - On **success**: atomically construct the new state in one
      `stateUpdateCh!` write in the `slash` method:
@@ -184,6 +186,22 @@ The activity flow:
      Then `returnCh!((true, Nil))`.
    - On **failure**: return `(false, "transfer failed: ...")`
      deterministically and leave PoS state unchanged.
+
+> **Protocol 6 (DR-139 item 13).** Shards run the `slash` of
+> `casper/src/main/resources/PoSV6.rhox`. Steps 6 to 9 change:
+>
+> - Step 6 also reads the withdrawn stake of the validator in quarantine,
+>   in `releases`.
+> - Step 7 tests the sum of the four amounts: the self bond, the stake in
+>   quarantine, and the active and pending delegated stake.
+> - Step 8 calls `rho:rev:bondAdmin` `slashExposure`. The native moves the
+>   exact self stake from the bond channel and the exact exposure from each
+>   delegation escrow to the compute wallet. It moves nothing when one
+>   account holds less than its amount.
+> - On success, `allBonds[validator]` becomes `0n` only if the key is
+>   present, and the delegation ledger drops the validator.
+> - On failure, the contract returns `(false, "slash failed: <message>")`
+>   and changes nothing.
 
 > **Auth-token observation (T-AuthCheck).** A spoofed deploy with
 > the wrong system auth token is rejected at the very first guard
@@ -201,30 +219,34 @@ deploy semantics:
 
 ```
 slash(ps, v) =
-  | ps.allBonds[v] = 0   ⟹  (ps, true)              -- idempotent
+  | slash_exposure(ps, v) = 0 ⟹ (ps, true)          -- idempotent
   | otherwise:
       let b = ps.allBonds[v]
-      transfer(coopVault, b)
+      let d = ps.delegatedTotals[v]
+      let p = ps.pendingUndelegationTotals[v]
+      transfer(coopVault, b + d + p)
       ps' = { allBonds[v] := 0;
+              delegatedTotals \\ {v};
+              pendingUndelegationTotals \\ {v};
               activeValidators \\ {v};
-              coopVaultBalance += b }
+              coopVaultBalance += b + d + p }
       return (ps', true)
 ```
 
 Theorems:
 
 - **T-7 (Slash zeros bond).** *(`slash_zeros_bond`,
-  `PoSContract.v:75`.)* For every `ps` and `v`,
+  `PoSContract.v:87`.)* For every `ps` and `v`,
   `(slash(ps, v)).fst.allBonds[v] = 0`. Proven by direct unfolding;
   TLC verifies the corresponding `Inv_BondsZeroAfterSlash` in
   `MC_SlashFlow.tla`.
 
 - **T-8 (Slash transfers stake).** *(`slash_transfers_stake`,
-  `PoSContract.v:95`.)* If the transfer succeeds, then
-  `ps'.coopVaultBalance = ps.coopVaultBalance + ps.allBonds[v]`.
+  `PoSContract.v:107`.)* If the transfer succeeds, then Coop vault receives
+  `allBonds[v] + delegatedTotals[v] + pendingUndelegationTotals[v]`.
 
 - **T-Idem (Slash idempotence; alias T-9).** *(`slash_idempotent`,
-  `PoSContract.v:117`.)* For every `ps` and `v`, a second slash on
+  `PoSContract.v:140`.)* For every `ps` and `v`, a second slash on
   the same validator is a no-op:
 
   ```

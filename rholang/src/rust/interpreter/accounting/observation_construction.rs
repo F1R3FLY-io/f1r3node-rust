@@ -1,13 +1,24 @@
 use std::borrow::Cow;
+// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, collapse (iii)).
+use std::collections::hash_map::{Entry, HashMap};
 use std::collections::BTreeSet;
 
 use models::rhoapi::{BindPattern, CostAuthority, ListParWithRandom, Par, TaggedContinuation};
+// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+use models::rhoapi::{CostRegion, CostSignature};
 use rspace_plus_plus::rspace::errors::RSpaceError;
 use rspace_plus_plus::rspace::trace::event::{Consume, Produce, COMM};
 
 use super::authority::{self, AuthorityByteEventKind, AuthorityError};
 use super::byte_accounting::{self, ByteCharge, IntroductionMeasurement};
+// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the mask.
+use super::byte_receipts::data_only_mask;
 use super::byte_receipts::ByteObservation;
+// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the guard's units and
+// the owner of a region.
+use super::native_phlo_rules::{signature_leaf_units, SignatureUnitsMeter};
+use super::rev_stack::region::signature_owner;
+use super::rev_stack::WalletOwner;
 use super::IntroductionRecord;
 
 pub(crate) struct MeasuredRSpaceObservation<'a> {
@@ -25,6 +36,9 @@ pub(crate) struct MeasuredCommObservation {
     pub(crate) event_id: [u8; 32],
     pub(crate) authority: authority::CanonicalAuthority,
     pub(crate) measurement: ByteCharge,
+    /// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the data-only
+    /// mask of `comm_authority` over the regions of `authority`.
+    pub(crate) data_only: Vec<u8>,
 }
 
 fn construction_error(error: impl std::fmt::Display) -> RSpaceError {
@@ -44,6 +58,9 @@ impl MeasuredRSpaceObservation<'_> {
             authority,
             measurement: Some(self.measurement),
             legacy_amount: None,
+            // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): an
+            // introduction has no mask.
+            data_only: Vec::new(),
         })
     }
 }
@@ -62,6 +79,8 @@ impl MeasuredCommObservation {
             authority: self.authority.into_authority(),
             measurement: Some(self.measurement),
             legacy_amount: None,
+            // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+            data_only: self.data_only,
         })
     }
 }
@@ -341,16 +360,31 @@ fn comm_with_identity(
     identity: [u8; 32],
     residue: &authority::ResidueContext,
 ) -> Result<MeasuredCommObservation, RSpaceError> {
+    // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the authority
+    // comes with its data-only mask. It was:
+    // Ok(MeasuredCommObservation {
+    //     event_id: identity,
+    //     authority: comm_authority(
+    //         continuation,
+    //         continuation_persistent,
+    //         data,
+    //         identity,
+    //         residue,
+    //     )?,
+    //     measurement: byte_accounting::comm_charge(comm, data).map_err(construction_error)?,
+    // })
+    let (authority, data_only) = comm_authority(
+        continuation,
+        continuation_persistent,
+        data,
+        identity,
+        residue,
+    )?;
     Ok(MeasuredCommObservation {
         event_id: identity,
-        authority: comm_authority(
-            continuation,
-            continuation_persistent,
-            data,
-            identity,
-            residue,
-        )?,
+        authority,
         measurement: byte_accounting::comm_charge(comm, data).map_err(construction_error)?,
+        data_only,
     })
 }
 
@@ -405,13 +439,26 @@ pub(crate) fn item_measurement(
 /// `continuation` with `data` in the deployment of `residue`: the merge of the
 /// resolved seals, with the persistent regions rekeyed to `identity`. The
 /// body moved here unchanged from `comm_with_identity`.
+///
+/// Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, design C+): after
+/// the merge, the own-origin regions of one owner collapse to one region (collapse (iii)), and
+/// the authority comes with its data-only mask: the positions, after the rekey, of the data-seal
+/// regions outside the continuation's seal, when some region of that seal has units > 0 (the
+/// guard). It returned the authority alone.
+// pub(crate) fn comm_authority(
+//     continuation: &TaggedContinuation,
+//     continuation_persistent: bool,
+//     data: &[(&ListParWithRandom, bool)],
+//     identity: [u8; 32],
+//     residue: &authority::ResidueContext,
+// ) -> Result<authority::CanonicalAuthority, RSpaceError> {
 pub(crate) fn comm_authority(
     continuation: &TaggedContinuation,
     continuation_persistent: bool,
     data: &[(&ListParWithRandom, bool)],
     identity: [u8; 32],
     residue: &authority::ResidueContext,
-) -> Result<authority::CanonicalAuthority, RSpaceError> {
+) -> Result<(authority::CanonicalAuthority, Vec<u8>), RSpaceError> {
     let mut authorities = Vec::<&CostAuthority>::with_capacity(data.len() + 1);
     let mut datum_seals = Vec::<Option<Cow<'_, CostAuthority>>>::with_capacity(data.len());
     // Changed by DR-101: every participant's seal, the incoming one included,
@@ -492,5 +539,152 @@ pub(crate) fn comm_authority(
     //     authority,
     //     measurement: byte_accounting::comm_charge(comm, data).map_err(construction_error)?,
     // })
-    authority::rekey(merged, &persistent_regions, identity).map_err(construction_error)
+    // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, design C+): the
+    // collapse (iii) runs before the mask and the rekey, and the mask follows the rekey. It was:
+    // authority::rekey(merged, &persistent_regions, identity).map_err(construction_error)
+    let continuation_keys = region_keys(continuation_seal.as_deref().into_iter());
+    let collapsed = collapse_own_origin(merged, &continuation_keys, &residue.deploy_id());
+    let guard = continuation_pays(&collapsed, &continuation_keys)?;
+    let kept: BTreeSet<[u8; 32]> = collapsed.regions().iter().filter_map(region_key).collect();
+    let mut data_keys = region_keys(datum_seals.iter().flatten().map(|seal| &**seal));
+    data_keys.retain(|key| !continuation_keys.contains(key) && kept.contains(key));
+    let rekeyed =
+        authority::rekey(collapsed, &persistent_regions, identity).map_err(construction_error)?;
+    let data_only = match guard && !data_keys.is_empty() {
+        true => data_only_positions(&rekeyed, &data_keys, &persistent_regions, identity)?,
+        false => Vec::new(),
+    };
+    Ok((rekeyed, data_only))
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the identities of
+/// the regions of `seals`. The merge already checked that each identity has 32 bytes.
+fn region_keys<'a>(seals: impl Iterator<Item = &'a CostAuthority>) -> BTreeSet<[u8; 32]> {
+    seals
+        .flat_map(|seal| seal.regions.iter())
+        .filter_map(region_key)
+        .collect()
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the identity of
+/// `region` as a key.
+fn region_key(region: &CostRegion) -> Option<[u8; 32]> {
+    <[u8; 32]>::try_from(region.instance_id.as_slice()).ok()
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, collapse (iii);
+/// decision 5): `merged` with the own-origin regions of each owner collapsed to one region. A
+/// region is own-origin when its identity recomputes under identity (i) with `origin`, the deploy
+/// id of the running deployment. Its owner is `signature_owner`, and a region whose owner fails
+/// (a Unit region fails) or is compound is not collapsed. The region that stays is a region of
+/// the continuation's seal when the owner has one there, and else the region with the lowest
+/// identity.
+fn collapse_own_origin(
+    merged: authority::CanonicalAuthority,
+    continuation_keys: &BTreeSet<[u8; 32]>,
+    origin: &[u8; 32],
+) -> authority::CanonicalAuthority {
+    let regions = merged.regions();
+    if regions.len() < 2 {
+        return merged;
+    }
+    let mut dropped = vec![false; regions.len()];
+    let mut kept = HashMap::<WalletOwner, (usize, bool)>::with_capacity(regions.len());
+    let mut collapses = false;
+    for (position, region) in regions.iter().enumerate() {
+        if !authority::has_origin_identity(region, origin) {
+            continue;
+        }
+        let owner = match region.signature.as_ref().map(signature_owner) {
+            Some(Ok(WalletOwner::Compound(_))) | Some(Err(_)) | None => continue,
+            Some(Ok(owner)) => owner,
+        };
+        let continuation = region_key(region).is_some_and(|key| continuation_keys.contains(&key));
+        match kept.entry(owner) {
+            Entry::Vacant(entry) => {
+                entry.insert((position, continuation));
+            }
+            Entry::Occupied(mut entry) => {
+                collapses = true;
+                match (entry.get().1, continuation) {
+                    (false, true) => {
+                        dropped[entry.get().0] = true;
+                        entry.insert((position, true));
+                    }
+                    _ => dropped[position] = true,
+                }
+            }
+        }
+    }
+    match collapses {
+        true => merged.without(&dropped),
+        false => merged,
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the unit walk of
+/// the guard. A canonical seal has no node that the walk refuses.
+struct GuardUnits;
+
+impl SignatureUnitsMeter for GuardUnits {
+    type Error = RSpaceError;
+
+    fn other(&self) -> Result<(), Self::Error> {
+        Err(construction_error(
+            AuthorityError::UnsupportedFundingSignature,
+        ))
+    }
+
+    fn add(&self, units: u64) -> Result<u64, Self::Error> { Ok(units.saturating_add(1)) }
+
+    fn allocation(&self) -> Self::Error {
+        construction_error("the unit walk of the guard could not allocate its stack")
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, the guard): whether
+/// some region of the continuation's seal in `collapsed` has units > 0 (`signature_leaf_units`).
+/// It fails when the seal is empty, all Unit (genesis code) or unresolved foreign residue, and
+/// then no mask is set (F:267).
+fn continuation_pays(
+    collapsed: &authority::CanonicalAuthority,
+    continuation_keys: &BTreeSet<[u8; 32]>,
+) -> Result<bool, RSpaceError> {
+    for region in collapsed.regions() {
+        if !region_key(region).is_some_and(|key| continuation_keys.contains(&key)) {
+            continue;
+        }
+        let signature: &CostSignature = region
+            .signature
+            .as_ref()
+            .ok_or_else(|| construction_error(AuthorityError::MissingSignature))?;
+        if signature_leaf_units(signature, &GuardUnits)? > 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, the mask): the mask
+/// over the regions of `rekeyed` with the bits of the rekeyed identities of `data_keys` set.
+fn data_only_positions(
+    rekeyed: &authority::CanonicalAuthority,
+    data_keys: &BTreeSet<[u8; 32]>,
+    persistent_regions: &BTreeSet<[u8; 32]>,
+    identity: [u8; 32],
+) -> Result<Vec<u8>, RSpaceError> {
+    let regions = rekeyed.regions();
+    let mut positions = Vec::with_capacity(data_keys.len());
+    for key in data_keys {
+        let rekeyed_key = authority::rekeyed_key(*key, persistent_regions, identity);
+        let position = regions
+            .binary_search_by(|region| region.instance_id.as_slice().cmp(rekeyed_key.as_slice()))
+            .map_err(|_| {
+                RSpaceError::BugFoundError(
+                    "a data-seal region of a COMM is missing after the rekey".to_owned(),
+                )
+            })?;
+        positions.push(position);
+    }
+    Ok(data_only_mask(regions.len(), positions))
 }

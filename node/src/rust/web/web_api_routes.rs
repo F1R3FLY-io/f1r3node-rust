@@ -7,6 +7,7 @@ use axum::Router;
 use serde::Deserialize;
 
 use crate::rust::api::serde_types::block_info::BlockInfoSerde;
+use crate::rust::api::serde_types::blocks_by_heights_response::BlocksByHeightsHttpResponse;
 use crate::rust::api::web_api::{
     DataAtNameByBlockHashRequest, DeployResponse, PrepareRequest, PrepareResponse, ReadyResponse,
     RhoDataResponse, WebApi,
@@ -18,6 +19,16 @@ use crate::rust::web::shared_handlers::{
 #[derive(Debug, Deserialize)]
 pub struct ViewQuery {
     pub view: Option<String>,
+}
+
+// Query for `/blocks/{start}/{end}`. `view` behaves as elsewhere;
+// `include_missing` opts into the #1087 `pruned` / `unavailable` /
+// `pruneFloor` envelope. Absent or false keeps the pre-#1087 bare
+// array response so existing clients are unaffected.
+#[derive(Debug, Deserialize)]
+pub struct BlocksByHeightsQuery {
+    pub view: Option<String>,
+    pub include_missing: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,14 +52,22 @@ impl WebApiRoutes {
             .route("/ready", get(ready_handler))
             .route("/prepare-deploy", get(prepare_deploy_get_handler))
             .route("/prepare-deploy", post(prepare_deploy_post_handler))
-            .route("/deploy", post(shared_handlers::deploy_handler))
+            // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling
+            // of 2026-11-29): the body-only deploy route. Its handler could only refuse:
+            // `BlockAPI::deploy` refuses every body-only deploy ("new deploys require
+            // offered-funded cost accounting"), and deploys take `/deploy/offered`. Restore:
+            // git show 14b867d52:node/src/rust/web/web_api_routes.rs | sed -n '44,44p'
             .route(
                 "/deploy/offered",
                 post(shared_handlers::deploy_offered_handler),
             )
             .route(
                 "/deploy/offered/{deploy_id}/receipt",
-                get(shared_handlers::offered_settlement_receipt_handler),
+                // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section
+                // 10): ca's receipt route returns with the receipt of the record entry, and the
+                // branch settlement receipt retires. It was:
+                // sed -n '62,66p' ~/.claude/plans/ca-merge-d123-pre-apply/node__src__rust__web__web_api_routes.rs
+                get(shared_handlers::offered_receipt_handler),
             )
             .route(
                 "/explore-deploy",
@@ -77,6 +96,8 @@ impl WebApiRoutes {
             .route("/balance/{address}", get(balance_handler))
             .route("/registry/{uri}", get(registry_handler))
             .route("/validators", get(validators_handler))
+            .route("/delegations", get(delegations_handler))
+            .route("/delegations/{pubkey}", get(delegator_handler))
             .route("/validator/{pubkey}", get(validator_handler))
             .route("/epoch", get(epoch_handler))
             .route("/epoch/rewards", get(epoch_rewards_handler))
@@ -207,9 +228,10 @@ pub async fn last_finalized_block_handler(
         ("start" = i64, Path, description = "Start block height (inclusive)"),
         ("end" = i64, Path, description = "End block height (inclusive); clamped to the configured maximum range"),
         ("view" = Option<String>, Query, description = "Response view: `summary` (default) returns block headers only; `full` includes deploy list"),
+        ("include_missing" = Option<bool>, Query, description = "Opt into the #1087 envelope: when true, the body is `{ blocks, pruned, unavailable, pruneFloor }` where `pruned` (block_height <= pruneFloor, permanent on this node) and `unavailable` (block_height > pruneFloor, retry eligible) carry hashes topo_sort named at a walked height whose bodies this node no longer holds. Absent or false returns the pre-#1087 bare array of served blocks for backward compatibility."),
     ),
     responses(
-        (status = 200, description = "Blocks in the requested height range; may be empty if no blocks exist yet", body = Vec<BlockInfoSerde>),
+        (status = 200, description = "Bare array of blocks (default) or the #1087 envelope with `blocks`, `pruned`, `unavailable`, and `pruneFloor` when `include_missing=true`. 200 holds for the envelope even when `pruned` or `unavailable` are non-empty — partial success is the normal case under retention sweeps. The `oneOf` reflects the two shapes so code-generated clients can decode either.", body = BlocksByHeightsHttpResponse),
         (status = 400, description = "Non-integer path segment (`invalid_path_parameter`)", body = ApiErrorResponse),
         (status = 500, description = "Node-side failure (`runtime_error`, `history_error`)", body = ApiErrorResponse),
     ),
@@ -218,7 +240,7 @@ pub async fn last_finalized_block_handler(
 pub async fn get_blocks_by_heights_handler(
     State(app_state): State<AppState>,
     AppPath((start, end)): AppPath<(i64, i64)>,
-    AppQuery(query): AppQuery<ViewQuery>,
+    AppQuery(query): AppQuery<BlocksByHeightsQuery>,
 ) -> Response {
     use crate::rust::api::web_api::ViewMode;
 
@@ -226,11 +248,22 @@ pub async fn get_blocks_by_heights_handler(
         Some("full") => ViewMode::Full,
         _ => ViewMode::Summary,
     };
+    let include_missing = query.include_missing.unwrap_or(false);
     let web_api = app_state.web_api.clone();
     match offload(move || async move { web_api.get_blocks_by_heights(start, end, view).await })
         .await
     {
-        Ok(response) => Json(response).into_response(),
+        // Default to the pre-#1087 bare array so existing consumers are
+        // unaffected. Only opted-in callers receive the envelope with the
+        // pruned / unavailable / prune_floor metadata. The untagged enum
+        // keeps the wire shape identical to each variant while letting
+        // the response-body schema cover both.
+        Ok(response) if include_missing => {
+            Json(BlocksByHeightsHttpResponse::Envelope(response)).into_response()
+        }
+        Ok(response) => {
+            Json(BlocksByHeightsHttpResponse::BareArray(response.blocks)).into_response()
+        }
         Err(e) => AppError(e).into_response(),
     }
 }
@@ -326,7 +359,8 @@ pub async fn is_finalized_handler(
 }
 
 use crate::rust::api::web_api::{
-    BalanceResponse, EpochResponse, PendingDeploysJson, RegistryResponse, ValidatorsResponse,
+    BalanceResponse, DelegationsResponse, DelegatorStateResponse, EpochResponse,
+    PendingDeploysJson, RegistryResponse, ValidatorsResponse,
 };
 
 #[utoipa::path(
@@ -459,7 +493,7 @@ pub async fn registry_handler(
         ("block_hash" = Option<String>, Query, description = "Block hash to query against; defaults to the last-finalized block"),
     ),
     responses(
-        (status = 200, description = "Active validator set with stake weights", body = ValidatorsResponse),
+        (status = 200, description = "Validator set with effective, self-bond, and delegated stake weights", body = ValidatorsResponse),
         (status = 400, description = "Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
         (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
         (status = 422, description = "Exploratory deploy execution failed (`rholang_execution_error`)", body = ApiErrorResponse),
@@ -473,6 +507,62 @@ pub async fn validators_handler(
 ) -> Response {
     let web_api = app_state.web_api.clone();
     match offload(move || async move { web_api.get_validators(query.block_hash).await }).await {
+        Ok(response) => Json(response).into_response(),
+        Err(e) => AppError(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/delegations",
+    params(
+        ("block_hash" = Option<String>, Query, description = "Block hash to query against; defaults to the last-finalized block"),
+    ),
+    responses(
+        (status = 200, description = "Full PoS delegation state: active delegations, delegated totals, claimable rewards, and pending undelegations", body = DelegationsResponse),
+        (status = 400, description = "Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
+        (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
+        (status = 422, description = "Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`)", body = ApiErrorResponse),
+        (status = 500, description = "Node-side failure (`interpreter_internal_error`)", body = ApiErrorResponse),
+    ),
+    tag = "Query"
+)]
+pub async fn delegations_handler(
+    State(app_state): State<AppState>,
+    AppQuery(query): AppQuery<BlockHashQuery>,
+) -> Response {
+    let web_api = app_state.web_api.clone();
+    match offload(move || async move { web_api.get_delegations(query.block_hash).await }).await {
+        Ok(response) => Json(response).into_response(),
+        Err(e) => AppError(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/delegations/{pubkey}",
+    params(
+        ("pubkey" = String, Path, description = "Delegator secp256k1 public key as a 65-byte uncompressed hex string"),
+        ("block_hash" = Option<String>, Query, description = "Block hash to query against; defaults to the last-finalized block"),
+    ),
+    responses(
+        (status = 200, description = "Delegation state for one delegator: active stake, pending undelegations, and claimable rewards", body = DelegatorStateResponse),
+        (status = 400, description = "Invalid public key or block hash, or node is not read-only (`illegal_argument`, `invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
+        (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
+        (status = 422, description = "Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`)", body = ApiErrorResponse),
+        (status = 500, description = "Node-side failure (`interpreter_internal_error`)", body = ApiErrorResponse),
+    ),
+    tag = "Query"
+)]
+pub async fn delegator_handler(
+    State(app_state): State<AppState>,
+    AppPath(pubkey): AppPath<String>,
+    AppQuery(query): AppQuery<BlockHashQuery>,
+) -> Response {
+    let web_api = app_state.web_api.clone();
+    match offload(move || async move { web_api.get_delegator(pubkey, query.block_hash).await })
+        .await
+    {
         Ok(response) => Json(response).into_response(),
         Err(e) => AppError(e).into_response(),
     }
@@ -577,7 +667,7 @@ pub async fn epoch_rewards_handler(
         ("block_hash" = Option<String>, Query, description = "Block hash to query against; defaults to the last-finalized block"),
     ),
     responses(
-        (status = 200, description = "Validator bond status and stake at the given block", body = ValidatorStatusResponse),
+        (status = 200, description = "Validator bond status plus effective, self-bond, and delegated stake at the given block", body = ValidatorStatusResponse),
         (status = 400, description = "Invalid public key or block hash, or node is not read-only (`illegal_argument`, `invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
         (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
         (status = 422, description = "Exploratory deploy execution failed (`rholang_execution_error`)", body = ApiErrorResponse),
@@ -629,7 +719,10 @@ mod tests {
 
     use axum::body::Body;
     use axum::http::StatusCode;
-    use models::rust::deploy_request::DeployRequest;
+    // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): the import of `DeployRequest` for the stub of the retired `WebApi::deploy`.
+    // Restore:
+    // git show 14b867d52:node/src/rust/web/web_api_routes.rs | sed -n '632,632p'
     use tower::ServiceExt;
 
     use super::*;
@@ -693,7 +786,9 @@ mod tests {
         ) -> eyre::Result<crate::rust::api::web_api::PrepareResponse> {
             unimplemented!()
         }
-        async fn deploy(&self, _: DeployRequest) -> eyre::Result<String> { unimplemented!() }
+        // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+        // 2026-11-29): the stub of the retired `WebApi::deploy`. Restore:
+        // git show 14b867d52:node/src/rust/web/web_api_routes.rs | sed -n '696,696p'
         async fn get_data_at_par(
             &self,
             _: DataAtNameByBlockHashRequest,
@@ -723,6 +818,18 @@ mod tests {
         async fn find_deploy(&self, _: String, view: ViewMode) -> eyre::Result<DeployResponse> {
             Ok(sample_deploy_response(view))
         }
+        async fn offered_receipt(
+            &self,
+            deploy_id: String,
+        ) -> eyre::Result<crate::rust::api::web_api::OfferedReceiptResponse> {
+            let id = crate::rust::api::web_api::parse_offered_id(&deploy_id)?;
+            Ok(
+                crate::rust::api::web_api::OfferedReceiptResponse::from_status(
+                    hex::encode(id),
+                    casper::rust::v6::receipt::OfferedStatus::Unknown,
+                ),
+            )
+        }
         async fn exploratory_deploy(
             &self,
             _: String,
@@ -736,7 +843,9 @@ mod tests {
             _: i64,
             _: i64,
             _: ViewMode,
-        ) -> eyre::Result<Vec<crate::rust::api::serde_types::block_info::BlockInfoSerde>> {
+        ) -> eyre::Result<
+            crate::rust::api::serde_types::blocks_by_heights_response::BlocksByHeightsResponseSerde,
+        > {
             unimplemented!()
         }
         async fn is_finalized(&self, _: String) -> eyre::Result<bool> { unimplemented!() }
@@ -821,6 +930,19 @@ mod tests {
         ) -> eyre::Result<crate::rust::api::web_api::ValidatorsResponse> {
             unimplemented!()
         }
+        async fn get_delegations(
+            &self,
+            _: Option<String>,
+        ) -> eyre::Result<crate::rust::api::web_api::DelegationsResponse> {
+            unimplemented!()
+        }
+        async fn get_delegator(
+            &self,
+            _: String,
+            _: Option<String>,
+        ) -> eyre::Result<crate::rust::api::web_api::DelegatorStateResponse> {
+            unimplemented!()
+        }
         async fn get_epoch(
             &self,
             _: Option<String>,
@@ -876,6 +998,18 @@ mod tests {
         Router::new()
             .route("/deploy/{deploy_id}", get(test_find_deploy_handler))
             .route(
+                "/deploy/offered/{deploy_id}/receipt",
+                get(
+                    |State(web_api): State<Arc<dyn WebApi + Send + Sync>>,
+                     AppPath(deploy_id): AppPath<String>| async move {
+                        match web_api.offered_receipt(deploy_id).await {
+                            Ok(response) => Json(response).into_response(),
+                            Err(e) => AppError(e).into_response(),
+                        }
+                    },
+                ),
+            )
+            .route(
                 "/pending-deploys",
                 get(
                     move |State(web_api): State<Arc<dyn WebApi + Send + Sync>>,
@@ -890,6 +1024,43 @@ mod tests {
     async fn body_to_string(body: Body) -> String {
         let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn offered_receipt_route_answers_unknown_ids_and_refuses_bad_ones() {
+        let id = "ab".repeat(70);
+        let request = axum::http::Request::builder()
+            .uri(format!("/deploy/offered/{id}/receipt"))
+            .body(Body::empty())
+            .unwrap();
+        let response = test_router().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_str(&body_to_string(response.into_body()).await).unwrap();
+        assert_eq!(body["status"], "unknown");
+        assert_eq!(body["deployId"], id);
+
+        for bad in ["zz", "abc"] {
+            let request = axum::http::Request::builder()
+                .uri(format!("/deploy/offered/{bad}/receipt"))
+                .body(Body::empty())
+                .unwrap();
+            let response = test_router().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_offered_receipt_route_does_not_shadow_find_deploy() {
+        let request = axum::http::Request::builder()
+            .uri("/deploy/offered")
+            .body(Body::empty())
+            .unwrap();
+        let response = test_router().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_str(&body_to_string(response.into_body()).await).unwrap();
+        assert!(body.get("status").is_none());
     }
 
     #[tokio::test]
@@ -1047,20 +1218,32 @@ mod router_tests {
     use comm::rust::peer_node::{NodeIdentifier, PeerNode};
     use comm::rust::rp::connect::ConnectionsCell;
     use comm::rust::rp::rp_conf::{RPConf, RPConfCell};
-    use models::rust::deploy_request::DeployRequest;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): the canned API answers the offered deploy route. It was:
+    // git show 14b867d52:node/src/rust/web/web_api_routes.rs | sed -n '1050,1050p'
+    use models::rust::deploy_request::OfferedDeployRequest;
     use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
     use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
     use tower::ServiceExt;
 
     use super::*;
     use crate::rust::api::admin_web_api::AdminWebApi;
+    use crate::rust::api::serde_types::blocks_by_heights_response::BlocksByHeightsResponseSerde;
     use crate::rust::api::serde_types::light_block_info::LightBlockInfoSerde;
     use crate::rust::api::web_api::{
-        ApiStatus, BalanceResponse, BondStatusResponse, DeployFinalizationStatusJson,
-        DeployerIdentity, EpochResponse, EpochRewardsResponse, EstimateCostResponse,
-        PendingDeploysJson, PrepareResponse, RegistryResponse, RhoExpr, ValidatorInfo,
+        ApiStatus, BalanceResponse, BondStatusResponse, DelegationEntry, DelegationsResponse,
+        DelegatorStateResponse, DeployFinalizationStatusJson, DeployerIdentity, EpochResponse,
+        EpochRewardsResponse, EstimateCostResponse, PendingDeploysJson, PendingUndelegationEntry,
+        PendingUndelegationInfo, PrepareResponse, RegistryResponse, RhoExpr, ValidatorInfo,
         ValidatorStatusResponse, ValidatorsResponse, VersionInfo, ViewMode, WebApi,
     };
+
+    fn stub_self_stake() -> shared::rust::token_amount::TokenAmount {
+        shared::rust::token_amount::TokenAmount::new(
+            shared::rust::token_amount::TokenAmount::max().into_bigint() - 3,
+        )
+        .unwrap()
+    }
 
     struct StubAdminWebApi;
 
@@ -1144,6 +1327,7 @@ mod router_tests {
                 deploy_lifespan: Some(50),
                 max_user_deploys_per_block: Some(4),
                 max_parent_depth: Some(25),
+                max_phlo_limit: Some(20_000_000),
             })
         }
 
@@ -1157,7 +1341,11 @@ mod router_tests {
             })
         }
 
-        async fn deploy(&self, _: DeployRequest) -> eyre::Result<String> {
+        // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+        // 2026-11-29): the canned answer moves from the retired body-only deploy to the offered
+        // deploy. It was:
+        // git show 14b867d52:node/src/rust/web/web_api_routes.rs | sed -n '1160,1162p'
+        async fn deploy_offered(&self, _: OfferedDeployRequest) -> eyre::Result<String> {
             Ok("deploy-accepted".to_string())
         }
 
@@ -1202,8 +1390,13 @@ mod router_tests {
             _: i64,
             _: i64,
             _: ViewMode,
-        ) -> eyre::Result<Vec<BlockInfoSerde>> {
-            Ok(vec![block_info()])
+        ) -> eyre::Result<BlocksByHeightsResponseSerde> {
+            Ok(BlocksByHeightsResponseSerde {
+                blocks: vec![block_info()],
+                pruned: Vec::new(),
+                unavailable: Vec::new(),
+                prune_floor: 0,
+            })
         }
 
         async fn is_finalized(&self, _: String) -> eyre::Result<bool> { Ok(true) }
@@ -1264,8 +1457,64 @@ mod router_tests {
                 validators: vec![ValidatorInfo {
                     public_key: "vk".to_string(),
                     stake: shared::rust::token_amount::TokenAmount::max(),
+                    self_stake: stub_self_stake(),
+                    delegated_stake: 3.into(),
                 }],
                 total_stake: shared::rust::token_amount::TokenAmount::max().into_bigint(),
+                total_self_stake: stub_self_stake().into_bigint(),
+                total_delegated_stake: 3.into(),
+                block_number: 5,
+                block_hash: "aa".to_string(),
+            })
+        }
+
+        async fn get_delegations(&self, _: Option<String>) -> eyre::Result<DelegationsResponse> {
+            Ok(DelegationsResponse {
+                delegations: [(
+                    "delegator".to_string(),
+                    [("validator".to_string(), 30.into())].into_iter().collect(),
+                )]
+                .into_iter()
+                .collect(),
+                delegated_totals: [("validator".to_string(), 30.into())].into_iter().collect(),
+                delegator_rewards: [("delegator".to_string(), "9223372036854775808".to_string())]
+                    .into_iter()
+                    .collect(),
+                pending_undelegations: [(
+                    "delegator".to_string(),
+                    [("validator".to_string(), PendingUndelegationInfo {
+                        amount: 7.into(),
+                        unlock_block: 55,
+                    })]
+                    .into_iter()
+                    .collect(),
+                )]
+                .into_iter()
+                .collect(),
+                block_number: 5,
+                block_hash: "aa".to_string(),
+            })
+        }
+
+        async fn get_delegator(
+            &self,
+            pubkey: String,
+            _: Option<String>,
+        ) -> eyre::Result<DelegatorStateResponse> {
+            Ok(DelegatorStateResponse {
+                public_key: pubkey,
+                active_delegations: vec![DelegationEntry {
+                    validator_public_key: "validator".to_string(),
+                    amount: 30.into(),
+                }],
+                pending_undelegations: vec![PendingUndelegationEntry {
+                    validator_public_key: "validator".to_string(),
+                    amount: 7.into(),
+                    unlock_block: 55,
+                }],
+                claimable_rewards: "9223372036854775808".to_string(),
+                total_active_delegated: 30.into(),
+                total_pending_undelegation: 7.into(),
                 block_number: 5,
                 block_hash: "aa".to_string(),
             })
@@ -1317,6 +1566,8 @@ mod router_tests {
                 public_key: pubkey,
                 is_bonded: true,
                 stake: Some(shared::rust::token_amount::TokenAmount::max()),
+                self_stake: Some(stub_self_stake()),
+                delegated_stake: Some(3.into()),
                 block_number: 5,
                 block_hash: "aa".to_string(),
             })
@@ -1391,7 +1642,10 @@ mod router_tests {
         let permit = limiter.try_acquire().unwrap();
         let router = Routes::create_main_routes(false, 1024)
             .with_state(app_state().with_deploy_limiter(limiter.clone()));
-        for uri in ["/api/deploy", "/api/v1/deploy"] {
+        // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+        // 2026-11-29): the two HTTP deploy routes are the offered routes after the body-only route
+        // retires. The line was `for uri in ["/api/deploy", "/api/v1/deploy"] {`.
+        for uri in ["/api/deploy/offered", "/api/v1/deploy/offered"] {
             let reads = Arc::new(AtomicUsize::new(0));
             let counter = reads.clone();
             let body = Body::from_stream(futures::stream::once(async move {
@@ -1438,7 +1692,10 @@ mod router_tests {
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/api/deploy")
+                    // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's
+                    // ruling of 2026-11-29): the offered deploy route. The line was
+                    // `.uri("/api/deploy")`.
+                    .uri("/api/deploy/offered")
                     .header("content-type", "application/json")
                     .body(Body::from("invalid json"))
                     .unwrap(),
@@ -1461,7 +1718,10 @@ mod router_tests {
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/api/deploy")
+                    // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's
+                    // ruling of 2026-11-29): the offered deploy route. The line was
+                    // `.uri("/api/deploy")`.
+                    .uri("/api/deploy/offered")
                     .header("content-type", "application/json")
                     .body(Body::from(" ".repeat(17)))
                     .unwrap(),
@@ -1582,20 +1842,11 @@ mod router_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn deploy_and_explore_deploy_routes_answer() {
-        let deploy_body = serde_json::json!({
-            "data": {
-                "term": "Nil",
-                "timestamp": 1,
-                "phloPrice": "1",
-                "phloLimit": 100,
-                "validAfterBlockNumber": 0,
-                "shardId": "root",
-            },
-            "deployer": "04aa",
-            "signature": "bb",
-            "sigAlgorithm": "secp256k1",
-        });
-        let (status, json) = post_response("/deploy", &deploy_body.to_string()).await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+        // 2026-11-29): the deploy half posts to the offered deploy route. It was:
+        // git show 14b867d52:node/src/rust/web/web_api_routes.rs | sed -n '1585,1600p'
+        let deploy_body = serde_json::json!({ "deployDataProtoBase64": "AA==" });
+        let (status, json) = post_response("/deploy/offered", &deploy_body.to_string()).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json, serde_json::json!("deploy-accepted"));
 
@@ -1669,7 +1920,17 @@ mod router_tests {
 
         let (status, json) = get_response("/blocks/1/5").await;
         assert_eq!(status, StatusCode::OK);
+        // #1087: default response remains the pre-#1087 bare array so
+        // existing HTTP consumers keep working; the envelope is opt-in.
         assert_eq!(json.as_array().unwrap().len(), 1);
+
+        let (status, json) = get_response("/blocks/1/5?include_missing=true").await;
+        assert_eq!(status, StatusCode::OK);
+        // #1087: envelope shape when opted in.
+        assert_eq!(json["blocks"].as_array().unwrap().len(), 1);
+        assert!(json["pruned"].as_array().unwrap().is_empty());
+        assert!(json["unavailable"].as_array().unwrap().is_empty());
+        assert_eq!(json["pruneFloor"].as_i64().unwrap(), 0);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1712,8 +1973,47 @@ mod router_tests {
         let (status, json) = get_response("/validators").await;
         assert_eq!(status, StatusCode::OK);
         let max = shared::rust::token_amount::TokenAmount::max().to_string();
+        let self_stake = stub_self_stake().to_string();
         assert_eq!(json["totalStake"], max);
+        assert_eq!(json["totalSelfStake"], self_stake);
+        assert_eq!(json["totalDelegatedStake"], "3");
         assert_eq!(json["validators"][0]["stake"], max);
+        assert_eq!(json["validators"][0]["selfStake"], self_stake);
+        assert_eq!(json["validators"][0]["delegatedStake"], "3");
+        assert_eq!(json["blockNumber"], 5);
+
+        let (status, json) = get_response("/delegations").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["delegations"]["delegator"]["validator"], "30");
+        assert_eq!(json["delegatedTotals"]["validator"], "30");
+        assert_eq!(json["delegatorRewards"]["delegator"], "9223372036854775808");
+        assert_eq!(
+            json["pendingUndelegations"]["delegator"]["validator"]["amount"],
+            "7"
+        );
+        assert_eq!(
+            json["pendingUndelegations"]["delegator"]["validator"]["unlockBlock"],
+            55
+        );
+
+        let (status, json) = get_response("/delegations/delegator").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["publicKey"], "delegator");
+        assert_eq!(
+            json["activeDelegations"][0]["validatorPublicKey"],
+            "validator"
+        );
+        assert_eq!(json["activeDelegations"][0]["amount"], "30");
+        assert_eq!(
+            json["pendingUndelegations"][0]["validatorPublicKey"],
+            "validator"
+        );
+        assert_eq!(json["pendingUndelegations"][0]["amount"], "7");
+        assert_eq!(json["pendingUndelegations"][0]["unlockBlock"], 55);
+        assert_eq!(json["claimableRewards"], "9223372036854775808");
+        assert_eq!(json["totalActiveDelegated"], "30");
+        assert_eq!(json["totalPendingUndelegation"], "7");
+        assert_eq!(json["blockNumber"], 5);
 
         let (status, json) = get_response("/validator/04aa").await;
         assert_eq!(status, StatusCode::OK);

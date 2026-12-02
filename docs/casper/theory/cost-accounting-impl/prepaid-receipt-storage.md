@@ -859,7 +859,7 @@ Returned failures must restore the entire candidate root. Successful attempts mu
 Concurrent histories use independent runtimes. These tests model four protected records, not four real wallet operations.
 The SystemVault regression supplies the separate native economic check described above.
 
-The [composed settlement model](../../../../formal/tlaplus/cost_accounted_rho/FundedPrepaidSettlement.tla) checks three independent candidates with success, user-failure, and platform-failure outcomes.
+The composed settlement model checks three independent candidates with success, user-failure, and platform-failure outcomes. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FundedPrepaidSettlement` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/prepaid-receipt-storage.md | sed -n '862,862p'`.
 Its configurations cover prices zero and two. Each configuration checks all reachable interleavings within its finite resource bounds.
 Each candidate starts with a wallet balance of ten and two prepaid cells.
 An accepted billable outcome consumes one prepaid cell, funds one fresh unit, and pays one fee unit.

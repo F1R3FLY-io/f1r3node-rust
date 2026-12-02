@@ -38,6 +38,9 @@ async fn validator_ran_ahead_of_a_heavier_branch() -> RunawayView {
         .build_genesis_with_parameters(Some(parameters))
         .await
         .expect("genesis");
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F16): the shard of
+    // the solo blocks' offers.
+    let shard_id = genesis.genesis_block.shard_id.clone();
     let mut nodes = TestNode::create_network(genesis, 3, None, None, None, None)
         .await
         .expect("create_network");
@@ -45,11 +48,29 @@ async fn validator_ran_ahead_of_a_heavier_branch() -> RunawayView {
         node.allow_empty_blocks = true;
     }
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F16): each solo
+    // block carries an offer. A protocol-6 block has no system deploy, so an empty block is never
+    // the heartbeat block that validate.rs exempts, and A's second empty block without a new parent
+    // fails its progress rule (InvalidParents); a block with a user deploy passes it. It was:
+    // for _ in 0..SOLO_BLOCKS {
+    //     own_chain.push(
+    //         nodes[0]
+    //             .add_block_from_deploys(&[])
+    //             .await
+    //             .expect("solo block"),
+    //     );
+    // }
     let mut own_chain = Vec::with_capacity(SOLO_BLOCKS);
-    for _ in 0..SOLO_BLOCKS {
+    for index in 0..SOLO_BLOCKS {
+        let offer = crate::helper::offered_deploy::basic_deploy_data(
+            i32::try_from(index).expect("a solo block index fits an i32"),
+            None,
+            Some(shard_id.clone()),
+        )
+        .expect("an offered test deploy builds");
         own_chain.push(
             nodes[0]
-                .add_block_from_deploys(&[])
+                .add_block_from_deploys(&[offer])
                 .await
                 .expect("solo block"),
         );

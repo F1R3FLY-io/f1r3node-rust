@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
-use block_storage::rust::deploy::key_value_deploy_storage::{
-    KeyValueRejectedDeployBuffer, PendingDeployCandidate,
-};
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the import
+// of 3c5d4fe4c; the envelope checkpoint that took pending candidates retires. It was:
+// git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '7,9p'
+use block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer;
 use block_storage::rust::key_value_block_store::{DeployIdentity, KeyValueBlockStore};
 use crypto::rust::signatures::signed::Signed;
 use models::rhoapi::Par;
@@ -17,8 +18,9 @@ use models::rust::casper::protocol::casper_message::{
     BlockMessage, Bond, DeployData, ProcessedDeploy, ProcessedSystemDeploy, ProcessedUserDeploy,
     RejectedDeploy,
 };
-use models::rust::deploy_envelope::DeployEnvelope;
-use models::rust::deploy_id::{DeployIdV6, DeployLookupId};
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the envelope
+// and deploy-id imports of the retired DR-116 envelope buffering. Restore:
+// git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '20,21p'
 use models::rust::validator::Validator;
 use prost::bytes::Bytes;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
@@ -53,9 +55,13 @@ use crate::rust::metrics_constants::{
     PARENTS_POST_STATE_SETTLED_PROBE_CALLS_METRIC, PARENTS_POST_STATE_SETTLED_PROBE_TIME_NS_METRIC,
 };
 use crate::rust::util::proto_util;
-use crate::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy;
-use crate::rust::util::rholang::costacc::v6_merge::fast::{try_compose, FastPathInputs};
-use crate::rust::util::rholang::costacc::v6_merge::{self, MergeRule};
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the import
+// of the adopted policy, which only the retired envelope replay and envelope checkpoint read.
+// Restore:
+// git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '56,56p'
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the imports
+// of the v6_merge module (the fast path and the merge rule), which retires. Restore:
+// git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '57,58p'
 use crate::rust::BlockProcessing;
 
 pub fn mk_term(rho: &str, normalizer_env: HashMap<String, Par>) -> Result<Par, InterpreterError> {
@@ -328,23 +334,10 @@ fn retain_recoverable_rejected_deploys_for_buffer(
     before - deploys.len()
 }
 
-/// Added by DR-116 (gap G6): the window rule of
-/// `retain_recoverable_rejected_deploys_for_buffer`, for offered envelopes.
-fn retain_recoverable_rejected_envelopes_for_buffer(
-    floor_block_number: i64,
-    deploy_lifespan: i64,
-    envelopes: &mut Vec<DeployEnvelope>,
-) -> usize {
-    let before = envelopes.len();
-    envelopes.retain(|envelope| {
-        envelope
-            .body()
-            .valid_after_block_number
-            .saturating_add(deploy_lifespan)
-            > floor_block_number
-    });
-    before - envelopes.len()
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1):
+// `retain_recoverable_rejected_envelopes_for_buffer`, the DR-116 window rule for buffered offered
+// envelopes; offered recovery retires, and dev's deploy rule above stays. Restore:
+// git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '331,348p'
 
 fn populate_rejected_deploy_buffer(
     buffer: &std::sync::Mutex<KeyValueRejectedDeployBuffer>,
@@ -448,35 +441,11 @@ pub async fn validate_block_checkpoint(
     // (observers, exploratory contexts) buffers nothing.
     local_validator: Option<&Validator>,
 ) -> Result<BlockProcessing<Option<StateHash>>, CasperError> {
-    validate_block_checkpoint_with_policy(
-        block,
-        block_store,
-        s,
-        runtime_manager,
-        rejected_deploy_buffer,
-        floor_ctx,
-        local_validator,
-        None,
-    )
-    .await
-}
-
-pub async fn validate_block_checkpoint_with_policy(
-    block: &BlockMessage,
-    block_store: &KeyValueBlockStore,
-    s: &mut CasperSnapshot,
-    runtime_manager: &RuntimeManager,
-    rejected_deploy_buffer: Option<
-        &std::sync::Arc<
-            std::sync::Mutex<
-                block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer,
-            >,
-        >,
-    >,
-    floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
-    local_validator: Option<&Validator>,
-    adopted: Option<&AdoptedResourcePolicy>,
-) -> Result<BlockProcessing<Option<StateHash>>, CasperError> {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+    // `validate_block_checkpoint` holds its body again, as in 3c5d4fe4c.
+    // `validate_block_checkpoint_with_policy` retires: only the retired envelope replay read its
+    // adopted policy. It was:
+    // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '451,479p'
     tracing::trace!(target: "f1r3fly.casper.block_validation", "before-unsafe-get-parents");
     let incoming_pre_state_hash = proto_util::pre_state_hash(block);
     let parents = proto_util::get_parents(block_store, block);
@@ -499,8 +468,9 @@ pub async fn validate_block_checkpoint_with_policy(
         rejected_deploy_buffer,
         floor_ctx,
         local_validator,
-        // Added by DR-134 (DR-66): the adopted policy for the recompute.
-        adopted,
+        // Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // adopted-policy argument. Restore:
+        // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '502,503p'
     )
     .await;
     metrics::histogram!(
@@ -607,18 +577,11 @@ pub async fn validate_block_checkpoint_with_policy(
                 // Using tracing events for async - Span[F] equivalent from Scala
                 tracing::debug!(target: "f1r3fly.casper.replay_block", "replay-block-started");
                 let replay_start = std::time::Instant::now();
-                // Changed by the dev merge of 2026-11-18 (DR-138): dev's replay takes
-                // no DAG.
-                // let replay_result = replay_block(
-                //     incoming_pre_state_hash,
-                //     block,
-                //     &mut s.dag,
-                //     runtime_manager,
-                //     adopted,
-                // )
-                // .await?;
+                // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of
+                // 2026-11-29): `replay_block` takes no adopted policy, as in 3c5d4fe4c. It was:
+                // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '610,621p'
                 let replay_result =
-                    replay_block(incoming_pre_state_hash, block, runtime_manager, adopted).await?;
+                    replay_block(incoming_pre_state_hash, block, runtime_manager).await?;
                 metrics::histogram!(BLOCK_PROCESSING_REPLAY_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                     .record(replay_start.elapsed().as_secs_f64());
                 tracing::debug!(target: "f1r3fly.casper.replay_block", "replay-block-finished");
@@ -634,7 +597,9 @@ async fn replay_block(
     initial_state_hash: StateHash,
     block: &BlockMessage,
     runtime_manager: &RuntimeManager,
-    adopted: Option<&AdoptedResourcePolicy>,
+    // Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // adopted policy, which only the retired envelope replay read. Restore:
+    // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '637,637p'
 ) -> Result<Either<ReplayFailure, StateHash>, CasperError> {
     // Extract deploys and system deploys from the block
     let internal_deploys = proto_util::deploys(block);
@@ -707,18 +672,26 @@ async fn replay_block(
 
     loop {
         // Call the async replay_compute_state method
-        let replay_result = runtime_manager
-            .replay_compute_state_envelopes_with_policy(
-                &initial_state_hash,
-                internal_deploys.clone(),
-                internal_system_deploys.clone(),
-                &block_data,
-                Some(invalid_blocks.clone()),
-                is_genesis,
-                adopted,
-                Some(&block.body.state.post_state_hash),
-            )
-            .await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // replay runs through `replay_compute_state`, as in 3c5d4fe4c. `proto_util::legacy_deploys`
+        // returns the refusal of the retired envelope replay for an offered entry, so the verdicts
+        // stay the same. It was:
+        // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '710,721p'
+        let replay_result = match proto_util::legacy_deploys(internal_deploys.clone()) {
+            Ok(legacy_deploys) => {
+                runtime_manager
+                    .replay_compute_state(
+                        &initial_state_hash,
+                        legacy_deploys,
+                        internal_system_deploys.clone(),
+                        &block_data,
+                        Some(invalid_blocks.clone()),
+                        is_genesis,
+                    )
+                    .await
+            }
+            Err(refusal) => Err(refusal),
+        };
 
         match replay_result {
             Ok(computed_state_hash) => {
@@ -824,6 +797,10 @@ fn handle_errors(
                 Ok(Either::Right(None))
             }
 
+            // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1):
+            // the arm of `ReplayFailure::OfferedPostStateMismatch` that followed this arm, whose
+            // only producer (offered_block.rs) retires. Restore:
+            // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '838,846p'
             ReplayFailure::SystemDeployErrorMismatch {
                 play_error,
                 replay_error,
@@ -832,16 +809,6 @@ fn handle_errors(
                         "Found system deploy error mismatch: initial deploy error message = {}, replay deploy error message = {}",
                         play_error, replay_error
                     );
-                Ok(Either::Right(None))
-            }
-
-            // Added by the dev merge of 2026-11-18 (DR-138, P-TWIN): the offered
-            // replay compares its post-state with the block's before it saves the
-            // mergeable entry, and reports a difference here. The replay of dev
-            // returns the computed hash, which the comparison below judges the
-            // same way.
-            ReplayFailure::OfferedPostStateMismatch { msg } => {
-                tracing::warn!("Found offered replay post-state mismatch: {}", msg);
                 Ok(Either::Right(None))
             }
         },
@@ -899,17 +866,10 @@ pub struct DeploysCheckpoint {
     pub block_hash_leaves: Vec<[u8; 32]>,
 }
 
-pub struct DeploysEnvelopeCheckpoint {
-    pub pre_state_hash: StateHash,
-    pub post_state_hash: StateHash,
-    pub deploys: Vec<ProcessedUserDeploy>,
-    pub rejected_deploys: Vec<RejectedDeploy>,
-    pub system_deploys: Vec<ProcessedSystemDeploy>,
-    pub bonds: Vec<Bond>,
-    pub applied_from_scope: Vec<Bytes>,
-    pub merge_base: Option<BlockHash>,
-    pub block_hash_leaves: Vec<[u8; 32]>,
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+// `DeploysEnvelopeCheckpoint`, the result of the retired `compute_deploys_checkpoint_envelopes`.
+// Restore:
+// git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '902,912p'
 
 pub async fn compute_deploys_checkpoint(
     block_store: &mut KeyValueBlockStore,
@@ -930,69 +890,11 @@ pub async fn compute_deploys_checkpoint(
     floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
     local_validator: Option<&Validator>,
 ) -> Result<DeploysCheckpoint, CasperError> {
-    let checkpoint = compute_deploys_checkpoint_envelopes(
-        block_store,
-        parents,
-        deploys
-            .into_iter()
-            .map(PendingDeployCandidate::Legacy)
-            .collect(),
-        system_deploys,
-        s,
-        runtime_manager,
-        None,
-        block_data,
-        invalid_blocks,
-        rejected_deploy_buffer,
-        floor_ctx,
-        local_validator,
-    )
-    .await?;
-    let deploys = checkpoint
-        .deploys
-        .into_iter()
-        .map(|deploy| match deploy {
-            ProcessedUserDeploy::Legacy(legacy) => Ok(legacy),
-            ProcessedUserDeploy::Offered(_) => Err(CasperError::RuntimeError(
-                "legacy checkpoint returned an offered-funded deploy".to_string(),
-            )),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(DeploysCheckpoint {
-        pre_state_hash: checkpoint.pre_state_hash,
-        post_state_hash: checkpoint.post_state_hash,
-        deploys,
-        rejected_deploys: checkpoint.rejected_deploys,
-        system_deploys: checkpoint.system_deploys,
-        bonds: checkpoint.bonds,
-        applied_from_scope: checkpoint.applied_from_scope,
-        merge_base: checkpoint.merge_base,
-        block_hash_leaves: checkpoint.block_hash_leaves,
-    })
-}
-
-pub async fn compute_deploys_checkpoint_envelopes(
-    block_store: &mut KeyValueBlockStore,
-    parents: Vec<BlockMessage>,
-    deploys: Vec<PendingDeployCandidate>,
-    system_deploys: Vec<super::system_deploy_enum::SystemDeployEnum>,
-    s: &CasperSnapshot,
-    runtime_manager: &RuntimeManager,
-    // Changed by DR-99: the policy adopted at start replaces the approved genesis.
-    // approved_genesis: Option<&BlockMessage>,
-    adopted_policy: Option<&AdoptedResourcePolicy>,
-    block_data: BlockData,
-    invalid_blocks: HashMap<BlockHash, Validator>,
-    rejected_deploy_buffer: Option<
-        &std::sync::Arc<
-            std::sync::Mutex<
-                block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer,
-            >,
-        >,
-    >,
-    floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
-    local_validator: Option<&Validator>,
-) -> Result<DeploysEnvelopeCheckpoint, CasperError> {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+    // `compute_deploys_checkpoint` holds the body of 3c5d4fe4c again.
+    // `compute_deploys_checkpoint_envelopes` retires: the legacy creator passes legacy deploys
+    // only, and the offered play that took envelopes retired with D.1. It was:
+    // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '933,971p'
     let checkpoint_started = std::time::Instant::now();
     // Using tracing events for async - Span[F] equivalent from Scala
     tracing::debug!(target: "f1r3fly.casper.compute_deploys_checkpoint", "compute-deploys-checkpoint-started");
@@ -1023,46 +925,10 @@ pub async fn compute_deploys_checkpoint_envelopes(
         rejected_deploy_buffer,
         floor_ctx,
         local_validator,
-        // Added by DR-134 (DR-66): the adopted policy for the recompute.
-        adopted_policy,
     )
     .await?;
     let parents_ms = parents_started.elapsed().as_millis();
     let pre_state_hash = computed_parents_info.state.clone();
-    let adopted = if deploys
-        .iter()
-        .any(|candidate| matches!(candidate, PendingDeployCandidate::Envelope(_)))
-    {
-        // Changed by DR-99 (joined-node policy adoption): the proposal takes
-        // the policy adopted at start and checks it against the snapshot's
-        // shard configuration, without new exploratory evaluations.
-        // let approved_genesis = approved_genesis.ok_or_else(|| {
-        //     CasperError::RuntimeError(
-        //         "offered proposal requires its authenticated approved genesis".to_string(),
-        //     )
-        // })?;
-        // Some(
-        //     AdoptedResourcePolicy::load(
-        //         runtime_manager,
-        //         approved_genesis,
-        //         &s.on_chain_state.shard_conf,
-        //     )
-        //     .await?,
-        // )
-        let adopted_policy = adopted_policy.ok_or_else(|| {
-            CasperError::RuntimeError(
-                "offered proposal requires the adopted genesis resource policy".to_string(),
-            )
-        })?;
-        Some(
-            adopted_policy
-                .genesis()
-                .clone()
-                .adopt(&s.on_chain_state.shard_conf)?,
-        )
-    } else {
-        None
-    };
     let rejected_deploys: Vec<RejectedDeploy> = computed_parents_info.rejected_user.clone();
     // Sorted so the packaged field is deterministic — the equality check at
     // validation compares recomputed sets, but the block bytes must not
@@ -1082,14 +948,13 @@ pub async fn compute_deploys_checkpoint_envelopes(
     let compute_state_started = std::time::Instant::now();
     let play_budget = s.on_chain_state.shard_conf.deploy_play_budget;
     let result = runtime_manager
-        .compute_state_with_bonds_envelopes(
+        .compute_state_with_bonds(
             &pre_state_hash,
             deploys,
             system_deploys,
             block_data,
             Some(invalid_blocks),
             play_budget,
-            adopted.as_ref(),
         )
         .await?;
     let compute_state_ms = compute_state_started.elapsed().as_millis();
@@ -1107,7 +972,7 @@ pub async fn compute_deploys_checkpoint_envelopes(
         rejected_deploys.len()
     );
 
-    Ok(DeploysEnvelopeCheckpoint {
+    Ok(DeploysCheckpoint {
         pre_state_hash,
         post_state_hash,
         deploys: processed_deploys,
@@ -1119,6 +984,11 @@ pub async fn compute_deploys_checkpoint_envelopes(
         block_hash_leaves,
     })
 }
+
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+// `compute_deploys_checkpoint_envelopes`. Its envelope arm ended in an error after the offered
+// batch play retired; `compute_deploys_checkpoint` holds its legacy body. Restore:
+// git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '974,1121p'
 
 /// The name seeds of every user deploy in `scope`, and for each, the deploy
 /// already holding it in the base's state. Deploys sharing a seed share a
@@ -1217,9 +1087,9 @@ pub(crate) async fn ensure_scope_mergeable_present(
     block_store: &KeyValueBlockStore,
     runtime_manager: &RuntimeManager,
     scope: &HashSet<BlockHash>,
-    // Added by DR-134 (DR-66): the recompute of an offered block needs the
-    // adopted policy.
-    adopted: Option<&AdoptedResourcePolicy>,
+    // Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // adopted policy, which only the retired envelope replay read. Restore:
+    // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '1220,1222p'
 ) -> Result<(), CasperError> {
     for hash in scope {
         // Fast path: a cached BlockIndex implies load_mergeable_channels already
@@ -1235,12 +1105,11 @@ pub(crate) async fn ensure_scope_mergeable_present(
         let invalid_blocks: HashMap<BlockHash, Validator> =
             proto_util::slash_evidence_senders(proto_util::slash_evidence(&block));
 
-        // Changed by DR-134 (DR-66): the recompute passes the adopted policy.
-        // runtime_manager
-        //     .ensure_mergeable_entry(&block, invalid_blocks)
-        //     .await?;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // recompute takes no adopted policy, as in 3c5d4fe4c. It was:
+        // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '1238,1244p'
         runtime_manager
-            .ensure_mergeable_entry(&block, invalid_blocks, adopted)
+            .ensure_mergeable_entry(&block, invalid_blocks)
             .await?;
 
         tracing::info!(
@@ -1261,6 +1130,10 @@ pub(crate) async fn ensure_scope_mergeable_present(
 /// proposer parks; a validator deterministically rejects) instead of silently
 /// substituting one parent's post-state and dropping the others' writes.
 pub const MAX_FLOOR_DISTANCE_BLOCKS: i64 = 256;
+
+pub(crate) fn floor_pacing_engaged(floor_distance: i64, pacing_distance: i64) -> bool {
+    floor_distance > pacing_distance
+}
 
 /// Advisory cap on the merge scope `|visible_blocks|`. This is NOT node-
 /// deterministic (branch width differs across each node's view), so it MUST NOT
@@ -1395,9 +1268,9 @@ pub async fn compute_parents_post_state(
     // This node's validator identity for the OWNER-SCOPED buffer populate;
     // `None` buffers nothing.
     local_validator: Option<&Validator>,
-    // Added by DR-134 (DR-66): the policy adopted at start. The recompute of a
-    // missing mergeable entry of an offered block replays it with this policy.
-    adopted: Option<&AdoptedResourcePolicy>,
+    // Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // adopted policy, which only the retired envelope replay read. Restore:
+    // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '1398,1400p'
 ) -> Result<super::runtime_manager::MergedPreState, CasperError> {
     use super::runtime_manager::MergedPreState;
     let total_started = std::time::Instant::now();
@@ -1974,31 +1847,11 @@ pub async fn compute_parents_post_state(
                 .cloned()
                 .collect();
             let ensure_mergeable_started = std::time::Instant::now();
-            // Changed by DR-134 (DR-66): the recompute passes the adopted policy.
-            // ensure_scope_mergeable_present(
-            //     block_store,
-            //     runtime_manager,
-            //     &s.dag,
-            //     &mergeable_required,
-            // )
-            // .await?;
-            // Changed by the dev merge of 2026-11-18 (DR-138): dev's recompute takes
-            // no DAG.
-            // ensure_scope_mergeable_present(
-            //     block_store,
-            //     runtime_manager,
-            //     &s.dag,
-            //     &mergeable_required,
-            //     adopted,
-            // )
-            // .await?;
-            ensure_scope_mergeable_present(
-                block_store,
-                runtime_manager,
-                &mergeable_required,
-                adopted,
-            )
-            .await?;
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+            // the recompute takes no adopted policy, as in 3c5d4fe4c. It was:
+            // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '1977,2001p'
+            ensure_scope_mergeable_present(block_store, runtime_manager, &mergeable_required)
+                .await?;
             metrics::histogram!(PARENTS_POST_STATE_ENSURE_MERGEABLE_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                 .record(ensure_mergeable_started.elapsed().as_secs_f64());
             tracing::debug!(
@@ -2177,28 +2030,10 @@ pub async fn compute_parents_post_state(
                 settled_probe_time_ns.increment(probe_started.elapsed().as_nanos() as u64);
                 result
             };
-            // Added by DR-120 (gap G9): a conflict-free v6 scope composes without merge analysis.
-            let merge_rule = v6_merge::rule_for(&parents, &visible_blocks, block_store)?;
-            if let MergeRule::OfferedV6 = merge_rule {
-                if let Some(composed) = try_compose(&FastPathInputs {
-                    dag: &s.dag,
-                    block_store,
-                    history_repository: &runtime_manager.history_repo,
-                    base: &scope_anchor_hash,
-                    base_post_state: &base_state,
-                    base_holds_floor,
-                    scope: &visible_blocks,
-                    base_lineage_blocks: &base_lineage_blocks,
-                    floor_block_number,
-                    deploy_lifespan: s.on_chain_state.shard_conf.deploy_lifespan,
-                    index: &|hash| Ok(block_index_f(hash)?.deploy_chains),
-                    prior_rejection_counts: &prior_rejection_counts,
-                })? {
-                    let merged = composed.into_merged_pre_state(scope_anchor_hash.clone());
-                    runtime_manager.put_cached_parents_post_state(cache_key, merged.clone());
-                    return Ok(merged);
-                }
-            }
+            // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1;
+            // keystone ruling): the DR-120 fast path that composed a conflict-free v6 scope without
+            // merge analysis (`v6_merge::rule_for`, `try_compose`). Restore:
+            // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '2180,2201p'
             // Added by the dev merge of 2026-11-18 (DR-138, P-SEED): the seeds of the
             // scope deploys, for dev's one-deploy-per-seed rule in the merge.
             let name_seeds = in_blocking(|| {
@@ -2233,8 +2068,10 @@ pub async fn compute_parents_post_state(
             //     &prior_rejection_counts,
             // )?;
             let merger_result = in_blocking(|| {
-                dag_merger::merge_with_rule(
-                    merge_rule,
+                // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section
+                // 1): dev's `merge`, since the merge rule of DR-120 retires. It was
+                // `dag_merger::merge_with_rule(` and `merge_rule,`.
+                dag_merger::merge(
                     &s.dag,
                     &scope_anchor_hash,
                     &base_state,
@@ -2252,6 +2089,13 @@ pub async fn compute_parents_post_state(
                     &base_lineage_blocks,
                     &prior_rejection_counts,
                     &name_seeds,
+                    crate::rust::merging::conflict_set_merger::RejectionSearch::for_block(
+                        max_parent_block_number + 1,
+                        s.on_chain_state.shard_conf.rejection_search_cap_from_height,
+                        s.on_chain_state
+                            .shard_conf
+                            .rejection_search_group_branch_cap,
+                    ),
                 )
             })?;
             let merge_elapsed = merge_started.elapsed();
@@ -2378,10 +2222,11 @@ pub async fn compute_parents_post_state(
                             .push(sig.clone());
                     }
                     let mut deploys_to_buffer: Vec<Signed<DeployData>> = Vec::new();
-                    // Added by DR-116 (gap G6): rejected offered envelopes, and the
-                    // failed offered deploys whose recovery custody ends.
-                    let mut envelopes_to_buffer: Vec<DeployEnvelope> = Vec::new();
-                    let mut custody_ended: Vec<DeployIdV6> = Vec::new();
+                    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md
+                    // section 1): the DR-116 lists of rejected offered envelopes and of failed
+                    // offered deploys whose recovery custody ends; offered recovery retires.
+                    // Restore:
+                    // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '2381,2384p'
                     for (src_block, sigs) in by_block {
                         let sig_set: HashSet<Bytes> = sigs.into_iter().collect();
                         match block_store.get(&src_block) {
@@ -2419,46 +2264,16 @@ pub async fn compute_parents_post_state(
                                             floor_block = floor_block_number,
                                             "deploy lifecycle"
                                         );
-                                        // Changed by DR-116 (gap G6): the buffer carries a
-                                        // rejected offered envelope in its own table.
-                                        // let legacy = pd.as_legacy().ok_or_else(|| {
-                                        //     CasperError::RuntimeError(
-                                        //         "offered-funded recovery requires an envelope buffer"
-                                        //             .to_string(),
-                                        //     )
-                                        // })?;
-                                        // deploys_to_buffer.push(legacy.deploy.clone());
+                                        // Changed by the ca-canary merge of 2026-11-28 (D.1,
+                                        // deletion-manifest.md section 1): offered recovery
+                                        // retires, so the buffer takes the legacy deploy only, as
+                                        // in dev, and an offered entry is not buffered. It was:
+                                        // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '2422,2462p'
                                         match pd {
                                             ProcessedUserDeploy::Legacy(legacy) => {
                                                 deploys_to_buffer.push(legacy.deploy.clone());
                                             }
-                                            // A failed deploy is final in Casper: the dev
-                                            // merge index never held one, so recovery never
-                                            // retried one. A failed offered deploy that a
-                                            // merge rejects therefore ends its recovery
-                                            // custody (user decision, DR-116).
-                                            ProcessedUserDeploy::Offered(offered)
-                                                if offered.is_failed() =>
-                                            {
-                                                tracing::info!(
-                                                    target: "f1r3fly.casper.deploy_lifecycle",
-                                                    event = "buffer_suppressed",
-                                                    deploy_sig = %hex::encode(pd.identity_bytes()),
-                                                    carrier = %hex::encode(&src_block),
-                                                    reason = "failed_offered_settlement",
-                                                    floor_block = floor_block_number,
-                                                    "deploy lifecycle"
-                                                );
-                                                if let DeployLookupId::V6(deploy_id) =
-                                                    offered.envelope().identity()
-                                                {
-                                                    custody_ended.push(*deploy_id);
-                                                }
-                                            }
-                                            ProcessedUserDeploy::Offered(offered) => {
-                                                envelopes_to_buffer
-                                                    .push(offered.envelope().clone());
-                                            }
+                                            ProcessedUserDeploy::Offered(_) => {}
                                         }
                                     }
                                 }
@@ -2497,64 +2312,11 @@ pub async fn compute_parents_post_state(
                     ) {
                         tracing::warn!("RejectedDeployBuffer add failed: {}", err);
                     }
-                    // Added by DR-116 (gap G6): the same window rule for offered
-                    // envelopes. A failed copy of an identity ends custody even when
-                    // the same merge also rejects a successful copy of it.
-                    let skipped_envelopes = retain_recoverable_rejected_envelopes_for_buffer(
-                        floor_block_number,
-                        s.on_chain_state.shard_conf.deploy_lifespan,
-                        &mut envelopes_to_buffer,
-                    );
-                    if skipped_envelopes > 0 {
-                        tracing::info!(
-                            target: "f1r3fly.casper.recovery",
-                            "RejectedDeployBuffer populate: skipped {} window-closed envelope(s)",
-                            skipped_envelopes
-                        );
-                    }
-                    envelopes_to_buffer.retain(|envelope| match envelope.identity() {
-                        DeployLookupId::V6(deploy_id) => !custody_ended.contains(deploy_id),
-                        _ => true,
-                    });
-                    if !envelopes_to_buffer.is_empty() || !custody_ended.is_empty() {
-                        for envelope in &envelopes_to_buffer {
-                            tracing::info!(
-                                target: "f1r3fly.casper.deploy_lifecycle",
-                                event = "buffer_added",
-                                deploy_sig = %hex::encode(envelope.identity().as_bytes()),
-                                valid_after_block = envelope.body().valid_after_block_number,
-                                floor_block = floor_block_number,
-                                "deploy lifecycle"
-                            );
-                        }
-                        // One lock section: a proposer never reads an entry whose
-                        // custody this merge ends.
-                        match buffer.lock() {
-                            Ok(guard) => {
-                                if !envelopes_to_buffer.is_empty() {
-                                    if let Err(err) = guard.add_envelopes(&envelopes_to_buffer) {
-                                        tracing::warn!(
-                                            "RejectedDeployBuffer add_envelopes failed: {}",
-                                            err
-                                        );
-                                    }
-                                }
-                                for deploy_id in &custody_ended {
-                                    if let Err(err) = guard.remove_envelope_by_id(deploy_id) {
-                                        tracing::warn!(
-                                            "RejectedDeployBuffer remove_envelope_by_id failed: {}",
-                                            err
-                                        );
-                                    }
-                                }
-                            }
-                            Err(_) => {
-                                tracing::warn!(
-                                    "RejectedDeployBuffer lock poisoned; skipping envelope populate"
-                                );
-                            }
-                        }
-                    }
+                    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md
+                    // section 1): the DR-116 envelope buffering (its window rule, the end of
+                    // recovery custody, `add_envelopes` and `remove_envelope_by_id` on the buffer);
+                    // offered recovery retires. Restore:
+                    // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '2500,2557p'
                 }
             }
 
@@ -2672,7 +2434,7 @@ mod backstop_tests {
 
     use super::{
         block_in_base_merge_scope, canonical_dispositions, canonical_won_sigs,
-        merge_scope_backstop_exceeded, populate_rejected_deploy_buffer,
+        floor_pacing_engaged, merge_scope_backstop_exceeded, populate_rejected_deploy_buffer,
         rejected_sig_has_visible_non_source_win, retain_recoverable_rejected_deploys_for_buffer,
         suppress_already_recorded_rejections, MAX_FLOOR_DISTANCE_BLOCKS,
     };
@@ -2749,6 +2511,18 @@ mod backstop_tests {
         // validate rejects), never a silent lossy single-parent substitution.
         assert!(merge_scope_backstop_exceeded(MAX_FLOOR_DISTANCE_BLOCKS + 1));
         assert!(merge_scope_backstop_exceeded(i64::MAX));
+    }
+
+    #[test]
+    fn pacing_engages_before_the_backstop() {
+        let pacing = crate::rust::casper::PROPOSAL_PACING_FLOOR_DISTANCE_DEFAULT;
+        assert!(!floor_pacing_engaged(0, pacing));
+        assert!(!floor_pacing_engaged(pacing, pacing));
+        assert!(floor_pacing_engaged(pacing + 1, pacing));
+        assert!(pacing < MAX_FLOOR_DISTANCE_BLOCKS);
+        assert!((pacing + 1..=MAX_FLOOR_DISTANCE_BLOCKS)
+            .all(|d| floor_pacing_engaged(d, pacing) && !merge_scope_backstop_exceeded(d)));
+        assert_eq!(pacing, MAX_FLOOR_DISTANCE_BLOCKS / 2);
     }
 
     #[test]
@@ -3886,47 +3660,10 @@ mod backstop_tests {
         assert!(boundary.is_empty());
     }
 
-    /// DR-116 (gap G6): a body envelope with the given validity window start.
-    fn body_envelope(
-        valid_after_block_number: i64,
-        time_stamp: i64,
-    ) -> models::rust::deploy_envelope::DeployEnvelope {
-        use crypto::rust::private_key::PrivateKey;
-        use crypto::rust::signatures::signed::Cosigned;
-        let body = models::rust::cost_deploy_data::DeployData {
-            parameters: Vec::new(),
-            term: "Nil".to_string(),
-            language: "rholang".to_string(),
-            time_stamp,
-            valid_after_block_number,
-            shard_id: "root".to_string(),
-            expiration_timestamp: None,
-            authority_presentations: Vec::new(),
-        };
-        let signed = Cosigned::create_single_envelope(
-            body,
-            Box::new(Secp256k1),
-            PrivateKey::from_bytes(&[2; 32]),
-        )
-        .expect("a body envelope signs");
-        models::rust::deploy_envelope::DeployEnvelope::from_body_envelope(signed)
-            .expect("a body envelope encodes")
-    }
-
-    #[test]
-    fn window_open_rejected_envelopes_stay_buffered_and_window_closed_drop() {
-        let open = body_envelope(60, 1);
-        let closed = body_envelope(0, 2);
-        let mut envelopes = vec![open.clone(), closed.clone()];
-        let skipped =
-            super::retain_recoverable_rejected_envelopes_for_buffer(100, 50, &mut envelopes);
-        assert_eq!(skipped, 1);
-        assert_eq!(envelopes, vec![open]);
-        let mut boundary = vec![closed];
-        assert_eq!(
-            super::retain_recoverable_rejected_envelopes_for_buffer(50, 50, &mut boundary),
-            1
-        );
-        assert!(boundary.is_empty());
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+    // F5): the DR-116 helper `body_envelope` and the test
+    // `window_open_rejected_envelopes_stay_buffered_and_window_closed_drop` of the retired envelope
+    // window rule (offered recovery). The deploy window rule stays checked by the test above.
+    // Restore:
+    // git show 14b867d52:casper/src/rust/util/rholang/interpreter_util.rs | sed -n '3889,3931p'
 }

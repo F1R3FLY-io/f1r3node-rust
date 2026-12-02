@@ -14,16 +14,26 @@ use crate::rust::interpreter::compiler::normalize::{
 };
 use crate::rust::interpreter::errors::InterpreterError;
 
+// Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the term takes its declared
+// firing limit `limit` (F:365). The signature was
+// `recognize_signed_term(inner, sig, input, env, parser)`.
 pub fn recognize_signed_term<'ast>(
     inner: &'ast AnnProc<'ast>,
     sig: &'ast Signature<'ast>,
+    limit: Option<u64>,
     input: ProcVisitInputs,
     env: &HashMap<String, Par>,
     parser: &'ast RholangParser<'ast>,
 ) -> Result<ProcVisitOutputs, InterpreterError> {
+    // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the continuation that
+    // the desugaring seals declares the same limit (3c5d4fe4c desugar.rs). It was:
+    // let (core_inner, core_sig): (AnnProc<'ast>, &Signature<'ast>) = match sig {
+    //     Signature::Transfer(s1, s2) => (desugar::lollipop(*inner, s2, parser)?, &**s1),
+    //     core => (desugar::uniform_sign(*inner, core, parser), core),
+    // };
     let (core_inner, core_sig): (AnnProc<'ast>, &Signature<'ast>) = match sig {
-        Signature::Transfer(s1, s2) => (desugar::lollipop(*inner, s2, parser)?, &**s1),
-        core => (desugar::uniform_sign(*inner, core, parser), core),
+        Signature::Transfer(s1, s2) => (desugar::lollipop(*inner, s2, limit, parser)?, &**s1),
+        core => (desugar::uniform_sign(*inner, core, limit, parser), core),
     };
     let (signature, free_map) = signature_to_wire(
         core_sig,
@@ -51,13 +61,20 @@ pub fn recognize_signed_term<'ast>(
         ),
     );
     par.connective_used = par.connective_used || normalized.par.connective_used;
-    let (body, signature) = flatten_nested_signature(normalized.par, signature);
+    // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the flattened term
+    // keeps the limit of the innermost seal. It was:
+    // let (body, signature) = flatten_nested_signature(normalized.par, signature);
+    let (body, signature, firing_limit) =
+        flatten_nested_signature(normalized.par, signature, limit);
     par.cost_signed_terms.push(CostSignedTerm {
         body: Some(body),
         signature: Some(signature),
         // Added by G3 (DR-135, S3b): a signed term of the surface syntax has
         // no held price. Only the reducer makes held terms.
-        held_price: None,
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no term is held. It was:
+        // held_price: None,
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6).
+        firing_limit,
     });
     Ok(ProcVisitOutputs {
         par,
@@ -89,7 +106,15 @@ pub(crate) fn solely_signed(par: &Par) -> Option<&CostSignedTerm> {
     }
 }
 
-fn flatten_nested_signature(par: Par, signature: CostSignature) -> (Par, CostSignature) {
+// Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): a nested term that is the
+// whole body is the innermost seal, so the flattened term takes its limit, declared or not
+// (F:365-366). An outer limit never bounds it. The signature was
+// `fn flatten_nested_signature(par: Par, signature: CostSignature) -> (Par, CostSignature)`.
+fn flatten_nested_signature(
+    par: Par,
+    signature: CostSignature,
+    limit: Option<u64>,
+) -> (Par, CostSignature, Option<u64>) {
     // Changed by G3 (DR-135): the test moved to `solely_signed`.
     // let solely_nested = par.sends.is_empty()
     //     && par.receives.is_empty()
@@ -104,7 +129,9 @@ fn flatten_nested_signature(par: Par, signature: CostSignature) -> (Par, CostSig
     //     && par.cost_signed_terms.len() == 1;
     let solely_nested = solely_signed(&par).is_some();
     if !solely_nested {
-        return (par, signature);
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6). It was:
+        // return (par, signature);
+        return (par, signature, limit);
     }
     let nested = par.cost_signed_terms.into_iter().next().unwrap();
     let nested_signature = nested.signature.unwrap();
@@ -114,7 +141,9 @@ fn flatten_nested_signature(par: Par, signature: CostSignature) -> (Par, CostSig
         })),
     })
     .term;
-    (nested.body.unwrap(), compound)
+    // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6). It was:
+    // (nested.body.unwrap(), compound)
+    (nested.body.unwrap(), compound, nested.firing_limit)
 }
 
 pub fn recognize_token_stack<'ast>(

@@ -192,7 +192,7 @@ Its result needs an explicit correspondence argument before it can support a cla
 | `FundingFifoSearch.v`, `FundingParentEdges.v`, and the residual-graph proof chain | The reference breadth-first search derives a simple positive path or a closed reachable set. Parent operations connect paths to residual updates. | Manual correspondence and selected shared Rust helper proofs do not prove the complete native optimizer or its callers. |
 | `RotatingMonetaryAllocation.v` | List-based allocation proves exact totals, no overdraw, residual bounds, and refunds under the stated capacity premises. | The all-to-all contract does not solve restricted source-to-obligation assignments. |
 | `RotatingMonetaryAllocation.cfg` | The inspected configuration has four payers and capacities from zero through three. | A bounded model-checking result cannot establish all payer counts or machine-integer behavior. |
-| `RotatingFeeSettlement.cfg` | The configuration has three payers, two workers, two transactions, and capacity bound two. | The abstract atomic transition does not by itself establish native cursor, vault, and checkpoint publication. |
+| `RotatingFeeSettlement.cfg` **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `RotatingFeeSettlement` (TLA+) retired with its code. Restore the replaced line: line 195 of `git show 14b867d52:docs/casper/theory/multi-wallet-funding-path-audit.md`. | The configuration has three payers, two workers, two transactions, and capacity bound two. | The abstract atomic transition does not by itself establish native cursor, vault, and checkpoint publication. |
 | `FundingPriceConsent.v` | The required ceiling checks every element of an arbitrary consent list. Its effective ceiling is the minimum of required maxima. | It does not restore signed wire fields or prove that a runtime collected every required consent. |
 | Persistent allowance and consent-publication models | The inspected configurations use three workers and two grants or rights. Consent publication permits one attempt per worker. | These finite explorations do not establish unrestricted ownership histories or native wallet integration. |
 | Native capped-allocation properties | Generated capacity lists contain one through 64 payers. Some properties use the full `u64` range. | These properties cover the capped allocator, not an implemented general minimax optimizer. |
@@ -200,7 +200,7 @@ Its result needs an explicit correspondence argument before it can support a cla
 | Native branch reservation properties | Generated fixed plans contain one through 32 sources and one through eight branches. The oracle checks per-source maxima and refunds. | These checks do not establish client authorization for the larger temporary hold that mutually exclusive restricted branches can require. |
 | Native lollipop desugaring properties | Generated authorities contain one through eight components. Receive forms use one through eight bindings. Explicit and sugared forms must have identical syntax trees and bytes. | Compiler equivalence does not establish runtime funding consent, retained balances, or arbitrary ownership-transfer histories. |
 | Native cursor history properties | Generated histories use two worker slots, three scopes, one through 65 payers per scope, and up to 95 operations. | The property executes an explicit interleaving sequence. It does not execute concurrent native vault mutation. |
-| `atomic_cost_request_is_permutation_invariant` | The property generates amounts for exactly two allocation entries and reverses their order. | It does not cover arbitrary list permutations, repeated custody aliases, or all failing reservation positions. |
+| `atomic_cost_request_is_permutation_invariant` | The property generates amounts for exactly two allocation entries and reverses their order. | It does not cover arbitrary list permutations, repeated custody aliases, or all failing reservation positions. **Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1).** The property retires with `vault_cost_deploy.rs`. Restore: `git restore --source=14b867d52 -- casper/src/rust/util/rholang/costacc/vault_cost_deploy.rs`. |
 | Native joint-fee integration source | Cases cover one, two, and three selected signers, plus two selected members of a three-member envelope. | These examples do not establish every payer count or the complete phlo restoration. This refresh did not rerun them. |
 | `loom_multi_sig_fanout.rs` | Two commit workers and an optional revert worker operate on a mutex-protected shadow PoS map. | This legacy precharge model is not proof of current native SystemVault settlement or arbitrary-payer concurrency. |
 | `loom_vault_byte_reservation.rs` | Shadow counters cover charge races, top-up isolation, and persistent-introduction idempotence. | It does not connect restricted allocation, signed consent, fee cursor publication, and native multi-wallet custody. |
@@ -323,7 +323,7 @@ The following digests identify central proof statements and test sources from th
 | `formal/rocq/cost_accounted_rho/theories/LexicographicMinimax.v` | `9978c42a7c98e9ab62af04cfd6db10778539b37c19df6994c88a79514ffca4c3` |
 | `formal/rocq/cost_accounted_rho/theories/CompleteFundingCandidates.v` | `d9b2d687578fdf300cd5163e787ceaeb09d0bcfc8ef0eef0ba0c430195bdb852` |
 | `formal/tlaplus/cost_accounted_rho/RotatingMonetaryAllocation.cfg` | `01b694c3db06685dce80596d3600d462a4920ee514a74a804402ae9881bc8ecc` |
-| `formal/tlaplus/cost_accounted_rho/RotatingFeeSettlement.cfg` | `193068164e22574213595d7a6f6f7b671640692275697898c89298f465a8862b` |
+| `formal/tlaplus/cost_accounted_rho/RotatingFeeSettlement.cfg` **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `RotatingFeeSettlement` (TLA+) retired with its code. Restore the replaced line: line 326 of `git show 14b867d52:docs/casper/theory/multi-wallet-funding-path-audit.md`. | `193068164e22574213595d7a6f6f7b671640692275697898c89298f465a8862b` |
 | `rholang/src/rust/interpreter/accounting/monetary_allocation/tests.rs` | `8f068852c3b349c8aba8ac979b3f88b6c7cbd3ee0d58fe8305cc29eae1458926` |
 | `rholang/src/rust/interpreter/accounting/monetary_allocation/cursor/tests.rs` | `feb92f296a7d468ada0aa6dbd5f41c10777e7f5ea0a47fa3fedb96105198be31` |
 | `rholang/tests/loom_multi_sig_fanout.rs` | `a47feb06cf58dbc8ead15c665da20cb45215fd829bfdde9a6c9031bf221ab7f3` |
@@ -501,7 +501,7 @@ Its successful example reserves 100 and 200, burns 60 and 120, and pays fees of 
 The test checks payer losses of 70 and 140, recipient credit of 30, and rollback after a later reservation failure.
 It does not construct a jointly signed deploy or test allocation fairness.
 
-The existing `atomic_cost_request_is_permutation_invariant` property also generates exactly two entries.
+The existing `atomic_cost_request_is_permutation_invariant` property also generates exactly two entries. **Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1).** The property retires with `vault_cost_deploy.rs`. Restore: `git restore --source=14b867d52 -- casper/src/rust/util/rholang/costacc/vault_cost_deploy.rs`.
 This is a test-coverage bound, not a demonstrated two-entry limit in `ApplyCostDeploy`.
 The list implementation needs generated arity, alias, role, permutation, and failure-position coverage under the planned payer cap.
 
@@ -534,7 +534,7 @@ The user did not authorize treating an unspecified rent policy as an implemented
 
 ### NPA-9: Atomic settlement proves transfer conservation, not fee selection
 
-[`AtomicVaultSettlementRefinement.tla`](../../../formal/tlaplus/cost_accounted_rho/AtomicVaultSettlementRefinement.tla) accepts `RealizedFee` as a deployment-to-payer map.
+`AtomicVaultSettlementRefinement.tla` accepts `RealizedFee` as a deployment-to-payer map. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `AtomicVaultSettlementRefinement` (TLA+ and Rocq) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/multi-wallet-funding-path-audit.md | sed -n '537,537p'`.
 The model parameterizes the payer set rather than limiting the definition to two wallets.
 Its bound assumption requires each supplied fee, compute burn, and byte burn to fit the supplied reservation.
 It does not derive the fee map from a separate total monetary obligation.
@@ -544,13 +544,13 @@ It therefore checks transfer conservation even when the supplied map contains an
 `ReplayMatchesFinalizedState` checks equality against that same supplied map.
 These invariants cannot distinguish the observed per-signer fee from the required one-total-fee policy.
 
-The [model-checking fixture](../../../formal/tlaplus/cost_accounted_rho/MCAtomicVaultSettlementRefinement.tla) supplies one fee unit from Alice for each deployment.
+The model-checking fixture supplies one fee unit from Alice for each deployment. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `AtomicVaultSettlementRefinement` (TLA+ and Rocq) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/multi-wallet-funding-path-audit.md | sed -n '547,547p'`.
 That fixture does not construct authenticated compound funding or exercise its fee allocator.
 This is a model-to-implementation coverage gap, not evidence that the conservation invariant is false.
 The initial inspection did not rerun the model checker.
 The subsequent formal boundary control below tests this gap directly.
 
-[`AtomicVaultSettlementRefinement.v`](../../../formal/rocq/cost_accounted_rho/theories/AtomicVaultSettlementRefinement.v) likewise accepts `fee` as a natural-number input.
+`AtomicVaultSettlementRefinement.v` likewise accepts `fee` as a natural-number input. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `AtomicVaultSettlementRefinement` (TLA+ and Rocq) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/multi-wallet-funding-path-audit.md | sed -n '553,553p'`.
 `native_apply_refines_reserve_then_settle` proves agreement with reservation and settlement arithmetic for that input.
 `native_apply_success_is_visible_and_conserving` proves the supplied fee is accounted for without changing canonical value.
 Neither theorem derives that input from signer membership, a price schedule, or an independent fee obligation.
@@ -560,7 +560,7 @@ It must not replace authority conservation with monetary conservation or remove 
 
 #### Checked fee-obligation boundary control
 
-[`FeeObligationBoundary.tla`](../../../formal/tlaplus/cost_accounted_rho/FeeObligationBoundary.tla) extends the existing atomic settlement model without changing its transitions.
+`FeeObligationBoundary.tla` extends the existing atomic settlement model without changing its transitions. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeObligationBoundary` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/multi-wallet-funding-path-audit.md | sed -n '563,563p'`.
 The wrapper supplies fee maps and an independent monetary obligation.
 It does not implement a new allocator or select the future residual policy.
 The valid example assigns the supplied fee to one eligible payer solely to test the independent invariant.
@@ -574,9 +574,9 @@ The independent fee obligation is one unit per deployment.
 
 | Configuration | Supplied fee map | Checked result |
 | --- | --- | --- |
-| `FeeObligationBoundary.cfg` | One unit from the example payer per deployment | All inherited invariants and `FeeMatchesIndependentObligation` hold. |
-| `FeeObligationBoundaryConservationOnly.cfg` | One unit from each selected payer per deployment | All inherited invariants hold. `PerSignerExcessRemainsConserved` also holds. |
-| `FeeObligationBoundaryMultipliedUnsafe.cfg` | The same per-signer map | `FeeMatchesIndependentObligation` fails at aggregate settlement. |
+| `FeeObligationBoundary.cfg` **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeObligationBoundary` (TLA+) retired with its code. Restore the replaced line: line 577 of `git show 14b867d52:docs/casper/theory/multi-wallet-funding-path-audit.md`. | One unit from the example payer per deployment | All inherited invariants and `FeeMatchesIndependentObligation` hold. |
+| `FeeObligationBoundaryConservationOnly.cfg` **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeObligationBoundary` (TLA+) retired with its code. Restore the replaced line: line 578 of `git show 14b867d52:docs/casper/theory/multi-wallet-funding-path-audit.md`. | One unit from each selected payer per deployment | All inherited invariants hold. `PerSignerExcessRemainsConserved` also holds. |
+| `FeeObligationBoundaryMultipliedUnsafe.cfg` **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeObligationBoundary` (TLA+) retired with its code. Restore the replaced line: line 579 of `git show 14b867d52:docs/casper/theory/multi-wallet-funding-path-audit.md`. | The same per-signer map | `FeeMatchesIndependentObligation` fails at aggregate settlement. |
 
 The counterexample credits six units to the recipient instead of two.
 Each selected wallet falls from two units to zero.
@@ -593,8 +593,8 @@ The finite checked instance does not prove correctness for every payer count.
 The formal gate now registers both positive checks and the exact expected refutation:
 
 ```bash
-TLC_HEAP=512m TLC_RSS=1G TLC_WORKERS=1 \
-  bash scripts/check-cost-accounted-rho-tla-invariants.sh --filter FeeObligationBoundary
+# Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): FeeObligationBoundary (TLA+) retired with its code, so this filter selects nothing. Restore: git show 14b867d52:docs/casper/theory/multi-wallet-funding-path-audit.md | sed -n '596,597p'. It was:
+#   TLC_HEAP=512m TLC_RSS=1G TLC_WORKERS=1 bash scripts/check-cost-accounted-rho-tla-invariants.sh --filter FeeObligationBoundary
 ```
 
 The focused gate passed all three checks on September 9, 2026.

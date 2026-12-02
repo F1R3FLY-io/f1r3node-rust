@@ -29,6 +29,7 @@ use models::rust::sorted_par_hash_set::SortedParHashSet;
 use models::rust::sorted_par_map::SortedParMap;
 use models::rust::utils::union;
 use rspace_plus_plus::rspace::history::Either;
+use shared::rust::stack::with_stack_headroom;
 
 use super::accounting::costs::Cost;
 use super::env::Env;
@@ -358,7 +359,11 @@ impl Substitute {
                 env,
             )?),
             // Added by G3 (DR-135, S3b): a held term keeps its held price.
-            held_price: term.held_price,
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no term is held. It was:
+            // held_price: term.held_price,
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 6; step 6): the substituted
+            // term keeps its firing limit.
+            firing_limit: term.firing_limit,
         })
     }
 
@@ -589,6 +594,23 @@ impl SubstituteTrait<Par> for Substitute {
         depth: i32,
         env: &Env<Par>,
     ) -> Result<Par, InterpreterError> {
+        with_stack_headroom(|| self.substitute_par_level(term, depth, env))
+    }
+
+    fn substitute(&self, term: Par, depth: i32, env: &Env<Par>) -> Result<Par, InterpreterError> {
+        self.substitute_no_sort(term, depth, env)
+            .map(|p| ParSortMatcher::sort_match(&p))
+            .map(|st| st.term)
+    }
+}
+
+impl Substitute {
+    fn substitute_par_level(
+        &self,
+        term: Par,
+        depth: i32,
+        env: &Env<Par>,
+    ) -> Result<Par, InterpreterError> {
         let exprs = self.sub_exp(term.exprs, depth, env)?;
         let connectives = self.sub_conn(term.connectives, depth, env)?;
         let sends = self.substitute_all_no_sort(term.sends, depth, env)?;
@@ -628,12 +650,6 @@ impl SubstituteTrait<Par> for Substitute {
                 cost_stacks,
             }),
         ))
-    }
-
-    fn substitute(&self, term: Par, depth: i32, env: &Env<Par>) -> Result<Par, InterpreterError> {
-        self.substitute_no_sort(term, depth, env)
-            .map(|p| ParSortMatcher::sort_match(&p))
-            .map(|st| st.term)
     }
 }
 
@@ -1660,13 +1676,17 @@ fn set_bits_until(bits: Vec<u8>, until: i32) -> Vec<u8> {
 mod tests {
     use models::rust::utils::{new_boundvar_par, new_freevar_par, new_gint_par};
     use prost::Message;
-    // Added by the dev merge of 2026-11-18 (DR-138 item 22): the held price is a 32-byte U256 (D4).
-    use shared::rust::u256::U256;
 
+    // Added by the dev merge of 2026-11-18 (DR-138 item 22): the held price is a 32-byte U256 (D4).
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no test builds a held price.
+    // It was:
+    // use shared::rust::u256::U256;
     use super::*;
     // Added by the dev merge of 2026-11-18 (DR-138 item 22): the stored form of the held price
     // (D4).
-    use crate::rust::interpreter::accounting::authority::stored_price_bytes;
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no test builds a held price.
+    // It was:
+    // use crate::rust::interpreter::accounting::authority::stored_price_bytes;
     use crate::rust::interpreter::accounting::RuntimeBudget;
     use crate::rust::interpreter::metering::MeteredMachine;
 
@@ -2346,44 +2366,8 @@ mod tests {
         assert_eq!(deep.exprs, bound(0).exprs);
     }
 
-    /// Added by G3 (DR-135, S3b): substitution keeps the held price of a held
-    /// term, in the sorting and in the non-sorting form.
-    #[test]
-    fn substitution_keeps_the_held_price() {
-        let substitute = substitute_instance();
-        let env = env_with(gint(42));
-        let held = Par {
-            cost_signed_terms: vec![CostSignedTerm {
-                body: Some(bound(0)),
-                signature: Some(CostSignature {
-                    value: Some(CostSignatureValue::Ground(vec![7])),
-                }),
-                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256
-                // (D1), so the literal amounts widen. It was: `held_price: Some(11),`
-                held_price: Some(stored_price_bytes(U256::from_u64(11))),
-            }],
-            ..Default::default()
-        };
-        let unsorted: Par = substitute
-            .substitute_no_sort(held.clone(), 0, &env)
-            .expect("the held term substitutes");
-        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the held price is stored as 32
-        // bytes (D4).
-        // assert_eq!(unsorted.cost_signed_terms[0].held_price, Some(11));
-        assert_eq!(
-            unsorted.cost_signed_terms[0].held_price,
-            Some(stored_price_bytes(U256::from_u64(11)))
-        );
-        assert_eq!(unsorted.cost_signed_terms[0].body, Some(gint(42)));
-        let sorted: Par = substitute
-            .substitute_and_charge(held, 0, &env)
-            .expect("the held term substitutes");
-        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the held price is stored as 32
-        // bytes (D4).
-        // assert_eq!(sorted.cost_signed_terms[0].held_price, Some(11));
-        assert_eq!(
-            sorted.cost_signed_terms[0].held_price,
-            Some(stored_price_bytes(U256::from_u64(11)))
-        );
-    }
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no term is held, so no
+    // substitution keeps a held price (`substitution_keeps_the_held_price`). Restore (the
+    // pre-merge text):
+    // git show 14b867d52:rholang/src/rust/interpreter/substitute.rs | sed -n '2349,2388p'
 }

@@ -1,5 +1,8 @@
 #[cfg(test)]
 use std::cmp::Ordering;
+// Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended): the mark of a live
+// operation that the record leaves out.
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 // Changed by DR-132 (D2-B): the change helper takes the state guard, and the
 // drop paths tolerate a poisoned lock.
 // use std::sync::{Arc, Mutex};
@@ -16,6 +19,9 @@ use thiserror::Error;
 
 use super::{CheckedNativeOperationTrace, InterpreterError, NativeOperationRecord};
 use crate::rust::interpreter::accounting::byte_receipts::ByteObservation;
+// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (a) and
+// (c)): the live firing scope of an attempt.
+use crate::rust::interpreter::accounting::firing;
 use crate::rust::interpreter::accounting::native_phlo_rules::{
     NativeBudgetReplayDecision, NativeBudgetTraceError,
 };
@@ -25,6 +31,13 @@ use crate::rust::interpreter::accounting::native_runtime::replay_authority::{
     ReplayAuthorityBinding, ReplayAuthorityObservation, ReplayAuthorityPublication,
 };
 use crate::rust::interpreter::accounting::native_runtime::NativeObservationLink;
+// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)): the
+// fold's verdicts and the note of a rejected scope step.
+use crate::rust::interpreter::accounting::native_runtime::{
+    note_scope_rejection, ReplayFiringVerdicts,
+};
+// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): the mark of a deferred run.
+use crate::rust::interpreter::accounting::native_runtime::{precharged_mark, take_precharged};
 use crate::rust::interpreter::accounting::RuntimeBudget;
 
 mod state;
@@ -41,6 +54,9 @@ mod observations;
 mod evidence;
 // Added by G3 (DR-135, S6): the owner checks of native replay.
 mod owners;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a): the
+// checks of a recorded evidence limit.
+mod limit;
 pub use evidence::NativeReplayAccountingSnapshot;
 use progress::{Registration, ReplayProgress, WaitDecision};
 pub use rspace_plus_plus::rspace::replay_rspace::native_epoch::NativeReplayOutcome;
@@ -77,6 +93,11 @@ pub enum NativeReplayError {
     Outcome,
     #[error("native replay has incomplete operations")]
     Incomplete,
+    /// Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended): a live operation had
+    /// no row, and the record names no limit, so the record leaves the operation out. The
+    /// completion checks fail with this error.
+    #[error("native replay met an operation that the record leaves out, with no recorded limit")]
+    Unrecorded,
     #[error("native replay budget observation is absent, repeated, or out of order")]
     Stage,
     #[error("native replay observation construction failed: {0}")]
@@ -99,6 +120,33 @@ pub enum NativeReplayError {
     /// budget after the COMM (A5).
     #[error("native replay COMM leaves its transferee without budget")]
     Transferee,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    /// the recorded evidence limit differs from the replayed run: the recomputed evidence exceeds
+    /// the limits, or the named event fits, never occurs, or has no justification.
+    #[error("native replay evidence limit differs from the replayed run")]
+    Limit,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    /// the stage has no recorded counterpart, because the recorded limit refused it. The ticket
+    /// reports it as `NativeReplayDecision::LimitRefused`.
+    #[error("native replay stage was refused by the recorded evidence limit")]
+    LimitRefused,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3, S4): no deferral row matches
+    /// the live deferral, or a run row and the live run of a deferred operation disagree on its
+    /// deferral row.
+    #[error("native replay deferral or run row differs from the live deferral")]
+    Deferral,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; point 5): the firing field of a
+    /// consumed COMM attempt differs from the plan of the live tuple (rev1 :662-666).
+    #[error("native replay firing plan differs from the recorded firing field")]
+    FiringPlan,
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)):
+    /// the live firing scope of an attempt differs from its recorded scope flag.
+    #[error("native replay firing scope differs from the recorded scope flag")]
+    Scope,
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)):
+    /// a live firing finished with another verdict than the fold of its record.
+    #[error("native replay firing verdict differs from the fold of its record")]
+    FiringVerdict,
 }
 
 impl From<LedgerError> for NativeReplayError {
@@ -130,6 +178,12 @@ struct ReplayInner {
     /// Added by DR-132 (D1-A): each slot with its recorded source and its
     /// journal position, sorted by source and then by journal position.
     source_index: Vec<(NativeOperationSource, u32, u32)>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): each deferral row with its
+    /// source, its firing, its journal position and its slot, sorted in that order.
+    deferral_index: Vec<(NativeOperationSource, usize, u32, u32)>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): for each journal row, the
+    /// slot of the run row that names it.
+    run_slots: Vec<Option<u32>>,
     retry_predecessors: Vec<[Option<usize>; 2]>,
     changed: tokio::sync::Notify,
     /// Added by DR-132 (D2-B): the live tasks and the parked waiters of the
@@ -138,6 +192,26 @@ struct ReplayInner {
     /// Added by G3 (DR-135, S6): the owner checks of a member with owner
     /// funding, which the runtime binding sets (`bind_runtime`).
     owners: Option<owners::ReplayOwnerChecks>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    /// the evidence terms of the runtime binding, with the evidence that replay recomputed from the
+    /// record (`bind_runtime`).
+    evidence: Option<limit::ReplayEvidenceTerms>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    /// the source of a refused start that met a named `Start`.
+    // Changed by the ca-canary merge of 2026-11-28 (ruling 1 of 10:32 UTC; step 6; S4): with
+    // whether the refused start was the run of a deferred operation, whose start counts the index
+    // of its introduction tag 3. It was:
+    // refused_start: Mutex<Option<NativeOperationSource>>,
+    refused_start: Mutex<Option<(NativeOperationSource, bool)>>,
+    /// Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended): whether a live
+    /// operation met the `None` arm of `unrecorded` or `unrecorded_deferral`: it had no row, and
+    /// the record names no limit. The completion checks then fail with `Unrecorded`. The mark
+    /// stays set across a restore, as `refused_start` does.
+    unrecorded: AtomicBool,
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)):
+    /// the fold's firing verdicts, which the runtime binding sets and binds to the runtime
+    /// (`bind_runtime`), so that each live firing checks its verdict when it finishes.
+    firing_verdicts: Option<Arc<ReplayFiringVerdicts>>,
 }
 
 #[derive(Clone)]
@@ -163,6 +237,17 @@ pub struct NativeReplayReservation {
     /// Added by G3 (DR-135, S6): the refusals of the row that the operation
     /// verified, in their order (R7).
     verified_refusals: usize,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    /// the binds k of the row, from its start (`authenticate_footprint`): a consume's bind count,
+    /// or the largest join group of a produce's channel.
+    binds: usize,
+    /// Added by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 common part item 3,
+    /// rule RC): the consultations of the channel that the Stored check of this operation walks
+    /// now (`settle_channel`).
+    owner_buffer: crate::rust::interpreter::accounting::owner_funding::OwnerChannelBuffer,
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 2 (b)):
+    /// whether the reserved row is a deferral row (`reserve_deferral`).
+    deferral: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -230,12 +315,53 @@ fn compare_path(actual: &CausalPath, expected: &[(u64, u64)]) -> Ordering {
     order
 }
 
+/// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 2 (b)): the
+/// firing key of a recorded deferral row whose precharge was not granted. Such a row completed
+/// `Rejected` with an empty footprint and no predecessors, which only a deferral row has, and
+/// either its introduction is a denied attempt with the scope flag f, whose key is f, or the
+/// recorded limit refused its introduction, whose firing the row does not record
+/// (`ANY_FIRING`). Every other row has none.
+fn ungranted_deferral(
+    row: &NativeOperationRecord,
+    recording: &crate::rust::interpreter::accounting::NativeBudgetRecording,
+) -> Option<usize> {
+    if row.completion != RSpaceOperationCompletion::Rejected
+        || !row.footprint.is_empty()
+        || !row.predecessors.is_empty()
+    {
+        return None;
+    }
+    match row.introduction {
+        Some(NativeObservationLink::Attempt(index)) => recording
+            .attempts
+            .get(index)
+            .filter(|attempt| !attempt.granted)
+            .and_then(|attempt| attempt.scope),
+        None if recording.limit.is_some() => Some(ANY_FIRING),
+        Some(NativeObservationLink::Retry(_) | NativeObservationLink::Precharged(_)) | None => None,
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 2 (b)): the
+/// firing key of a deferral row that the recorded limit truncated before its introduction. No
+/// attempt index reaches it.
+const ANY_FIRING: usize = usize::MAX;
+
 fn accepted_owner(
     link: NativeObservationLink,
     trace: &CheckedNativeOperationTrace,
     attempt_owners: &[Option<usize>],
     journal_slots: &[usize],
 ) -> Result<Option<usize>, NativeReplayError> {
+    // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): a run row waits for its
+    // deferral row, whose introduction it resolves.
+    if let NativeObservationLink::Precharged(deferral) = link {
+        return Ok(Some(
+            *journal_slots
+                .get(deferral)
+                .ok_or(NativeReplayError::Stage)?,
+        ));
+    }
     let NativeObservationLink::Retry(index) = link else {
         return Ok(None);
     };
@@ -267,9 +393,14 @@ impl CheckedNativeOperationTrace {
         let attempts = self.journal.recording.attempts.len();
         let mut attempt_owners = vec![None; attempts];
         for (journal, row) in self.journal.operations.iter().enumerate() {
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7): a truncated row lacks a link. It was:
+            // for link in [
+            //     Some(row.introduction),
+            //     row.comm.as_ref().map(|comm| comm.observation),
+            // ]
             for link in [
-                Some(row.introduction),
-                row.comm.as_ref().map(|comm| comm.observation),
+                row.introduction,
+                row.comm.as_ref().and_then(|comm| comm.observation),
             ]
             .into_iter()
             .flatten()
@@ -285,14 +416,27 @@ impl CheckedNativeOperationTrace {
         for slot in 0..count {
             let row = self.operation(slot).ok_or(NativeReplayError::Stage)?;
             let position = self.journal_index(slot).ok_or(NativeReplayError::Stage)?;
-            let introduction =
-                accepted_owner(row.introduction, &self, &attempt_owners, &journal_slots)?;
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7): a truncated row lacks a link. It was:
+            // let introduction =
+            //     accepted_owner(row.introduction, &self, &attempt_owners, &journal_slots)?;
+            // let comm = row
+            //     .comm
+            //     .as_ref()
+            //     .map(|comm| {
+            //         accepted_owner(comm.observation, &self, &attempt_owners, &journal_slots)
+            //     })
+            //     .transpose()?
+            //     .flatten();
+            let introduction = row
+                .introduction
+                .map(|link| accepted_owner(link, &self, &attempt_owners, &journal_slots))
+                .transpose()?
+                .flatten();
             let comm = row
                 .comm
                 .as_ref()
-                .map(|comm| {
-                    accepted_owner(comm.observation, &self, &attempt_owners, &journal_slots)
-                })
+                .and_then(|comm| comm.observation)
+                .map(|link| accepted_owner(link, &self, &attempt_owners, &journal_slots))
                 .transpose()?
                 .flatten();
             if [introduction, comm].into_iter().flatten().any(|owner| {
@@ -326,18 +470,61 @@ impl CheckedNativeOperationTrace {
         //     .map(|row| row.occurrence.path.depth())
         //     .max()
         //     .unwrap_or(0);
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3, S4): a deferral row is
+        // found by its source and firing, apart from the other rows, and a run row by its
+        // deferral row. It was:
+        // let mut source_index = Vec::with_capacity(count);
+        // for slot in 0..count {
+        //     let row = self.operation(slot).ok_or(NativeReplayError::Stage)?;
+        //     let journal = self.journal_index(slot).ok_or(NativeReplayError::Stage)?;
+        //     source_index.push((
+        //         row.source.clone(),
+        //         u32::try_from(journal).map_err(|_| NativeReplayError::Stage)?,
+        //         u32::try_from(slot).map_err(|_| NativeReplayError::Stage)?,
+        //     ));
+        // }
         let mut source_index = Vec::with_capacity(count);
+        let mut deferral_index = Vec::new();
+        let mut run_slots = vec![None; count];
         for slot in 0..count {
             let row = self.operation(slot).ok_or(NativeReplayError::Stage)?;
             let journal = self.journal_index(slot).ok_or(NativeReplayError::Stage)?;
-            source_index.push((
-                row.source.clone(),
-                u32::try_from(journal).map_err(|_| NativeReplayError::Stage)?,
-                u32::try_from(slot).map_err(|_| NativeReplayError::Stage)?,
-            ));
+            let journal_key = u32::try_from(journal).map_err(|_| NativeReplayError::Stage)?;
+            let slot_key = u32::try_from(slot).map_err(|_| NativeReplayError::Stage)?;
+            if let Some(NativeObservationLink::Precharged(deferral)) = row.introduction {
+                *run_slots
+                    .get_mut(deferral)
+                    .ok_or(NativeReplayError::Stage)? = Some(slot_key);
+            }
+            // Changed by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 2
+            // (b)): a deferral row whose precharge was not granted is found as a deferral row too,
+            // by its source and the firing of its denied precharge, or, when the recorded limit
+            // refused the precharge, by its source alone. It was:
+            // match row.completion {
+            //     RSpaceOperationCompletion::Deferred { firing } => {
+            //         deferral_index.push((row.source.clone(), firing, journal_key, slot_key));
+            //     }
+            //     _ => source_index.push((row.source.clone(), journal_key, slot_key)),
+            // }
+            match (
+                row.completion,
+                ungranted_deferral(row, &self.journal.recording),
+            ) {
+                (RSpaceOperationCompletion::Deferred { firing }, _) | (_, Some(firing)) => {
+                    deferral_index.push((row.source.clone(), firing, journal_key, slot_key));
+                }
+                _ => source_index.push((row.source.clone(), journal_key, slot_key)),
+            }
         }
         sort(&mut source_index, |left, right| {
             Ok(left.0.cmp(&right.0).then(left.1.cmp(&right.1)))
+        })?;
+        sort(&mut deferral_index, |left, right| {
+            Ok(left
+                .0
+                .cmp(&right.0)
+                .then(left.1.cmp(&right.1))
+                .then(left.2.cmp(&right.2)))
         })?;
         let total = self.journal.total();
         Ok(NativeOperationReplay {
@@ -348,11 +535,23 @@ impl CheckedNativeOperationTrace {
                 state: Mutex::new(ReplayState::new(slots, undo, total)),
                 journal_slots,
                 source_index,
+                // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3, S4).
+                deferral_index,
+                run_slots,
                 retry_predecessors,
                 changed: tokio::sync::Notify::new(),
                 progress: ReplayProgress::new(),
                 // Added by G3 (DR-135, S6): the runtime binding sets them.
                 owners: None,
+                // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay
+                // step 5a): the runtime binding sets them.
+                evidence: None,
+                refused_start: Mutex::new(None),
+                // Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended).
+                unrecorded: AtomicBool::new(false),
+                // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2,
+                // Point 1 (c)): the runtime binding sets them.
+                firing_verdicts: None,
             }),
         })
     }
@@ -378,12 +577,54 @@ impl NativeOperationReplay {
     // }
     fn bind_runtime(mut self, budget: RuntimeBudget) -> Result<Self, NativeReplayError> {
         let owners = owners::ReplayOwnerChecks::bind(&budget, &self.inner.trace)?;
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+        // the evidence terms of the configuration are read before the binding marks it bound.
+        let evidence = limit::ReplayEvidenceTerms::read(&budget);
+        // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)):
+        // the fold's firing verdicts, bound to the runtime before the binding marks it bound.
+        let firing_verdicts = self
+            .inner
+            .trace
+            .journal()
+            .budget_evidence()
+            .owner()
+            .map(|fold| Arc::new(ReplayFiringVerdicts::new(fold.firing_verdicts())));
+        if let Some(verdicts) = firing_verdicts.as_ref() {
+            budget.bind_firing_verdicts(Arc::clone(verdicts))?;
+        }
         let binding =
             ReplayAuthorityBinding::new(budget, self.inner.trace.journal.recording.session)?;
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+        // check 2, `used` recomputed from the record is within the limits.
+        let evidence = evidence?.check(&self.inner.trace)?;
         let inner = Arc::get_mut(&mut self.inner).ok_or(NativeReplayError::Busy)?;
         inner.authority = Some(binding);
         inner.owners = owners;
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a).
+        inner.evidence = Some(evidence);
+        // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)).
+        inner.firing_verdicts = firing_verdicts;
         Ok(self)
+    }
+
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)):
+    /// a live firing that finished with another verdict than the fold's fails the replay
+    /// (`FiringVerdict`).
+    fn check_firing_verdicts(&self) -> Result<(), NativeReplayError> {
+        match self.inner.firing_verdicts.as_deref() {
+            Some(verdicts) if verdicts.mismatch() => Err(NativeReplayError::FiringVerdict),
+            _ => Ok(()),
+        }
+    }
+
+    /// Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended): a live operation
+    /// that the record leaves out, with no recorded limit, fails the replay (`Unrecorded`). The
+    /// `None` arms of `unrecorded` and `unrecorded_deferral` set the mark.
+    fn check_unrecorded(&self) -> Result<(), NativeReplayError> {
+        match self.inner.unrecorded.load(AtomicOrdering::Acquire) {
+            true => Err(NativeReplayError::Unrecorded),
+            false => Ok(()),
+        }
     }
     #[cfg(test)]
     pub fn completed_usage(&self) -> u64 {
@@ -415,6 +656,14 @@ impl NativeOperationReplay {
             usage: 0,
             // Added by G3 (DR-135, S6).
             verified_refusals: 0,
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step
+            // 5a).
+            binds: 0,
+            // Added by the ca-canary merge of 2026-11-28 (group C, option G; rule RC).
+            owner_buffer: Default::default(),
+            // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 2
+            // (b)): `reserve_deferral` sets it.
+            deferral: false,
         }
     }
 
@@ -540,6 +789,21 @@ impl NativeOperationReplay {
     #[cfg(test)]
     pub(crate) fn progress_counts(&self) -> (u64, u64) { self.inner.progress.counts() }
 
+    /// Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended): whether the slot is
+    /// completed. The ledger tests read it in place of a probe reservation, because a probe is a
+    /// live operation without a row, which marks the replay.
+    #[cfg(test)]
+    pub(crate) fn slot_completed(&self, slot: usize) -> bool {
+        matches!(
+            self.inner
+                .state
+                .lock()
+                .expect("native replay state")
+                .slot(slot),
+            Some(SlotState::Completed)
+        )
+    }
+
     /// Added by DR-132 (D2-B): poisons the state lock, as a task that panics
     /// while it holds the lock does.
     #[cfg(test)]
@@ -557,6 +821,64 @@ impl NativeOperationReplay {
     // under the same lock as the reservation.
     // let slot = self.current_slot(source)?;
     // let mut state = self.inner.state.lock().expect("native replay state");
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): reserves the first
+    /// available deferral row of the live `source` in the firing `firing`, in journal order. A
+    /// deferral row has no predecessors, so it is ready at once. Without one, the live deferral is
+    /// unrecorded: its start is named under the deferred-start domain.
+    pub(crate) fn reserve_deferral(
+        &self,
+        source: RSpaceOperationSource<'_>,
+        firing: usize,
+    ) -> Result<Option<NativeReplayReservation>, NativeReplayError> {
+        let live = Self::live_source(source)?;
+        self.counted()?;
+        let mut state = self.inner.state.lock().expect("native replay state");
+        state.open().map_err(NativeReplayError::from)?;
+        let index = &self.inner.deferral_index;
+        // Changed by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 2
+        // (b)): the first available row in journal order among the rows of the source in the
+        // firing and the rows of the source whose precharge the recorded limit refused. It was:
+        // let start = index.partition_point(|(recorded, recorded_firing, _, _)| {
+        //     (recorded, *recorded_firing) < (&live, firing)
+        // });
+        // let slot = index[start..]
+        //     .iter()
+        //     .take_while(|(recorded, recorded_firing, _, _)| {
+        //         recorded == &live && *recorded_firing == firing
+        //     })
+        //     .map(|(_, _, _, slot)| *slot as usize)
+        //     .find(|slot| state.slot(*slot) == Some(SlotState::Available))
+        //     .ok_or_else(|| self.unrecorded_deferral(&live))?;
+        let first_available = |key: usize| {
+            let start = index.partition_point(|(recorded, recorded_firing, _, _)| {
+                (recorded, *recorded_firing) < (&live, key)
+            });
+            index[start..]
+                .iter()
+                .take_while(|(recorded, recorded_firing, _, _)| {
+                    recorded == &live && *recorded_firing == key
+                })
+                .find(|(_, _, _, slot)| state.slot(*slot as usize) == Some(SlotState::Available))
+                .map(|(_, _, journal, slot)| (*journal, *slot as usize))
+        };
+        let slot = [first_available(firing), first_available(ANY_FIRING)]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|(_, slot)| slot)
+            .ok_or_else(|| self.unrecorded_deferral(&live))?;
+        let Some(serial) = state.reserve_ready(slot, self.predecessors(slot))? else {
+            return Ok(None);
+        };
+        drop(state);
+        let mut reservation = self.reservation(slot, serial);
+        reservation.authenticate_footprint::<()>(&[], &[])?;
+        // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 2
+        // (b)): the introduction of a deferral row is tested with completion 4, as play tests it.
+        reservation.deferral = true;
+        Ok(Some(reservation))
+    }
+
     fn reserve_ready(
         &self,
         source: RSpaceOperationSource<'_>,
@@ -588,26 +910,78 @@ impl NativeOperationReplay {
     /// the prefix takes at most two steps. A source that no row records is
     /// `Source`. A recorded source whose rows are all taken is `Unavailable`,
     /// as a taken slot was under the name lookup.
+    /// Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended): with no recorded
+    /// limit, an operation with no row fails with `Source` (`Unavailable`, `Deferral`) and marks
+    /// the replay; the completion check then fails (`Unrecorded`).
     fn select_slot(
         &self,
         state: &ReplayState,
         live: &NativeOperationSource,
     ) -> Result<usize, NativeReplayError> {
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): the live run of a deferred
+        // operation takes the run row that names its deferral row.
+        if let Some(deferral) = precharged_mark() {
+            let slot = self
+                .inner
+                .run_slots
+                .get(deferral)
+                .copied()
+                .flatten()
+                .map(|slot| slot as usize)
+                .ok_or_else(|| self.unrecorded(live, NativeReplayError::Deferral))?;
+            if self.inner.trace.operation(slot).map(|row| &row.source) != Some(live) {
+                return Err(NativeReplayError::Deferral);
+            }
+            return match state.slot(slot) {
+                Some(SlotState::Available) => Ok(slot),
+                _ => Err(self.unrecorded(live, NativeReplayError::Unavailable)),
+            };
+        }
         let index = &self.inner.source_index;
         let start = index.partition_point(|(source, _, _)| source < live);
         let end = start + index[start..].partition_point(|(source, _, _)| source == live);
         let candidates = &index[start..end];
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step
+        // 5a): under a recorded limit, an operation with no row is refused at once (`unrecorded`).
+        // It was:
+        // if candidates.is_empty() {
+        //     return Err(NativeReplayError::Source);
+        // }
         if candidates.is_empty() {
-            return Err(NativeReplayError::Source);
+            return Err(self.unrecorded(live, NativeReplayError::Source));
         }
         let open = candidates.partition_point(|(_, _, slot)| {
             state.slot(*slot as usize) == Some(SlotState::Completed)
         });
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step
+        // 5a): under a recorded limit, an operation whose rows are all taken is refused at once
+        // (`unrecorded`). It was:
+        // candidates[open..]
+        //     .iter()
+        //     .map(|(_, _, slot)| *slot as usize)
+        //     .find(|slot| state.slot(*slot) == Some(SlotState::Available))
+        //     .ok_or(NativeReplayError::Unavailable)
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): an unmarked operation
+        // never takes a run row. It was:
+        // candidates[open..]
+        //     .iter()
+        //     .map(|(_, _, slot)| *slot as usize)
+        //     .find(|slot| state.slot(*slot) == Some(SlotState::Available))
+        //     .ok_or_else(|| self.unrecorded(live, NativeReplayError::Unavailable))
         candidates[open..]
             .iter()
             .map(|(_, _, slot)| *slot as usize)
-            .find(|slot| state.slot(*slot) == Some(SlotState::Available))
-            .ok_or(NativeReplayError::Unavailable)
+            .find(|slot| {
+                state.slot(*slot) == Some(SlotState::Available)
+                    && !matches!(
+                        self.inner
+                            .trace
+                            .operation(*slot)
+                            .and_then(|row| row.introduction),
+                        Some(NativeObservationLink::Precharged(_))
+                    )
+            })
+            .ok_or_else(|| self.unrecorded(live, NativeReplayError::Unavailable))
     }
 
     // Changed by DR-132 (D2-B): the invalidation ends as a change.
@@ -727,6 +1101,10 @@ impl NativeOperationReplay {
     }
 
     pub fn check_complete(&self) -> Result<(), NativeReplayError> {
+        // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)).
+        self.check_firing_verdicts()?;
+        // Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended).
+        self.check_unrecorded()?;
         let state = self.inner.state.lock().expect("native replay state");
         state.check_complete().map_err(Into::into)
     }
@@ -746,6 +1124,12 @@ impl NativeReplayReservation {
         if actual.as_slice() != expected.as_ref() {
             return Err(NativeReplayError::Footprint);
         }
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+        // the binds k of the row, as play's start computes them (N2).
+        self.binds = match &self.operation().source {
+            NativeOperationSource::Consume(consume) => consume.channels.len(),
+            NativeOperationSource::Produce(_) => joins.iter().map(Vec::len).max().unwrap_or(0),
+        };
         self.stage = ObservationStage::Introduction;
         Ok(())
     }
@@ -757,8 +1141,35 @@ impl NativeReplayReservation {
         if self.stage != ObservationStage::Introduction {
             return Err(NativeReplayError::Stage);
         }
-        let link = self.operation().introduction;
-        let next = if self.operation().comm.is_some() {
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7): a row without its introduction has no recorded counterpart for it. It was:
+        // let link = self.operation().introduction;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step
+        // 5a): the recorded limit refused the introduction of a truncated row
+        // (`refuse_introduction`). It was:
+        // let link = self
+        //     .operation()
+        //     .introduction
+        //     .ok_or(NativeReplayError::Stage)?;
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): the live run of a deferred
+        // operation carries the mark of its deferral row exactly when its row names that row.
+        match (self.operation().introduction, take_precharged()) {
+            (Some(NativeObservationLink::Precharged(deferral)), Some(marked))
+                if deferral == marked => {}
+            (Some(NativeObservationLink::Precharged(_)), _) | (_, Some(_)) => {
+                return Err(NativeReplayError::Deferral);
+            }
+            (_, None) => {}
+        }
+        let link = match self.operation().introduction {
+            Some(link) => link,
+            None if self.limit_truncated() => return self.refuse_introduction(observation),
+            None => return Err(NativeReplayError::Stage),
+        };
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step
+        // 5a): a truncated row whose COMM source the limit refused also reaches its COMM stage.
+        // It was:
+        // let next = if self.operation().comm.is_some() {
+        let next = if self.operation().comm.is_some() || self.refuses_comm_source() {
             ObservationStage::Comm
         } else {
             ObservationStage::Complete
@@ -772,12 +1183,19 @@ impl NativeReplayReservation {
         observation: &ByteObservation,
     ) -> Result<NativeBudgetReplayDecision, NativeReplayError> {
         self.authenticate_comm_source(source)?;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7): a source-only COMM has no recorded counterpart for its attempt. It was:
+        // let link = self
+        //     .operation()
+        //     .comm
+        //     .as_ref()
+        //     .ok_or(NativeReplayError::Stage)?
+        //     .observation;
         let link = self
             .operation()
             .comm
             .as_ref()
-            .ok_or(NativeReplayError::Stage)?
-            .observation;
+            .and_then(|comm| comm.observation)
+            .ok_or(NativeReplayError::Stage)?;
         self.observe(link, observation, ObservationStage::Complete)
     }
 
@@ -803,10 +1221,33 @@ impl NativeReplayReservation {
         next: ObservationStage,
     ) -> Result<NativeBudgetReplayDecision, NativeReplayError> {
         let journal = &self.replay.inner.trace.journal;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): a run row resolves the
+        // introduction of its deferral row and costs nothing, as a retry. It was:
+        // let (index, retry) = match link {
+        //     NativeObservationLink::Attempt(index) => (index, false),
+        //     NativeObservationLink::Retry(index) => {
+        //         (journal.recording.retries[index].accepted_attempt, true)
+        //     }
+        // };
         let (index, retry) = match link {
             NativeObservationLink::Attempt(index) => (index, false),
             NativeObservationLink::Retry(index) => {
                 (journal.recording.retries[index].accepted_attempt, true)
+            }
+            NativeObservationLink::Precharged(deferral) => {
+                match journal
+                    .operations
+                    .get(deferral)
+                    .and_then(|row| row.introduction)
+                {
+                    Some(NativeObservationLink::Attempt(index)) => (index, true),
+                    Some(NativeObservationLink::Retry(index)) => {
+                        (journal.recording.retries[index].accepted_attempt, true)
+                    }
+                    Some(NativeObservationLink::Precharged(_)) | None => {
+                        return Err(NativeReplayError::Deferral);
+                    }
+                }
             }
         };
         let decision = journal.budget.authenticate(index, observation)?;
@@ -848,8 +1289,64 @@ impl NativeReplayReservation {
             .checked_add(usage)
             .filter(|usage| *usage <= journal.total())
             .ok_or(NativeBudgetTraceError::Usage)?;
+        // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (a)
+        // and (c)): an attempt runs in the firing scope that its recorded flag names, and a granted
+        // charge that owner purses pay steps the live scope as the fold stepped it. A retry and the
+        // run of a deferred operation charge nothing.
+        if !retry {
+            self.step_scope(index)?;
+        }
+        // Added by the ca-canary merge of 2026-11-28 (DR-140 item 8; step 6; R3-8; request R6 of
+        // S6): the recorded link of a granted COMM names the firing scope that its continuation
+        // opens, as in play.
+        if let (ObservationStage::Comm, NativeBudgetReplayDecision::Accepted { .. }) =
+            (&self.stage, &decision)
+        {
+            crate::rust::interpreter::accounting::firing::note_fired_comm(link);
+        }
         self.stage = next;
         Ok(decision)
+    }
+
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (a)
+    /// and (c)): the live firing scope of the attempt `index` has the id that its recorded scope
+    /// flag gives, or the attempt is `Scope`. When the fold stepped the firing with the attempt,
+    /// the live scope takes the same step (`FiringScope::charge`, or `exhaust` when the holds
+    /// cannot cover the charge), and the operation receives the fold's verdict: a rejected step
+    /// fails it with `FiringExhausted` (`scope_verdict`). The live step's own result is not used:
+    /// at the finish of the firing, the live verdict must equal the fold's (`FiringVerdict`).
+    fn step_scope(&self, index: usize) -> Result<(), NativeReplayError> {
+        let trace = &self.replay.inner.trace;
+        let flag = trace
+            .journal
+            .recording
+            .attempts
+            .get(index)
+            .ok_or(NativeReplayError::Stage)?
+            .scope;
+        let live = firing::current();
+        if live.as_ref().and_then(|scope| scope.id()) != flag {
+            return Err(NativeReplayError::Scope);
+        }
+        let step = trace
+            .journal()
+            .budget_evidence()
+            .owner()
+            .and_then(|fold| fold.scope_step(index));
+        let (Some(scope), Some(step)) = (live.as_deref(), step) else {
+            return Ok(());
+        };
+        match step.pending() {
+            Some((purses, pending)) => match scope.owner_charge(&purses, step.usage, 0, pending) {
+                Ok(()) | Err(InterpreterError::FiringExhausted) => {}
+                Err(error) => return Err(error.into()),
+            },
+            None => scope.exhaust(),
+        }
+        if !step.accepted {
+            note_scope_rejection();
+        }
+        Ok(())
     }
 
     pub fn slot(&self) -> usize { self.slot }
@@ -867,6 +1364,11 @@ impl NativeReplayReservation {
         match row.completion {
             RSpaceOperationCompletion::Stored => NativeReplayOutcome::Stored,
             RSpaceOperationCompletion::Matched => NativeReplayOutcome::Matched,
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step
+            // 5a): a row that the recorded limit truncated is refused at its missing stage (F7).
+            RSpaceOperationCompletion::Rejected if self.limit_truncated() => {
+                NativeReplayOutcome::LimitRefused
+            }
             RSpaceOperationCompletion::Rejected if row.comm.is_some() => {
                 NativeReplayOutcome::DeniedComm
             }
@@ -876,14 +1378,22 @@ impl NativeReplayReservation {
                 NativeReplayOutcome::SkippedIntroduction
             }
             RSpaceOperationCompletion::Rejected => NativeReplayOutcome::DeniedIntroduction,
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5;
+            // recording format F6): a native-store row stores nothing.
+            RSpaceOperationCompletion::NativeStored => NativeReplayOutcome::NativeStored,
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3).
+            RSpaceOperationCompletion::Deferred { .. } => NativeReplayOutcome::Deferred,
         }
     }
 
     /// Added by G3 (DR-135, S6): whether the owner of the row's introduction
     /// could not pay (R8). A retry links a granted attempt, so it never is.
     fn introduction_owner_refused(&self) -> bool {
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7): an absent introduction was not refused by its owner. It was:
+        // match self.operation().introduction {
+        //     NativeObservationLink::Attempt(index) => self
         match self.operation().introduction {
-            NativeObservationLink::Attempt(index) => self
+            Some(NativeObservationLink::Attempt(index)) => self
                 .replay
                 .inner
                 .trace
@@ -892,7 +1402,13 @@ impl NativeReplayReservation {
                 .attempts
                 .get(index)
                 .is_some_and(|attempt| attempt.owner_refused),
-            NativeObservationLink::Retry(_) => false,
+            // NativeObservationLink::Retry(_) => false,
+            // Changed by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): a run row's link names
+            // a granted introduction too. It was:
+            // Some(NativeObservationLink::Retry(_)) | None => false,
+            Some(NativeObservationLink::Retry(_) | NativeObservationLink::Precharged(_)) | None => {
+                false
+            }
         }
     }
 
@@ -979,6 +1495,10 @@ impl NativeReplayBoundary {
     }
 
     pub fn check_complete(&self) -> Result<(), NativeReplayError> {
+        // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)).
+        self.replay.check_firing_verdicts()?;
+        // Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended).
+        self.replay.check_unrecorded()?;
         self.replay
             .inner
             .state

@@ -11,8 +11,11 @@
    The headline statement: main_slashing_algorithm_correct — for every
    detected admissible/ignorable equivocation, the slash effect zeros the
    offender's bond, records the witnessing hash, excludes the offender from
-   fork choice, and transfers the forfeited stake to the Coop vault, with all
+   fork choice, and moves the forfeited stake to the compute wallet, with all
    documented bug fixes (T-9.1 .. T-9.15) holding.
+   Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port):
+   the forfeited stake moves to the compute wallet. It was:
+   fork choice, and transfers the forfeited stake to the Coop vault, with all
 
    Companion doc: slashing-verification.md §11.
    ═══════════════════════════════════════════════════════════════════════════ *)
@@ -103,16 +106,21 @@ Theorem main_T9_slash_idempotent :
   forall ps v,
     let (ps1, _)  := slash ps  v in
     let (ps2, _)  := slash ps1 v in
-    ps_allBonds  ps2 = ps_allBonds  ps1
-    /\ ps_coopVault ps2 = ps_coopVault ps1
-    /\ ps_active   ps2 = ps_active   ps1.
+    ps_allBonds ps2 = ps_allBonds ps1
+    /\ ps_delegatedTotals ps2 = ps_delegatedTotals ps1
+    /\ ps_pendingUndelegationTotals ps2 = ps_pendingUndelegationTotals ps1
+    (* Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port):
+       the compute wallet. It was:
+    /\ ps_coopVault ps2 = ps_coopVault ps1 *)
+    /\ ps_computeWallet ps2 = ps_computeWallet ps1
+    /\ ps_active ps2 = ps_active ps1.
 Proof. exact slash_idempotent. Qed.
 
-Theorem main_TIdem_zero_bond_noop :
+Theorem main_TIdem_zero_exposure_noop :
   forall ps v,
-    bm_lookup (ps_allBonds ps) v = 0 ->
+    slash_exposure ps v = 0 ->
     slash ps v = (ps, true).
-Proof. exact slash_zero_bond_noop. Qed.
+Proof. exact slash_zero_exposure_noop. Qed.
 
 Theorem main_T10_fork_choice_exclusion :
   forall lm bonds v,
@@ -628,9 +636,12 @@ Proof. exact detect_neglected_complete. Qed.
    or ignorable equivocation, applying the slash effect and the atomic record
    update yields (i) a confirmed equivocation, (ii) the witnessing hash
    retained in the record store, (iii) the offender's bond zeroed, (iv) the
-   offender excluded from fork choice, and (v) the forfeited stake credited to
-   the Coop vault. All ten documented bug fixes (T-9.1 .. T-9.15, summarized
-   in §4) hold of the components composed here. *)
+   offender excluded from fork choice, and (v) the forfeited slash exposure
+   credited to the compute wallet. All ten documented bug fixes
+   (T-9.1 .. T-9.15, summarized in §4) hold of the components composed here.
+   Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port):
+   the compute wallet. It was:
+   credited to the Coop vault. All ten documented bug fixes *)
 
 Theorem main_slashing_algorithm_correct :
   forall cj lmh d status v n ps lm records witness,
@@ -643,8 +654,11 @@ Theorem main_slashing_algorithm_correct :
     /\ In witness (hashes_at_key records' (v, pred n))
     /\ bm_lookup (ps_allBonds ps') v = 0
     /\ fc_lookup (filter_slashed lm (ps_allBonds ps')) v = None
-    /\ (bm_lookup (ps_allBonds ps) v > 0 ->
-        ps_coopVault ps' = ps_coopVault ps + bm_lookup (ps_allBonds ps) v).
+    /\ (slash_exposure ps v > 0 ->
+        (* Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port):
+           the compute wallet. It was:
+        ps_coopVault ps' = ps_coopVault ps + slash_exposure ps v). *)
+        ps_computeWallet ps' = ps_computeWallet ps + slash_exposure ps v).
 Proof.
   intros cj lmh d status v n ps lm records witness Hd Hstatus.
   pose proof (@detection_sound cj lmh d status Hd Hstatus) as Heq.
@@ -665,6 +679,10 @@ Qed.
    ═══════════════════════════════════════════════════════════════════════════
 
    The headline composition: under the ten bug fixes, every pipeline
+   transition preserves the bonds, records, slashed-set, and
+   compute-wallet bisimulation relations.
+   Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6
+   port): the compute wallet. It was:
    transition preserves the bonds, records, slashed-set, and Coop-vault
    bisimulation relations. *)
 

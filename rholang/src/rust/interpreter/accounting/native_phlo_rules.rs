@@ -10,6 +10,9 @@ mod execution;
 pub use acquisition::{
     NativePhloAcquisitionDemand, NativePhloAcquisitionError, NativePhloAcquisitionLimits,
 };
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 16; step 5): the client κ of record
+// tags 16 and 20, with the meter that play uses (S5).
+pub use execution::{native_kappa, NativeKappa};
 // Added by dedup (task 11415, D8): the leaf walk of the native meter, which the
 // estimate shares.
 pub(crate) use execution::{signature_leaf_units, SignatureUnitsMeter};

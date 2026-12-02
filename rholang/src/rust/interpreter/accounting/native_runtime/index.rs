@@ -64,6 +64,10 @@ pub(super) struct PreparedBatch<K, V> {
 }
 
 impl<K: Ord, V> NativeIndex<K, V> {
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): test-only,
+    // because the S5a admission test replaced its only other caller, the attempt test of
+    // `reserve_record`.
+    #[cfg(test)]
     pub(super) fn len(&self) -> usize { self.nodes.len() }
 
     // Since C7b (DR-86) only tests read the keys in insertion order.

@@ -36,6 +36,8 @@ fn observation(id: u8, kind: AuthorityByteEventKind, amount: u64) -> Arc<ByteObs
             ..ByteCharge::default()
         }),
         legacy_amount: None,
+        // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+        data_only: Vec::new(),
     })
 }
 
@@ -62,7 +64,9 @@ fn operation(
         consume_peeks: None,
         footprint: vec![Arc::from(vec![id as u8])].into(),
         predecessors: Arc::from([]),
-        introduction,
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+        // introduction,
+        introduction: Some(introduction),
         comm: None,
         // Added by G3 (DR-135, S4).
         refusals: Arc::from([]),
@@ -76,6 +80,9 @@ fn fixture() -> (NativeBudgetRecording, Arc<[NativeOperationRecord]>) {
     let first = observation(0, AuthorityByteEventKind::ProduceIntroduction, 1);
     let attempts = vec![
         NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(0, NativeAttemptStage::ProduceIntroduction),
             observation: first.clone(),
             granted: true,
@@ -85,6 +92,9 @@ fn fixture() -> (NativeBudgetRecording, Arc<[NativeOperationRecord]>) {
             restorations: Arc::from([]),
         },
         NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(1, NativeAttemptStage::ProduceIntroduction),
             observation: observation(1, AuthorityByteEventKind::ProduceIntroduction, 1),
             granted: true,
@@ -94,6 +104,9 @@ fn fixture() -> (NativeBudgetRecording, Arc<[NativeOperationRecord]>) {
             restorations: Arc::from([]),
         },
         NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(1, NativeAttemptStage::Comm),
             observation: observation(2, AuthorityByteEventKind::Comm, 1),
             granted: true,
@@ -125,7 +138,9 @@ fn fixture() -> (NativeBudgetRecording, Arc<[NativeOperationRecord]>) {
             peeks: Arc::from([]),
             repetitions: Arc::from([]),
         }),
-        observation: NativeObservationLink::Attempt(2),
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+        // observation: NativeObservationLink::Attempt(2),
+        observation: Some(NativeObservationLink::Attempt(2)),
     });
     rows[1].completion = RSpaceOperationCompletion::Matched;
     rows[2].footprint = Arc::clone(&rows[0].footprint);
@@ -139,6 +154,9 @@ fn fixture() -> (NativeBudgetRecording, Arc<[NativeOperationRecord]>) {
             paths: fixture_paths(),
             // Added by G3 (DR-135, S4).
             owner_table: Arc::from([]),
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+            limit: None,
+            budget_v5: true,
         },
         rows.into(),
     )
@@ -151,6 +169,9 @@ fn consume_fixture(
     let recording = NativeBudgetRecording {
         session: [0; 32],
         attempts: vec![NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(0, NativeAttemptStage::ConsumeIntroduction),
             observation: observation(0, AuthorityByteEventKind::ConsumeIntroduction, 1),
             granted: true,
@@ -165,6 +186,9 @@ fn consume_fixture(
         paths: fixture_paths(),
         // Added by G3 (DR-135, S4).
         owner_table: Arc::from([]),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+        limit: None,
+        budget_v5: true,
     };
     let mut row = operation(0, 0, 1, NativeObservationLink::Attempt(0));
     row.source = NativeOperationSource::Consume(NativeConsumeSource {
@@ -240,6 +264,9 @@ fn journal_accepts_complete_evidence_and_empty_execution() {
         paths: fixture_paths(),
         // Added by G3 (DR-135, S4).
         owner_table: Arc::from([]),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+        limit: None,
+        budget_v5: true,
     };
     assert_eq!(check(&empty, Arc::from([])).unwrap().total(), 0);
 }
@@ -270,12 +297,20 @@ fn journal_rejects_mutated_sessions_occurrences_links_cuts_lifecycle_and_conflic
                 Arc::make_mut(&mut recording.retries)[0].observation =
                     observation(0, AuthorityByteEventKind::ProduceIntroduction, 2)
             }
-            12 => rows[0].introduction = NativeObservationLink::Attempt(usize::MAX),
-            13 => rows[2].introduction = NativeObservationLink::Retry(usize::MAX),
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+            // 12 => rows[0].introduction = NativeObservationLink::Attempt(usize::MAX),
+            12 => rows[0].introduction = Some(NativeObservationLink::Attempt(usize::MAX)),
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+            // 13 => rows[2].introduction = NativeObservationLink::Retry(usize::MAX),
+            13 => rows[2].introduction = Some(NativeObservationLink::Retry(usize::MAX)),
             14 => rows[1].introduction = rows[0].introduction,
             15 => {
-                rows[0].introduction = NativeObservationLink::Attempt(1);
-                rows[1].introduction = NativeObservationLink::Attempt(0);
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+                // rows[0].introduction = NativeObservationLink::Attempt(1);
+                rows[0].introduction = Some(NativeObservationLink::Attempt(1));
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+                // rows[1].introduction = NativeObservationLink::Attempt(0);
+                rows[1].introduction = Some(NativeObservationLink::Attempt(0));
             }
             16 => rows[0].budget_start = 2,
             17 => rows[0].budget_end = 4,
@@ -294,8 +329,13 @@ fn journal_rejects_mutated_sessions_occurrences_links_cuts_lifecycle_and_conflic
             }
             28 => {
                 Arc::make_mut(&mut recording.attempts).swap(1, 2);
-                rows[1].introduction = NativeObservationLink::Attempt(2);
-                rows[1].comm.as_mut().unwrap().observation = NativeObservationLink::Attempt(1);
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+                // rows[1].introduction = NativeObservationLink::Attempt(2);
+                rows[1].introduction = Some(NativeObservationLink::Attempt(2));
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+                // rows[1].comm.as_mut().unwrap().observation = NativeObservationLink::Attempt(1);
+                rows[1].comm.as_mut().unwrap().observation =
+                    Some(NativeObservationLink::Attempt(1));
             }
             29 => rows[1].comm = None,
             _ => unreachable!(),
@@ -378,6 +418,9 @@ fn stage_fixture(
     let comm_source = Arc::clone(&template[1].comm.as_ref().unwrap().source);
     let mut attempts = vec![
         NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(0, NativeAttemptStage::ProduceIntroduction),
             observation: observation(0, AuthorityByteEventKind::ProduceIntroduction, 0),
             granted: true,
@@ -387,6 +430,9 @@ fn stage_fixture(
             restorations: Arc::from([]),
         },
         NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(0, NativeAttemptStage::Comm),
             observation: observation(1, AuthorityByteEventKind::Comm, 0),
             granted: true,
@@ -413,6 +459,9 @@ fn stage_fixture(
         } else {
             links.push(NativeObservationLink::Attempt(attempts.len()));
             attempts.push(NativeBudgetAttempt {
+                // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+                scope: None,
+                firing: None,
                 occurrence,
                 observation,
                 granted: true,
@@ -434,11 +483,16 @@ fn stage_fixture(
     {
         row.comm = Some(NativeCommRecord {
             source: Arc::clone(&comm_source),
-            observation: link,
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+            // observation: link,
+            observation: Some(link),
         });
         row.completion = RSpaceOperationCompletion::Matched;
     }
     attempts.push(NativeBudgetAttempt {
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+        scope: None,
+        firing: None,
         occurrence: occurrence(2, NativeAttemptStage::ProduceIntroduction),
         observation: observation(2, AuthorityByteEventKind::ProduceIntroduction, 0),
         granted: true,
@@ -462,6 +516,9 @@ fn stage_fixture(
             paths: fixture_paths(),
             // Added by G3 (DR-135, S4).
             owner_table: Arc::from([]),
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+            limit: None,
+            budget_v5: true,
         },
         rows.into(),
     )
@@ -483,8 +540,12 @@ fn journal_stage_order_matches_all_four_proven_link_combinations() {
             (false, false) => {
                 Arc::make_mut(&mut recording.attempts).swap(2, 3);
                 let row = &mut Arc::make_mut(&mut rows)[1];
-                row.introduction = NativeObservationLink::Attempt(3);
-                row.comm.as_mut().unwrap().observation = NativeObservationLink::Attempt(2);
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+                // row.introduction = NativeObservationLink::Attempt(3);
+                row.introduction = Some(NativeObservationLink::Attempt(3));
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+                // row.comm.as_mut().unwrap().observation = NativeObservationLink::Attempt(2);
+                row.comm.as_mut().unwrap().observation = Some(NativeObservationLink::Attempt(2));
             }
             (false, true) => Arc::make_mut(&mut recording.retries)[0].fresh_before = 2,
             (true, false) => Arc::make_mut(&mut recording.retries)[0].fresh_before = 3,
@@ -515,6 +576,9 @@ fn journal_completion_matches_every_proven_lifecycle_case() {
                 RSpaceOperationCompletion::Rejected,
             ] {
                 let mut attempts = vec![NativeBudgetAttempt {
+                    // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+                    scope: None,
+                    firing: None,
                     occurrence: occurrence(0, NativeAttemptStage::ProduceIntroduction),
                     observation: observation(
                         0,
@@ -531,6 +595,9 @@ fn journal_completion_matches_every_proven_lifecycle_case() {
                 row.completion = completion;
                 if let Some(granted) = comm {
                     attempts.push(NativeBudgetAttempt {
+                        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+                        scope: None,
+                        firing: None,
                         occurrence: occurrence(0, NativeAttemptStage::Comm),
                         observation: observation(
                             1,
@@ -546,7 +613,9 @@ fn journal_completion_matches_every_proven_lifecycle_case() {
                     row.budget_end = 2;
                     row.comm = Some(NativeCommRecord {
                         source: Arc::clone(&source),
-                        observation: NativeObservationLink::Attempt(1),
+                        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+                        // observation: NativeObservationLink::Attempt(1),
+                        observation: Some(NativeObservationLink::Attempt(1)),
                     });
                 }
                 let recording = NativeBudgetRecording {
@@ -557,6 +626,9 @@ fn journal_completion_matches_every_proven_lifecycle_case() {
                     paths: fixture_paths(),
                     // Added by G3 (DR-135, S4).
                     owner_table: Arc::from([]),
+                    // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+                    limit: None,
+                    budget_v5: true,
                 };
                 let result = with_contract(0, [0, 0, 1, 0], |contract| {
                     contract.check_operation_journal(
@@ -594,6 +666,9 @@ fn journal_preserves_overflow_denial_and_rejects_retry_of_denied_attempt() {
     let recording = NativeBudgetRecording {
         session: [0; 32],
         attempts: Arc::from([NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(0, NativeAttemptStage::ProduceIntroduction),
             observation: observation(0, AuthorityByteEventKind::ProduceIntroduction, u64::MAX),
             granted: false,
@@ -607,6 +682,9 @@ fn journal_preserves_overflow_denial_and_rejects_retry_of_denied_attempt() {
         paths: fixture_paths(),
         // Added by G3 (DR-135, S4).
         owner_table: Arc::from([]),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+        limit: None,
+        budget_v5: true,
     };
     let mut row = operation(0, 0, 1, NativeObservationLink::Attempt(0));
     row.completion = RSpaceOperationCompletion::Rejected;
@@ -678,6 +756,9 @@ proptest! {
         links in prop::collection::vec(0usize..10, 0..12),
     ) {
         let attempts = (0..total).map(|index| NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(index as u64, NativeAttemptStage::ProduceIntroduction),
             observation: observation(index as u8, AuthorityByteEventKind::ProduceIntroduction, 0),
             granted: true,
@@ -690,6 +771,9 @@ proptest! {
             session: [0; 32], attempts: attempts.into(), retries: Arc::from([]), used: 0, paths: fixture_paths(),
             // Added by G3 (DR-135, S4).
             owner_table: Arc::from([]),
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+            limit: None,
+            budget_v5: true,
         };
         let rows = links.iter().map(|index| operation(*index as u64, 0, total, NativeObservationLink::Attempt(*index)))
             .collect::<Vec<_>>();
@@ -870,4 +954,171 @@ fn journal_rejects_restorations_that_differ_from_the_peek() {
             NativeBudgetTraceError::Decision
         ))
     ));
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7):
+/// the fixture with its first `attempts` attempts and its first `rows` rows, under the refused
+/// event `limit`.
+fn limited_fixture(
+    limit: RefusedEvent,
+    attempts: usize,
+    rows: usize,
+) -> (NativeBudgetRecording, Vec<NativeOperationRecord>) {
+    let (mut recording, all) = fixture();
+    recording.attempts = recording.attempts[..attempts].to_vec().into();
+    recording.retries = Arc::from([]);
+    recording.used = u64::try_from(attempts).expect("a small count");
+    recording.limit = Some(limit);
+    (recording, all[..rows].to_vec())
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7):
+/// lane K 6.1 `ForgedLimitRejected` at the journal check (revision 2 section 2): `CommSource{row}`
+/// needs a granted introduction, no COMM and `Rejected`; `Attempt{row, Comm}` a source-only COMM;
+/// `Attempt{row, intro}` an absent introduction; and every name needs its row. `Start` names no
+/// row.
+#[test]
+fn journal_checks_the_named_event_against_its_row() {
+    let comm_source = |limit| {
+        let (recording, mut rows) = limited_fixture(limit, 2, 2);
+        rows[1].comm = None;
+        rows[1].completion = RSpaceOperationCompletion::Rejected;
+        rows[1].budget_end = 2;
+        check(&recording, rows.into())
+    };
+    comm_source(RefusedEvent::CommSource { row: 1 }).expect("the named row agrees");
+    comm_source(RefusedEvent::Start { source: [9; 32] }).expect("a start names no row");
+    for limit in [
+        RefusedEvent::Refusal { row: 1 },
+        RefusedEvent::Attempt {
+            row: 1,
+            stage: NativeAttemptStage::Comm,
+        },
+        RefusedEvent::Attempt {
+            row: 1,
+            stage: NativeAttemptStage::ProduceIntroduction,
+        },
+        RefusedEvent::CommSource { row: 0 },
+        RefusedEvent::CommSource { row: 2 },
+    ] {
+        assert!(
+            matches!(
+                comm_source(limit),
+                Err(NativeOperationJournalError::Truncation)
+            ),
+            "{limit:?}"
+        );
+    }
+    let (recording, mut rows) = limited_fixture(
+        RefusedEvent::Attempt {
+            row: 1,
+            stage: NativeAttemptStage::Comm,
+        },
+        2,
+        2,
+    );
+    rows[1]
+        .comm
+        .as_mut()
+        .expect("the second fixture row has a COMM")
+        .observation = None;
+    rows[1].completion = RSpaceOperationCompletion::Rejected;
+    rows[1].budget_end = 2;
+    check(&recording, rows.into()).expect("a source-only COMM agrees with Attempt{row, Comm}");
+    let (recording, mut rows) = limited_fixture(
+        RefusedEvent::Attempt {
+            row: 1,
+            stage: NativeAttemptStage::ProduceIntroduction,
+        },
+        1,
+        2,
+    );
+    rows[1].introduction = None;
+    rows[1].comm = None;
+    rows[1].completion = RSpaceOperationCompletion::Rejected;
+    rows[1].budget_end = 1;
+    check(&recording, rows.into()).expect("an absent introduction agrees with Attempt{row, intro}");
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7,
+/// M6): lane K 6.1 control `TruncatedPredecessorUnsafe`: a truncated row that the limit does not
+/// name cannot be a predecessor of the named row, because the named event is the first refused
+/// one.
+#[test]
+fn truncated_predecessor_of_the_named_row_rejected() {
+    let (recording, mut rows) = limited_fixture(
+        RefusedEvent::Attempt {
+            row: 1,
+            stage: NativeAttemptStage::ProduceIntroduction,
+        },
+        0,
+        2,
+    );
+    rows[0].introduction = None;
+    rows[0].completion = RSpaceOperationCompletion::Rejected;
+    rows[0].budget_end = 0;
+    rows[1].introduction = None;
+    rows[1].comm = None;
+    rows[1].completion = RSpaceOperationCompletion::Rejected;
+    rows[1].budget_start = 0;
+    rows[1].budget_end = 0;
+    let independent = rows.clone();
+    rows[1].footprint = Arc::clone(&rows[0].footprint);
+    rows[1].predecessors = Arc::from([0]);
+    assert!(matches!(
+        check(&recording, rows.into()),
+        Err(NativeOperationJournalError::Truncation)
+    ));
+    check(&recording, independent.into())
+        .expect("an unnamed truncated row that is no predecessor of the named row");
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording format F7,
+/// L1): a truncated produce row keeps its refusals within its attempt interval, and a refusal
+/// after the end of the interval is malformed. Without a refused event the row is malformed.
+#[test]
+fn truncated_refusal_after_budget_end_rejected() {
+    use crate::rust::interpreter::accounting::native_runtime::NativeRefusal;
+    use crate::rust::interpreter::accounting::owner_funding::{
+        OwnerFundingBinding, OwnerPurseSet, OwnerTable,
+    };
+
+    fn no_purse(_: &models::rhoapi::CostSignature) -> Option<OwnerPurseSet> { None }
+
+    let binding = OwnerFundingBinding::new(Default::default(), no_purse, OwnerTable::empty(0));
+    let refused = |position: usize, limit: Option<RefusedEvent>| {
+        let (mut recording, mut rows) = limited_fixture(RefusedEvent::CommSource { row: 0 }, 1, 1);
+        recording.limit = limit;
+        rows[0].completion = RSpaceOperationCompletion::Rejected;
+        rows[0].refusals = vec![NativeRefusal {
+            source: Arc::new(NativeCommSource {
+                consume: NativeConsumeSource {
+                    channels: Arc::from([[1; 32]]),
+                    hash: [8; 32],
+                    persistent: false,
+                },
+                produces: Arc::from([produce(0)]),
+                peeks: Arc::from([]),
+                repetitions: Arc::from([]),
+            }),
+            position,
+        }]
+        .into();
+        with_contract(100, [0, 0, 1, 0], |contract| {
+            contract.check_operation_journal_with_owners(
+                [0; 32],
+                &recording,
+                rows.into(),
+                journal_limits(),
+                Some(&binding),
+            )
+        })
+    };
+    let named = Some(RefusedEvent::CommSource { row: 0 });
+    refused(1, named).expect("a refusal within the interval of a truncated produce row");
+    assert!(matches!(
+        refused(2, named),
+        Err(NativeOperationJournalError::Refusal)
+    ));
+    assert!(refused(1, None).is_err());
 }

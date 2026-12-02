@@ -1,4 +1,7 @@
 use std::cmp::Ordering;
+// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (b)): the
+// scopes of the fold by the attempt that opened each firing.
+use std::collections::BTreeMap;
 // Added by G3 (DR-135, S4): the fold maps COMMs to their restorations.
 // Changed by G3 (DR-135, S4 review): the restorations come from the COMM
 // attempt, so the fold keeps no map.
@@ -25,8 +28,18 @@ use super::{
 // use crate::rust::interpreter::accounting::authority::{AuthorityByteEventKind, ResourceMultiset};
 use crate::rust::interpreter::accounting::authority::AuthorityByteEventKind;
 use crate::rust::interpreter::accounting::byte_receipts::ByteObservation;
+// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (b)): the
+// fold steps the firing of each flagged charge that owner purses pay.
+use crate::rust::interpreter::accounting::firing::{
+    firing_exhaust, firing_step, FiringExhausted, FiringPlan, FiringState, PendingDraw,
+};
 use crate::rust::interpreter::accounting::monetary_allocation::FundingSearchError;
+// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; Point 4): the derived firings.
+use crate::rust::interpreter::accounting::native_runtime::NativeFiringUsage;
 use crate::rust::interpreter::accounting::native_runtime::PathId;
+// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; point 5): the firing field.
+use crate::rust::interpreter::accounting::native_runtime::RecordedFiring;
+use crate::rust::interpreter::accounting::owner_funding::{hold_view_draws, OwnerRegionShare};
 // Added by G3 (DR-135, S4): the owner part of the fold.
 // Changed by G3 (DR-135, G-4): the fold grants the draws of each part.
 // use crate::rust::interpreter::accounting::owner_funding::{
@@ -37,6 +50,9 @@ use crate::rust::interpreter::accounting::owner_funding::{
     prepared_owner_charge, OwnerCharge, OwnerDraws, OwnerFundingBinding, OwnerShortfall,
     OwnerTable, UnlistedRule,
 };
+// Added by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 common part items 1-3):
+// the fold's allocations are the replayable site s1.
+use crate::rust::interpreter::accounting::owner_funding::{OwnerReplayCollector, OwnerSink};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NativeAttemptStage {
@@ -79,6 +95,14 @@ pub struct NativeBudgetAttempt {
     /// and in the fold, so a restoration that never runs stays paid at its
     /// COMM in both (§6.3 item 4). Empty for every other attempt.
     pub restorations: Arc<[Arc<ByteObservation>]>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b)): the index of the COMM
+    /// attempt that opened the firing scope of this attempt, or `None` outside a scope. A retry
+    /// carries no flag.
+    pub scope: Option<usize>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; point 5): the firing field of a
+    /// COMM attempt, granted or denied: the plan of the firing that the COMM starts, or `None`.
+    /// Every other stage carries none.
+    pub firing: Option<RecordedFiring>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,6 +138,11 @@ pub enum NativeBudgetTraceError {
     Incomplete,
     #[error("native replay usage differs from its checked total")]
     Usage,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5): a firing
+    /// field outside the COMM stage, a scope flag that names no earlier granted COMM attempt with
+    /// a plan, or holders that are not in strictly ascending custody order.
+    #[error("native attempt firing field or scope flag is invalid")]
+    Firing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +211,53 @@ pub(in crate::rust::interpreter::accounting) struct OwnerFold {
     /// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining budgets
     /// are U256 (D1). They were `u64`.
     history: Vec<Vec<(usize, U256)>>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; Point 4, rev1 :734-746): the
+    /// firings of the run, the granted COMM attempts with a plan, in attempt order.
+    firings: Vec<NativeFiringUsage>,
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)):
+    /// the index of the COMM attempt that opened each firing of `firings`, in the same order.
+    firing_openers: Vec<usize>,
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (b)
+    /// and (c)): the step of each granted flagged charge that owner purses pay, by attempt index.
+    steps: BTreeMap<usize, NativeScopeStep>,
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (b) and
+/// (c)): the step that the fold gave a granted charge that owner purses pay inside the firing that
+/// the COMM attempt `firing` opened: its draws over the holds of the firing (`None` when the holds
+/// cannot cover it, which exhausts the firing), its priced usage, and its verdict. Replay's live
+/// scope receives the same step, and replay returns the verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::rust::interpreter::accounting) struct NativeScopeStep {
+    pub(in crate::rust::interpreter::accounting) firing: usize,
+    pub(in crate::rust::interpreter::accounting) draws: Option<OwnerDraws>,
+    pub(in crate::rust::interpreter::accounting) usage: u64,
+    pub(in crate::rust::interpreter::accounting) accepted: bool,
+}
+
+impl NativeScopeStep {
+    /// The purses that pay the step and its pending draws, in ascending custody order.
+    pub(in crate::rust::interpreter::accounting) fn pending(
+        &self,
+    ) -> Option<(Vec<[u8; 32]>, Vec<PendingDraw>)> {
+        self.draws.as_ref().map(pending_draws)
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (a) and
+/// (b)): the purses of `draws` and its pending draws, in ascending custody order, as play's
+/// recorder passes them to `FiringScope::charge`.
+fn pending_draws(draws: &OwnerDraws) -> (Vec<[u8; 32]>, Vec<PendingDraw>) {
+    let mut purses = Vec::with_capacity(draws.total.0.len());
+    let mut pending = Vec::with_capacity(draws.total.0.len());
+    for (custody, amount) in &draws.total.0 {
+        purses.push(*custody);
+        pending.push(PendingDraw {
+            custody: *custody,
+            amount: *amount,
+        });
+    }
+    (purses, pending)
 }
 
 impl OwnerFold {
@@ -191,7 +267,47 @@ impl OwnerFold {
         Self {
             ledger: OwnerReservation::new(table),
             history,
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; Point 4).
+            firings: Vec::new(),
+            // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+            // (b) and (c)).
+            firing_openers: Vec::new(),
+            steps: BTreeMap::new(),
         }
+    }
+
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)):
+    /// the step of the granted flagged charge at attempt `index`, if owner purses pay it.
+    pub(in crate::rust::interpreter::accounting) fn scope_step(
+        &self,
+        index: usize,
+    ) -> Option<&NativeScopeStep> {
+        self.steps.get(&index)
+    }
+
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)):
+    /// the verdict of each firing, by the index of the COMM attempt that opened it (`true` when it
+    /// is exhausted).
+    pub(in crate::rust::interpreter::accounting) fn firing_verdicts(
+        &self,
+    ) -> BTreeMap<usize, bool> {
+        self.firing_openers
+            .iter()
+            .zip(&self.firings)
+            .map(|(opener, firing)| (*opener, firing.exhausted))
+            .collect()
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; Point 4, rev1 :734-746): the
+    /// firings of the run in attempt order (`MeteredRun.firings` in both roles).
+    pub(in crate::rust::interpreter::accounting) fn firings(&self) -> &[NativeFiringUsage] {
+        &self.firings
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; Point 3, rev1 :723-732): whether
+    /// a firing of the run ended exhausted (`measure_run` passes it to `run_failure`).
+    pub(in crate::rust::interpreter::accounting) fn any_exhausted(&self) -> bool {
+        self.firings.iter().any(|firing| firing.exhausted)
     }
 
     // Changed by G3 (DR-135, G-4): the grant draws the total, bills the main
@@ -289,6 +405,24 @@ impl OwnerFold {
 struct OwnerFolding<'a> {
     binding: &'a OwnerFundingBinding,
     fold: OwnerFold,
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (b)):
+    /// the scope of each firing, by the index of the COMM attempt that opened it.
+    scopes: BTreeMap<usize, FoldScope>,
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (b)): the
+/// scope of one firing in the fold: its plan, the state that `firing_step` shares with
+/// `FiringScope::charge`, its position in `OwnerFold::firings`, the accepted charges, which the
+/// fold bills at the end when the firing ends within its bound, and the hold share of the payer,
+/// which it bills when the firing is exhausted.
+struct FoldScope {
+    plan: FiringPlan,
+    state: FiringState,
+    firing: usize,
+    exhausted: bool,
+    used: u64,
+    accepted: Vec<(OwnerDraws, OwnerCharge)>,
+    payer_hold: OwnerRegionShare,
 }
 
 impl<'a> OwnerFolding<'a> {
@@ -296,7 +430,125 @@ impl<'a> OwnerFolding<'a> {
         Self {
             binding: input.binding,
             fold: OwnerFold::new(input.table),
+            // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+            // (b)).
+            scopes: BTreeMap::new(),
         }
+    }
+
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (b);
+    /// R3-4): the step of the charge `charge` of the attempt `index`, whose flag names the firing
+    /// that the COMM attempt `firing` opened. The charge is allocated over the static holds of the
+    /// firing, as play's recorder allocates it. A charge that draws nothing is no charge of owner
+    /// purses, so it folds as a charge outside a scope, and the result is false. Otherwise the
+    /// result is true: a granted charge steps the firing (`firing_step`, or `firing_exhaust` when
+    /// the holds cannot cover it) and records its verdict, and no charge of the scope touches the
+    /// run ledger.
+    fn scoped(
+        &mut self,
+        index: usize,
+        firing: usize,
+        granted: bool,
+        charge: &OwnerCharge,
+    ) -> Result<bool, NativeBudgetTraceError> {
+        let scope = self
+            .scopes
+            .get_mut(&firing)
+            .ok_or(NativeBudgetTraceError::Firing)?;
+        let draws = match hold_view_draws(&scope.plan, charge) {
+            Ok(draws) if draws.total.0.is_empty() => return Ok(false),
+            Ok(draws) => Some(draws),
+            Err(OwnerShortfall) => None,
+        };
+        if !granted {
+            return Ok(true);
+        }
+        // Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B'', change 3):
+        // the fold steps the firing with the work counted once, as play's recorder does, and
+        // replay's live scope takes the same step from `NativeScopeStep::usage`. It was:
+        // let usage = charge
+        //     .priced_usage()
+        //     .map_err(|_| NativeBudgetTraceError::Decision)?;
+        let usage = charge
+            .priced_once_usage()
+            .map_err(|_| NativeBudgetTraceError::Decision)?;
+        let verdict = match draws.as_ref() {
+            Some(draws) => {
+                let (purses, pending) = pending_draws(draws);
+                firing_step(&mut scope.state, &scope.plan, &purses, usage, 0, pending)
+            }
+            None => {
+                firing_exhaust(&mut scope.state);
+                Err(FiringExhausted)
+            }
+        };
+        let accepted = verdict.is_ok();
+        match (accepted, draws.as_ref()) {
+            (true, Some(draws)) => {
+                scope.used = scope.used.saturating_add(usage);
+                scope.accepted.push((draws.clone(), charge.clone()));
+            }
+            _ => scope.exhausted = true,
+        }
+        self.fold.steps.insert(index, NativeScopeStep {
+            firing,
+            draws,
+            usage,
+            accepted,
+        });
+        Ok(true)
+    }
+
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (b);
+    /// revision 1, Point 4): bills each firing at the end, in attempt order. A firing within its
+    /// bound bills the accepted draws over its holds, and `charged` is their summed priced usage,
+    /// each region counted once. An exhausted firing bills its payer the bound at its price (the
+    /// payer's hold share over the holds; each atom of a compound payer pays the whole bound), and
+    /// `charged` is the bound.
+    // Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B'', change 3): the
+    // usage counts each region once, and the hold share of a compound payer gives each atom the
+    // whole bound. The first sentences of the doc comment ended: "and `charged` is their summed
+    // priced usage. An exhausted firing bills its payer the bound at its price (the payer's hold
+    // share over the holds), and `charged` is the bound."
+    fn finish_firings(&mut self) -> Result<(), NativeBudgetTraceError> {
+        let scopes = std::mem::take(&mut self.scopes);
+        for (_, scope) in scopes {
+            let charged = match scope.exhausted {
+                true => {
+                    let charge = OwnerCharge {
+                        shares: vec![scope.payer_hold.clone()],
+                        transferee: None,
+                        restorations: Vec::new(),
+                        transferee_vault_funded: false,
+                        holds: Vec::new(),
+                    };
+                    let draws = hold_view_draws(&scope.plan, &charge)
+                        .map_err(|OwnerShortfall| NativeBudgetTraceError::Decision)?;
+                    self.fold
+                        .ledger
+                        .bill_firing(&draws, &charge)
+                        .map_err(NativePhloExecutionError::from)?;
+                    scope.plan.bound
+                }
+                false => {
+                    for (draws, charge) in &scope.accepted {
+                        self.fold
+                            .ledger
+                            .bill_firing(draws, charge)
+                            .map_err(NativePhloExecutionError::from)?;
+                    }
+                    scope.used
+                }
+            };
+            let usage = self
+                .fold
+                .firings
+                .get_mut(scope.firing)
+                .ok_or(NativeBudgetTraceError::Firing)?;
+            usage.charged = charged;
+            usage.exhausted = scope.exhausted;
+        }
+        Ok(())
     }
 
     // Changed by G3 (DR-135, S11): renamed from `charge`, so that the
@@ -322,6 +574,20 @@ impl<'a> OwnerFolding<'a> {
         prepared: &PreparedNativePhloCharge,
     ) -> Result<Option<u64>, NativeBudgetTraceError> {
         Ok(self.owner_charge(row, Some(prepared))?.priced_usage().ok())
+    }
+
+    /// Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the owner
+    /// usage of `priced_usage` with each share counted once, as play passes it to the meter, or
+    /// `None` when it overflows.
+    fn priced_once_usage(
+        &self,
+        row: &NativeBudgetAttempt,
+        prepared: &PreparedNativePhloCharge,
+    ) -> Result<Option<u64>, NativeBudgetTraceError> {
+        Ok(self
+            .owner_charge(row, Some(prepared))?
+            .priced_once_usage()
+            .ok())
     }
 
     /// An owner refusal of an introduction: no bound decision, and the
@@ -397,11 +663,38 @@ impl<'a> OwnerFolding<'a> {
         {
             return Err(NativeBudgetTraceError::Decision);
         }
-        match self
-            .fold
-            .ledger
-            .allocate(&charge, UnlistedRule::Lenient, None)
-        {
+        // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (a)
+        // and (b); R3-4): inside a firing, play refuses only a charge that draws nothing over the
+        // holds of the firing; any other charge there is no owner refusal (`owner_part`).
+        if let Some(firing) = row.scope {
+            let scope = self
+                .scopes
+                .get(&firing)
+                .ok_or(NativeBudgetTraceError::Firing)?;
+            match hold_view_draws(&scope.plan, &charge) {
+                Ok(draws) if draws.total.0.is_empty() => {}
+                _ => return Err(NativeBudgetTraceError::Decision),
+            }
+        }
+        // Changed by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 common part
+        // item 2): the refusal is checked with Play-0 and the collector of a replay binding (s1),
+        // in place of Lenient. It was:
+        // match self
+        //     .fold
+        //     .ledger
+        //     .allocate(&charge, UnlistedRule::Lenient, None)
+        // {
+        //     Ok(_) => Err(NativeBudgetTraceError::Decision),
+        //     Err(OwnerShortfall) => Ok(()),
+        // }
+        let collector = self.binding.replay_log().map(OwnerReplayCollector);
+        match self.fold.ledger.allocate(
+            &charge,
+            UnlistedRule::Play,
+            collector
+                .as_ref()
+                .map(|collector| collector as &dyn OwnerSink),
+        ) {
             Ok(_) => Err(NativeBudgetTraceError::Decision),
             Err(OwnerShortfall) => Ok(()),
         }
@@ -488,6 +781,13 @@ impl<'a> OwnerFolding<'a> {
         // {
         //     return Ok(());
         // }
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; point 5): the plan of the
+        // firing field, rebuilt with the binding: every holder locates and the custodies ascend
+        // strictly, also when the charge overflows (rev1 :411-440).
+        let plan = match row.firing.as_ref() {
+            Some(field) => Some(field.plan(self.binding)?),
+            None => None,
+        };
         let Some(prepared) = prepared else {
             return Ok(());
         };
@@ -513,6 +813,14 @@ impl<'a> OwnerFolding<'a> {
             }
             return Ok(());
         }
+        // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (b);
+        // R3-4): an attempt with a scope flag folds into its firing when owner purses pay it, as
+        // play's recorder routes it (`owner_part`).
+        if let Some(firing) = row.scope {
+            if self.scoped(index, firing, row.granted, &charge)? {
+                return Ok(());
+            }
+        }
         charge.restorations.reserve_exact(row.restorations.len());
         for restoration in row.restorations.iter() {
             let prepared = match contract.prepare(Arc::clone(restoration), limits) {
@@ -527,6 +835,16 @@ impl<'a> OwnerFolding<'a> {
                 .restorations
                 .push((restoration.event_id, restoration_charge));
         }
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; point 5): the holds of the
+        // plan, as play appends them (`owner_charge_with_extras`), so the allocation takes the
+        // COMM share, the restorations and the holds all or nothing, and a grant draws the holds
+        // from the remaining budgets (`remaining_at`).
+        if let Some(plan) = plan.as_ref() {
+            charge.holds = self
+                .binding
+                .hold_shares(plan)
+                .map_err(NativePhloExecutionError::from)?;
+        }
         // Changed by G3 (DR-135, G-4): a grant draws the total, bills the main
         // part and reserves the restorations with their draws.
         // let draws = self
@@ -538,13 +856,58 @@ impl<'a> OwnerFolding<'a> {
         //     self.fold.apply(index, &draws, &charge)?;
         //     self.fold.ledger.reserve_restorations(&charge);
         // }
+        // Changed by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 common part
+        // item 2): the decision is checked with Play-0, Strict plus the collector of a replay
+        // binding (s1). It was:
+        // let draws = self
+        //     .fold
+        //     .ledger
+        //     .allocate_parts(&charge, UnlistedRule::Strict, None)
+        //     .map_err(|OwnerShortfall| NativeBudgetTraceError::Decision)?;
+        let collector = self.binding.replay_log().map(OwnerReplayCollector);
         let draws = self
             .fold
             .ledger
-            .allocate_parts(&charge, UnlistedRule::Strict, None)
+            .allocate_parts(
+                &charge,
+                UnlistedRule::Play,
+                collector
+                    .as_ref()
+                    .map(|collector| collector as &dyn OwnerSink),
+            )
             .map_err(|OwnerShortfall| NativeBudgetTraceError::Decision)?;
         if row.granted {
             self.fold.grant(index, &draws, &charge)?;
+        }
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; Point 4): a granted COMM
+        // attempt with a plan starts a firing.
+        if let (true, Some(plan)) = (row.granted, plan.as_ref()) {
+            // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+            // (b)): the position of the firing.
+            let position = self.fold.firings.len();
+            self.fold
+                .firings
+                .push(NativeFiringUsage::started(row.observation.event_id, plan)?);
+            // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1
+            // (b)): the scope of the firing, with the hold share of its payer among the holds that
+            // the grant drew.
+            let payer_hold = plan
+                .holders
+                .iter()
+                .position(|holder| holder.custody == plan.payer)
+                .and_then(|payer| charge.holds.get(payer))
+                .cloned()
+                .ok_or(NativeBudgetTraceError::Firing)?;
+            self.fold.firing_openers.push(index);
+            self.scopes.insert(index, FoldScope {
+                plan: plan.clone(),
+                state: FiringState::default(),
+                firing: position,
+                exhausted: false,
+                used: 0,
+                accepted: Vec::new(),
+                payer_hold,
+            });
         }
         Ok(())
     }
@@ -601,6 +964,23 @@ impl NativePhloExecutionContract<'_> {
             if row.occurrence.stage != NativeAttemptStage::from(row.observation.kind) {
                 return Err(NativeBudgetTraceError::Stage);
             }
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5): only a
+            // COMM attempt carries a firing field, and a scope flag names an earlier granted COMM
+            // attempt whose field is a plan (§2, budget V5).
+            match (row.occurrence.stage, row.firing.as_ref()) {
+                (NativeAttemptStage::Comm, _) | (_, None) => {}
+                _ => return Err(NativeBudgetTraceError::Firing),
+            }
+            if let Some(scope) = row.scope {
+                match rows.get(scope) {
+                    Some(opener)
+                        if scope < index
+                            && opener.granted
+                            && opener.occurrence.stage == NativeAttemptStage::Comm
+                            && opener.firing.is_some() => {}
+                    _ => return Err(NativeBudgetTraceError::Firing),
+                }
+            }
             ordered.push(index);
         }
         let compare =
@@ -639,6 +1019,11 @@ impl NativePhloExecutionContract<'_> {
             if owner.is_none() && !row.restorations.is_empty() {
                 return Err(NativeBudgetTraceError::Decision);
             }
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; point 5): the holders of
+            // a firing field locate only with a binding.
+            if owner.is_none() && row.firing.is_some() {
+                return Err(NativeBudgetTraceError::Decision);
+            }
             if row.owner_refused {
                 owner
                     .as_ref()
@@ -666,13 +1051,30 @@ impl NativePhloExecutionContract<'_> {
                 (Some(owner), Some(prepared)) => owner.priced_usage(row, prepared)?,
                 _ => Some(0),
             };
-            let next = charge.zip(owner_usage).and_then(|(amount, owner_usage)| {
-                let total = used.checked_add(amount)?;
-                let client = client_used
-                    .checked_add(amount.checked_sub(owner_usage)?)
-                    .filter(|next| *next <= self.policy.bound)?;
-                Some((total, client))
-            });
+            // Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the
+            // client part counts each region once, as play does. It was:
+            // let next = charge.zip(owner_usage).and_then(|(amount, owner_usage)| {
+            //     let total = used.checked_add(amount)?;
+            //     let client = client_used
+            //         .checked_add(amount.checked_sub(owner_usage)?)
+            //         .filter(|next| *next <= self.policy.bound)?;
+            //     Some((total, client))
+            // });
+            let owner_once_usage = match (owner.as_ref(), prepared.as_ref()) {
+                (Some(owner), Some(prepared)) => owner.priced_once_usage(row, prepared)?,
+                _ => Some(0),
+            };
+            let once = prepared.as_ref().map(PreparedNativePhloCharge::once_usage);
+            let next = charge
+                .zip(owner_usage)
+                .zip(once.zip(owner_once_usage))
+                .and_then(|((amount, _), (once, owner_once_usage))| {
+                    let total = used.checked_add(amount)?;
+                    let client = client_used
+                        .checked_add(once.checked_sub(owner_once_usage)?)
+                        .filter(|next| *next <= self.policy.bound)?;
+                    Some((total, client))
+                });
             if row.granted != next.is_some() {
                 return Err(NativeBudgetTraceError::Decision);
             }
@@ -684,6 +1086,11 @@ impl NativePhloExecutionContract<'_> {
                 client_used = client;
             }
             charges.push(charge);
+        }
+        // Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (b);
+        // revision 1, Point 4): the fold bills each firing at the end, in attempt order.
+        if let Some(owner) = owner.as_mut() {
+            owner.finish_firings()?;
         }
         Ok(CheckedNativeBudgetEvidence {
             bound_source: self.policy.bound_source,

@@ -19,6 +19,7 @@ pub struct ProofOfStake {
     pub max_parent_depth: i32,
     pub deploy_lifespan: i64,
     pub min_phlo_price: TokenAmount,
+    pub max_phlo_limit: i64,
     pub pos_multi_sig_public_keys: Vec<String>,
     pub pos_multi_sig_quorum: u32,
 }
@@ -32,6 +33,10 @@ impl ProofOfStake {
     //       when this must be done during genesis, under the authority of the genesisPk, which calls the
     //       linear receive in PoS.rho - OLD
     pub fn initial_bonds(validators: &[Validator]) -> String {
+        Self::initial_bonds_with_suffix(validators, "n")
+    }
+
+    pub(crate) fn initial_bonds_with_suffix(validators: &[Validator], suffix: &str) -> String {
         let mut sorted_validators = validators.to_vec();
         sorted_validators.sort_by(|a, b| a.pk.bytes.cmp(&b.pk.bytes));
 
@@ -39,7 +44,10 @@ impl ProofOfStake {
             .iter()
             .map(|validator| {
                 let pk_string = hex::encode(validator.pk.bytes.clone());
-                format!(" \"{}\".hexToBytes() : {}n", pk_string, validator.stake)
+                format!(
+                    " \"{}\".hexToBytes() : {}{}",
+                    pk_string, validator.stake, suffix
+                )
             })
             .collect::<Vec<String>>()
             .join(", ");

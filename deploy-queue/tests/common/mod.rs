@@ -108,6 +108,7 @@ fn status_body(highest: i64, lfb: i64) -> Value {
         "deployLifespan": 50,
         "maxUserDeploysPerBlock": 4,
         "maxParentDepth": 25,
+        "maxPhloLimit": 20_000_000,
         "isValidator": true,
         "isReadOnly": false,
     })
@@ -247,6 +248,18 @@ pub fn offer_proto(
     time_stamp: i64,
     key: [u8; 32],
 ) -> DeployDataProto {
+    offer_proto_with_phlo_limit(valid_after, shard_id, time_stamp, key, 100_000)
+}
+
+/// Added by the ca-canary merge of 2026-11-25: `offer_proto` with the phlo limit
+/// as a parameter, for ca-canary's phlo limit cap test.
+pub fn offer_proto_with_phlo_limit(
+    valid_after: i64,
+    shard_id: &str,
+    time_stamp: i64,
+    key: [u8; 32],
+    phlo_limit: i64,
+) -> DeployDataProto {
     let limits = offered_funded_v6_limits().envelope.payload;
     let body = OfferBody {
         parameters: Vec::new(),
@@ -258,7 +271,9 @@ pub fn offer_proto(
         expiration_timestamp: None,
         authority_presentations: Vec::new(),
     };
-    let payload = OfferedFundedDeploy::new(body, funding(), 100_000, U256::ONE, limits)
+    // Changed by the ca-canary merge of 2026-11-25: the phlo limit is a parameter. It was:
+    // let payload = OfferedFundedDeploy::new(body, funding(), 100_000, U256::ONE, limits)
+    let payload = OfferedFundedDeploy::new(body, funding(), phlo_limit, U256::ONE, limits)
         .expect("the test offer is valid");
     let signed = Cosigned::create_single_envelope(
         payload,
@@ -347,6 +362,9 @@ pub fn body_only_deploy(valid_after: i64, shard_id: &str, seed: u8) -> Signed<De
             term: "new x in { x!(1) }".to_string(),
             time_stamp: i64::from(seed),
             phlo_price: 1.into(),
+            // Changed by the ca-canary merge of 2026-11-25: ca-canary's phlo limit parameter is
+            // on the offer builder, and the body-only builder keeps dev's limit. It was:
+            // phlo_limit,
             phlo_limit: 100_000,
             valid_after_block_number: valid_after,
             shard_id: shard_id.to_string(),

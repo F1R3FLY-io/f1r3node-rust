@@ -23,8 +23,34 @@ use crate::util::genesis_builder::GenesisBuilder;
 #[serial]
 async fn floor_settled_plain_send_is_released_from_deploy_storage() {
     let n_validators = 3usize;
-    let genesis_parameters =
-        GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(n_validators));
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P16): the last
+    // finalized block of a protocol-6 node is its state floor, which moves only to a block whose
+    // execution validators with more than two thirds of the bonded stake attest (v6/core.rs
+    // `attested_position`), and the finalizer writes the verdict that releases the pool copy when
+    // that floor covers the carrier. nodes[2] settles alone, and with the default bonds 1, 3 and 5 it
+    // holds 5 of 9 units, so no floor moves. It holds 5 of 7 units here, as window fix F28 set for
+    // the private-carrier test. It was:
+    // let genesis_parameters =
+    //     GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(n_validators));
+    fn node_two_holds_two_thirds(
+        validators: Vec<crypto::rust::public_key::PublicKey>,
+    ) -> std::collections::HashMap<
+        crypto::rust::public_key::PublicKey,
+        shared::rust::token_amount::TokenAmount,
+    > {
+        validators
+            .into_iter()
+            .enumerate()
+            .map(|(index, validator)| match index {
+                2 => (validator, 5u64.into()),
+                _ => (validator, 1u64.into()),
+            })
+            .collect()
+    }
+    let genesis_parameters = GenesisBuilder::build_genesis_parameters_with_defaults(
+        Some(node_two_holds_two_thirds),
+        Some(n_validators),
+    );
     let genesis = GenesisBuilder::new()
         .build_genesis_with_parameters(Some(genesis_parameters))
         .await
@@ -144,6 +170,39 @@ async fn floor_settled_plain_send_is_released_from_deploy_storage() {
             }
         }
     }
+
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P21): the register
+    // writes the verdict that releases the pool copy when the last finalized block covers the
+    // carrier. On protocol 6 that block is the state floor, which follows the execution that the
+    // validators attest (v6/core.rs `attested_position`): the engines execute the ordered blocks, and
+    // the next blocks attest that execution. The network runs the protocol-6 pipeline, within a
+    // bound, until node 0's last finalized block covers the carrier.
+    let lfb_covers_carrier = |node: &TestNode| -> bool {
+        let dag = node
+            .block_dag_storage
+            .get_representation()
+            .expect("the DAG representation reads");
+        let lfb = dag.last_finalized_block();
+        lfb == carrier.block_hash
+            || dag
+                .is_dag_ancestor(&carrier.block_hash, &lfb)
+                .expect("ancestor query")
+    };
+    crate::helper::v6_network::settle_round(&nodes).await;
+    let mut rounds = 0;
+    while !lfb_covers_carrier(&nodes[0]) && rounds < 40 {
+        crate::helper::v6_network::pipeline_round(&mut nodes).await;
+        rounds += 1;
+    }
+    assert!(
+        lfb_covers_carrier(&nodes[0]),
+        "staging precondition: node 0's last finalized block must come to cover the carrier"
+    );
+    nodes[0]
+        .casper
+        .finalize()
+        .await
+        .expect("a finalizer cycle runs");
 
     assert!(
         !nodes[0]

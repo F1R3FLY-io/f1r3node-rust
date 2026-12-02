@@ -14,8 +14,13 @@
 
 #![allow(dead_code)] // many helpers are used by sibling test files
 
+use crypto::rust::public_key::PublicKey;
 use proptest::prelude::*;
-use rholang::rust::interpreter::accounting::{Sig, SignatureChannel};
+// Changed by the ca-canary merge of 2026-11-25 (ruling 2, F:307): the REV helpers. It was:
+// use rholang::rust::interpreter::accounting::{Sig, SignatureChannel};
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::{principal_ground_v61, Sig, SignatureChannel};
+use rholang::rust::interpreter::rho_runtime::RhoRuntimeImpl;
 
 /// Canonical channel-level equivalence. Two `Sig` expressions are
 /// channel-equivalent iff their `SignatureChannel::from_sig` reflections
@@ -92,3 +97,57 @@ pub fn fixed_atoms() -> [Sig; 4] {
         Sig::Ground(vec![0xA3]),
     ]
 }
+
+/// Added by the ca-canary merge of 2026-11-25 (ruling 2, F:307): signs the
+/// running deployment with the family-1 principal of `key`, deposits `amount`
+/// REV units into the wallet of that key, and returns the wallet's owner. A
+/// token stack outside every seal is a REV payment from this wallet.
+pub fn sign_and_fund(
+    runtime: &RhoRuntimeImpl,
+    deploy: &[u8],
+    key: &[u8; 65],
+    amount: RevAmount,
+) -> WalletOwner {
+    sign_with_key(runtime, deploy, key);
+    let owner = WalletOwner::from_public_key(&PublicKey::from_bytes(key))
+        .expect("a 65-byte key owns a wallet");
+    RevStacks::over_hot_store(
+        runtime
+            .reducer
+            .space
+            .hot_store()
+            .expect("the runtime has a hot store"),
+    )
+    .deposit(&owner, amount)
+    .expect("the deployer's wallet is funded");
+    owner
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (F:307): signs the running
+/// deployment with the family-1 principal of `key` and funds nothing.
+pub fn sign_with_key(runtime: &RhoRuntimeImpl, deploy: &[u8], key: &[u8; 65]) {
+    runtime
+        .cost
+        .set_deploy_signature_funded(deploy, Sig::Ground(principal_ground_v61(key)));
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (ruling 2): the REV balance of
+/// `owner`. A revert installs the hot store of its soft checkpoint, so the
+/// balance is read through the store that the runtime holds now.
+pub fn rev_balance(runtime: &RhoRuntimeImpl, owner: &WalletOwner) -> RevAmount {
+    RevStacks::over_hot_store(
+        runtime
+            .reducer
+            .space
+            .hot_store()
+            .expect("the runtime has a hot store"),
+    )
+    .balance(owner)
+    .expect("a wallet balance")
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (F:307): the prefix of the
+/// refusal of a seal that names a wallet which the running deployment neither
+/// signs nor holds.
+pub const OWNER_CHECK_REFUSAL: &str =
+    "a signed term may name only the signatures of the deployment's signers";

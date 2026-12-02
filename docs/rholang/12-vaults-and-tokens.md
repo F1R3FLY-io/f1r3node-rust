@@ -6,11 +6,17 @@ protocol minting, cost reservation, exact burn, proposer-fee transfer, and
 refund. Wallets and their vault purses are reusable and refillable; creating a
 new key is not required for each transfer or process execution.
 
+**Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1).** The merge drops the settlement contracts `applyCost` and `applyPhloCost` of the branch from `SystemVault.rho`. So `SystemVault` no longer reserves cost, burns, pays a proposer fee or refunds. On protocol 6, `SystemVault` is not the custodian, and the settlement burns nothing (DR-139 item 3). The `protocolMint` contract left `SystemVault.rho` before the merge, in merge `1d325b996` (2026-10-01). Its first parent `f9bd3895d` still has it. Restore: `git show 14b867d52:casper/src/main/resources/SystemVault.rho | sed -n '278,474p'` and `git show f9bd3895d:casper/src/main/resources/SystemVault.rho | sed -n '399,430p'`.
+
+**Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13).** The authenticated transfers above belong to `SystemVault.rho` of the protocol-1 genesis (dev's protocol). A protocol-6 genesis deploys `SystemVaultV6.rho` with the same key, and a node of this merge refuses every other genesis (`casper/src/rust/genesis/genesis.rs` and `casper/src/rust/casper.rs`). That facade reads balances through `rho:rev:wallet`, and it refuses a vault `transfer` and the authorization keys. On protocol 6, a deployment moves REV with `rho:rev:wallet` at the top level of the deployment. Restore the replaced genesis line: line 157 of `git show 14b867d52:casper/src/rust/genesis/genesis.rs`.
+
 See [Cost-accounted Rholang](13-cost-model.md) for the integrated compute and
 storage cost model and [Wallet-funded process lifecycle](20-wallet-funded-processes.md)
 for the end-to-end wallet, purse, process, cryptography, and consensus flow.
 
 ## Architecture
+
+**Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13).** The block below shows the API of `SystemVault.rho` of the protocol-1 genesis (dev's protocol). On protocol 6, `SystemVaultV6.rho` answers `find`, `balance` and `findOrCreate`, and it refuses `deployerAuthKey` and `unforgeableAuthKey`. A vault of that facade answers `balance` and refuses `transfer`. The tests `the_facade_refuses_a_transfer_and_moves_nothing`, `the_facade_finds_or_creates_a_vault_that_reads_its_balance` and `the_facade_refuses_the_authorization_keys` (`casper/tests/util/rholang/system_vault_v6_test.rs`) check this API. Restore the replaced genesis line: line 157 of `git show 14b867d52:casper/src/rust/genesis/genesis.rs`.
 
 ```
 SystemVault (rho:vault:system)
@@ -104,6 +110,8 @@ new lookup(`rho:registry:lookup`), sysCh, stdout(`rho:io:stdout`) in {
 
 ### Transferring Funds
 
+**Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13).** This section describes `SystemVault.rho` of the protocol-1 genesis (dev's protocol). A protocol-6 genesis deploys `SystemVaultV6.rho` with the same key, and a node of this merge refuses every other genesis (`casper/src/rust/genesis/genesis.rs` and `casper/src/rust/casper.rs`). The vault of that facade refuses `transfer` and moves no REV (`the_facade_refuses_a_transfer_and_moves_nothing` in `casper/tests/util/rholang/system_vault_v6_test.rs`). On protocol 6, a deployment moves REV with `rho:rev:wallet` at the top level of the deployment. Restore the replaced genesis line: line 157 of `git show 14b867d52:casper/src/rust/genesis/genesis.rs`.
+
 Transfers require an authentication key derived from the deployer's identity.
 
 ```rho
@@ -144,6 +152,8 @@ transfer.
 
 ## Cost-accounting settlement
 
+**Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1).** This section describes the settlement of the branch before the merge. The merge drops `applyCost` and `applyPhloCost` from `SystemVault.rho`, and it deletes `supply.rs`, which applied the located-stack pops. On protocol 6, `settle_block` in `casper/src/rust/v6/settle.rs` pays the COMM phlo to the proposer and the stored-byte phlo to the compute wallet (DR-139 item 3). The tests `comms_are_paid_to_the_proposer_in_the_canonical_form`, `compute_is_paid_to_the_compute_wallet_and_the_charge_never_passes_delta` and `settlement_releases_unspent_commitments_and_conserves_the_supply` in `casper/tests/v6/settlement_spec.rs` check this settlement. Restore: `git show 14b867d52:casper/src/main/resources/SystemVault.rho | sed -n '278,474p'` and `git show 14b867d52:casper/src/rust/util/rholang/costacc/supply.rs | sed -n '154,266p'`.
+
 The internal `SystemVault.applyCost` operation is restricted to authenticated
 system execution. It receives the certificate reservation identity,
 component-wise maximum allocations, exact realized charges, proposer address,
@@ -161,49 +171,22 @@ evidence together. Failure restores the pre-state.
 
 ## Vault Registration
 
+**Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13).** The `_deposit` receiver and `_transferTemplate` of this section belong to `SystemVault.rho` of the protocol-1 genesis (dev's protocol). On protocol 6, `findOrCreate` of `SystemVaultV6.rho` asks `rho:rev:wallet` for the wallet of the address. For each call that finds the wallet, it returns a new vault bundle, and the facade registers no `_deposit` receiver and no `_transferTemplate`. The test `the_facade_finds_or_creates_a_vault_that_reads_its_balance` (`casper/tests/util/rholang/system_vault_v6_test.rs`) checks that the vault of a funded key reads 250 and the vault of a new key reads 0. Restore the replaced genesis line: line 157 of `git show 14b867d52:casper/src/rust/genesis/genesis.rs`.
+
 `SystemVault.findOrCreate(address)` does two things:
 
 1. Computes the per-address vault instance channel.
 2. Registers the per-vault contracts (including the internal `_deposit` receiver) in the tuplespace.
 
-The second step is required for any transfer **to** that address to succeed. A transfer's internal `_deposit` send targets the destination vault's contract — if no contract is registered, the send is orphaned and the entire transfer's response chain breaks silently. The deploy completes with `errored: false` and `transfers: [{success: true}]`, but the caller's `for (@result <- resultCh)` continuation never fires. See [Common Pitfalls — Orphan Sends](09-contracts-and-state.md#orphan-sends-to-unregistered-channels).
+`_transferTemplate` calls `findOrCreate` on the destination before it sends `_deposit`, so every transfer registers its destination and moves the source balance inside the sender's own deploy. The source funds are not held in an intermediate purse and are not debited by a later deploy that another key signed.
 
-This is why the standard transfer pattern calls `findOrCreate` on **both** endpoints:
+`findOrCreate` is atomic per vault address: a `vaultMapLock` token held across the `TreeHashMap.get` and (when creation is needed) the `_create` + `set` makes concurrent callers for the same address agree on one vault instance and share its `_deposit` listener. Two parallel transfers to the same fresh address in one deploy therefore both land in the same purse.
 
-```rho
-@SystemVault!("findOrCreate", fromAddress, *vaultCh) |
-@SystemVault!("findOrCreate", toAddress, *targetCh) |  // critical: registers _deposit on destination
-```
-
-Skipping the destination `findOrCreate` is only safe when the destination is already known to be registered (e.g., a genesis-funded validator vault or a vault you registered earlier in the same deploy). For any new or contract-owned destination, it must be called.
-
-### Self-Registering Contracts
-
-When a contract owns a vault — a bridge, escrow, or any service that holds funds at a vault address derived from its own identity — it should call `findOrCreate` on that address at initialization, not on first use. Self-registration means callers don't have to know to register the contract's vault before sending it funds.
-
-```rho
-// Inside a bridge / escrow contract's init
-new bridgeVaultAddrCh, bridgeVaultRegisterCh in {
-  // ... derive bridgeVaultAddr from this contract's unforgeable identity ...
-
-  for (@bridgeVaultAddr <- bridgeVaultAddrCh) {
-    bridgeVaultAddrCh!(bridgeVaultAddr) |
-
-    // Register the contract's own vault BEFORE exposing the bridge interface.
-    // Without this, the first incoming transfer's _deposit send is orphaned
-    // and the lock/transfer response chain hangs forever.
-    @SystemVault!("findOrCreate", bridgeVaultAddr, *bridgeVaultRegisterCh) |
-    for (@(true, _) <- bridgeVaultRegisterCh) {
-      // Now safe to publish the bridge address and accept transfers
-      deployId!(["address", bridgeVaultAddr])
-    }
-  }
-}
-```
-
-Without this defensive registration, callers that do `findOrCreate` only on the source side will silently fail when the destination is the contract — the deploy completes, the transfer reports `success: true`, but the contract's continuation never fires. The `bridge-v2.rho` test fixture (`casper/tests/resources/bridge-v2.rho`) exemplifies this self-registration pattern.
+Calling `findOrCreate` on the destination is not required for a transfer to complete. It remains a reasonable idiom when the deploy also wants to observe the destination vault directly — for example, to read the target balance in the same deploy.
 
 ## Mergeable-Tagged Channels
+
+**Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1, DR-139 item 1).** A protocol-6 block does not merge parent states: it carries no merge results, and its merge base is its main parent (`check_structure` in `casper/src/rust/v6/validity.rs`). The interim protocol-6 merge rule of the branch (`v6_merge`, DR-120) retires, so the merge across blocks in this section is protocol-1 behavior (dev's protocol). On protocol 6, the executor uses the rules of mergeable channels when it merges the runs of one block (`merge_runs` in `casper/src/rust/v6/merge.rs`). The test `mergeable_channels_merge_only` (`casper/src/rust/v6/footprint.rs`) checks that two runs that write the same mergeable channel do not conflict. Restore the retired merge rule: `git show 14b867d52:casper/src/rust/util/rholang/costacc/v6_merge/mod.rs`.
 
 Some channels in F1R3FLY are tagged so that concurrent writes from sibling blocks merge instead of conflicting. Vault balances are one example (`IntegerAdd` — the deltas sum across chains); the registry's `TreeHashMap` interior-node bitmaps are another (`BitmaskOr` — the bitmaps are OR-merged). Channels of shape `@(*tag, ...)` where `tag` is bound to a known URI (`rho:system:bitmaskMergeableTag` for `BitmaskOr`) are detected by the merger at evaluation time.
 
@@ -317,6 +300,8 @@ Key properties:
 
 ## AuthKey
 
+**Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13).** This section describes the protocol-1 genesis (dev's protocol). On protocol 6, `SystemVaultV6.rho` refuses `deployerAuthKey` and `unforgeableAuthKey` with a message (`the_facade_refuses_the_authorization_keys` in `casper/tests/util/rholang/system_vault_v6_test.rs`). A node of this merge refuses every genesis other than protocol 6, so `SystemVault` gives no authorization key on it. Restore the replaced genesis line: line 157 of `git show 14b867d52:casper/src/rust/genesis/genesis.rs`.
+
 Authentication keys provide deployer-identity-based authorization.
 
 ```rho
@@ -356,6 +341,8 @@ for (nn <- nnCh) {
 
 ## MultiSigSystemVault
 
+**Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13 and [P2-11](../rev-stacks/decisions/P2-11.md) decision 6).** A protocol-6 genesis does not deploy `MultiSigSystemVault` (`casper/src/rust/genesis/genesis.rs`). On protocol 1 it holds the slashed funds of PoS. On protocol 6 a slash moves the bond to the compute wallet. A node of this merge refuses every genesis other than protocol 6, so this section describes the protocol-1 genesis (dev's protocol) only. Restore the replaced genesis lines: lines 158 and 194 of `git show 14b867d52:casper/src/rust/genesis/genesis.rs`.
+
 A variant of SystemVault requiring multiple signature approvals for transfers. Used for governance-controlled funds.
 
 ```rho
@@ -366,4 +353,4 @@ for (@result <- resultCh) {
 }
 ```
 
-See `casper/src/main/resources/MultiSigSystemVault.rho` and `casper/src/test/resources/MultiSigSystemVaultTest.rho` for the full implementation and tests.
+See `casper/src/main/resources/MultiSigSystemVault.rho` and `casper/src/test/resources/MultiSigSystemVaultTest.rho` for the full implementation and tests. **Retired by the ca-canary merge of 2026-11-30 (the user's ruling of 2026-11-30, removals item 2).** The merge deletes `MultiSigSystemVaultTest.rho` and its driver, because the suite needs a genesis older than protocol 6, which the merged node refuses (DR-134). Restore the two files with `git show 14b867d52:casper/tests/genesis/contracts/multi_sig_system_vault_spec.rs` and `git show 14b867d52:casper/src/test/resources/MultiSigSystemVaultTest.rho`, and uncomment the module line `multi_sig_system_vault_spec` in `casper/tests/genesis/contracts/mod.rs`.

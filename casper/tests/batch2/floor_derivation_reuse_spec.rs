@@ -175,6 +175,9 @@ async fn a_validated_block_keeps_the_floor_its_validation_derived() {
         .build_genesis_with_parameters(Some(genesis_parameters))
         .await
         .expect("genesis");
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F15): the shard of
+    // the offer below.
+    let shard_id = genesis.genesis_block.shard_id.clone();
     let mut nodes = TestNode::create_network(genesis, 2, None, None, None, None)
         .await
         .expect("create_network");
@@ -182,7 +185,17 @@ async fn a_validated_block_keeps_the_floor_its_validation_derived() {
         node.allow_empty_blocks = true;
     }
 
-    let block = nodes[0].create_block_unsafe(&[]).await.expect("block");
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F15): the block
+    // carries an offer. A protocol-6 block skips the checkpoint and bonds steps, so only the deploy
+    // checks of `block_summary` derive its floor (validation_dispatcher.rs), and an empty block's
+    // validation derives none. It was
+    // `let block = nodes[0].create_block_unsafe(&[]).await.expect("block");`.
+    let deploy = crate::helper::offered_deploy::basic_deploy_data(0, None, Some(shard_id))
+        .expect("an offered test deploy builds");
+    let block = nodes[0]
+        .create_block_unsafe(&[deploy])
+        .await
+        .expect("block");
     let status = nodes[1]
         .process_block(block.clone())
         .await

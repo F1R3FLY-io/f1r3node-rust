@@ -309,7 +309,7 @@ mod tests {
     };
 
     use super::super::spatial_matcher::{
-        merge_map_remainder, merge_set_remainder, SpatialMatcherContext,
+        merge_map_remainder, merge_set_remainder, SpatialMatcherContext, StepBudget,
     };
     use super::*;
     use crate::rust::interpreter::accounting::random_par_term as term;
@@ -390,7 +390,7 @@ mod tests {
     where
         SpatialMatcherContext: ListMatch<T>,
     {
-        let mut context = SpatialMatcherContext::new();
+        let mut context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
         context.free_map = free_map.clone();
         context
             .handle_remainder(targets, 0, merger)

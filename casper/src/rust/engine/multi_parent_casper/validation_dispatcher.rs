@@ -34,9 +34,10 @@ use crate::rust::metrics_constants::{
     BLOCK_VALIDATION_STEP_SIMPLE_EQUIVOCATION_TIME_METRIC, CASPER_METRICS_SOURCE,
 };
 use crate::rust::util::proto_util;
-// Unused since DR-99: validation reads the policy adopted at start.
-// use crate::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy;
-use crate::rust::util::rholang::interpreter_util::validate_block_checkpoint_with_policy;
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the import
+// of 3c5d4fe4c. It was:
+// git show 14b867d52:casper/src/rust/engine/multi_parent_casper/validation_dispatcher.rs | sed -n '37,39p'
+use crate::rust::util::rholang::interpreter_util::validate_block_checkpoint;
 use crate::rust::validate::Validate;
 
 async fn timed_step<A, Fut>(
@@ -278,9 +279,9 @@ async fn run_validation_steps(
     .await
 }
 
-/// Judges everything about `block` but whether it equivocates: the
-/// equivocations it builds on or cites, its summary, its replay, its bonds,
-/// the equivocations it neglects and its phlo price. `equivocation_time` is
+/// Judges everything about `block` but whether it equivocates: its deploys'
+/// phlo limits, the equivocations it builds on or cites, its summary, its
+/// replay, its bonds, the equivocations it neglects and its phlo price. `equivocation_time` is
 /// the timing of the equivocation step, for the breakdown log.
 async fn validate_contents(
     this: &MultiParentCasperImpl,
@@ -290,6 +291,19 @@ async fn validate_contents(
     local_validator: Option<&models::rust::validator::Validator>,
     equivocation_time: &str,
 ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
+    // The cap bounds how long replay can run, so it is judged before every
+    // step that replays this block or a twin it depends on.
+    if let Either::Left(block_error) =
+        Validate::phlo_limit(block, this.casper_shard_conf.max_phlo_limit)
+    {
+        tracing::warn!(
+            "Block {} carries a deploy with a phlo limit above {}",
+            PrettyPrinter::build_string_bytes(&block.block_hash),
+            this.casper_shard_conf.max_phlo_limit
+        );
+        return Ok(Either::Left(block_error));
+    }
+
     if let Some(block_error) =
         equivocating_dependencies_verdict(this, block, snapshot, local_validator).await?
     {
@@ -333,7 +347,33 @@ async fn validate_contents(
         )));
     }
 
-    let (t2_opt, t3_opt) = if !skip_checkpoint_and_bonds {
+    if let Some(engine) = this.v6.as_ref() {
+        match engine.check_block(block, &snapshot.dag)? {
+            Ok((body, _records)) => engine.observe_block(block, &body),
+            Err(reason) => {
+                tracing::warn!(
+                    target: "f1r3fly.v6",
+                    block = %PrettyPrinter::build_string_bytes(&block.block_hash),
+                    %reason,
+                    "v6 structural validity failed"
+                );
+                return Ok(Either::Left(BlockError::Invalid(
+                    InvalidBlock::InvalidFormat,
+                )));
+            }
+        }
+    } else if block.body.v6.is_some() {
+        tracing::warn!(
+            target: "f1r3fly.casper",
+            block = %PrettyPrinter::build_string_bytes(&block.block_hash),
+            "a legacy shard refuses a block that carries a v6 body extension"
+        );
+        return Ok(Either::Left(BlockError::Invalid(
+            InvalidBlock::InvalidFormat,
+        )));
+    }
+
+    let (t2_opt, t3_opt) = if !skip_checkpoint_and_bonds && this.v6.is_none() {
         // Reuse the floor derived by block_summary's fill; a deploy-less
         // block never filled it, so derive here — same frozen inputs, same
         // result, same BlockException class on failure.
@@ -343,44 +383,14 @@ async fn validate_contents(
                 Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
             }
         }
-        // Changed by DR-99 (joined-node policy adoption): validation uses the
-        // policy adopted at start, because an LFS-joined node's approved block
-        // is its restore anchor, not genesis.
-        // let offered_policy = if block
-        //     .body
-        //     .deploys
-        //     .iter()
-        //     .any(|term| matches!(term, ProcessedUserDeploy::Offered(_)))
-        // {
-        //     Some(
-        //         AdoptedResourcePolicy::load(
-        //             &this.runtime_manager,
-        //             &this.approved_block,
-        //             &this.casper_shard_conf,
-        //         )
-        //         .await?,
-        //     )
-        // } else {
-        //     None
-        // };
-        let offered_policy = if block
-            .body
-            .deploys
-            .iter()
-            .any(|term| matches!(term, ProcessedUserDeploy::Offered(_)))
-        {
-            Some(this.adopted_resource_policy.as_ref().ok_or_else(|| {
-                CasperError::RuntimeError(
-                    "offered block on a chain without a genesis resource policy".to_string(),
-                )
-            })?)
-        } else {
-            None
-        };
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // checkpoint step of 3c5d4fe4c. The DR-99 policy lookup retires, because only the retired
+        // envelope replay read the adopted policy. It was:
+        // sed -n '385,433p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__src__rust__engine__multi_parent_casper__validation_dispatcher.rs
         let (validate_block_checkpoint_result, t2) = timed_step(
             "checkpoint",
             BLOCK_VALIDATION_STEP_CHECKPOINT_TIME_METRIC,
-            validate_block_checkpoint_with_policy(
+            crate::rust::util::offload::off_async_workers(validate_block_checkpoint(
                 block,
                 &this.block_store,
                 snapshot,
@@ -388,8 +398,7 @@ async fn validate_contents(
                 Some(&this.rejected_deploy_buffer),
                 floor_ctx.as_ref(),
                 local_validator,
-                offered_policy,
-            ),
+            )),
         )
         .await?;
         tracing::debug!(target: "f1r3fly.casper", "transactions-validated");
@@ -510,7 +519,7 @@ async fn update_mergeable_cache_after_validation(
     block: &BlockMessage,
     log_label: &str,
 ) {
-    if this.casper_shard_conf.max_number_of_parents <= 1 {
+    if this.casper_shard_conf.max_number_of_parents <= 1 || this.v6.is_some() {
         return;
     }
 

@@ -72,6 +72,9 @@ fn typed_variants_define_charge_class_without_message_heuristics() {
         InterpreterError::BitmaskBitsCleared {
             cleared: vec![(text.clone(), 1)],
         },
+        InterpreterError::NestingLimitExceeded { limit: 128 },
+        InterpreterError::RSpaceError(RSpaceError::NestingLimitExceeded { limit: 128 }),
+        InterpreterError::FiringExhausted,
     ];
     let platform = vec![
         InterpreterError::BugFoundError(text.clone()),
@@ -153,8 +156,10 @@ fn typed_variants_define_charge_class_without_message_heuristics() {
             first_use: span(),
             second_use: span(),
         },
-        // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
-        InterpreterError::DeclaredFiringLimitUnsupported { limit: 1 },
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the variant is
+        // disabled. It was:
+        // // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
+        // InterpreterError::DeclaredFiringLimitUnsupported { limit: 1 },
     ];
     for (errors, expected) in [
         (user, PhloFailure::User),
@@ -374,5 +379,22 @@ proptest! {
         let doubled: Vec<_> = errors.iter().chain(&errors).cloned().collect();
         prop_assert_eq!(classify_errors(&doubled).unwrap(), actual);
         prop_assert_eq!(actual.permits_retained_charge(), expected & 14 == 0);
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): an event over the
+/// evidence limits is a user failure in both error forms (step5-design row 21, lane K 6.1
+/// `EveryRunHasAnOutcome`).
+#[test]
+fn recording_limit_is_a_user_failure() {
+    for error in [
+        InterpreterError::RecordingLimitExceeded,
+        InterpreterError::RSpaceError(RSpaceError::RecordingLimitExceeded),
+    ] {
+        assert_eq!(
+            classify_errors(std::slice::from_ref(&error)).expect("classification allocates"),
+            EvaluationFailureSummary::single(PhloFailure::User),
+            "{error:?}"
+        );
     }
 }

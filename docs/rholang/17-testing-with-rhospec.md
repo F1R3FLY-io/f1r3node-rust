@@ -180,7 +180,7 @@ Or run specific test files by matching test names.
 
 | File | Tests | What It Covers |
 |------|-------|----------------|
-| `SystemVaultTest.rho` | 11 | Vault creation, balance, transfers, auth errors |
+| `SystemVaultTest.rho` | 11 | Vault creation, balance, transfers, auth errors **Retired by the ca-canary merge of 2026-11-30 (the user's ruling of 2026-11-30, removals item 2).** The suite tests the base SystemVault, which exists only on a genesis older than protocol 6. The merged node refuses such a genesis (DR-134). On protocol 6, `casper/tests/util/rholang/system_vault_v6_test.rs` tests the vault facade. Restore the two files with `git show 14b867d52:casper/tests/genesis/contracts/system_vault_spec.rs` and `git show 3c5d4fe4c:casper/src/test/resources/SystemVaultTest.rho`, and uncomment the module line `system_vault_spec` in `casper/tests/genesis/contracts/mod.rs`. |
 | `MakeMintTest.rho` | 7 | Purse creation, cross-currency, deposits, splits, overflow |
 | `TreeHashMapTest.rho` | ~10 | Init, set/get, contains, edge cases |
 | `RegistryTest.rho` | ~5 | Insert, lookup, signed insert |
@@ -189,8 +189,8 @@ Or run specific test files by matching test names.
 | `StackTest.rho` | ~5 | Push, pop, peek, isEmpty |
 | `NonNegativeNumberTest.rho` | ~5 | Valid/invalid add/sub, bounds |
 | `AuthKeyTest.rho` | ~3 | Key creation and verification |
-| `MultiSigSystemVaultTest.rho` | ~8 | Multi-sig creation, threshold, transfers |
-| `PoSTest.rho` | ~15 | Bonding, slashing, rewards, epochs |
+| `MultiSigSystemVaultTest.rho` | ~8 | Multi-sig creation, threshold, transfers **Retired by the ca-canary merge of 2026-11-30 (the user's ruling of 2026-11-30, removals item 2).** The suite drives the legacy multi-sig vault through the base SystemVault, which exists only on a genesis older than protocol 6. The merged node refuses such a genesis (DR-134). Restore the two files with `git show 14b867d52:casper/tests/genesis/contracts/multi_sig_system_vault_spec.rs` and `git show 14b867d52:casper/src/test/resources/MultiSigSystemVaultTest.rho`, and uncomment the module line `multi_sig_system_vault_spec` in `casper/tests/genesis/contracts/mod.rs`. |
+| `PoSTest.rho` | ~15 | Bonding, slashing, rewards, epochs. **Retired by the ca-canary merge of 2026-11-25 (DR-139 item 13).** The v6 executor tests in `casper/tests/v6/pos_delegation_spec.rs`, `pos_bond_admin_spec.rs` and `close_charge_spec.rs` carry its features. Restore: `git show 3c5d4fe4cd2844e502b6847715fa15a53d6a181b:casper/src/test/resources/PoSTest.rho` |
 
 ## Writing New Tests
 

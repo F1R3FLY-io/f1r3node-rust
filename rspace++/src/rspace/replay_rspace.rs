@@ -92,9 +92,9 @@ pub struct ReplayRSpace<C, P, A, K> {
 impl<C, P, A, K> ReplayRSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + std::hash::Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     pub fn get_store(&self) -> Arc<Box<dyn HotStore<C, P, A, K>>> {
         self.store.read().expect("store read lock").clone()
@@ -146,9 +146,9 @@ where
 impl<C, P, A, K> SpaceMatcher<C, P, A, K> for ReplayRSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + std::hash::Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
 }
 
@@ -156,9 +156,9 @@ where
 impl<C, P, A, K> ISpace<C, P, A, K> for ReplayRSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + std::hash::Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     fn set_accounting_observer(
         &self,
@@ -223,6 +223,8 @@ where
     }
 
     async fn get_data(&self, channel: &C) -> Vec<Datum<A>> { self.get_store().get_data(channel) }
+
+    fn hot_store(&self) -> Option<Arc<Box<dyn HotStore<C, P, A, K>>>> { Some(self.get_store()) }
 
     async fn get_data_at(
         &self,
@@ -405,6 +407,104 @@ where
         result
     }
 
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23;
+    /// step 5; recording format F6): the hooks of `locked_produce` for a native
+    /// cell datum, under the channel's lock, as in play. It stores nothing,
+    /// matches nothing and logs no event, so the rig is not consulted.
+    async fn observe_native_store(&self, channel: C, source: A, data: A) -> Result<(), RSpaceError>
+    where
+        C: 'async_trait,
+        A: 'async_trait,
+    {
+        let produce_ref = Produce::create(&channel, &source, false);
+        let _lock_guard = self.produce_lock(&channel).await;
+        let grouped_channels = self.get_store().get_joins(&channel);
+        let operation = RSpaceOperationSource::Produce(&produce_ref);
+        let (observer, name) = self.start_accounting_operation(
+            operation,
+            std::slice::from_ref(&channel),
+            &grouped_channels,
+        )?;
+        crate::rspace::operation_context::named(name, || {
+            let result = match &observer {
+                Some(observer) => observer.observe_produce(&produce_ref, &channel, &data, false),
+                None => Ok(()),
+            };
+            if let Some(observer) = &observer {
+                observer.observe_operation_finish(operation, match &result {
+                    Ok(()) => RSpaceOperationCompletion::NativeStored,
+                    Err(_) => RSpaceOperationCompletion::Rejected,
+                });
+            }
+            result
+        })
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part
+    /// 2 item 5; S3): the deferral row of an operation that the reducer
+    /// defers inside a firing, as in play. It stores nothing, matches
+    /// nothing and logs no event, so the rig is not consulted.
+    async fn observe_deferred_operation(
+        &self,
+        operation: crate::rspace::rspace_interface::DeferredOperation<C, P, A, K>,
+        firing: Option<usize>,
+    ) -> Result<Option<usize>, RSpaceError>
+    where
+        C: 'async_trait,
+        P: 'async_trait,
+        A: 'async_trait,
+        K: 'async_trait,
+    {
+        use crate::rspace::rspace_interface::{DeferredOperation, observe_deferral};
+        let observer = self
+            .accounting_observer
+            .read()
+            .expect("accounting observer read lock")
+            .clone();
+        let Some(observer) = observer else {
+            return Ok(None);
+        };
+        match operation {
+            DeferredOperation::Produce {
+                channel,
+                data,
+                persistent,
+            } => {
+                let produce_ref = Produce::create(&channel, &data, persistent);
+                observe_deferral(
+                    observer.as_ref(),
+                    RSpaceOperationSource::Produce(&produce_ref),
+                    firing,
+                    || observer.observe_produce(&produce_ref, &channel, &data, persistent),
+                )
+            }
+            DeferredOperation::Consume {
+                channels,
+                patterns,
+                continuation,
+                persistent,
+                peeks,
+            } => {
+                let consume_ref = Consume::create(&channels, &patterns, &continuation, persistent);
+                observe_deferral(
+                    observer.as_ref(),
+                    RSpaceOperationSource::Consume(&consume_ref),
+                    firing,
+                    || {
+                        observer.observe_consume(
+                            &consume_ref,
+                            &channels,
+                            &patterns,
+                            &continuation,
+                            persistent,
+                            &peeks,
+                        )
+                    },
+                )
+            }
+        }
+    }
+
     async fn install(
         &self,
         channels: Vec<C>,
@@ -542,9 +642,9 @@ where
 impl<C, P, A, K> ReplayRSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     /**
      * Creates [[ReplayRSpace]] from [[HistoryRepository]] and [[HotStore]].
@@ -1502,13 +1602,8 @@ where
         channels: Vec<C>,
         wc: WaitingContinuation<P, K>,
     ) -> MaybeConsumeResult<C, P, A, K> {
-        if self
-            .get_store()
-            .put_continuation(&channels, wc.clone())
-            .unwrap_or(false)
-        {
-            self.inc_replay_waiting_continuations(&channels);
-        }
+        let _ = self.get_store().put_continuation(&channels, wc);
+        self.inc_replay_waiting_continuations(&channels);
         for channel in channels.iter() {
             self.get_store().put_join(channel, &channels);
         }

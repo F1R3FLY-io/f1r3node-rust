@@ -24,6 +24,9 @@ use tokio::sync::RwLock;
 
 use super::*;
 use crate::rust::interpreter::accounting::costs::Cost;
+// Added by the ca-canary merge of 2026-11-28 (S5a, C-1): the evidence limits of a test whose
+// subject is not the evidence limit.
+use crate::rust::interpreter::accounting::native_runtime::evidence::EvidenceUse;
 use crate::rust::interpreter::accounting::test_support::{with_live_heap, LiveHeap};
 use crate::rust::interpreter::compiler::compiler::Compiler;
 use crate::rust::interpreter::external_services::ExternalServices;
@@ -63,11 +66,23 @@ const TRACE_LIMITS: NativeOperationTraceLimits = NativeOperationTraceLimits {
 
 fn rand() -> Blake2b512Random { Blake2b512Random::create_from_bytes(SEED) }
 
-fn funded_budget() -> RuntimeBudget {
+// Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the caller gives the evidence
+// limits of the run; `None` keeps the shared ones. It was:
+// fn funded_budget() -> RuntimeBudget {
+fn evidence_budget(evidence: Option<EvidenceUse>) -> RuntimeBudget {
     let budget = RuntimeBudget::new(Cost::unsafe_max());
     budget.set_deploy_signature_funded(SEED, Sig::Ground(vec![7]));
+    // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the evidence limits of the
+    // caller. It was:
+    // budget
+    //     .reset_for_native_execution(config(LIMIT, WEIGHTS))
+    //     .expect("the native budget resets");
+    let settings = match evidence {
+        Some(evidence) => config(LIMIT, WEIGHTS).with_evidence_limits(evidence),
+        None => config(LIMIT, WEIGHTS),
+    };
     budget
-        .reset_for_native_execution(config(LIMIT, WEIGHTS))
+        .reset_for_native_execution(settings)
         .expect("the native budget resets");
     budget
 }
@@ -95,18 +110,39 @@ async fn empty_space() -> (PlaySpace, InMemoryStoreManager) {
     (play, stores)
 }
 
-/// Plays `term` with native phlo on `play`, and then checkpoints. With a
-/// `heap`, it measures the transient heap of the evaluation alone, and not of
-/// the evidence copies and the checkpoint after it. The result keeps the
-/// reducer.
+/// Added by the ca-canary merge of 2026-11-28 (S5a, C-1): a play under the shared evidence
+/// limits.
 async fn native_play(
     play: &PlaySpace,
     term: &str,
     heap: Option<&'static LiveHeap>,
 ) -> (Played, usize, impl Sized) {
+    native_play_under(play, term, heap, None).await
+}
+
+/// Plays `term` with native phlo on `play`, and then checkpoints. With a
+/// `heap`, it measures the transient heap of the evaluation alone, and not of
+/// the evidence copies and the checkpoint after it. The result keeps the
+/// reducer.
+// Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the caller gives the evidence
+// limits (`native_play` keeps the shared ones). It was:
+// async fn native_play(
+//     play: &PlaySpace,
+//     term: &str,
+//     heap: Option<&'static LiveHeap>,
+// ) -> (Played, usize, impl Sized) {
+async fn native_play_under(
+    play: &PlaySpace,
+    term: &str,
+    heap: Option<&'static LiveHeap>,
+    evidence: Option<EvidenceUse>,
+) -> (Played, usize, impl Sized) {
     let parsed = Compiler::source_to_adt(term).expect("the term parses");
     let history = play.get_history_repository();
-    let budget = funded_budget();
+    // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the evidence limits of the
+    // caller. It was:
+    // let budget = funded_budget();
+    let budget = evidence_budget(evidence);
     let (reducer, _, _, _) = create_rho_env(
         play.clone(),
         Arc::new(RwLock::new(HashMap::new())),
@@ -146,13 +182,29 @@ async fn native_play(
     (played, transient, (reducer, budget))
 }
 
+/// Added by the ca-canary merge of 2026-11-28 (S5a, C-1): a replay under the shared evidence
+/// limits.
+async fn native_replay(
+    played: &Played,
+    heap: Option<&'static LiveHeap>,
+) -> (EvaluateResult, usize, impl Sized) {
+    native_replay_under(played, heap, None).await
+}
+
 /// Replays `played` through the native replay session. The session must
 /// complete every recorded operation. With a `heap`, it measures the
 /// transient heap of the evaluation alone. The result keeps the replay
 /// environment.
-async fn native_replay(
+// Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the caller gives the evidence
+// limits (`native_replay` keeps the shared ones). It was:
+// async fn native_replay(
+//     played: &Played,
+//     heap: Option<&'static LiveHeap>,
+// ) -> (EvaluateResult, usize, impl Sized) {
+async fn native_replay_under(
     played: &Played,
     heap: Option<&'static LiveHeap>,
+    evidence: Option<EvidenceUse>,
 ) -> (EvaluateResult, usize, impl Sized) {
     let trace = with_contract(LIMIT, WEIGHTS, |contract| {
         contract.check_operation_journal(
@@ -172,7 +224,10 @@ async fn native_replay(
         Arc::new(RwLock::new(HashMap::new())),
         Arc::new(default_mergeable_tags()),
         &mut Vec::new(),
-        funded_budget(),
+        // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the evidence limits of the
+        // caller. It was:
+        // funded_budget(),
+        evidence_budget(evidence),
         ExternalServices::noop(),
     )
     .await
@@ -194,19 +249,36 @@ async fn native_replay(
 /// and replay each run on a measured runtime. Each fill deploy is played
 /// before the measured play, so its data are in the pre-state of the play and
 /// of the replay.
-fn measured_play_and_replay(fill: &[String], term: &str) -> (Played, usize, EvaluateResult, usize) {
+// Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the caller gives the evidence
+// limits. It was:
+// fn measured_play_and_replay(fill: &[String], term: &str) -> (Played, usize, EvaluateResult, usize) {
+fn measured_play_and_replay(
+    fill: &[String],
+    term: &str,
+    evidence: Option<EvidenceUse>,
+) -> (Played, usize, EvaluateResult, usize) {
     let (played, play_heap, retained) = with_live_heap(WORKERS, |heap| async move {
         let (play, stores) = empty_space().await;
         for deploy in fill {
-            let (filled, _, _) = native_play(&play, deploy, None).await;
+            // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the evidence limits of
+            // the caller. It was:
+            // let (filled, _, _) = native_play(&play, deploy, None).await;
+            let (filled, _, _) = native_play_under(&play, deploy, None, evidence).await;
             filled.result.expect("the fill deploy succeeds");
         }
-        let (played, transient, reducer) = native_play(&play, term, Some(heap)).await;
+        // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the evidence limits of the
+        // caller. It was:
+        // let (played, transient, reducer) = native_play(&play, term, Some(heap)).await;
+        let (played, transient, reducer) =
+            native_play_under(&play, term, Some(heap), evidence).await;
         (played, transient, (play, stores, reducer))
     });
     let played_ref = &played;
     let (replayed, replay_heap, environment) = with_live_heap(WORKERS, |heap| async move {
-        native_replay(played_ref, Some(heap)).await
+        // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the evidence limits of the
+        // caller. It was:
+        // native_replay(played_ref, Some(heap)).await
+        native_replay_under(played_ref, Some(heap), evidence).await
     });
     drop((retained, environment));
     (played, play_heap, replayed, replay_heap)
@@ -214,8 +286,14 @@ fn measured_play_and_replay(fill: &[String], term: &str) -> (Played, usize, Eval
 
 /// Asserts that replay accepts `played`, uses its phlo, and that neither play
 /// nor replay held `TRANSIENT_LIMIT_BYTES` of transient heap.
-fn assert_bounded_heap(what: &str, fill: &[String], term: &str) {
-    let (played, play_heap, replayed, replay_heap) = measured_play_and_replay(fill, term);
+// Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the caller gives the evidence
+// limits. It was:
+// fn assert_bounded_heap(what: &str, fill: &[String], term: &str) {
+fn assert_bounded_heap(what: &str, fill: &[String], term: &str, evidence: Option<EvidenceUse>) {
+    // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the evidence limits of the
+    // caller. It was:
+    // let (played, play_heap, replayed, replay_heap) = measured_play_and_replay(fill, term);
+    let (played, play_heap, replayed, replay_heap) = measured_play_and_replay(fill, term, evidence);
     eprintln!("{what}: play {play_heap} transient bytes, replay {replay_heap} transient bytes");
     assert!(
         played.result.is_ok(),
@@ -251,7 +329,12 @@ fn native_tail_recursion_holds_no_heap_for_each_iteration() {
     let term = format!(
         "new loop in {{ contract loop(@n) = {{ if (n <= 0) {{ Nil }} else {{ loop!(n - 1) }} }} | loop!({ITERATIONS}) }}"
     );
-    assert_bounded_heap("tail recursion", &[], &term);
+    // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the subject is the heap of each
+    // iteration, not the evidence limits, so the run has no evidence limits (coordinator ruling
+    // C-1 of 14:56 UTC); trep session/operations/tests/limits/potential_parts.rs covers the
+    // refusal at the crossing. It was:
+    // assert_bounded_heap("tail recursion", &[], &term);
+    assert_bounded_heap("tail recursion", &[], &term, Some(EvidenceUse::UNBOUNDED));
 }
 
 /// F2: a system process replies to a persistent receive, and the body of the
@@ -270,7 +353,17 @@ fn native_system_process_reply_chain_holds_no_heap_for_each_reply() {
   hash!("seed".toUtf8Bytes(), *reply)
 }}"#
     );
-    assert_bounded_heap("system-process reply chain", &[], &term);
+    // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the subject is the heap of each
+    // reply, not the evidence limits, so the run has no evidence limits (coordinator ruling C-1
+    // of 14:56 UTC); trep session/operations/tests/limits/potential_parts.rs covers the refusal
+    // at the crossing. It was:
+    // assert_bounded_heap("system-process reply chain", &[], &term);
+    assert_bounded_heap(
+        "system-process reply chain",
+        &[],
+        &term,
+        Some(EvidenceUse::UNBOUNDED),
+    );
 }
 
 /// F3: a persistent consume over stored data re-issues itself after each
@@ -287,10 +380,20 @@ fn native_persistent_consume_over_stored_data_holds_no_heap_for_each_datum() {
                 .join(" | ")
         })
         .collect();
+    // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the subject is the heap of each
+    // datum, not the evidence limits, so the run has no evidence limits (coordinator ruling C-1
+    // of 14:56 UTC); trep session/operations/tests/limits/potential_parts.rs covers the refusal
+    // at the crossing. It was:
+    // assert_bounded_heap(
+    //     "persistent consume over stored data",
+    //     &fill,
+    //     "for (_ <= @\"data\") { Nil }",
+    // );
     assert_bounded_heap(
         "persistent consume over stored data",
         &fill,
         "for (_ <= @\"data\") { Nil }",
+        Some(EvidenceUse::UNBOUNDED),
     );
 }
 
@@ -310,9 +413,18 @@ async fn native_fan_out_play_and_replay_charge_the_same_phlo_in_every_round() {
     let mut phlo = Vec::with_capacity(3);
     for _ in 0..3 {
         let (play, _stores) = empty_space().await;
-        let (played, _, _reducer) = native_play(&play, &term, None).await;
+        // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the subject is the phlo that
+        // play and replay charge in every round, not the evidence limits, so the run has no
+        // evidence limits (coordinator ruling C-1 of 14:56 UTC); trep session/operations/tests/
+        // limits/potential_parts.rs covers the refusal at the crossing. It was:
+        // let (played, _, _reducer) = native_play(&play, &term, None).await;
+        let (played, _, _reducer) =
+            native_play_under(&play, &term, None, Some(EvidenceUse::UNBOUNDED)).await;
         assert!(played.result.is_ok(), "play failed: {:?}", played.result);
-        let (replayed, _, _environment) = native_replay(&played, None).await;
+        // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): as for the play. It was:
+        // let (replayed, _, _environment) = native_replay(&played, None).await;
+        let (replayed, _, _environment) =
+            native_replay_under(&played, None, Some(EvidenceUse::UNBOUNDED)).await;
         assert!(
             replayed.errors.is_empty(),
             "replay errors: {:?}",
@@ -350,7 +462,12 @@ async fn native_error_in_a_deferred_body_is_reported_by_play_and_replay() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn native_dropped_play_aborts_its_deferred_tasks() {
     let (play, _stores) = empty_space().await;
-    let budget = funded_budget();
+    // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the subject is the abort of the
+    // deferred tasks of a dropped play, not the evidence limits, so the run has no evidence
+    // limits (coordinator ruling C-1 of 14:56 UTC); trep session/operations/tests/limits/
+    // potential_parts.rs covers the refusal at the crossing. It was:
+    // let budget = funded_budget();
+    let budget = evidence_budget(Some(EvidenceUse::UNBOUNDED));
     let (reducer, _, _, _) = create_rho_env(
         play.clone(),
         Arc::new(RwLock::new(HashMap::new())),

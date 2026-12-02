@@ -354,6 +354,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
     let block_dag_storage = {
         use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
 
+        BlockDagKeyValueStorage::ensure_metadata_schema(&mut rnode_store_manager).await?;
         BlockDagKeyValueStorage::new_with_hot_window(
             &mut rnode_store_manager,
             conf.casper.dag_hot_window_depth,
@@ -399,6 +400,10 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         use block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage;
 
         let deploy_storage = KeyValueDeployStorage::new(&mut rnode_store_manager).await?;
+        deploy_storage.set_rejection_log_bounds(
+            conf.casper.offer_rejection_log_capacity,
+            conf.casper.offer_rejection_reason_bytes,
+        );
         let deploy_storage_arc = Arc::new(deploy_storage.clone());
         (deploy_storage, deploy_storage_arc)
     };
@@ -740,12 +745,10 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
 
     let casper_launch = {
         // Determine which propose function to use based on autopropose config
-        let propose_f_for_launch = if conf.autopropose {
-            trigger_propose_f_opt.clone()
-        } else {
-            None
-        };
-
+        // Startup-propose on direct-to-Running path was tied to the former
+        // `connect_to_existing_network`; removed in #1059 as part of the
+        // unified Initializing resume. Validators still propose at their
+        // regular heartbeat cadence once Running.
         info!(
             autopropose = conf.autopropose,
             heartbeat = conf.casper.heartbeat_conf.enabled,
@@ -770,7 +773,6 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             estimator.clone(),
             // Explicit parameters
             ingest,
-            propose_f_for_launch,
             conf.casper.clone(),
             !conf.protocol_client.disable_lfs,
             conf.protocol_server.disable_state_exporter,
@@ -1075,7 +1077,10 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
 
     // Web API - HTTP REST API implementation
     let web_api = {
-        use crate::rust::api::web_api::WebApiImpl;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the web API
+        // takes the wallet path of the genesis protocol version. It was:
+        // use crate::rust::api::web_api::WebApiImpl;
+        use crate::rust::api::web_api::{WalletPath, WebApiImpl};
 
         let is_node_read_only = conf.casper.validator_private_key.is_none();
 
@@ -1109,6 +1114,10 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             conf.casper.genesis_block_data.quarantine_length,
             is_ready.clone(),
         )
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port).
+        .with_wallet_path(WalletPath::for_protocol(
+            conf.casper.genesis_block_data.protocol_version,
+        ))
     };
 
     // Admin Web API - Admin HTTP REST API implementation

@@ -2,6 +2,10 @@ use futures::FutureExt;
 use rspace_plus_plus::rspace::operation_context::{self, OperationOrder};
 
 use super::*;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+use crate::rust::interpreter::accounting::native_phlo_rules::NativeAttemptStage;
+use crate::rust::interpreter::accounting::native_runtime::RefusedEvent;
+use crate::rust::interpreter::errors::InterpreterError;
 
 fn observation(amount: u64) -> Arc<ByteObservation> {
     Arc::new(ByteObservation {
@@ -14,6 +18,8 @@ fn observation(amount: u64) -> Arc<ByteObservation> {
             trace_bytes: 0,
         }),
         legacy_amount: None,
+        // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+        data_only: Vec::new(),
     })
 }
 
@@ -289,9 +295,36 @@ fn duplicate_occurrence_and_trace_limit_fail_without_extra_debits() {
             .unwrap()
         };
         call(0).unwrap();
-        assert!(call(if duplicate { 0 } else { 1 }).is_err());
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): an attempt
+        // over the trace limit is a recorded refusal (step5-design row 21): it fails with
+        // `RecordingLimitExceeded`, debits nothing, and leaves a valid recording that names it.
+        // A duplicate occurrence stays an internal invariant that invalidates the recording. It
+        // was:
+        // assert!(call(if duplicate { 0 } else { 1 }).is_err());
+        // assert_eq!(budget.native_phlo_usage(), Some(1));
+        // assert_eq!(budget.byte_observations().rows.len(), 1);
+        // assert!(budget.native_budget_recording().is_err());
+        let refused = call(if duplicate { 0 } else { 1 });
+        assert!(refused.is_err());
         assert_eq!(budget.native_phlo_usage(), Some(1));
         assert_eq!(budget.byte_observations().rows.len(), 1);
-        assert!(budget.native_budget_recording().is_err());
+        match duplicate {
+            true => assert!(budget.native_budget_recording().is_err()),
+            false => {
+                assert_eq!(refused, Err(InterpreterError::RecordingLimitExceeded));
+                let recording = budget
+                    .native_budget_recording()
+                    .expect("a refused event keeps the recording valid")
+                    .expect("the run records");
+                assert_eq!(recording.attempts.len(), 1);
+                assert_eq!(
+                    recording.limit,
+                    Some(RefusedEvent::Attempt {
+                        row: 0,
+                        stage: NativeAttemptStage::ProduceIntroduction,
+                    })
+                );
+            }
+        }
     }
 }

@@ -206,10 +206,16 @@ impl HasLocallyFree for ReceiveBind {
 
     fn locally_free(&self, depth: i32) -> Vec<u8> {
         union(
-            required(&self.source, "source").locally_free(depth),
-            self.patterns.iter().fold(Vec::new(), |acc, pattern| {
-                union(acc, pattern.locally_free(depth + 1))
-            }),
+            union(
+                required(&self.source, "source").locally_free(depth),
+                self.patterns.iter().fold(Vec::new(), |acc, pattern| {
+                    union(acc, pattern.locally_free(depth + 1))
+                }),
+            ),
+            self.cost_signature
+                .as_ref()
+                .map(signature_locally_free)
+                .unwrap_or_default(),
         )
     }
 }
@@ -1052,6 +1058,7 @@ mod by_reference_tests {
     use proptest::test_runner::TestCaseError;
 
     use super::*;
+    use crate::rust::interpreter::matcher::spatial_matcher::StepBudget;
 
     fn cached() -> impl Strategy<Value = (bool, Vec<u8>)> {
         (any::<bool>(), proptest::collection::vec(0u8..2, 0..3))
@@ -1267,7 +1274,7 @@ mod by_reference_tests {
             matched in cached(),
             case in (optional_par(), optional_par()),
         ) {
-            let context = SpatialMatcherContext::new();
+            let context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
             check(&context, pair)?;
             check(&context, single)?;
             check(&context, If {
@@ -1280,7 +1287,10 @@ mod by_reference_tests {
                 body: signed.0,
                 signature: signed.1,
                 // Added by G3 (DR-135, S3b): a surface signed term.
-                held_price: None,
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                // held_price: None,
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
             })?;
             check(&context, CostStack { cells })?;
             check(&context, Bundle {
@@ -1326,7 +1336,7 @@ mod by_reference_tests {
     /// bound variable at depth 0, and so does the predicate by reference.
     #[test]
     fn negative_bound_variable_panics_in_both_predicates() {
-        let context = SpatialMatcherContext::new();
+        let context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
         let expression = Expr {
             expr_instance: Some(EVarBody(EVar {
                 v: Some(Var {

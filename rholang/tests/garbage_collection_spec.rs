@@ -2,6 +2,9 @@
 // See docs/rholang/garbage-collection.md.
 
 // Added by the dev merge of 2026-11-18 (DR-138, P-GC): the atoms of a cost signature.
+// Added by the ca-canary merge of 2026-11-25 (F:307, ruling 2): the co-signed
+// deployments, and the REV wallets of the stack tests.
+use crypto::rust::public_key::PublicKey;
 use models::rhoapi::cost_signature::Value as CostSignatureValue;
 use models::rhoapi::g_unforgeable::UnfInstance;
 // Changed by the dev merge of 2026-11-18 (DR-138, P-GC): the stored cost authority.
@@ -11,8 +14,17 @@ use models::rhoapi::{CostAuthority, Par};
 // cost-form tests.
 // use models::rust::utils::new_gint_par;
 use models::rust::utils::{new_gint_par, new_gstring_par};
+use rholang::rust::interpreter::accounting::rev_stack::cell::cell_amount;
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 3): amounts are
+// `RevAmount` (U256). It was:
+// use rholang::rust::interpreter::accounting::rev_stack::{wallet_channel, RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{
+    wallet_channel, RevAmount, RevStacks, WalletOwner,
+};
+use rholang::rust::interpreter::accounting::{principal_ground_v61, Sig};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::test_utils::resources::with_runtime;
+use rholang::rust::interpreter::test_utils::signers::sign_for_source_seals;
 
 /// Enable the scope-trapped sweep for the duration of each test. The
 /// production `RhoRuntimeImpl::create_checkpoint` keeps the sweep
@@ -22,6 +34,14 @@ use rholang::rust::interpreter::test_utils::resources::with_runtime;
 fn enable_gc_env() { unsafe { std::env::set_var("F1R3FLY_SCOPE_TRAPPED_GC", "1") } }
 
 async fn run(runtime: &mut RhoRuntimeImpl, term: &str) {
+    // Added by the ca-canary merge of 2026-11-25 (F:307): a seal may name only
+    // a signer of the running deployment, so the deployment is co-signed by
+    // each identity that the term seals with.
+    sign_for_source_seals(
+        runtime,
+        &Sig::Ground(b"garbage collection deployment".to_vec()),
+        term,
+    );
     let res = runtime
         .evaluate_with_term(term)
         .await
@@ -280,7 +300,14 @@ async fn fresh_channel_after(runtime: &mut RhoRuntimeImpl, term: &str) -> Par {
     let mut fresh = Vec::new();
     for list in new_gprivate_lists_after(runtime, term).await {
         let data = runtime.reducer.space.get_data(&list[0]).await;
-        if data.iter().all(|datum| datum.a.cost_stack.is_none()) {
+        // Changed by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): a
+        // token stack pays REV into the wallet of its cell, whose channel is a
+        // bare GPrivate too. The filter was:
+        // if data.iter().all(|datum| datum.a.cost_stack.is_none()) {
+        if data
+            .iter()
+            .all(|datum| datum.a.cost_stack.is_none() && cell_amount(datum).is_none())
+        {
             fresh.push(list[0].clone());
         }
     }
@@ -340,6 +367,11 @@ async fn binder_named_by_a_cost_form_keeps_its_datum() {
         ("gc-cost-stack-", r#"new x in { x!(5) | x :: () }"#),
     ] {
         with_runtime(prefix, |mut runtime| async move {
+            // Added by the ca-canary merge of 2026-11-25 (ruling 2, plan
+            // D.4): a token stack is a REV payment from the writer's wallet.
+            if term.contains("::") {
+                fund_stack_writer(&runtime, 1);
+            }
             let chan = fresh_channel_after(&mut runtime, term).await;
             let _ = runtime.create_checkpoint().await;
             assert!(
@@ -387,35 +419,109 @@ async fn the_runtime_stores_a_substituted_signature() {
     .await;
 }
 
+// Added by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): the deploy
+// signature of a key whose wallet holds `amount`, so a token stack can pay.
+fn fund_stack_writer(runtime: &RhoRuntimeImpl, amount: u64) {
+    let key = [4_u8; 65];
+    runtime.cost.set_deploy_signature_funded(
+        b"garbage collection stack writer",
+        Sig::Ground(principal_ground_v61(&key)),
+    );
+    let writer = WalletOwner::from_public_key(&PublicKey::from_bytes(&key))
+        .expect("a 65-byte key owns a wallet");
+    RevStacks::over_hot_store(
+        runtime
+            .reducer
+            .space
+            .hot_store()
+            .expect("the runtime has a hot store"),
+    )
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 3): the amount is
+    // a `RevAmount` (U256). It was: `.deposit(&writer, amount)`.
+    .deposit(&writer, RevAmount::from_u64(amount))
+    .expect("the writer's wallet is funded");
+}
+
+/// Changed by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): premise
+/// of Rocq `SUnfoldStack` under REV stacks. The runtime pays one unit into the
+/// wallet of `x`, whose channel is not `x`, and stores nothing on `x`. The
+/// stored cell holds no name, so the model's `store_sig`, which stores `x` as a
+/// payload, over-approximates the escape of `x`. The test was:
 /// Added by the dev merge of 2026-11-18 (DR-138, P-GC): premise of Rocq
 /// `SUnfoldStack`. The runtime stores the cells on the channel of the head
 /// cell, which is not `x`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_runtime_stores_the_cells_of_a_token_stack() {
     with_runtime("gc-cost-stack-store-", |mut runtime| async move {
-        run(&mut runtime, r#"new x in { x :: () }"#).await;
-        let stored =
+        fund_stack_writer(&runtime, 1);
+        run(
+            &mut runtime,
+            r#"new x in { x :: () | @"gc-stack-cell"!(*x) }"#,
+        )
+        .await;
+        let named = runtime
+            .reducer
+            .space
+            .get_data(&new_gstring_par(
+                "gc-stack-cell".to_string(),
+                Vec::new(),
+                false,
+            ))
+            .await;
+        let x = named[0].a.pars[0].clone();
+        assert!(is_bare_gprivate(&x), "{x:?}");
+        let Some(UnfInstance::GPrivateBody(id)) = x.unforgeables[0].unf_instance.clone() else {
+            panic!("x is a GPrivate: {x:?}")
+        };
+        let owner = WalletOwner::from_unforgeable(&id);
+        let wallets = RevStacks::over_hot_store(
             runtime
                 .reducer
                 .space
-                .to_map()
-                .await
-                .into_iter()
-                .find_map(|(channels, row)| {
-                    row.data
-                        .iter()
-                        .find_map(|datum| datum.a.cost_stack.as_ref())
-                        .and_then(|stack| {
-                            stack.cells.iter().find_map(|cell| match &cell.value {
-                                Some(CostSignatureValue::Name(par)) if is_bare_gprivate(par) => {
-                                    Some((channels.clone(), par.clone()))
-                                }
-                                _ => None,
-                            })
-                        })
-                });
-        let (channels, fresh) = stored.expect("a stack cell names the fresh GPrivate");
-        assert_ne!(channels, vec![fresh]);
+                .hot_store()
+                .expect("the runtime has a hot store"),
+        );
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 3): amounts are
+        // `RevAmount` (U256); each `RevAmount::from_u64(n)` here was the literal `n`.
+        assert_eq!(
+            wallets.balance(&owner).expect("the balance of x"),
+            RevAmount::from_u64(1)
+        );
+        assert_ne!(wallet_channel(&owner), x);
+        assert!(runtime.reducer.space.get_data(&x).await.is_empty());
     })
     .await;
 }
+
+// Retired by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): the body
+// of the test before REV stacks, which read the stack datum that the reducer no
+// longer stores. Restore:
+// git show 14b867d52:rholang/tests/garbage_collection_spec.rs
+// async fn the_runtime_stores_the_cells_of_a_token_stack() {
+//     with_runtime("gc-cost-stack-store-", |mut runtime| async move {
+//         run(&mut runtime, r#"new x in { x :: () }"#).await;
+//         let stored =
+//             runtime
+//                 .reducer
+//                 .space
+//                 .to_map()
+//                 .await
+//                 .into_iter()
+//                 .find_map(|(channels, row)| {
+//                     row.data
+//                         .iter()
+//                         .find_map(|datum| datum.a.cost_stack.as_ref())
+//                         .and_then(|stack| {
+//                             stack.cells.iter().find_map(|cell| match &cell.value {
+//                                 Some(CostSignatureValue::Name(par)) if is_bare_gprivate(par) => {
+//                                     Some((channels.clone(), par.clone()))
+//                                 }
+//                                 _ => None,
+//                             })
+//                         })
+//                 });
+//         let (channels, fresh) = stored.expect("a stack cell names the fresh GPrivate");
+//         assert_ne!(channels, vec![fresh]);
+//     })
+//     .await;
+// }

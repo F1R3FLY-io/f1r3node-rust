@@ -1,44 +1,41 @@
 //! DR-102: an offered block replays on its producer and on every validator.
 //! Changed by DR-131: the replays no longer charge host work, so the helper
 //! checks the replay records and the stored mergeable entries.
+//! Changed by the ca-canary merge of 2026-11-28 (D.1, review F5; decision Q2): the helper
+//! checks the records that every node fixes on protocol 6.
 
 use casper::rust::api::block_api::BlockAPI;
-use casper::rust::util::rholang::costacc::offered_acceptance::OfferedUsageKind;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, review F5; decision Q2): the usage kinds of
+// the branch offered replay. Restore:
+// git show 14b867d52:casper/tests/helper/offered_replay_usage.rs | sed -n '6,6p'
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use rspace_plus_plus::rspace::history::Either;
 
 use crate::helper::test_node::TestNode;
+// Added by the ca-canary merge of 2026-11-28 (D.1, review F5; decision Q2): the wait for the record
+// of a block.
+use crate::helper::v6_network::records_of;
 
-fn records(
-    node: &TestNode,
-    kind: OfferedUsageKind,
-    deploy_id: &[u8],
-    pre_state_root: &[u8],
-) -> usize {
-    node.runtime_manager
-        .offered_budget_usages()
-        .into_iter()
-        .filter(|record| {
-            record.kind == kind
-                && record.deploy_id == deploy_id
-                && record.pre_state_root == pre_state_root
-        })
-        .count()
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+// decision Q2): the count of the usage records of the branch offered replay, which retire with the
+// offered batch play. Restore:
+// git show 14b867d52:casper/tests/helper/offered_replay_usage.rs | sed -n '12,27p'
 
 /// Proposes `offer` on node 0 and decodes the block from its wire form, as a
 /// peer receives it. Every other node processes the block first, then node 0.
 /// The function checks that:
-/// - every node accepts the block and stores the producer's mergeable entry;
-/// - the producer records one self-replay of the block;
-/// - every other node replays the block as a validator. The producer may
-///   answer its own block from dev's replay cache (changed by DR-134).
+/// - every node accepts the block;
+/// - every node fixes the same record for the block.
+// Changed by the ca-canary merge of 2026-11-28 (D.1, review F5; decision Q2): the checks of the
+// protocol-6 records. It was:
+// git show 14b867d52:casper/tests/helper/offered_replay_usage.rs | sed -n '31,35p'
 pub async fn propose_offer_replayed_by_every_role(
     nodes: &mut [TestNode],
     offer: models::casper::DeployDataProto,
     stage: &str,
 ) -> BlockMessage {
-    let deploy_id = offer.deploy_id.to_vec();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, review F5; decision Q2): the usage records
+    // that read the deploy id retire. It was `let deploy_id = offer.deploy_id.to_vec();`.
     BlockAPI::deploy_offered(&nodes[0].engine_cell, offer, &None, false, "root")
         .await
         .unwrap_or_else(|error| panic!("{stage} admission: {error}"));
@@ -46,12 +43,10 @@ pub async fn propose_offer_replayed_by_every_role(
         .create_block_unsafe(&[])
         .await
         .unwrap_or_else(|error| panic!("{stage} proposal: {error}"));
-    let pre_state_root = block.body.state.pre_state_hash.to_vec();
-    let (_, producer_entry) = nodes[0]
-        .runtime_manager
-        .get_mergeable_entry_bytes(&block)
-        .expect("the producer's mergeable store is readable");
-    let producer_entry = producer_entry.expect("the producer stores the mergeable entry");
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // decision Q2): the producer's mergeable entry and the pre-state root of the usage records
+    // retire with the offered batch play. It was:
+    // git show 14b867d52:casper/tests/helper/offered_replay_usage.rs | sed -n '49,54p'
     let wire = BlockMessage::from_proto(block.to_proto()).expect("an offered block decodes");
     for (index, node) in nodes.iter_mut().enumerate().skip(1) {
         assert!(
@@ -61,15 +56,10 @@ pub async fn propose_offer_replayed_by_every_role(
             ),
             "{stage}: node {index} accepts the block"
         );
-        let (_, entry) = node
-            .runtime_manager
-            .get_mergeable_entry_bytes(&wire)
-            .expect("the validator's mergeable store is readable");
-        assert_eq!(
-            entry.as_ref(),
-            Some(&producer_entry),
-            "{stage}: node {index} stores the producer's mergeable entry"
-        );
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; decision Q2): a protocol-6 block stores no mergeable entry of the branch offered
+        // play. It was:
+        // git show 14b867d52:casper/tests/helper/offered_replay_usage.rs | sed -n '64,72p'
     }
     assert!(
         matches!(
@@ -79,44 +69,16 @@ pub async fn propose_offer_replayed_by_every_role(
         "{stage}: the producer accepts its own block"
     );
 
-    assert_eq!(
-        records(
-            &nodes[0],
-            OfferedUsageKind::ProducerSelfReplay,
-            &deploy_id,
-            &pre_state_root,
-        ),
-        1,
-        "{stage}: one producer self-replay"
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // decision Q2): on protocol 6 every node executes the ordered block and fixes one record for
+    // it, so every role's replay is the equal record that every node fixes. The usage records of
+    // the branch offered replay (producer self-replay, validator replay) retire with the offered
+    // batch play. It was:
+    // git show 14b867d52:casper/tests/helper/offered_replay_usage.rs | sed -n '82,120p'
+    let records = records_of(nodes, &wire.block_hash).await;
+    assert!(
+        records.windows(2).all(|pair| pair[0] == pair[1]),
+        "{stage}: every node fixes the same record"
     );
-    // Changed by DR-134 (dev parity of the offered replay): the producer may
-    // answer its own block from dev's replay cache (DR-102: "The producer does
-    // not replay its own block again"). Dev's cache is best effort: a block
-    // with more than 1,536 log events is not cached, and an entry can be
-    // evicted, so the producer then replays the block. The producer's
-    // acceptance above covers both cases. Every other node replays the block
-    // as a validator.
-    // for (index, node) in nodes.iter().enumerate() {
-    //     assert!(
-    //         records(
-    //             node,
-    //             OfferedUsageKind::ValidatorReplay,
-    //             &deploy_id,
-    //             &pre_state_root,
-    //         ) > 0,
-    //         "{stage}: node {index} replays the block"
-    //     );
-    // }
-    for (index, node) in nodes.iter().enumerate().skip(1) {
-        assert!(
-            records(
-                node,
-                OfferedUsageKind::ValidatorReplay,
-                &deploy_id,
-                &pre_state_root,
-            ) > 0,
-            "{stage}: node {index} replays the block"
-        );
-    }
     wire
 }

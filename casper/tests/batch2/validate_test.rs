@@ -4339,6 +4339,12 @@ async fn validate_block_checkpoint_recompute_rejects_pre_state_and_rejected_depl
             Genesis::default_mergeable_tags_arc(),
             rholang::rust::interpreter::external_services::ExternalServices::noop(),
         );
+        // Added by the ca-canary merge of 2026-11-30 (DR-139 item 3, P2-03): the checker sets the
+        // protocol-6 flag from the genesis header version before it validates, as casper creation
+        // does from the approved block's header version (`hash_set_casper`).
+        runtime_manager.set_protocol_v6(
+            genesis.header.version == casper::rust::v6::resource_policy::PROTOCOL_V6,
+        );
 
         // ── Phase 1 (baseline / GREEN): honest genesis recomputes + replays ──────────────
         let mut snap_ok = mk_casper_snapshot(

@@ -5,58 +5,61 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::api::block_api::BlockAPI;
 use casper::rust::api::block_report_api::BlockReportAPI;
 use casper::rust::block_status::BlockError;
-use casper::rust::casper::{Casper, MultiParentCasper};
+// Changed by the ca-canary merge of 2026-11-28 (D.1; window gate 4.1): `MultiParentCasper` loses its
+// last uses (`block_dag`, `casper_shard_conf`) with the tests that the change retires or ports. It
+// was `use casper::rust::casper::{Casper, MultiParentCasper};`.
+use casper::rust::casper::Casper;
 use casper::rust::report_store::ReportStore;
 use casper::rust::safety_oracle::CliqueOracleImpl;
-use casper::rust::util::rholang::costacc::direct_wallet_funding::{
-    authorize_offered_direct_wallet_funding, DirectWalletFundingLimits,
-};
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.2; review F5):
+// direct wallet funding, which retires. Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '11,13p'
 use casper::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy;
-use casper::rust::util::rholang::costacc::vault_payer::{balance_query_source, vault_payer};
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1; review F5):
+// the vault balance query and the vault payer, which retire with vault custody. Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '15,15p'
+// Added by the ca-canary merge of 2026-11-28 (D.3, review F5): the outcome of a protocol-6 run and
+// the roots of its record.
+use casper::rust::v6::block_record::EnvelopeOutcome;
+use casper::rust::v6::record::ExecutionRecord;
 use comm::rust::discovery::node_discovery::NodeDiscovery;
 use comm::rust::errors::CommError;
 use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::rp_conf::RPConfCell;
 use crypto::rust::signatures::secp256k1::Secp256k1;
-use crypto::rust::signatures::signed::{Cosigned, Signed};
+// Retired by the ca-canary merge of 2026-11-28 (D.3, review F5): imports whose only users retire.
+// Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '21,21p'
 use models::casper::v1::deploy_response::Message as DeployResponseMessage;
 use models::casper::v1::deploy_service_server::DeployService;
-use models::rhoapi::cost_signature::Value;
-use models::rhoapi::CostSignature;
+// Retired by the ca-canary merge of 2026-11-28 (D.3, review F5): imports whose only users retire.
+// Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '24,25p'
 use models::rust::casper::protocol::casper_message::ProcessedUserDeploy;
 use models::rust::cost_deploy_data::DeployData;
 use models::rust::cost_protocol_limits::offered_funded_v6_limits;
-use models::rust::native_wallet_receipt::{NativeWalletReceiptLimits, NativeWalletReceiptV1};
-use models::rust::phlo_controls::PhloControlsV1;
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes only the V3
-// intent (decision 2), whose names replaced the V2 names. It was:
-// use models::rust::phlo_intent::{
-//     PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
-//     PhloFundingIntentV2Limits,
-// };
-use models::rust::phlo_intent::{
-    PhloConversionCompositionV3, PhloFundingIntentV1, PhloFundingIntentV3,
-    PhloFundingIntentV3Limits,
-};
-// Changed by DR-116 (gap G6): unused after the port to offered envelopes.
-// use models::rust::phlo_schedule::{PhloGenesisPolicy, PhloScheduleV1};
-use models::rust::phlo_schedule::PhloGenesisPolicy;
-use models::rust::phlo_source::{PhloSourceLimits, PhloSourcePolicyV1};
-use models::rust::phlo_wire::PhloWireLimits;
-use models::rust::signed_phlo_deploy::OfferedFundedDeploy;
+// Retired by the ca-canary merge of 2026-11-28 (D.3, review F5): imports whose only users retire.
+// Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '29,46p'
 use node::rust::api::deploy_grpc_service_v1::DeployGrpcServiceV1Impl;
-use node::rust::api::web_api::{WebApi, WebApiImpl};
+// Retired by the ca-canary merge of 2026-11-28 (D.3, review F5): imports whose only users retire.
+// Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '48,48p'
 use prost::Message;
-use rholang::rust::interpreter::accounting::authority::cost_signature_to_sig;
+// Retired by the ca-canary merge of 2026-11-28 (D.3, review F5): imports whose only users retire.
+// Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '50,50p'
 // Changed by DR-116 (gap G6): unused after the port to offered envelopes.
 // use rholang::rust::interpreter::accounting::native_phlo_rules::{
 //     native_resource_compatibility_rule, NativePhloDimension,
 // };
-use rholang::rust::interpreter::accounting::phlo_execution::{PhloExecutionLimits, PhloResource};
-use rholang::rust::interpreter::accounting::{principal_ground_v61, SignatureChannel};
-use rholang::rust::interpreter::rho_type::{RhoBigInt, RhoNumber};
+// Retired by the ca-canary merge of 2026-11-28 (D.3, review F5): imports whose only users retire.
+// Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '55,57p'
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
-use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+// Retired by the ca-canary merge of 2026-11-28 (D.3, review F5): imports whose only users retire.
+// Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '59,59p'
 use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
 // Added by the dev merge of 2026-11-18 (DR-138 item 22): the token amounts of the offers, the
@@ -64,14 +67,18 @@ use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueSt
 use shared::rust::u256::U256;
 
 use crate::helper::block_util::resign_block;
-// Added by the dev merge of 2026-11-18 (DR-138): the cost-cursor signer search
-// moved to the shared helper module.
-use crate::helper::cursor_signers::{
-    offered_v6_genesis_with_signers, owner_cursor_buckets, searched_signer,
-};
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1; review F5):
+// the cost-cursor signer search, whose callers retire with the branch merge rule and the cost
+// cursors (helper/cursor_signers.rs retires). Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '67,71p'
 // Added by DR-116 (gap G6): the offer builder and the schedule moved to the
 // shared offered test module.
-use crate::helper::offered_deploy::{owner_direct_offer, selected_schedule};
+// Changed by the ca-canary merge of 2026-11-28 (D.3, review F5): the schedule's only user retires.
+// It was `use crate::helper::offered_deploy::{owner_direct_offer, selected_schedule};`.
+// Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F19): the offer
+// builder that names the valid-after block, and the test shard. It was
+// `use crate::helper::offered_deploy::owner_direct_offer;`.
+use crate::helper::offered_deploy::{owner_direct_offer, owner_offer, TEST_SHARD};
 use crate::helper::test_node::TestNode;
 use crate::util::genesis_builder::GenesisBuilder;
 
@@ -131,123 +138,11 @@ fn offered_grpc_service(node: &TestNode) -> DeployGrpcServiceV1Impl {
     )
 }
 
-fn offered_web_api(node: &TestNode) -> WebApiImpl {
-    WebApiImpl::new(
-        10,
-        false,
-        "test".to_string(),
-        "root".to_string(),
-        1.into(),
-        "F1R3".to_string(),
-        "F1R3".to_string(),
-        8,
-        false,
-        false,
-        report_api(node),
-        models::rhoapi::Par::default(),
-        Arc::new(node.engine_cell.clone()),
-        RPConfCell::new(node.rp_conf.clone()),
-        node.connections_cell.clone(),
-        Arc::new(EmptyDiscovery),
-        None,
-        100,
-        0,
-        Arc::new(AtomicBool::new(true)),
-    )
-}
-
-fn signed_offer(
-    owner_secret: crypto::rust::private_key::PrivateKey,
-    owner_public: &crypto::rust::public_key::PublicKey,
-) -> models::casper::DeployDataProto {
-    signed_offer_at(owner_secret, owner_public, 1)
-}
-
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs a V3 intent (decision 2)
-// with U256 token amounts: the source caps, the ceilings, the exposure and the price are the U256
-// of the former literals 5_000_000, 2, 5_000_000 and 2.
-fn signed_offer_at(
-    owner_secret: crypto::rust::private_key::PrivateKey,
-    owner_public: &crypto::rust::public_key::PublicKey,
-    time_stamp: i64,
-) -> models::casper::DeployDataProto {
-    let limits = offered_funded_v6_limits().envelope.payload;
-    let signature = CostSignature {
-        value: Some(Value::Ground(principal_ground_v61(&owner_public.bytes))),
-    };
-    let payer = vault_payer(&signature).unwrap();
-    let schedule = selected_schedule();
-    let acquisition_terms = schedule.encode(PhloGenesisPolicy::LIMITS).unwrap();
-    let authority = cost_signature_to_sig(&signature).unwrap();
-    let location = SignatureChannel::from_sig(&authority).par.encode_to_vec();
-    let permissions = (0..schedule.classes.len())
-        .map(|class| {
-            PhloResource {
-                location: &location,
-                class,
-                acquisition_terms: &acquisition_terms,
-                authority: &authority,
-            }
-            .wire_key(PhloExecutionLimits {
-                resource_entries: 1,
-                authority_nodes: limits.funding.authority_nodes,
-                key_bytes: limits.funding.wire.field_bytes,
-            })
-            .unwrap()
-        })
-        .collect();
-    let source = PhloSourcePolicyV1::new(
-        &payer.custody_key,
-        U256::from_u64(5_000_000),
-        U256::from_u64(5_000_000),
-        true,
-        permissions,
-        PhloSourceLimits {
-            wire: limits.funding.wire,
-            resource_permissions: schedule.classes.len(),
-            authority_nodes: limits.funding.authority_nodes,
-        },
-    )
-    .unwrap();
-    let funding = PhloFundingIntentV3 {
-        base: PhloFundingIntentV1 {
-            controls: PhloControlsV1 {
-                limit: 2_000_000,
-                price_ceiling: U256::from_u64(2),
-                required_owner_ceilings: vec![U256::from_u64(2)],
-                permitted_schedules: vec![schedule.clone()],
-            },
-            schedule_commitment: schedule.digest(PhloGenesisPolicy::LIMITS).unwrap(),
-            total_exposure: U256::from_u64(5_000_000),
-            sources: vec![source],
-        },
-        grant_uses: Vec::new(),
-        conversion: PhloConversionCompositionV3::NoConversion,
-    }
-    .encode(PhloFundingIntentV3Limits {
-        wire: limits.funding.wire,
-        base: limits.funding,
-        grant_uses: limits.funding.wire.total_bytes / 8,
-        grant_id_bytes: limits.funding.wire.field_bytes,
-        quote_evidence_bytes: limits.funding.wire.field_bytes,
-    })
-    .unwrap();
-    let body = DeployData {
-        parameters: Vec::new(),
-        term: "new x in { x!(0) }".to_string(),
-        language: "rholang".to_string(),
-        time_stamp,
-        valid_after_block_number: 0,
-        shard_id: "root".to_string(),
-        expiration_timestamp: None,
-        authority_presentations: Vec::new(),
-    };
-    let payload =
-        OfferedFundedDeploy::new(body, funding, 2_000_000, U256::from_u64(2), limits).unwrap();
-    let signed =
-        Cosigned::create_single_envelope(payload, Box::new(Secp256k1), owner_secret).unwrap();
-    OfferedFundedDeploy::to_proto(&signed).unwrap()
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.2; review F5):
+// `offered_web_api`, whose only caller retires, and the direct-wallet offer builders `signed_offer`
+// and `signed_offer_at`, which retire with direct wallet funding (their callers take the exact
+// intent of `owner_direct_offer`). Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '134,250p'
 
 async fn offered_v6_genesis(validators: usize) -> crate::util::genesis_builder::GenesisContext {
     // Changed by DR-116 (gap G6): the shared offered genesis builder.
@@ -271,58 +166,12 @@ async fn offered_v6_genesis(validators: usize) -> crate::util::genesis_builder::
         .expect("offered v6 genesis builds")
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn unfundable_offer_at_queue_head_is_quarantined_and_next_offer_is_included() {
-    use crypto::rust::signatures::signatures_alg::SignaturesAlg;
-
-    let genesis = offered_v6_genesis(1).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 1, None, None, None, None)
-        .await
-        .expect("single-node network starts");
-    let unfunded_secret = crypto::rust::private_key::PrivateKey::from_bytes(&[0x5a; 32]);
-    let unfunded_public = Secp256k1.to_public(&unfunded_secret);
-    assert!(genesis
-        .genesis_vaults
-        .iter()
-        .all(|(_, public)| public.bytes != unfunded_public.bytes));
-    let unfundable = signed_offer_at(unfunded_secret, &unfunded_public, 1);
-    let fundable = signed_offer_at(
-        genesis.genesis_vaults[0].0.clone(),
-        &genesis.genesis_vaults[0].1,
-        2,
-    );
-    for offer in [&unfundable, &fundable] {
-        BlockAPI::deploy_offered(&nodes[0].engine_cell, offer.clone(), &None, false, "root")
-            .await
-            .expect("well-formed offer is admitted");
-    }
-    let unfundable_id =
-        models::rust::deploy_id::DeployIdV6::try_from(unfundable.deploy_id.to_vec())
-            .expect("offered deploy id has 32 bytes");
-
-    let block = nodes[0]
-        .create_block_unsafe(&[])
-        .await
-        .expect("the proposer skips the unfundable head offer");
-    assert_eq!(block.body.deploys.len(), 1);
-    assert_eq!(
-        block.body.deploys[0].identity_bytes(),
-        fundable.deploy_id.as_ref()
-    );
-    let storage = &nodes[0].deploy_storage;
-    assert!(!storage
-        .contains_envelope_id(&unfundable_id)
-        .expect("pending envelope lookup succeeds"));
-    let rejection = storage
-        .envelope_rejection(&unfundable_id)
-        .expect("the rejected offer has a status entry");
-    assert_eq!(rejection.block_number, block.body.state.block_number);
-    assert_eq!(
-        rejection.pre_state_root.as_deref(),
-        Some(block.body.state.pre_state_hash.as_ref())
-    );
-    assert!(!rejection.reason.is_empty());
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.2; review F5):
+// the quarantine of an unfundable offer at the head of the queue by the branch's attempt loop,
+// which retires. On protocol 6 the offer screen refuses an unfunded offer, records its rejection
+// with the block number and the pre-state root, removes it from the pool and keeps the funded
+// offer: offer_screen_spec::a_refused_offer_reports_rejected_and_leaves_the_pool. Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '274,325p'
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn active_validator_rejects_a_block_with_a_body_only_deploy() {
@@ -330,9 +179,14 @@ async fn active_validator_rejects_a_block_with_a_body_only_deploy() {
     let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)
         .await
         .expect("two-node network starts");
-    let offer = signed_offer(
-        genesis.genesis_vaults[0].0.clone(),
-        &genesis.genesis_vaults[0].1,
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.2; review
+    // F5): the offer is the exact protocol-6 intent of the test helper; the direct-wallet builder
+    // `signed_offer` retires with direct wallet funding. It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '333,336p'
+    let offer = owner_direct_offer(
+        &genesis.genesis_vaults[0],
+        1,
+        "new x in { x!(0) }".to_string(),
     );
     BlockAPI::deploy_offered(&nodes[0].engine_cell, offer, &None, false, "root")
         .await
@@ -373,324 +227,15 @@ async fn active_validator_rejects_a_block_with_a_body_only_deploy() {
         .expect("the DAG lookup succeeds"));
 }
 
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the signed price and the receipt amounts
-// are U256 token amounts, compared with the U256 two (they were compared with 2); the tampered
-// receipt balance is a checked U256 sum (it was `+= 1`); the charge is a checked U256 product and
-// sum (it was a u128 product and sum); the observed balance converts to a U256 (it converted to a
-// u64); the public receipt shows the price as a decimal string (it was the u64, P-API). The V1
-// intent check expects the constructor to refuse the intent (see the note at the check).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn offered_direct_rev_api_proposal_validator_replay_and_receipt() {
-    let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .unwrap();
-    let adopted = AdoptedResourcePolicy::load(
-        &nodes[0].runtime_manager,
-        &genesis.genesis_block,
-        nodes[0].casper.casper_shard_conf(),
-    )
-    .await
-    .unwrap();
-    assert!(adopted.offered_funded_v6_active());
-    let selected = selected_schedule()
-        .encode(PhloGenesisPolicy::LIMITS)
-        .unwrap();
-    adopted.check_acquisition_terms(&selected).unwrap();
-    let offer = signed_offer(
-        genesis.genesis_vaults[0].0.clone(),
-        &genesis.genesis_vaults[0].1,
-    );
-    let limits = offered_funded_v6_limits().envelope;
-    let checked = OfferedFundedDeploy::from_proto(offer.clone(), limits.payload).unwrap();
-    assert_eq!(checked.data.phlo_limit(), 2_000_000);
-    assert_eq!(checked.data.phlo_price(), U256::from_u64(2));
-    let body_only = Signed::create(
-        models::rust::casper::protocol::casper_message::DeployData {
-            parameters: Vec::new(),
-            term: checked.data.body().term.clone(),
-            time_stamp: checked.data.body().time_stamp,
-            phlo_price: 2.into(),
-            phlo_limit: 2_000_000,
-            valid_after_block_number: checked.data.body().valid_after_block_number,
-            shard_id: checked.data.body().shard_id.clone(),
-            expiration_timestamp: checked.data.body().expiration_timestamp,
-        },
-        Box::new(Secp256k1),
-        genesis.genesis_vaults[0].0.clone(),
-    )
-    .unwrap();
-    assert!(BlockAPI::deploy(
-        &nodes[0].engine_cell,
-        body_only.clone(),
-        &None,
-        false,
-        "root",
-    )
-    .await
-    .is_err());
-    assert!(nodes[0].casper.deploy(body_only).is_err());
-    let wallet = authorize_offered_direct_wallet_funding(&checked, DirectWalletFundingLimits {
-        members: limits.members,
-        funding: limits.payload.funding,
-    })
-    .unwrap();
-    assert_eq!(wallet.payers().len(), 1);
-    let service = offered_grpc_service(&nodes[0]);
-    let mut changed_price = offer.clone();
-    // Changed by the dev merge of 2026-11-18 (DR-138, P-WIRE): the price is
-    // dev's 32-byte big-endian TokenAmount on the wire.
-    // changed_price.phlo_price = 3;
-    changed_price.phlo_price = shared::rust::token_amount::TokenAmount::from(3u64)
-        .to_wire()
-        .to_vec()
-        .into();
-    assert!(OfferedFundedDeploy::from_proto(changed_price.clone(), limits.payload).is_err());
-    let changed_price_result = service
-        .do_deploy(tonic::Request::new(changed_price))
-        .await
-        .unwrap()
-        .into_inner();
-    assert!(matches!(
-        changed_price_result.message,
-        Some(DeployResponseMessage::Error(_))
-    ));
-    let mut changed_limit = offer.clone();
-    changed_limit.phlo_limit = 2_000_001;
-    assert!(OfferedFundedDeploy::from_proto(changed_limit.clone(), limits.payload).is_err());
-    let changed_limit_result = service
-        .do_deploy(tonic::Request::new(changed_limit))
-        .await
-        .unwrap()
-        .into_inner();
-    assert!(matches!(
-        changed_limit_result.message,
-        Some(DeployResponseMessage::Error(_))
-    ));
-    let deploy_id: block_storage::rust::dag::block_dag_key_value_storage::DeployId =
-        offer.deploy_id.to_vec();
-    let wire_offer =
-        models::casper::DeployDataProto::decode(offer.encode_to_vec().as_slice()).unwrap();
-    let accepted = service
-        .do_deploy(tonic::Request::new(wire_offer))
-        .await
-        .unwrap()
-        .into_inner();
-    assert!(
-        matches!(accepted.message, Some(DeployResponseMessage::Result(result)) if result.contains("DeployId is:"))
-    );
-    let v1_funding =
-        PhloFundingIntentV3::decode(checked.data.funding_intent(), PhloFundingIntentV3Limits {
-            wire: limits.payload.funding.wire,
-            base: limits.payload.funding,
-            grant_uses: limits.payload.funding.wire.total_bytes / 8,
-            grant_id_bytes: limits.payload.funding.wire.field_bytes,
-            quote_evidence_bytes: limits.payload.funding.wire.field_bytes,
-        })
-        .unwrap()
-        .base
-        .encode(limits.payload.funding)
-        .unwrap();
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes only the V3
-    // intent (decision 2, D5). The constructor refuses the V1 intent, and the proto decoder of
-    // every API path runs the constructor, so no V1 offer can be signed for the API. It was:
-    // let v1_offer = OfferedFundedDeploy::new(
-    //     checked.data.body().clone(),
-    //     v1_funding,
-    //     2_000_000,
-    //     2,
-    //     limits.payload,
-    // )
-    // .unwrap();
-    // let v1_offer = Cosigned::create_single_envelope(
-    //     v1_offer,
-    //     Box::new(Secp256k1),
-    //     genesis.genesis_vaults[0].0.clone(),
-    // )
-    // .unwrap();
-    // assert!(BlockAPI::deploy_offered(
-    //     &nodes[0].engine_cell,
-    //     OfferedFundedDeploy::to_proto(&v1_offer).unwrap(),
-    //     &None,
-    //     false,
-    //     "root",
-    // )
-    // .await
-    // .is_err());
-    assert!(OfferedFundedDeploy::new(
-        checked.data.body().clone(),
-        v1_funding,
-        2_000_000,
-        U256::from_u64(2),
-        limits.payload,
-    )
-    .is_err());
-    // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). Offered deploys no
-    // longer alternate block turns with legacy deploys, so block 1 carries the offer.
-    // nodes[0].allow_empty_blocks = true;
-    // let legacy_turn = TestNode::propagate_block_at_index(&mut nodes, 0, &[])
-    //     .await
-    //     .unwrap();
-    // assert_eq!(legacy_turn.body.state.block_number, 1);
-    // assert!(legacy_turn.body.deploys.is_empty());
-    let block = nodes[0].create_block_unsafe(&[]).await.unwrap();
-    // Disabled: see the legacy-turn note above (epic 8946, D3).
-    // assert_eq!(block.body.state.block_number, 2);
-    assert_eq!(block.body.state.block_number, 1);
-    assert_eq!(block.body.deploys.len(), 1);
-    assert_eq!(block.body.deploys[0].identity_bytes(), deploy_id.as_slice());
-    let protocol = offered_funded_v6_limits();
-    let offered = block.body.deploys[0].as_offered().unwrap();
-    let evidence = offered.evidence(protocol.evidence).unwrap();
-    let receipt_limits = NativeWalletReceiptLimits {
-        wire: PhloWireLimits {
-            total_bytes: protocol.evidence.field_bytes,
-            field_bytes: protocol.evidence.field_bytes,
-        },
-        payers: protocol.envelope.members.get(),
-    };
-    let mut altered_receipt =
-        NativeWalletReceiptV1::decode(evidence.wallet_settlement, receipt_limits).unwrap();
-    altered_receipt.rows[0].post_balance = altered_receipt.rows[0]
-        .post_balance
-        .checked_add(U256::ONE)
-        .expect("a test balance stays below 2^256-1");
-    let altered_receipt = altered_receipt.encode(receipt_limits).unwrap();
-    let mut altered_evidence = evidence.clone();
-    altered_evidence.wallet_settlement = &altered_receipt;
-    let mut altered_proto = offered.to_proto(protocol.evidence).unwrap();
-    altered_proto.native_cost_evidence =
-        Some(altered_evidence.encode(protocol.evidence).unwrap().into());
-    let mut altered_block = block.clone();
-    altered_block.body.deploys[0] = ProcessedUserDeploy::from_proto(altered_proto).unwrap();
-    let altered_block = resign_block(
-        &altered_block,
-        &nodes[0].validator_id_opt.as_ref().unwrap().private_key,
-    );
-    assert_ne!(altered_block.block_hash, block.block_hash);
-    let original_heads = nodes[2]
-        .casper
-        .block_dag()
-        .await
-        .unwrap()
-        .latest_message_hashes();
-    let altered_status = nodes[2].process_block(altered_block.clone()).await.unwrap();
-    assert!(matches!(
-        altered_status,
-        Either::Left(BlockError::BlockException(error))
-            if error.to_string().contains("independent wallet receipt differs from committed cost evidence")
-    ));
-    assert!(!nodes[2]
-        .casper
-        .dag_contains(&altered_block.block_hash)
-        .expect("the DAG lookup succeeds"));
-    assert_eq!(
-        nodes[2]
-            .casper
-            .block_dag()
-            .await
-            .unwrap()
-            .latest_message_hashes(),
-        original_heads
-    );
-    assert!(
-        BlockAPI::find_offered_settlement_receipt(&nodes[2].engine_cell, &deploy_id)
-            .await
-            .is_err()
-    );
-    assert!(matches!(
-        nodes[0].process_block(block.clone()).await.unwrap(),
-        Either::Right(_)
-    ));
-    assert!(matches!(
-        nodes[1].process_block(block.clone()).await.unwrap(),
-        Either::Right(_)
-    ));
-    let producer_receipt =
-        BlockAPI::find_offered_settlement_receipt(&nodes[0].engine_cell, &deploy_id)
-            .await
-            .unwrap()
-            .unwrap();
-    let validator_receipt =
-        BlockAPI::find_offered_settlement_receipt(&nodes[1].engine_cell, &deploy_id)
-            .await
-            .unwrap()
-            .unwrap();
-    assert_eq!(producer_receipt, validator_receipt);
-    let public_receipt = offered_web_api(&nodes[1])
-        .offered_settlement_receipt(hex::encode(&deploy_id))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        public_receipt.rev_spent,
-        validator_receipt.rev_spent.to_string()
-    );
-    assert_eq!(
-        public_receipt.rev_ceiling,
-        validator_receipt.rev_ceiling.to_string()
-    );
-    assert_eq!(public_receipt.phlo_limit, validator_receipt.phlo_limit);
-    assert_eq!(
-        public_receipt.phlo_price,
-        validator_receipt.phlo_price.to_string()
-    );
-    assert_eq!(
-        public_receipt.purses[0].post_balance,
-        validator_receipt.purses[0].post_balance.to_string()
-    );
-    let public_json = serde_json::to_value(&public_receipt).unwrap();
-    assert_eq!(
-        public_json["revSpent"],
-        validator_receipt.rev_spent.to_string()
-    );
-    assert_eq!(public_json["phloLimit"], validator_receipt.phlo_limit);
-    assert_eq!(
-        public_json["purses"][0]["postBalance"],
-        validator_receipt.purses[0].post_balance.to_string()
-    );
-    assert_eq!(
-        producer_receipt.block_hash.as_ref(),
-        block.block_hash.as_ref()
-    );
-    assert_eq!(producer_receipt.phlo_limit, 2_000_000);
-    assert_eq!(producer_receipt.phlo_price, U256::from_u64(2));
-    assert!(producer_receipt.phlo_used <= producer_receipt.phlo_limit);
-    assert_eq!(
-        Some(producer_receipt.rev_spent),
-        U256::from_u64(2)
-            .mul_u64(producer_receipt.phlo_used)
-            .and_then(|work| work.checked_add(producer_receipt.fee_rev))
-    );
-    assert!(producer_receipt.rev_spent <= producer_receipt.rev_ceiling);
-    let payer_address = VaultAddress::from_public_key(&genesis.genesis_vaults[0].1).unwrap();
-    assert_eq!(producer_receipt.purses.len(), 1);
-    assert_eq!(
-        producer_receipt.purses[0].address,
-        payer_address.to_base58().as_bytes()
-    );
-    let (observed, _) = nodes[1]
-        .runtime_manager
-        .play_exploratory_deploy(
-            balance_query_source(&payer_address),
-            &block.body.state.post_state_hash,
-            None,
-            nodes[1].adopted_policy(),
-            Vec::new(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(observed.len(), 1);
-    assert_eq!(
-        U256::try_from(
-            &RhoBigInt::unapply(&observed[0])
-                .or_else(|| RhoNumber::unapply(&observed[0]).map(num_bigint::BigInt::from))
-                .unwrap(),
-        )
-        .expect("the observed balance is a token amount"),
-        producer_receipt.purses[0].post_balance
-    );
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.2 and 10;
+// review F5): the API test of a direct-wallet offer through gRPC and the web API, with the
+// settlement receipt of the branch vault settlement and its JSON. Direct wallet funding and the
+// branch receipt retire. Protocol-6 tests keep its other properties:
+// a_cli_owner_direct_offer_is_admitted_proposed_and_replayed (an offer through gRPC doDeploy is
+// proposed and replayed) and
+// v6_order_then_execute::an_executed_offer_reports_its_receipt_on_every_validator (every validator
+// reports the receipt). Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '376,693p'
 
 /// DR-99 (bug 9954): a node that joins a policy chain after genesis restores
 /// from a post-genesis anchor. Its approved block is the anchor, it holds the
@@ -712,9 +257,14 @@ async fn a_node_restored_from_a_post_genesis_anchor_adopts_the_genesis_resource_
     // genesis post-state (an empty block keeps the genesis post-state).
     BlockAPI::deploy_offered(
         &nodes[0].engine_cell,
-        signed_offer(
-            genesis.genesis_vaults[0].0.clone(),
-            &genesis.genesis_vaults[0].1,
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.2;
+        // review F5): the offer is the exact protocol-6 intent of the test helper; the
+        // direct-wallet builder `signed_offer` retires with direct wallet funding. It was:
+        // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '715,718p'
+        owner_direct_offer(
+            &genesis.genesis_vaults[0],
+            1,
+            "new x in { x!(0) }".to_string(),
         ),
         &None,
         false,
@@ -730,10 +280,18 @@ async fn a_node_restored_from_a_post_genesis_anchor_adopts_the_genesis_resource_
     assert_eq!(anchor.header.parents_hash_list, vec![genesis_block
         .block_hash
         .clone()]);
-    assert_ne!(
-        anchor.body.state.post_state_hash,
-        genesis_block.body.state.post_state_hash
-    );
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5; plan section 7, risk R3): a
+    // protocol-6 block carries its attested root as its post-state hash (validity.rs:55-59), and
+    // its post-state is the post root of its record, which exists after the engine fixes the block.
+    // It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '733,736p'
+    crate::helper::v6_network::broadcast(&mut nodes, &anchor).await;
+    let anchor_root = crate::helper::v6_network::records_of(&mut nodes, &anchor.block_hash)
+        .await
+        .remove(0)
+        .post_root()
+        .clone();
+    assert_ne!(anchor_root, genesis_block.body.state.post_state_hash);
     let runtime_manager = nodes[0].runtime_manager.clone();
     let shard_conf = nodes[0].casper.casper_shard_conf.clone();
 
@@ -754,7 +312,10 @@ async fn a_node_restored_from_a_post_genesis_anchor_adopts_the_genesis_resource_
     let at_anchor = GenesisResourcePolicy::load_at(
         &runtime_manager,
         &genesis_block,
-        &anchor.body.state.post_state_hash,
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5; plan section 7, risk R3):
+        // the anchor state is the post root of the anchor's record. It was
+        // `&anchor.body.state.post_state_hash,`.
+        &anchor_root,
     )
     .await
     .expect("the genesis policy loads at the anchor state");
@@ -819,10 +380,14 @@ async fn a_node_restored_from_a_post_genesis_anchor_adopts_the_genesis_resource_
     // refuses a policy with another genesis identity.
     let limits = offered_funded_v6_limits().envelope;
     let offer = DeployEnvelope::from_proto(
-        signed_offer_at(
-            genesis.genesis_vaults[0].0.clone(),
-            &genesis.genesis_vaults[0].1,
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.2;
+        // review F5): the offer is the exact protocol-6 intent of the test helper; the
+        // direct-wallet builder `signed_offer_at` retires with direct wallet funding. It was:
+        // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '822,826p'
+        owner_direct_offer(
+            &genesis.genesis_vaults[0],
             11,
+            "new x in { x!(0) }".to_string(),
         ),
         limits,
     )
@@ -832,11 +397,17 @@ async fn a_node_restored_from_a_post_genesis_anchor_adopts_the_genesis_resource_
         Ok(Either::Right(_))
     ));
     let mut foreign_genesis = genesis_block.clone();
-    foreign_genesis.body.state.post_state_hash = anchor.body.state.post_state_hash.clone();
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5; plan section 7, risk R3): the
+    // anchor state is the post root of the anchor's record. It was
+    // `foreign_genesis.body.state.post_state_hash = anchor.body.state.post_state_hash.clone();`.
+    foreign_genesis.body.state.post_state_hash = anchor_root.clone();
     let foreign = AdoptedResourcePolicy::load_at(
         &runtime_manager,
         &foreign_genesis,
-        &anchor.body.state.post_state_hash,
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5; plan section 7, risk R3):
+        // the anchor state is the post root of the anchor's record. It was
+        // `&anchor.body.state.post_state_hash,`.
+        &anchor_root,
         &shard_conf,
     )
     .await
@@ -846,10 +417,14 @@ async fn a_node_restored_from_a_post_genesis_anchor_adopts_the_genesis_resource_
         adopted.genesis().genesis_root()
     );
     let second_offer = DeployEnvelope::from_proto(
-        signed_offer_at(
-            genesis.genesis_vaults[0].0.clone(),
-            &genesis.genesis_vaults[0].1,
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.2;
+        // review F5): the offer is the exact protocol-6 intent of the test helper; the
+        // direct-wallet builder `signed_offer_at` retires with direct wallet funding. It was:
+        // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '849,853p'
+        owner_direct_offer(
+            &genesis.genesis_vaults[0],
             12,
+            "new x in { x!(0) }".to_string(),
         ),
         limits,
     )
@@ -1009,31 +584,28 @@ fn registry_insert(
 // Changed by G3 (DR-135, S7): the body moved to `propose_offer_rows`, which
 // takes the number of receipt rows. The receipt has a row for each client
 // payer and each owner purse that paid. This offer expects one row.
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review F5):
+// the result is the protocol-6 result of the offer, which replaces the settlement receipt of the
+// branch vault settlement. It was:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1012,1021p'
 async fn propose_offer(
     nodes: &mut [TestNode],
     offer: models::casper::DeployDataProto,
-) -> Result<
-    (
-        models::rust::casper::protocol::casper_message::BlockMessage,
-        casper::rust::api::block_api::OfferedSettlementReceipt,
-    ),
-    String,
-> {
+) -> Result<Executed, String> {
     propose_offer_rows(nodes, offer, 1).await
 }
 
 /// Added by G3 (DR-135, S7): `propose_offer` for a receipt with `rows` rows.
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review F5;
+// plan section 7, risk R3): every node accepts the block and fixes one record for it, every node
+// reports one receipt, and the offer completes. The rows are the charge rows of the offer and the
+// owner draws of its run in the settlement of the record. It was:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1026,1072p'
 async fn propose_offer_rows(
     nodes: &mut [TestNode],
     offer: models::casper::DeployDataProto,
     rows: usize,
-) -> Result<
-    (
-        models::rust::casper::protocol::casper_message::BlockMessage,
-        casper::rust::api::block_api::OfferedSettlementReceipt,
-    ),
-    String,
-> {
+) -> Result<Executed, String> {
     BlockAPI::deploy_offered(&nodes[0].engine_cell, offer.clone(), &None, false, "root")
         .await
         .expect("a well-formed offer is admitted");
@@ -1047,35 +619,24 @@ async fn propose_offer_rows(
             .unwrap_or_else(|| "no block and no recorded rejection".to_string()));
     };
     assert_eq!(block.body.deploys.len(), 1);
-    assert!(!block.body.deploys[0].is_failed());
-    for node in nodes.iter_mut() {
-        assert!(matches!(
-            node.process_block(block.clone()).await.unwrap(),
-            Either::Right(_)
-        ));
-    }
-    let deploy_id = offer.deploy_id.to_vec();
-    let receipts = futures::future::join_all(
-        nodes
-            .iter()
-            .map(|node| BlockAPI::find_offered_settlement_receipt(&node.engine_cell, &deploy_id)),
-    )
-    .await;
-    let receipts = receipts
-        .into_iter()
-        .map(|receipt| receipt.unwrap().expect("every node holds the receipt"))
-        .collect::<Vec<_>>();
-    assert!(receipts.windows(2).all(|pair| pair[0] == pair[1]));
-    // Changed by G3 (DR-135, S7): the receipt has `rows` rows.
-    // assert_eq!(receipts[0].purses.len(), 1);
-    assert_eq!(receipts[0].purses.len(), rows, "{:?}", receipts[0].purses);
-    Ok((block, receipts[0].clone()))
+    let executed = accepted_everywhere_with_one_receipt(nodes, &block, &offer.deploy_id).await;
+    assert_eq!(
+        executed.receipt.outcome,
+        EnvelopeOutcome::Completed,
+        "the offer completes"
+    );
+    assert_eq!(executed.rows(), rows, "the rows of the offer");
+    Ok(executed)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn registry_initializer_is_funded_on_a_fresh_genesis() {
     let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review
+    // F5; plan section 7, risk R3): the engine fixes the record of a block only after a finalizing
+    // stake orders the block, so each of the three validators of the genesis runs a node. It was
+    // `let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)`.
+    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
         .await
         .unwrap();
     let signer = genesis.genesis_vaults[0].clone();
@@ -1086,11 +647,18 @@ async fn registry_initializer_is_funded_on_a_fresh_genesis() {
 }
 
 /// The registry work of signer B after signer A wrote the registry.
+// Changed by the ca-canary merge of 2026-11-28 (D.3, review F5): the result is the protocol-6
+// result of the second offer. It was:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1089,1091p'
 async fn after_another_signers_registry_insert(
     second_term: impl Fn(&[u8], i64) -> String,
-) -> Result<casper::rust::api::block_api::OfferedSettlementReceipt, String> {
+) -> Result<Executed, String> {
     let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review
+    // F5; plan section 7, risk R3): the engine fixes the record of a block only after a finalizing
+    // stake orders the block, so each of the three validators of the genesis runs a node. It was
+    // `let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)`.
+    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
         .await
         .unwrap();
     let writer = genesis.genesis_vaults[2].clone();
@@ -1107,7 +675,8 @@ async fn after_another_signers_registry_insert(
         owner_direct_offer(&reader, 2, second_term(&reader.1.bytes, 2)),
     )
     .await
-    .map(|(_, receipt)| receipt)
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5): the result is the protocol-6
+    // result of the second offer. It was `.map(|(_, receipt)| receipt)`.
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1140,7 +709,12 @@ async fn a_registry_lookup_costs_the_same_whoever_wrote_the_registry_last() {
     let reader = genesis.genesis_vaults[0].clone();
     let mut spent = Vec::new();
     for looker in [&writer, &reader] {
-        let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10;
+        // review F5; plan section 7, risk R3): the engine fixes the record of a block only after a
+        // finalizing stake orders the block, so each of the three validators of the genesis runs a
+        // node. It was
+        // `let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)`.
+        let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
             .await
             .unwrap();
         propose_offer(
@@ -1149,13 +723,17 @@ async fn a_registry_lookup_costs_the_same_whoever_wrote_the_registry_last() {
         )
         .await
         .expect("the writer's insert is funded");
-        let (_, receipt) = propose_offer(
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5): the lookup returns its
+        // protocol-6 result. It was `let (_, receipt) = propose_offer(`.
+        let lookup = propose_offer(
             &mut nodes,
             owner_direct_offer(looker, 2, REGISTRY_LOOKUP.to_string()),
         )
         .await
         .expect("the lookup is funded");
-        spent.push(receipt.rev_spent);
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5): the REV of the lookup's
+        // charge rows. It was `spent.push(receipt.rev_spent);`.
+        spent.push(lookup.rev_spent());
     }
     assert_eq!(spent[0], spent[1]);
 }
@@ -1193,34 +771,37 @@ async fn a_registry_lookup_costs_the_same_whoever_wrote_the_registry_last() {
 //     );
 // }
 
-/// Added by G3 (DR-135, S7): checks the owner row of the purse at `address`
-/// in `receipt`. The row pays resource REV and no fee, and its post balance
-/// is the purse balance at `after`. The purse fell by the row from its
-/// balance at `before`.
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the receipt amounts and the vault
-// balance are U256 token amounts: the row is checked with `is_zero` and the U256 zero (it was
-// compared with 0), and the purse falls by a checked U256 sum (it was a u128 sum).
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1 and 10;
+// review F5): the purse rows of the branch receipt retire. The owner's row is its draw row in the
+// settlement of the record, which pays no fee, and the owner's wallet falls by it over the block.
+// It was:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1196,1225p'
 async fn assert_owner_row(
     nodes: &[TestNode],
-    receipt: &casper::rust::api::block_api::OfferedSettlementReceipt,
-    address: &VaultAddress,
-    before: &models::rust::block::state_hash::StateHash,
-    after: &models::rust::block::state_hash::StateHash,
+    executed: &Executed,
+    owner: &crypto::rust::public_key::PublicKey,
 ) {
-    let encoded = address.to_base58();
-    let row = receipt
-        .purses
+    let wallet = rholang::rust::interpreter::accounting::rev_stack::wallet_channel_id(
+        &rholang::rust::interpreter::accounting::rev_stack::WalletOwner::from_public_key(owner)
+            .expect("a key names a wallet"),
+    );
+    let row = executed
+        .settlement()
+        .owner_draws
         .iter()
-        .find(|purse| purse.address == encoded.as_bytes())
-        .expect("the owner purse has a row");
-    assert!(!row.resource_rev.is_zero(), "the owner pays its share");
-    assert_eq!(row.fee_rev, U256::ZERO, "an owner row pays no fee");
-    let balance_after = vault_balance(nodes, after, address).await;
-    assert_eq!(row.post_balance, balance_after);
+        .find(|row| row.deploy_id == executed.id && row.wallet == wallet)
+        .expect("the owner wallet has a draw row");
+    let paid = row
+        .comm_rev
+        .checked_add(row.byte_rev)
+        .expect("a draw row is within range");
+    assert!(!paid.is_zero(), "the owner pays its share");
+    let before = wallet_balance(nodes, &executed.pre_root(), owner).await;
+    let after = wallet_balance(nodes, &executed.post_root(), owner).await;
     assert_eq!(
-        balance_after.checked_add(row.resource_rev),
-        Some(vault_balance(nodes, before, address).await),
-        "the owner purse falls by its row"
+        after.checked_add(paid),
+        Some(before),
+        "the owner wallet falls by its row"
     );
 }
 
@@ -1230,19 +811,27 @@ async fn assert_owner_row(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_reader_consumes_user_written_data_and_the_writer_pays() {
     let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review
+    // F5; plan section 7, risk R3): the engine fixes the record of a block only after a finalizing
+    // stake orders the block, so each of the three validators of the genesis runs a node. It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1233,1235p'
+    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
         .await
-        .expect("a two-node network starts");
+        .expect("a three-node network starts");
     let writer = genesis.genesis_vaults[2].clone();
     let reader = genesis.genesis_vaults[0].clone();
-    let writer_vault = VaultAddress::from_public_key(&writer.1).expect("a key has a vault");
-    let (written, _) = propose_offer(
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1 and 10;
+    // review F5): the offers return their protocol-6 results, and the writer's row is its draw row
+    // in the record of the read (`assert_owner_row` takes the writer's key and the result of the
+    // read). It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1238,1263p'
+    propose_offer(
         &mut nodes,
         owner_direct_offer(&writer, 1, "@\"user-written-channel\"!(1)".to_string()),
     )
     .await
     .expect("the writer's datum is funded");
-    let (read, receipt) = propose_offer_rows(
+    let read = propose_offer_rows(
         &mut nodes,
         owner_direct_offer(
             &reader,
@@ -1253,14 +842,7 @@ async fn a_reader_consumes_user_written_data_and_the_writer_pays() {
     )
     .await
     .expect("the reader consumes the writer's datum");
-    assert_owner_row(
-        &nodes,
-        &receipt,
-        &writer_vault,
-        &written.body.state.post_state_hash,
-        &read.body.state.post_state_hash,
-    )
-    .await;
+    assert_owner_row(&nodes, &read, &writer.1).await;
 }
 
 // Changed by G3 (DR-135, S7): the leftover receive of the caller fires for
@@ -1306,15 +888,27 @@ async fn a_reader_consumes_user_written_data_and_the_writer_pays() {
 /// S7): when another signer sends to that receive, the receive fires for the
 /// caller, and the caller pays its share. The receipt has the sender's row
 /// and the caller's row, and the caller's wallet falls by its row.
+///
+/// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308; ARB3 Q6 A6):
+/// re-specified. A system body runs the process that it receives in residue mode, so the receive
+/// that `f` leaves in the Either body is residue with no owner and no caller. When `other` sends
+/// to it, `other`'s run pays: the record of the send has one row, and the caller has no draw row.
+/// The test was `the_leftover_receive_charges_its_caller`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_leftover_receive_charges_its_caller() {
+async fn the_leftover_receive_is_residue_and_charges_no_caller() {
     let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review
+    // F5; plan section 7, risk R3): the engine fixes the record of a block only after a finalizing
+    // stake orders the block, so each of the three validators of the genesis runs a node. It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1312,1314p'
+    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
         .await
-        .expect("a two-node network starts");
+        .expect("a three-node network starts");
     let caller = genesis.genesis_vaults[2].clone();
     let other = genesis.genesis_vaults[0].clone();
-    let caller_vault = VaultAddress::from_public_key(&caller.1).expect("a key has a vault");
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5): the owner row takes the
+    // caller's key. It was
+    // `let caller_vault = VaultAddress::from_public_key(&caller.1).expect("a key has a vault");`.
     let map2 = r#"new rl(`rho:registry:lookup`), eitherCh, ret, f in {
         rl!(`rho:lang:either`, *eitherCh) |
         for(@(_, either) <- eitherCh) {
@@ -1323,75 +917,75 @@ async fn the_leftover_receive_charges_its_caller() {
                 *ret)
         }
     }"#;
-    let (mapped, _) = propose_offer(&mut nodes, owner_direct_offer(&caller, 1, map2.to_string()))
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1 and 10;
+    // review F5): the offers return their protocol-6 results, and the caller's row is its draw row
+    // in the record of the send (`assert_owner_row` takes the caller's key and the result of the
+    // send). It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1326,1343p'
+    propose_offer(&mut nodes, owner_direct_offer(&caller, 1, map2.to_string()))
         .await
         .expect("the caller's map2 is funded");
-    let (sent, receipt) = propose_offer_rows(
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267; ARB3 Q6 A6): the send has one
+    // row, and the caller has no draw row. It was:
+    // let sent = propose_offer_rows(
+    //     &mut nodes,
+    //     owner_direct_offer(&other, 2, "@\"either-leftover\"!(1)".to_string()),
+    //     2,
+    // )
+    // .await
+    // .expect("the leftover receive fires for its caller");
+    // assert_owner_row(&nodes, &sent, &caller.1).await;
+    let sent = propose_offer_rows(
         &mut nodes,
         owner_direct_offer(&other, 2, "@\"either-leftover\"!(1)".to_string()),
-        2,
+        1,
     )
     .await
-    .expect("the leftover receive fires for its caller");
-    assert_owner_row(
-        &nodes,
-        &receipt,
-        &caller_vault,
-        &mapped.body.state.post_state_hash,
-        &sent.body.state.post_state_hash,
-    )
-    .await;
+    .expect("the leftover receive fires as residue");
+    let caller_wallet = rholang::rust::interpreter::accounting::rev_stack::wallet_channel_id(
+        &rholang::rust::interpreter::accounting::rev_stack::WalletOwner::from_public_key(&caller.1)
+            .expect("a key names a wallet"),
+    );
+    assert!(
+        sent.settlement()
+            .owner_draws
+            .iter()
+            .all(|row| row.deploy_id != sent.id || row.wallet != caller_wallet),
+        "the caller has no draw row: {:?}",
+        sent.settlement().owner_draws
+    );
 }
 
-/// A term that moves `amount` from the signer's vault at `from` to the vault at
-/// `to`, and publishes the transfer result.
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token amount (it
-// was a u64), because the callers derive amounts from U256 balances.
-fn vault_transfer(from: &VaultAddress, to: &VaultAddress, amount: U256) -> String {
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1; review F5):
+// the branch vault methods retire (SystemVault.rho takes the text of 3c5d4fe4c), so the term moves
+// `amount` from the signer's native wallet to the wallet at `to` (`rho:rev:wallet`, as
+// gated_executor_spec.rs does) and publishes the transfer result. It was:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1346,1367p'
+fn wallet_transfer(to: &VaultAddress, amount: U256) -> String {
     format!(
-        r#"new rl(`rho:registry:lookup`), systemVaultCh, vaultCh, authKeyCh, resultCh,
-          deployerId(`rho:system:deployerId`) in {{
-          rl!(`rho:vault:system`, *systemVaultCh) |
-          for (@(_, systemVault) <- systemVaultCh) {{
-            @systemVault!("find", "{}", *vaultCh) |
-            @systemVault!("deployerAuthKey", *deployerId, *authKeyCh) |
-            for (@(true, vault) <- vaultCh & key <- authKeyCh) {{
-              @vault!("transfer", "{}", {amount}, *key, *resultCh) |
-              for (@result <- resultCh) {{ @"vault-transfer-result"!(result) }}
-            }}
-          }}
+        r#"new w(`rho:rev:wallet`), deployerId(`rho:system:deployerId`), resultCh in {{
+          w!("transfer", (*deployerId, "{}", {amount}), *resultCh) |
+          for (@result <- resultCh) {{ @"wallet-transfer-result"!(result) }}
         }}"#,
-        from.to_base58(),
         to.to_base58(),
     )
 }
 
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): a vault balance is dev's token amount,
-// up to 2^256-1, so the helper returns its U256 (it returned the u64 of the balance; item 22
-// converts no balance to a u64).
-async fn vault_balance(
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1; review F5):
+// the vault balance query (`vault_payer::balance_query_source`) retires with vault custody, so the
+// helper reads the native wallet balance of `owner` at `root`. It was:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1369,1395p'
+async fn wallet_balance(
     nodes: &[TestNode],
     root: &models::rust::block::state_hash::StateHash,
-    address: &VaultAddress,
+    owner: &crypto::rust::public_key::PublicKey,
 ) -> U256 {
-    let (observed, _) = nodes[0]
-        .runtime_manager
-        .play_exploratory_deploy(
-            balance_query_source(address),
-            root,
-            None,
-            nodes[0].adopted_policy(),
-            Vec::new(),
-        )
+    let owner =
+        rholang::rust::interpreter::accounting::rev_stack::WalletOwner::from_public_key(owner)
+            .expect("a key names a wallet");
+    casper::rust::v6::genesis_wallets::read_wallet_balance(&nodes[0].runtime_manager, root, &owner)
         .await
-        .unwrap();
-    assert_eq!(observed.len(), 1);
-    U256::try_from(
-        &RhoBigInt::unapply(&observed[0])
-            .or_else(|| RhoNumber::unapply(&observed[0]).map(num_bigint::BigInt::from))
-            .unwrap(),
-    )
-    .expect("a vault balance is a token amount")
+        .expect("the wallet balance reads")
 }
 
 /// DR-101: a deposit into a vault is system residue of the deployment that
@@ -1402,46 +996,56 @@ async fn vault_balance(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_signer_spends_a_deposit_that_another_signer_made() {
     let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review
+    // F5; plan section 7, risk R3): the engine fixes the record of a block only after a finalizing
+    // stake orders the block, so each of the three validators of the genesis runs a node. It was
+    // `let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)`.
+    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
         .await
         .unwrap();
     let owner = genesis.genesis_vaults[2].clone();
     let depositor = genesis.genesis_vaults[0].clone();
-    let owner_vault = VaultAddress::from_public_key(&owner.1).unwrap();
-    let depositor_vault = VaultAddress::from_public_key(&depositor.1).unwrap();
-    let initial = vault_balance(
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1; review
+    // F5): the branch vault methods retire (SystemVault.rho takes the text of 3c5d4fe4c), so a
+    // deposit is a native wallet transfer. The balances are native wallet balances at the
+    // post-states of the records, and the owner's wallet falls by the transfer and by the charge of
+    // its run. It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1410,1446p'
+    let owner_vault = VaultAddress::from_public_key(&owner.1).expect("a key has a vault");
+    let depositor_vault = VaultAddress::from_public_key(&depositor.1).expect("a key has a vault");
+    let initial = wallet_balance(
         &nodes,
         &genesis.genesis_block.body.state.post_state_hash,
-        &owner_vault,
+        &owner.1,
     )
     .await;
-    let (deposit, _) = propose_offer(
+    let deposit = propose_offer(
         &mut nodes,
         owner_direct_offer(
             &depositor,
             1,
-            vault_transfer(&depositor_vault, &owner_vault, U256::from_u64(1_000)),
+            wallet_transfer(&owner_vault, U256::from_u64(1_000)),
         ),
     )
     .await
     .expect("the depositor's transfer is funded");
-    let deposited = vault_balance(&nodes, &deposit.body.state.post_state_hash, &owner_vault).await;
+    let deposited = wallet_balance(&nodes, &deposit.post_root(), &owner.1).await;
     assert_eq!(Some(deposited), initial.checked_add(U256::from_u64(1_000)));
-    let (spend, receipt) = propose_offer(
+    let spend = propose_offer(
         &mut nodes,
         owner_direct_offer(
             &owner,
             2,
-            vault_transfer(&owner_vault, &depositor_vault, U256::from_u64(500)),
+            wallet_transfer(&depositor_vault, U256::from_u64(500)),
         ),
     )
     .await
     .expect("the owner spends the deposit with its own token");
-    let remaining = vault_balance(&nodes, &spend.body.state.post_state_hash, &owner_vault).await;
+    let remaining = wallet_balance(&nodes, &spend.post_root(), &owner.1).await;
     assert_eq!(
         remaining
             .checked_add(U256::from_u64(500))
-            .and_then(|sum| sum.checked_add(receipt.rev_spent)),
+            .and_then(|sum| sum.checked_add(spend.rev_spent())),
         Some(deposited)
     );
 }
@@ -1481,7 +1085,11 @@ fn version_insert(project: &str) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn another_signer_inserts_a_version_after_a_version_insert() {
     let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review
+    // F5; plan section 7, risk R3): the engine fixes the record of a block only after a finalizing
+    // stake orders the block, so each of the three validators of the genesis runs a node. It was
+    // `let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)`.
+    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
         .await
         .unwrap();
     let writer = genesis.genesis_vaults[2].clone();
@@ -1492,7 +1100,9 @@ async fn another_signer_inserts_a_version_after_a_version_insert() {
     )
     .await
     .expect("the first insert is funded");
-    let (block, _) = propose_offer(
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5): the insert returns its
+    // protocol-6 result. It was `let (block, _) = propose_offer(`.
+    let inserted = propose_offer(
         &mut nodes,
         owner_direct_offer(&reader, 2, version_insert("second")),
     )
@@ -1501,7 +1111,10 @@ async fn another_signer_inserts_a_version_after_a_version_insert() {
     let published = nodes[0]
         .runtime_manager
         .get_data(
-            block.body.state.post_state_hash.clone(),
+            // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5; plan section 7, risk
+            // R3): the post-state of the insert is the post root of its record. It was
+            // `block.body.state.post_state_hash.clone(),`.
+            inserted.post_root(),
             &models::rust::utils::new_gstring_par(
                 "version-inserted-second".to_owned(),
                 Vec::new(),
@@ -1517,115 +1130,12 @@ async fn another_signer_inserts_a_version_after_a_version_insert() {
     );
 }
 
-/// DR-101: one signer writes the versioned registry in a block, and another
-/// signer writes a user datum in a sibling block. A third signer inserts a
-/// version in the block that merges both branches, with its own token alone.
-///
-/// Disabled until gap G6 of the Phase D plan lands: on this branch, the
-/// proposer of a block with two offered parents fails with "offered-funded
-/// recovery requires an envelope buffer", before funding runs. The test
-/// fails for that reason with and without DR-101.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-// Re-enabled by DR-116: gap G6 lands offered recovery for a multi-parent merge.
-// #[ignore = "needs gap G6 (offered recovery for a multi-parent merge); see DR-101"]
-async fn a_third_signer_inserts_a_version_after_a_merge_with_a_writers_branch() {
-    // Changed by DR-119 (bug 11004): the two siblings are the first uses of two
-    // cohorts, so their creation buckets must differ. The extra vault keys are
-    // random per run, and two of them share a bucket in about 1.6% of runs.
-    // DEFAULT_SEC2 is the Registry's system key, so the API refuses its offers.
-    // The first writer is DEFAULT_SEC. The second writer is a searched key with
-    // a genesis vault, and its buckets differ from those of DEFAULT_SEC.
-    // let genesis = offered_v6_genesis(4).await;
-    let default_buckets = owner_cursor_buckets(&casper::rust::util::construct_deploy::DEFAULT_PUB);
-    let searched_writer = searched_signer("dr-119-version-writer", |buckets| {
-        buckets
-            .iter()
-            .all(|bucket| !default_buckets.contains(bucket))
-    });
-    let genesis = offered_v6_genesis_with_signers(4, std::slice::from_ref(&searched_writer)).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .unwrap();
-    // let first = genesis.genesis_vaults[2].clone();
-    // let second = genesis.genesis_vaults[3].clone();
-    // let third = genesis.genesis_vaults[0].clone();
-    let first = genesis.genesis_vaults[0].clone();
-    let second = searched_writer;
-    let third = genesis.genesis_vaults[2].clone();
-    let mut siblings = Vec::with_capacity(2);
-    for (index, (writer, term)) in [
-        (&first, version_insert("first")),
-        (&second, "@\"sibling-datum\"!(1)".to_string()),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let offer = owner_direct_offer(writer, index as i64 + 1, term);
-        BlockAPI::deploy_offered(&nodes[index].engine_cell, offer, &None, false, "root")
-            .await
-            .expect("a well-formed offer is admitted");
-        let block = nodes[index]
-            .create_block_unsafe(&[])
-            .await
-            .expect("each sibling deploy is funded");
-        assert_eq!(block.header.parents_hash_list, vec![genesis
-            .genesis_block
-            .block_hash
-            .clone()]);
-        siblings.push(block);
-    }
-    for node in nodes.iter_mut() {
-        for block in &siblings {
-            assert!(matches!(
-                node.process_block(block.clone()).await.unwrap(),
-                Either::Right(_)
-            ));
-        }
-    }
-    let (merged, _) = propose_offer(
-        &mut nodes,
-        owner_direct_offer(&third, 3, version_insert("third")),
-    )
-    .await
-    .expect("the third insert is funded by its own signer");
-    assert_eq!(merged.header.parents_hash_list.len(), 2);
-    // Added by DR-119 (bug 11004): before DR-119 the global cost-cursor lock made
-    // the two siblings conflict, and the merge rejected one of them.
-    assert!(
-        merged.body.rejected_deploys.is_empty(),
-        "both siblings survive the merge"
-    );
-    let main_parent = &merged.header.parents_hash_list[0];
-    for block in &siblings {
-        let id = block.body.deploys[0].identity_bytes();
-        assert!(
-            block.block_hash == *main_parent
-                || merged
-                    .body
-                    .applied_from_scope
-                    .iter()
-                    .any(|sig| sig.as_ref() == id),
-            "the merge keeps each sibling's deploy, in the main parent or from the scope"
-        );
-    }
-    let published = nodes[0]
-        .runtime_manager
-        .get_data(
-            merged.body.state.post_state_hash.clone(),
-            &models::rust::utils::new_gstring_par(
-                "version-inserted-third".to_owned(),
-                Vec::new(),
-                false,
-            ),
-        )
-        .await
-        .unwrap();
-    assert_eq!(published.len(), 1);
-    assert_eq!(
-        rholang::rust::interpreter::rho_type::RhoBoolean::unapply(&published[0]),
-        Some(true)
-    );
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5): a
+// third signer's version insert in a block that merges a writer's branch, a test of the branch
+// merge rule and its cost-cursor signers. On protocol 6 no block merges the states of its parents,
+// and another_signer_inserts_a_version_after_a_version_insert keeps the property that another
+// signer inserts a version with its own token alone. Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1520,1628p'
 
 /// DR-102: a small offered block replays on the producer and on every
 /// validator. Changed by DR-131: the test no longer compares host-work usage,
@@ -1645,10 +1155,15 @@ async fn offered_block_replays_on_every_role_on_a_small_block() {
     .await;
 }
 
-/// A term that completes one COMM and then fails with a classified user
-/// error (OperatorExpectedError), so the native run rolls back its user
-/// events and publishes the deploy as a charged user failure.
-const FAILING_AFTER_A_COMM: &str = "new ack in { ack!(0) | for (_ <- ack) { ack!(1 + \"a\") } }";
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the failing term of the merged-branch tests, which retire. Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1648,1651p'
+
+// Added by the ca-canary merge of 2026-12-01 (lane CF3): the number of held proposals after which
+// `offered_block` fails. A held proposal and the proposals that follow it add at most one block for
+// each node, so ten of them stay within the deploy lifespan of 50 blocks of the test network
+// (test_node.rs `deploy_lifespan.unwrap_or(50)`) on a network of up to four nodes.
+const HELD_PROPOSALS_BOUND: usize = 10;
 
 /// Admits `offer` on `nodes[creator]` and creates its block. No node has
 /// processed the block yet, so a sibling can still be created first.
@@ -1671,16 +1186,83 @@ async fn offered_block(
     .expect("a well-formed offer is admitted");
     let id = models::rust::deploy_id::DeployIdV6::try_from(offer.deploy_id.to_vec())
         .expect("an offered deploy id has 32 bytes");
-    let block = match nodes[creator].create_block_unsafe(&[]).await {
-        Ok(block) => block,
-        Err(error) => {
-            let storage = &nodes[creator].deploy_storage;
-            panic!(
-                "the offer's block is not created ({error:?}); recorded rejection: {:?}",
-                storage
+    // Changed by the ca-canary merge of 2026-12-01 (lane CF3; the execution-lag gate of protocol 6,
+    // docs/rev-stacks/decisions/P1-08.md decision 1, FX-17.md section 6 and
+    // multi_node/v6_lag_gate.rs): a proposal carries no envelopes while the order floor of its
+    // proposer is more than the lag threshold above the last block that the proposer fixed, and
+    // the offer stays in the pool (v6/engine.rs `admits_envelopes`). On a loaded host the empty
+    // blocks of `accepted_everywhere_with_one_receipt` (v6_network.rs `records_of`) outrun the
+    // engines, so the first proposal of `creator` can be held. Every node processes a held
+    // proposal that passes the parent check of validate.rs (`Validate::parents`). The check refuses
+    // an empty block whose parents the last block of its sender reaches, and proposer.rs skips a
+    // proposal that its self-validation refuses for its parents, so such a proposal is not
+    // broadcast. Then the network executes, and the other nodes propose until `creator` is again
+    // the least recent proposer (`pipeline_round`). The block of the offer is the first proposal of
+    // `creator` that the gate admits. A proposal that the gate admits and that carries no envelope
+    // fails with the recorded rejection. It was:
+    // let block = match nodes[creator].create_block_unsafe(&[]).await {
+    //     Ok(block) => block,
+    //     Err(error) => {
+    //         let storage = &nodes[creator].deploy_storage;
+    //         panic!(
+    //             "the offer's block is not created ({error:?}); recorded rejection: {:?}",
+    //             storage
+    //                 .envelope_rejection(&id)
+    //                 .map(|rejection| rejection.reason)
+    //         );
+    //     }
+    // };
+    let mut held_proposals = 0;
+    let block = loop {
+        let block = crate::helper::v6_network::propose(&nodes[creator], &[]).await;
+        let held = crate::helper::v6_network::engine(&nodes[creator]).lag_gate_engaged();
+        match (block.body.deploys.is_empty(), held) {
+            (false, _) => break block,
+            (true, false) => panic!(
+                "the proposal of node {creator} carries no envelope; recorded rejection: {:?}",
+                nodes[creator]
+                    .deploy_storage
                     .envelope_rejection(&id)
                     .map(|rejection| rejection.reason)
-            );
+            ),
+            (true, true) => {}
+        }
+        assert!(
+            nodes[creator]
+                .deploy_storage
+                .contains_envelope_id(&id)
+                .expect("the deploy storage answers"),
+            "a held proposal leaves the offer in the pool"
+        );
+        held_proposals += 1;
+        assert!(
+            held_proposals <= HELD_PROPOSALS_BOUND,
+            "node {creator} is still held after {HELD_PROPOSALS_BOUND} proposals"
+        );
+        let mut snapshot = nodes[creator]
+            .casper
+            .get_snapshot()
+            .await
+            .expect("a snapshot of the proposer");
+        let conf = &nodes[creator].casper.casper_shard_conf;
+        let parents = casper::rust::validate::Validate::parents(
+            &block,
+            &nodes[creator].casper.approved_block,
+            &mut snapshot,
+            conf.max_number_of_parents,
+            conf.max_parent_depth,
+            conf.disable_validator_progress_check,
+        );
+        match parents {
+            Either::Right(_) => crate::helper::v6_network::broadcast(nodes, &block).await,
+            Either::Left(BlockError::Invalid(
+                casper::rust::block_status::InvalidBlock::InvalidParents,
+            )) => {}
+            Either::Left(error) => panic!("the parent check of a held proposal fails: {error:?}"),
+        }
+        crate::helper::v6_network::settle_round(nodes).await;
+        while crate::helper::v6_network::least_recent_proposer(nodes) != creator {
+            crate::helper::v6_network::pipeline_round(nodes).await;
         }
     };
     assert_eq!(block.body.deploys.len(), 1);
@@ -1688,718 +1270,22 @@ async fn offered_block(
     (block, offer.deploy_id.to_vec())
 }
 
-/// The user event index of `deploy_id`'s merge chain in `block`, and the index
-/// that `events` alone give with the deploy's stored mergeable map.
-fn merge_chain_index(
-    node: &TestNode,
-    block: &models::rust::casper::protocol::casper_message::BlockMessage,
-    deploy_id: &[u8],
-    events: &[models::rust::casper::protocol::casper_message::Event],
-) -> (
-    rspace_plus_plus::rspace::merger::event_log_index::EventLogIndex,
-    rspace_plus_plus::rspace::merger::event_log_index::EventLogIndex,
-) {
-    use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-    use rspace_plus_plus::rspace::merger::event_log_index::EventLogIndex;
-    let runtime_manager = &node.runtime_manager;
-    let pre_state = Blake2b256Hash::from_bytes_prost(&block.body.state.pre_state_hash);
-    let post_state = Blake2b256Hash::from_bytes_prost(&block.body.state.post_state_hash);
-    let mergeable = runtime_manager
-        .load_mergeable_channels(
-            &block.body.state.post_state_hash,
-            block.sender.clone(),
-            block.seq_num,
-        )
-        .expect("the block's mergeable channels are stored");
-    let index = casper::rust::merging::block_index::new(
-        &block.block_hash,
-        block.body.state.block_number,
-        &block.body.deploys,
-        &block.body.system_deploys,
-        &pre_state,
-        &post_state,
-        &runtime_manager.history_repo,
-        &mergeable,
-    )
-    .expect("the block indexes");
-    let chain = index
-        .deploy_chains
-        .iter()
-        .find(|chain| {
-            chain
-                .deploys_with_cost
-                .0
-                .iter()
-                .any(|deploy| deploy.deploy_id.as_ref() == deploy_id)
-        })
-        .expect("the deploy has a merge chain");
-    let expected = casper::rust::merging::block_index::create_event_log_index(
-        events,
-        runtime_manager.history_repo.clone(),
-        &pre_state,
-        mergeable[0].clone(),
-    );
-    (
-        chain.user_event_log_index.as_ref().clone(),
-        EventLogIndex::combine(&EventLogIndex::empty(), &expected)
-            .expect("an index combines with the empty index"),
-    )
-}
-
-/// The channels that `events` produce on, directly or inside a COMM.
-fn produced_channels(
-    events: &[models::rust::casper::protocol::casper_message::Event],
-) -> Vec<rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash> {
-    use rspace_plus_plus::rspace::trace::event::{Event, IOEvent};
-    let mut channels = Vec::with_capacity(events.len());
-    for event in events {
-        match casper::rust::util::event_converter::to_rspace_event(event) {
-            Event::IoEvent(IOEvent::Produce(produce)) => channels.push(produce.channel_hash),
-            Event::IoEvent(IOEvent::Consume(_)) => {}
-            Event::Comm(comm) => channels.extend(comm.produces.into_iter().map(|p| p.channel_hash)),
-        }
-    }
-    channels.sort();
-    channels.dedup();
-    channels
-}
-
-/// DR-115 (bug 10986): block A holds a failed offered deploy, and block B is
-/// an empty sibling with more stake. The merge block M takes B as its base
-/// and merges A from scope. M's pre-state must keep A's payer debit and fee.
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
-// U256 token amounts: the fee vault starts at the U256 zero (it was compared with 0), the charge is
-// checked with `is_zero` (it was compared with 0), the payer's debit is a checked U256 sum (it was
-// a u128 sum), and the fee compares as a U256 (it was widened to a u128).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_failed_offered_deploy_keeps_its_charge_when_its_block_is_a_merged_branch() {
-    let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .unwrap();
-    nodes[1].allow_empty_blocks = true;
-    nodes[2].allow_empty_blocks = true;
-    let payer = genesis.genesis_vaults[2].clone();
-    let payer_vault = VaultAddress::from_public_key(&payer.1).unwrap();
-    let fee_vault = VaultAddress::from_public_key(&genesis.validator_key_pairs[0].1).unwrap();
-    let genesis_root = genesis.genesis_block.body.state.post_state_hash.clone();
-    let initial = vault_balance(&nodes, &genesis_root, &payer_vault).await;
-    assert_eq!(
-        vault_balance(&nodes, &genesis_root, &fee_vault).await,
-        U256::ZERO
-    );
-
-    let (failed, id) = offered_block(
-        &mut nodes,
-        0,
-        owner_direct_offer(&payer, 1, FAILING_AFTER_A_COMM.to_string()),
-    )
-    .await;
-    assert!(failed.body.deploys[0].is_failed());
-    assert_eq!(failed.sender, genesis.validator_key_pairs[0].1.bytes);
-    let sibling = nodes[1]
-        .create_block_unsafe(&[])
-        .await
-        .expect("node 1 creates an empty sibling");
-    assert!(sibling.body.deploys.is_empty());
-    for node in nodes.iter_mut() {
-        for block in [&failed, &sibling] {
-            assert!(matches!(
-                node.process_block(block.clone()).await.unwrap(),
-                Either::Right(_)
-            ));
-        }
-    }
-
-    // The merge index holds exactly the committed suffix: everything after the
-    // three user events of the term (one stored and one matched operation),
-    // with the wallet map.
-    let offered = failed.body.deploys[0]
-        .as_offered()
-        .expect("block A holds an offered deploy");
-    let evidence = offered
-        .evidence(offered_funded_v6_limits().evidence)
-        .expect("the committed evidence decodes");
-    let user_events =
-        casper::rust::util::rholang::costacc::offered_evidence::committed_user_event_count(
-            &evidence,
-        )
-        .expect("the committed journal decodes");
-    assert_eq!(user_events, 3);
-    let suffix =
-        casper::rust::util::rholang::costacc::offered_evidence::failed_offered_committed_suffix(
-            offered,
-        )
-        .expect("the committed suffix decodes");
-    assert_eq!(suffix, &offered.deploy_log()[user_events..]);
-    assert!(!suffix.is_empty());
-    // A journal that does not decode fails closed: the index neither skips the
-    // deploy nor takes its whole log.
-    let corrupted_evidence = models::rust::native_cost_evidence::NativeCostEvidenceV1 {
-        operation_journal: &[0xff, 0xff],
-        ..evidence.clone()
-    };
-    let corrupted =
-        models::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy::new(
-            offered.envelope().clone(),
-            *offered.cost(),
-            offered.deploy_log().to_vec(),
-            true,
-            casper::rust::util::rholang::costacc::offered_evidence::encode_committed_native_evidence(
-                &corrupted_evidence,
-                offered_funded_v6_limits().evidence,
-            )
-            .expect("the corrupted evidence encodes"),
-            offered_funded_v6_limits().evidence,
-        )
-        .expect("the envelope checks do not decode the journal");
-    assert!(
-        casper::rust::util::rholang::costacc::offered_evidence::failed_offered_committed_suffix(
-            &corrupted
-        )
-        .is_err()
-    );
-    let (indexed, expected) = merge_chain_index(&nodes[2], &failed, &id, suffix);
-    assert_eq!(
-        indexed, expected,
-        "the merge index holds exactly the committed suffix"
-    );
-
-    let merge = nodes[2]
-        .create_block_unsafe(&[])
-        .await
-        .expect("node 2 creates the merge block");
-    assert_eq!(merge.header.parents_hash_list, vec![
-        sibling.block_hash.clone(),
-        failed.block_hash.clone()
-    ]);
-    for node in nodes.iter_mut() {
-        assert!(matches!(
-            node.process_block(merge.clone()).await.unwrap(),
-            Either::Right(_)
-        ));
-    }
-    assert!(merge.body.rejected_deploys.is_empty());
-
-    let receipt = BlockAPI::find_offered_settlement_receipt(&nodes[2].engine_cell, &id)
-        .await
-        .unwrap()
-        .expect("the failed deploy carries a settlement receipt");
-    assert!(!receipt.rev_spent.is_zero());
-    let merged_root = merge.body.state.pre_state_hash.clone();
-    let charged = vault_balance(&nodes, &merged_root, &payer_vault).await;
-    assert_eq!(
-        charged.checked_add(receipt.rev_spent),
-        Some(initial),
-        "the merged state keeps the payer debit"
-    );
-    assert_eq!(charged, receipt.purses[0].post_balance);
-    let fee = vault_balance(&nodes, &merged_root, &fee_vault).await;
-    assert_eq!(fee, receipt.fee_rev, "the merged state keeps the fee");
-    assert_eq!(
-        fee,
-        vault_balance(&nodes, &failed.body.state.post_state_hash, &fee_vault).await
-    );
-    assert!(merge
-        .body
-        .applied_from_scope
-        .iter()
-        .any(|sig| sig.as_ref() == id.as_slice()));
-
-    // M's pre-state agrees with A's post-state on every channel that A's
-    // committed suffix produces on: the balances, the fee vault, the payer's
-    // settlement cursor and the receipts.
-    let channels = produced_channels(suffix);
-    assert!(!channels.is_empty());
-    let history = &nodes[2].runtime_manager.history_repo;
-    let after_failed = history
-        .get_history_reader(&Blake2b256Hash::from_bytes_prost(
-            &failed.body.state.post_state_hash,
-        ))
-        .expect("A's post-state is readable");
-    let merged = history
-        .get_history_reader(&Blake2b256Hash::from_bytes_prost(
-            &merge.body.state.pre_state_hash,
-        ))
-        .expect("M's pre-state is readable");
-    for channel in &channels {
-        let committed = after_failed
-            .get_data(channel)
-            .expect("A's post-state data reads");
-        let carried = merged.get_data(channel).expect("M's pre-state data reads");
-        assert_eq!(committed.len(), carried.len(), "channel {channel:?}");
-        assert!(
-            committed.iter().all(|datum| carried.contains(datum)),
-            "channel {channel:?}"
-        );
-    }
-}
-
-/// DR-115 (bug 10986): the base sibling settles an offered deploy of the same
-/// payer. A failed offered deploy of the merged branch is then charged in the
-/// merged state or rejected with a record. It is never dropped.
-///
-/// Changed by DR-119 (bug 11004): before DR-119 the sibling paid for another
-/// payer, and the global cost-cursor lock made the two settlements conflict.
-/// Now the two settlements of one cohort conflict on its cost cursor.
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
-// U256 token amounts, so the balance after the sibling's charge is a checked U256 difference, and
-// the comparisons use checked U256 sums (they used u128 arithmetic).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_failed_offered_deploy_in_a_conflicting_merged_branch_is_rejected_not_dropped() {
-    let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .unwrap();
-    let payer = genesis.genesis_vaults[2].clone();
-    let payer_vault = VaultAddress::from_public_key(&payer.1).unwrap();
-    let genesis_root = genesis.genesis_block.body.state.post_state_hash.clone();
-    let initial = vault_balance(&nodes, &genesis_root, &payer_vault).await;
-
-    let (failed, id) = offered_block(
-        &mut nodes,
-        0,
-        owner_direct_offer(&payer, 1, FAILING_AFTER_A_COMM.to_string()),
-    )
-    .await;
-    assert!(failed.body.deploys[0].is_failed());
-    // Changed by DR-119 (bug 11004): the sibling pays for the same cohort.
-    // let (sibling, sibling_id) = offered_block(
-    //     &mut nodes,
-    //     1,
-    //     owner_direct_offer(
-    //         &genesis.genesis_vaults[0],
-    //         2,
-    //         "new x in { x!(0) }".to_string(),
-    //     ),
-    // )
-    // .await;
-    let (sibling, sibling_id) = offered_block(
-        &mut nodes,
-        1,
-        owner_direct_offer(&payer, 2, "new x in { x!(0) }".to_string()),
-    )
-    .await;
-    assert!(!sibling.body.deploys[0].is_failed());
-    let (sibling_indexed, sibling_expected) = merge_chain_index(
-        &nodes[1],
-        &sibling,
-        &sibling_id,
-        sibling.body.deploys[0].deploy_log(),
-    );
-    assert_eq!(
-        sibling_indexed, sibling_expected,
-        "a successful offered deploy keeps its whole log in the index"
-    );
-    for node in nodes.iter_mut() {
-        for block in [&failed, &sibling] {
-            assert!(matches!(
-                node.process_block(block.clone()).await.unwrap(),
-                Either::Right(_)
-            ));
-        }
-    }
-
-    let snapshot = nodes[2]
-        .casper
-        .get_snapshot()
-        .await
-        .expect("node 2 takes a snapshot");
-    assert_eq!(snapshot.parents.len(), 2);
-    assert_eq!(snapshot.parents[0].block_hash, sibling.block_hash);
-    let latest_messages: std::collections::BTreeMap<_, _> = snapshot
-        .justifications
-        .iter()
-        .map(|justification| {
-            (
-                justification.validator.clone(),
-                justification.latest_block_hash.clone(),
-            )
-        })
-        .collect();
-    let runtime_manager = nodes[2].runtime_manager.clone();
-    let merged = casper::rust::util::rholang::interpreter_util::compute_parents_post_state(
-        &nodes[2].block_store,
-        snapshot.parents.clone(),
-        &snapshot,
-        &runtime_manager,
-        &latest_messages,
-        None,
-        None,
-        None,
-        // Added by DR-134 (DR-66): no adopted policy, the behavior before this parameter.
-        None,
-    )
-    .await
-    .expect("the merge over both siblings computes");
-
-    let receipt = BlockAPI::find_offered_settlement_receipt(&nodes[2].engine_cell, &id)
-        .await
-        .unwrap()
-        .expect("the failed deploy carries a settlement receipt");
-    let balance = vault_balance(&nodes[2..], &merged.state, &payer_vault).await;
-    // Changed by DR-119 (bug 11004): the base sibling's own charge to the payer
-    // stays in the merged state.
-    // let charged = u128::from(balance) + receipt.rev_spent == u128::from(initial);
-    // let untouched = balance == initial;
-    let sibling_receipt =
-        BlockAPI::find_offered_settlement_receipt(&nodes[2].engine_cell, &sibling_id)
-            .await
-            .unwrap()
-            .expect("the sibling carries a settlement receipt");
-    let after_sibling = initial
-        .checked_sub(sibling_receipt.rev_spent)
-        .expect("the sibling's charge fits the payer's balance");
-    let charged = balance.checked_add(receipt.rev_spent) == Some(after_sibling);
-    let untouched = balance == after_sibling;
-    let rejected = merged
-        .rejected_user
-        .iter()
-        .any(|record| record.sig.as_ref() == id.as_slice() && record.carrier == failed.block_hash);
-    assert!(
-        charged || untouched,
-        "the payer is charged once or not at all"
-    );
-    assert!(
-        charged ^ rejected,
-        "the failed deploy is charged or rejected with a record \
-         (charged = {charged}, rejected = {rejected})"
-    );
-}
-
-/// DR-115 (bug 10986): two validators include the same failed offer in sibling
-/// blocks. Both copies settle on the payer's cursor, so their settlements
-/// conflict and the merged state charges the payer exactly once.
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
-// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_failed_offered_deploy_in_two_sibling_blocks_is_charged_once() {
-    let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .unwrap();
-    let payer = genesis.genesis_vaults[2].clone();
-    let payer_vault = VaultAddress::from_public_key(&payer.1).unwrap();
-    let genesis_root = genesis.genesis_block.body.state.post_state_hash.clone();
-    let initial = vault_balance(&nodes, &genesis_root, &payer_vault).await;
-
-    let offer = owner_direct_offer(&payer, 1, FAILING_AFTER_A_COMM.to_string());
-    let (first, id) = offered_block(&mut nodes, 0, offer.clone()).await;
-    let (second, second_id) = offered_block(&mut nodes, 1, offer).await;
-    assert_eq!(id, second_id);
-    assert!(first.body.deploys[0].is_failed());
-    assert!(second.body.deploys[0].is_failed());
-    for node in nodes.iter_mut() {
-        for block in [&first, &second] {
-            assert!(matches!(
-                node.process_block(block.clone()).await.unwrap(),
-                Either::Right(_)
-            ));
-        }
-    }
-
-    let snapshot = nodes[2]
-        .casper
-        .get_snapshot()
-        .await
-        .expect("node 2 takes a snapshot");
-    assert_eq!(snapshot.parents.len(), 2);
-    let latest_messages: std::collections::BTreeMap<_, _> = snapshot
-        .justifications
-        .iter()
-        .map(|justification| {
-            (
-                justification.validator.clone(),
-                justification.latest_block_hash.clone(),
-            )
-        })
-        .collect();
-    let runtime_manager = nodes[2].runtime_manager.clone();
-    let merged = casper::rust::util::rholang::interpreter_util::compute_parents_post_state(
-        &nodes[2].block_store,
-        snapshot.parents.clone(),
-        &snapshot,
-        &runtime_manager,
-        &latest_messages,
-        None,
-        None,
-        None,
-        // Added by DR-134 (DR-66): no adopted policy, the behavior before this parameter.
-        None,
-    )
-    .await
-    .expect("the merge over both copies computes");
-
-    let receipt = BlockAPI::find_offered_settlement_receipt(&nodes[2].engine_cell, &id)
-        .await
-        .unwrap()
-        .expect("the failed deploy carries a settlement receipt");
-    let balance = vault_balance(&nodes[2..], &merged.state, &payer_vault).await;
-    assert_eq!(
-        balance.checked_add(receipt.rev_spent),
-        Some(initial),
-        "the merged state charges the payer exactly once"
-    );
-    assert_eq!(
-        merged
-            .rejected_user
-            .iter()
-            .filter(|record| record.sig.as_ref() == id.as_slice())
-            .count(),
-        1,
-        "the merge rejects the second copy with one record"
-    );
-}
-
-/// DR-116 (gap G6): the identities in a node's rejected-envelope buffer.
-fn buffered_envelope_ids(node: &TestNode) -> Vec<Vec<u8>> {
-    node.rejected_deploy_buffer
-        .lock()
-        .expect("the buffer lock is not poisoned")
-        .read_all_envelopes(offered_funded_v6_limits().envelope)
-        .expect("the envelope table decodes")
-        .iter()
-        .map(|envelope| envelope.identity().as_bytes().to_vec())
-        .collect()
-}
-
-/// DR-116 (gap G6): two offered siblings of one cohort conflict on its cost
-/// cursor, so the merge rejects node 0's offer. Node 0 owns the rejected
-/// carrier. It accepts the merge block and buffers the envelope. Before DR-116
-/// it marked the honest block invalid.
-///
-/// Changed by DR-119 (bug 11004): before DR-119 the siblings had two signers,
-/// and the global cost-cursor lock made them conflict.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_owner_accepts_a_merge_that_rejects_its_own_offer() {
-    let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .unwrap();
-    nodes[2].allow_empty_blocks = true;
-    let (first, first_id) = offered_block(
-        &mut nodes,
-        0,
-        owner_direct_offer(
-            &genesis.genesis_vaults[2],
-            1,
-            "new x in { x!(0) }".to_string(),
-        ),
-    )
-    .await;
-    // Changed by DR-119 (bug 11004): the second sibling has the same signer.
-    // let (second, _) = offered_block(
-    //     &mut nodes,
-    //     1,
-    //     owner_direct_offer(
-    //         &genesis.genesis_vaults[0],
-    //         2,
-    //         "new y in { y!(0) }".to_string(),
-    //     ),
-    // )
-    // .await;
-    let (second, _) = offered_block(
-        &mut nodes,
-        1,
-        owner_direct_offer(
-            &genesis.genesis_vaults[2],
-            2,
-            "new y in { y!(0) }".to_string(),
-        ),
-    )
-    .await;
-    assert!(!first.body.deploys[0].is_failed());
-    for node in nodes.iter_mut() {
-        for block in [&first, &second] {
-            assert!(matches!(
-                node.process_block(block.clone()).await.unwrap(),
-                Either::Right(_)
-            ));
-        }
-    }
-    let merge = nodes[2]
-        .create_block_unsafe(&[])
-        .await
-        .expect("node 2 creates the merge block");
-    assert_eq!(merge.header.parents_hash_list, vec![
-        second.block_hash.clone(),
-        first.block_hash.clone()
-    ]);
-    assert!(
-        merge.body.rejected_deploys.iter().any(|record| {
-            record.sig.as_ref() == first_id.as_slice()
-                && record.carrier == first.block_hash
-                && !record.duplicate
-        }),
-        "staging precondition: the merge rejects node 0's offer"
-    );
-    for node in nodes.iter_mut() {
-        assert!(
-            matches!(
-                node.process_block(merge.clone()).await.unwrap(),
-                Either::Right(_)
-            ),
-            "every node accepts the merge block"
-        );
-    }
-    assert_eq!(buffered_envelope_ids(&nodes[0]), vec![first_id]);
-    assert!(buffered_envelope_ids(&nodes[1]).is_empty());
-    assert!(buffered_envelope_ids(&nodes[2]).is_empty());
-}
-
-/// Stages a merge that rejects a failed offered deploy of node 0: block A holds
-/// the failed deploy, and the base sibling B settles another offer of the same
-/// payer. Returns the nodes, A, the failed deploy's identity, the merge block and
-/// the payer's balance after B's own charge. No node has processed the merge
-/// block yet.
-///
-/// Changed by DR-119 (bug 11004): before DR-119 B paid for another payer, and the
-/// global cost-cursor lock made the two settlements conflict. Now the two
-/// settlements of one cohort conflict on its cost cursor, so B pays for the same
-/// payer, and the helper returns the balance after B's charge instead of the
-/// genesis balance.
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the helper returns the U256 balance
-// after the sibling's charge, a checked U256 difference (it returned the u64 of a u128 difference).
-async fn rejected_failed_offer_merge() -> (
-    Vec<TestNode>,
-    models::rust::casper::protocol::casper_message::BlockMessage,
-    Vec<u8>,
-    models::rust::casper::protocol::casper_message::BlockMessage,
-    U256,
-) {
-    let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .unwrap();
-    nodes[2].allow_empty_blocks = true;
-    let payer = genesis.genesis_vaults[2].clone();
-    let payer_vault = VaultAddress::from_public_key(&payer.1).unwrap();
-    let initial = vault_balance(
-        &nodes,
-        &genesis.genesis_block.body.state.post_state_hash,
-        &payer_vault,
-    )
-    .await;
-    let (failed, id) = offered_block(
-        &mut nodes,
-        0,
-        owner_direct_offer(&payer, 1, FAILING_AFTER_A_COMM.to_string()),
-    )
-    .await;
-    assert!(failed.body.deploys[0].is_failed());
-    // Changed by DR-119 (bug 11004): the base sibling pays for the same payer.
-    // let (sibling, _) = offered_block(
-    //     &mut nodes,
-    //     1,
-    //     owner_direct_offer(
-    //         &genesis.genesis_vaults[0],
-    //         2,
-    //         "new x in { x!(0) }".to_string(),
-    //     ),
-    // )
-    // .await;
-    let (sibling, sibling_id) = offered_block(
-        &mut nodes,
-        1,
-        owner_direct_offer(&payer, 2, "new x in { x!(0) }".to_string()),
-    )
-    .await;
-    for node in nodes.iter_mut() {
-        for block in [&failed, &sibling] {
-            assert!(matches!(
-                node.process_block(block.clone()).await.unwrap(),
-                Either::Right(_)
-            ));
-        }
-    }
-    let merge = nodes[2]
-        .create_block_unsafe(&[])
-        .await
-        .expect("node 2 creates the merge block");
-    assert!(
-        merge.body.rejected_deploys.iter().any(|record| {
-            record.sig.as_ref() == id.as_slice()
-                && record.carrier == failed.block_hash
-                && !record.duplicate
-        }),
-        "staging precondition: the merge rejects the failed offered deploy"
-    );
-    // Added by DR-119 (bug 11004): the payer's balance after B's own charge.
-    let sibling_receipt =
-        BlockAPI::find_offered_settlement_receipt(&nodes[2].engine_cell, &sibling_id)
-            .await
-            .expect("the receipt query succeeds")
-            .expect("the sibling carries a settlement receipt");
-    let after_sibling = initial
-        .checked_sub(sibling_receipt.rev_spent)
-        .expect("the sibling's charge fits the payer's balance");
-    // Changed by DR-119 (bug 11004): the balance after B's charge replaces the
-    // genesis balance.
-    // (nodes, failed, id, merge, initial)
-    (nodes, failed, id, merge, after_sibling)
-}
-
-/// DR-116 (gap G6): a failed offered deploy that a merge rejects is final, as a
-/// failed deploy is in Casper. Its owner accepts the merge and buffers nothing,
-/// and the merged state does not charge the payer.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_rejected_failed_offered_deploy_is_not_recovered() {
-    // Changed by DR-119 (bug 11004): the helper returns the payer's balance after
-    // the base sibling's own charge.
-    // let (mut nodes, _failed, id, merge, initial) = rejected_failed_offer_merge().await;
-    let (mut nodes, _failed, id, merge, after_sibling) = rejected_failed_offer_merge().await;
-    for node in nodes.iter_mut() {
-        assert!(
-            matches!(
-                node.process_block(merge.clone()).await.unwrap(),
-                Either::Right(_)
-            ),
-            "every node accepts the merge block"
-        );
-    }
-    for node in &nodes {
-        assert!(buffered_envelope_ids(node).is_empty());
-    }
-    let payer =
-        VaultAddress::from_public_key(&offered_v6_genesis(3).await.genesis_vaults[2].1).unwrap();
-    assert_eq!(
-        vault_balance(&nodes, &merge.body.state.pre_state_hash, &payer).await,
-        // Changed by DR-119 (bug 11004): see the helper.
-        // initial,
-        after_sibling,
-        "the merged state does not charge the rejected failed deploy"
-    );
-    assert!(!merge
-        .body
-        .applied_from_scope
-        .iter()
-        .any(|sig| sig.as_ref() == id.as_slice()));
-}
-
-/// DR-116 (gap G6): the rejection of a failed offered copy ends the recovery
-/// custody of its identity, so an entry that the owner already buffered for the
-/// same identity is removed.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_rejected_failed_offered_copy_removes_the_buffered_entry() {
-    let (mut nodes, failed, id, merge, _initial) = rejected_failed_offer_merge().await;
-    let envelope = failed.body.deploys[0]
-        .as_offered()
-        .expect("block A holds an offered deploy")
-        .envelope()
-        .clone();
-    nodes[0]
-        .rejected_deploy_buffer
-        .lock()
-        .expect("the buffer lock is not poisoned")
-        .add_envelopes(std::slice::from_ref(&envelope))
-        .expect("the envelope is buffered");
-    assert_eq!(buffered_envelope_ids(&nodes[0]), vec![id]);
-    assert!(matches!(
-        nodes[0].process_block(merge.clone()).await.unwrap(),
-        Either::Right(_)
-    ));
-    assert!(buffered_envelope_ids(&nodes[0]).is_empty());
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections 1 and
+// 3.1; review F5): the tests of the branch merge rule and of offered recovery
+// (a_failed_offered_deploy_keeps_its_charge_when_its_block_is_a_merged_branch,
+// a_failed_offered_deploy_in_a_conflicting_merged_branch_is_rejected_not_dropped,
+// an_owner_accepts_a_merge_that_rejects_its_own_offer,
+// a_rejected_failed_offered_deploy_is_not_recovered and
+// a_rejected_failed_offered_copy_removes_the_buffered_entry) and their helpers (merge_chain_index,
+// produced_channels, buffered_envelope_ids, which read the recovery buffer, and
+// rejected_failed_offer_merge). On protocol 6 no block merges the states of its parents
+// (v6_order_then_execute::validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_consensus_path),
+// and offered recovery retires. a_failed_offered_deploy_in_two_sibling_blocks_is_charged_once
+// retires too, because protocol-6 tests check its property:
+// v6_order_then_execute::a_deploys_status_does_not_depend_on_which_twin_arrived_first and
+// close_charge_spec::an_envelope_with_a_prior_status_is_refused_at_no_charge_and_replay_needs_the_same_prior.
+// Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '1691,2402p'
 
 /// DR-113: a deploy that exhausts its signed phlo limit is a classified user
 /// failure. The block publishes it as failed, the payer pays the granted work
@@ -2417,9 +1303,12 @@ async fn signed_limit_exhaustion_is_published_as_a_charged_user_failure() {
         .await
         .unwrap();
     let payer = genesis.genesis_vaults[2].clone();
-    let payer_vault = VaultAddress::from_public_key(&payer.1).unwrap();
-    let genesis_root = genesis.genesis_block.body.state.post_state_hash.clone();
-    let initial = vault_balance(&nodes, &genesis_root, &payer_vault).await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1 and 10;
+    // review F5): a protocol-6 block orders the offer, and its record holds the outcome and the
+    // charge. Every node fixes one record and reports one receipt, the run is exhausted, its charge
+    // rows stay within the signed limit, and the payer's wallet falls by them. The branch receipt,
+    // its retained phlo and its fee retire. It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '2420,2466p'
     let limit = 20_000;
     let offer = crate::helper::offered_deploy::owner_offer_limited(
         &payer,
@@ -2430,40 +1319,16 @@ async fn signed_limit_exhaustion_is_published_as_a_charged_user_failure() {
         limit,
     );
     let (block, id) = offered_block(&mut nodes, 0, offer).await;
-    assert!(
-        block.body.deploys[0].is_failed(),
-        "the exhausted deploy is published as failed"
-    );
-    for node in nodes.iter_mut() {
-        assert!(
-            matches!(
-                node.process_block(block.clone()).await.unwrap(),
-                Either::Right(_)
-            ),
-            "every validator accepts the block"
-        );
-    }
-    let receipts = futures::future::join_all(
-        nodes
-            .iter()
-            .map(|node| BlockAPI::find_offered_settlement_receipt(&node.engine_cell, &id)),
-    )
-    .await
-    .into_iter()
-    .map(|receipt| receipt.unwrap().expect("every node holds the receipt"))
-    .collect::<Vec<_>>();
-    assert!(receipts.windows(2).all(|pair| pair[0] == pair[1]));
-    let receipt = &receipts[0];
-    assert_eq!(receipt.phlo_limit, limit);
-    assert!(receipt.phlo_used > 0 && receipt.phlo_used <= receipt.phlo_limit);
-    assert_eq!(receipt.retained_phlo, 0);
-    assert!(!receipt.rev_spent.is_zero() && receipt.rev_spent <= receipt.rev_ceiling);
-    let balance = vault_balance(&nodes, &block.body.state.post_state_hash, &payer_vault).await;
+    let executed = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
     assert_eq!(
-        balance.checked_add(receipt.rev_spent),
-        Some(initial),
-        "the payer pays the granted work and the fee"
+        executed.receipt.outcome,
+        EnvelopeOutcome::Exhausted,
+        "the deploy exhausts its signed limit"
     );
+    for charge in executed.charges() {
+        assert!(charge.comm_phlo + charge.byte_phlo <= limit);
+    }
+    assert_charged(&nodes, &executed, &payer.1, "the exhausted deploy").await;
 }
 
 /// Added by DR-125 (bug 11008): a call of a method that the method table
@@ -2483,49 +1348,38 @@ async fn an_unknown_method_is_published_as_a_charged_user_failure() {
         .await
         .expect("a three-node network starts");
     let payer = genesis.genesis_vaults[2].clone();
-    let payer_vault = VaultAddress::from_public_key(&payer.1).expect("a payer vault address");
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1 and 10;
+    // review F5): a protocol-6 block orders the offer, and its record holds the outcome and the
+    // charge. Every node fixes one record and reports one receipt, the outcome is a user failure,
+    // the charge rows are their phlo at their price and the payer's wallet falls by them, and the
+    // write rolls back at the post-state of the record. The branch fee retires. It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '2486,2539p'
     let cases = [
         format!("@\"{WRITTEN}\"!(1) | {{}}.xxx()"),
         format!("new ack in {{ @\"{WRITTEN}\"!(1) | ack!(0) | for (_ <- ack) {{ {{}}.xxx() }} }}"),
     ];
-    let mut root = genesis.genesis_block.body.state.post_state_hash.clone();
     for (index, term) in cases.into_iter().enumerate() {
-        let initial = vault_balance(&nodes, &root, &payer_vault).await;
         let offer = owner_direct_offer(
             &payer,
             i64::try_from(index + 1).expect("a small timestamp"),
             term,
         );
         let (block, id) = offered_block(&mut nodes, 0, offer).await;
-        assert!(
-            block.body.deploys[0].is_failed(),
-            "case {index}: the deploy is published as failed"
-        );
-        let receipt = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
-        assert!(
-            !receipt.rev_spent.is_zero(),
-            "case {index}: the failure is charged"
-        );
+        let executed = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
         assert_eq!(
-            Some(receipt.rev_spent),
-            receipt
-                .phlo_price
-                .mul_u64(receipt.fresh_phlo)
-                .and_then(|work| work.checked_add(receipt.fee_rev)),
-            "case {index}: the charge is the billable work and the fee"
+            executed.receipt.outcome,
+            EnvelopeOutcome::UserFailure,
+            "case {index}: the deploy fails as a user failure"
         );
-        root = block.body.state.post_state_hash.clone();
-        let balance = vault_balance(&nodes, &root, &payer_vault).await;
-        assert_eq!(
-            balance.checked_add(receipt.rev_spent),
-            Some(initial),
-            "case {index}: the payer pays rev_spent"
-        );
+        assert_charged(&nodes, &executed, &payer.1, &format!("case {index}")).await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // exploratory dry run, which the retired wrapper `play_exploratory_deploy` called with the
+        // same arguments. The line was `.play_exploratory_deploy(`.
         let (written, _) = nodes[0]
             .runtime_manager
-            .play_exploratory_deploy(
+            .play_exploratory_dry_run(
                 format!("new return in {{ for (@value <<- @\"{WRITTEN}\") {{ return!(value) }} }}"),
-                &root,
+                &executed.post_root(),
                 None,
                 nodes[0].adopted_policy(),
                 Vec::new(),
@@ -2559,12 +1413,31 @@ async fn offered_block_or_rejection(
         .expect("a well-formed offer is admitted");
     let id = models::rust::deploy_id::DeployIdV6::try_from(offer.deploy_id.to_vec())
         .expect("an offered deploy id has 32 bytes");
-    match nodes[0].create_block_unsafe(&[]).await {
-        Ok(block) => Ok((block, offer.deploy_id.to_vec())),
-        Err(error) => {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F27): a block
+    // without the offer is the offer's rejection too. The v6 engine creates a block that only cites
+    // records when its screen refuses the offer (engine.rs `create_block` answers NoNewDeploys only
+    // when no envelope and no record remain), and the test does not process that block. The arms
+    // were `Ok(block) => Ok((block, offer.deploy_id.to_vec())),` and
+    // `Err(error) => {` with the format string `"{error:?}; recorded rejection: {:?}"`.
+    let created = nodes[0].create_block_unsafe(&[]).await;
+    match created {
+        Ok(block)
+            if block
+                .body
+                .deploys
+                .iter()
+                .any(|deploy| deploy.identity_bytes() == offer.deploy_id.as_ref()) =>
+        {
+            Ok((block, offer.deploy_id.to_vec()))
+        }
+        other => {
             let storage = &nodes[0].deploy_storage;
             Err(format!(
-                "{error:?}; recorded rejection: {:?}",
+                "{:?}; recorded rejection: {:?}",
+                other.map(|block| format!(
+                    "a block without the offer, with {} deploys",
+                    block.body.deploys.len()
+                )),
                 storage
                     .envelope_rejection(&id)
                     .map(|rejection| rejection.reason)
@@ -2587,21 +1460,40 @@ async fn offered_block_or_rejection(
 // U256 token amounts: the charge is checked with `is_zero` (it was compared with 0), the billable
 // work is the checked U256 product of the price and the fresh phlo plus the fee (it was a u128
 // product and sum), and the payer's debit is a checked U256 sum (it was a u128 sum).
-async fn assert_charged_user_failures(written: &str, cases: &[String]) {
+// Changed by the ca-canary merge of 2026-11-25 (decision O-3, calibration): the probe takes the
+// signed phlo limit of its offers, so that the term-count case signs its measured cost.
+// `assert_charged_user_failures` below keeps OFFER_PHLO_LIMIT for the other cases. It was:
+// async fn assert_charged_user_failures(written: &str, cases: &[String]) {
+async fn assert_charged_user_failures_at(written: &str, phlo_limit: u64, cases: &[String]) {
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1 and 10;
+    // review F5): a protocol-6 block orders the offer, and its record holds the outcome and the
+    // charge, so the block does not publish the deploy as failed. Every node fixes one record and
+    // reports one receipt, the outcome is a user failure, the charge rows are their phlo at their
+    // price and the payer's wallet falls by them, and the write rolls back at the post-state of the
+    // record. The branch fee retires. It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '2591,2656p'
     let genesis = offered_v6_genesis(3).await;
     let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
         .await
         .expect("a three-node network starts");
     let payer = genesis.genesis_vaults[2].clone();
-    let payer_vault = VaultAddress::from_public_key(&payer.1).expect("a payer vault address");
-    let mut root = genesis.genesis_block.body.state.post_state_hash.clone();
     let mut quarantined = Vec::with_capacity(cases.len());
     for (index, term) in cases.iter().enumerate() {
-        let initial = vault_balance(&nodes, &root, &payer_vault).await;
-        let offer = owner_direct_offer(
+        // Changed by the ca-canary merge of 2026-11-25 (decision O-3, calibration): the offer signs
+        // `phlo_limit`. `owner_direct_offer` signs OFFER_PHLO_LIMIT with the same other fields. It
+        // was:
+        // let offer = owner_direct_offer(
+        //     &payer,
+        //     i64::try_from(index + 1).expect("a small timestamp"),
+        //     term.clone(),
+        // );
+        let offer = crate::helper::offered_deploy::owner_offer_limited(
             &payer,
             i64::try_from(index + 1).expect("a small timestamp"),
             term.clone(),
+            0,
+            TEST_SHARD.to_string(),
+            phlo_limit,
         );
         let (block, id) = match offered_block_or_rejection(&mut nodes, offer).await {
             Ok(published) => published,
@@ -2610,35 +1502,21 @@ async fn assert_charged_user_failures(written: &str, cases: &[String]) {
                 continue;
             }
         };
-        assert!(
-            block.body.deploys[0].is_failed(),
-            "case {index}: the deploy is published as failed"
-        );
-        let receipt = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
-        assert!(
-            !receipt.rev_spent.is_zero(),
-            "case {index}: the failure is charged"
-        );
+        let executed = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
         assert_eq!(
-            Some(receipt.rev_spent),
-            receipt
-                .phlo_price
-                .mul_u64(receipt.fresh_phlo)
-                .and_then(|work| work.checked_add(receipt.fee_rev)),
-            "case {index}: the charge is the billable work and the fee"
+            executed.receipt.outcome,
+            EnvelopeOutcome::UserFailure,
+            "case {index}: the deploy fails as a user failure"
         );
-        root = block.body.state.post_state_hash.clone();
-        let balance = vault_balance(&nodes, &root, &payer_vault).await;
-        assert_eq!(
-            balance.checked_add(receipt.rev_spent),
-            Some(initial),
-            "case {index}: the payer pays rev_spent"
-        );
+        assert_charged(&nodes, &executed, &payer.1, &format!("case {index}")).await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // exploratory dry run, which the retired wrapper `play_exploratory_deploy` called with the
+        // same arguments. The line was `.play_exploratory_deploy(`.
         let (read, _) = nodes[0]
             .runtime_manager
-            .play_exploratory_deploy(
+            .play_exploratory_dry_run(
                 format!("new return in {{ for (@value <<- @\"{written}\") {{ return!(value) }} }}"),
-                &root,
+                &executed.post_root(),
                 None,
                 nodes[0].adopted_policy(),
                 Vec::new(),
@@ -2654,6 +1532,17 @@ async fn assert_charged_user_failures(written: &str, cases: &[String]) {
         quarantined.is_empty(),
         "the producer quarantined these cases: {quarantined:#?}"
     );
+}
+
+// Added by the ca-canary merge of 2026-11-25 (decision O-3, calibration): the probe for the cases
+// that sign OFFER_PHLO_LIMIT, as `owner_direct_offer` does.
+async fn assert_charged_user_failures(written: &str, cases: &[String]) {
+    assert_charged_user_failures_at(
+        written,
+        crate::helper::offered_deploy::OFFER_PHLO_LIMIT,
+        cases,
+    )
+    .await;
 }
 
 /// Added by DR-128: the failing term at the top level, next to a write to
@@ -2747,7 +1636,11 @@ async fn a_value_type_error_is_published_as_a_charged_user_failure() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_process_with_too_many_terms_is_published_as_a_charged_user_failure() {
     const WRITTEN: &str = "term-structure-written";
-    assert_charged_user_failures(WRITTEN, &[format!(
+    // Changed by the ca-canary merge of 2026-11-25 (decision O-3, calibration): the offer signs
+    // the measured cost of reaching the term-count failure, 2,980,832 phlo, which fits the v6
+    // demand cap of 5,845,811. It was:
+    // assert_charged_user_failures(WRITTEN, &[format!(
+    assert_charged_user_failures_at(WRITTEN, 2_980_832, &[format!(
         "new double, ret in {{ @\"{WRITTEN}\"!(1) | \
          contract double(@p, @n, r) = {{ \
            if (n == 0) {{ r!(p) }} else {{ double!(p | p, n - 1, *r) }} \
@@ -2774,7 +1667,10 @@ async fn a_reused_user_variant_is_published_as_a_charged_user_failure() {
 /// Added by DR-128 (bug 11414): a system-process call with an illegal
 /// argument is the user failure `SystemProcessShapeError` in native
 /// execution (DR-114). The cases look up an unknown URN at the top level and
-/// call the grant issuer with an Int after a COMM.
+/// call `rho:vault:address` with an Int command after a COMM.
+// Changed by the ca-canary merge of 2026-11-28 (D.3; window step 5, fix F31): the second case calls
+// `rho:vault:address`, because the grant issuer retires. The last doc line was
+// "/// call the grant issuer with an Int after a COMM.".
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_illegal_system_process_call_is_published_as_a_charged_user_failure() {
     const WRITTEN: &str = "system-process-written";
@@ -2783,9 +1679,21 @@ async fn an_illegal_system_process_call_is_published_as_a_charged_user_failure()
             "new lookup(`rho:internal:registry_lookup`), ret in {{ \
              @\"{WRITTEN}\"!(1) | lookup!(\"no-such-urn\", *ret) }}"
         ),
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.1; window
+        // step 5, fix F31): the grant issuer `rho:cost:grant:issue:v1` retires with the grant
+        // definitions, so the term no longer normalizes and the screen refuses the offer ("the
+        // deployment's terms are invalid") before it runs. The case calls `rho:vault:address`, a
+        // system process of every protocol-6 runtime, with an Int command after a COMM; the process
+        // refuses it with `illegal_argument_error` (system_processes.rs `vault_address`), which
+        // native execution classifies as `SystemProcessShapeError` (dispatch.rs), the class of the
+        // retired case. It was:
+        // format!(
+        //     "new issue(`rho:cost:grant:issue:v1`), ack in {{ \
+        //      @\"{WRITTEN}\"!(1) | ack!(0) | for (_ <- ack) {{ issue!(1) }} }}"
+        // ),
         format!(
-            "new issue(`rho:cost:grant:issue:v1`), ack in {{ \
-             @\"{WRITTEN}\"!(1) | ack!(0) | for (_ <- ack) {{ issue!(1) }} }}"
+            "new vaultAddress(`rho:vault:address`), ack in {{ \
+             @\"{WRITTEN}\"!(1) | ack!(0) | for (_ <- ack) {{ vaultAddress!(1, 2, *ack) }} }}"
         ),
     ])
     .await;
@@ -2875,37 +1783,129 @@ async fn a_term_that_does_not_parse_is_rejected_at_submission_without_charge() {
     );
 }
 
-/// DR-114: every node accepts `block`, and every node holds the same
-/// settlement receipt for `id`. Returns that receipt.
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review F5;
+// plan section 7, risk R3): the settlement receipt of the branch vault settlement retires, and a
+// protocol-6 block runs only after the linearizer orders it. Every node accepts `block` and fixes
+// one record for it, and every node reports one receipt for `id`. It was:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '2878,2909p'
 async fn accepted_everywhere_with_one_receipt(
     nodes: &mut [TestNode],
     block: &models::rust::casper::protocol::casper_message::BlockMessage,
     id: &[u8],
-) -> casper::rust::api::block_api::OfferedSettlementReceipt {
-    for node in nodes.iter_mut() {
-        assert!(
-            matches!(
-                node.process_block(block.clone()).await.unwrap(),
-                Either::Right(_)
-            ),
-            "every validator accepts the block"
-        );
-    }
-    let id = id.to_vec();
+) -> Executed {
+    crate::helper::v6_network::broadcast(nodes, block).await;
+    let records = crate::helper::v6_network::records_of(nodes, &block.block_hash).await;
+    assert!(
+        records.windows(2).all(|pair| pair[0] == pair[1]),
+        "every node fixes one record"
+    );
     let receipts = futures::future::join_all(
         nodes
             .iter()
-            .map(|node| BlockAPI::find_offered_settlement_receipt(&node.engine_cell, &id)),
+            .map(|node| BlockAPI::offered_status(&node.engine_cell, id)),
     )
     .await
     .into_iter()
-    .map(|receipt| receipt.unwrap().expect("every node holds the receipt"))
+    .map(|status| match status.expect("the status query succeeds") {
+        casper::rust::v6::receipt::OfferedStatus::Executed(receipt) => receipt,
+        other => panic!("every node holds the receipt, found {other:?}"),
+    })
     .collect::<Vec<_>>();
     assert!(receipts.windows(2).all(|pair| pair[0] == pair[1]));
-    receipts
-        .into_iter()
-        .next()
-        .expect("a node holds the receipt")
+    Executed {
+        record: records.into_iter().next().expect("a node holds the record"),
+        receipt: receipts
+            .into_iter()
+            .next()
+            .expect("a node holds the receipt"),
+        id: models::rust::deploy_id::DeployIdV6::try_from(id.to_vec())
+            .expect("an offered deploy id has 32 bytes"),
+    }
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review F5): the
+// protocol-6 result of one offer: the record of its block, which every node fixes, its receipt, and
+// its charge rows and owner draws in the settlement of the record.
+struct Executed {
+    record: casper::rust::v6::block_record::BlockRecord,
+    receipt: casper::rust::v6::receipt::OfferedReceipt,
+    id: models::rust::deploy_id::DeployIdV6,
+}
+
+impl Executed {
+    fn pre_root(&self) -> models::rust::block::state_hash::StateHash {
+        self.record.pre_root().clone()
+    }
+
+    fn post_root(&self) -> models::rust::block::state_hash::StateHash {
+        self.record.post_root().clone()
+    }
+
+    fn settlement(&self) -> &casper::rust::v6::settle::Settlement {
+        self.record
+            .settlement()
+            .expect("the record of an executed block holds its settlement")
+    }
+
+    fn charges(&self) -> Vec<&casper::rust::v6::settle::EnvelopeCharge> {
+        self.settlement()
+            .charges
+            .iter()
+            .filter(|charge| charge.deploy_id == self.id)
+            .collect()
+    }
+
+    fn rows(&self) -> usize {
+        self.charges().len()
+            + self
+                .settlement()
+                .owner_draws
+                .iter()
+                .filter(|row| row.deploy_id == self.id)
+                .count()
+    }
+
+    fn rev_spent(&self) -> U256 {
+        self.charges()
+            .iter()
+            .try_fold(U256::ZERO, |sum, charge| {
+                sum.checked_add(charge.comm_rev)?
+                    .checked_add(charge.byte_rev)
+            })
+            .expect("the charge is within range")
+    }
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1 and 10; review
+// F5): the offer of `executed` is charged. Each charge row is its phlo at its price, the rows are
+// not zero, and the wallet of `payer` falls by them over the block.
+async fn assert_charged(
+    nodes: &[TestNode],
+    executed: &Executed,
+    payer: &crypto::rust::public_key::PublicKey,
+    case: &str,
+) {
+    let charges = executed.charges();
+    assert!(!charges.is_empty(), "{case}: the offer has a charge row");
+    for charge in &charges {
+        assert_eq!(
+            charge
+                .comm_phlo
+                .checked_add(charge.byte_phlo)
+                .and_then(|phlo| charge.phlo_price.mul_u64(phlo)),
+            charge.comm_rev.checked_add(charge.byte_rev),
+            "{case}: a charge row is its phlo at its price"
+        );
+    }
+    let spent = executed.rev_spent();
+    assert!(!spent.is_zero(), "{case}: the offer is charged");
+    let before = wallet_balance(nodes, &executed.pre_root(), payer).await;
+    let after = wallet_balance(nodes, &executed.post_root(), payer).await;
+    assert_eq!(
+        after.checked_add(spent),
+        Some(before),
+        "{case}: the wallet of the payer falls by the charge"
+    );
 }
 
 /// DR-114: an offered deploy asks an external service. The proposer records
@@ -2925,12 +1925,23 @@ async fn offered_deploy_records_an_external_reply_and_validators_replay_it() {
     let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
         .await
         .unwrap();
-    *nodes[0]
-        .runtime_manager
-        .external_services
-        .openai
-        .lock()
-        .await = OpenAIService::Mock(OpenAIMockConfig::single_completion("recorded answer"));
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review
+    // F5; plan section 7, risk R3): on protocol 6 every node executes the ordered block, and a node
+    // replays a cited record that its own execution does not match (core.rs, `Action::Replay`). The
+    // service of node 0 answers "recorded answer" and the services of the other nodes answer
+    // "another answer", so the nodes agree only if they replay the reply that the fixed record
+    // carries. The record holds one reply, and the post-state of the record holds that reply on
+    // every node. It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '2928,2980p'
+    for (index, node) in nodes.iter().enumerate() {
+        let answer = if index == 0 {
+            "recorded answer"
+        } else {
+            "another answer"
+        };
+        *node.runtime_manager.external_services.openai.lock().await =
+            OpenAIService::Mock(OpenAIMockConfig::single_completion(answer));
+    }
     let payer = genesis.genesis_vaults[2].clone();
     let (block, id) = offered_block(
         &mut nodes,
@@ -2938,12 +1949,21 @@ async fn offered_deploy_records_an_external_reply_and_validators_replay_it() {
         owner_direct_offer(&payer, 1, ASK.to_string()),
     )
     .await;
-    let deploy = block.body.deploys[0]
-        .as_offered()
-        .expect("the block holds an offered deploy");
-    assert!(!deploy.is_failed(), "the call succeeds");
-    let records = deploy
-        .deploy_log()
+    let executed = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
+    assert_eq!(
+        executed.receipt.outcome,
+        EnvelopeOutcome::Completed,
+        "the call succeeds"
+    );
+    let entry = executed
+        .record
+        .entries()
+        .iter()
+        .find(|entry| entry.executed.envelope_id == executed.id)
+        .expect("the record holds the offer");
+    let replies = entry
+        .executed
+        .user_log
         .iter()
         .filter_map(|event| match event {
             models::rust::casper::protocol::casper_message::Event::Produce(produce)
@@ -2954,28 +1974,27 @@ async fn offered_deploy_records_an_external_reply_and_validators_replay_it() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    let [record] = records.as_slice() else {
-        panic!("the block records one reply, found {}", records.len());
+    let [reply] = replies.as_slice() else {
+        panic!("the record holds one reply, found {}", replies.len());
     };
-    let reply = record
+    let reply = reply
         .iter()
         .map(|bytes| models::rhoapi::Par::decode(bytes.as_ref()).expect("a record holds pars"))
         .collect::<Vec<_>>();
-    assert_eq!(reply, vec![RhoString::create_par(
-        "recorded answer".to_owned()
-    )]);
-    let receipt = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
-    assert!(receipt.phlo_used > 0 && receipt.phlo_used <= receipt.phlo_limit);
-    assert!(!receipt.rev_spent.is_zero() && receipt.rev_spent <= receipt.rev_ceiling);
+    assert!(
+        reply == vec![RhoString::create_par("recorded answer".to_owned())]
+            || reply == vec![RhoString::create_par("another answer".to_owned())],
+        "the record holds the reply of a service: {reply:?}"
+    );
     let answer = models::rust::utils::new_gstring_par("answer".to_string(), Vec::new(), false);
-    for node in nodes.iter().skip(1) {
+    for node in nodes.iter() {
         assert_eq!(
             node.runtime_manager
-                .get_data(block.body.state.post_state_hash.clone(), &answer)
+                .get_data(executed.post_root(), &answer)
                 .await
-                .unwrap(),
-            vec![RhoString::create_par("recorded answer".to_owned())],
-            "the post-state of each validator holds the recorded reply"
+                .expect("the post-state reads"),
+            reply,
+            "the post-state of each node holds the recorded reply"
         );
     }
 }
@@ -3001,27 +2020,43 @@ async fn racing_offered_deploys_agree_on_every_validator() {
         .expect("the four-node test network starts");
     let payer = genesis.genesis_vaults[3].clone();
     let out = models::rust::utils::new_gstring_par("race out".to_string(), Vec::new(), false);
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review
+    // F5): a protocol-6 block orders the offer, so its outcome is in the record that every node
+    // fixes, and each node reads the outputs at the post-state of that record. It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '3004,3033p'
     for seed in 1..=16 {
-        let (block, id) = offered_block(
-            &mut nodes,
-            0,
-            owner_direct_offer(&payer, seed, RACE.to_string()),
-        )
-        .await;
-        let deploy = block.body.deploys[0]
-            .as_offered()
-            .expect("the block holds an offered deploy");
-        assert!(!deploy.is_failed(), "seed {seed}: the deploy succeeds");
-        let receipt = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F19): each
+        // offer is valid after the highest block (v6_network.rs `highest_block_number`), so a later
+        // seed does not expire while the records of the earlier seeds are fixed. It was:
+        // let (block, id) = offered_block(
+        //     &mut nodes,
+        //     0,
+        //     owner_direct_offer(&payer, seed, RACE.to_string()),
+        // )
+        // .await;
+        let offer = owner_offer(
+            &payer,
+            seed,
+            RACE.to_string(),
+            crate::helper::v6_network::highest_block_number(&nodes),
+            TEST_SHARD.to_string(),
+        );
+        let (block, id) = offered_block(&mut nodes, 0, offer).await;
+        let executed = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
+        assert_eq!(
+            executed.receipt.outcome,
+            EnvelopeOutcome::Completed,
+            "seed {seed}: the deploy succeeds"
+        );
         assert!(
-            receipt.phlo_used > 0,
+            executed.receipt.comm_phlo > 0,
             "seed {seed}: the deploy charges phlo"
         );
         let mut outputs = Vec::with_capacity(nodes.len());
         for node in &nodes {
             outputs.push(
                 node.runtime_manager
-                    .get_data(block.body.state.post_state_hash.clone(), &out)
+                    .get_data(executed.post_root(), &out)
                     .await
                     .expect("each node reads the output channel at the post-state"),
             );
@@ -3052,1019 +2087,57 @@ async fn a_malformed_system_call_is_published_as_a_charged_user_failure() {
         .await
         .unwrap();
     let payer = genesis.genesis_vaults[2].clone();
-    let payer_vault = VaultAddress::from_public_key(&payer.1).unwrap();
-    let genesis_root = genesis.genesis_block.body.state.post_state_hash.clone();
-    let initial = vault_balance(&nodes, &genesis_root, &payer_vault).await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1 and 10;
+    // review F5): a protocol-6 block orders the offer, and its record holds the outcome and the
+    // charge. Every node fixes one record, the outcome is a user failure, the payer's wallet falls
+    // by the charge rows, and the post-state of the record holds no datum of the failed deploy. The
+    // branch fee and the retained phlo retire. It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '3055,3089p'
     let (block, id) = offered_block(
         &mut nodes,
         0,
         owner_direct_offer(&payer, 1, MALFORMED.to_string()),
     )
     .await;
-    assert!(
-        block.body.deploys[0].is_failed(),
-        "the malformed call is published as failed"
-    );
-    let receipt = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
-    assert!(receipt.phlo_used > 0 && receipt.phlo_used <= receipt.phlo_limit);
-    assert_eq!(receipt.retained_phlo, 0);
-    assert!(!receipt.rev_spent.is_zero() && receipt.rev_spent <= receipt.rev_ceiling);
-    let balance = vault_balance(&nodes, &block.body.state.post_state_hash, &payer_vault).await;
+    let executed = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
     assert_eq!(
-        balance.checked_add(receipt.rev_spent),
-        Some(initial),
-        "the payer pays the granted work and the fee"
+        executed.receipt.outcome,
+        EnvelopeOutcome::UserFailure,
+        "the malformed call is a user failure"
     );
+    assert_charged(&nodes, &executed, &payer.1, "the malformed call").await;
     let rolled_back =
         models::rust::utils::new_gstring_par("rolled back".to_string(), Vec::new(), false);
     for node in nodes.iter() {
         assert!(
             node.runtime_manager
-                .get_data(block.body.state.post_state_hash.clone(), &rolled_back)
+                .get_data(executed.post_root(), &rolled_back)
                 .await
-                .unwrap()
+                .expect("the post-state reads")
                 .is_empty(),
             "the failed deploy leaves no datum"
         );
     }
 }
 
-/// DR-120 (gap G9): a merge of two contender siblings above a neutral base.
-/// Node 2 creates an empty sibling before it sees the contenders, every node
-/// receives the three blocks, and node 2 merges them with the empty sibling
-/// as the main parent. Both contenders are then in the merge scope, so the
-/// v6 rule, not the base, decides between them.
-async fn neutral_base_merge(
-    nodes: &mut [TestNode],
-    contenders: [&models::rust::casper::protocol::casper_message::BlockMessage; 2],
-) -> models::rust::casper::protocol::casper_message::BlockMessage {
-    let neutral = nodes[2]
-        .create_block_unsafe(&[])
-        .await
-        .expect("node 2 creates an empty sibling");
-    assert!(neutral.body.deploys.is_empty());
-    for block in [contenders[0], contenders[1], &neutral] {
-        for node in nodes.iter_mut() {
-            assert!(matches!(
-                node.process_block(block.clone())
-                    .await
-                    .expect("the node processes the block"),
-                Either::Right(_)
-            ));
-        }
-    }
-    let merge = crate::batch2::staging::mint_on_parents(
-        &mut nodes[2],
-        vec![
-            neutral.clone(),
-            contenders[0].clone(),
-            contenders[1].clone(),
-        ],
-        "neutral-base merge",
-    )
-    .await;
-    assert_eq!(
-        merge.header.parents_hash_list.first(),
-        Some(&neutral.block_hash)
-    );
-    for node in nodes.iter_mut().take(2) {
-        assert!(
-            matches!(
-                node.process_block(merge.clone())
-                    .await
-                    .expect("the node processes the merge block"),
-                Either::Right(_)
-            ),
-            "every node accepts the merge block"
-        );
-    }
-    merge
-}
-
-/// The rejection records of `merge` for the deploy ids in `ids`.
-fn records_for<'a>(
-    merge: &'a models::rust::casper::protocol::casper_message::BlockMessage,
-    ids: &[&[u8]],
-) -> Vec<&'a models::rust::casper::protocol::casper_message::RejectedDeploy> {
-    merge
-        .body
-        .rejected_deploys
-        .iter()
-        .filter(|record| ids.contains(&record.sig.as_ref()))
-        .collect()
-}
-
-/// DR-120 (gap G9): two signers' version inserts conflict on the one store
-/// datum of the versioned registry. Above a neutral base both are in the
-/// merge scope, so the order K decides. The candidates tie on the pinned
-/// flag, the prior losses and the height, so dev's branch order decides, and
-/// it puts the chain that costs more first (deploy_chain_index.rs:179-190).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn two_signers_on_one_registry_key_keep_one_by_k() {
-    let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .expect("the test network starts");
-    for node in nodes.iter_mut() {
-        node.allow_empty_blocks = true;
-    }
-    let padding: Vec<String> = (0..8).map(|i| format!("@\"g9-pad\"!({i})")).collect();
-    let costly = format!("{} | {}", version_insert("costly"), padding.join(" | "));
-    let (cheap_block, cheap_id) = offered_block(
-        &mut nodes,
-        0,
-        owner_direct_offer(&genesis.genesis_vaults[2], 1, version_insert("cheap")),
-    )
-    .await;
-    let (costly_block, costly_id) = offered_block(
-        &mut nodes,
-        1,
-        owner_direct_offer(&genesis.genesis_vaults[0], 2, costly),
-    )
-    .await;
-    let cheap_cost = cheap_block.body.deploys[0].cost().cost;
-    let costly_cost = costly_block.body.deploys[0].cost().cost;
-    assert!(
-        costly_cost > cheap_cost,
-        "staging precondition: the padded insert costs more ({costly_cost} > {cheap_cost})"
-    );
-    let merge = neutral_base_merge(&mut nodes, [&cheap_block, &costly_block]).await;
-    let records = records_for(&merge, &[cheap_id.as_slice(), costly_id.as_slice()]);
-    assert_eq!(records.len(), 1, "the merge keeps one contender");
-    assert_eq!(
-        records[0].sig.as_ref(),
-        cheap_id.as_slice(),
-        "K keeps the chain that costs more"
-    );
-    assert_eq!(records[0].carrier, cheap_block.block_hash);
-    assert!(!records[0].duplicate);
-}
-
-/// Added by the dev merge of 2026-11-18 (DR-138, M-SIB): the merge chains of
-/// `block`, as `node` indexes them.
-fn block_merge_chains(
-    node: &TestNode,
-    block: &models::rust::casper::protocol::casper_message::BlockMessage,
-) -> Vec<casper::rust::merging::deploy_chain_index::DeployChainIndex> {
-    use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-    let runtime_manager = &node.runtime_manager;
-    let mergeable = runtime_manager
-        .load_mergeable_channels(
-            &block.body.state.post_state_hash,
-            block.sender.clone(),
-            block.seq_num,
-        )
-        .expect("the block's mergeable channels are stored");
-    casper::rust::merging::block_index::new(
-        &block.block_hash,
-        block.body.state.block_number,
-        &block.body.deploys,
-        &block.body.system_deploys,
-        &Blake2b256Hash::from_bytes_prost(&block.body.state.pre_state_hash),
-        &Blake2b256Hash::from_bytes_prost(&block.body.state.post_state_hash),
-        &runtime_manager.history_repo,
-        &mergeable,
-    )
-    .expect("the block indexes")
-    .deploy_chains
-}
-
-/// Added by the dev merge of 2026-11-18 (DR-138, M-SIB): the guard against an
-/// amplified sibling rule (arbiter Q2). Block A holds two offers of different
-/// signers: an independent send and a version insert. Block B, a sibling,
-/// holds a costlier version insert of a third signer, which conflicts with
-/// A's insert on the one store datum of the versioned registry. Above a
-/// neutral base the order K keeps B's insert and rejects A's. Dev's sibling
-/// rule then keeps A's send, because the send carries no channel of the
-/// rejected insert that it does not fold: the purses and the fee vault are
-/// folded, and the three signers' cursor scopes fall in six distinct creation
-/// buckets.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_independent_offer_survives_the_rejection_of_its_block_mate() {
-    let first = searched_signer("dr-138-guard-first", |buckets| buckets[0] != buckets[1]);
-    let first_buckets = owner_cursor_buckets(&first.1);
-    let second = searched_signer("dr-138-guard-second", |buckets| {
-        buckets[0] != buckets[1] && buckets.iter().all(|bucket| !first_buckets.contains(bucket))
-    });
-    let second_buckets = owner_cursor_buckets(&second.1);
-    let third = searched_signer("dr-138-guard-third", |buckets| {
-        buckets[0] != buckets[1]
-            && buckets
-                .iter()
-                .all(|bucket| !first_buckets.contains(bucket) && !second_buckets.contains(bucket))
-    });
-    let buckets: std::collections::BTreeSet<u8> = first_buckets
-        .into_iter()
-        .chain(second_buckets)
-        .chain(owner_cursor_buckets(&third.1))
-        .collect();
-    assert_eq!(
-        buckets.len(),
-        6,
-        "staging precondition: six distinct buckets"
-    );
-    let genesis =
-        offered_v6_genesis_with_signers(3, &[first.clone(), second.clone(), third.clone()]).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .expect("the test network starts");
-    for node in nodes.iter_mut() {
-        node.allow_empty_blocks = true;
-    }
-    let independent = owner_direct_offer(&first, 1, "@\"dr-138-guard\"!(1)".to_string());
-    let loser = owner_direct_offer(&second, 2, version_insert("dr-138-loser"));
-    for offer in [&independent, &loser] {
-        BlockAPI::deploy_offered(&nodes[0].engine_cell, offer.clone(), &None, false, "root")
-            .await
-            .expect("a well-formed offer is admitted");
-    }
-    let block_a = nodes[0]
-        .create_block_unsafe(&[])
-        .await
-        .expect("node 0 proposes both offers");
-    assert_eq!(
-        block_a.body.deploys.len(),
-        2,
-        "staging precondition: one block holds both offers"
-    );
-    let padding: Vec<String> = (0..8).map(|i| format!("@\"dr-138-pad\"!({i})")).collect();
-    let (block_b, winner_id) = offered_block(
-        &mut nodes,
-        1,
-        owner_direct_offer(
-            &third,
-            3,
-            format!(
-                "{} | {}",
-                version_insert("dr-138-winner"),
-                padding.join(" | ")
-            ),
-        ),
-    )
-    .await;
-    let cost_of = |block: &models::rust::casper::protocol::casper_message::BlockMessage,
-                   id: &[u8]| {
-        block
-            .body
-            .deploys
-            .iter()
-            .find(|deploy| deploy.identity_bytes() == id)
-            .expect("the block holds the offer")
-            .cost()
-            .cost
-    };
-    assert!(
-        cost_of(&block_b, &winner_id) > cost_of(&block_a, &loser.deploy_id),
-        "staging precondition: B's insert costs more, so K puts it first"
-    );
-    let merge = neutral_base_merge(&mut nodes, [&block_a, &block_b]).await;
-    let chains = block_merge_chains(&nodes[2], &block_a);
-    let chain_of = |id: &[u8]| {
-        chains
-            .iter()
-            .position(|chain| {
-                chain
-                    .deploys_with_cost
-                    .0
-                    .iter()
-                    .any(|deploy| deploy.deploy_id.as_ref() == id)
-            })
-            .expect("the offer has a merge chain")
-    };
-    assert_ne!(
-        chain_of(&independent.deploy_id),
-        chain_of(&loser.deploy_id),
-        "staging precondition: the two offers of block A form separate merge chains"
-    );
-    let records = records_for(&merge, &[
-        independent.deploy_id.as_ref(),
-        loser.deploy_id.as_ref(),
-        winner_id.as_slice(),
-    ]);
-    assert_eq!(
-        records
-            .iter()
-            .map(|record| record.sig.to_vec())
-            .collect::<Vec<_>>(),
-        vec![loser.deploy_id.to_vec()],
-        "the merge rejects A's insert and keeps A's independent send"
-    );
-}
-
-/// DR-120 (gap G9), same-signer siblings: two offers of one signer conflict
-/// on the signer's cursor cells. Above a neutral base the order K keeps one
-/// and defers the other. The owner of the rejected carrier buffers the
-/// offer; it re-proposes it once the rejection settles in the floor
-/// (`retry_gate_spec::settled_rejection_opens_the_gate_and_the_owner_retries`).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn same_signer_siblings_keep_one_and_the_owner_buffers_the_other() {
-    let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .expect("the test network starts");
-    for node in nodes.iter_mut() {
-        node.allow_empty_blocks = true;
-    }
-    let signer = genesis.genesis_vaults[2].clone();
-    let (first, first_id) = offered_block(
-        &mut nodes,
-        0,
-        owner_direct_offer(&signer, 1, "new x in { x!(0) }".to_string()),
-    )
-    .await;
-    let (second, second_id) = offered_block(
-        &mut nodes,
-        1,
-        owner_direct_offer(&signer, 2, "new y in { y!(1) }".to_string()),
-    )
-    .await;
-    let merge = neutral_base_merge(&mut nodes, [&first, &second]).await;
-    let records = records_for(&merge, &[first_id.as_slice(), second_id.as_slice()]);
-    assert_eq!(records.len(), 1, "the merge keeps one sibling");
-    let (owner, loser_id) = match records[0].sig.as_ref() == first_id.as_slice() {
-        true => (0usize, first_id.clone()),
-        false => (1usize, second_id.clone()),
-    };
-    assert_eq!(
-        records[0].carrier,
-        [&first, &second][owner].block_hash,
-        "the record names the deferred sibling's carrier"
-    );
-    for (index, node) in nodes.iter().enumerate() {
-        match index == owner {
-            true => assert_eq!(buffered_envelope_ids(node), vec![loser_id.clone()]),
-            false => assert!(buffered_envelope_ids(node).is_empty()),
-        }
-    }
-}
-
-/// DR-120 (gap G9): the v6 merge result does not depend on the order of the
-/// secondary parents (DR-15 item 4). Two nodes merge one neutral base with
-/// the same two contenders in opposite secondary orders. Each node uses its
-/// own parents-post-state cache, and both compute one state and one
-/// rejection set.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn permuted_secondary_parents_give_the_same_v6_root() {
-    let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .expect("the test network starts");
-    for node in nodes.iter_mut() {
-        node.allow_empty_blocks = true;
-    }
-    let (left, _) = offered_block(
-        &mut nodes,
-        0,
-        owner_direct_offer(&genesis.genesis_vaults[2], 1, version_insert("left")),
-    )
-    .await;
-    let (right, _) = offered_block(
-        &mut nodes,
-        1,
-        owner_direct_offer(&genesis.genesis_vaults[0], 2, version_insert("right")),
-    )
-    .await;
-    let neutral = nodes[2]
-        .create_block_unsafe(&[])
-        .await
-        .expect("node 2 creates an empty sibling");
-    for block in [&left, &right, &neutral] {
-        for node in nodes.iter_mut() {
-            assert!(matches!(
-                node.process_block(block.clone())
-                    .await
-                    .expect("the node processes the block"),
-                Either::Right(_)
-            ));
-        }
-    }
-    let mut results = Vec::with_capacity(2);
-    for (index, parents) in [vec![neutral.clone(), left.clone(), right.clone()], vec![
-        neutral.clone(),
-        right.clone(),
-        left.clone(),
-    ]]
-    .into_iter()
-    .enumerate()
-    {
-        let snapshot = nodes[index]
-            .casper
-            .get_snapshot()
-            .await
-            .expect("the node takes a snapshot");
-        let latest_messages: std::collections::BTreeMap<_, _> = snapshot
-            .justifications
-            .iter()
-            .map(|justification| {
-                (
-                    justification.validator.clone(),
-                    justification.latest_block_hash.clone(),
-                )
-            })
-            .collect();
-        let runtime_manager = nodes[index].runtime_manager.clone();
-        let merged = casper::rust::util::rholang::interpreter_util::compute_parents_post_state(
-            &nodes[index].block_store,
-            parents,
-            &snapshot,
-            &runtime_manager,
-            &latest_messages,
-            None,
-            None,
-            None,
-            // Added by DR-134 (DR-66): no adopted policy, the behavior before this parameter.
-            None,
-        )
-        .await
-        .expect("the merge computes");
-        let mut rejected: Vec<Vec<u8>> = merged
-            .rejected_user
-            .iter()
-            .map(|record| record.sig.to_vec())
-            .collect();
-        rejected.sort();
-        results.push((merged.state.clone(), rejected));
-    }
-    assert_eq!(
-        results[0], results[1],
-        "both secondary orders give one state and one rejection set"
-    );
-    assert_eq!(results[0].1.len(), 1, "the contenders conflict");
-}
-
-/// DR-120 (gap G9): `node` merges `parents` with its own snapshot and the
-/// latest messages of that snapshot.
-async fn merge_on(
-    node: &TestNode,
-    parents: Vec<models::rust::casper::protocol::casper_message::BlockMessage>,
-) -> casper::rust::util::rholang::runtime_manager::MergedPreState {
-    let snapshot = node
-        .casper
-        .get_snapshot()
-        .await
-        .expect("the node takes a snapshot");
-    let latest_messages: std::collections::BTreeMap<_, _> = snapshot
-        .justifications
-        .iter()
-        .map(|justification| {
-            (
-                justification.validator.clone(),
-                justification.latest_block_hash.clone(),
-            )
-        })
-        .collect();
-    let runtime_manager = node.runtime_manager.clone();
-    casper::rust::util::rholang::interpreter_util::compute_parents_post_state(
-        &node.block_store,
-        parents,
-        &snapshot,
-        &runtime_manager,
-        &latest_messages,
-        None,
-        None,
-        None,
-        // Added by DR-134 (DR-66): no adopted policy, the behavior before this parameter.
-        None,
-    )
-    .await
-    .expect("the merge computes")
-}
-
-/// DR-120 (gap G9), C2: one offer in two sibling blocks above a neutral base.
-/// Both copies are in the merge scope. The fast path declines on the
-/// repeated deploy id (F5). The two copies are equal chains, so dev's chain
-/// set keeps one of them (deploy_chain_index.rs:163-171), and the merge
-/// applies the offer once. The merged state charges the payer exactly once,
-/// and no record defers the offer.
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
-// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn duplicate_offer_in_two_siblings_is_charged_once() {
-    let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .expect("the test network starts");
-    for node in nodes.iter_mut() {
-        node.allow_empty_blocks = true;
-    }
-    let payer = genesis.genesis_vaults[2].clone();
-    let payer_vault =
-        VaultAddress::from_public_key(&payer.1).expect("the payer key forms a vault address");
-    let genesis_root = genesis.genesis_block.body.state.post_state_hash.clone();
-    let initial = vault_balance(&nodes, &genesis_root, &payer_vault).await;
-    let offer = owner_direct_offer(&payer, 1, "new x in { x!(0) }".to_string());
-    let (first, id) = offered_block(&mut nodes, 0, offer.clone()).await;
-    let (second, second_id) = offered_block(&mut nodes, 1, offer).await;
-    assert_eq!(id, second_id);
-    let neutral = nodes[2]
-        .create_block_unsafe(&[])
-        .await
-        .expect("node 2 creates an empty sibling");
-    for block in [&first, &second, &neutral] {
-        for node in nodes.iter_mut() {
-            assert!(matches!(
-                node.process_block(block.clone())
-                    .await
-                    .expect("the node processes the block"),
-                Either::Right(_)
-            ));
-        }
-    }
-    let merged = merge_on(&nodes[2], vec![neutral, first, second]).await;
-    assert!(
-        merged
-            .applied_from_scope
-            .contains(&prost::bytes::Bytes::from(id.clone())),
-        "the merge applies the offer from its scope"
-    );
-    assert!(
-        merged
-            .rejected_user
-            .iter()
-            .all(|record| record.sig.as_ref() != id.as_slice() || record.duplicate),
-        "no record defers the offer"
-    );
-    let receipt = BlockAPI::find_offered_settlement_receipt(&nodes[2].engine_cell, &id)
-        .await
-        .expect("the receipt query succeeds")
-        .expect("the offer carries a settlement receipt");
-    let balance = vault_balance(&nodes[2..], &merged.state, &payer_vault).await;
-    assert_eq!(
-        balance.checked_add(receipt.rev_spent),
-        Some(initial),
-        "the merged state charges the payer exactly once"
-    );
-}
-
-/// DR-120 (gap G9), law L7: one offer in two sibling blocks, and the merge's
-/// main parent is one of them. The other copy is a scope copy of an offer
-/// that the base settled. Its settlement consumes a fee-cursor datum that the
-/// base no longer holds, so the fast path declines
-/// (`CursorLinearity.scope_copy_of_base_deploy_fails_fast_path`). The fast
-/// path would apply every scope chain. The slow path drops the copy, so the
-/// merge does not apply the offer from its scope, and the merged state
-/// charges the payer exactly once.
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
-// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn scope_copy_of_a_base_offer_takes_the_slow_path() {
-    let genesis = offered_v6_genesis(3).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .expect("the test network starts");
-    let payer = genesis.genesis_vaults[2].clone();
-    let payer_vault =
-        VaultAddress::from_public_key(&payer.1).expect("the payer key forms a vault address");
-    let genesis_root = genesis.genesis_block.body.state.post_state_hash.clone();
-    let initial = vault_balance(&nodes, &genesis_root, &payer_vault).await;
-    let offer = owner_direct_offer(&payer, 1, "new x in { x!(0) }".to_string());
-    let (first, id) = offered_block(&mut nodes, 0, offer.clone()).await;
-    let (second, _) = offered_block(&mut nodes, 1, offer).await;
-    for node in nodes.iter_mut() {
-        for block in [&first, &second] {
-            assert!(matches!(
-                node.process_block(block.clone())
-                    .await
-                    .expect("the node processes the block"),
-                Either::Right(_)
-            ));
-        }
-    }
-    let merged = merge_on(&nodes[2], vec![first, second]).await;
-    assert!(
-        !merged
-            .applied_from_scope
-            .contains(&prost::bytes::Bytes::from(id.clone())),
-        "the merge does not apply the scope copy"
-    );
-    assert!(
-        merged
-            .rejected_user
-            .iter()
-            .all(|record| record.sig.as_ref() != id.as_slice() || record.duplicate),
-        "no record defers the offer"
-    );
-    let receipt = BlockAPI::find_offered_settlement_receipt(&nodes[2].engine_cell, &id)
-        .await
-        .expect("the receipt query succeeds")
-        .expect("the offer carries a settlement receipt");
-    let balance = vault_balance(&nodes[2..], &merged.state, &payer_vault).await;
-    assert_eq!(
-        balance.checked_add(receipt.rev_spent),
-        Some(initial),
-        "the merged state charges the payer exactly once"
-    );
-}
-
-// Moved by the dev merge of 2026-11-18 (DR-138) to helper/cursor_signers.rs,
-// which the merge specs share; the functions are unchanged.
-// /// DR-119 (bug 11004): the SystemVault creation bucket of a cursor scope: the
-// /// first byte of keccak256 over the protobuf encoding of the scope's ByteArray
-// /// (`SystemVault.rho` `ensureCostCursor`, `reduce.rs:3707-3754`).
-// fn cost_cursor_bucket(scope: &[u8; 32]) -> u8 {
-//     let encoded = rholang::rust::interpreter::rho_type::RhoByteArray::create_par(scope.to_vec())
-//         .encode_to_vec();
-//     crypto::rust::hash::keccak256::Keccak256::hash(encoded)[0]
-// }
-//
-// /// DR-119 (bug 11004): the resource scope and the fee scope of an owner's
-// /// owner-direct cohort. The two policy contexts are the hashes of
-// /// `policy_snapshot.rs:131-147`. A drift there breaks the staging
-// /// preconditions below.
-// fn owner_cursor_scopes(owner: &crypto::rust::public_key::PublicKey) -> [[u8; 32]; 2] {
-//     use crypto::rust::hash::blake2b256::Blake2b256;
-//     use rholang::rust::interpreter::accounting::monetary_allocation::monetary_scope_for_custodies;
-//
-//     let signature = CostSignature {
-//         value: Some(Value::Ground(principal_ground_v61(&owner.bytes))),
-//     };
-//     let custody = vault_payer(&signature)
-//         .expect("a principal signature has a vault payer")
-//         .custody_key;
-//     let context = |label: &[u8]| -> [u8; 32] {
-//         Blake2b256::hash(label.to_vec())
-//             .try_into()
-//             .expect("a Blake2b-256 digest has 32 bytes")
-//     };
-//     [
-//         context(
-//             b"f1r3node:monetary-resource:canonical-family-lexicographic-minimax:v1:SystemVault:General",
-//         ),
-//         context(b"f1r3node:monetary-fee:rotating-capped-max-min:v1:SystemVault:General"),
-//     ]
-//     .map(|policy| monetary_scope_for_custodies(&policy, std::iter::once(&custody)))
-// }
-//
-// fn owner_cursor_buckets(owner: &crypto::rust::public_key::PublicKey) -> [u8; 2] {
-//     owner_cursor_scopes(owner).map(|scope| cost_cursor_bucket(&scope))
-// }
-//
-// /// DR-119 (bug 11004): the first key of the chain
-// /// Blake2b256("{label}-{counter}") whose cohort buckets satisfy `accept`. The
-// /// chain does not depend on the run, so the bucket relation that a test needs
-// /// holds in every run. The genesis keys do not give this: DEFAULT_SEC2 is the
-// /// Registry's system key, so the API refuses its offers, and the extra vault
-// /// keys are random per run.
-// fn searched_signer(
-//     label: &str,
-//     accept: impl Fn(&[u8; 2]) -> bool,
-// ) -> (
-//     crypto::rust::private_key::PrivateKey,
-//     crypto::rust::public_key::PublicKey,
-// ) {
-//     use crypto::rust::hash::blake2b256::Blake2b256;
-//     use crypto::rust::signatures::signatures_alg::SignaturesAlg;
-//
-//     (0u32..65_536)
-//         .map(|counter| {
-//             let secret = crypto::rust::private_key::PrivateKey::from_bytes(&Blake2b256::hash(
-//                 format!("{label}-{counter}").into_bytes(),
-//             ));
-//             let public = Secp256k1.to_public(&secret);
-//             (secret, public)
-//         })
-//         .find(|(_, public)| accept(&owner_cursor_buckets(public)))
-//         .expect("the key chain holds a key with the wanted buckets")
-// }
-//
-// /// DR-119 (bug 11004): the genesis of `offered_v6_genesis` with a genesis vault
-// /// for each signer in `signers`. `GenesisBuilder::offered_v6` raises each of
-// /// these vaults to `OFFERED_TEST_VAULT_BALANCE`, 10^12 (step F0 of gap G1).
-// /// The signers follow the default keys in `genesis_vaults`. A genesis vault
-// /// avoids a funding deploy.
-// async fn offered_v6_genesis_with_signers(
-//     validators: usize,
-//     signers: &[(
-//         crypto::rust::private_key::PrivateKey,
-//         crypto::rust::public_key::PublicKey,
-//     )],
-// ) -> crate::util::genesis_builder::GenesisContext {
-//     let mut parameters =
-//         GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(validators));
-//     for signer in signers {
-//         parameters
-//             .2
-//             .vaults
-//             .push(casper::rust::genesis::contracts::vault::Vault {
-//                 vault_address: VaultAddress::from_public_key(&signer.1)
-//                     .expect("a signer key forms a vault address"),
-//                 initial_balance: 9_000_000.into(),
-//             });
-//         parameters.1.push(signer.clone());
-//     }
-//     GenesisBuilder::offered_v6()
-//         .build_genesis_with_parameters(Some(parameters))
-//         .await
-//         .expect("offered v6 genesis builds")
-// }
-
-/// DR-119 (bug 11004): the first offers of two cohorts in sibling blocks. Both
-/// settlements create their cursors, and their four scopes fall in four
-/// distinct creation buckets, so the merge keeps both siblings. Before DR-119
-/// the global cost-cursor lock made them conflict. The two signers are
-/// searched keys with genesis vaults.
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
-// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn first_use_cursors_in_distinct_buckets_compose() {
-    let first = searched_signer("dr-119-distinct-first", |buckets| buckets[0] != buckets[1]);
-    let first_buckets = owner_cursor_buckets(&first.1);
-    let second = searched_signer("dr-119-distinct-second", |buckets| {
-        buckets[0] != buckets[1] && buckets.iter().all(|bucket| !first_buckets.contains(bucket))
-    });
-    let buckets: std::collections::BTreeSet<u8> = first_buckets
-        .into_iter()
-        .chain(owner_cursor_buckets(&second.1))
-        .collect();
-    assert_eq!(
-        buckets.len(),
-        4,
-        "staging precondition: four distinct buckets"
-    );
-    let genesis = offered_v6_genesis_with_signers(3, &[first.clone(), second.clone()]).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .expect("the test network starts");
-    let (first_block, first_id) = offered_block(
-        &mut nodes,
-        0,
-        owner_direct_offer(&first, 1, "new x in { x!(0) }".to_string()),
-    )
-    .await;
-    let (second_block, second_id) = offered_block(
-        &mut nodes,
-        1,
-        owner_direct_offer(&second, 2, "new y in { y!(1) }".to_string()),
-    )
-    .await;
-    for node in nodes.iter_mut() {
-        for block in [&first_block, &second_block] {
-            assert!(matches!(
-                node.process_block(block.clone())
-                    .await
-                    .expect("the node processes the block"),
-                Either::Right(_)
-            ));
-        }
-    }
-    let merged = merge_on(&nodes[2], vec![first_block, second_block]).await;
-    assert!(
-        merged.rejected_user.is_empty(),
-        "the merge keeps both first uses"
-    );
-    assert!(merged
-        .applied_from_scope
-        .contains(&prost::bytes::Bytes::from(second_id.clone())));
-    for (owner, id) in [(&first, &first_id), (&second, &second_id)] {
-        let vault =
-            VaultAddress::from_public_key(&owner.1).expect("the owner key forms a vault address");
-        let initial = vault_balance(
-            &nodes,
-            &genesis.genesis_block.body.state.post_state_hash,
-            &vault,
-        )
-        .await;
-        let receipt = BlockAPI::find_offered_settlement_receipt(&nodes[2].engine_cell, id)
-            .await
-            .expect("the receipt query succeeds")
-            .expect("the offer carries a settlement receipt");
-        let balance = vault_balance(&nodes[2..], &merged.state, &vault).await;
-        assert_eq!(
-            balance.checked_add(receipt.rev_spent),
-            Some(initial),
-            "the merged state charges each payer once"
-        );
-    }
-}
-
-/// DR-119 (bug 11004): the first offers of two cohorts whose scopes share a
-/// creation bucket. Both first uses take the one creation lock of that bucket,
-/// so the two settlements conflict, and the merge keeps the base's first use.
-/// The two signers are searched keys with genesis vaults.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn first_use_cursors_in_one_bucket_keep_one() {
-    let base_signer = searched_signer("dr-119-shared-first", |_| true);
-    let base_buckets = owner_cursor_buckets(&base_signer.1);
-    let rival = searched_signer("dr-119-shared-second", |buckets| {
-        buckets.iter().any(|bucket| base_buckets.contains(bucket))
-    });
-    let genesis = offered_v6_genesis_with_signers(3, &[base_signer.clone(), rival.clone()]).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .expect("the test network starts");
-    let (base_block, base_id) = offered_block(
-        &mut nodes,
-        0,
-        owner_direct_offer(&base_signer, 2, "new x in { x!(0) }".to_string()),
-    )
-    .await;
-    let (rival_block, rival_id) = offered_block(
-        &mut nodes,
-        1,
-        owner_direct_offer(&rival, 3, "new y in { y!(1) }".to_string()),
-    )
-    .await;
-    for block in [&base_block, &rival_block] {
-        assert_eq!(
-            block.header.parents_hash_list,
-            vec![genesis.genesis_block.block_hash.clone()],
-            "staging precondition: both first uses build on genesis"
-        );
-    }
-    for node in nodes.iter_mut() {
-        for block in [&base_block, &rival_block] {
-            assert!(matches!(
-                node.process_block(block.clone())
-                    .await
-                    .expect("the node processes the block"),
-                Either::Right(_)
-            ));
-        }
-    }
-    let merged = merge_on(&nodes[2], vec![base_block, rival_block]).await;
-    let rejected: Vec<&[u8]> = merged
-        .rejected_user
-        .iter()
-        .map(|record| record.sig.as_ref())
-        .filter(|sig| *sig == base_id.as_slice() || *sig == rival_id.as_slice())
-        .collect();
-    assert_eq!(
-        rejected,
-        vec![rival_id.as_slice()],
-        "the merge keeps the base's first use and rejects the scope's"
-    );
-}
-
-/// DR-119 (bug 11004) and DR-120 (gap G9): three signers' offers in three
-/// sibling blocks. Earlier blocks settle one offer of each signer, so every
-/// cursor exists before the siblings, and the lookups take no lock. The three
-/// settlements touch disjoint cells, so the merge composes the scope without
-/// a rejection (P1:356-359). By L5 the fast path and the ordered pass compose
-/// the same state, and the unit tests check the path itself. The third signer
-/// is a searched key with a genesis vault. The proposer selects one offered
-/// deploy for each block, so each warm-up offer has its own block.
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
-// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn three_signers_compose_on_the_v6_fast_path() {
-    let searched = searched_signer("dr-119-third-signer", |_| true);
-    let genesis = offered_v6_genesis_with_signers(3, std::slice::from_ref(&searched)).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .expect("the test network starts");
-    let signers = [
-        genesis.genesis_vaults[0].clone(),
-        genesis.genesis_vaults[2].clone(),
-        searched,
-    ];
-    let mut warmup = None;
-    for (index, signer) in signers.iter().enumerate() {
-        let (block, _) = propose_offer(
-            &mut nodes,
-            owner_direct_offer(signer, index as i64 + 1, "new x in { x!(0) }".to_string()),
-        )
-        .await
-        .expect("each warm-up offer is funded");
-        warmup = Some(block);
-    }
-    let warmup = warmup.expect("the warm-up proposes one block for each signer");
-    let mut siblings = Vec::with_capacity(3);
-    let mut ids = Vec::with_capacity(3);
-    for (index, signer) in signers.iter().enumerate() {
-        let (block, id) = offered_block(
-            &mut nodes,
-            index,
-            owner_direct_offer(signer, index as i64 + 11, "new y in { y!(1) }".to_string()),
-        )
-        .await;
-        assert_eq!(block.header.parents_hash_list, vec![warmup
-            .block_hash
-            .clone()]);
-        siblings.push(block);
-        ids.push(id);
-    }
-    for node in nodes.iter_mut() {
-        for block in &siblings {
-            assert!(matches!(
-                node.process_block(block.clone())
-                    .await
-                    .expect("the node processes the block"),
-                Either::Right(_)
-            ));
-        }
-    }
-    // Node 2's validator holds 5 of the 9 bonded units, so every node finalizes
-    // node 2's sibling when it processes it. That sibling is the main parent, so
-    // the base holds the floor (F1) and the fast path can run.
-    let parents = vec![
-        siblings[2].clone(),
-        siblings[0].clone(),
-        siblings[1].clone(),
-    ];
-    let merged = merge_on(&nodes[0], parents).await;
-    assert_eq!(
-        merged.merge_base,
-        Some(siblings[2].block_hash.clone()),
-        "staging precondition: the main parent is the base"
-    );
-    assert!(
-        merged.rejected_user.is_empty(),
-        "the three signers' settlements compose"
-    );
-    for id in &ids[..2] {
-        assert!(
-            merged
-                .applied_from_scope
-                .contains(&prost::bytes::Bytes::from(id.clone())),
-            "the merge applies every scope sibling"
-        );
-    }
-    for (signer, id) in signers.iter().zip(&ids) {
-        let vault =
-            VaultAddress::from_public_key(&signer.1).expect("the signer key forms a vault address");
-        let before = vault_balance(&nodes, &warmup.body.state.post_state_hash, &vault).await;
-        let receipt = BlockAPI::find_offered_settlement_receipt(&nodes[0].engine_cell, id)
-            .await
-            .expect("the receipt query succeeds")
-            .expect("the offer carries a settlement receipt");
-        let after = vault_balance(&nodes, &merged.state, &vault).await;
-        assert_eq!(
-            after.checked_add(receipt.rev_spent),
-            Some(before),
-            "the merged state charges each signer once"
-        );
-    }
-}
-
-/// DR-119 (bug 11004): a failed offer of the DEFAULT_SEC cohort in a merged
-/// branch, beside a sibling that settles the first offer of another signer.
-/// Both settlements are first uses, and the other signer is a searched key
-/// with a genesis vault whose buckets differ from those of DEFAULT_SEC. So the
-/// settlements do not conflict, and the failed deploy's charge survives in the
-/// merged state. Before DR-119 the global cost-cursor lock made the two
-/// settlements conflict.
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
-// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_failed_offer_charge_survives_beside_another_signer() {
-    let default_buckets = owner_cursor_buckets(&casper::rust::util::construct_deploy::DEFAULT_PUB);
-    let other = searched_signer("dr-119-failed-offer-neighbour", |buckets| {
-        buckets
-            .iter()
-            .all(|bucket| !default_buckets.contains(bucket))
-    });
-    let genesis = offered_v6_genesis_with_signers(3, std::slice::from_ref(&other)).await;
-    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
-        .await
-        .expect("the test network starts");
-    let payer = genesis.genesis_vaults[0].clone();
-    let payer_vault =
-        VaultAddress::from_public_key(&payer.1).expect("the payer key forms a vault address");
-    let initial = vault_balance(
-        &nodes,
-        &genesis.genesis_block.body.state.post_state_hash,
-        &payer_vault,
-    )
-    .await;
-    let (failed, failed_id) = offered_block(
-        &mut nodes,
-        0,
-        owner_direct_offer(&payer, 1, FAILING_AFTER_A_COMM.to_string()),
-    )
-    .await;
-    assert!(failed.body.deploys[0].is_failed());
-    let (sibling, _) = offered_block(
-        &mut nodes,
-        1,
-        owner_direct_offer(&other, 2, "new x in { x!(0) }".to_string()),
-    )
-    .await;
-    for node in nodes.iter_mut() {
-        for block in [&failed, &sibling] {
-            assert!(matches!(
-                node.process_block(block.clone())
-                    .await
-                    .expect("the node processes the block"),
-                Either::Right(_)
-            ));
-        }
-    }
-    let merged = merge_on(&nodes[2], vec![sibling, failed]).await;
-    assert!(
-        merged.rejected_user.is_empty(),
-        "the merge keeps the failed offer's branch"
-    );
-    let receipt = BlockAPI::find_offered_settlement_receipt(&nodes[2].engine_cell, &failed_id)
-        .await
-        .expect("the receipt query succeeds")
-        .expect("the failed deploy carries a settlement receipt");
-    let balance = vault_balance(&nodes[2..], &merged.state, &payer_vault).await;
-    assert_eq!(
-        balance.checked_add(receipt.rev_spent),
-        Some(initial),
-        "the merged state keeps the failed deploy's charge"
-    );
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections 1 and
+// 3.1; review F5): the tests of the branch merge rule
+// (two_signers_on_one_registry_key_keep_one_by_k,
+// an_independent_offer_survives_the_rejection_of_its_block_mate,
+// same_signer_siblings_keep_one_and_the_owner_buffers_the_other,
+// permuted_secondary_parents_give_the_same_v6_root, scope_copy_of_a_base_offer_takes_the_slow_path,
+// three_signers_compose_on_the_v6_fast_path and
+// a_failed_offer_charge_survives_beside_another_signer), the tests of the cost cursors of the
+// branch vault settlement (first_use_cursors_in_distinct_buckets_compose and
+// first_use_cursors_in_one_bucket_keep_one), and their helpers (neutral_base_merge, records_for,
+// block_merge_chains, merge_on and the moved cursor helpers). On protocol 6 no block merges the
+// states of its parents: every validator executes the ordered blocks
+// (v6_order_then_execute::validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_consensus_path).
+// duplicate_offer_in_two_siblings_is_charged_once retires too, because protocol-6 tests check its
+// property: v6_order_then_execute::a_deploys_status_does_not_depend_on_which_twin_arrived_first and
+// close_charge_spec::an_envelope_with_a_prior_status_is_refused_at_no_charge_and_replay_needs_the_same_prior.
+// Restore:
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '3092,4067p'
 
 // Added by DR-134 (DR-66 item 2): `node deploy` signs an owner-direct offer of
 // the default resource schedule, which is the schedule of the offered test
@@ -4077,9 +2150,12 @@ async fn a_failed_offer_charge_survives_beside_another_signer() {
 // with 1).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cli_owner_direct_offer_is_admitted_proposed_and_replayed() {
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5): the CLI's protocol-6 offer. It
+    // was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '4080,4083p'
+    use casper::rust::util::comm::deploy_runtime::DeployRuntime;
     use casper::rust::util::rholang::costacc::owner_offer::{
         default_resource_policy, default_resource_schedule,
-        owner_direct_offer as cli_owner_direct_offer,
     };
 
     assert_eq!(
@@ -4092,9 +2168,19 @@ async fn a_cli_owner_direct_offer_is_admitted_proposed_and_replayed() {
         .await
         .expect("a two-node network starts");
     let owner_secret = genesis.genesis_vaults[0].0.clone();
-    let phlo_limit = 100_000_000;
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, review F5; plan section 7, risk R1): the
+    // signed limit is the test limit, inside the protocol-6 demand cap of a block. It was
+    // `let phlo_limit = 100_000_000;`.
+    let phlo_limit = crate::helper::offered_deploy::OFFER_PHLO_LIMIT;
     let phlo_price = U256::ONE;
-    let offer = cli_owner_direct_offer(
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.2; review
+    // F5): on protocol 6 the node CLI signs the exact intent (`DeployRuntime::offer`,
+    // deploy_runtime.rs:415-424), which the gate admits. The owner-direct intent is the CLI's offer
+    // for a schedule of another protocol, and the protocol-6 gate refuses it
+    // (gate_spec::the_cli_intent_on_protocol_6_passes_b1_and_the_owner_direct_intent_is_refused).
+    // It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '4097,4113p'
+    let offer = DeployRuntime::offer(
         &owner_secret,
         DeployData {
             parameters: Vec::new(),
@@ -4110,7 +2196,7 @@ async fn a_cli_owner_direct_offer_is_admitted_proposed_and_replayed() {
         phlo_price,
         &default_resource_schedule("root"),
     )
-    .expect("the CLI signs an owner-direct offer");
+    .expect("the CLI signs an exact protocol-6 offer");
     let response = offered_grpc_service(&nodes[0])
         .do_deploy(tonic::Request::new(offer.clone()))
         .await
@@ -4120,60 +2206,61 @@ async fn a_cli_owner_direct_offer_is_admitted_proposed_and_replayed() {
         matches!(response.message, Some(DeployResponseMessage::Result(_))),
         "doDeploy admits the CLI offer: {response:?}"
     );
+    // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review
+    // F5): the settlement receipt of the branch vault settlement and its fee retire, and a
+    // protocol-6 block runs only after the linearizer orders it. Both nodes accept the block and
+    // fix one record, both report one receipt, and the record holds one charge row at the signed
+    // price within the signed limit. It was:
+    // git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '4123,4151p'
     let block = nodes[0]
         .create_block_unsafe(&[])
         .await
         .expect("the CLI offer is proposed");
     assert_eq!(block.body.deploys.len(), 1);
-    assert!(!block.body.deploys[0].is_failed());
-    assert!(matches!(
-        nodes[1]
-            .process_block(block.clone())
-            .await
-            .expect("the validator processes the block"),
-        Either::Right(_)
-    ));
-    let deploy_id = offer.deploy_id.to_vec();
-    let receipt = BlockAPI::find_offered_settlement_receipt(&nodes[1].engine_cell, &deploy_id)
-        .await
-        .expect("the receipt query succeeds")
-        .expect("the validator holds the receipt");
-    assert_eq!(receipt.phlo_limit, phlo_limit);
-    assert_eq!(receipt.phlo_price, phlo_price);
-    assert_eq!(
-        Some(receipt.rev_ceiling),
-        phlo_price
-            .mul_u64(phlo_limit)
-            .and_then(|charge| charge.checked_add(U256::ONE))
+    let executed = accepted_everywhere_with_one_receipt(&mut nodes, &block, &offer.deploy_id).await;
+    assert_eq!(executed.receipt.outcome, EnvelopeOutcome::Completed);
+    let charges = executed.charges();
+    let [charge] = charges.as_slice() else {
+        panic!("the offer has one charge row");
+    };
+    assert_eq!(charge.phlo_price, phlo_price);
+    let spent = charge
+        .comm_rev
+        .checked_add(charge.byte_rev)
+        .expect("a charge row is within range");
+    let ceiling = phlo_price
+        .mul_u64(phlo_limit)
+        .expect("the ceiling is within range");
+    assert!(
+        spent <= ceiling,
+        "the charge is within the signed limit at the signed price"
     );
-    assert_eq!(receipt.fee_rev, U256::ONE);
-    assert!(receipt.rev_spent <= receipt.rev_ceiling);
-    assert_eq!(receipt.purses.len(), 1);
 }
 
-// Added by G1-6 (DR-124): the admission tests of the live check before
-// execution. The module is declared here and not in `api/mod.rs`, so the step
-// changes no Casper file that the branch shares with dev.
-#[path = "offered_admission_api_test.rs"]
-mod offered_admission_api_test;
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.1 and 3.2;
+// review F5): the admission tests of the branch's check before execution, which retire with their
+// file. Their properties belong to the holds, lanes, sources and class permissions of the branch
+// vault settlement, or protocol-6 tests check them (the F5 list names each test). Restore:
+// git restore --source=14b867d52 -- casper/tests/api/offered_admission_api_test.rs and
+// git apply ~/.claude/plans/ca-merge-d123-pre-apply/casper__tests__api__offered_admission_api_test.rs.merge-edits.patch
+// and
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '4154,4158p'
 
-// Added by G1-7 (DR-65 item 5): the tests of the held-capacity guard with one
-// offer per block. The module is declared here and not in `api/mod.rs`, so
-// the step changes no Casper file that the branch shares with dev.
-#[path = "offered_guard_api_test.rs"]
-mod offered_guard_api_test;
+// Retired by the ca-canary merge of 2026-11-28 (D.2, deletion-manifest.md section 2; review F5):
+// the tests of the held-capacity guard with one offer per block, which retire with their file.
+// Restore: git restore --source=14b867d52 -- casper/tests/api/offered_guard_api_test.rs and
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '4160,4164p'
 
-// Added by H2 (bug 11419, DR-127): the capture of measured purse heads by
-// channel. The module is declared here and not in `api/mod.rs`, so the step
-// changes no Casper file that the branch shares with dev.
-#[path = "offered_capture_api_test.rs"]
-mod offered_capture_api_test;
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.2; review F5):
+// the capture test of a lane offer, which retires with its file. Lane offers retire, and the
+// protocol-6 gate refuses resource permissions (gate.rs:107-159). Restore:
+// git restore --source=14b867d52 -- casper/tests/api/offered_capture_api_test.rs and
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '4166,4170p'
 
-// Added by DR-134 (DR-65, gap G2): the batch tests of several offered deploys
-// in one block. The module is declared here and not in `api/mod.rs`, so the
-// step changes no Casper file that the branch shares with dev.
-#[path = "offered_batch_api_test.rs"]
-mod offered_batch_api_test;
+// Retired by the ca-canary merge of 2026-11-28 (D.2, deletion-manifest.md section 2; review F5):
+// the batch tests of several offers in one block, which retire with their file. Restore:
+// git restore --source=14b867d52 -- casper/tests/api/offered_batch_api_test.rs and
+// git show 14b867d52:casper/tests/api/offered_funded_api_test.rs | sed -n '4172,4176p'
 
 // Added by G3 (DR-135): the tests of owner funding. A stored process runs for
 // its owner, and the owner pays its share. The module is declared here and not

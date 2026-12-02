@@ -2,8 +2,9 @@
 //! against the live interpreter.
 //!
 //! In the cost-accounting transpiler lowering a signed process `{% P %}[s]`
-//! becomes a fuel gate `for(t <- Σ⟦s⟧){ *t | P }` (the demo header,
-//! `examples/cost_accounting_demo.rho`): the gate is a RECEIVER on the signer's
+//! becomes a fuel gate `for(t <- Σ⟦s⟧){ *t | P }` (the W1 demo header,
+//! `git show 14b867d52:examples/cost_accounting_demo.rho`; the ca-canary merge
+//! of 2026-11-25 rewrote the demo for REV stacks): the gate is a RECEIVER on the signer's
 //! supply channel `Σ⟦s⟧`; it fires (releasing the protected body `P`) ONLY when
 //! a fuel token rests on `Σ⟦s⟧`. When the signer is UNFUNDED — no token on
 //! `Σ⟦s⟧` — the gate is a LONE `PInput` with no matching producer, so it is

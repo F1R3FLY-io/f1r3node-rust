@@ -1,0 +1,106 @@
+' The close order of the REV natives (DR-139 items 19, 20 and 26, model 6.4).
+' The close runs every journal-closed cell step of the REV natives, the
+' funders stripe and the hook channel in one order. In play, each step takes
+' the gate of its channel, writes, and then appends its id to the list of its
+' channel before it opens the gate. A metered move first runs dry on the
+' pre-state of the close and takes no turn. Block tag 23 records the lists.
+' In replay, each step waits
+' until the cursor of its channel names its id. A replay in which every live
+' task waits for a turn stalls, and a stall is Differs.
+'
+' Source of truth: docs/casper/theory/cost-accounting-impl/protocol-6-close.md
+' Palette: executor = control amber · close holds and budgets = gate teal ·
+'   native call = process lilac · close order in play = supply blue ·
+'   close turns in replay = capability indigo · cells = pool green ·
+'   refusals and stalls = reject red
+' Render:  ./render.sh protocol-6-close-order.puml
+
+@startuml protocol-6-close-order
+!include palette.iuml
+$ca_base_skin()
+skinparam sequence {
+  ArrowColor              $ca_neutral
+  LifeLineBorderColor     #666666
+  ParticipantBorderColor  #333333
+  DividerBackgroundColor  $ca_note_grey
+  GroupBorderColor        #666666
+  GroupBackgroundColor    #FAFAFA
+}
+skinparam maxMessageSize 380
+title The close order of the REV natives (DR-139 items 19, 20 and 26)
+
+autonumber
+
+participant "Executor\n(execute_prior, replay_record)"  as X $ca_control
+participant "Close holds and budgets\n(CloseBudgets)"   as H $ca_gate
+participant "One native call\n(CloseCall)"              as N $ca_process
+participant "Close order, play\n(CloseOrder)"           as O $ca_supply
+participant "Close turns, replay\n(CloseTurns)"         as T $ca_capability
+database    "Wallet, funders\nand hook cells"           as K $ca_pool
+
+== Play ==
+X -> H : close_gate: the close room of each wallet, the pre-state purses,\nand CloseHandle::Play
+X -> N : the close runs. A REV native, an admin call or a stack payment starts
+N -> N : CloseCall::for_close: the random state <latex>r</latex> of the call
+opt a metered move (rule A)
+  N -> K : dry run on the pre-state of the close, under turn_free: no turn
+  alt the dry run refuses
+    N -[$ca_debit]> N : reply to the caller with the reply of the dry run.\nNo step, no write, no charge
+  end
+end
+loop each journal-closed cell step of the call
+  N -> N : open(channel): the step id <latex>\mathrm{step\_id}(r, i)</latex>, then <latex>i \gets i + 1</latex>
+  N -> O : take the gate of the channel (one of 256 gates)
+  alt the first accepted write of a metered call
+    N -> H : its stored-byte charge, checked alone against\nthe close budget of its owner (the close hold)
+    alt the budget refuses the charge
+      N -[$ca_debit]> N : the call will reply refused_reply.\nThe step writes nothing
+    else the charge fits
+      N -> K : write the cells
+    end
+  else any other step
+    N -> K : write the cells
+  end
+  N -> O : settle: take_turn appends the step id to the list of the channel.\nThe step keeps its turn even when the charge was refused. The gate opens
+end
+X -> O : entries: the channels in ascending order with their lists
+O --> X : block tag 23
+
+== Replay ==
+X -> T : CloseTurns::from_entries(tag 23): ascending channels,\nnon-empty lists, 32-byte ids
+X -> H : close_gate with CloseHandle::Replay
+loop each journal-closed cell step of the call
+  N -> T : wait(channel, step id)
+  alt the cursor of the channel names the step id
+    T --> N : ready: run the step, then advance the cursor
+    N -> K : write the cells
+  else every live task of the close waits for a turn
+    T -[$ca_debit]> X : Stalled: the close order differs
+  end
+end
+X -> T : outcome: a violation, a stall, or a list that is not consumed
+T --> X : Ok, or a close-order error
+X -> X : compare the post root, the close phlo and the close firings
+note over X, K $ca_note_red
+  A stalled close replay is a close-order mismatch.
+  It never counts as a failed close, so it cannot pass as void (d).
+end note
+
+legend bottom
+  |= colour |= meaning |
+  |<$ca_control>| the executor of the block |
+  |<$ca_gate>| the close holds and the close budgets |
+  |<$ca_process>| one call of a REV native in the close |
+  |<$ca_supply>| the close order of play |
+  |<$ca_capability>| the recorded turns of replay |
+  |<$ca_pool>| the wallet, funders and hook cells |
+  |<$ca_note_red>| a stall: the replay differs |
+
+  |= symbol |= meaning |
+  | <latex>r</latex> | the random state of the call: of the evaluating term, or of the contract call |
+  | <latex>i</latex> | the index of the next step of the call, from 0 |
+  | <latex>\mathrm{step\_id}(r, i)</latex> | Blake2b256 of the domain, the length of <latex>r</latex>, <latex>r</latex> and <latex>i</latex>, with varint lengths |
+  | tag 23 | the field close_order of BlockRecordProto |
+endlegend
+
+@enduml

@@ -636,7 +636,7 @@ remains a scalar projection; applications must not infer exact settlement from
 | Compute authority | `accounting/authority.rs`; RSpace `CommObserver` | `AtomicCommAccounting.v`; TLA+ and RSpace property tests |
 | Storage and byte cost | `accounting/byte_accounting.rs`; proposal/replay observers | `VaultBackedByteAccounting.v`; safe and unsafe TLA+ models; Loom races |
 | Certificate and witness | authority protocol v8; `CasperMessage.proto` | golden vectors, malformed-evidence tests, proposal/replay equality |
-| Atomic settlement | `SystemVault.applyCost`; Casper checkpoint and acceptance | `AtomicVaultSettlementRefinement.v`; `EvaluationTransactionIsolation.v`; rollback tests |
+| Atomic settlement | `SystemVault.applyCost`; Casper checkpoint and acceptance | `AtomicVaultSettlementRefinement.v`; `EvaluationTransactionIsolation.v`; rollback tests **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `AtomicVaultSettlementRefinement` (TLA+ and Rocq) retired with its code. Restore the replaced line: line 639 of `git show 14b867d52:docs/rholang/20-wallet-funded-processes.md`. |
 | Merge and finality | exact state-effect provenance, merge algebra, finalized floor | deploy-recovery, merge-algebra, and finalized-floor formal suites and integration tests |
 
 See [Cost-accounted Rholang](13-cost-model.md) for the two-dimensional cost

@@ -217,6 +217,45 @@ impl RholangMergingLogic {
         ))
     }
 
+    pub fn check_single_value_cell_not_overfilled(
+        channel_hash: &Blake2b256Hash,
+        base_data: &[Datum<ListParWithRandom>],
+        base_binary: &[Vec<u8>],
+        changes: &ChannelChange<Vec<u8>>,
+    ) -> Result<(), HistoryError> {
+        // Only a produce (`added`) can grow the cell beyond its base cardinality.
+        if changes.added.is_empty() {
+            return Ok(());
+        }
+        let base_is_single_number =
+            base_data.len() == 1 && Self::try_get_number_with_rnd(&base_data[0].a).is_some();
+        let added_are_numbers = changes
+            .added
+            .iter()
+            .all(|bytes| Self::encoded_datum_is_number(bytes));
+        if !base_is_single_number && !(base_data.is_empty() && added_are_numbers) {
+            return Ok(());
+        }
+        let kept = StateChange::multiset_diff(base_binary, &changes.removed);
+        let result_len = kept.len() + changes.added.len();
+        if result_len > 1 {
+            return Err(HistoryError::MergeError(format!(
+                "single-value cell {} would hold {} values after merge; concurrent \
+                 writes to a single-value (number) channel conflict",
+                hex::encode(channel_hash.clone().bytes()),
+                result_len,
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn encoded_datum_is_number(bytes: &[u8]) -> bool {
+        bincode::deserialize::<Datum<ListParWithRandom>>(bytes)
+            .ok()
+            .and_then(|datum| Self::try_get_number_with_rnd(&datum.a))
+            .is_some()
+    }
+
     /// Returns the number + RNG pair for a single-Par `Int` or `BigInt`
     /// channel value, or None when the value isn't a single-Par number (e.g.,
     /// a Rholang Map on a registry leaf node tagged with the bitmask tag).
@@ -369,6 +408,112 @@ mod tests {
     use rspace_plus_plus::rspace::merger::merging_logic::INTEGER_ADD_BITS;
 
     use super::*;
+
+    fn num_datum(n: i64) -> Datum<ListParWithRandom> {
+        let lpwr = ListParWithRandom {
+            pars: vec![RhoNumber::create_par(n)],
+            random_state: vec![0u8; 32],
+            cost_authority: None,
+            cost_stack: None,
+        };
+        Datum::create(&"chan".to_string(), lpwr, false)
+    }
+
+    fn non_numeric_datum() -> Datum<ListParWithRandom> {
+        // Two Pars -> not a single-Par integer -> models a registry/Map leaf.
+        let lpwr = ListParWithRandom {
+            pars: vec![RhoNumber::create_par(1), RhoNumber::create_par(2)],
+            random_state: vec![0u8; 32],
+            cost_authority: None,
+            cost_stack: None,
+        };
+        Datum::create(&"chan".to_string(), lpwr, false)
+    }
+
+    fn change(added: Vec<Vec<u8>>, removed: Vec<Vec<u8>>) -> ChannelChange<Vec<u8>> {
+        ChannelChange { added, removed }
+    }
+
+    // The halt scenario: a single-value number cell (base [0]) receives a
+    // produce that does NOT consume the base -> would hold [0, 5e9] -> reject.
+    #[test]
+    fn single_value_cell_produce_only_is_rejected() {
+        let ch = Blake2b256Hash::from_bytes(vec![0x0d; 32]);
+        let base = vec![num_datum(0)];
+        let base_bin = vec![vec![0x00u8]];
+        let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+            &ch,
+            &base,
+            &base_bin,
+            &change(vec![vec![0x5eu8]], vec![]),
+        );
+        assert!(
+            res.is_err(),
+            "produce-only onto single-value number cell must be rejected"
+        );
+    }
+
+    // A proper read-modify-write consumes the base and produces one replacement
+    // -> stays single-valued -> allowed.
+    #[test]
+    fn single_value_cell_read_modify_write_is_allowed() {
+        let ch = Blake2b256Hash::from_bytes(vec![0x0d; 32]);
+        let base = vec![num_datum(0)];
+        let base_bin = vec![vec![0x00u8]];
+        let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+            &ch,
+            &base,
+            &base_bin,
+            &change(vec![vec![0x5eu8]], vec![vec![0x00u8]]),
+        );
+        assert!(res.is_ok(), "RMW that consumes the base must be allowed");
+    }
+
+    #[test]
+    fn empty_numeric_cell_multiple_produces_are_rejected() {
+        let ch = Blake2b256Hash::from_bytes(vec![0x0d; 32]);
+        let added_a = serializers::encode_datum(&num_datum(0));
+        let added_b = serializers::encode_datum(&num_datum(0));
+        let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+            &ch,
+            &[],
+            &[],
+            &change(vec![added_a, added_b], vec![]),
+        );
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn empty_numeric_cell_single_produce_is_allowed() {
+        let ch = Blake2b256Hash::from_bytes(vec![0x0d; 32]);
+        let added = serializers::encode_datum(&num_datum(0));
+        let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+            &ch,
+            &[],
+            &[],
+            &change(vec![added], vec![]),
+        );
+        assert!(res.is_ok());
+    }
+
+    // A non-numeric base (registry / TreeHashMap leaf) is a multi-key structure,
+    // not a single-value cell -> concurrent produces merge freely.
+    #[test]
+    fn non_numeric_base_registry_merges_freely() {
+        let ch = Blake2b256Hash::from_bytes(vec![0x0d; 32]);
+        let base = vec![non_numeric_datum()];
+        let base_bin = vec![vec![0x00u8]];
+        let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+            &ch,
+            &base,
+            &base_bin,
+            &change(vec![vec![0xaau8]], vec![]),
+        );
+        assert!(
+            res.is_ok(),
+            "registry/non-numeric channel must merge, not conflict"
+        );
+    }
 
     #[test]
     fn a_single_map_par_is_not_a_number() {

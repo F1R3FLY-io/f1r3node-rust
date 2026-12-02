@@ -8,7 +8,9 @@ validator takes deploys into its blocks. How the queue decides is in the
 | Port | Protocol | Served by the queue | Sent on to the node |
 |------|----------|---------------------|---------------------|
 | 40401 | gRPC | `DeployService.doDeploy`, `DeployService.deployFinalizationStatus` for a held deploy, `deployqueue.v1.DeployQueue.watchDeploys` | Every other `DeployService` call |
-| 40403 | HTTP | `POST /api/deploy/offered`, `POST /api/v1/deploy/offered`, `POST /api/deploy`, `POST /api/v1/deploy`, `GET /api/deploy-finalization-status/{sig}`, `GET /ws/deploys`, `GET /ws/events`, `GET /queue/status`, `GET /queue/metrics` | Every other path |
+| 40403 | HTTP | `POST /api/deploy/offered`, `POST /api/v1/deploy/offered`, `GET /api/deploy-finalization-status/{sig}`, `GET /ws/deploys`, `GET /ws/events`, `GET /queue/status`, `GET /queue/metrics` | Every other path |
+
+**Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of 2026-11-29).** The queue no longer serves the retired body-only routes `POST /api/deploy` and `POST /api/v1/deploy`. Restore the replaced row: `git show 14b867d52:docs/node/deploy-queue.md | sed -n '11,11p'`.
 
 A queue fronts a validator only. Each time it connects to its node it reads
 [`GET /api/status`](api-reference.md#get-apistatus), and it stops with an error when the node is read-only
@@ -23,10 +25,13 @@ The deploy ID is the 32-byte envelope identity of the offer. The queue stores th
 and sends it to the node unchanged.
 
 The node accepts only offered-funded deploys (DR-134), and the queue does the same. The queue decodes and verifies
-a body-only deploy on `POST /api/deploy`, `POST /api/v1/deploy` or gRPC `doDeploy` as `dev` does. When the deploy
-verifies, the queue refuses it with the node's message `new deploys require offered-funded cost accounting`: HTTP
-`400` with `illegal_argument`, or a gRPC `ServiceError`. When the deploy does not decode or verify, the answer is
-the error of the check that failed.
+a body-only deploy on gRPC `doDeploy` as `dev` does. When the deploy verifies, the queue refuses it with the node's
+message `new deploys require offered-funded cost accounting` in a gRPC `ServiceError`. When the deploy does not
+decode or verify, the answer is the error of the check that failed.
+
+**Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of 2026-11-29).** The
+body-only routes `POST /api/deploy` and `POST /api/v1/deploy` are retired, as on the node: they could only refuse.
+Restore the replaced lines: `git show 14b867d52:docs/node/deploy-queue.md | sed -n '25,29p'`.
 
 The queue applies the node's admission rules before it accepts a deploy. The offer must use the offered-funded
 format and the canonical encoding, its signatures must verify, and it must target the node's shard. Its
@@ -35,7 +40,9 @@ format and the canonical encoding, its signatures must verify, and it must targe
 - above `latestBlockNumber - deployLifespan`, or the deploy is expired (`deploy_expired`);
 - at most `latestBlockNumber + maxParentDepth`, or the deploy is refused (`invalid_deploy_window`).
 
-Read `minPhloPrice`, `latestBlockNumber`, `deployLifespan` and `maxParentDepth` from
+`phloLimit` must be at most `maxPhloLimit`, or the deploy is refused (`illegal_argument`).
+
+Read `minPhloPrice`, `latestBlockNumber`, `deployLifespan`, `maxParentDepth` and `maxPhloLimit` from
 [`GET /api/status`](api-reference.md#get-apistatus).
 
 ## Refusals

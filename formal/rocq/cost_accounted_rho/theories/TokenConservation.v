@@ -42,7 +42,8 @@
    Rocq Theorem                           │ Design property (design v2)
    ───────────────────────────────────────┼──────────────────────────────────
    owner_compound_share_exact             │ R4 and A3: Rule 3, else Rule 2,
-                                          │   else no draw (P1 Rules 2, 3)
+                                          │   else no draw (P1 Rules 2, 3);
+                                          │   restated for S3 by DR-139
    single_signature_lane_never_draws_     │ a lane of one atom cannot present
      compound_vault                       │   the compound vault's cell
    rule2_partial_atom_draw_is_no_cover    │ Rule 2 draws every atom purse
@@ -57,6 +58,69 @@
    compound_cell_cannot_be_weakened) and RotatingMonetaryAllocation (for the
    capped max-min split of the control).
 
+   ─────────────────────────────────────────────────────────────────────────
+   ca-canary merge of 2026-11-25 (DR-139, step 5): K7, S3-U and A5
+   ─────────────────────────────────────────────────────────────────────────
+   Rocq Theorem                           │ Design property (step-5 design)
+   ───────────────────────────────────────┼──────────────────────────────────
+   owner_compound_share_exact (restated)  │ S3 (F:297): a funded vault pays
+                                          │   one part, else a shortfall; an
+                                          │   unfunded vault pays by Rule 2,
+                                          │   else a shortfall
+   share_part_is_per_atom                 │ one part is s.amount / s.units
+   s3_rule_three_exactly_when_funded      │ Rule 3 only when funded at R,
+                                          │   Rule 2 only when not funded
+   owner_compound_s3_conserves            │ no pool overdrawn; post + drawn
+                                          │   = pre; one part, the share or
+                                          │   nothing is drawn
+   nc_old_rule3_breaks_s3                 │ control: the rule before S3
+   funded_never_rule_two                  │ S3-U: no Rule 2 for a funded
+                                          │   vault, listed or unlisted
+   s3u_share_meets_s3                     │ S3-U allocation meets S3
+   nc_unlisted_falls_back_to_rule_two     │ control: marks of listed vaults
+                                          │   only (the bit before S3-U)
+   funded_transferee_needs_vault          │ A5 under S3-U: a funded vault
+                                          │   must stay positive
+   unfunded_transferee_keeps_the_or_test  │ A5 unchanged when not funded
+   nc_funded_transferee_passes_by_atoms   │ control: A5 before S3-U
+   replay_bit_from_r_matches_play         │ the bit from R alone: replay
+                                          │   re-allocates as play did
+   nc_replay_reads_live_bit               │ control: the bit from the
+                                          │   evaluating store
+   The TLA+ model CompoundOwnerAllocation.tla checks the same rules over
+   the discovery passes of play and the replay.
+
+   ─────────────────────────────────────────────────────────────────────────
+   ca-canary merge of 2026-11-30 (R-18): how A5 picks its transferee
+   ─────────────────────────────────────────────────────────────────────────
+   Rocq Theorem                           │ Design property (R18-a)
+   ───────────────────────────────────────┼──────────────────────────────────
+   transferee_is_the_purse_of_the_        │ the transferee of A5 is the purse
+     opened_region                        │   of the region the body opens
+   kind_stack_has_no_transferee           │ a stack whose signature names a
+                                          │   kind opens no region and has no
+                                          │   transferee (F:502, D42)
+   rev_stack_keeps_its_transferee         │ a REV stack keeps its transferee
+   signed_body_keeps_its_transferee       │ a signed body that is not a stack
+                                          │   keeps its transferee
+   nc_kind_signature_refuses_every_       │ control: the kind signature as
+     kind_stack                           │   the transferee (today): A5
+                                          │   refuses every kind stack
+   nc_every_stack_skipped_passes_an_      │ control: A5 skipped for every
+     unfunded_rev_stack                   │   stack (own_seal): an unfunded
+                                          │   REV stack passes
+   Rust correspondence (the code lane of R-18, the ca-canary merge of
+   2026-12-01): signature_names_a_kind is signature_names_a_kind of
+   rholang/src/rust/interpreter/accounting/rev_stack/kind.rs (:95-106);
+   split_kind_elements is split_kind (reduce.rs:451-484), whose partition
+   takes that predicate (:464); opens_region is the kind branch of
+   eval_cost_signed_term (reduce.rs:3481-3537), before the owner check and
+   the signed region (:3538); transferee_of is comm_transferee
+   (accounting/owner_funding.rs:4792-4858), whose test of a stack that
+   names a kind follows the substitution and precedes the Unit and client
+   test (:4847-4851); transferee_every_stack_skipped is the stack test of
+   own_seal (accounting/firing.rs:399-437).
+
    Formulations rejected before any proof attempt (reasoned):
    - A Rule 2 share of charge / n with a remainder: the meter counts the
      share of a compound region in leaf units, one per atom, so the share is
@@ -66,6 +130,21 @@
      The control refutes the capped max-min split instead, the split that a
      reuse of the monetary allocation would bring.
 
+   Formulations rejected before any proof attempt (DR-139, reasoned):
+   - The discovery loop in Rocq. TLC checks it over complete behaviors in
+     CompoundOwnerAllocation.tla. replay_bit_from_r_matches_play takes the
+     condition of a final pass (a listed vault, or no room) as a premise.
+
+   Formulations rejected before any proof attempt (R-18, reasoned):
+   - A transferee for a stack whose signature names two kinds: the reducer
+     refuses the body (split_kind), so it opens no region, and
+     signature_names_a_kind gives it no transferee either.
+   - The budgets of the purses as computed values: the control takes the
+     budget of an unlisted purse in play (unlisted_budget PlayRule, SA8) as
+     a premise for the purse of a private name and for the vault of a
+     compound with such an atom. A listed purse of a private name is
+     outside the control, which concerns the purses that no table lists.
+
    Proof steps that failed in this development (attempted):
    - Nat.leb_le, Nat.leb_gt and Nat.mul_add_distr_r are not in scope with
      Lia and Lists.List alone. The G3 section imports Arith.PeanoNat.
@@ -73,6 +152,8 @@
      eqn:owned also rewrites the hypothesis of the Forall to
      true = true -> ... . Applying it to owned then fails, and applying it
      to eq_refl succeeds.
+   - DR-139: the notations && and || are not in scope in this module, so
+     the S3-U definitions use andb and orb.
    ═══════════════════════════════════════════════════════════════════════════ *)
 
 From Stdlib Require Import Lia Lists.List.
@@ -567,6 +648,40 @@ Qed.
    Section 8: G3 (DR-135) — the owner share of a compound owner
    ═══════════════════════════════════════════════════════════════════════════
 
+   Changed by the ca-canary merge of 2026-11-25 (DR-139, step 5, K7):
+   design S3 of step 5 replaces Rule 3 (f1r3lang-cost-accounting.tex,
+   F:297: "A wallet located at the compound signature itself pays once if
+   it holds REV at the start of the block; otherwise each component pays").
+   A compound owner s_1 ⊗ ... ⊗ s_n pays its share of a COMM in one of two
+   ways, and never in part. The way depends only on its joint wallet at the
+   pre-state R of the block:
+     Rule 3: the joint wallet holds REV at R (it is funded). The vault pays
+             one part, share / n, once, if it fits. Otherwise the share is
+             a shortfall. A funded vault never falls back to Rule 2.
+     Rule 2: the joint wallet holds no REV at R. Each atom purse pays
+             share / n, if every atom purse fits. Otherwise the share is a
+             shortfall.
+   A shortfall draws nothing (Option 2 of G3). The meter counts the share
+   of a compound region in leaf units, one per atom
+   (native_phlo_rules/execution.rs), so the share is n * b for a per-atom
+   share b, and one part is b (share_part_is_per_atom).
+
+   Literate form of the draw under S3 (owner_compound_draw_s3):
+     ⟨draw of a compound owner under S3⟩ ≡
+       b ← share / n
+       if the joint wallet holds REV at R:   -- Rule 3, once
+         if b ≤ vault:
+           draw b from the vault
+         else:
+           draw nothing                      -- a shortfall
+       else if every atom purse holds b:     -- Rule 2, the split tokens
+         draw b from each atom purse
+       else:
+         draw nothing                        -- a shortfall
+
+   The text before S3 follows. It describes the rule that
+   owner_compound_draw keeps for the controls. It was:
+
    Design v2 R4 and amendment A3 (P1 sec:rewrites, Rules 2 and 3): a
    compound owner s_1 ⊗ ... ⊗ s_n pays its share of a COMM in one of two
    ways, and never in part.
@@ -606,10 +721,35 @@ Inductive owner_draw : Type :=
 | AtomsPay (atom_draws : list nat)
 | DoesNotFit.
 
+(* Changed by the ca-canary merge of 2026-11-25 (DR-139, step 5, K7): this
+   is the rule before S3 (design v2 R4 and A3). The controls
+   nc_max_min_share_breaks_rule2 and nc_old_rule3_breaks_s3 use it. *)
 Definition owner_compound_draw
   (vault : nat) (atoms : list nat) (per_atom : nat) : owner_draw :=
   if Nat.leb (owner_charge atoms per_atom) vault
   then VaultPays (owner_charge atoms per_atom)
+  else if forallb (fun balance => Nat.leb per_atom balance) atoms
+       then AtomsPay (map (fun _ => per_atom) atoms)
+       else DoesNotFit.
+
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, K7): the
+   funded predicate of S3. The joint wallet of a compound owner is funded when
+   it holds REV at the pre-state R of the block. This is the gate's predicate,
+   a nonzero balance (casper gate.rs, resolve_joint_wallets; v6/meter.rs,
+   funded_marks). It depends on the balance at R alone. *)
+Definition joint_wallet_funded (balance_at_r : nat) : bool :=
+  negb (Nat.eqb balance_at_r 0).
+
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, K7): the draw
+   of a compound owner under S3 (the compound arm of Allocation::share,
+   owner_funding.rs). [funded] is the funded bit, [vault] and [atoms] are the
+   remaining budgets of the vault and of the atom purses, and [per_atom] is
+   one part, s.amount / s.units (share_part_is_per_atom). *)
+Definition owner_compound_draw_s3
+  (funded : bool) (vault : nat) (atoms : list nat) (per_atom : nat)
+  : owner_draw :=
+  if funded
+  then if Nat.leb per_atom vault then VaultPays per_atom else DoesNotFit
   else if forallb (fun balance => Nat.leb per_atom balance) atoms
        then AtomsPay (map (fun _ => per_atom) atoms)
        else DoesNotFit.
@@ -649,6 +789,13 @@ Proof.
   - constructor; assumption.
 Qed.
 
+(* Changed by the ca-canary merge of 2026-11-25 (DR-139, step 5, K7): the
+   statement is restated for S3. S5-R's part 1 changed Allocation::share:
+   Rule 3 takes one part, s.amount / s.units, once; it applies exactly when
+   the joint wallet holds REV at R and never falls back to Rule 2; Rule 2
+   applies only when the joint wallet holds no REV at R. The statement below
+   describes the rule before S3: the vault pays the whole share, and a vault
+   that cannot pay it falls back to Rule 2 (nc_old_rule3_breaks_s3). It was:
 (* owner_compound_share_exact: the draw of a compound owner is Rule 3 when
    the vault holds the whole share. Otherwise it is Rule 2 when every atom
    purse holds its per-atom share: the atom draws are equal, sum to the
@@ -701,6 +848,272 @@ Proof.
       lia. }
     rewrite vault_check, atoms_check.
     reflexivity.
+Qed.
+*)
+
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, K7): one part
+   of the share of a compound owner, s.amount / s.units, is the per-atom
+   share. The meter counts the share in leaf units, one per atom, so the
+   share is n * b and its units are n. *)
+Lemma share_part_is_per_atom :
+  forall (atoms : list nat) per_atom,
+    atoms <> [] ->
+    owner_charge atoms per_atom / length atoms = per_atom.
+Proof.
+  intros atoms per_atom nonempty.
+  unfold owner_charge.
+  rewrite Nat.mul_comm.
+  apply Nat.div_mul.
+  destruct atoms as [| atom rest]; [exfalso; exact (nonempty eq_refl) |].
+  discriminate.
+Qed.
+
+(* owner_compound_share_exact (S3): when the joint wallet holds REV at R, the
+   vault pays one part, or the share is a shortfall. When the joint wallet
+   holds no REV at R, every atom purse pays one part: the atom draws are
+   equal, sum to the share and never overdraw; or the share is a
+   shortfall. *)
+Theorem owner_compound_share_exact :
+  forall balance_at_r vault atoms per_atom,
+    (0 < balance_at_r ->
+       (per_atom <= vault ->
+          owner_compound_draw_s3 (joint_wallet_funded balance_at_r)
+            vault atoms per_atom = VaultPays per_atom) /\
+       (vault < per_atom ->
+          owner_compound_draw_s3 (joint_wallet_funded balance_at_r)
+            vault atoms per_atom = DoesNotFit)) /\
+    (balance_at_r = 0 ->
+       (Forall (fun balance => per_atom <= balance) atoms ->
+          owner_compound_draw_s3 (joint_wallet_funded balance_at_r)
+            vault atoms per_atom = AtomsPay (map (fun _ => per_atom) atoms) /\
+          admitted_demand_sum (map (fun _ => per_atom) atoms)
+            = owner_charge atoms per_atom /\
+          Forall2 Nat.le (map (fun _ => per_atom) atoms) atoms) /\
+       ((exists balance, In balance atoms /\ balance < per_atom) ->
+          owner_compound_draw_s3 (joint_wallet_funded balance_at_r)
+            vault atoms per_atom = DoesNotFit)).
+Proof.
+  intros balance_at_r vault atoms per_atom.
+  split.
+  - intros funded.
+    assert (bit : joint_wallet_funded balance_at_r = true).
+    { unfold joint_wallet_funded.
+      destruct balance_at_r as [| balance]; [lia | reflexivity]. }
+    unfold owner_compound_draw_s3. rewrite bit.
+    split.
+    + intros fits. apply Nat.leb_le in fits. now rewrite fits.
+    + intros short. apply Nat.leb_gt in short. now rewrite short.
+  - intros unfunded. subst balance_at_r.
+    unfold owner_compound_draw_s3, joint_wallet_funded. cbn [Nat.eqb negb].
+    split.
+    + intros all_fit.
+      assert (atoms_check :
+        forallb (fun balance => Nat.leb per_atom balance) atoms = true)
+        by (apply forallb_le_iff; exact all_fit).
+      rewrite atoms_check.
+      split; [reflexivity |].
+      split; [apply equal_shares_sum |].
+      apply equal_shares_never_overdraw.
+      exact all_fit.
+    + intros [balance [member low]].
+      assert (atoms_check :
+        forallb (fun balance => Nat.leb per_atom balance) atoms = false).
+      { destruct (forallb (fun balance => Nat.leb per_atom balance) atoms)
+          eqn:all_fit; [| reflexivity].
+        apply forallb_le_iff in all_fit.
+        rewrite Forall_forall in all_fit.
+        specialize (all_fit balance member).
+        lia. }
+      rewrite atoms_check.
+      reflexivity.
+Qed.
+
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, K7): Rule 3
+   applies only when the joint wallet holds REV at R, and Rule 2 applies only
+   when it holds none. A funded vault never falls back to Rule 2. *)
+Theorem s3_rule_three_exactly_when_funded :
+  forall balance_at_r vault atoms per_atom draw draws,
+    (owner_compound_draw_s3 (joint_wallet_funded balance_at_r)
+       vault atoms per_atom = VaultPays draw -> 0 < balance_at_r) /\
+    (owner_compound_draw_s3 (joint_wallet_funded balance_at_r)
+       vault atoms per_atom = AtomsPay draws -> balance_at_r = 0).
+Proof.
+  intros balance_at_r vault atoms per_atom draw draws.
+  unfold owner_compound_draw_s3, joint_wallet_funded.
+  destruct balance_at_r as [| balance]; cbn [Nat.eqb negb].
+  - split.
+    + destruct (forallb (fun balance => Nat.leb per_atom balance) atoms);
+        intros contra; discriminate contra.
+    + intros _. reflexivity.
+  - split.
+    + intros _. lia.
+    + destruct (Nat.leb per_atom vault); intros contra; discriminate contra.
+Qed.
+
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, K7): the total
+   that a draw takes, and the pools of one compound owner with their draws:
+   the vault first, then each atom purse. *)
+Definition owner_draw_total (draw : owner_draw) : nat :=
+  match draw with
+  | VaultPays vault_draw => vault_draw
+  | AtomsPay atom_draws => admitted_demand_sum atom_draws
+  | DoesNotFit => 0
+  end.
+
+Definition owner_pools (vault : nat) (atoms : list nat) (draw : owner_draw)
+  : list (nat * nat) :=
+  match draw with
+  | VaultPays vault_draw =>
+      (vault, vault_draw) :: map (fun balance => (balance, 0)) atoms
+  | AtomsPay atom_draws => (vault, 0) :: combine atoms atom_draws
+  | DoesNotFit => (vault, 0) :: map (fun balance => (balance, 0)) atoms
+  end.
+
+Lemma untouched_pools_sums :
+  forall (atoms : list nat),
+    settlement_pre_sum (map (fun balance => (balance, 0)) atoms)
+      = admitted_demand_sum atoms /\
+    settlement_draw_sum (map (fun balance => (balance, 0)) atoms) = 0 /\
+    all_draws_within (map (fun balance => (balance, 0)) atoms).
+Proof.
+  intros atoms.
+  induction atoms as [| atom rest IH]; cbn.
+  - split; [reflexivity |]. split; [reflexivity |]. constructor.
+  - destruct IH as [pre_sum [draw_sum within]].
+    split; [lia |]. split; [lia |].
+    constructor; [cbn; lia | exact within].
+Qed.
+
+Lemma rule2_pools_sums :
+  forall (atoms : list nat) per_atom,
+    Forall (fun balance => per_atom <= balance) atoms ->
+    settlement_pre_sum (combine atoms (map (fun _ => per_atom) atoms))
+      = admitted_demand_sum atoms /\
+    settlement_draw_sum (combine atoms (map (fun _ => per_atom) atoms))
+      = owner_charge atoms per_atom /\
+    all_draws_within (combine atoms (map (fun _ => per_atom) atoms)).
+Proof.
+  intros atoms per_atom fits.
+  unfold owner_charge.
+  induction fits as [| atom rest fits_atom fits_rest IH]; cbn.
+  - split; [reflexivity |]. split; [reflexivity |]. constructor.
+  - destruct IH as [pre_sum [draw_sum within]].
+    split; [lia |]. split; [lia |].
+    constructor; [cbn; lia | exact within].
+Qed.
+
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, K7): the pools
+   of an S3 draw. No pool is overdrawn, the pre-balances are the vault and
+   the atom purses, and the draws sum to the total of the draw: one part
+   under Rule 3, the share under Rule 2 and nothing on a shortfall. *)
+Lemma owner_pools_shape :
+  forall funded vault atoms per_atom,
+    let draw := owner_compound_draw_s3 funded vault atoms per_atom in
+    all_draws_within (owner_pools vault atoms draw) /\
+    settlement_pre_sum (owner_pools vault atoms draw)
+      = vault + admitted_demand_sum atoms /\
+    settlement_draw_sum (owner_pools vault atoms draw)
+      = owner_draw_total draw /\
+    owner_draw_total draw
+      = match draw with
+        | VaultPays _ => per_atom
+        | AtomsPay _ => owner_charge atoms per_atom
+        | DoesNotFit => 0
+        end.
+Proof.
+  intros funded vault atoms per_atom.
+  cbv zeta.
+  pose proof (untouched_pools_sums atoms) as [u_pre [u_draw u_within]].
+  unfold owner_compound_draw_s3.
+  destruct funded.
+  - destruct (Nat.leb per_atom vault) eqn:fits.
+    + apply Nat.leb_le in fits.
+      cbn [owner_pools owner_draw_total settlement_pre_sum
+           settlement_draw_sum].
+      split; [constructor; [cbn; lia | exact u_within] |].
+      split; [lia |]. split; lia.
+    + cbn [owner_pools owner_draw_total settlement_pre_sum
+           settlement_draw_sum].
+      split; [constructor; [cbn; lia | exact u_within] |].
+      split; [lia |]. split; lia.
+  - destruct (forallb (fun balance => Nat.leb per_atom balance) atoms)
+      eqn:all_fit.
+    + apply forallb_le_iff in all_fit.
+      pose proof (rule2_pools_sums atoms per_atom all_fit)
+        as [r_pre [r_draw r_within]].
+      cbn [owner_pools owner_draw_total settlement_pre_sum
+           settlement_draw_sum].
+      rewrite equal_shares_sum.
+      split; [constructor; [cbn; lia | exact r_within] |].
+      split; [lia |]. split; lia.
+    + cbn [owner_pools owner_draw_total settlement_pre_sum
+           settlement_draw_sum].
+      split; [constructor; [cbn; lia | exact u_within] |].
+      split; [lia |]. split; lia.
+Qed.
+
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, K7):
+   conservation and exactness of S3. With the bit of the joint wallet at R,
+   the draw never overdraws a pool, the post-balances and the draws sum to
+   the pre-balances (multi_settlement_conserves), and the draw takes exactly
+   one part under Rule 3, exactly the share under Rule 2 and nothing on a
+   shortfall. *)
+Theorem owner_compound_s3_conserves :
+  forall balance_at_r vault atoms per_atom,
+    let draw := owner_compound_draw_s3 (joint_wallet_funded balance_at_r)
+                  vault atoms per_atom in
+    let pools := owner_pools vault atoms draw in
+    all_draws_within pools /\
+    settlement_pre_sum pools = vault + admitted_demand_sum atoms /\
+    settlement_post_sum pools + settlement_draw_sum pools
+      = vault + admitted_demand_sum atoms /\
+    settlement_draw_sum pools = owner_draw_total draw /\
+    owner_draw_total draw
+      = match draw with
+        | VaultPays _ => per_atom
+        | AtomsPay _ => owner_charge atoms per_atom
+        | DoesNotFit => 0
+        end.
+Proof.
+  intros balance_at_r vault atoms per_atom.
+  cbv zeta.
+  pose proof (owner_pools_shape (joint_wallet_funded balance_at_r)
+                vault atoms per_atom) as shape.
+  cbv zeta in shape.
+  destruct shape as [within [pre_sum [draw_sum total]]].
+  split; [exact within |].
+  split; [exact pre_sum |].
+  split.
+  - rewrite <- pre_sum. apply multi_settlement_conserves. exact within.
+  - split; [exact draw_sum | exact total].
+Qed.
+
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, K7): the
+   control. The rule before S3 (owner_compound_draw) breaks the new statement
+   for a funded vault: the vault pays the whole share, 2 parts, where S3
+   takes one part; and a funded vault that cannot pay the whole share falls
+   back to Rule 2, where S3 makes the share a shortfall. *)
+Theorem nc_old_rule3_breaks_s3 :
+  let atoms := [1; 1] in
+  joint_wallet_funded 1 = true /\
+  owner_compound_draw 2 atoms 1 = VaultPays 2 /\
+  owner_compound_draw_s3 (joint_wallet_funded 1) 2 atoms 1 = VaultPays 1 /\
+  owner_compound_draw 0 atoms 1 = AtomsPay [1; 1] /\
+  owner_compound_draw_s3 (joint_wallet_funded 1) 0 atoms 1 = DoesNotFit /\
+  ~ (forall vault,
+       owner_compound_draw vault atoms 1
+         = owner_compound_draw_s3 (joint_wallet_funded 1) vault atoms 1).
+Proof.
+  cbv zeta.
+  split; [reflexivity |].
+  split; [reflexivity |].
+  split; [reflexivity |].
+  split; [reflexivity |].
+  split; [reflexivity |].
+  intros same.
+  specialize (same 2).
+  vm_compute in same.
+  discriminate same.
 Qed.
 
 Lemma singleton_cells_atoms :
@@ -767,6 +1180,660 @@ Proof.
   split; [reflexivity |].
   simpl.
   discriminate.
+Qed.
+
+(* ─── S3-U and A5: the funded bit of a listed or unlisted vault ─────────────
+
+   Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, S3-U and A5).
+   Allocation::share (owner_funding.rs:1778-1819) takes the funded bit of a
+   share from the binding. Before S3-U the bit is a mark of the owner table,
+   and only a listed purse has a mark (owner_funding.rs:602-612, :809-812).
+   So when the table has no room, an unlisted vault whose joint wallet holds
+   REV at R falls back to Rule 2 (owner_funding.rs:1206-1219). S3-U (S5-R's
+   S3-U design, B1 and B2) gives every vault, listed or unlisted, the bit "the
+   joint wallet holds REV at R", from R alone. The model of one compound
+   share:
+   - unlisted_budget: the budget of an unlisted purse (Allocation::budget,
+     owner_funding.rs:997-1015; SA8): the unbounded budget under Lenient
+     with room, else 0;
+   - compound_share: the compound arm of Allocation::share, with the funded
+     bit as a parameter;
+   - vault_bit: the bit of S3-U. A listed vault has its mark, which casper
+     computes from R (v6/meter.rs, funded_marks). An unlisted vault has the
+     read of the source: at R (PreStateR), or, in the control, in the
+     evaluating store, which holds the earlier writes of the block
+     (EvaluatingStore);
+   - transferee_test_or and transferee_test_s3u: A5 (transferee_funded,
+     owner_funding.rs:1904-1918), today and under S3-U.
+   The TLA+ model CompoundOwnerAllocation.tla checks the same rules over the
+   discovery passes of play and the replay. *)
+
+Inductive unlisted_rule : Type :=
+| PlayRule
+| StrictRule
+| LenientRule.
+
+(* The budget of an unlisted purse. Play also notes the purse when the table
+   has room. *)
+Definition unlisted_budget
+  (rule : unlisted_rule) (room_free : bool) (unbounded : nat) : nat :=
+  match rule, room_free with
+  | LenientRule, true => unbounded
+  | _, _ => 0
+  end.
+
+(* The remaining budget of the vault in one allocation: the budget of the
+   table for a listed vault, else unlisted_budget. *)
+Definition vault_budget (listed : bool) (table_budget : nat)
+  (rule : unlisted_rule) (room_free : bool) (unbounded : nat) : nat :=
+  if listed then table_budget else unlisted_budget rule room_free unbounded.
+
+(* The compound arm of Allocation::share: a share with the funded bit takes
+   one part from the vault or is a shortfall; otherwise an unlisted vault
+   that can pay one part pays it; otherwise Rule 2. *)
+Definition compound_share (bit listed : bool) (vault : nat)
+  (atoms : list nat) (per_atom : nat) : owner_draw :=
+  if bit
+  then if Nat.leb per_atom vault then VaultPays per_atom else DoesNotFit
+  else if andb (negb listed) (Nat.leb per_atom vault)
+       then VaultPays per_atom
+       else if forallb (fun balance => Nat.leb per_atom balance) atoms
+            then AtomsPay (map (fun _ => per_atom) atoms)
+            else DoesNotFit.
+
+Inductive bit_source : Type :=
+| PreStateR
+| EvaluatingStore.
+
+(* The funded bit of S3-U. *)
+Definition vault_bit (source : bit_source) (listed : bool)
+  (balance_at_r balance_live : nat) : bool :=
+  if listed
+  then joint_wallet_funded balance_at_r
+  else match source with
+       | PreStateR => joint_wallet_funded balance_at_r
+       | EvaluatingStore => joint_wallet_funded balance_live
+       end.
+
+(* Today's bit: only a listed vault has the mark. *)
+Definition marks_only_bit (listed : bool) (balance_at_r : nat) : bool :=
+  andb listed (joint_wallet_funded balance_at_r).
+
+(* With the source at R, the bit is a function of R alone. *)
+Lemma vault_bit_from_r :
+  forall listed balance_at_r balance_live,
+    vault_bit PreStateR listed balance_at_r balance_live
+      = joint_wallet_funded balance_at_r.
+Proof.
+  intros listed balance_at_r balance_live.
+  unfold vault_bit.
+  destruct listed; reflexivity.
+Qed.
+
+(* FundedNeverRuleTwo. With the bit of S3-U, the share of a vault whose joint
+   wallet holds REV at R is never paid by its atoms: for a listed and an
+   unlisted vault alike, under every rule and room. *)
+Theorem funded_never_rule_two :
+  forall listed balance_at_r balance_live vault atoms per_atom draws,
+    0 < balance_at_r ->
+    compound_share (vault_bit PreStateR listed balance_at_r balance_live)
+      listed vault atoms per_atom <> AtomsPay draws.
+Proof.
+  intros listed balance_at_r balance_live vault atoms per_atom draws funded.
+  rewrite vault_bit_from_r.
+  assert (bit : joint_wallet_funded balance_at_r = true).
+  { unfold joint_wallet_funded.
+    destruct balance_at_r as [| balance]; [lia | reflexivity]. }
+  rewrite bit.
+  unfold compound_share.
+  destruct (Nat.leb per_atom vault); intros contra; cbn in contra;
+    discriminate contra.
+Qed.
+
+(* The allocation of S3-U is the rule S3 for a listed vault, and for an
+   unlisted vault whose budget cannot pay one part: under Play and Strict,
+   and under Lenient with no room, its budget is 0. *)
+Theorem s3u_share_meets_s3 :
+  forall listed balance_at_r balance_live vault atoms per_atom,
+    (listed = true \/ vault < per_atom) ->
+    compound_share (vault_bit PreStateR listed balance_at_r balance_live)
+      listed vault atoms per_atom
+    = owner_compound_draw_s3 (joint_wallet_funded balance_at_r)
+        vault atoms per_atom.
+Proof.
+  intros listed balance_at_r balance_live vault atoms per_atom cases.
+  rewrite vault_bit_from_r.
+  unfold compound_share, owner_compound_draw_s3.
+  destruct (joint_wallet_funded balance_at_r); [reflexivity |].
+  destruct cases as [listed_true | short].
+  - subst listed. reflexivity.
+  - apply Nat.leb_gt in short. rewrite short.
+    destruct listed; reflexivity.
+Qed.
+
+(* The control UnlistedFallsBackToRuleTwo. With today's bit, the share of an
+   unlisted vault whose joint wallet holds REV at R is paid by its atoms
+   under Play and Strict, and under Lenient with no room, where S3-U makes it
+   a shortfall. *)
+Theorem nc_unlisted_falls_back_to_rule_two :
+  forall rule,
+    (rule <> LenientRule ->
+       unlisted_budget rule true 9 = 0) /\
+    unlisted_budget rule false 9 = 0 /\
+    compound_share (marks_only_bit false 1) false
+      (unlisted_budget rule false 9) [1; 1] 1 = AtomsPay [1; 1] /\
+    compound_share (vault_bit PreStateR false 1 0) false
+      (unlisted_budget rule false 9) [1; 1] 1 = DoesNotFit.
+Proof.
+  intros rule.
+  destruct rule; cbn.
+  - split; [intros _; reflexivity |]. repeat split.
+  - split; [intros _; reflexivity |]. repeat split.
+  - split; [intros not_lenient; exfalso; apply not_lenient; reflexivity |].
+    repeat split.
+Qed.
+
+(* A5 today (owner_funding.rs:1913-1916): the vault is positive, or the atoms
+   are not empty and every atom is positive. *)
+Definition transferee_test_or
+  (vault_remaining : nat) (atom_remainings : list nat) : bool :=
+  orb (negb (Nat.eqb vault_remaining 0))
+      (andb (negb (match atom_remainings with [] => true | _ => false end))
+            (forallb (fun remaining => negb (Nat.eqb remaining 0))
+               atom_remainings)).
+
+(* A5 under S3-U: with the funded bit, the vault must be positive; without
+   it, today's test. *)
+Definition transferee_test_s3u (bit : bool)
+  (vault_remaining : nat) (atom_remainings : list nat) : bool :=
+  if bit
+  then negb (Nat.eqb vault_remaining 0)
+  else transferee_test_or vault_remaining atom_remainings.
+
+(* FundedTransfereeNeedsVault. When the joint wallet holds REV at R, a
+   compound transferee passes A5 only with a positive remaining budget of
+   the vault, listed or unlisted. *)
+Theorem funded_transferee_needs_vault :
+  forall listed balance_at_r balance_live vault_remaining atom_remainings,
+    0 < balance_at_r ->
+    transferee_test_s3u (vault_bit PreStateR listed balance_at_r balance_live)
+      vault_remaining atom_remainings = true ->
+    0 < vault_remaining.
+Proof.
+  intros listed balance_at_r balance_live vault_remaining atom_remainings
+    funded passes.
+  rewrite vault_bit_from_r in passes.
+  assert (bit : joint_wallet_funded balance_at_r = true).
+  { unfold joint_wallet_funded.
+    destruct balance_at_r as [| balance]; [lia | reflexivity]. }
+  rewrite bit in passes.
+  unfold transferee_test_s3u in passes.
+  destruct vault_remaining as [| remaining]; cbn in passes;
+    [discriminate passes | lia].
+Qed.
+
+(* When the joint wallet holds no REV at R, A5 keeps today's test. *)
+Theorem unfunded_transferee_keeps_the_or_test :
+  forall listed balance_live vault_remaining atom_remainings,
+    transferee_test_s3u (vault_bit PreStateR listed 0 balance_live)
+      vault_remaining atom_remainings
+    = transferee_test_or vault_remaining atom_remainings.
+Proof.
+  intros listed balance_live vault_remaining atom_remainings.
+  rewrite vault_bit_from_r.
+  reflexivity.
+Qed.
+
+(* The control FundedTransfereePassesByAtoms. Today's test accepts a
+   compound transferee whose joint wallet holds REV at R, with a vault at 0
+   and positive atoms. S3-U refuses it. *)
+Theorem nc_funded_transferee_passes_by_atoms :
+  joint_wallet_funded 1 = true /\
+  transferee_test_or 0 [1; 1] = true /\
+  transferee_test_s3u (vault_bit PreStateR true 1 0) 0 [1; 1] = false /\
+  transferee_test_s3u (vault_bit PreStateR false 1 0) 0 [1; 1] = false.
+Proof.
+  repeat split.
+Qed.
+
+(* ReplayMatchesPlay with the bits of unlisted vaults. Replay re-allocates
+   the final pass of play with the recorded table: a grant with Strict and a
+   refusal with Lenient (budget_trace.rs:395-407, :536-548). In a final pass
+   the vault is listed, or the table has no room: a pass with room that
+   consults an unlisted vault notes it, so it is not final (v6/meter.rs,
+   relist). Then, with the bit from R, the replay of the share and of A5
+   gives the result of play, whatever the evaluating stores of play and of
+   replay hold. *)
+Theorem replay_bit_from_r_matches_play :
+  forall listed balance_at_r live_play live_replay table_budget room_free
+         unbounded replay_rule atoms per_atom vault_remaining
+         atom_remainings,
+    (listed = true \/ room_free = false) ->
+    compound_share (vault_bit PreStateR listed balance_at_r live_replay)
+      listed
+      (vault_budget listed table_budget replay_rule room_free unbounded)
+      atoms per_atom
+    = compound_share (vault_bit PreStateR listed balance_at_r live_play)
+        listed
+        (vault_budget listed table_budget PlayRule room_free unbounded)
+        atoms per_atom /\
+    transferee_test_s3u (vault_bit PreStateR listed balance_at_r live_replay)
+      vault_remaining atom_remainings
+    = transferee_test_s3u (vault_bit PreStateR listed balance_at_r live_play)
+        vault_remaining atom_remainings.
+Proof.
+  intros listed balance_at_r live_play live_replay table_budget room_free
+    unbounded replay_rule atoms per_atom vault_remaining atom_remainings
+    final.
+  rewrite !vault_bit_from_r.
+  split; [| reflexivity].
+  unfold vault_budget.
+  destruct final as [listed_true | no_room].
+  - subst listed. reflexivity.
+  - subst room_free.
+    destruct listed; [reflexivity |].
+    destruct replay_rule; reflexivity.
+Qed.
+
+(* The control ReplayReadsLiveBit. R gives the joint wallet no REV, and an
+   earlier write of the block funds it. The vault is unlisted, the table has
+   no room, and each atom can pay one part. Play reads R and pays by Rule 2.
+   A replay that reads the evaluating store takes the vault as funded, and
+   its Strict re-allocation of the grant is a shortfall. *)
+Theorem nc_replay_reads_live_bit :
+  compound_share (vault_bit PreStateR false 0 1) false
+    (vault_budget false 0 PlayRule false 9) [1; 1] 1 = AtomsPay [1; 1] /\
+  compound_share (vault_bit EvaluatingStore false 0 1) false
+    (vault_budget false 0 StrictRule false 9) [1; 1] 1 = DoesNotFit.
+Proof.
+  split; reflexivity.
+Qed.
+
+(* ─── R-18: the transferee of A5 is the purse of the opened region ──────────
+
+   Added by the ca-canary merge of 2026-11-30 (R-18, the arbitration verdict
+   of 2026-11-30, section 1, R18-a). The models above check a given
+   transferee. This part models how comm_transferee picks it.
+
+   A COMM whose continuation is one signed term runs its body for the
+   signer, and A5 asks the signer to keep a positive budget after the COMM
+   (comm_transferee, owner_funding.rs:4792-4858). The reducer treats a stack
+   body in another way (eval_cost_signed_term, reduce.rs:3481-3537). When
+   the signature of a stack names a kind (stack_kind: a private name mints,
+   and its read-only bundle transfers), the reducer opens no region and
+   runs the mint or the transfer for the incoming authority. A signature
+   with two kinds is refused (split_kind, reduce.rs:451-484), and opens no
+   region either. Only a signature with no kind reaches the owner check and
+   opens a signed region that draws on its seal. F:502 (D42) and r28:676 give
+   the kind of a stack the authority to mint or the kind of a transfer; it
+   names no wallet that pays. So under R18-a the transferee of a stack whose
+   signature names a kind is None (no A5), and every other signed body keeps
+   its transferee.
+
+   The model takes the signature after its substitution, of a body that is
+   one signed term whose signature is neither Unit nor a client lane (the
+   other returns of comm_transferee with no transferee; the test of R18-a
+   comes before the Unit and client test, and both give None):
+   - signature_component: the key of a wallet (a deployer or principal id),
+     a private name (GPrivate), or the read-only bundle of a private name
+     (bundle0);
+   - component_is_kind and signature_names_a_kind: stack_kind of an element,
+     and S5-R's shared predicate (the verdict, required change 2;
+     rev_stack/kind.rs:95-106);
+   - split_kind_elements and opens_region: the reducer's split_kind and the
+     region that the body opens;
+   - component_owner and locate_purses: name_owner (rev_stack/region.rs:
+     14-40; a bundle has no owner) and binding.locate (None for a forgeable
+     signature, one purse, or a compound of atoms);
+   - transferee_today, transferee_of and transferee_every_stack_skipped:
+     today's rule, R18-a, and the wider rule of own_seal (firing.rs:399-437);
+   - a5_passes: transferee_funded (owner_funding.rs:1904-1918): no
+     transferee passes, a forgeable one fails, one purse needs a positive
+     remaining budget, and a compound takes transferee_test_s3u. *)
+
+Inductive signature_component : Type :=
+| KeyComponent (key : nat)
+| PrivateNameComponent (name : nat)
+| PrivateBundleComponent (name : nat).
+
+(* stack_kind: in a stack, a private name is the kind of a mint and its
+   read-only bundle is the kind of a transfer. *)
+Definition component_is_kind (component : signature_component) : bool :=
+  match component with
+  | KeyComponent _ => false
+  | PrivateNameComponent _ => true
+  | PrivateBundleComponent _ => true
+  end.
+
+Definition signature_names_a_kind (components : list signature_component)
+  : bool :=
+  existsb component_is_kind components.
+
+Inductive kind_split : Type :=
+| NoKind
+| OneKind (kind : signature_component) (payers : list signature_component)
+| TwoKinds.
+
+(* split_kind: the kind elements and the payer elements of a signature. *)
+Definition split_kind_elements (components : list signature_component)
+  : kind_split :=
+  match filter component_is_kind components with
+  | [] => NoKind
+  | [kind] =>
+      OneKind kind (filter (fun component => negb (component_is_kind component))
+                      components)
+  | _ => TwoKinds
+  end.
+
+Inductive body_region : Type :=
+| NoRegionOpened
+| RegionOpened (components : list signature_component).
+
+(* The region that a signed body opens (eval_cost_signed_term): a stack
+   whose signature names one kind runs for the incoming authority, and one
+   that names two kinds is refused. Every other signed body opens the region
+   of its signature. *)
+Definition opens_region (is_stack : bool)
+  (components : list signature_component) : body_region :=
+  if is_stack
+  then match split_kind_elements components with
+       | NoKind => RegionOpened components
+       | OneKind _ _ => NoRegionOpened
+       | TwoKinds => NoRegionOpened
+       end
+  else RegionOpened components.
+
+Inductive purse_owner : Type :=
+| KeyOwned (key : nat)
+| NameOwned (name : nat).
+
+(* name_owner: a key owns its wallet, a private name owns an unforgeable
+   wallet, and a bundle has no owner. *)
+Definition component_owner (component : signature_component)
+  : option purse_owner :=
+  match component with
+  | KeyComponent key => Some (KeyOwned key)
+  | PrivateNameComponent name => Some (NameOwned name)
+  | PrivateBundleComponent _ => None
+  end.
+
+Fixpoint component_owners (components : list signature_component)
+  : option (list purse_owner) :=
+  match components with
+  | [] => Some []
+  | component :: rest =>
+      match component_owner component, component_owners rest with
+      | Some owner, Some owners => Some (owner :: owners)
+      | _, _ => None
+      end
+  end.
+
+Inductive transferee_purses : Type :=
+| SinglePurse (owner : purse_owner)
+| CompoundPurses (atoms : list purse_owner).
+
+(* binding.locate: None for a forgeable signature, one purse for one
+   component, else the vault of the atoms and the atoms. *)
+Definition locate_purses (components : list signature_component)
+  : option transferee_purses :=
+  match component_owners components with
+  | Some [owner] => Some (SinglePurse owner)
+  | Some owners => Some (CompoundPurses owners)
+  | None => None
+  end.
+
+(* Today's comm_transferee: the purses of the signature, for every signed
+   body. *)
+Definition transferee_today (is_stack : bool)
+  (components : list signature_component)
+  : option (option transferee_purses) :=
+  Some (locate_purses components).
+
+(* R18-a: no transferee for a stack whose signature names a kind. *)
+Definition transferee_of (is_stack : bool)
+  (components : list signature_component)
+  : option (option transferee_purses) :=
+  if andb is_stack (signature_names_a_kind components)
+  then None
+  else Some (locate_purses components).
+
+(* The wider rule of own_seal: no transferee for every stack. *)
+Definition transferee_every_stack_skipped (is_stack : bool)
+  (components : list signature_component)
+  : option (option transferee_purses) :=
+  if is_stack then None else Some (locate_purses components).
+
+(* The purses of the region that the body opens. *)
+Definition region_transferee (region : body_region)
+  : option (option transferee_purses) :=
+  match region with
+  | NoRegionOpened => None
+  | RegionOpened components => Some (locate_purses components)
+  end.
+
+(* transferee_funded, with the funded bit of S3-U for a compound vault.
+   remaining gives the remaining budget of a purse, and vault_remaining the
+   remaining budget of the vault of the atoms. *)
+Definition a5_passes (bit : bool) (remaining : purse_owner -> nat)
+  (vault_remaining : list purse_owner -> nat)
+  (transferee : option (option transferee_purses)) : bool :=
+  match transferee with
+  | None => true
+  | Some None => false
+  | Some (Some (SinglePurse owner)) => negb (Nat.eqb (remaining owner) 0)
+  | Some (Some (CompoundPurses atoms)) =>
+      transferee_test_s3u bit (vault_remaining atoms) (map remaining atoms)
+  end.
+
+Lemma kind_filter_empty :
+  forall components,
+    filter component_is_kind components = [] <->
+    signature_names_a_kind components = false.
+Proof.
+  unfold signature_names_a_kind.
+  induction components as [| component rest IH]; simpl.
+  - split; intros _; reflexivity.
+  - destruct (component_is_kind component); simpl.
+    + split; intros contra; discriminate contra.
+    + exact IH.
+Qed.
+
+(* TransfereeIsTheRegionPurse. The transferee of R18-a is the purse of the
+   region that the body opens. *)
+Theorem transferee_is_the_purse_of_the_opened_region :
+  forall is_stack components,
+    transferee_of is_stack components
+    = region_transferee (opens_region is_stack components).
+Proof.
+  intros is_stack components.
+  destruct is_stack; [| reflexivity].
+  unfold transferee_of, opens_region, split_kind_elements.
+  destruct (signature_names_a_kind components) eqn:named; simpl.
+  - destruct (filter component_is_kind components) as [| kind [| other more]]
+      eqn:kinds.
+    + apply kind_filter_empty in kinds. rewrite kinds in named.
+      discriminate named.
+    + reflexivity.
+    + reflexivity.
+  - apply kind_filter_empty in named. rewrite named. reflexivity.
+Qed.
+
+(* A stack whose signature names a kind opens no region and has no
+   transferee, so A5 does not apply to it. *)
+Theorem kind_stack_has_no_transferee :
+  forall components,
+    signature_names_a_kind components = true ->
+    opens_region true components = NoRegionOpened /\
+    transferee_of true components = None.
+Proof.
+  intros components named.
+  split.
+  - unfold opens_region, split_kind_elements.
+    destruct (filter component_is_kind components) as [| kind [| other more]]
+      eqn:kinds.
+    + apply kind_filter_empty in kinds. rewrite kinds in named.
+      discriminate named.
+    + reflexivity.
+    + reflexivity.
+  - unfold transferee_of. rewrite named. reflexivity.
+Qed.
+
+(* A REV stack (a stack whose signature names no kind) opens the region of
+   its seal and keeps its transferee. *)
+Theorem rev_stack_keeps_its_transferee :
+  forall components,
+    signature_names_a_kind components = false ->
+    opens_region true components = RegionOpened components /\
+    transferee_of true components = Some (locate_purses components).
+Proof.
+  intros components unnamed.
+  split.
+  - unfold opens_region, split_kind_elements.
+    apply kind_filter_empty in unnamed. rewrite unnamed. reflexivity.
+  - unfold transferee_of. rewrite unnamed. reflexivity.
+Qed.
+
+(* A signed body that is not a stack opens the region of its seal and keeps
+   its transferee, whatever its signature names. *)
+Theorem signed_body_keeps_its_transferee :
+  forall components,
+    opens_region false components = RegionOpened components /\
+    transferee_of false components = Some (locate_purses components).
+Proof.
+  intros components. split; reflexivity.
+Qed.
+
+Lemma owners_of_a_kind_signature :
+  forall components owners,
+    signature_names_a_kind components = true ->
+    component_owners components = Some owners ->
+    exists name, In (NameOwned name) owners.
+Proof.
+  unfold signature_names_a_kind.
+  induction components as [| component rest IH]; intros owners named located.
+  - simpl in named. discriminate named.
+  - simpl in named, located.
+    destruct (component_owner component) as [owner |] eqn:owned;
+      [| discriminate located].
+    destruct (component_owners rest) as [rest_owners |] eqn:rest_located;
+      [| discriminate located].
+    injection located as same_owners. subst owners.
+    destruct component as [key | name | name]; simpl in named, owned.
+    + destruct (IH rest_owners named eq_refl) as [name in_rest].
+      exists name. simpl. right. exact in_rest.
+    + injection owned as same_owner. subst owner.
+      exists name. simpl. left. reflexivity.
+    + discriminate owned.
+Qed.
+
+Lemma forallb_false_of_in :
+  forall (A : Type) (test : A -> bool) (items : list A) (item : A),
+    In item items -> test item = false -> forallb test items = false.
+Proof.
+  intros A test items item.
+  induction items as [| first rest IH]; simpl; intros in_items refused.
+  - destruct in_items.
+  - destruct in_items as [same | in_rest].
+    + subst first. rewrite refused. reflexivity.
+    + rewrite (IH in_rest refused). destruct (test first); reflexivity.
+Qed.
+
+(* A5 refuses a compound transferee whose vault has no remaining budget
+   and one of whose atoms has none, with or without the funded bit. *)
+Lemma s3u_refuses_an_empty_vault_with_an_empty_atom :
+  forall bit atom_remainings,
+    In 0 atom_remainings ->
+    transferee_test_s3u bit 0 atom_remainings = false.
+Proof.
+  intros bit atom_remainings has_empty.
+  unfold transferee_test_s3u, transferee_test_or.
+  destruct bit; [reflexivity |].
+  rewrite (forallb_false_of_in nat (fun remaining => negb (Nat.eqb remaining 0))
+             atom_remainings 0 has_empty eq_refl).
+  destruct atom_remainings; reflexivity.
+Qed.
+
+(* The control KindSignatureAsTransferee (today's rule): the kind signature
+   is the transferee. Then the transferee is not the purse of the region
+   that the body opens. A private name gives an unlisted purse, whose budget
+   in play is 0 (SA8, unlisted_budget PlayRule), and its read-only bundle
+   gives a forgeable transferee. So A5 refuses every kind mint and every
+   kind transfer in a COMM body, and R18-a passes them. The premises give
+   the purse of a private name, and the vault of a compound with such an
+   atom, the budget of an unlisted purse in play. *)
+Theorem nc_kind_signature_refuses_every_kind_stack :
+  (~ forall is_stack components,
+       transferee_today is_stack components
+       = region_transferee (opens_region is_stack components)) /\
+  (forall bit room_free unbounded remaining vault_remaining components,
+     (forall name,
+        remaining (NameOwned name)
+        = unlisted_budget PlayRule room_free unbounded) ->
+     (forall atoms name,
+        In (NameOwned name) atoms ->
+        vault_remaining atoms = unlisted_budget PlayRule room_free unbounded) ->
+     signature_names_a_kind components = true ->
+     a5_passes bit remaining vault_remaining (transferee_today true components)
+       = false /\
+     a5_passes bit remaining vault_remaining (transferee_of true components)
+       = true).
+Proof.
+  split.
+  - intros claim.
+    specialize (claim true [PrivateNameComponent 7]).
+    simpl in claim. discriminate claim.
+  - intros bit room_free unbounded remaining vault_remaining components
+      name_budget vault_budget_of named.
+    split.
+    + unfold transferee_today.
+      destruct (locate_purses components) as [purses |] eqn:located;
+        [| reflexivity].
+      unfold locate_purses in located.
+      destruct (component_owners components) as [owners |] eqn:owned;
+        [| discriminate located].
+      destruct (owners_of_a_kind_signature components owners named owned)
+        as [name in_owners].
+      destruct owners as [| owner [| other more]].
+      * destruct in_owners.
+      * injection located as same_purses. subst purses.
+        destruct in_owners as [same | []]. subst owner.
+        unfold a5_passes. rewrite name_budget. reflexivity.
+      * injection located as same_purses. subst purses.
+        unfold a5_passes.
+        rewrite (vault_budget_of _ name in_owners).
+        change (unlisted_budget PlayRule room_free unbounded) with 0.
+        apply s3u_refuses_an_empty_vault_with_an_empty_atom.
+        assert (empty : remaining (NameOwned name) = 0).
+        { rewrite name_budget. reflexivity. }
+        rewrite <- empty. apply in_map. exact in_owners.
+    + unfold transferee_of. rewrite named. reflexivity.
+Qed.
+
+(* The control EveryStackSkipped (the wider rule of own_seal): A5 is
+   skipped for every stack. A REV stack under the key of a seal whose purse
+   has no remaining budget then passes A5, while its region draws on that
+   seal. R18-a refuses it. *)
+Theorem nc_every_stack_skipped_passes_an_unfunded_rev_stack :
+  (~ forall is_stack components,
+       transferee_every_stack_skipped is_stack components
+       = region_transferee (opens_region is_stack components)) /\
+  (forall bit remaining vault_remaining key,
+     remaining (KeyOwned key) = 0 ->
+     a5_passes bit remaining vault_remaining
+       (transferee_every_stack_skipped true [KeyComponent key]) = true /\
+     opens_region true [KeyComponent key] = RegionOpened [KeyComponent key] /\
+     a5_passes bit remaining vault_remaining
+       (transferee_of true [KeyComponent key]) = false).
+Proof.
+  split.
+  - intros claim.
+    specialize (claim true [KeyComponent 1]).
+    simpl in claim. discriminate claim.
+  - intros bit remaining vault_remaining key unfunded.
+    split; [reflexivity |].
+    split; [reflexivity |].
+    unfold a5_passes, transferee_of. simpl.
+    rewrite unfunded. reflexivity.
 Qed.
 
 (* ═══════════════════════════════════════════════════════════════════════════

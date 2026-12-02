@@ -343,28 +343,80 @@ fn signed_join_rejects_a_lollipop_clause_signature() {
     );
 }
 
-// Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT): the pinned parser
-// reads a declared per-firing phlo limit `{% P %}[ s ; n ]` (Decision 127).
-// This node does not enforce firing limits yet, so the normalizer refuses
-// every signed term that declares one, at any depth.
+// Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the normalizer keeps a
+// declared limit on its signed term (F:365), so the test checks the kept limit. It was:
+// // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT): the pinned parser
+// // reads a declared per-firing phlo limit `{% P %}[ s ; n ]` (Decision 127).
+// // This node does not enforce firing limits yet, so the normalizer refuses
+// // every signed term that declares one, at any depth.
+// #[test]
+// fn a_declared_firing_limit_fails_closed() {
+//     for (source, declared) in [
+//         (r#"{% Nil %}[ s ; 5000 ]"#, 5000),
+//         (r#"{% @"r"!(42) %}[ a (*) b ; 1 ]"#, 1),
+//         (r#"{% {% Nil %}[ t ; 7 ] %}[ s ]"#, 7),
+//         (r#"new x in { {% x!(0) %}[ x ; 0 ] }"#, 0),
+//     ] {
+//         let error = Compiler::source_to_adt(source).expect_err("a declared limit is refused");
+//         assert!(
+//             matches!(
+//                 error,
+//                 crate::rust::interpreter::errors::InterpreterError::DeclaredFiringLimitUnsupported {
+//                     limit
+//                 } if limit == declared
+//             ),
+//             "{source}: {error:?}"
+//         );
+//     }
+//     Compiler::source_to_adt(r#"{% Nil %}[ s ]"#).expect("a signed term without a limit compiles");
+// }
 #[test]
-fn a_declared_firing_limit_fails_closed() {
+fn a_declared_firing_limit_is_kept() {
     for (source, declared) in [
-        (r#"{% Nil %}[ s ; 5000 ]"#, 5000),
-        (r#"{% @"r"!(42) %}[ a (*) b ; 1 ]"#, 1),
-        (r#"{% {% Nil %}[ t ; 7 ] %}[ s ]"#, 7),
-        (r#"new x in { {% x!(0) %}[ x ; 0 ] }"#, 0),
+        (r#"{% Nil %}[ s ; 5000 ]"#, vec![Some(5000)]),
+        (r#"{% @"r"!(42) %}[ a (*) b ; 1 ]"#, vec![Some(1)]),
+        (r#"{% {% Nil %}[ t ; 7 ] %}[ s ]"#, vec![Some(7)]),
+        (r#"{% {% Nil %}[ t ; 7 ] %}[ s ; 9 ]"#, vec![Some(7)]),
+        (r#"{% {% Nil %}[ t ] %}[ s ; 9 ]"#, vec![None]),
+        (r#"new x in { {% x!(0) %}[ x ; 0 ] }"#, vec![Some(0)]),
+        (r#"{% Nil %}[ s ]"#, vec![None]),
+        (r#"{% for (@y <- @"c") { Nil } %}[ s ; 3 ]"#, vec![
+            Some(3),
+            Some(3),
+        ]),
+        (r#"{% for (@y <- @"c") { Nil } %}[ a -o b ; 4 ]"#, vec![
+            Some(4),
+            Some(4),
+        ]),
+        (
+            r#"{% for (@y <- @"c") { {% Nil %}[ t ; 2 ] } %}[ s ; 8 ]"#,
+            vec![Some(8), Some(2)],
+        ),
     ] {
-        let error = Compiler::source_to_adt(source).expect_err("a declared limit is refused");
-        assert!(
-            matches!(
-                error,
-                crate::rust::interpreter::errors::InterpreterError::DeclaredFiringLimitUnsupported {
-                    limit
-                } if limit == declared
-            ),
-            "{source}: {error:?}"
-        );
+        let par = Compiler::source_to_adt(source).expect("a declared limit compiles");
+        assert_eq!(signed_term_limits(&par), declared, "{source}");
     }
-    Compiler::source_to_adt(r#"{% Nil %}[ s ]"#).expect("a signed term without a limit compiles");
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the firing limits of the
+/// signed terms of `par`, in pre-order, through `new` bodies, receive bodies and signed bodies.
+fn signed_term_limits(par: &Par) -> Vec<Option<u64>> {
+    let mut limits = Vec::new();
+    let mut pending = vec![par];
+    while let Some(par) = pending.pop() {
+        let mut children =
+            Vec::with_capacity(par.cost_signed_terms.len() + par.news.len() + par.receives.len());
+        for term in &par.cost_signed_terms {
+            limits.push(term.firing_limit);
+            children.extend(term.body.as_ref());
+        }
+        children.extend(par.news.iter().filter_map(|new| new.p.as_ref()));
+        children.extend(
+            par.receives
+                .iter()
+                .filter_map(|receive| receive.body.as_ref()),
+        );
+        pending.extend(children.into_iter().rev());
+    }
+    limits
 }

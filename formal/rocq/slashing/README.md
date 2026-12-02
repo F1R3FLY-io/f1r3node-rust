@@ -3,7 +3,7 @@
 This directory contains the kernel-checked formal verification of the slashing
 logic. The headline result is `main_slashing_algorithm_correct`: every detected
 admissible/ignorable equivocation leads to bond zeroing, witness recording,
-fork-choice exclusion, and stake transfer to the Coop vault, under all
+fork-choice exclusion, and stake transfer to the compute wallet (the Coop vault before DR-139 item 13), under all
 documented bug fixes. The companion mathematical exposition lives in
 `docs/casper/theory/slashing/slashing-verification.md`; this README is a quick
 operator's guide.

@@ -479,37 +479,12 @@ async fn a_fresh_offered_envelope_is_listed_as_pending() {
     assert_eq!(lookup_id(&snapshot.deploys[0].0), offer.sig.as_ref());
 }
 
-/// An offered envelope in both pools is listed once, as rejected, as dev
-/// lists a legacy deploy in both pools.
-#[tokio::test]
-async fn an_offered_envelope_in_both_pools_is_listed_once_as_rejected() {
-    let ctx = TestContext::new().await;
-    let nodes = TestNode::create_network(ctx.genesis.clone(), 1, None, None, None, None)
-        .await
-        .unwrap();
-    let engine_cell = create_engine_cell(&nodes[0]).await;
-    let offer = offered("@1!(1)", construct_deploy::DEFAULT_SEC.clone());
-    assert!(nodes[0]
-        .casper
-        .deploy_storage
-        .add_envelope_if_absent(&offer.envelope)
-        .expect("add fresh envelope"));
-    nodes[0]
-        .casper
-        .rejected_deploy_buffer
-        .lock()
-        .expect("rejected buffer lock")
-        .add_envelopes(std::slice::from_ref(&offer.envelope))
-        .expect("buffer the envelope");
-
-    let snapshot = BlockAPI::list_pending_deploys(&engine_cell, None)
-        .await
-        .expect("snapshot");
-
-    assert_eq!(snapshot.deploys.len(), 1, "the envelope is listed once");
-    assert!(snapshot.deploys[0].1, "the buffered envelope is rejected");
-    assert_eq!(lookup_id(&snapshot.deploys[0].0), offer.sig.as_ref());
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// `an_offered_envelope_in_both_pools_is_listed_once_as_rejected`, which writes an envelope into the
+// envelope table of the rejected-deploy buffer and expects the listing to report it as rejected.
+// Offered recovery was the only writer of that table, and the listing no longer reads it
+// (block_admission.rs, review F5). Restore:
+// git show 14b867d52:casper/tests/api/pending_deploys_test.rs | sed -n '482,512p'
 
 /// The deployer filter matches the primary signer of an offered envelope.
 #[tokio::test]

@@ -31,6 +31,9 @@ fn trace_limits() -> NativeBudgetTraceLimits {
 
 fn attempt(id: u64, charge: u64, granted: bool) -> NativeBudgetAttempt {
     NativeBudgetAttempt {
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+        scope: None,
+        firing: None,
         occurrence: NativeBudgetOccurrence {
             session: [1; 32],
             path: fixture_path(id),
@@ -315,12 +318,16 @@ fn loom_parallel_replay_keeps_the_checked_decisions_and_usage() {
 /// (SA1). A region that differs only in its price or its caller is another
 /// region, with another hash, so replay rejects the forged observation and
 /// still accepts the recorded one.
+///
+/// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a region has no caller, so
+/// the two changes are its price.
 #[test]
 fn observation_equality_sees_the_price() {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 
-    use models::rhoapi::CostCaller;
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+    // use models::rhoapi::CostCaller;
 
     let hash = |region: &CostRegion| {
         let mut hasher = DefaultHasher::new();
@@ -334,7 +341,9 @@ fn observation_equality_sees_the_price() {
         let mut checked = contract
             .check_budget_trace([1; 32], rows.clone(), trace_limits())
             .unwrap();
-        for change in 0..4 {
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+        // for change in 0..4 {
+        for change in 0..2 {
             let mut altered = rows[0].observation.as_ref().clone();
             let region = &mut altered.authority.regions[0];
             match change {
@@ -351,25 +360,28 @@ fn observation_equality_sees_the_price() {
                             .expect("the test price is below the maximum"),
                     )
                 }
-                1 => region.price = stored_price_bytes(U256::MAX),
-                2 => {
-                    region.caller = Some(CostCaller {
-                        signature: None,
-                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caller price
-                        // is stored as 32 bytes (D4).
-                        // price: 0,
-                        price: stored_price_bytes(U256::ZERO),
-                    })
-                }
-                _ => {
-                    region.caller = Some(CostCaller {
-                        signature: region.signature.clone(),
-                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caller price
-                        // is stored as 32 bytes (D4).
-                        // price: 1,
-                        price: stored_price_bytes(U256::ONE),
-                    })
-                }
+                // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): a region has
+                // no caller, so the second change is the largest price. It was:
+                // 1 => region.price = stored_price_bytes(U256::MAX),
+                // 2 => {
+                //     region.caller = Some(CostCaller {
+                //         signature: None,
+                //         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caller price
+                //         // is stored as 32 bytes (D4).
+                //         // price: 0,
+                //         price: stored_price_bytes(U256::ZERO),
+                //     })
+                // }
+                // _ => {
+                //     region.caller = Some(CostCaller {
+                //         signature: region.signature.clone(),
+                //         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caller price
+                //         // is stored as 32 bytes (D4).
+                //         // price: 1,
+                //         price: stored_price_bytes(U256::ONE),
+                //     })
+                // }
+                _ => region.price = stored_price_bytes(U256::MAX),
             }
             assert_ne!(altered.authority.regions[0], recorded, "change {change}");
             assert_ne!(
@@ -440,11 +452,14 @@ mod owner_fold {
         let entries = budget
             .map(|budget| {
                 (custody(&owner()), OwnerTableEntry {
-                    signature: owner(),
+                    // Changed by the ca-canary merge of 2026-11-28 (group C, option G; C1
+                    // owner-table switch): the entry has no signature and a funded byte of
+                    // false. It was: `signature: owner(),`
                     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budget is a U256
                     // token amount; the helper keeps its u64 budget and widens it.
                     // budget,
                     budget: U256::from_u64(budget),
+                    funded: false,
                 })
             })
             .into_iter()
@@ -689,6 +704,10 @@ mod owner_fold {
     /// room, a granted refusal, a refused COMM attempt, and any refusal
     /// without owner funding. With a full table an unlisted purse has budget
     /// 0, so its refusal stands.
+    /// (Changed by the ca-canary merge of 2026-11-28, group C, option G, rev2 F10 common part item
+    /// 2: the fold checks a refusal with Play-0, so the refusal of an unlisted purse stands with
+    /// room too, and a replay binding collects the purse into C_U, which the end check rejects
+    /// while the table has room.)
     #[test]
     fn fold_rejects_an_owner_refusal_without_shortfall() {
         with_contract([0, 1, 0, 0], 100, 100, OWNER_PRICE, |contract| {
@@ -699,10 +718,26 @@ mod owner_fold {
             ));
             fold(&contract, vec![refusal.clone()], Some(&binding(Some(7), 1)))
                 .expect("a budget of 7 cannot pay 8");
-            assert!(matches!(
-                fold(&contract, vec![refusal.clone()], Some(&binding(None, 1))),
-                Err(NativeBudgetTraceError::Decision)
-            ));
+            // Changed by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 common part
+            // item 2): with room, Play-0 gives the unlisted purse 0, so the refusal stands and a
+            // replay binding collects the purse into C_U. It was:
+            // assert!(matches!(
+            //     fold(&contract, vec![refusal.clone()], Some(&binding(None, 1))),
+            //     Err(NativeBudgetTraceError::Decision)
+            // ));
+            let replayed = binding(None, 1).with_replay_log();
+            fold(&contract, vec![refusal.clone()], Some(&replayed))
+                .expect("Play-0 gives the unlisted purse 0");
+            assert_eq!(
+                replayed
+                    .replay_log()
+                    .expect("a replay binding has a log")
+                    .take_consulted()
+                    .into_keys()
+                    .collect::<Vec<_>>(),
+                vec![custody(&owner())],
+                "the refused unlisted purse is collected into C_U"
+            );
             fold(&contract, vec![refusal.clone()], Some(&binding(None, 0)))
                 .expect("a full table gives an unlisted purse 0");
             assert!(matches!(

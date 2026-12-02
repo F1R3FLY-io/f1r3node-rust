@@ -104,6 +104,10 @@ pub fn classify_errors(
             | BundlePermissionError(_)
             | ValueTypeError(_)
             | BitmaskBitsCleared { .. }
+            // Added by the ca-canary merge of 2026-11-25 (dev a194cd52b): the
+            // nesting depth of a value depends only on the user's term.
+            | NestingLimitExceeded { .. }
+            | RSpaceError(SpaceError::NestingLimitExceeded { .. })
             | TermStructureError(_) => (Some(PhloFailure::User), None),
             OutOfPhlogistonsError | RSpaceError(SpaceError::OutOfPhlogistons) => {
                 (Some(PhloFailure::Certificate), None)
@@ -113,6 +117,16 @@ pub fn classify_errors(
             SignedLimitExhausted | RSpaceError(SpaceError::SignedLimitExhausted) => {
                 (Some(PhloFailure::User), None)
             }
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): a term
+            // whose evidence crosses an existing evidence limit fails its run; the recording names
+            // the refused event, and replay checks it (DR-128: an explicit class, no default).
+            RecordingLimitExceeded | RSpaceError(SpaceError::RecordingLimitExceeded) => {
+                (Some(PhloFailure::User), None)
+            }
+            // Added by the ca-canary merge of 2026-11-25 (FX-19, Decision 132):
+            // a firing over the bound that its seal declares fails the run. The
+            // bound is part of the user's term, as the signed limit is (DR-113).
+            FiringExhausted => (Some(PhloFailure::User), None),
             RSpaceError(_)
             | BugFoundError(_)
             | UndefinedRequiredProtobufFieldError(_)
@@ -157,10 +171,13 @@ pub fn classify_errors(
             | ReceiveOnSameChannelsError { .. }
             | UnexpectedNameContext { .. }
             | UnexpectedReuseOfNameContextFree { .. }
-            | IllegalArgumentError(_)
-            // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT): a refusal
-            // of the normalizer, as `NormalizerError` is.
-            | DeclaredFiringLimitUnsupported { .. } => (Some(PhloFailure::Unclassified), None),
+            // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the variant
+            // `DeclaredFiringLimitUnsupported` is disabled, so the arm ends here. It was:
+            // | IllegalArgumentError(_)
+            // // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT): a refusal
+            // // of the normalizer, as `NormalizerError` is.
+            // | DeclaredFiringLimitUnsupported { .. } => (Some(PhloFailure::Unclassified), None),
+            | IllegalArgumentError(_) => (Some(PhloFailure::Unclassified), None),
         };
         if let Some(failure) = failure {
             result = result.union(EvaluationFailureSummary::single(failure));

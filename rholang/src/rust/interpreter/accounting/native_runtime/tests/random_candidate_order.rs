@@ -24,6 +24,9 @@ use rspace_plus_plus::rspace::trace::event::Event;
 use tokio::sync::RwLock;
 
 use super::*;
+// Added by the ca-canary merge of 2026-11-28 (S5a, C-1): the evidence limits of a test whose
+// subject is not the evidence limit.
+use crate::rust::interpreter::accounting::native_runtime::evidence::EvidenceUse;
 use crate::rust::interpreter::compiler::compiler::Compiler;
 use crate::rust::interpreter::external_services::ExternalServices;
 use crate::rust::interpreter::matcher::r#match::Matcher;
@@ -218,6 +221,16 @@ struct Agreement {
     journal: Vec<String>,
 }
 
+/// Added by the ca-canary merge of 2026-11-28 (S5a, C-1): `native_agreement_under` under the
+/// shared evidence limits.
+async fn native_agreement(
+    term: &str,
+    limit: u64,
+    path_segments: usize,
+) -> Result<Agreement, String> {
+    native_agreement_under(term, limit, path_segments, None).await
+}
+
 /// Added by DR-132 (P-1): the body of `native_session_agreement`, with a phlo
 /// limit and a path-segment limit for play and for both replays.
 // Changed by DR-132 (P-1, review m7): the mode for a term that exhausts its
@@ -228,15 +241,29 @@ struct Agreement {
 //     path_segments: usize,
 //     failing: bool,
 // ) -> Result<Agreement, String> {
-async fn native_agreement(
+// Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the caller gives the evidence limits
+// (`native_agreement` keeps the shared ones). It was:
+// async fn native_agreement(
+//     term: &str,
+//     limit: u64,
+//     path_segments: usize,
+// ) -> Result<Agreement, String> {
+async fn native_agreement_under(
     term: &str,
     limit: u64,
     path_segments: usize,
+    evidence: Option<EvidenceUse>,
 ) -> Result<Agreement, String> {
     let settings = || {
         let mut settings = config(limit, WEIGHTS);
         settings.limits.path_segments = path_segments;
-        settings
+        // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the evidence limits of the
+        // caller. It was:
+        // settings
+        match evidence {
+            Some(evidence) => settings.with_evidence_limits(evidence),
+            None => settings,
+        }
     };
     let parsed = Compiler::source_to_adt(term).map_err(|error| format!("parse: {error}"))?;
     let mut stores = InMemoryStoreManager::new();
@@ -707,7 +734,18 @@ fn racing_native_play_agrees_with_native_replay() {
         // }
         for (name, term, path_segments) in &families {
             for run in 0..P1_RUNS {
-                match runtime.block_on(native_agreement(term, P1_LIMIT, *path_segments)) {
+                // Changed by the ca-canary merge of 2026-11-28 (S5a, C-1): the subject is the
+                // agreement of racing play and native replay, the chain of 2,048 levels included,
+                // not the evidence limits, so the runs have no evidence limits (coordinator ruling
+                // C-1 of 14:56 UTC); trep session/operations/tests/limits/potential_parts.rs
+                // covers the refusal at the crossing. It was:
+                // match runtime.block_on(native_agreement(term, P1_LIMIT, *path_segments)) {
+                match runtime.block_on(native_agreement_under(
+                    term,
+                    P1_LIMIT,
+                    *path_segments,
+                    Some(EvidenceUse::UNBOUNDED),
+                )) {
                     Ok(agreement) => {
                         orders
                             .entry(name.clone())

@@ -5,7 +5,9 @@ use std::future::Future;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use block_storage::rust::deploy::key_value_deploy_storage::PendingDeployCandidate;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): an import of
+// `compute_state_envelopes`, which retires. Restore:
+// git show 14b867d52:casper/src/rust/rholang/runtime.rs | sed -n '8,8p'
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::public_key::PublicKey;
@@ -21,12 +23,16 @@ use models::rhoapi::{
 use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the body
+// entry type of `compute_state_envelopes`, which retires, leaves the list. It was:
+// git show 14b867d52:casper/src/rust/rholang/runtime.rs | sed -n '24,27p'
 use models::rust::casper::protocol::casper_message::{
-    Bond, DeployData, Event, ProcessedDeploy, ProcessedSystemDeploy, ProcessedUserDeploy,
-    SystemDeployData,
+    Bond, DeployData, Event, ProcessedDeploy, ProcessedSystemDeploy, SystemDeployData,
 };
 use models::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeRef};
-use models::rust::deploy_id::DeployLookupId;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): an import of
+// `offered_candidate_rejection`, which retires. Restore:
+// git show 14b867d52:casper/src/rust/rholang/runtime.rs | sed -n '29,29p'
 // The dev merge of 2026-11-18 (DR-138): dev imports `DeployParameter` for the
 // legacy exploratory deploy, which stays deleted (DR-134).
 // use models::rust::deploy_parameters::DeployParameter;
@@ -38,7 +44,12 @@ use models::rust::sorted_par_map::SortedParMap;
 use models::rust::utils::new_freevar_par;
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
-use prost::Message;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; window gate 4.1): the import loses its last
+// use, `encoded_len` in `get_number_channels_data_metered`, which the change retires. It was
+// `use prost::Message;`.
+// Retired by the ca-canary merge of 2026-11-28 (D.4, approval A4 row G1): the commented import of
+// `comm_ledger::Surface`, Greg's comm ledger, which is not adopted. Restore:
+// sed -n '50,53p' ~/.claude/plans/ca-merge-d4-pre-apply/casper__src__rust__rholang__runtime.rs
 use rholang::rust::interpreter::accounting::costs::Cost;
 // Changed by DR-134 (DR-66 item 3): used only by the deleted legacy evaluate.
 // use rholang::rust::interpreter::accounting::economic_failure::EvaluationFailureSummary;
@@ -57,7 +68,9 @@ use rholang::rust::interpreter::system_processes::{
     BlockData, DeployData as SystemProcessDeployData,
 };
 use rspace_plus_plus::rspace::checkpoint::SoftCheckpoint;
-use rspace_plus_plus::rspace::errors::RSpaceError;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): an import of
+// `offered_candidate_rejection`, which retires. Restore:
+// git show 14b867d52:casper/src/rust/rholang/runtime.rs | sed -n '60,60p'
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider;
 use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
@@ -66,7 +79,10 @@ use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::merger::merging_logic::{MergeType, NumberChannelsEndVal};
 use shared::rust::token_amount::TokenAmount;
 
-use crate::rust::errors::{CasperError, OfferedCandidateRejection};
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the candidate
+// rejection of the branch's offered batch retires. It was
+// `use crate::rust::errors::{CasperError, OfferedCandidateRejection};`.
+use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
     BLOCK_REPLAY_SYSDEPLOY_EVAL_CONSUME_RESULT_TIME_METRIC,
     BLOCK_REPLAY_SYSDEPLOY_EVAL_EVALUATE_SOURCE_TIME_METRIC, CASPER_METRICS_SOURCE,
@@ -75,11 +91,15 @@ use crate::rust::metrics_constants::{
 };
 use crate::rust::util::event_converter;
 use crate::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
-use crate::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy;
-use crate::rust::util::rholang::costacc::prepaid_receipts::read_live_data;
+// Retired by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections 1 and
+// 3.1): the adopted policy of `compute_state_envelopes` and the live-data reader of
+// `get_number_channels_data_metered`, which retire. Restore:
+// git show 14b867d52:casper/src/rust/rholang/runtime.rs | sed -n '78,79p'
 use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
 use crate::rust::util::rholang::interpreter_util;
-use crate::rust::util::rholang::runtime_manager::RuntimeManager;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): an import of
+// `compute_state_envelopes`, which retires. Restore:
+// git show 14b867d52:casper/src/rust/rholang/runtime.rs | sed -n '82,82p'
 use crate::rust::util::rholang::system_deploy::SystemDeployTrait;
 use crate::rust::util::rholang::system_deploy_result::SystemDeployResult;
 use crate::rust::util::rholang::system_deploy_user_error::{
@@ -100,37 +120,10 @@ pub(crate) fn exploratory_key_pair() -> &'static (PrivateKey, PublicKey) {
     EXPLORATORY_KEY_PAIR.get_or_init(|| Secp256k1.new_key_pair())
 }
 
-pub(crate) fn offered_candidate_rejection(
-    envelope: &DeployEnvelope,
-    pre_state_root: &StateHash,
-    error: CasperError,
-) -> CasperError {
-    let DeployLookupId::V6(deploy_id) = envelope.identity() else {
-        return error;
-    };
-    match error {
-        CasperError::KvStoreError(_)
-        | CasperError::HistoryError(_)
-        | CasperError::LockError(_)
-        | CasperError::StreamError(_)
-        | CasperError::CommError(_)
-        | CasperError::BlockNotHeld(..)
-        | CasperError::InterpreterError(InterpreterError::RSpaceError(
-            RSpaceError::HistoryError(_)
-            | RSpaceError::RadixTreeError(_)
-            | RSpaceError::KvStoreError(_),
-        ))
-        | CasperError::OfferedCandidateRejected(_) => error,
-        error => CasperError::OfferedCandidateRejected(OfferedCandidateRejection {
-            deploy_id: *deploy_id,
-            pre_state_root: pre_state_root.clone(),
-            reason: error.to_string(),
-            // Added by DR-134 (DR-65 item 4): a rejection of one candidate
-            // alone names no group.
-            group: Vec::new(),
-        }),
-    }
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; ruling 1):
+// `offered_candidate_rejection`, the candidate rejection of the branch's offered batch
+// (offered_batch.rs). The v6 gate decides each envelope. Restore:
+// git show 14b867d52:casper/src/rust/rholang/runtime.rs | sed -n '103,133p'
 
 /// The parameters validity rules fork on, as genesis baked them into PoS.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,11 +132,25 @@ pub struct ConsensusParameters {
     pub deploy_lifespan: i64,
     pub min_phlo_price: TokenAmount,
     pub epoch_length: i32,
+    pub max_phlo_limit: i64,
 }
 
 pub struct RuntimeOps {
     native_fs_scope: Option<super::wal_deploy_scope::WalDeployScope>,
     pub runtime: RhoRuntimeImpl,
+    pub close_phlo: Option<std::sync::Arc<parking_lot::Mutex<Option<u64>>>>,
+    pub trace_close_failure: bool,
+    pub run_limit: Option<i64>,
+    // Added by the ca-canary merge of 2026-11-25 (DR-139 items 1, 6 and 17; step 5): the close
+    // meter of a protocol-6 block, which runs the close in the owner-only mode of the branch meter
+    // (S7, S7b).
+    pub close_meter: Option<crate::rust::v6::meter::CloseMeter>,
+}
+
+pub const CLOSE_FAILED_PREFIX: &str = "close failed: ";
+
+pub fn close_failure_message(failure: &SystemDeployPlatformFailure) -> String {
+    format!("{CLOSE_FAILED_PREFIX}{failure}")
 }
 
 impl RuntimeOps {
@@ -151,6 +158,11 @@ impl RuntimeOps {
         Self {
             native_fs_scope: None,
             runtime,
+            close_phlo: None,
+            trace_close_failure: false,
+            run_limit: None,
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 items 1, 6 and 17; step 5).
+            close_meter: None,
         }
     }
 
@@ -393,6 +405,14 @@ impl RuntimeOps {
                     current_hash = state_hash;
                 }
                 SystemDeployResult::PlayFailed {
+                    processed_system_deploy: failed @ ProcessedSystemDeploy::Failed { .. },
+                } if self.trace_close_failure
+                    && matches!(&failed, ProcessedSystemDeploy::Failed { error_msg, .. } if error_msg.starts_with(CLOSE_FAILED_PREFIX)) =>
+                {
+                    processed_system_deploys.push((failed, NumberChannelsEndVal::default()));
+                    break;
+                }
+                SystemDeployResult::PlayFailed {
                     processed_system_deploy: ProcessedSystemDeploy::Failed { error_msg, .. },
                 } => {
                     return Err(CasperError::RuntimeError(format!(
@@ -420,89 +440,11 @@ impl RuntimeOps {
         Ok((post_state_hash, processed_deploys, processed_system_deploys))
     }
 
-    pub async fn compute_state_envelopes(
-        &mut self,
-        start_hash: &StateHash,
-        terms: Vec<PendingDeployCandidate>,
-        system_deploys: Vec<crate::rust::util::rholang::system_deploy_enum::SystemDeployEnum>,
-        block_data: BlockData,
-        invalid_blocks: HashMap<BlockHash, Validator>,
-        play_budget: Option<std::time::Duration>,
-        adopted: Option<&AdoptedResourcePolicy>,
-        manager: &RuntimeManager,
-    ) -> Result<
-        (
-            StateHash,
-            Vec<(ProcessedUserDeploy, NumberChannelsEndVal)>,
-            Vec<(ProcessedSystemDeploy, NumberChannelsEndVal)>,
-        ),
-        CasperError,
-    > {
-        // Changed by DR-134 (DR-65, O-7): every offered batch, of one member or
-        // more, plays as a batch
-        // (`casper/src/rust/util/rholang/costacc/direct_wallet_funding/execution/offered_batch.rs`).
-        // if let [PendingDeployCandidate::Envelope(envelope)] = terms.as_slice() {
-        //     // Moved by G2-1 to
-        //     // `casper/src/rust/util/rholang/costacc/direct_wallet_funding/execution/offered_block.rs`,
-        //     // unchanged.
-        //     return self
-        //         .compute_offered_envelope_state(
-        //             start_hash,
-        //             envelope,
-        //             system_deploys,
-        //             block_data,
-        //             invalid_blocks,
-        //             play_budget,
-        //             adopted,
-        //             manager,
-        //         )
-        //         .await;
-        // }
-        if let Some(envelopes) =
-            crate::rust::util::rholang::costacc::direct_wallet_funding::offered_envelopes(&terms)
-        {
-            return self
-                .compute_offered_batch_state(
-                    start_hash,
-                    &envelopes,
-                    system_deploys,
-                    block_data,
-                    invalid_blocks,
-                    play_budget,
-                    adopted,
-                    manager,
-                )
-                .await;
-        }
-        let legacy = terms
-            .into_iter()
-            .map(|term| match term {
-                PendingDeployCandidate::Legacy(deploy) => Ok(deploy),
-                PendingDeployCandidate::Envelope(_) => Err(CasperError::RuntimeError(
-                    "offered-funded production requires complete candidate certification"
-                        .to_string(),
-                )),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let (root, users, systems) = self
-            .compute_state(
-                start_hash,
-                legacy,
-                system_deploys,
-                block_data,
-                invalid_blocks,
-                play_budget,
-            )
-            .await?;
-        Ok((
-            root,
-            users
-                .into_iter()
-                .map(|(deploy, channels)| (ProcessedUserDeploy::Legacy(deploy), channels))
-                .collect(),
-            systems,
-        ))
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; keystone
+    // ruling): `compute_state_envelopes`, whose one caller was the offered play of
+    // `RuntimeManager::compute_state_with_bonds_envelopes`. Offered envelopes execute in the v6
+    // executor. Restore:
+    // git show 14b867d52:casper/src/rust/rholang/runtime.rs | sed -n '423,505p'
 
     /**
      * Evaluates genesis deploys with checkpoint to get final state hash
@@ -622,6 +564,7 @@ impl RuntimeOps {
         // Drop-based (see FsNativeFilterGuard) so the filter restores
         // on every return path including ? and panic unwind.
         let _guard = FsNativeFilterGuard::disable(&self.runtime.reducer);
+        let _genesis = self.runtime.enter_genesis_phase();
 
         let mut res = Vec::with_capacity(terms.len());
         for deploy in terms {
@@ -687,6 +630,17 @@ impl RuntimeOps {
         Ok((deploy_result, eval_result.mergeable))
     }
 
+    pub async fn process_deploy_limited(
+        &mut self,
+        deploy: Signed<DeployData>,
+        run_limit: i64,
+    ) -> Result<(ProcessedDeploy, NumberChannelsEndVal), CasperError> {
+        let previous = self.run_limit.replace(run_limit);
+        let result = self.process_deploy_with_mergeable_data(deploy).await;
+        self.run_limit = previous;
+        result
+    }
+
     pub async fn process_deploy_with_mergeable_data(
         &mut self,
         deploy: Signed<DeployData>,
@@ -714,75 +668,9 @@ impl RuntimeOps {
         Ok(result)
     }
 
-    pub(crate) async fn get_number_channels_data_metered(
-        &self,
-        channels: &HashMap<Par, MergeType>,
-    ) -> Result<NumberChannelsEndVal, CasperError> {
-        let protocol = models::rust::cost_protocol_limits::offered_funded_v6_limits();
-        if channels.len() > protocol.deploy_log_items {
-            return Err(CasperError::RuntimeError(
-                "offered mergeable channel count exceeds protocol limit".to_string(),
-            ));
-        }
-        let mut ordered = Vec::new();
-        ordered.try_reserve_exact(channels.len()).map_err(|_| {
-            CasperError::RuntimeError("offered mergeable order allocation failed".to_string())
-        })?;
-        let mut channel_bytes = 0usize;
-        for (channel, merge_type) in channels {
-            channel_bytes = channel_bytes
-                .checked_add(channel.encoded_len())
-                .ok_or_else(|| {
-                    CasperError::RuntimeError(
-                        "offered mergeable channel bytes overflow".to_string(),
-                    )
-                })?;
-            if channel_bytes > protocol.deploy_log_bytes {
-                return Err(CasperError::RuntimeError(
-                    "offered mergeable channels exceed protocol byte limit".to_string(),
-                ));
-            }
-            ordered.push((stable_hash_provider::hash(channel), channel, *merge_type));
-        }
-        ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        if ordered.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(CasperError::RuntimeError(
-                "offered mergeable channels have duplicate state hashes".to_string(),
-            ));
-        }
-        let mut result = BTreeMap::new();
-        for (hash, channel, merge_type) in ordered {
-            let values = read_live_data(self, channel).await;
-            let number = if values.is_empty() {
-                None
-            } else if values.len() == 1 {
-                RholangMergingLogic::number_merge_type(&values[0].a, merge_type)
-                    .and_then(|_| RholangMergingLogic::try_get_number_with_rnd(&values[0].a))
-                    .map(|(number, _)| number)
-            } else {
-                match merge_type {
-                    MergeType::IntegerAdd => {
-                        return Err(CasperError::RuntimeError(
-                            "offered IntegerAdd channel has multiple live values".to_string(),
-                        ));
-                    }
-                    MergeType::BitmaskOr => {
-                        let numbers = values.iter().filter_map(|datum| {
-                            (datum.a.pars.len() == 1)
-                                .then(|| RhoNumber::unapply(&datum.a.pars[0]))
-                                .flatten()
-                                .map(BigInt::from)
-                        });
-                        numbers.reduce(|left, right| left | right)
-                    }
-                }
-            };
-            if let Some(number) = number {
-                result.insert(hash, (number, merge_type));
-            }
-        }
-        Ok(result)
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1):
+    // `get_number_channels_data_metered`, whose one caller was offered_block.rs. Restore:
+    // git show 14b867d52:casper/src/rust/rholang/runtime.rs | sed -n '717,785p'
 
     /// Fails a user deploy that leaves any `BitmaskOr` channel without a bit it
     /// held when the deploy started (#534). The merge folds these channels as
@@ -1004,8 +892,28 @@ impl RuntimeOps {
                 self.runtime.fs_handles.clone(),
             );
 
-        let (event_log, result, mergeable_channels) =
-            self.play_system_deploy_internal(system_deploy).await?;
+        let played = self.play_system_deploy_internal(system_deploy).await;
+        let traced = self.trace_close_failure
+            && system_deploy
+                .as_any()
+                .downcast_ref::<CloseBlockDeploy>()
+                .is_some();
+        let (event_log, result, mergeable_channels) = match played {
+            Err(CasperError::SystemRuntimeError(failure)) if traced => {
+                let event_log = self
+                    .runtime
+                    .take_event_log()
+                    .await
+                    .into_iter()
+                    .map(event_converter::to_casper_event)
+                    .collect();
+                return Ok(SystemDeployResult::play_failed(
+                    event_log,
+                    SystemDeployUserError::new(close_failure_message(&failure)),
+                ));
+            }
+            played => played?,
+        };
 
         let final_state_hash = {
             let checkpoint = self.runtime.create_checkpoint().await;
@@ -1104,6 +1012,9 @@ impl RuntimeOps {
         }
 
         let wrapper_pre = wrapper_pre_start.elapsed();
+        // Retired by the ca-canary merge of 2026-11-28 (D.4, approval A4 row G1): the commented
+        // reset of Greg's comm ledger, which is not adopted. Restore:
+        // sed -n '1016,1018p' ~/.claude/plans/ca-merge-d4-pre-apply/casper__src__rust__rholang__runtime.rs
         let eval_result = self.evaluate_system_source(system_deploy).await?;
         if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
             tracing::debug!(target: "f1r3fly.casper.mem_profile", step = "after_evaluate_system_source", rss_kb);
@@ -1149,8 +1060,10 @@ impl RuntimeOps {
             None => {
                 // INSTRUMENT (temporary): dump the leftover replay COMMs — names
                 // the consume the closeBlock stalled on at replay.
-                if let Err(e) = self.runtime.check_replay_data().await {
-                    tracing::error!(target: "f1r3fly.casper.replay_block", kind = system_deploy_kind(system_deploy), "system-deploy ConsumeFailed replay stall (THIS is the deploy that returned None): {}", e);
+                if self.runtime.is_replay().await {
+                    if let Err(e) = self.runtime.check_replay_data().await {
+                        tracing::error!(target: "f1r3fly.casper.replay_block", kind = system_deploy_kind(system_deploy), "system-deploy ConsumeFailed replay stall (THIS is the deploy that returned None): {}", e);
+                    }
                 }
                 Err(CasperError::SystemRuntimeError(
                     SystemDeployPlatformFailure::ConsumeFailed,
@@ -1167,13 +1080,24 @@ impl RuntimeOps {
                 (wrapper_pre + wrapper_mid + wrapper_post_start.elapsed()).as_nanos() as u64,
             );
 
+        // Retired by the ca-canary merge of 2026-11-28 (D.4, approval A4 row G1): the commented
+        // reads of Greg's comm ledger and his recorded work charge in the close, which are not
+        // adopted; the close observation window (S7) and the owner-only run (S7b) take their place.
+        // Restore:
+        // sed -n '1084,1096p' ~/.claude/plans/ca-merge-d4-pre-apply/casper__src__rust__rholang__runtime.rs
         Ok((r, eval_result))
     }
 
     // The dev merge of 2026-11-18 (DR-138) keeps the legacy exploratory deploy
     // deleted (DR-134, class d). dev added a `parameters` argument and the
     // valid-after-block name seed to it; the offered dry run
-    // (`RuntimeManager::play_exploratory_deploy`) takes the parameters instead.
+    // (`RuntimeManager::play_exploratory_dry_run`) takes the parameters instead.
+
+    // Retired by the ca-canary merge of 2026-11-28 (D.4, approval A4 row G1): the commented
+    // `record_close_phlo` and `charge_recorded_work`, Greg's measure and charge of the work of the
+    // close, which are not adopted. Restore:
+    // sed -n '1105,1151p' ~/.claude/plans/ca-merge-d4-pre-apply/casper__src__rust__rholang__runtime.rs
+
     /// Lenient exploratory query: a runtime execution failure degrades to an
     /// empty result (logged, not propagated). Appropriate for display/API
     /// reads (bonds, active validators) — NEVER for consensus-level reads,
@@ -1373,16 +1297,69 @@ impl RuntimeOps {
         // I3/DR-101: a system deploy pays as system authority, never as the
         // payer of a deployment that this runtime evaluated earlier.
         self.runtime.cost.set_system_payer();
-        let result = self
-            .runtime
-            .evaluate(
-                S::source(),
-                Cost::unsafe_max(),
-                env,
-                // TODO: Review this clone and whether to pass mut ref down into evaluate
-                rand,
-            )
-            .await?;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 1, 6 and 16; step 5): with a
+        // close meter, the close of a protocol-6 block runs metered in the owner-only mode of the
+        // branch meter, for the Unit signature that `set_system_payer` sets, with a binding that
+        // has no client lane, so that only the work that no owner pays counts (S7, S7b; S5-R
+        // contract of rows 3 and 14). The phlo of its observation window is the close's phlo.
+        // The close binding reads the funded bit of an unlisted compound vault at the block's
+        // pre-state, and a failed read is checked first after the evaluation (S3-U).
+        // Every other system deploy evaluates as before. The replaced lines were
+        // `let result = self` and `.runtime`, followed by the evaluation below.
+        let close = match system_deploy.as_any().downcast_ref::<CloseBlockDeploy>() {
+            Some(_) => self.close_meter.clone(),
+            None => None,
+        };
+        let result = match close {
+            Some(meter) => {
+                let (config, binding) = meter.config()?;
+                self.runtime.cost.set_unmetered(false);
+                let evaluated = self
+                    .runtime
+                    .evaluate_with_native_phlo(S::source(), env, rand, None, config)
+                    .await;
+                // Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5, part 3c;
+                // request R-10): the firings that finished in the close, also when it fails, for
+                // block tag 22.
+                meter.keep_firings(
+                    self.runtime
+                        .cost
+                        .take_close_firings()
+                        .into_iter()
+                        .map(|firing| crate::rust::v6::meter::FiringUsage {
+                            firing_id: firing.firing_id,
+                            payer: firing.payer,
+                            bound: firing.bound,
+                            charged: firing.charged,
+                            exhausted: firing.exhausted,
+                        })
+                        .collect(),
+                )?;
+                crate::rust::v6::meter::check_pre_state_funding(&binding)?;
+                let result = evaluated?;
+                let observation = self
+                    .runtime
+                    .cost
+                    .end_close_observation()
+                    .map_err(CasperError::InterpreterError)?;
+                let phlo = meter.phlo(observation)?;
+                if let Some(sink) = &self.close_phlo {
+                    *sink.lock() = Some(phlo);
+                }
+                result
+            }
+            None => {
+                self.runtime
+                    .evaluate(
+                        S::source(),
+                        Cost::unsafe_max(),
+                        env,
+                        // TODO: Review this clone and whether to pass mut ref down into evaluate
+                        rand,
+                    )
+                    .await?
+            }
+        };
         let wrapper_post_start = Instant::now();
         if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
             tracing::debug!(target: "f1r3fly.casper.mem_profile", step = "after_runtime_evaluate", rss_kb);
@@ -1489,10 +1466,34 @@ impl RuntimeOps {
         Ok(validators)
     }
 
-    pub async fn compute_bonds(&mut self, hash: &StateHash) -> Result<Vec<Bond>, CasperError> {
-        let bonds_pars = self
-            .play_exploratory_par(Self::bonds_query_par().clone(), hash)
-            .await?;
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the protocol
+    // chooses the query, never an empty answer (lane J design section 4.4, round 1 F2). On
+    // protocol 6 the node reads PoSV6 `getEffectiveBonds` with the strict query and no fallback;
+    // otherwise it reads `getBonds` with the lenient query, as dev does. It was:
+    // pub async fn compute_bonds(&mut self, hash: &StateHash) -> Result<Vec<Bond>, CasperError> {
+    //     let mut bonds_pars = self
+    //         .play_exploratory_par(Self::bonds_query_par().clone(), hash)
+    //         .await?;
+    //     if bonds_pars.is_empty() {
+    //         bonds_pars = self
+    //             .play_exploratory_par(Self::self_bonds_query_par().clone(), hash)
+    //             .await?;
+    //     }
+    pub async fn compute_bonds(
+        &mut self,
+        hash: &StateHash,
+        protocol_v6: bool,
+    ) -> Result<Vec<Bond>, CasperError> {
+        let bonds_pars = match protocol_v6 {
+            true => {
+                self.play_exploratory_par_strict(Self::bonds_query_par().clone(), hash)
+                    .await?
+            }
+            false => {
+                self.play_exploratory_par(Self::self_bonds_query_par().clone(), hash)
+                    .await?
+            }
+        };
 
         if bonds_pars.is_empty() {
             tracing::warn!(
@@ -1635,7 +1636,7 @@ impl RuntimeOps {
     pub async fn get_genesis_resource_policy(
         &mut self,
         start_hash: &StateHash,
-    ) -> Result<models::rust::phlo_schedule::PhloGenesisPolicy, CasperError> {
+    ) -> Result<crate::rust::v6::resource_policy::ShardGenesisPolicy, CasperError> {
         self.find_genesis_resource_policy(start_hash)
             .await?
             .ok_or_else(|| {
@@ -1648,7 +1649,7 @@ impl RuntimeOps {
     pub async fn find_genesis_resource_policy(
         &mut self,
         start_hash: &StateHash,
-    ) -> Result<Option<models::rust::phlo_schedule::PhloGenesisPolicy>, CasperError> {
+    ) -> Result<Option<crate::rust::v6::resource_policy::ShardGenesisPolicy>, CasperError> {
         static QUERY: OnceLock<Par> = OnceLock::new();
         let query = QUERY.get_or_init(|| {
             Compiler::source_to_adt(
@@ -1682,10 +1683,17 @@ impl RuntimeOps {
             ));
         }
         match par.exprs[0].expr_instance.as_ref() {
+            // Changed by the ca-canary merge of 2026-11-25 (row F2(a)): the slot holds
+            // the composite shard policy, Greg's caps and the branch's schedule. It was:
+            // Some(ExprInstance::GByteArray(bytes)) => {
+            //     models::rust::phlo_schedule::PhloGenesisPolicy::decode(bytes)
+            //         .map(Some)
+            //         .map_err(|error| CasperError::RuntimeError(error.to_string()))
+            // }
             Some(ExprInstance::GByteArray(bytes)) => {
-                models::rust::phlo_schedule::PhloGenesisPolicy::decode(bytes)
+                crate::rust::v6::resource_policy::ShardGenesisPolicy::decode(bytes)
                     .map(Some)
-                    .map_err(|error| CasperError::RuntimeError(error.to_string()))
+                    .map_err(CasperError::RuntimeError)
             }
             _ => Err(CasperError::RuntimeError(
                 "genesis resource policy must be a byte array".to_string(),
@@ -1737,7 +1745,7 @@ impl RuntimeOps {
         };
 
         match pars[0].exprs.first().and_then(|e| e.expr_instance.as_ref()) {
-            Some(ExprInstance::ETupleBody(tuple)) if tuple.ps.len() == 4 => {
+            Some(ExprInstance::ETupleBody(tuple)) if tuple.ps.len() == 5 => {
                 let mpd = int_at(tuple, 0).ok_or_else(|| bad("non-integer maxParentDepth"))?;
                 let lifespan = int_at(tuple, 1).ok_or_else(|| bad("non-integer deployLifespan"))?;
                 let min_phlo = match tuple.ps[2]
@@ -1751,6 +1759,8 @@ impl RuntimeOps {
                 };
                 let epoch_length =
                     int_at(tuple, 3).ok_or_else(|| bad("non-integer epochLength"))?;
+                let max_phlo_limit =
+                    int_at(tuple, 4).ok_or_else(|| bad("non-integer maxPhloLimit"))?;
                 // RANGE GATES at the single read choke point. The parent-spread
                 // rule takes mpd as i32 (i32::MAX = depth check disabled); a
                 // window of zero or less inverts the expiry and repeat rules;
@@ -1773,14 +1783,21 @@ impl RuntimeOps {
                         "epochLength out of range [1, i32::MAX]: {epoch_length}"
                     )));
                 }
+                // A cap of zero or less admits no deploy at all.
+                if max_phlo_limit < 1 {
+                    return Err(bad(&format!(
+                        "maxPhloLimit out of range [1, i64::MAX]: {max_phlo_limit}"
+                    )));
+                }
                 Ok(Some(ConsensusParameters {
                     max_parent_depth: mpd as i32,
                     deploy_lifespan: lifespan,
                     min_phlo_price: min_phlo,
                     epoch_length: epoch_length as i32,
+                    max_phlo_limit,
                 }))
             }
-            other => Err(bad(&format!("expected a 4-tuple, got {other:?}"))),
+            other => Err(bad(&format!("expected a 5-tuple, got {other:?}"))),
         }
     }
 
@@ -1817,7 +1834,7 @@ impl RuntimeOps {
         new return, rl(`rho:registry:lookup`), poSCh in {
           rl!(`rho:system:pos`, *poSCh) |
           for(@(_, PoS) <- poSCh) {
-            @PoS!("getBonds", *return)
+            @PoS!("getEffectiveBonds", *return)
           }
         }
       "#
@@ -1829,6 +1846,23 @@ impl RuntimeOps {
         QUERY.get_or_init(|| {
             Compiler::source_to_adt(&Self::bonds_query_source())
                 .expect("Failed to compile bonds query source")
+        })
+    }
+
+    fn self_bonds_query_par() -> &'static Par {
+        static QUERY: OnceLock<Par> = OnceLock::new();
+        QUERY.get_or_init(|| {
+            Compiler::source_to_adt(
+                r#"
+                new return, rl(`rho:registry:lookup`), poSCh in {
+                  rl!(`rho:system:pos`, *poSCh) |
+                  for(@(_, PoS) <- poSCh) {
+                    @PoS!("getBonds", *return)
+                  }
+                }
+                "#,
+            )
+            .expect("Failed to compile self bonds query source")
         })
     }
 
@@ -1988,9 +2022,12 @@ mod tests {
         use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
         use shared::rust::u256::U256;
 
-        use crate::rust::util::rholang::costacc::owner_offer::{
-            default_resource_schedule, owner_direct_offer,
-        };
+        // Changed by the ca-canary merge of 2026-11-28 (D.3; the user's ruling of 2026-11-29): the
+        // fixture offer is the exact offer of the node CLI, because the owner-direct offer retires.
+        // It was:
+        // git show 14b867d52:casper/src/rust/rholang/runtime.rs | sed -n '1991,1993p'
+        use crate::rust::util::comm::deploy_runtime::DeployRuntime;
+        use crate::rust::util::rholang::costacc::owner_offer::default_resource_schedule;
         use crate::rust::util::rholang::costacc::production_limits::offered_funded_v6_trace_limits;
 
         let limit = 100_000;
@@ -1999,7 +2036,9 @@ mod tests {
         // amount. It was:
         // descriptor.actual_price = 1;
         descriptor.actual_price = U256::ONE;
-        let proto = owner_direct_offer(
+        // Changed by the ca-canary merge of 2026-11-28 (D.3; the user's ruling of 2026-11-29): the
+        // exact offer of the node CLI. The line was `let proto = owner_direct_offer(`.
+        let proto = DeployRuntime::offer(
             &PrivateKey::from_bytes(&[2; 32]),
             rejection_envelope().body().clone(),
             // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs the U256
@@ -2044,12 +2083,17 @@ mod tests {
                 .unwrap();
         let config = NativeRuntimeConfig::new(contract, offered_funded_v6_trace_limits());
         let stores = InMemoryStoreManager::new().r_space_stores().await.unwrap();
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, P2-03): the fixture is a
+        // protocol-6 runtime, which registers `rho:rev:wallet`. The line was `&mut Vec::new(),`.
         let runtime = RuntimeOps::new(
             create_runtime_from_kv_store(
                 stores,
                 Arc::new(HashMap::new()),
                 false,
-                &mut Vec::new(),
+                &mut vec![
+                    rholang::rust::interpreter::accounting::rev_stack::native::rev_wallet_definition(
+                    ),
+                ],
                 Arc::new(Box::new(Matcher)),
                 ExternalServices::noop(),
             )
@@ -2185,106 +2229,10 @@ mod tests {
         .expect("body envelope builds")
     }
 
-    /// Returns one error of the selected class and whether the class is an
-    /// infrastructure failure that must keep its own type.
-    fn classified_error(kind: usize, message: &str) -> (CasperError, bool) {
-        use rspace_plus_plus::rspace::errors::HistoryError;
-        use shared::rust::store::key_value_store::KvStoreError;
-
-        let text = message.to_string();
-        match kind {
-            0 => (CasperError::RuntimeError(text), false),
-            1 => (CasperError::SigningError(text), false),
-            2 => (CasperError::Other(text), false),
-            3 => (
-                CasperError::InterpreterError(InterpreterError::ReduceError(text)),
-                false,
-            ),
-            4 => (
-                CasperError::InterpreterError(InterpreterError::HostWorkRejected),
-                false,
-            ),
-            5 => (
-                CasperError::InterpreterError(InterpreterError::RSpaceError(
-                    RSpaceError::SignedLimitExhausted,
-                )),
-                false,
-            ),
-            6 => (
-                CasperError::InterpreterError(InterpreterError::RSpaceError(
-                    RSpaceError::OutOfPhlogistons,
-                )),
-                false,
-            ),
-            7 => (
-                CasperError::InterpreterError(InterpreterError::RSpaceError(
-                    RSpaceError::BugFoundError(text),
-                )),
-                false,
-            ),
-            8 => (CasperError::KvStoreError(KvStoreError::IoError(text)), true),
-            9 => (
-                CasperError::HistoryError(HistoryError::MergeError(text)),
-                true,
-            ),
-            10 => (CasperError::LockError(text), true),
-            11 => (CasperError::StreamError(text), true),
-            12 => (
-                CasperError::CommError(comm::rust::errors::CommError::UnknownCommError(text)),
-                true,
-            ),
-            13 => (
-                CasperError::InterpreterError(InterpreterError::RSpaceError(
-                    RSpaceError::HistoryError(HistoryError::ActionError(text)),
-                )),
-                true,
-            ),
-            _ => (
-                CasperError::InterpreterError(InterpreterError::RSpaceError(
-                    RSpaceError::KvStoreError(KvStoreError::IoError(text)),
-                )),
-                true,
-            ),
-        }
-    }
-
-    proptest::proptest! {
-        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(256))]
-
-        /// Extracted from `OfferedCandidateQuarantine.tla`: an infrastructure failure
-        /// (`InfraError`) keeps its own type and quarantines nothing. Every other
-        /// candidate-pipeline failure becomes a typed rejection that names exactly the
-        /// attempted identity and its original root, so the proposer can quarantine it
-        /// (`NoCandidateErrorEscapes`). The mapping is idempotent.
-        #[test]
-        fn candidate_failures_become_typed_rejections_and_infrastructure_passes_through(
-            kind in 0usize..15,
-            message in "[a-z ]{0,40}",
-            root in proptest::collection::vec(proptest::prelude::any::<u8>(), 32),
-        ) {
-            let envelope = rejection_envelope();
-            let models::rust::deploy_id::DeployLookupId::V6(deploy_id) = envelope.identity() else {
-                panic!("expected a v6 identity")
-            };
-            let root: StateHash = root.into();
-            let (error, infrastructure) = classified_error(kind, &message);
-            let mapped = offered_candidate_rejection(&envelope, &root, error.clone());
-            if infrastructure {
-                proptest::prop_assert_eq!(&mapped, &error);
-            } else {
-                match &mapped {
-                    CasperError::OfferedCandidateRejected(rejection) => {
-                        proptest::prop_assert_eq!(&rejection.deploy_id, deploy_id);
-                        proptest::prop_assert_eq!(&rejection.pre_state_root, &root);
-                        proptest::prop_assert_eq!(&rejection.reason, &error.to_string());
-                    }
-                    other => proptest::prop_assert!(false, "unexpected mapping {other:?}"),
-                }
-            }
-            proptest::prop_assert_eq!(
-                offered_candidate_rejection(&envelope, &root, mapped.clone()),
-                mapped
-            );
-        }
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+    // decision F5): the test
+    // `candidate_failures_become_typed_rejections_and_infrastructure_passes_through` of
+    // `offered_candidate_rejection`, which retires with the branch's offered batch, and its helper
+    // `classified_error`. Restore:
+    // git show 14b867d52:casper/src/rust/rholang/runtime.rs | sed -n '2188,2289p'
 }

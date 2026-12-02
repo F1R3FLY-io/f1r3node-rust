@@ -39,22 +39,32 @@ pub async fn mint_on_parents(
     let deploy_storage = node.deploy_storage.clone();
     let rejected_buffer = node.rejected_deploy_buffer.clone();
     let runtime_manager = node.runtime_manager.clone();
-    // Added by DR-116 (gap G6): a staged proposal takes the node's adopted policy.
-    let adopted_casper = node.casper.clone();
-    // let created = block_creator::create(
-    let created = block_creator::create_with_adopted_policy(
-        adopted_casper.adopted_resource_policy.as_ref(),
-        adopted_casper.offered_funded_active,
-        &snapshot,
-        &validator_identity,
-        None,
-        deploy_storage,
-        rejected_buffer,
-        &runtime_manager,
-        &mut node.block_store,
-        casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty,
-    )
-    .await
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B, deletion-manifest.md section 1;
+    // keystone ruling; review F3 (a) and F5): a node with the v6 engine mints with the engine, as
+    // `TestNode::create_block` and proposer.rs do, and another node mints with dev's creator, as
+    // dev and 3c5d4fe4c do. The branch's creator of offered blocks retires. It was:
+    // git show 14b867d52:casper/tests/batch2/staging.rs | sed -n '42,58p'
+    let selection = casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty;
+    let created = match node.casper.v6.clone() {
+        Some(engine) => {
+            engine
+                .create_block(&snapshot, &validator_identity, selection)
+                .await
+        }
+        None => {
+            block_creator::create(
+                &snapshot,
+                &validator_identity,
+                None,
+                deploy_storage,
+                rejected_buffer,
+                &runtime_manager,
+                &mut node.block_store,
+                selection,
+            )
+            .await
+        }
+    }
     .unwrap_or_else(|e| panic!("create[{label}] must succeed: {:?}", e));
     let BlockCreatorResult::Created(block, ..) = created else {
         panic!("create[{label}] must mint on the ordered parent set");

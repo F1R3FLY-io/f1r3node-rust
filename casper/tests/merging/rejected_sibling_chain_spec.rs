@@ -7,7 +7,9 @@ use block_storage::rust::dag::block_metadata_store::BlockMetadataStore;
 use block_storage::rust::dag::deploy_lifecycle_types::DeployLifecycleTables;
 // Added by the dev merge of 2026-11-18 (DR-138): offered blocks compute from
 // pending envelopes.
-use block_storage::rust::deploy::key_value_deploy_storage::PendingDeployCandidate;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+// pending-candidate import of the retired offered batch play. Restore:
+// git show 14b867d52:casper/tests/merging/rejected_sibling_chain_spec.rs | sed -n '10,10p'
 use casper::rust::errors::CasperError;
 use casper::rust::merging::deploy_chain_index::DeployChainIndex;
 use casper::rust::merging::{block_index, dag_merger};
@@ -33,9 +35,13 @@ use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
 // Changed by the dev merge of 2026-11-18 (DR-138): each test runs on an offered
 // genesis that funds one searched signer for each deploy role.
 // use crate::util::rholang::resources::with_runtime_manager;
-use crate::helper::cursor_signers::{disjoint_bucket_signers, offered_v6_genesis_with_signers};
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3): the signer
+// helpers moved to util/genesis_builder.rs when helper/cursor_signers.rs retired. It was:
+// git show 14b867d52:casper/tests/merging/rejected_sibling_chain_spec.rs | sed -n '36,38p'
 use crate::helper::offered_deploy::{self as construct_deploy, OfferedDeploy};
-use crate::util::genesis_builder::GenesisContext;
+use crate::util::genesis_builder::{
+    chained_signers, offered_v6_genesis_with_signers, GenesisContext,
+};
 use crate::util::rholang::resources::{adopted_policy, with_runtime_manager_on};
 
 const SHARED_CHANNEL: &str = "issue-873-shared";
@@ -46,15 +52,13 @@ const CONFLICT_CHANNEL: &str = "issue-873-conflict";
 const SIGNERS: usize = 6;
 
 /// Added by the dev merge of 2026-11-18 (DR-138): the signers and an offered
-/// genesis with a vault for each. Every deploy role has its own signer, and
-/// the creation buckets of the signers are pairwise disjoint. Each offered
-/// deploy also settles on cost-accounting cells: a first use of a cursor takes
-/// the lock of its bucket (DR-119), and two deploys of one signer in sibling
-/// blocks race on its cursor (DR-120). Distinct signers with disjoint buckets
-/// keep these cells out of the races, so each scenario has only the conflicts
-/// of dev's test.
+/// genesis with a vault for each. Every deploy role has its own signer.
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3): the cost
+// cursors retire with the vault settlement, so the signers need no disjoint creation buckets
+// (DR-119, DR-120), and the doc keeps its first two sentences. It was:
+// git show 14b867d52:casper/tests/merging/rejected_sibling_chain_spec.rs | sed -n '48,58p'
 async fn offered_signer_genesis() -> (Vec<(PrivateKey, PublicKey)>, GenesisContext) {
-    let signers = disjoint_bucket_signers("issue-873-spec-signer", SIGNERS);
+    let signers = chained_signers("issue-873-spec-signer", SIGNERS);
     let genesis = offered_v6_genesis_with_signers(4, &signers).await;
     (signers, genesis)
 }
@@ -83,87 +87,110 @@ struct IndexedBlock {
     seeds: HashMap<Bytes, Vec<u8>>,
 }
 
-// Changed by the dev merge of 2026-11-18 (DR-138): the block computes its
-// offered deploys under the adopted policy of the genesis, and each deploy's
-// name seed is the seed that the merge reads from it (P-SEED).
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; plan section
+// 8.4): the v6 executor plays the block's offered deploys, because the branch's offered batch play
+// retires. The index holds each run's user log over the pre-state and the merged root of the runs,
+// as dev's index holds each deploy's log over the pre-state and the post-state. The deploys of one
+// block do not conflict, so every run merges. The settlement and the close are not indexed: dev's
+// deploys paid no stored-byte phlo. The executor reads the shard policy from the pre-state, so the
+// adopted policy is unused. It was:
+// git show 14b867d52:casper/tests/merging/rejected_sibling_chain_spec.rs | sed -n '86,167p'
 async fn index_block(
     runtime_manager: &RuntimeManager,
-    adopted: &AdoptedResourcePolicy,
+    _adopted: &AdoptedResourcePolicy,
     pre_state: &Bytes,
-    // deploys: Vec<Signed<DeployData>>,
     deploys: Vec<OfferedDeploy>,
     creator: &PublicKey,
     hash: BlockHash,
     number: i64,
 ) -> IndexedBlock {
-    let seq_num = 1;
     let deploy_count = deploys.len();
-    // let seeds: HashMap<Bytes, Vec<u8>> = deploys
-    //     .iter()
-    //     .map(|d| {
-    //         (
-    //             d.sig.clone(),
-    //             models::rust::deploy_seed::deploy_name_seed(d),
-    //         )
-    //     })
-    //     .collect();
     let block_data = BlockData {
-        // time_stamp: deploys[0].data.time_stamp,
         time_stamp: deploys[0].envelope.body().time_stamp,
-        seq_num,
+        seq_num: 1,
         block_number: number,
         sender: creator.clone(),
     };
-    // let (post_state, processed_deploys, processed_system_deploys) = runtime_manager
-    //     .compute_state(pre_state, deploys, vec![], block_data, Some(HashMap::new()))
-    //     .await
-    //     .unwrap();
-    // assert_eq!(processed_deploys.len(), deploy_count);
-    // assert!(processed_deploys.iter().all(|d| !d.is_failed));
-    let (post_state, processed_deploys, processed_system_deploys, _, _) = runtime_manager
-        .compute_state_with_bonds_envelopes(
-            pre_state,
-            deploys
-                .into_iter()
-                .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-                .collect(),
-            vec![],
-            block_data,
-            Some(HashMap::new()),
-            None,
-            Some(adopted),
-        )
-        .await
-        .expect("the offered block computes");
-    assert_eq!(processed_deploys.len(), deploy_count);
-    assert!(processed_deploys.iter().all(|d| !d.is_failed()));
-    let seeds: HashMap<Bytes, Vec<u8>> = processed_deploys
+    let executed =
+        casper::rust::v6::executor::EnvelopeExecutor::new(Arc::new(runtime_manager.clone()), 2)
+            .execute(
+                pre_state,
+                deploys.into_iter().map(|deploy| deploy.envelope).collect(),
+                block_data,
+            )
+            .await
+            .expect("the offered block executes");
+    assert_eq!(executed.processed.len(), deploy_count);
+    assert!(executed.merged.iter().all(|merged| *merged));
+    assert!(executed.processed.iter().all(|run| !run.is_failed));
+    let seeds: HashMap<Bytes, Vec<u8>> = executed
+        .processed
         .iter()
-        .map(|d| (Bytes::copy_from_slice(d.identity_bytes()), d.name_seed()))
+        .map(|run| {
+            (
+                Bytes::copy_from_slice(run.envelope.identity().as_bytes()),
+                run.envelope.name_seed(),
+            )
+        })
         .collect();
-
-    let mergeable_channels = runtime_manager
-        .load_mergeable_channels(&post_state, creator.bytes.clone(), seq_num)
-        .unwrap();
+    let runs: Vec<IndexedRun<'_>> = executed
+        .processed
+        .iter()
+        .zip(&executed.runs)
+        .map(|(processed, run)| IndexedRun {
+            processed,
+            cost: run
+                .comm_phlo
+                .checked_add(run.byte_phlo)
+                .expect("a run's phlo fits a u64"),
+        })
+        .collect();
     let chains = block_index::new(
         &hash,
         number,
-        &processed_deploys,
-        &processed_system_deploys,
+        &runs,
+        &Vec::new(),
         &Blake2b256Hash::from_bytes_prost(pre_state),
-        &Blake2b256Hash::from_bytes_prost(&post_state),
+        &Blake2b256Hash::from_bytes_prost(&executed.mid_root),
         &runtime_manager.get_history_repo(),
-        &mergeable_channels,
+        &vec![
+            rspace_plus_plus::rspace::merger::merging_logic::NumberChannelsDiff::new();
+            deploy_count
+        ],
     )
-    .unwrap()
+    .expect("the block indexes")
     .deploy_chains;
     IndexedBlock {
         hash,
         number,
-        post_state,
+        post_state: executed.mid_root.clone(),
         chains,
         seeds,
     }
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.1; plan section 8.4): a played envelope as the
+// block index reads a deploy. Its cost is the run's phlo (COMMs and stored bytes), and its log is
+// the run's user log.
+struct IndexedRun<'a> {
+    processed: &'a casper::rust::v6::run::ProcessedEnvelope,
+    cost: u64,
+}
+
+impl block_index::ProcessedIndexDeploy for IndexedRun<'_> {
+    fn identity_bytes(&self) -> &[u8] { self.processed.envelope.identity().as_bytes() }
+
+    fn valid_after_block_number(&self) -> i64 {
+        self.processed.envelope.body().valid_after_block_number
+    }
+
+    fn deploy_log(&self) -> &[models::rust::casper::protocol::casper_message::Event] {
+        &self.processed.deploy_log
+    }
+
+    fn cost(&self) -> u64 { self.cost }
+
+    fn is_failed(&self) -> bool { self.processed.is_failed }
 }
 
 fn dag_with_children(genesis: &BlockHash, children: &[&IndexedBlock]) -> KeyValueDagRepresentation {
@@ -350,6 +377,7 @@ async fn merge_in_dag(
         &HashSet::new(),
         &HashMap::new(),
         &name_seeds,
+        casper::rust::merging::conflict_set_merger::RejectionSearch::EXHAUSTIVE,
     )
     .expect("merge");
 

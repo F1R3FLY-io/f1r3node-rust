@@ -11,6 +11,7 @@ pub mod cold_store;
 pub mod history_repository_impl;
 pub mod native_reader;
 pub mod native_checkpoint;
+pub mod prune_guard;
 
 // PartialEq needed here for testing purposes
 #[derive(Debug, PartialEq, Clone)]

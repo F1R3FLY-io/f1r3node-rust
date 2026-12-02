@@ -1210,7 +1210,10 @@ mod tests {
                 body: Some(body),
                 signature: Some(signature),
                 // Added by G3 (DR-135, S3b): a surface signed term.
-                held_price: None,
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                // held_price: None,
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
             }],
             ..Par::default()
         }

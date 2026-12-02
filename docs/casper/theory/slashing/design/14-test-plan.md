@@ -212,7 +212,7 @@ post-fix #3 and the assertion is uniform across all nine.
 | UC-04 | `casper/tests/slashing/uc_04_neglect_two_level.rs`                | A equivocates → A slashed; B neglects → B slashed in same block (T-11, T-12).                                            |
 | UC-05 | `casper/tests/slashing/uc_05_justification_regression.rs` | JustificationRegression triggers EquivocationRecord under post-fix #3 (T-9.3).                                           |
 | UC-06 | `casper/tests/slashing/uc_06_self_regression.rs`          | Self-regression detected (Boolean predicate; T-9.6).                                                                     |
-| UC-07 | `casper/tests/slashing/integration_t_invalid_bonds_cache.rs`      | InvalidBondsCache slashed under post-fix #3 (T-9.3).                                                                     |
+| UC-07 | none on protocol 6 (note below)                                   | InvalidBondsCache slashed under post-fix #3 (T-9.3).                                                                     |
 | UC-08 | `casper/tests/slashing/uc_08_contains_expired_deploy.rs`           | ContainsExpiredDeploy slashed (T-9.3).                                                                                   |
 | UC-09 | `casper/tests/slashing/uc_09_contains_time_expired_deploy.rs`      | ContainsTimeExpiredDeploy slashed (T-9.3).                                                                               |
 | UC-10 | `casper/tests/slashing/integration_t_invalid_block_number.rs`     | InvalidBlockNumber slashed (T-9.3).                                                                                      |
@@ -231,6 +231,8 @@ post-fix #3 and the assertion is uniform across all nine.
 | UC-23 | `casper/tests/slashing/uc_23_self_correcting.rs`          | Self-correcting block (Rust widening): admitted if it carries SlashDeploy(_, A); offender slashed in same block (T-9.9). |
 | UC-24 | `casper/tests/slashing/uc_24_slash_idempotence_trace.rs`              | Slash twice on same validator: second is no-op (T-Idem; alias T-9).                                                      |
 | UC-25 | `casper/tests/slashing/uc_25_coop_vault_accounting.rs`         | After slash, `vault.balance += pre_slash.bond[v]` (T-8).                                                                 |
+
+**Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30).** UC-07 has no test on protocol 6: protocol 6 runs no bonds check, and the merge deletes `casper/tests/slashing/integration_t_invalid_bonds_cache.rs` (restore: `git restore --source=14b867d52 -- casper/tests/slashing/integration_t_invalid_bonds_cache.rs`). Restore the replaced table rows: `git show 14b867d52:docs/casper/theory/slashing/design/14-test-plan.md | sed -n '215,233p'`.
 
 ### 14.3.2 Tier A — Audit blockers (8 tests)
 

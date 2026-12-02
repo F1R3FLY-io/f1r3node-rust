@@ -20,6 +20,9 @@ fn empty_trace() -> CheckedNativeOperationTrace {
         paths: fixture_paths(),
         // Added by G3 (DR-135, S4).
         owner_table: Arc::from([]),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+        limit: None,
+        budget_v5: true,
     };
     bind(&recording, Arc::from([]), Vec::new()).unwrap()
 }

@@ -73,8 +73,15 @@ message CostSignedTerm {
   // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is dev's token amount,
   // exactly 32 unsigned big-endian bytes (TokenAmount::to_wire), under a new number. The field
   // was: optional uint64 held_price = 3;
-  optional bytes held_price = 4;
+  // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no term is held, so no term
+  // records the price of a holder, and the number is reserved. It was:
+  // optional bytes held_price = 4;
+  reserved 4;
   reserved 3;
+  // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the declared limit of
+  // the seal (F:365-366). A seal with no declared limit takes the signed phloLimit of the
+  // deployment that wrote it (`fill_firing_limits`).
+  optional uint64 firing_limit = 5;
 }
 
 message CostRegion {
@@ -90,18 +97,18 @@ message CostRegion {
   reserved 3;
   // Added by G3 (DR-135): on a system residue region, the caller of the system
   // body (A1). Absent everywhere else.
-  CostCaller caller = 4;
+  // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): system residue records no
+  // caller, so the number is reserved. It was:
+  // CostCaller caller = 4;
+  reserved 4;
+  // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the per-firing limit
+  // of the region, copied from its seal or from the enclosing region (F:365-366).
+  optional uint64 firing_limit = 6;
 }
 
-// Added by G3 (DR-135): an owner with its signed price (A1).
-message CostCaller {
-  CostSignature signature = 1;
-  // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is dev's token amount,
-  // exactly 32 unsigned big-endian bytes (TokenAmount::to_wire), under a new number. The field
-  // was: uint64 price = 2;
-  bytes price = 3;
-  reserved 2;
-}
+// Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no region records a
+// caller, so the message of a caller goes. It was:
+// git show 14b867d52:models/src/main/protobuf/RhoTypes.proto | sed -n '96,104p'
 
 message CostAuthority {
   repeated CostRegion regions = 1;

@@ -5,15 +5,27 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use rspace_plus_plus::rspace::errors::RSpaceError;
+use rspace_plus_plus::rspace::hot_store::HotStore;
+// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 item 5).
+use rspace_plus_plus::rspace::rspace_interface::DeferredOperation;
 use rspace_plus_plus::rspace::rspace_interface::{MaybeConsumeResult, MaybeProduceResult};
 use rspace_plus_plus::rspace::trace::event::Produce;
 
+// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5; recording format F6).
+use super::accounting::rev_stack::store_meter::{CellView, HotStorePreState};
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in native replay;
+// step 5).
+use super::accounting::rev_stack::{CellStore, HotStoreCells};
 use super::rho_runtime::RhoISpace;
 
 pub type ConsumeResult =
     MaybeConsumeResult<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
 pub type ProduceResult =
     MaybeProduceResult<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
+/// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 item 5): an operation
+/// that the reducer defers inside a firing scope.
+pub type DeferredRhoOperation =
+    DeferredOperation<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
 
 #[async_trait]
 pub trait ExecutionBackend: Send + Sync {
@@ -41,6 +53,59 @@ pub trait ExecutionBackend: Send + Sync {
     /// Added by DR-132 (D2-B): the evaluation progress of native replay. No
     /// other backend counts the tasks of an evaluation.
     fn evaluation_progress(&self) -> Option<Arc<dyn EvaluationProgress>> { None }
+
+    fn hot_store(
+        &self,
+    ) -> Option<Arc<Box<dyn HotStore<Par, BindPattern, ListParWithRandom, TaggedContinuation>>>>
+    {
+        None
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in native replay;
+    /// step 5): the native token cells. The default wraps `hot_store()`, as each caller did, so
+    /// play is unchanged.
+    fn cells(&self) -> Option<Arc<dyn CellStore>> {
+        self.hot_store()
+            .map(|store| Arc::new(HotStoreCells(store)) as Arc<dyn CellStore>)
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5; recording format
+    /// F6): the introduction of the native cell datum `data` on `channel`, whose identity is the
+    /// produce of `source`. It stores nothing and logs no event. The default refuses.
+    async fn observe_native_store(
+        &self,
+        _channel: Par,
+        _source: ListParWithRandom,
+        _data: ListParWithRandom,
+    ) -> Result<(), RSpaceError> {
+        Err(RSpaceError::BugFoundError(
+            "observe_native_store is unsupported on this space".to_owned(),
+        ))
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5; recording format
+    /// F6): the pre-state that the charge of a journal-closed native move reads (F9). The default
+    /// reads the history of `hot_store()` at the root of its last reset.
+    fn pre_state_cells(&self) -> Option<Arc<dyn CellView>> {
+        self.hot_store()
+            .map(|store| Arc::new(HotStorePreState::new(store)) as Arc<dyn CellView>)
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 item 5; S3):
+    /// charges the introduction of `operation`, which the reducer defers inside the firing that
+    /// the COMM attempt `firing` opened, through its deferral row. `Ok(Some(d))`: the deferral row
+    /// `d` holds the granted charge, and the later run of the operation names it. `Ok(None)`: the
+    /// run records no journal, so no deferral row exists. The error of a refused introduction is
+    /// returned unchanged, and the operation is not deferred.
+    async fn observe_deferred_operation(
+        &self,
+        _operation: DeferredRhoOperation,
+        _firing: Option<usize>,
+    ) -> Result<Option<usize>, RSpaceError> {
+        Err(RSpaceError::BugFoundError(
+            "observe_deferred_operation is unsupported on this space".to_owned(),
+        ))
+    }
 }
 
 /// Added by DR-132 (D2-B): the live tasks of one evaluation, which native
@@ -138,5 +203,32 @@ impl ExecutionBackend for LegacyExecution {
     async fn update_produce(&self, _: &Produce, updated: Produce) -> Result<(), RSpaceError> {
         self.0.update_produce(updated).await;
         Ok(())
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5; recording format
+    /// F6).
+    async fn observe_native_store(
+        &self,
+        channel: Par,
+        source: ListParWithRandom,
+        data: ListParWithRandom,
+    ) -> Result<(), RSpaceError> {
+        self.0.observe_native_store(channel, source, data).await
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 item 5; S3).
+    async fn observe_deferred_operation(
+        &self,
+        operation: DeferredRhoOperation,
+        firing: Option<usize>,
+    ) -> Result<Option<usize>, RSpaceError> {
+        self.0.observe_deferred_operation(operation, firing).await
+    }
+
+    fn hot_store(
+        &self,
+    ) -> Option<Arc<Box<dyn HotStore<Par, BindPattern, ListParWithRandom, TaggedContinuation>>>>
+    {
+        self.0.hot_store()
     }
 }

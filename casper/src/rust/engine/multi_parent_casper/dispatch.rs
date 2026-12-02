@@ -37,6 +37,33 @@ use crate::rust::validator_identity::ValidatorIdentity;
 
 #[async_trait]
 impl Casper for MultiParentCasperImpl {
+    fn v6_engine(&self) -> Option<Arc<crate::rust::v6::V6Engine>> { self.v6.clone() }
+
+    fn offered_pool_status(
+        &self,
+        deploy_id: &[u8],
+    ) -> Result<crate::rust::v6::receipt::PoolStatus, CasperError> {
+        use crate::rust::v6::receipt::PoolStatus;
+        if self.deploy_storage.contains_sig(deploy_id)?
+            || self
+                .rejected_deploy_buffer
+                .lock()?
+                .contains_sig(deploy_id)?
+        {
+            return Ok(PoolStatus::Pending);
+        }
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 4, B9): the branch's envelope
+        // rejection log keys a rejection by DeployIdV6, so an id of another length has none. The
+        // replaced line was `Ok(match self.deploy_storage.rejection(deploy_id) {`.
+        let rejection = models::rust::deploy_id::DeployIdV6::try_from(deploy_id)
+            .ok()
+            .and_then(|deploy_id| self.deploy_storage.envelope_rejection(&deploy_id));
+        Ok(match rejection {
+            Some(rejection) => PoolStatus::Rejected(rejection),
+            None => PoolStatus::Absent,
+        })
+    }
+
     async fn request_block_from_peers(&self, hash: BlockHash) -> Result<(), CasperError> {
         self.ingest.need(hash).await
     }

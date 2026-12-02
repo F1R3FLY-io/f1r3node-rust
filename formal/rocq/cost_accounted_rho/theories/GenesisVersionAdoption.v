@@ -11,7 +11,8 @@
      binds the policy schedule to the approved header version.
 
    DR-99 extends the model to a node that joins after genesis (section
-   "Joined nodes" below). *)
+   "Joined nodes" below). The ca-canary merge of 2026-11-25 adds genesis
+   creation (section "Genesis creation" below). *)
 
 From Stdlib Require Import ZArith.ZArith Bool.Bool.
 Open Scope Z_scope.
@@ -249,6 +250,213 @@ Proof.
   - cbn. discriminate.
 Qed.
 
+(* Genesis creation (the ca-canary merge of 2026-11-25, row F2(a)).
+
+   The configured protocol version decides the genesis header version (user
+   ruling of 2026-11-25). The genesis carries one shard policy: Greg's caps
+   together with the branch's schedule. A policy requires version 6, and
+   version 6 requires a policy (P1-03 D3). The branch creates no genesis
+   without the policy (DR-134), and the protocol version of the schedule must
+   equal the header version ([validate_context]).
+
+   Rust correspondence:
+   - [configured_version]: [GenesisBlockData::protocol_version], which
+     [ApproveBlockProtocolFactory::create] writes into [Genesis::version].
+   - [configured_schedule]: the protocol version of the schedule of
+     [GenesisBlockData::lowered_resource_policy], when the node has one.
+   - [create_genesis]: [Genesis::create_genesis_block_with_policy]. *)
+Definition protocol_v6 : Z := 6.
+
+Record genesis_config := {
+  configured_version : Z;
+  configured_schedule : option Z
+}.
+
+Definition create_genesis (config : genesis_config) : option approved_genesis :=
+  match configured_schedule config with
+  | None => None
+  | Some schedule_version =>
+      if Z.eqb (configured_version config) protocol_v6
+         && Z.eqb schedule_version (configured_version config)
+      then Some {| header_version := configured_version config;
+                   policy_version := Some schedule_version |}
+      else None
+  end.
+
+Lemma create_genesis_some : forall config created,
+  create_genesis config = Some created ->
+  exists schedule_version,
+    configured_schedule config = Some schedule_version /\
+    configured_version config = protocol_v6 /\
+    schedule_version = configured_version config /\
+    created = {| header_version := configured_version config;
+                 policy_version := Some schedule_version |}.
+Proof.
+  intros config created created_eq.
+  unfold create_genesis in created_eq.
+  destruct (configured_schedule config) as [schedule_version |] eqn:schedule.
+  - destruct (Z.eqb (configured_version config) protocol_v6) eqn:version_six;
+      destruct (Z.eqb schedule_version (configured_version config)) eqn:agree;
+      cbn in created_eq; try discriminate created_eq.
+    apply Z.eqb_eq in version_six.
+    apply Z.eqb_eq in agree.
+    injection created_eq as shape.
+    exists schedule_version.
+    split; [reflexivity |].
+    split; [exact version_six |].
+    split; [exact agree |].
+    symmetry.
+    exact shape.
+  - discriminate created_eq.
+Qed.
+
+(* A created genesis carries the configured version. *)
+Theorem created_genesis_has_the_configured_version : forall config created,
+  create_genesis config = Some created ->
+  header_version created = configured_version config.
+Proof.
+  intros config created created_eq.
+  destruct (create_genesis_some config created created_eq)
+    as [schedule_version [_ [_ [_ shape]]]].
+  rewrite shape.
+  reflexivity.
+Qed.
+
+(* A created genesis is a protocol-6 genesis that carries a policy. *)
+Theorem created_genesis_is_protocol_6_with_a_policy : forall config created,
+  create_genesis config = Some created ->
+  header_version created = protocol_v6 /\ policy_version created <> None.
+Proof.
+  intros config created created_eq.
+  destruct (create_genesis_some config created created_eq)
+    as [schedule_version [_ [version_six [_ shape]]]].
+  rewrite shape.
+  cbn.
+  split.
+  - exact version_six.
+  - discriminate.
+Qed.
+
+(* A created genesis satisfies the policy context. *)
+Theorem created_genesis_is_context_valid : forall config created,
+  create_genesis config = Some created -> context_valid created.
+Proof.
+  intros config created created_eq.
+  destruct (create_genesis_some config created created_eq)
+    as [schedule_version [_ [_ [agree shape]]]].
+  rewrite shape.
+  unfold context_valid.
+  cbn.
+  intros version policy.
+  injection policy as policy.
+  rewrite <- policy.
+  exact agree.
+Qed.
+
+(* Every node that adopts a created genesis passes the adopt check. *)
+Theorem created_genesis_passes_adopt_check :
+  forall config created local schedule_version,
+    create_genesis config = Some created ->
+    policy_version created = Some schedule_version ->
+    adopt_accepts (adopted_version created local) schedule_version = true.
+Proof.
+  intros config created local schedule_version created_eq policy.
+  exact (adopted_policy_passes_adopt_check created local schedule_version
+    (created_genesis_is_context_valid config created created_eq) policy).
+Qed.
+
+(* A configuration without a schedule creates no genesis (DR-134). *)
+Theorem genesis_without_a_schedule_is_refused : forall config,
+  configured_schedule config = None -> create_genesis config = None.
+Proof.
+  intros config none.
+  unfold create_genesis.
+  rewrite none.
+  reflexivity.
+Qed.
+
+(* A configured version other than 6 creates no genesis, so a schedule needs
+   the configured version 6 (P1-03 D3). *)
+Theorem genesis_other_than_protocol_6_is_refused : forall config,
+  configured_version config <> protocol_v6 -> create_genesis config = None.
+Proof.
+  intros config other.
+  unfold create_genesis.
+  destruct (configured_schedule config) as [schedule_version |]; [| reflexivity].
+  apply Z.eqb_neq in other.
+  rewrite other.
+  reflexivity.
+Qed.
+
+(* A schedule whose protocol version differs from the configured version
+   creates no genesis. *)
+Theorem schedule_that_disagrees_with_the_version_is_refused :
+  forall config schedule_version,
+    configured_schedule config = Some schedule_version ->
+    schedule_version <> configured_version config ->
+    create_genesis config = None.
+Proof.
+  intros config schedule_version schedule disagree.
+  unfold create_genesis.
+  rewrite schedule.
+  apply Z.eqb_neq in disagree.
+  rewrite disagree.
+  rewrite andb_false_r.
+  reflexivity.
+Qed.
+
+(* Negative control: before the merge, the branch took the genesis version
+   from the schedule and read no configured version. That rule creates a
+   protocol-6 genesis from a configuration whose version is 1, so the
+   configured version does not decide the genesis version. *)
+Definition schedule_derived_genesis (config : genesis_config)
+  : option approved_genesis :=
+  match configured_schedule config with
+  | None => None
+  | Some schedule_version =>
+      Some {| header_version := schedule_version;
+              policy_version := Some schedule_version |}
+  end.
+
+Theorem schedule_derived_genesis_ignores_the_configured_version :
+  exists config created,
+    schedule_derived_genesis config = Some created /\
+    header_version created <> configured_version config.
+Proof.
+  exists {| configured_version := 1; configured_schedule := Some protocol_v6 |}.
+  exists {| header_version := protocol_v6; policy_version := Some protocol_v6 |}.
+  split.
+  - reflexivity.
+  - cbn.
+    unfold protocol_v6.
+    discriminate.
+Qed.
+
+(* Negative control: before the merge, ca-canary created a protocol-6 genesis
+   from the configured version alone, with caps and no schedule. Adoption
+   then keeps the local version, so a node with the local version 1 runs
+   protocol 1 on a protocol-6 chain. This is why version 6 needs the
+   schedule. *)
+Definition caps_only_genesis (config : genesis_config) : option approved_genesis :=
+  if Z.eqb (configured_version config) protocol_v6
+  then Some {| header_version := protocol_v6; policy_version := None |}
+  else None.
+
+Theorem caps_only_genesis_keeps_the_local_version :
+  exists config created,
+    caps_only_genesis config = Some created /\
+    header_version created = protocol_v6 /\
+    adopted_version created 1 <> header_version created.
+Proof.
+  exists {| configured_version := protocol_v6; configured_schedule := None |}.
+  exists {| header_version := protocol_v6; policy_version := None |}.
+  split; [reflexivity |].
+  split; [reflexivity |].
+  cbn.
+  unfold protocol_v6.
+  discriminate.
+Qed.
+
 Print Assumptions legacy_genesis_keeps_local_version.
 Print Assumptions policy_genesis_adopts_header_version.
 Print Assumptions adopted_policy_passes_adopt_check.
@@ -260,3 +468,13 @@ Print Assumptions joined_anchor_version_mismatch_fails_adopt_check.
 Print Assumptions policy_identity_is_the_genesis_root.
 Print Assumptions adopted_identity_is_anchor_independent.
 Print Assumptions anchor_bound_identity_splits_joined_nodes.
+Print Assumptions create_genesis_some.
+Print Assumptions created_genesis_has_the_configured_version.
+Print Assumptions created_genesis_is_protocol_6_with_a_policy.
+Print Assumptions created_genesis_is_context_valid.
+Print Assumptions created_genesis_passes_adopt_check.
+Print Assumptions genesis_without_a_schedule_is_refused.
+Print Assumptions genesis_other_than_protocol_6_is_refused.
+Print Assumptions schedule_that_disagrees_with_the_version_is_refused.
+Print Assumptions schedule_derived_genesis_ignores_the_configured_version.
+Print Assumptions caps_only_genesis_keeps_the_local_version.

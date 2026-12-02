@@ -13,10 +13,16 @@ use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 // };
 use casper::rust::util::proto_util;
 use models::rust::block_hash::BlockHash;
-use models::rust::casper::protocol::casper_message::{
-    BlockMessage, EquivocationEvidence, ProcessedSystemDeploy, SystemDeployData,
-};
-use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the import
+// of `EquivocationEvidence`, `ProcessedSystemDeploy` and `SystemDeployData`, which only the retired
+// slash readers used. It was:
+// use models::rust::casper::protocol::casper_message::{
+//     BlockMessage, EquivocationEvidence, ProcessedSystemDeploy, SystemDeployData,
+// };
+use models::rust::casper::protocol::casper_message::BlockMessage;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the import
+// of `Blake2b256Hash`, which only the retired `holds_post_state` used. Restore:
+// git show 14b867d52:casper/tests/slashing/equivocation_agreement.rs | sed -n '19,19p'
 use rspace_plus_plus::rspace::history::Either;
 
 use super::integration_helpers::equivocate_block;
@@ -50,22 +56,10 @@ async fn network(validators: usize, epoch_length: Option<i32>) -> (Vec<TestNode>
     (nodes, shard_id)
 }
 
-fn carries_slash(block: &BlockMessage) -> bool { !slash_evidence(block).is_empty() }
-
-fn slash_evidence(block: &BlockMessage) -> Vec<EquivocationEvidence> {
-    block
-        .body
-        .system_deploys
-        .iter()
-        .filter_map(|deploy| match deploy {
-            ProcessedSystemDeploy::Succeeded {
-                system_deploy: SystemDeployData::Slash { evidence, .. },
-                ..
-            } => Some((**evidence).clone()),
-            _ => None,
-        })
-        .collect()
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30):
+// `carries_slash` and `slash_evidence`, which only the slash assertions read; they wait for B6
+// (casper/src/rust/v6/slash.rs:24-34). Restore:
+// git show 14b867d52:casper/tests/slashing/equivocation_agreement.rs | sed -n '53,68p'
 
 fn cites(block: &BlockMessage, validator: &BlockHash) -> Option<BlockHash> {
     block
@@ -104,193 +98,21 @@ async fn accept(node: &mut TestNode, block: &BlockMessage, what: &str) {
     );
 }
 
-#[serial_test::serial]
-#[tokio::test]
-async fn validators_that_saw_an_equivocation_in_opposite_orders_accept_each_others_slash() {
-    let (mut nodes, shard_id) = network(3, None).await;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30):
+// `validators_that_saw_an_equivocation_in_opposite_orders_accept_each_others_slash`, which checks
+// that two validators that saw an equivocation in opposite orders issue the same slash and accept
+// each other's slash. Protocol 6 issues no slash deploy until B6
+// (casper/src/rust/v6/slash.rs:24-34), and the slash source of its block executor is `NoSlashing`
+// (v6/executor.rs). Restore:
+// git show 14b867d52:casper/tests/slashing/equivocation_agreement.rs | sed -n '107,173p'
 
-    let b1 = nodes[0]
-        .create_block_unsafe(&[deploy(0, &shard_id)])
-        .await
-        .expect("b1");
-    let sibling = equivocate_block(&mut nodes[0], &b1, vec![deploy(1, &shard_id)])
-        .await
-        .expect("sibling");
-
-    for (node, first, second) in [(1, &b1, &sibling), (2, &sibling, &b1)] {
-        accept(
-            &mut nodes[node],
-            first,
-            &format!("v{node} accepts the first copy"),
-        )
-        .await;
-        let recorded = nodes[node]
-            .process_block(second.clone())
-            .await
-            .expect("second copy");
-        assert!(
-            is_equivocation(&recorded),
-            "v{node} second copy: {recorded:?}"
-        );
-        assert_eq!(
-            held_pair(&nodes[node], &second.block_hash),
-            Some(Some(first.block_hash.clone())),
-            "v{node} records the pair"
-        );
-    }
-
-    let from_v1 = nodes[1]
-        .create_block_unsafe(&[deploy(10, &shard_id)])
-        .await
-        .expect("v1");
-    let from_v2 = nodes[2]
-        .create_block_unsafe(&[deploy(11, &shard_id)])
-        .await
-        .expect("v2");
-    assert!(
-        carries_slash(&from_v1) && carries_slash(&from_v2),
-        "both slash v0"
-    );
-    assert_eq!(
-        slash_evidence(&from_v1),
-        slash_evidence(&from_v2),
-        "both issue the same evidence, whichever block each flagged"
-    );
-
-    let v2_judges_v1 = nodes[2]
-        .process_block(from_v1.clone())
-        .await
-        .expect("v2 judges");
-    let v1_judges_v2 = nodes[1]
-        .process_block(from_v2.clone())
-        .await
-        .expect("v1 judges");
-    assert!(
-        matches!(v2_judges_v1, Either::Right(ValidBlock::Valid))
-            && matches!(v1_judges_v2, Either::Right(ValidBlock::Valid)),
-        "v2 judges v1's slash: {v2_judges_v1:?}; v1 judges v2's slash: {v1_judges_v2:?}"
-    );
-}
-
-enum Arrival {
-    Ignorable,
-    Admissible,
-}
-
-/// v0 signs `chain` blocks and a sibling of the first; v1 receives the chain,
-/// then the sibling. The sibling is an equivocation held invalid, and v1's
-/// next block slashes v0, however far v0's chain had moved on.
-async fn sibling_after_chain(chain: usize, arrival: Arrival) {
-    let (mut nodes, shard_id) = network(4, None).await;
-
-    let b1 = nodes[0]
-        .create_block_unsafe(&[deploy(0, &shard_id)])
-        .await
-        .expect("b1");
-    let sibling = equivocate_block(&mut nodes[0], &b1, vec![deploy(100, &shard_id)])
-        .await
-        .expect("sibling");
-    nodes[0]
-        .process_block(b1.clone())
-        .await
-        .expect("v0 adopts b1");
-    let mut blocks = vec![b1];
-    for nonce in 1..chain as i32 {
-        blocks.push(
-            nodes[0]
-                .add_block_from_deploys(&[deploy(nonce, &shard_id)])
-                .await
-                .expect("v0 extends"),
-        );
-    }
-
-    for block in &blocks {
-        accept(&mut nodes[1], block, "v1 accepts v0's chain").await;
-    }
-    let child = match arrival {
-        Arrival::Ignorable => None,
-        Arrival::Admissible => {
-            accept(&mut nodes[3], &sibling, "v3 accepts the sibling").await;
-            let child = nodes[3]
-                .add_block_from_deploys(&[deploy(101, &shard_id)])
-                .await
-                .expect("v3 builds on the sibling");
-            nodes[1]
-                .process_block(child.clone())
-                .await
-                .expect("v1 holds the sibling's child");
-            assert!(
-                nodes[1].ingest_view.is_cited(&sibling.block_hash),
-                "a block v1 holds cites the sibling"
-            );
-            Some(child)
-        }
-    };
-    let verdict = nodes[1]
-        .process_block(sibling.clone())
-        .await
-        .expect("sibling");
-    let expected = match arrival {
-        Arrival::Ignorable => InvalidBlock::IgnorableEquivocation,
-        Arrival::Admissible => InvalidBlock::AdmissibleEquivocation,
-    };
-    assert!(
-        matches!(&verdict, Either::Left(BlockError::Invalid(status)) if *status == expected),
-        "chain {chain}: verdict {verdict:?}"
-    );
-    assert_eq!(
-        held_pair(&nodes[1], &sibling.block_hash),
-        Some(Some(blocks[0].block_hash.clone())),
-        "chain {chain}: the sibling is held as an equivocation with b1"
-    );
-
-    let next = nodes[1]
-        .create_block_unsafe(&[deploy(10, &shard_id)])
-        .await
-        .expect("v1");
-    assert!(
-        carries_slash(&next),
-        "chain {chain}: v1's next block slashes v0"
-    );
-
-    for block in &blocks {
-        accept(&mut nodes[2], block, "v2 accepts v0's chain").await;
-    }
-    let v2_sibling = nodes[2]
-        .process_block(sibling.clone())
-        .await
-        .expect("v2 sibling");
-    assert!(
-        is_equivocation(&v2_sibling),
-        "chain {chain}: v2 sibling {v2_sibling:?}"
-    );
-    if let Some(child) = child {
-        nodes[2]
-            .process_block(child)
-            .await
-            .expect("v2 receives the sibling's child");
-    }
-    accept(
-        &mut nodes[2],
-        &next,
-        &format!("chain {chain}: v2 judges v1's slash"),
-    )
-    .await;
-}
-
-#[serial_test::serial]
-#[tokio::test]
-async fn a_sibling_of_the_latest_block_is_a_slashed_equivocation() {
-    sibling_after_chain(1, Arrival::Ignorable).await;
-    sibling_after_chain(1, Arrival::Admissible).await;
-}
-
-#[serial_test::serial]
-#[tokio::test]
-async fn a_sibling_below_a_longer_chain_is_a_slashed_equivocation() {
-    sibling_after_chain(4, Arrival::Ignorable).await;
-    sibling_after_chain(4, Arrival::Admissible).await;
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the tests
+// `a_sibling_of_the_latest_block_is_a_slashed_equivocation` and
+// `a_sibling_below_a_longer_chain_is_a_slashed_equivocation`, with their helper
+// `sibling_after_chain` and its `Arrival`. They check that the next block of a validator that holds
+// the pair slashes the equivocator and that another validator accepts that slash. Protocol 6 issues
+// no slash deploy until B6 (casper/src/rust/v6/slash.rs:24-34). Restore:
+// git show 14b867d52:casper/tests/slashing/equivocation_agreement.rs | sed -n '175,293p'
 
 /// v0 signs a1 ← a2 ← a3, a sibling w of a2 that extends a1, and z at a3's
 /// sequence number whose own chain skips a2. v2 holds a1..a3 and receives w;
@@ -428,7 +250,10 @@ async fn a_validator_that_saw_one_sibling_may_cite_it_without_slashing() {
         Some(x.block_hash.clone()),
         "r cites x"
     );
-    assert!(!carries_slash(&r), "v2 holds no pair, so r slashes nothing");
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): protocol
+    // 6 issues no slash deploy: slash execution arrives in B6 (casper/src/rust/v6/slash.rs:24-34),
+    // and the block executor's slash source is `NoSlashing` (v6/executor.rs). It was:
+    // assert!(!carries_slash(&r), "v2 holds no pair, so r slashes nothing");
     assert!(
         r.header.parents_hash_list.contains(&x.block_hash),
         "r has x as a parent: {:?}",
@@ -470,82 +295,12 @@ async fn a_block_extending_a_recorded_equivocation_without_a_sibling_is_valid() 
     accept(&mut nodes[2], &a2, "v2 judges a2").await;
 }
 
-/// Epoch length 2. v0 signs a1 at block 1 (epoch 0) and its sibling x at
-/// block 2 (epoch 1). v2 receives a1 then x; v1 receives x then a1. Each
-/// holds the other sibling as the equivocation, each slashes v0 in epoch 1,
-/// and each accepts the other's slash.
-#[serial_test::serial]
-#[tokio::test]
-async fn siblings_in_different_epochs_are_slashed_alike_whichever_was_flagged() {
-    let (mut nodes, shard_id) = network(3, Some(2)).await;
-
-    let a1 = nodes[0]
-        .create_block_unsafe(&[deploy(0, &shard_id)])
-        .await
-        .expect("a1");
-    let c1 = nodes[1]
-        .add_block_from_deploys(&[deploy(1, &shard_id)])
-        .await
-        .expect("c1");
-    nodes[0]
-        .process_block(c1.clone())
-        .await
-        .expect("v0 holds c1");
-    let x = nodes[0]
-        .create_block_unsafe(&[deploy(2, &shard_id)])
-        .await
-        .expect("x");
-    assert_eq!(x.seq_num, a1.seq_num, "x is a1's sibling");
-    assert_eq!(
-        (a1.body.state.block_number, x.body.state.block_number),
-        (1, 2),
-        "the siblings straddle the epoch boundary"
-    );
-
-    accept(&mut nodes[2], &c1, "v2 accepts c1").await;
-    accept(&mut nodes[2], &a1, "v2 accepts a1").await;
-    let v2_flags = nodes[2].process_block(x.clone()).await.expect("v2 x");
-    assert!(
-        is_equivocation(&v2_flags),
-        "v2 holds x as the equivocation: {v2_flags:?}"
-    );
-
-    accept(&mut nodes[1], &x, "v1 accepts x").await;
-    let v1_flags = nodes[1].process_block(a1.clone()).await.expect("v1 a1");
-    assert!(
-        is_equivocation(&v1_flags),
-        "v1 holds a1 as the equivocation: {v1_flags:?}"
-    );
-
-    let from_v1 = nodes[1]
-        .create_block_unsafe(&[deploy(10, &shard_id)])
-        .await
-        .expect("v1");
-    let from_v2 = nodes[2]
-        .create_block_unsafe(&[deploy(11, &shard_id)])
-        .await
-        .expect("v2");
-    assert!(
-        carries_slash(&from_v1) && carries_slash(&from_v2),
-        "both slash v0: v1 {}, v2 {}",
-        carries_slash(&from_v1),
-        carries_slash(&from_v2)
-    );
-
-    let v2_judges_v1 = nodes[2]
-        .process_block(from_v1.clone())
-        .await
-        .expect("v2 judges");
-    let v1_judges_v2 = nodes[1]
-        .process_block(from_v2.clone())
-        .await
-        .expect("v1 judges");
-    assert!(
-        matches!(v2_judges_v1, Either::Right(ValidBlock::Valid))
-            && matches!(v1_judges_v2, Either::Right(ValidBlock::Valid)),
-        "v2 judges v1's slash: {v2_judges_v1:?}; v1 judges v2's slash: {v1_judges_v2:?}"
-    );
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30):
+// `siblings_in_different_epochs_are_slashed_alike_whichever_was_flagged`, which checks that two
+// validators that flagged different siblings of a pair across an epoch boundary both slash the
+// equivocator and accept each other's slash. Protocol 6 issues no slash deploy until B6
+// (casper/src/rust/v6/slash.rs:24-34). Restore:
+// git show 14b867d52:casper/tests/slashing/equivocation_agreement.rs | sed -n '473,548p'
 
 /// One node validates the second block of a pair; another receives it as
 /// settled history below its restore anchor. A block whose justifications
@@ -605,13 +360,11 @@ async fn nodes_holding_a_pair_by_different_paths_judge_its_neglect_alike() {
     }
 }
 
-fn holds_post_state(node: &TestNode, block: &BlockMessage) -> bool {
-    node.runtime_manager
-        .has_root(&Blake2b256Hash::from_bytes_prost(
-            &block.body.state.post_state_hash,
-        ))
-        .expect("has_root")
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30):
+// `holds_post_state`, whose assertions protocol 6 does not meet: protocol 6 replays no block on the
+// consensus path, and the post-state of a protocol-6 block is its attested root (v6/validity.rs
+// check_structure), which every node holds. Restore:
+// git show 14b867d52:casper/tests/slashing/equivocation_agreement.rs | sed -n '608,614p'
 
 /// A sibling no block cites is recorded without a replay, and stays so when
 /// it is its sender's latest message in the node's next snapshot, so an
@@ -619,7 +372,9 @@ fn holds_post_state(node: &TestNode, block: &BlockMessage) -> bool {
 #[serial_test::serial]
 #[tokio::test]
 async fn an_uncited_sibling_is_not_replayed() {
-    use casper::rust::casper::Casper;
+    // Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the
+    // import of `Casper`, whose `get_snapshot` only the replay assertions below called. The line
+    // was `use casper::rust::casper::Casper;`.
 
     let (mut nodes, shard_id) = network(2, None).await;
     let b1 = nodes[0]
@@ -642,13 +397,18 @@ async fn an_uncited_sibling_is_not_replayed() {
         ),
         "{verdict:?}"
     );
-    assert!(!holds_post_state(&nodes[1], &sibling));
-
-    nodes[1].casper.get_snapshot().await.expect("snapshot");
-    assert!(
-        !holds_post_state(&nodes[1], &sibling),
-        "a snapshot does not replay the sibling"
-    );
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): protocol
+    // 6 replays no block on the consensus path: the checkpoint step runs only without a v6 engine
+    // (validation_dispatcher.rs), and the post-state of a protocol-6 block is its attested root
+    // (v6/validity.rs check_structure), which the node holds before any block cites the sibling. It
+    // was:
+    // assert!(!holds_post_state(&nodes[1], &sibling));
+    //
+    // nodes[1].casper.get_snapshot().await.expect("snapshot");
+    // assert!(
+    //     !holds_post_state(&nodes[1], &sibling),
+    //     "a snapshot does not replay the sibling"
+    // );
 }
 
 /// v1 holds the sibling as an equivocation without its post-state; v2
@@ -656,7 +416,11 @@ async fn an_uncited_sibling_is_not_replayed() {
 /// v2's block needs its state, and v2's block is valid.
 #[serial_test::serial]
 #[tokio::test]
-async fn a_block_built_on_an_equivocation_replays_it_on_demand() {
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the old name
+// states a replay that protocol 6 does not make (no node replays a protocol-6 block on the
+// consensus path; validation_dispatcher.rs). It was:
+// async fn a_block_built_on_an_equivocation_replays_it_on_demand() {
+async fn a_block_built_on_a_recorded_equivocation_is_valid() {
     let (mut nodes, shard_id) = network(3, None).await;
     let b1 = nodes[0]
         .create_block_unsafe(&[deploy(0, &shard_id)])
@@ -671,7 +435,12 @@ async fn a_block_built_on_an_equivocation_replays_it_on_demand() {
         .await
         .expect("v1 sibling");
     assert!(is_equivocation(&recorded), "{recorded:?}");
-    assert!(!holds_post_state(&nodes[1], &sibling));
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): protocol
+    // 6 replays no block on the consensus path: the checkpoint step runs only without a v6 engine
+    // (validation_dispatcher.rs), and the post-state of a protocol-6 block is its attested root
+    // (v6/validity.rs check_structure), which the node holds before any block cites the sibling. It
+    // was:
+    // assert!(!holds_post_state(&nodes[1], &sibling));
 
     accept(&mut nodes[2], &sibling, "v2 accepts the sibling").await;
     let built_on_sibling = nodes[2]
@@ -684,7 +453,12 @@ async fn a_block_built_on_an_equivocation_replays_it_on_demand() {
         .contains(&sibling.block_hash));
 
     accept(&mut nodes[1], &built_on_sibling, "v1 judges v2's block").await;
-    assert!(holds_post_state(&nodes[1], &sibling));
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): protocol
+    // 6 replays no block on the consensus path: the checkpoint step runs only without a v6 engine
+    // (validation_dispatcher.rs), and the post-state of a protocol-6 block is its attested root
+    // (v6/validity.rs check_structure), which the node holds before any block cites the sibling. It
+    // was:
+    // assert!(holds_post_state(&nodes[1], &sibling));
 }
 
 fn remembered_verdict(node: &TestNode, twin: &BlockHash) -> Option<Result<(), InvalidBlock>> {
@@ -823,7 +597,12 @@ async fn invalid_twin(node: &mut TestNode, b1: &BlockMessage, shard_id: &str) ->
         .await
         .expect("sibling");
     let mut forged = sibling;
-    forged.body.state.post_state_hash = b1.body.state.post_state_hash.clone();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the
+    // state hashes of a protocol-6 block must equal its attested root (v6/validity.rs
+    // check_structure), so b1's post-state, which is that root, leaves the twin valid; a post-state
+    // other than the root makes its contents invalid. It was:
+    // forged.body.state.post_state_hash = b1.body.state.post_state_hash.clone();
+    forged.body.state.post_state_hash = prost::bytes::Bytes::from(vec![0xEE; 32]);
     node.validator_id_opt
         .as_ref()
         .expect("v0 identity")
@@ -835,7 +614,12 @@ async fn refuse_invalid_twin(node: &mut TestNode, t: &BlockMessage, what: &str) 
     assert!(
         matches!(
             verdict,
-            Either::Left(BlockError::Invalid(InvalidBlock::InvalidTransaction))
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30):
+            // a node refuses a protocol-6 twin whose contents are invalid for its format
+            // (validation_dispatcher.rs, `InvalidFormat`), where dev's replay refused its
+            // transaction. It was:
+            // Either::Left(BlockError::Invalid(InvalidBlock::InvalidTransaction))
+            Either::Left(BlockError::Invalid(InvalidBlock::InvalidFormat))
         ),
         "{what}: {verdict:?}"
     );
@@ -874,7 +658,10 @@ async fn a_block_cites_the_sibling_of_an_invalid_twin() {
         !proto_util::dependencies_hashes_of(&d).contains(&t.block_hash),
         "d does not depend on t"
     );
-    assert!(carries_slash(&d), "d slashes v0");
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): protocol
+    // 6 issues no slash deploy: slash execution arrives in B6 (casper/src/rust/v6/slash.rs:24-34),
+    // and the block executor's slash source is `NoSlashing` (v6/executor.rs). It was:
+    // assert!(carries_slash(&d), "d slashes v0");
     accept(&mut nodes[1], &d, "v1 accepts d").await;
 
     let v3_d = nodes[3].process_block(d.clone()).await.expect("v3 d");
@@ -960,7 +747,12 @@ async fn a_block_citing_an_invalid_twin_is_held_by_no_node() {
     assert!(
         matches!(
             v3_t,
-            Either::Left(BlockError::Invalid(InvalidBlock::InvalidTransaction))
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30):
+            // a node refuses a protocol-6 twin whose contents are invalid for its format
+            // (validation_dispatcher.rs, `InvalidFormat`), where dev's replay refused its
+            // transaction. It was:
+            // Either::Left(BlockError::Invalid(InvalidBlock::InvalidTransaction))
+            Either::Left(BlockError::Invalid(InvalidBlock::InvalidFormat))
         ),
         "v3 refuses t from v1 again: {v3_t:?}"
     );

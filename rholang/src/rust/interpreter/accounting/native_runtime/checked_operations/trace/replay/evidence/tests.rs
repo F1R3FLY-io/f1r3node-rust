@@ -23,6 +23,9 @@ fn recording(decisions: &[bool]) -> NativeBudgetRecording {
         .iter()
         .enumerate()
         .map(|(index, granted)| NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: NativeBudgetOccurrence {
                 session: [9; 32],
                 path: attempt_paths[index],
@@ -37,6 +40,8 @@ fn recording(decisions: &[bool]) -> NativeBudgetRecording {
                     ..Default::default()
                 }),
                 legacy_amount: None,
+                // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+                data_only: Vec::new(),
             }),
             granted: *granted,
             // Added by G3 (DR-135, S4).
@@ -68,6 +73,9 @@ fn recording(decisions: &[bool]) -> NativeBudgetRecording {
         paths: Arc::new(paths),
         // Added by G3 (DR-135, S4).
         owner_table: Arc::from([]),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+        limit: None,
+        budget_v5: true,
     }
 }
 

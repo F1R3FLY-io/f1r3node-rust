@@ -140,6 +140,12 @@ pub(crate) fn combine_signed_term(
         term: CostSignature::default(),
         score: Tree::<ScoreAtom>::create_leaf_from_i64(Score::ABSENT as i64),
     });
+    // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): a term can also
+    // score its firing limit. It was:
+    // let mut scores = Vec::with_capacity(3);
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no term is held, so a term
+    // scores its signature, its body and its firing limit. It was:
+    // let mut scores = Vec::with_capacity(4);
     let mut scores = Vec::with_capacity(3);
     scores.push(signature.score);
     scores.push(body.score);
@@ -150,8 +156,14 @@ pub(crate) fn combine_signed_term(
     //         price.to_be_bytes().to_vec(),
     //     ));
     // }
-    if let Some(price) = &term.held_price {
-        scores.push(Tree::<ScoreAtom>::create_leaf_from_bytes(price.clone()));
+    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no term is held. It was:
+    // if let Some(price) = &term.held_price {
+    //     scores.push(Tree::<ScoreAtom>::create_leaf_from_bytes(price.clone()));
+    // }
+    // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the firing limit is an
+    // integer leaf after the held price, so it never collides with the bytes of a held price.
+    if let Some(limit) = term.firing_limit {
+        scores.push(Tree::<ScoreAtom>::create_leaf_from_i64(limit as i64));
     }
     ScoredTerm {
         term: CostSignedTerm {
@@ -159,7 +171,10 @@ pub(crate) fn combine_signed_term(
             signature: term.signature.as_ref().map(|_| signature.term),
             // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
             // `held_price: term.held_price,`; the bytes field is not Copy.
-            held_price: term.held_price.clone(),
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+            // held_price: term.held_price.clone(),
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+            firing_limit: term.firing_limit,
         },
         score: Tree::<ScoreAtom>::create_node_from_i32(Score::COST_SIGNED_TERM, scores),
     }
@@ -180,3 +195,96 @@ pub(crate) fn combine_stack(cells: Vec<ScoredTerm<CostSignature>>) -> ScoredTerm
 // Added by DR-131 P1: the stack-safety tests of the cost-signature sort.
 #[cfg(test)]
 mod stack_safety_tests;
+
+// Restored by the ca-canary merge of 2026-12-01 (the sort tests of 3c5d4fe4c, which the merge
+// dropped when it kept the branch's sorter).
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rhoapi::expr::ExprInstance;
+    use crate::rhoapi::Expr;
+
+    fn ground(b: u8) -> CostSignature {
+        CostSignature {
+            value: Some(Value::Ground(vec![b])),
+        }
+    }
+
+    fn compound(elements: Vec<CostSignature>) -> CostSignature {
+        CostSignature {
+            value: Some(Value::Compound(CostSignatureCompound { elements })),
+        }
+    }
+
+    fn unit_sig() -> CostSignature {
+        CostSignature {
+            value: Some(Value::Unit(true)),
+        }
+    }
+
+    // Restored by the ca-canary merge of 2026-12-01 (3c5d4fe4c; dropped by the merge).
+    #[test]
+    fn compounds_are_commutative_and_associative() {
+        let left = compound(vec![ground(1), compound(vec![ground(2), ground(3)])]);
+        let right = compound(vec![compound(vec![ground(3), ground(1)]), ground(2)]);
+        assert_eq!(sort_signature(&left).term, sort_signature(&right).term);
+        assert_eq!(
+            sort_signature(&left).term,
+            compound(vec![ground(1), ground(2), ground(3)])
+        );
+    }
+
+    // Restored by the ca-canary merge of 2026-12-01 (3c5d4fe4c; dropped by the merge).
+    #[test]
+    fn unit_is_the_identity_of_a_compound() {
+        assert_eq!(
+            sort_signature(&compound(vec![unit_sig(), ground(7)])).term,
+            ground(7)
+        );
+        assert_eq!(
+            sort_signature(&compound(vec![unit_sig(), unit_sig()])).term,
+            unit_sig()
+        );
+    }
+
+    // Restored by the ca-canary merge of 2026-12-01 (3c5d4fe4c; dropped by the merge).
+    #[test]
+    fn a_stack_keeps_its_cell_order() {
+        let stack = CostStack {
+            cells: vec![ground(2), ground(1)],
+        };
+        assert_eq!(sort_stack(&stack).term.cells, vec![ground(2), ground(1)]);
+    }
+
+    // Restored by the ca-canary merge of 2026-12-01 (3c5d4fe4c; dropped by the merge; a signed term
+    // of the merged model has a firing limit and no seal). It was: seal: None,
+    #[test]
+    fn a_signed_term_sorts_its_body() {
+        let e = |n| Expr {
+            expr_instance: Some(ExprInstance::GInt(n)),
+        };
+        let term = CostSignedTerm {
+            body: Some(Par::default().with_exprs(vec![e(2), e(1)])),
+            signature: Some(ground(1)),
+            firing_limit: None,
+        };
+        assert_eq!(
+            sort_signed_term(&term).term.body,
+            Some(Par::default().with_exprs(vec![e(1), e(2)]))
+        );
+    }
+
+    // Restored by the ca-canary merge of 2026-12-01 (3c5d4fe4c; dropped by the merge).
+    #[test]
+    fn a_compound_nested_two_thousand_deep_sorts() {
+        let mut signature = ground(0);
+        for n in 1..2_000u32 {
+            signature = compound(vec![signature, ground((n % 251) as u8)]);
+        }
+        let sorted = sort_signature(&signature).term;
+        match sorted.value {
+            Some(Value::Compound(compound)) => assert_eq!(compound.elements.len(), 2_000),
+            other => panic!("expected a compound, found {other:?}"),
+        }
+    }
+}

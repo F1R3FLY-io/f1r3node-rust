@@ -1,9 +1,13 @@
 // See rholang/src/main/scala/coop/rchain/rholang/interpreter/matcher/SpatialMatcher.scala - trait SpatialMatcher
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use models::rust::par_map_type_mapper::ParMapTypeMapper;
 use models::rust::par_set_type_mapper::ParSetTypeMapper;
 use models::rust::rholang::implicits::{single_expr, vector_par};
 use models::rust::utils::*;
+use shared::rust::stack::with_stack_headroom;
 
 use super::exports::*;
 use super::fold_match::FoldMatch;
@@ -160,15 +164,72 @@ pub(super) fn merge_map_remainder(p: &mut Par, r: Vec<(Par, Par)>) {
     }];
 }
 
+/// Steps every match attempt may take regardless of the size of its inputs.
+/// The test suites and the genesis contracts all match within 256 plus one per
+/// byte; these allow sixteen times that.
+const BASE_MATCH_STEPS: usize = 4096;
+
+/// Steps a match attempt may take per encoded byte of its target and pattern.
+const MATCH_STEPS_PER_BYTE: usize = 16;
+
+/// The steps left to a match attempt, shared by every copy of its context. A
+/// step is a bounded unit of work: a pattern level, a bit or element a split
+/// touches.
+#[derive(Clone)]
+pub struct StepBudget(Rc<(Cell<usize>, Cell<bool>)>);
+
+impl StepBudget {
+    pub fn new(steps: usize) -> Self { StepBudget(Rc::new((Cell::new(steps), Cell::new(false)))) }
+
+    /// Spends `steps`; `None`, spending nothing, when fewer are left. Once a
+    /// spend is refused every later one is too, so an attempt that ran out
+    /// cannot go on to succeed through a cheaper alternative: whether it
+    /// matches would then depend on the size of the budget.
+    pub fn spend(&self, steps: usize) -> Option<()> {
+        let (left, exhausted) = &*self.0;
+        if exhausted.get() {
+            return None;
+        }
+        match left.get().checked_sub(steps) {
+            Some(remaining) => {
+                left.set(remaining);
+                Some(())
+            }
+            None => {
+                exhausted.set(true);
+                None
+            }
+        }
+    }
+
+    pub fn left(&self) -> usize { self.0 .0.get() }
+
+    /// Whether a spend was refused for want of steps.
+    pub fn exhausted(&self) -> bool { self.0 .1.get() }
+}
+
+/// Running out of steps ends the attempt as a failed match. Until then the
+/// outcome depends only on the inputs, so a caller whose budget is not itself
+/// a function of the inputs must treat running out as a failure, not a
+/// non-match.
 #[derive(Clone)]
 pub struct SpatialMatcherContext {
     pub free_map: FreeMap,
+    budget: StepBudget,
 }
 
 impl SpatialMatcherContext {
-    pub fn new() -> Self {
-        Self {
+    /// A context for matching inputs whose encodings total `input_bytes`.
+    pub fn new(input_bytes: usize) -> Self {
+        Self::with_budget(StepBudget::new(
+            BASE_MATCH_STEPS + MATCH_STEPS_PER_BYTE * input_bytes,
+        ))
+    }
+
+    pub fn with_budget(budget: StepBudget) -> Self {
+        SpatialMatcherContext {
             free_map: new_free_map(),
+            budget,
         }
     }
 
@@ -321,6 +382,10 @@ impl SpatialMatcherContext {
         }
     }
 
+    /// Spends one step of the attempt's budget; `None` once it is spent.
+    pub fn step(&self) -> Option<()> { self.budget.spend(1) }
+
+    /// Matches `target` against `pattern` and hands back the bindings found.
     pub fn into_match_result(mut self, target: Par, pattern: Par) -> Option<FreeMap> {
         self.spatial_match(target, pattern).map(|_| self.free_map)
     }
@@ -556,6 +621,13 @@ impl SpatialMatcher<Par, Connective> for SpatialMatcherContext {
 // See rholang/src/main/scala/coop/rchain/rholang/interpreter/matcher/SpatialMatcher.scala - parSpatialMatcher
 impl SpatialMatcher<Par, Par> for SpatialMatcherContext {
     fn spatial_match(&mut self, target: Par, pattern: Par) -> Option<()> {
+        self.step()?;
+        with_stack_headroom(|| self.spatial_match_par_level(target, pattern))
+    }
+}
+
+impl SpatialMatcherContext {
+    fn spatial_match_par_level(&mut self, target: Par, pattern: Par) -> Option<()> {
         // Changed by D-D2 (D-M8, DR-104): a ground pattern charges the lockstep
         // bound of match_ground_par, not an inspection of the target. A pattern
         // with connectives still inspects both values.
@@ -647,14 +719,22 @@ impl SpatialMatcher<Par, Par> for SpatialMatcherContext {
             ) -> Option<Par> {
                 let (con, bounds, remainders) = labeled_connective;
 
-                let subsets =
-                    sub_pars(&target, &bounds.0, &bounds.1, &remainders.0, &remainders.1)?;
-                for sp in subsets {
+                let budget = s.budget.clone();
+                let mut splits = sub_pars(
+                    &target,
+                    &bounds.0,
+                    &bounds.1,
+                    &remainders.0,
+                    &remainders.1,
+                    &budget,
+                );
+                while let Some(sub) = splits.next() {
+                    s.step()?;
                     // Changed by D-O1 (DR-109): block accounting charges inline bytes
                     // once per enclosing block.
                     // s.reserve_clone(con)?;
-                    if s.spatial_match(sp.0, con.clone()).is_some() {
-                        return Some(sp.1);
+                    if s.spatial_match(sub, con.clone()).is_some() {
+                        return splits.complement();
                     }
                 }
                 None
@@ -1130,8 +1210,10 @@ impl SpatialMatcher<ReceiveBind, ReceiveBind> for SpatialMatcherContext {
         // once per enclosing block.
         // self.reserve_inspect(&target)?;
         // self.reserve_inspect(&pattern)?;
-        guard(target.patterns == pattern.patterns)
-            .and_then(|_| self.spatial_match(target.source.unwrap(), pattern.source.unwrap()))
+        guard(
+            target.patterns == pattern.patterns && target.cost_signature == pattern.cost_signature,
+        )
+        .and_then(|_| self.spatial_match(target.source.unwrap(), pattern.source.unwrap()))
     }
 }
 
@@ -1180,7 +1262,7 @@ mod tests {
                 remainder: Some(new_freevar_var(0)),
             })),
         };
-        let mut set_context = SpatialMatcherContext::new();
+        let mut set_context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
         assert!(set_context.spatial_match(set_target, set_pattern).is_some());
         let expected_set = vector_par(Vec::new(), false).with_exprs(vec![new_eset_expr(
             vec![element],
@@ -1212,7 +1294,7 @@ mod tests {
                 remainder: Some(new_freevar_var(0)),
             })),
         };
-        let mut map_context = SpatialMatcherContext::new();
+        let mut map_context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
         assert!(map_context.spatial_match(map_target, map_pattern).is_some());
         let expected_map = vector_par(Vec::new(), false).with_exprs(vec![new_emap_expr(
             vec![new_key_value_pair(key, new_value)],
@@ -1240,7 +1322,7 @@ mod tests {
         let canonical_set = ParSetTypeMapper::eset_to_par_set(duplicate_set.clone())
             .ps
             .sorted_pars;
-        let mut set_context = SpatialMatcherContext::new();
+        let mut set_context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
         assert!(set_context
             .spatial_match(
                 Expr {
@@ -1276,7 +1358,7 @@ mod tests {
         let canonical_map = ParMapTypeMapper::emap_to_par_map(duplicate_map.clone())
             .ps
             .sorted_list;
-        let mut map_context = SpatialMatcherContext::new();
+        let mut map_context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
         assert!(map_context
             .spatial_match(
                 Expr {
@@ -1347,7 +1429,7 @@ mod tests {
         };
 
         for (target, pattern) in [(target_set, pattern_set), (target_map, pattern_map)] {
-            let mut context = SpatialMatcherContext::new();
+            let mut context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
             assert!(context.spatial_match(target, pattern).is_some());
         }
     }
@@ -1458,9 +1540,9 @@ mod tests {
                     }
                 })
                 .collect();
-            let mut by_reference = SpatialMatcherContext::new();
+            let mut by_reference = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
             let folded = by_reference.fold_match(&targets, &patterns, None);
-            let mut copied = SpatialMatcherContext::new();
+            let mut copied = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
             let walked = (|| {
                 for (target, pattern) in targets.iter().zip(&patterns) {
                     copied.spatial_match(target.clone(), pattern.clone())?;
@@ -1581,7 +1663,11 @@ mod tests {
                             body: body(open),
                             signature: None,
                             // Added by G3 (DR-135, S3b): a surface signed term.
-                            held_price: None,
+                            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It
+                            // was:
+                            // held_price: None,
+                            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                            firing_limit: None,
                         })
                         .collect(),
                     cost_stacks: stacks
@@ -1623,7 +1709,7 @@ mod tests {
         legacy: bool,
     ) -> (Option<()>, FreeMap) {
         with_legacy_free_variable_path(legacy, || {
-            let mut context = SpatialMatcherContext::new();
+            let mut context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
             context.free_map = free_map.clone();
             let result = context.spatial_match(target.clone(), pattern.clone());
             (result, context.free_map)
@@ -1637,7 +1723,7 @@ mod tests {
         legacy: bool,
     ) -> (Option<Vec<Par>>, FreeMap) {
         with_legacy_free_variable_path(legacy, || {
-            let mut context = SpatialMatcherContext::new();
+            let mut context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
             context.free_map = free_map.clone();
             let result = context.fold_match(
                 std::slice::from_ref(target),
@@ -1782,7 +1868,7 @@ mod tests {
     #[test]
     fn ground_comparison_matches_only_an_equal_target() {
         let pattern = ground_par(3);
-        let context = SpatialMatcherContext::new();
+        let context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
         for size in [1usize, 3, 4_096] {
             assert_eq!(
                 context
@@ -1804,7 +1890,7 @@ mod tests {
         let string = Connective {
             connective_instance: Some(ConnString(true)),
         };
-        let mut context = SpatialMatcherContext::new();
+        let mut context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
         assert_eq!(
             context.spatial_match(target.clone(), string.clone()),
             Some(())
@@ -1813,12 +1899,12 @@ mod tests {
             exprs: vec![new_gstring_expr("a".to_owned()); 2],
             ..Par::default()
         };
-        let mut context = SpatialMatcherContext::new();
+        let mut context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
         assert_eq!(context.spatial_match(two, string), None);
         let reference = Connective {
             connective_instance: Some(VarRefBody(VarRef::default())),
         };
-        let mut context = SpatialMatcherContext::new();
+        let mut context = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
         assert_eq!(context.spatial_match(target, reference), None);
     }
 }

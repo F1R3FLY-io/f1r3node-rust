@@ -12,7 +12,9 @@ use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, ProcessedDeploy, ProcessedSystemDeploy, ProcessedUserDeploy, SystemDeployData,
 };
-use models::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the import of
+// `trace_offered`, which retires. Restore:
+// git show 14b867d52:casper/src/rust/reporting_casper.rs | sed -n '15,15p'
 use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::system_processes::{BlockData, Definition};
 use rspace_plus_plus::rspace::errors::RSpaceError;
@@ -25,13 +27,17 @@ use rspace_plus_plus::rspace::reporting_rspace::{
 use rspace_plus_plus::rspace::rspace::RSpaceStore;
 use shared::rust::ByteString;
 
-// Added by DR-134 (DR-70).
-use crate::rust::api::block_api::{offered_settlement_receipt, OfferedSettlementReceipt};
-use crate::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy;
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.3 and 10;
+// review decision Q4): the branch settlement receipt, which the receipt of the record entry
+// replaces, and the adopted policy, which served only the retired offered report. Restore:
+// git show 14b867d52:casper/src/rust/reporting_casper.rs | sed -n '28,30p'
 use crate::rust::util::rholang::costacc::offered_only::{
     is_legacy_metered_genesis, BODY_ONLY_DEPLOYS_UNSUPPORTED, LEGACY_METERED_GENESIS_UNSUPPORTED,
 };
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
+// Added by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review decision
+// Q4): the receipt of a record entry, as the receipt route reports it.
+use crate::rust::v6::receipt::{receipt_of, OfferedReceipt};
 
 /// Reporting events for one phase-segment of a deploy's replay.
 type DeployReportEvents = Vec<ReportBatch<Par, BindPattern, ListParWithRandom, TaggedContinuation>>;
@@ -42,55 +48,38 @@ type DeployReportEvents = Vec<ReportBatch<Par, BindPattern, ListParWithRandom, T
 #[derive(Clone, Copy)]
 pub struct ReportContext<'a> {
     pub runtime_manager: &'a RuntimeManager,
-    pub adopted: Option<&'a AdoptedResourcePolicy>,
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, scope D; d1-reporting-design.md section
+    // 3): the v6 engine of a protocol-6 shard, whose records a protocol-6 block reports. The
+    // adopted policy served only the retired offered report. It was
+    // `pub adopted: Option<&'a AdoptedResourcePolicy>,`.
+    pub v6: Option<&'a crate::rust::v6::V6Engine>,
+    /// Added by the ca-canary merge of 2026-11-25 (cd1c55ea1): whether the
+    /// block is genesis, recognized by its hash.
+    pub is_genesis: bool,
 }
 
-/// Added by DR-134 (DR-70): the committed native cost evidence of an offered
-/// deploy and its settlement receipt. The report carries them next to the
-/// event batches of the user run, which a dev report has for every user
-/// deploy.
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.3 and 10;
+// review decision Q4): an offered deploy of a protocol-6 block reports the receipt of its record
+// entry, the data of the receipt route. The native cost evidence and the wallet settlement receipt
+// retire. It was:
+// git show 14b867d52:casper/src/rust/reporting_casper.rs | sed -n '48,97p'
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OfferedDeployReport {
-    pub native_cost_evidence: Vec<u8>,
-    pub receipt: Option<OfferedSettlementReceipt>,
+    pub receipt: Option<OfferedReceipt>,
 }
 
 impl OfferedDeployReport {
-    /// Added by DR-134 (DR-70): the proto form in the block report. The REV
-    /// amounts are decimal strings, because they are 128-bit values.
-    /// (DR-138 item 22 corrected this text: every amount is dev's token amount, up
-    /// to 2^256 - 1, so the price and the balance are decimal strings too.)
     pub fn to_proto(&self) -> models::casper::OfferedDeployReport {
         models::casper::OfferedDeployReport {
-            native_cost_evidence: self.native_cost_evidence.clone().into(),
             receipt: self
                 .receipt
                 .as_ref()
-                .map(|receipt| models::casper::OfferedSettlementReport {
-                    phlo_used: receipt.phlo_used,
-                    fresh_phlo: receipt.fresh_phlo,
-                    retained_phlo: receipt.retained_phlo,
-                    phlo_limit: receipt.phlo_limit,
-                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a
-                    // decimal string (C15, P-API). It was:
-                    // phlo_price: receipt.phlo_price,
-                    phlo_price: receipt.phlo_price.to_string(),
-                    fee_rev: receipt.fee_rev.to_string(),
-                    rev_spent: receipt.rev_spent.to_string(),
-                    rev_ceiling: receipt.rev_ceiling.to_string(),
-                    purses: receipt
-                        .purses
-                        .iter()
-                        .map(|purse| models::casper::OfferedPurseReport {
-                            address: purse.address.clone().into(),
-                            resource_rev: purse.resource_rev.to_string(),
-                            fee_rev: purse.fee_rev.to_string(),
-                            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balance
-                            // is a decimal string (C15, P-API). It was:
-                            // post_balance: purse.post_balance,
-                            post_balance: purse.post_balance.to_string(),
-                        })
-                        .collect(),
+                .map(|receipt| models::casper::OfferedReceiptReport {
+                    outcome: format!("{:?}", receipt.outcome),
+                    comm_phlo: receipt.comm_phlo,
+                    compute_phlo: receipt.compute_phlo,
+                    event_count: receipt.event_count as u64,
+                    block_hash: receipt.block_hash.clone(),
                 }),
         }
     }
@@ -114,6 +103,13 @@ pub struct SystemDeployReportResult {
     pub events: DeployReportEvents,
 }
 
+// Added by the ca-canary merge of 2026-11-28 (D.1, scope D; review decision F2): the reports of the
+// system deploys of a protocol-6 close and the replayed close, which the engine checks.
+type CloseReport = (
+    Vec<SystemDeployReportResult>,
+    Result<models::rust::block::state_hash::StateHash, crate::rust::errors::CasperError>,
+);
+
 /// Aggregated replay results
 #[derive(Clone, Debug)]
 pub struct ReplayResult {
@@ -127,7 +123,10 @@ type RhoReportingRspace = ReportingRspace<Par, BindPattern, ListParWithRandom, T
 /// Trait for reporting casper functionality
 #[async_trait]
 pub trait ReportingCasper: Send + Sync {
-    async fn trace(&self, block: &BlockMessage) -> Result<ReplayResult, String>;
+    /// Replay `block` for a report. `is_genesis` must come from the block's
+    /// identity: genesis replays without cost accounting and with the FS native
+    /// URNs bound, and any other block can also omit its parents.
+    async fn trace(&self, block: &BlockMessage, is_genesis: bool) -> Result<ReplayResult, String>;
 
     /// Added by DR-134 (DR-70): `trace` with the Casper state that an offered
     /// block needs. A reporter that does not replay offered blocks keeps the
@@ -135,9 +134,9 @@ pub trait ReportingCasper: Send + Sync {
     async fn trace_in(
         &self,
         block: &BlockMessage,
-        _context: ReportContext<'_>,
+        context: ReportContext<'_>,
     ) -> Result<ReplayResult, String> {
-        self.trace(block).await
+        self.trace(block, context.is_genesis).await
     }
 }
 
@@ -146,7 +145,11 @@ pub struct NoopReportingCasper;
 
 #[async_trait]
 impl ReportingCasper for NoopReportingCasper {
-    async fn trace(&self, _block: &BlockMessage) -> Result<ReplayResult, String> {
+    async fn trace(
+        &self,
+        _block: &BlockMessage,
+        _is_genesis: bool,
+    ) -> Result<ReplayResult, String> {
         Ok(ReplayResult {
             deploy_report_result: Vec::new(),
             system_deploy_report_result: Vec::new(),
@@ -164,10 +167,10 @@ pub struct RhoReporterCasper {
 
 #[async_trait]
 impl ReportingCasper for RhoReporterCasper {
-    async fn trace(&self, block: &BlockMessage) -> Result<ReplayResult, String> {
+    async fn trace(&self, block: &BlockMessage, is_genesis: bool) -> Result<ReplayResult, String> {
         // Changed by DR-134 (DR-70): `trace_block` selects the replay by the
         // kind of block. Without Casper state it cannot report an offered block.
-        self.trace_block(block, None).await
+        self.trace_block(block, is_genesis, None).await
     }
 
     // Added by DR-134 (DR-70).
@@ -176,7 +179,8 @@ impl ReportingCasper for RhoReporterCasper {
         block: &BlockMessage,
         context: ReportContext<'_>,
     ) -> Result<ReplayResult, String> {
-        self.trace_block(block, Some(context)).await
+        self.trace_block(block, context.is_genesis, Some(context))
+            .await
     }
 }
 
@@ -190,9 +194,27 @@ impl RhoReporterCasper {
     async fn trace_block(
         &self,
         block: &BlockMessage,
+        is_genesis: bool,
         context: Option<ReportContext<'_>>,
     ) -> Result<ReplayResult, String> {
-        let is_genesis = block.header.parents_hash_list.is_empty();
+        // Changed by the ca-canary merge of 2026-11-25 (cd1c55ea1): the caller
+        // recognizes genesis by its hash, so a parentless block that is not
+        // genesis replays with cost accounting. It was:
+        // let is_genesis = block.header.parents_hash_list.is_empty();
+        // Added by the ca-canary merge of 2026-11-28 (D.1, scope D; d1-reporting-design.md section
+        // 3): a protocol-6 block reports through the record replay of the v6 engine. Genesis keeps
+        // dev's replay.
+        match (
+            is_genesis,
+            block.body.v6.is_some(),
+            context.and_then(|context| context.v6),
+        ) {
+            (false, true, Some(engine)) => return self.trace_v6(block, engine).await,
+            (false, true, None) => {
+                return Err("a protocol-6 block report needs the v6 engine".to_string())
+            }
+            (true, _, _) | (false, false, _) => {}
+        }
         let mut legacy_deploys = Vec::with_capacity(block.body.deploys.len());
         let mut offered_deploys = Vec::with_capacity(block.body.deploys.len());
         for deploy in &block.body.deploys {
@@ -202,6 +224,9 @@ impl RhoReporterCasper {
             }
         }
         let legacy_metered_genesis = is_genesis && is_legacy_metered_genesis(&legacy_deploys);
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 3, P2-03): a replay of a
+        // protocol-6 shard registers `rho:rev:wallet`.
+        let protocol_v6 = context.is_some_and(|context| context.runtime_manager.protocol_v6());
         match (
             is_genesis,
             legacy_deploys.is_empty(),
@@ -211,252 +236,71 @@ impl RhoReporterCasper {
             (true, _, [], _) if legacy_metered_genesis => {
                 Err(LEGACY_METERED_GENESIS_UNSUPPORTED.to_string())
             }
-            (true, _, [], _) => self.trace_legacy(block, legacy_deploys).await,
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, P2-03): the replay
+            // takes the shard's protocol. The two calls were
+            // `self.trace_legacy(block, legacy_deploys, is_genesis).await`.
+            (true, _, [], _) => {
+                self.trace_legacy(block, legacy_deploys, is_genesis, protocol_v6)
+                    .await
+            }
             (true, _, _, _) => Err("offered-funded replay is not active for this block".to_string()),
             (false, false, _, _) => Err(BODY_ONLY_DEPLOYS_UNSUPPORTED.to_string()),
-            (false, true, [], _) => self.trace_legacy(block, legacy_deploys).await,
-            // Changed by DR-134 (DR-65, gap G2): an offered block carries a
-            // batch of offered members.
-            // (false, true, [offered], Some(context)) => {
-            //     self.trace_offered(block, offered, context).await
-            // }
-            // (false, true, [_], None) => Err(
-            //     "an offered block report needs the runtime manager and the adopted policy of Casper"
-            //         .to_string(),
-            // ),
-            // (false, true, _, _) => {
-            //     Err("offered-funded replay requires one isolated user candidate".to_string())
-            // }
-            (false, true, offered @ [_, ..], Some(context)) => {
-                self.trace_offered(block, offered, context).await
+            (false, true, [], _) => {
+                self.trace_legacy(block, legacy_deploys, is_genesis, protocol_v6)
+                    .await
             }
-            (false, true, [_, ..], None) => Err(
-                "an offered block report needs the runtime manager and the adopted policy of Casper"
-                    .to_string(),
-            ),
+            // Retired by the ca-canary merge of 2026-11-28 (D.4, approval A1, deletion-manifest.md
+            // section 1): the commented isolation arms of DR-134 (`trace_offered` for one offered
+            // member, and the errors for a missing context and for more than one member), which
+            // retire with `trace_offered`; the arm below refuses offered entries outside a
+            // protocol-6 block. Restore:
+            // sed -n '251,262p' ~/.claude/plans/ca-merge-d4-pre-apply/casper__src__rust__reporting_casper.rs
+            // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1;
+            // review decision F3 (b)): offered entries outside a protocol-6 block have no replay,
+            // as in validation (replay_runtime.rs). The arms were:
+            // git show 14b867d52:casper/src/rust/reporting_casper.rs | sed -n '230,236p'
+            (false, true, offered @ [_, ..], _) => Err(format!(
+                "offered-funded replay of {} candidates requires complete independent native settlement validation",
+                offered.len()
+            )),
         }
     }
 
-    // Changed by DR-134 (DR-65, gap G2): the report of an offered block with a
-    // batch of offered members. The former single-member version follows,
-    // commented out.
-    //
-    // /// Added by DR-134 (DR-70): reports an offered block through the offered
-    // /// replay path of validation. `certify_offered_draft` replays the offered
-    // /// deploy natively and checks its committed evidence and settlement. The
-    // /// system deploys then replay on the reporting runtime from the settled
-    // /// root, as `replay_offered_system_continuation` does, so their events
-    // /// are reported. The native replay of the user run logs its events to a
-    // /// reporting logger, so the offered deploy reports them in a USER batch.
-    // async fn trace_offered(
-    //     &self,
-    //     block: &BlockMessage,
-    //     offered: &OfferedProcessedDeploy,
-    //     context: ReportContext<'_>,
-    // ) -> Result<ReplayResult, String> {
-    //     use crate::rust::genesis::genesis::Genesis;
-    //     use crate::rust::util::proto_util;
-    //     use crate::rust::util::rholang::costacc::offered_grants::{
-    //         grant_issue_definition, offered_grant_issue_call_limits,
-    //     };
-    //
-    //     let adopted = context.adopted.ok_or_else(|| {
-    //         "offered-funded replay requires authenticated adopted resource policy".to_string()
-    //     })?;
-    //     let _replay_permit = self
-    //         .replay_lock
-    //         .acquire_reporting()
-    //         .await
-    //         .map_err(|error| format!("Replay semaphore closed: {}", error))?;
-    //     let dag = self
-    //         .block_dag_storage
-    //         .get_representation()
-    //         .map_err(|e| format!("Failed to get DAG representation: {}", e))?;
-    //     // The invalid-blocks map of validation: the senders of the block's own
-    //     // slash targets (interpreter_util.rs, validate_block_checkpoint_with_policy).
-    //     let slashed_hashes: Vec<models::rust::block_hash::BlockHash> = block
-    //         .body
-    //         .system_deploys
-    //         .iter()
-    //         .filter_map(|system_deploy| match system_deploy {
-    //             ProcessedSystemDeploy::Succeeded {
-    //                 system_deploy:
-    //                     SystemDeployData::Slash {
-    //                         invalid_block_hash, ..
-    //                     },
-    //                 ..
-    //             } => Some(invalid_block_hash.clone()),
-    //             _ => None,
-    //         })
-    //         .collect();
-    //     let invalid_blocks = proto_util::slashed_block_senders(&dag, &slashed_hashes)
-    //         .map_err(|error| format!("Failed to read the slashed block senders: {}", error))?;
-    //     let pre_state_hash = proto_util::pre_state_hash(block);
-    //     let block_data = BlockData::from_block(block);
-    //     // Changed by DR-134 (DR-70): the native replay of the user run logs its
-    //     // stored and matched operations to dev's reporting logger, so the
-    //     // report shows the user run's events in a USER batch, as dev's report
-    //     // shows a user deploy's events. The logger does not change the replay.
-    //     // let certificate = context
-    //     //     .runtime_manager
-    //     //     .certify_offered_draft(
-    //     //         offered,
-    //     //         &pre_state_hash,
-    //     //         &block_data,
-    //     //         &invalid_blocks,
-    //     //         adopted,
-    //     //     )
-    //     //     .await
-    //     let user_run_events = Arc::new(std::sync::Mutex::new(Vec::new()));
-    //     let user_run_logger: rholang::rust::interpreter::rho_runtime::RhoSpaceLogger =
-    //         Box::new(ReportingLogger {
-    //             report: Arc::new(std::sync::Mutex::new(Vec::new())),
-    //             soft_report: user_run_events.clone(),
-    //         });
-    //     let certificate = context
-    //         .runtime_manager
-    //         .certify_offered_draft_with_logger(
-    //             offered,
-    //             &pre_state_hash,
-    //             &block_data,
-    //             &invalid_blocks,
-    //             adopted,
-    //             Some(user_run_logger),
-    //         )
-    //         .await
-    //         .map_err(|error| {
-    //             tracing::warn!(
-    //                 target: "f1r3fly.casper.reporting",
-    //                 deploy_id = %hex::encode(offered.identity_bytes()),
-    //                 error = %error,
-    //                 "Offered deploy replay failed; aborting block report"
-    //             );
-    //             format!(
-    //                 "Offered deploy replay failed for {}: {}",
-    //                 hex::encode(offered.identity_bytes()),
-    //                 error
-    //             )
-    //         })?;
-    //     let receipt =
-    //         offered_settlement_receipt(offered, offered.identity_bytes(), block.block_hash.clone())
-    //             .map_err(|error| {
-    //                 format!("Failed to decode the offered settlement receipt: {}", error)
-    //             })?;
-    //
-    //     let reporting_rspace = ReportingRuntime::create_reporting_rspace(self.rspace_store.clone())
-    //         .map_err(|e| format!("Failed to create reporting rspace: {}", e))?;
-    //     let mut offered_system_processes =
-    //         vec![grant_issue_definition(offered_grant_issue_call_limits())];
-    //     let mut reporting_runtime = ReportingRuntime::create_reporting_runtime(
-    //         reporting_rspace,
-    //         Genesis::default_mergeable_tags_arc(),
-    //         &mut offered_system_processes,
-    //         rholang::rust::interpreter::external_services::ExternalServices::noop(),
-    //     )
-    //     .await
-    //     .map_err(|e| format!("Failed to create reporting runtime: {}", e))?;
-    //     // Added by DR-134 (DR-70): the events of the registry bootstrap open
-    //     // the report of the first deploy, as on dev, and the USER batch of the
-    //     // user run follows. The USER batch is present even when it is empty, so
-    //     // the node finds a marked report for every offered deploy.
-    //     let mut offered_events = reporting_runtime
-    //         .get_report()
-    //         .map_err(|error| format!("Failed to collect the bootstrap report: {}", error))?;
-    //     offered_events.push(ReportBatch {
-    //         phase: ReportPhase::User,
-    //         events: std::mem::take(
-    //             &mut *user_run_events
-    //                 .lock()
-    //                 .map_err(|_| "the user-run report lock is poisoned".to_string())?,
-    //         ),
-    //     });
-    //     let settled_root = Blake2b256Hash::from_bytes(certificate.settled_root().to_vec());
-    //     let mut result = Self::replay_deploys(
-    //         &mut reporting_runtime,
-    //         &settled_root,
-    //         &[],
-    //         &block.body.system_deploys,
-    //         with_cost_accounting(&block.header.parents_hash_list),
-    //         &block_data,
-    //         invalid_blocks,
-    //     )
-    //     .await?;
-    //     result.deploy_report_result.insert(0, DeployReportResult {
-    //         processed_deploy: ProcessedUserDeploy::Offered(offered.clone()),
-    //         // Changed by DR-134 (DR-70): the bootstrap and USER batches.
-    //         // events: Vec::new(),
-    //         events: offered_events,
-    //         offered: Some(OfferedDeployReport {
-    //             native_cost_evidence: offered.native_cost_evidence_bytes().to_vec(),
-    //             receipt,
-    //         }),
-    //     });
-    //     Ok(result)
-    // }
-    //
+    // Retired by the ca-canary merge of 2026-11-28 (D.4, approval A1, deletion-manifest.md section
+    // 1): the commented single-member `trace_offered` of DR-134, which retires with the batch
+    // `trace_offered` (the Retired note below); `trace_v6` reports a protocol-6 block. Restore:
+    // sed -n '274,430p' ~/.claude/plans/ca-merge-d4-pre-apply/casper__src__rust__reporting_casper.rs
 
-    /// Added by DR-134 (DR-65, DR-70): reports an offered block through the
-    /// offered replay path of validation. `certify_offered_batch` certifies
-    /// the members in batch order, each from the settled root of the member
-    /// before it, and the native replay of each user run logs its events to
-    /// the reporting logger of its member. The events of the registry bootstrap
-    /// open the report of the first member, as on dev, and each member reports
-    /// its user run in its own USER batch. The system deploys then replay on
-    /// the reporting runtime from the settled root of the last member.
-    async fn trace_offered(
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1;
+    // d1-reporting-design.md section 3): `trace_offered`, which reported through the batch certify
+    // of offered_batch.rs. `trace_v6` replaces it. Restore:
+    // sed -n '424,584p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__src__rust__reporting_casper.rs
+
+    // Added by the ca-canary merge of 2026-11-28 (D.1, scope D; d1-reporting-design.md section 4;
+    // review decision F2): the report of a protocol-6 block replays its record. The engine replays
+    // the runs, each with the reporting logger of its body entry, and compares them with the
+    // record. The system deploys of the close then replay on the reporting runtime with the gate of
+    // the close, and the engine checks the close as consensus replay does. A record that is void
+    // before its runs reports entries without events. The report takes no consensus permit and
+    // saves no mergeable channels.
+    async fn trace_v6(
         &self,
         block: &BlockMessage,
-        offered: &[&OfferedProcessedDeploy],
-        context: ReportContext<'_>,
+        engine: &crate::rust::v6::V6Engine,
     ) -> Result<ReplayResult, String> {
         use crate::rust::genesis::genesis::Genesis;
-        use crate::rust::util::proto_util;
-        use crate::rust::util::rholang::costacc::offered_grants::{
-            grant_issue_definition, offered_grant_issue_call_limits,
-        };
+        use crate::rust::v6::record::ExecutionRecord;
 
-        let adopted = context.adopted.ok_or_else(|| {
-            "offered-funded replay requires authenticated adopted resource policy".to_string()
-        })?;
         let _replay_permit = self
             .replay_lock
             .acquire_reporting()
             .await
             .map_err(|error| format!("Replay semaphore closed: {}", error))?;
-        // Changed by the dev merge of 2026-11-18 (DR-138): dev's slash carries its
-        // equivocation evidence (7592c2e14), and validation builds the
-        // invalid-blocks map from the block's own evidence, without the DAG. The
-        // report builds it the same way, as dev's report does.
-        // let dag = self
-        //     .block_dag_storage
-        //     .get_representation()
-        //     .map_err(|e| format!("Failed to get DAG representation: {}", e))?;
-        // // The invalid-blocks map of validation: the senders of the block's own
-        // // slash targets (interpreter_util.rs, validate_block_checkpoint_with_policy).
-        // let slashed_hashes: Vec<models::rust::block_hash::BlockHash> = block
-        //     .body
-        //     .system_deploys
-        //     .iter()
-        //     .filter_map(|system_deploy| match system_deploy {
-        //         ProcessedSystemDeploy::Succeeded {
-        //             system_deploy:
-        //                 SystemDeployData::Slash {
-        //                     invalid_block_hash, ..
-        //                 },
-        //             ..
-        //         } => Some(invalid_block_hash.clone()),
-        //         _ => None,
-        //     })
-        //     .collect();
-        // let invalid_blocks = proto_util::slashed_block_senders(&dag, &slashed_hashes)
-        //     .map_err(|error| format!("Failed to read the slashed block senders: {}", error))?;
-        let invalid_blocks = proto_util::slash_evidence_senders(proto_util::slash_evidence(block));
-        let pre_state_hash = proto_util::pre_state_hash(block);
-        let block_data = BlockData::from_block(block);
-        let mut user_run_events = Vec::with_capacity(offered.len());
+        let entry_count = block.body.deploys.len();
+        let mut user_run_events = Vec::with_capacity(entry_count);
         let mut loggers: Vec<Option<rholang::rust::interpreter::rho_runtime::RhoSpaceLogger>> =
-            Vec::with_capacity(offered.len());
-        for _ in offered {
+            Vec::with_capacity(entry_count);
+        for _ in &block.body.deploys {
             let events = Arc::new(std::sync::Mutex::new(Vec::new()));
             loggers.push(Some(Box::new(ReportingLogger {
                 report: Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -464,66 +308,71 @@ impl RhoReporterCasper {
             })));
             user_run_events.push(events);
         }
-        let certificates = context
-            .runtime_manager
-            .certify_offered_batch(
-                &pre_state_hash,
-                offered,
-                &block_data,
-                &invalid_blocks,
-                adopted,
-                loggers,
-                // Added by DR-136 (F-aa, ncs-node-49): this node has already
-                // applied the block, so the report takes the recorded `Fs`
-                // replies and touches no file of the live bundle directory.
-                true,
-            )
-            .await
-            .map_err(|error| {
-                tracing::warn!(
-                    target: "f1r3fly.casper.reporting",
-                    error = %error,
-                    "Offered batch replay failed; aborting block report"
-                );
-                format!("Offered batch replay failed: {}", error)
-            })?;
-        let settled = certificates
-            .last()
-            .map(|certificate| certificate.settled_root())
-            .ok_or_else(|| "an offered block report certified no member".to_string())?;
-
-        let reporting_rspace = ReportingRuntime::create_reporting_rspace(self.rspace_store.clone())
-            .map_err(|e| format!("Failed to create reporting rspace: {}", e))?;
-        let mut offered_system_processes =
-            vec![grant_issue_definition(offered_grant_issue_call_limits())];
-        let mut reporting_runtime = ReportingRuntime::create_reporting_runtime(
-            reporting_rspace,
-            Genesis::default_mergeable_tags_arc(),
-            &mut offered_system_processes,
-            rholang::rust::interpreter::external_services::ExternalServices::noop(),
-        )
-        .await
-        .map_err(|e| format!("Failed to create reporting runtime: {}", e))?;
-        // The events of the registry bootstrap open the report of the first
-        // member, as on dev. The USER batch of each member is present even when
-        // it is empty, so the node finds a marked report for every member.
-        let mut bootstrap = Some(
-            reporting_runtime
-                .get_report()
-                .map_err(|error| format!("Failed to collect the bootstrap report: {}", error))?,
-        );
-        let mut member_reports = Vec::with_capacity(offered.len());
-        for (member, events) in offered.iter().zip(&user_run_events) {
-            let receipt = offered_settlement_receipt(
-                member,
-                member.identity_bytes(),
-                block.block_hash.clone(),
-            )
-            .map_err(|error| {
-                format!("Failed to decode the offered settlement receipt: {}", error)
-            })?;
-            let mut member_events = bootstrap.take().unwrap_or_default();
-            member_events.push(ReportBatch {
+        let (record, runs) = engine.report_runs(block, loggers).await.map_err(|error| {
+            tracing::warn!(
+                target: "f1r3fly.casper.reporting",
+                error = %error,
+                "Protocol-6 record replay failed; aborting block report"
+            );
+            format!("Protocol-6 record replay failed: {}", error)
+        })?;
+        let (mut bootstrap, system_deploy_report_result, post_root) = match runs {
+            None => (Vec::new(), Vec::new(), record.post_root().clone()),
+            Some(runs) => {
+                let reporting_rspace =
+                    ReportingRuntime::create_reporting_rspace(self.rspace_store.clone())
+                        .map_err(|e| format!("Failed to create reporting rspace: {}", e))?;
+                let mut system_processes =
+                    vec![rholang::rust::interpreter::accounting::rev_stack::native::rev_wallet_definition()];
+                let mut reporting_runtime = ReportingRuntime::create_reporting_runtime(
+                    reporting_rspace,
+                    Genesis::default_mergeable_tags_arc(),
+                    &mut system_processes,
+                    self.external_services.clone(),
+                )
+                .await
+                .map_err(|e| format!("Failed to create reporting runtime: {}", e))?;
+                let bootstrap = match entry_count {
+                    0 => Vec::new(),
+                    _ => reporting_runtime.get_report().map_err(|error| {
+                        format!("Failed to collect the bootstrap report: {}", error)
+                    })?,
+                };
+                let (reports, replayed_close) = reporting_runtime
+                    .replay_close_gated(
+                        &runs.settled_root,
+                        &BlockData::from_block(block),
+                        record.system_deploys(),
+                        &runs.gate,
+                    )
+                    .await
+                    .map_err(|error| {
+                        format!("Failed to collect the system deploy report: {}", error)
+                    })?;
+                let post_root = engine
+                    .report_close(&record, runs, replayed_close)
+                    .await
+                    .map_err(|error| {
+                        tracing::warn!(
+                            target: "f1r3fly.casper.reporting",
+                            error = %error,
+                            "Protocol-6 close replay failed; aborting block report"
+                        );
+                        format!("Protocol-6 close replay failed: {}", error)
+                    })?;
+                (bootstrap, reports, post_root)
+            }
+        };
+        let mut deploy_report_result = Vec::with_capacity(entry_count);
+        for ((deploy, events), entry) in block
+            .body
+            .deploys
+            .iter()
+            .zip(&user_run_events)
+            .zip(record.entries())
+        {
+            let mut entry_events = std::mem::take(&mut bootstrap);
+            entry_events.push(ReportBatch {
                 phase: ReportPhase::User,
                 events: std::mem::take(
                     &mut *events
@@ -531,37 +380,34 @@ impl RhoReporterCasper {
                         .map_err(|_| "the user-run report lock is poisoned".to_string())?,
                 ),
             });
-            member_reports.push(DeployReportResult {
-                processed_deploy: ProcessedUserDeploy::Offered((*member).clone()),
-                events: member_events,
+            deploy_report_result.push(DeployReportResult {
+                processed_deploy: deploy.clone(),
+                events: entry_events,
                 offered: Some(OfferedDeployReport {
-                    native_cost_evidence: member.native_cost_evidence_bytes().to_vec(),
-                    receipt,
+                    receipt: receipt_of(
+                        &record,
+                        &block.block_hash,
+                        entry.executed.envelope_id.as_ref(),
+                    ),
                 }),
             });
         }
-        let settled_root = Blake2b256Hash::from_bytes(settled.to_vec());
-        let mut result = Self::replay_deploys(
-            &mut reporting_runtime,
-            &settled_root,
-            &[],
-            &block.body.system_deploys,
-            with_cost_accounting(&block.header.parents_hash_list),
-            &block_data,
-            invalid_blocks,
-        )
-        .await?;
-        member_reports.append(&mut result.deploy_report_result);
-        result.deploy_report_result = member_reports;
-        Ok(result)
+        Ok(ReplayResult {
+            deploy_report_result,
+            system_deploy_report_result,
+            post_state_hash: post_root.to_vec(),
+        })
     }
 
     /// Changed by DR-134 (DR-70): the replay of dev, for a genesis and for a
     /// block without user deploys. `trace_block` splits the deploys.
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, P2-03): `protocol_v6` is new.
     async fn trace_legacy(
         &self,
         block: &BlockMessage,
         legacy_deploys: Vec<ProcessedDeploy>,
+        is_genesis: bool,
+        protocol_v6: bool,
     ) -> Result<ReplayResult, String> {
         use crate::rust::genesis::genesis::Genesis;
         use crate::rust::util::proto_util;
@@ -587,7 +433,15 @@ impl RhoReporterCasper {
             .map_err(|e| format!("Failed to create reporting rspace: {}", e))?;
 
         let mergeable_tags = Genesis::default_mergeable_tags_arc();
-        let mut extra_system_processes = Vec::new();
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, P2-03): a replay of a
+        // protocol-6 shard registers `rho:rev:wallet`. The line was
+        // `let mut extra_system_processes = Vec::new();`.
+        let mut extra_system_processes = match protocol_v6 {
+            true => vec![
+                rholang::rust::interpreter::accounting::rev_stack::native::rev_wallet_definition(),
+            ],
+            false => Vec::new(),
+        };
         let mut reporting_runtime = ReportingRuntime::create_reporting_runtime(
             reporting_rspace,
             mergeable_tags,
@@ -607,7 +461,8 @@ impl RhoReporterCasper {
             &pre_state_hash,
             &legacy_deploys,
             &block.body.system_deploys,
-            with_cost_accounting(&block.header.parents_hash_list),
+            !is_genesis,
+            is_genesis,
             &block_data,
             proto_util::slash_evidence_senders(proto_util::slash_evidence(block)),
         )
@@ -623,6 +478,7 @@ impl RhoReporterCasper {
         terms: &[ProcessedDeploy],
         system_deploys: &[ProcessedSystemDeploy],
         with_cost_accounting: bool,
+        is_genesis: bool,
         block_data: &BlockData,
         invalid_blocks: HashMap<
             models::rust::block_hash::BlockHash,
@@ -654,6 +510,7 @@ impl RhoReporterCasper {
         } else {
             None
         };
+        let _genesis = is_genesis.then(|| runtime.runtime.enter_genesis_phase());
 
         let mut deploy_results = Vec::new();
         for (idx, term) in terms.iter().enumerate() {
@@ -768,10 +625,6 @@ pub fn rho_reporter(
     })
 }
 
-/// Genesis is the only block without parents, and it replays without cost
-/// accounting because no precharge or refund system deploy is wrapped around it.
-fn with_cost_accounting(parent_hashes: &[prost::bytes::Bytes]) -> bool { !parent_hashes.is_empty() }
-
 /// ReportingRuntime wraps RhoRuntimeImpl with ReportingRspace to enable event collection
 pub struct ReportingRuntime {
     runtime: rholang::rust::interpreter::rho_runtime::RhoRuntimeImpl,
@@ -852,6 +705,64 @@ impl ReportingRuntime {
 
         Ok(())
     }
+
+    // Added by the ca-canary merge of 2026-11-28 (D.1, scope D; review decision F2): the close of a
+    // protocol-6 block for its report. It replays as `RuntimeManager::replay_compute_state_gated`
+    // does: the system deploys from the settled root in one replay with the gate of the close, no
+    // invalid blocks, and a checkpoint. It takes no consensus permit and saves no mergeable
+    // channels. Each system deploy reports the events it logged, a failed close too. The engine
+    // checks the replayed close; an error that collects a report fails the report.
+    pub async fn replay_close_gated(
+        &mut self,
+        settled_root: &models::rust::block::state_hash::StateHash,
+        block_data: &BlockData,
+        system_deploys: &[ProcessedSystemDeploy],
+        gate: &crate::rust::util::rholang::runtime_manager::SystemGate,
+    ) -> Result<CloseReport, RSpaceError> {
+        use crate::rust::rholang::replay_runtime::ReplayRuntimeOps;
+
+        let mut reports = Vec::with_capacity(system_deploys.len());
+        if let Err(error) = self
+            .runtime
+            .reset(&Blake2b256Hash::from_bytes_prost(settled_root))
+            .await
+        {
+            return Ok((reports, Err(error.into())));
+        }
+        self.set_block_data(block_data.clone()).await;
+        self.set_invalid_blocks(HashMap::new()).await;
+        let mut replay_ops = ReplayRuntimeOps::new_from_runtime(self.runtime.clone());
+        gate.apply(&mut replay_ops.runtime_ops);
+        let mut replayed = Ok(());
+        for system_deploy in system_deploys {
+            let result = replay_ops
+                .replay_block_system_deploy(block_data, system_deploy)
+                .await;
+            reports.push(SystemDeployReportResult {
+                processed_system_deploy: match system_deploy {
+                    ProcessedSystemDeploy::Succeeded { system_deploy, .. } => system_deploy.clone(),
+                    ProcessedSystemDeploy::Failed { .. } => SystemDeployData::Empty,
+                },
+                events: self.get_report()?,
+            });
+            if let Err(error) = result {
+                replayed = Err(error);
+                break;
+            }
+        }
+        let replayed_close = match replayed {
+            Ok(()) => Ok(replay_ops
+                .runtime_ops
+                .runtime
+                .create_checkpoint()
+                .await
+                .root
+                .to_bytes_prost()),
+            Err(error) => Err(error),
+        };
+        self.runtime = replay_ops.runtime_ops.runtime;
+        Ok((reports, replayed_close))
+    }
 }
 
 /// Factory functions for creating ReportingRuntime
@@ -901,18 +812,5 @@ impl ReportingRuntime {
             runtime,
             space: reporting_space,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn genesis_deploys_are_not_cost_accounted() {
-        assert!(!with_cost_accounting(&[]));
-        assert!(with_cost_accounting(&[prost::bytes::Bytes::from_static(
-            b"parent",
-        )]));
     }
 }

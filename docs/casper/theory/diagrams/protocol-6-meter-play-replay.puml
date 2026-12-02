@@ -1,0 +1,112 @@
+' Play and replay of one envelope under the meter in Greg's executor
+' (DR-139 items 15, 16, 21, 22 and 25). In play, the gate admits the envelope
+' and the plan fixes its commitment, shares, lane bounds and owner room. The
+' meter evaluates the term with an owner binding and runs it again while the
+' run reads owner purses that its table does not list and the table has room.
+' The fold checks the journal, and the meter measures the COMMs and the stored
+' bytes. The executor keeps the result in the entry of the block record. In
+' replay, the meter decodes the recorded evidence, builds the owner table from
+' the record, folds the recorded journal before the evaluation and follows the
+' recorded trace. A stored-byte charge or a failure that differs is evidence
+' against the block. A fault of this node is retried.
+'
+' Source of truth: docs/casper/theory/cost-accounting-impl/protocol-6-execution-meter.md
+' Palette: executor = control amber · gate and plan = gate teal · meter = process lilac ·
+'   interpreter and recorder = supply blue · fold = capability indigo ·
+'   settlement = pool green · block record = delta orange · differences = reject red
+' Render:  ./render.sh protocol-6-meter-play-replay.puml
+
+@startuml protocol-6-meter-play-replay
+!include palette.iuml
+$ca_base_skin()
+skinparam sequence {
+  ArrowColor              $ca_neutral
+  LifeLineBorderColor     #666666
+  ParticipantBorderColor  #333333
+  DividerBackgroundColor  $ca_note_grey
+  GroupBorderColor        #666666
+  GroupBackgroundColor    #FAFAFA
+}
+skinparam maxMessageSize 380
+title Play and replay of one envelope under the meter (DR-139 items 15, 16, 21, 22 and 25)
+
+autonumber
+
+participant "Executor\n(execute_held, replay_held)"     as E $ca_control
+participant "Gate and plan\n(gate_block, meter::plan)"  as G $ca_gate
+participant "Meter\n(meter::play, meter::replay)"     as M $ca_process
+participant "Interpreter and recorder\n(the native run)" as I $ca_supply
+participant "Fold of the journal\n(fold_journal)"      as F $ca_capability
+participant "Settlement\n(settle_block)"               as S $ca_pool
+database    "Block record\n(BlockRecord)"              as C $ca_delta
+
+== Play ==
+E -> G : classify the envelope, then gate it in block order
+G --> E : admitted with the commitment <latex>\Delta</latex>, and its RunPlan
+E -> M : play(envelope, plan, policy) on a pooled runtime at <latex>R</latex>
+M -> M : decode the funding intent, select and bind the schedule,\ncheck the signed controls against <latex>\Delta</latex>
+loop while the run notes an unlisted owner purse and the owner table has room
+  M -> I : evaluate the term with the owner binding of table <latex>T</latex>
+  I --> M : the evaluation, and the owner purses that it noted
+  alt new purses, and room in <latex>T</latex>
+    M -> M : revert to the soft checkpoint.\n<latex>T \gets</latex> the table with the noted purses (relist)
+  else no new purse, or no room
+    M -> M : keep this evaluation
+  end
+end
+M -> F : check the operation journal with the owners of the run
+F --> M : the owner totals, the firings, and whether one is exhausted
+M -> M : client_usage, lane_overrun, native_kappa,\nthen run_failure
+alt the run failed
+  M -> M : revert the writes of the run
+end
+M --> E : MeteredRun: COMM phlo, byte phlo, usage by wallet,\nowner draws, evidence, firings, user log
+E -> S : merge, outcome, settle
+E -> C : the entry: outcome (tag 5), COMM phlo (16), byte phlo (20),\nevidence (21 and 22), bound source (23)
+
+== Replay ==
+C -> E : the recorded block and its entries
+E -> G : check the recorded gate (check_recorded)
+G --> E : the same admissions, and the same RunPlan
+E -> M : replay(recorded entry, plan, policy)
+M -> M : decode the evidence. Each recording and row must name the envelope
+M -> M : the owner table <latex>T</latex> from the record, with no store read.\nA binding with the pre-state source and a read log
+M -> F : fold the recorded journal before the evaluation
+F --> M : the owner totals, the firings and their verdicts
+M -> I : evaluate the term, following the recorded trace
+I --> M : the evaluation
+M -> M : metered_run, then verify_reads and owner_end_check
+alt the byte phlo or the failure differs from the record
+  M -[$ca_debit]> E : Differs: evidence against the block
+else they agree
+  M --> E : ReplayedRun
+end
+E -> S : merge, outcome, settle
+E -> E : compare the entries, the mid root and the settlement\nwith the record, then replay the close
+note over E, C $ca_note_red
+  ReplayFailureV6::classify splits each failure.
+  A Fault states an absence on this node: the engine retries it.
+  Only Differs is evidence against the block.
+end note
+
+legend bottom
+  |= colour |= meaning |
+  |<$ca_control>| the executor of the block |
+  |<$ca_gate>| the first-come gate and the plan of each run |
+  |<$ca_process>| the meter of one envelope, in play and in replay |
+  |<$ca_supply>| the interpreter and its recorder |
+  |<$ca_capability>| the fold of the operation journal |
+  |<$ca_pool>| the settlement of the block |
+  |<$ca_delta>| the block record |
+  |<$ca_note_red>| a replay failure |
+
+  |= symbol |= meaning |
+  | <latex>R</latex> | the pre-state root of the block |
+  | <latex>\Delta</latex> | the commitment of the envelope, in phlo |
+  | <latex>T</latex> | the owner table of the run: custody, budget and funded byte of each owner purse that it lists |
+  | relist | a new evaluation from the soft checkpoint with a larger owner table |
+  | tag <latex>k</latex> | the field number <latex>k</latex> of RecordEntryProto |
+  | COMM | one RSpace communication event: a send that matches a receive |
+endlegend
+
+@enduml

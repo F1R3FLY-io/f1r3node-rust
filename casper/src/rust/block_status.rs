@@ -118,6 +118,13 @@ pub enum InvalidBlock {
     ContainsFutureDeploy,
     NotOfInterest,
     LowDeployCost,
+    // ExcessivePhloLimit: a user deploy declares a phlo limit above the
+    // chain's max-phlo-limit.
+    ExcessivePhloLimit,
+    // Retired by the ca-canary merge of 2026-11-28 (D.4, approval A4 row G7): `InvalidDeployCost`,
+    // the verdict of #1041's `deploy_costs` check, which is not adopted, so no code raises it.
+    // Restore:
+    // git show 3c5d4fe4c:casper/src/rust/block_status.rs | sed -n '124,124p'
 }
 
 impl BlockStatus {
@@ -284,8 +291,13 @@ impl InvalidBlock {
             //   • InvalidChainId: a block of another chain; it says nothing
             //     about conduct on this one.
             //   • NotOfInterest: local node filtering decision.
-            //   • LowDeployCost: per-deploy cost threshold; rejected at
-            //     admission, not on-chain accountable.
+            //   • LowDeployCost / ExcessivePhloLimit: per-deploy cost
+            //     bounds; rejected at admission, not on-chain accountable.
+            // Retired by the ca-canary merge of 2026-11-28 (D.4, approval A4 row G7): the bullet
+            // above and the or-pattern alternative below for `InvalidDeployCost`, which retire with
+            // the variant. Restore:
+            // git show 3c5d4fe4c:casper/src/rust/block_status.rs | sed -n '293,294p' and
+            // git show 3c5d4fe4c:casper/src/rust/block_status.rs | sed -n '322,323p'
             InvalidBlock::InvalidFormat
             | InvalidBlock::InvalidSignature
             | InvalidBlock::InvalidSender
@@ -312,7 +324,8 @@ impl InvalidBlock {
             | InvalidBlock::InvalidRejectedDeploy
             | InvalidBlock::PrematureDeployRetry
             | InvalidBlock::NotOfInterest
-            | InvalidBlock::LowDeployCost => false,
+            | InvalidBlock::LowDeployCost
+            | InvalidBlock::ExcessivePhloLimit => false,
         }
     }
 }

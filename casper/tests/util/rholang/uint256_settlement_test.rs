@@ -6,15 +6,18 @@
 // CE-3).
 
 use casper::rust::casper::CasperShardConf;
-use casper::rust::util::construct_deploy::DEFAULT_PUB;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, review F5): the payer key of the retired
+// supply read. Restore:
+// git show 14b867d52:casper/tests/util/rholang/uint256_settlement_test.rs | sed -n '9,9p'
 use casper::rust::util::rholang::costacc::genesis_resource_policy::{
     AdoptedResourcePolicy, GenesisResourcePolicy,
 };
-use casper::rust::util::rholang::costacc::supply_reader::{
-    RuntimeManagerSupplyReader, SupplyReader,
-};
-use models::rhoapi::cost_signature::Value;
-use models::rhoapi::CostSignature;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the supply reader, which the change deletes. Restore:
+// git show 14b867d52:casper/tests/util/rholang/uint256_settlement_test.rs | sed -n '13,15p'
+// Retired by the ca-canary merge of 2026-11-28 (D.1, review F5): the payer types of the retired
+// supply read. Restore:
+// git show 14b867d52:casper/tests/util/rholang/uint256_settlement_test.rs | sed -n '16,17p'
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use num_bigint::BigInt;
 use shared::rust::token_amount::TokenAmount;
@@ -44,35 +47,13 @@ fn shard_conf(genesis_block: &BlockMessage, minimum: &BigInt) -> CasperShardConf
     }
 }
 
-/// CE-1: the supply read of a SystemVault balance of 2^63, the first balance
-/// above `i64::MAX`. Before the widening, the read refuses it with "SystemVault
-/// balance exceeds the cost settlement range".
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_supply_read_accepts_a_vault_balance_of_2_pow_63() {
-    let balance = power_of_two(63);
-    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
-    parameters.2.vaults[0].initial_balance = token_amount(&balance);
-    let genesis = offered_genesis(parameters).await;
-    let read = with_runtime_manager_on(genesis, |runtime_manager, _, genesis_block| async move {
-        let reader = RuntimeManagerSupplyReader {
-            runtime_manager: &runtime_manager,
-            pre_state_hash: genesis_block.body.state.post_state_hash.clone(),
-        };
-        let payer = CostSignature {
-            value: Some(Value::Ground(DEFAULT_PUB.bytes.to_vec())),
-        };
-        reader
-            .read_purse(&payer)
-            .await
-            .map(|inventory| inventory.balance.map(|balance| balance.to_string()))
-    })
-    .await
-    .expect("the runtime manager starts on the genesis");
-    assert_eq!(
-        read.expect("the supply read accepts a balance of 2^63"),
-        Some(balance.to_string())
-    );
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+// plan section 7): CE-1, `the_supply_read_accepts_a_vault_balance_of_2_pow_63`, which reads a
+// SystemVault balance through the supply reader of offered admission (`supply_reader.rs`), which
+// the change deletes. The protocol-6 wallets keep amounts of 2^63 and above as U256 (rev_stack
+// close_tests.rs `close_channel_bytes_are_paid_after_a_deposit_then_spend`; phlo_execution funding
+// tests.rs `native_amount_lowering_preserves_boundaries_and_rejects_invalid_arithmetic`). Restore:
+// git show 14b867d52:casper/tests/util/rholang/uint256_settlement_test.rs | sed -n '47,75p'
 
 /// CE-2: a dry run at the genesis minimum price 2^41. The test runtime manager
 /// runs a dry run with the phlo limit 5,000,000
@@ -96,8 +77,11 @@ async fn a_dry_run_admits_a_charge_ceiling_above_i64_max() {
             )
             .await
             .expect("the genesis policy adopts the minimum price 2^41");
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+            // the exploratory dry run, which the retired wrapper `play_exploratory_deploy` called
+            // with the same arguments. The line was `.play_exploratory_deploy(`.
             runtime_manager
-                .play_exploratory_deploy(
+                .play_exploratory_dry_run(
                     "new return in { return!(1) }".to_string(),
                     &genesis_block.body.state.post_state_hash,
                     None,

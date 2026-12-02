@@ -10,17 +10,23 @@
 // offered builders ignore the phlo limit, so each pair below that differs only
 // in its limit is one deploy, which recovery or a second validator holds again.
 
-use std::sync::Arc;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, review F3 (a) and F5): imports whose only user
+// retires. Restore:
+// git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '13,13p'
 
-use casper::rust::blocks::proposer::block_creator;
-use casper::rust::blocks::proposer::propose_result::BlockCreatorResult;
-use casper::rust::blocks::proposer::proposer::DeploySelection;
-use casper::rust::casper::{Casper, MultiParentCasper};
+// Retired by the ca-canary merge of 2026-11-28 (D.1, review F3 (a) and F5): imports whose only user
+// retires. Restore:
+// git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '15,18p'
 // Changed by the dev merge of 2026-11-18 (DR-138): offered deploys.
 // use casper::rust::util::construct_deploy;
 use casper::rust::util::rholang::tools::Tools;
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the post-root
+// and the void reason of a protocol-6 record.
+use casper::rust::v6::record::ExecutionRecord;
 // use crypto::rust::signatures::signed::Signed;
-use dashmap::DashMap;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, review F3 (a) and F5): imports whose only user
+// retires. Restore:
+// git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '23,23p'
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GPrivate, GUnforgeable, Par};
 // use models::rust::casper::protocol::casper_message::{BlockMessage, DeployData};
@@ -28,44 +34,40 @@ use models::rust::casper::protocol::casper_message::BlockMessage;
 use num_bigint::BigInt;
 use prost::bytes::Bytes;
 use rholang::rust::interpreter::rho_type::RhoBigInt;
-use rholang::rust::interpreter::util::vault_address::VaultAddress;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): an import
+// whose only user, the payer's address, retires. Restore:
+// git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '31,31p'
 use rspace_plus_plus::rspace::history::Either;
 use serial_test::serial;
 
 use crate::helper::offered_deploy::{self as construct_deploy, OfferedDeploy};
 use crate::helper::test_node::TestNode;
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the records of
+// protocol-6 blocks.
+use crate::helper::v6_network::records_of;
 use crate::util::genesis_builder::GenesisBuilder;
 
 const RECIPIENT: &str = "1111LAd2PWaHsw84gxarNx99YVK2aZhCThhrPsWTV7cs1BPcvHftP";
 
 // Changed by the dev merge of 2026-11-18 (DR-138): offered deploys.
 // fn transfer(payer: &str, timestamp: i64, shard_id: &str) -> Signed<DeployData> {
-fn transfer(payer: &str, timestamp: i64, shard_id: &str) -> OfferedDeploy {
-    transfer_with_phlo(payer, timestamp, 1_000_000, shard_id)
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): protocol 6
+// refuses a vault transfer and an authorization key (SystemVaultV6.rho:29-31, :39-41). A deployment
+// moves REV with `rho:rev:wallet` at its top level, from the deployer id of its signer (decision
+// 70; offered_transfer_spec.rs:79-86), so the payer's address retires. It was:
+// git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '43,69p'
+fn transfer(timestamp: i64, shard_id: &str) -> OfferedDeploy {
+    transfer_with_phlo(timestamp, 1_000_000, shard_id)
 }
 
-fn transfer_with_phlo(
-    payer: &str,
-    timestamp: i64,
-    phlo_limit: i64,
-    shard_id: &str,
-    // ) -> Signed<DeployData> {
-) -> OfferedDeploy {
+fn transfer_with_phlo(timestamp: i64, phlo_limit: i64, shard_id: &str) -> OfferedDeploy {
     let term = r#"
-        new rl(`rho:registry:lookup`), systemCh, vaultCh, authCh, ret,
+        new wallet(`rho:rev:wallet`), ret,
             deployerId(`rho:system:deployerId`), deployId(`rho:system:deployId`) in {
-            rl!(`rho:vault:system`, *systemCh) |
-            for (@(_, system) <- systemCh) {
-                @system!("findOrCreate", "PAYER", *vaultCh) |
-                @system!("deployerAuthKey", *deployerId, *authCh) |
-                for (@(true, vault) <- vaultCh & key <- authCh) {
-                    @vault!("transfer", "RECIPIENT", 1, *key, *ret) |
-                    for (@result <- ret) { deployId!(result) }
-                }
-            }
+            wallet!("transfer", (*deployerId, "RECIPIENT", 1), *ret) |
+            for (@result <- ret) { deployId!(result) }
         }
     "#
-    .replace("PAYER", payer)
     .replace("RECIPIENT", RECIPIENT);
     construct_deploy::source_deploy(
         term,
@@ -126,24 +128,24 @@ async fn propose_and_replay(
     block
 }
 
-async fn network() -> (Vec<TestNode>, String, String) {
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): every
+// validator of the genesis is a test node, because an engine fixes the record of a block, where the
+// block's effects exist, only once a finalizing stake orders the block: more than half of the
+// bonded stake, at a fault tolerance of at least 0.1 (clique_oracle.rs:78-100). The transfers move
+// REV from their signer, so the payer's address retires. It was:
+// git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '129,147p'
+async fn network() -> (Vec<TestNode>, String) {
     let genesis = GenesisBuilder::new()
         .build_genesis_with_parameters(Some(
-            GenesisBuilder::build_genesis_parameters_with_defaults(None, None),
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(2)),
         ))
         .await
         .expect("genesis");
     let shard_id = genesis.genesis_block.shard_id.clone();
-    // Changed by the dev merge of 2026-11-18 (DR-138): the offered builders
-    // re-export only the secret keys.
-    // let payer = VaultAddress::from_public_key(&construct_deploy::DEFAULT_PUB)
-    let payer = VaultAddress::from_public_key(&casper::rust::util::construct_deploy::DEFAULT_PUB)
-        .expect("payer address")
-        .to_base58();
     let nodes = TestNode::create_network(genesis, 2, None, None, None, None)
         .await
         .expect("network");
-    (nodes, shard_id, payer)
+    (nodes, shard_id)
 }
 
 /// The validator must survive deploys whose seeds collide. Admission refuses
@@ -186,6 +188,9 @@ async fn must_survive(
     let mut offered = vec![unrelated.clone()];
 
     let mut included = Vec::new();
+    // Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the last
+    // block of the run, whose record shows that the engines executed every block.
+    let mut last_block = None;
     for round in 1..=ROUNDS {
         let block = nodes[0]
             .add_block_from_deploys(&offered)
@@ -207,6 +212,8 @@ async fn must_survive(
             matches!(replay, Either::Right(_)),
             "{label}: round {round} replay {replay:?}"
         );
+        // Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29).
+        last_block = Some(block.block_hash.clone());
         // Changed by the dev merge of 2026-11-18 (DR-138): the offered identity.
         // included.extend(block.body.deploys.iter().map(|pd| pd.deploy.sig.clone()));
         included.extend(
@@ -241,6 +248,20 @@ async fn must_survive(
         colliding_included <= allowed,
         "{label}: {colliding_included} deploys sharing a seed with each other or \
          with state were included; at most {allowed} may be"
+    );
+    // Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): a
+    // protocol-6 validator does not execute a block that it validates, and the engines execute the
+    // blocks in their order (v6_order_then_execute.rs
+    // validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_consensus_path). Both
+    // engines fix the record of the last block without voiding it, at one post-root, so no run of
+    // the colliding deploys stopped the executors.
+    let last_block = last_block.expect("the run proposes a block in every round");
+    let records = records_of(nodes, &last_block).await;
+    assert!(
+        records.iter().all(|record| {
+            record.void_reason().is_none() && record.post_root() == records[0].post_root()
+        }),
+        "{label}: the engines voided the last block or fixed different roots for it"
     );
 }
 
@@ -277,7 +298,10 @@ fn counter(timestamp: i64, phlo_limit: i64, shard_id: &str) -> OfferedDeploy {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
 async fn a_counter_sharing_a_seed_with_one_in_state_must_not_wedge() {
-    let (mut nodes, shard_id, _) = network().await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // network no longer returns the payer's address. The line was
+    // `let (mut nodes, shard_id, _) = network().await;`.
+    let (mut nodes, shard_id) = network().await;
     let first = counter(7, 1_000_000, &shard_id);
     let second = counter(7, 1_000_001, &shard_id);
     // Changed by the dev merge of 2026-11-18 (DR-138, P-SEED): only the same
@@ -308,7 +332,10 @@ async fn a_counter_sharing_a_seed_with_one_in_state_must_not_wedge() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
 async fn counters_sharing_a_seed_in_one_block_must_not_wedge() {
-    let (mut nodes, shard_id, _) = network().await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // network no longer returns the payer's address. The line was
+    // `let (mut nodes, shard_id, _) = network().await;`.
+    let (mut nodes, shard_id) = network().await;
     let first = counter(7, 1_000_000, &shard_id);
     let second = counter(7, 1_000_001, &shard_id);
     // Changed by the dev merge of 2026-11-18 (DR-138, P-SEED): only the same
@@ -329,7 +356,12 @@ async fn counters_sharing_a_seed_in_one_block_must_not_wedge() {
     .await;
 }
 
-async fn recipient_balance(node: &TestNode, block: &BlockMessage) -> BigInt {
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+// pre-state and the post-state of a protocol-6 block are the root that its proposer attests
+// (engine.rs `create_block`), and the block's effects exist at the post-root of its record, so the
+// caller names the state. The line was
+// `async fn recipient_balance(node: &TestNode, block: &BlockMessage) -> BigInt {`.
+async fn recipient_balance(node: &TestNode, state: &Bytes) -> BigInt {
     let source = r#"
         new return, rl(`rho:registry:lookup`), systemCh, vaultCh in {
             rl!(`rho:vault:system`, *systemCh) |
@@ -345,9 +377,13 @@ async fn recipient_balance(node: &TestNode, block: &BlockMessage) -> BigInt {
         // Changed by the dev merge of 2026-11-18 (DR-138): the exploratory read runs
         // under the node's adopted policy (DR-71).
         // .play_exploratory_deploy(source, &block.body.state.post_state_hash, None, Vec::new())
-        .play_exploratory_deploy(
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // exploratory dry run, which the retired wrapper `play_exploratory_deploy` called with the
+        // same arguments, at the state that the caller names. The lines were
+        // `.play_exploratory_deploy(`, `source,` and `&block.body.state.post_state_hash,`.
+        .play_exploratory_dry_run(
             source,
-            &block.body.state.post_state_hash,
+            state,
             None,
             node.adopted_policy(),
             Vec::new(),
@@ -364,9 +400,13 @@ async fn recipient_balance(node: &TestNode, block: &BlockMessage) -> BigInt {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
 async fn transfers_sharing_key_and_timestamp_on_two_validators_must_merge_to_one() {
-    let (mut nodes, shard_id, payer) = network().await;
-    let first = transfer_with_phlo(&payer, 7, 1_000_000, &shard_id);
-    let second = transfer_with_phlo(&payer, 7, 1_000_001, &shard_id);
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // network no longer returns the payer's address, and a transfer moves REV from its signer. It
+    // was:
+    // git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '367,369p'
+    let (mut nodes, shard_id) = network().await;
+    let first = transfer_with_phlo(7, 1_000_000, &shard_id);
+    let second = transfer_with_phlo(7, 1_000_001, &shard_id);
     // Changed by the dev merge of 2026-11-18 (DR-138, P-SEED): only the same
     // offered deploy shares its identity seed, so the pair is one deploy.
     // assert_ne!(first.sig, second.sig, "the two deploys must be distinct");
@@ -383,8 +423,10 @@ async fn transfers_sharing_key_and_timestamp_on_two_validators_must_merge_to_one
         .add_block_from_deploys(std::slice::from_ref(&second))
         .await
         .expect("validator 1 includes the second");
-    assert_eq!(recipient_balance(&nodes[0], &a).await, BigInt::from(1));
-    assert_eq!(recipient_balance(&nodes[1], &b).await, BigInt::from(1));
+    // Moved by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the two
+    // balance reads follow the merge block, at the post-roots of the siblings' records (below). It
+    // was:
+    // git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '386,387p'
     nodes[0].process_block(b.clone()).await.expect("0 sees b");
     nodes[1].process_block(a.clone()).await.expect("1 sees a");
 
@@ -408,16 +450,35 @@ async fn transfers_sharing_key_and_timestamp_on_two_validators_must_merge_to_one
         "merge replay {replay:?}"
     );
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // pre-state and the post-state of a protocol-6 block are the root that its proposer attests
+    // (engine.rs `create_block`). The block's effects exist at the post-root of its record, which
+    // the engines fix once a finalizing stake orders the block (v6_network.rs records_of). The
+    // order runs the pair in the earlier sibling and refuses the later copy as already included
+    // (gate.rs:177), so the post-root of each sibling's record and of the merge block's record
+    // carries one transfer. It was:
+    // git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '411,422p'
+    let merge_record = records_of(&mut nodes, &merge.block_hash).await.remove(0);
+    let a_record = records_of(&mut nodes, &a.block_hash).await.remove(0);
+    let b_record = records_of(&mut nodes, &b.block_hash).await.remove(1);
     assert_eq!(
-        recipient_balance(&nodes[0], &merge).await,
+        recipient_balance(&nodes[0], a_record.post_root()).await,
+        BigInt::from(1)
+    );
+    assert_eq!(
+        recipient_balance(&nodes[1], b_record.post_root()).await,
+        BigInt::from(1)
+    );
+    assert_eq!(
+        recipient_balance(&nodes[0], merge_record.post_root()).await,
         BigInt::from(1),
-        "DUPLICATE BY SEED: the merge kept both transfers sharing key and \
-         timestamp (rejected: {:?})",
-        merge
-            .body
-            .rejected_deploys
+        "DUPLICATE BY SEED: the order kept both transfers sharing key and \
+         timestamp (gate verdicts: {:?})",
+        a_record
+            .gate()
             .iter()
-            .map(|r| hex::encode(&r.sig[..8]))
+            .chain(b_record.gate())
+            .map(|entry| &entry.verdict)
             .collect::<Vec<_>>()
     );
 }
@@ -428,7 +489,10 @@ async fn transfers_sharing_key_and_timestamp_on_two_validators_must_merge_to_one
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
 async fn private_sends_sharing_a_seed_on_two_validators_must_merge_to_one() {
-    let (mut nodes, shard_id, _payer) = network().await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // network no longer returns the payer's address. The line was
+    // `let (mut nodes, shard_id, _payer) = network().await;`.
+    let (mut nodes, shard_id) = network().await;
     let private_send = |phlo_limit: i64| {
         construct_deploy::source_deploy(
             r#"new x in { x!("once") }"#.to_string(),
@@ -508,289 +572,104 @@ async fn private_sends_sharing_a_seed_on_two_validators_must_merge_to_one() {
             && merge.header.parents_hash_list.contains(&b.block_hash),
         "the merge block must join both siblings"
     );
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F25): node 1 takes
+    // the merge block before the records, as in
+    // `transfers_sharing_key_and_timestamp_on_two_validators_must_merge_to_one`. `records_of`
+    // broadcasts the empty blocks that it proposes, and a block of node 0 that cites the merge block
+    // is otherwise MissingBlocks on node 1 (v6_network.rs `broadcast`).
+    let replay = nodes[1]
+        .process_block(merge.clone())
+        .await
+        .unwrap_or_else(|e| panic!("merge replay failed: {e:?}"));
+    assert!(
+        matches!(replay, Either::Right(_)),
+        "merge replay {replay:?}"
+    );
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // pre-state and the post-state of a protocol-6 block are the root that its proposer attests
+    // (engine.rs `create_block`). The block's effects exist at the post-root of its record, which
+    // the engines fix once a finalizing stake orders the block (v6_network.rs records_of). The
+    // order runs the pair in the earlier sibling and refuses the later copy as already included
+    // (gate.rs:177), so the post-root of the merge block's record holds one send on the shared
+    // name. It was:
+    // git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '512,528p'
+    let merge_record = records_of(&mut nodes, &merge.block_hash).await.remove(0);
+    let a_record = records_of(&mut nodes, &a.block_hash).await.remove(0);
+    let b_record = records_of(&mut nodes, &b.block_hash).await.remove(0);
     let datums = nodes[0]
         .runtime_manager
-        .get_data(merge.body.state.post_state_hash.clone(), &x)
+        .get_data(merge_record.post_root().clone(), &x)
         .await
         .expect("read the shared private name");
     assert_eq!(
         datums.len(),
         1,
-        "DUPLICATE BY SEED: the merge kept both deploys' sends on their shared \
-         private name (rejected: {:?})",
-        merge
-            .body
-            .rejected_deploys
+        "DUPLICATE BY SEED: the order kept both deploys' sends on their shared \
+         private name (gate verdicts: {:?})",
+        a_record
+            .gate()
             .iter()
-            .map(|r| hex::encode(&r.sig[..8]))
+            .chain(b_record.gate())
+            .map(|entry| &entry.verdict)
             .collect::<Vec<_>>()
     );
 }
 
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29; review
+// finding 3): two transfers from one sender in one block both write the sender's balance cell. Each
+// run of a protocol-6 block runs on the block's pre-state, and the merge keeps a run only when its
+// footprint clashes with no run kept before it (executor.rs merge, footprint.rs), so the later
+// transfer of the block is conflicted. Each transfer goes in a block of its own, on top of the
+// block before it, and the recipient's balance at the post-root of the last block's record shows
+// that all six landed. The test was
+// `transfers_from_one_sender_in_one_block_and_on_top_of_each_other`. It was:
+// git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '531,561p'
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
-async fn transfers_from_one_sender_in_one_block_and_on_top_of_each_other() {
-    let (mut nodes, shard_id, payer) = network().await;
+async fn transfers_from_one_sender_on_top_of_each_other() {
+    let (mut nodes, shard_id) = network().await;
 
-    propose_and_replay(
+    for timestamp in 1..=5 {
+        propose_and_replay(
+            &mut nodes,
+            &[transfer(timestamp, &shard_id)],
+            "a transfer on top of the sender's previous block",
+        )
+        .await;
+    }
+    let last = propose_and_replay(
         &mut nodes,
-        &[
-            transfer(&payer, 1, &shard_id),
-            transfer(&payer, 2, &shard_id),
-        ],
-        "two transfers from one sender in one block",
-    )
-    .await;
-    propose_and_replay(
-        &mut nodes,
-        &[transfer(&payer, 3, &shard_id)],
+        &[transfer(6, &shard_id)],
         "a transfer on top of the sender's previous block",
     )
     .await;
-    propose_and_replay(
-        &mut nodes,
-        &[
-            transfer(&payer, 4, &shard_id),
-            transfer(&payer, 5, &shard_id),
-            transfer(&payer, 6, &shard_id),
-        ],
-        "three transfers from one sender in one block",
-    )
-    .await;
-}
-
-async fn share(nodes: &mut [TestNode], from: usize, block: &BlockMessage, label: &str) {
-    for (i, node) in nodes.iter_mut().enumerate() {
-        if i == from {
-            continue;
-        }
-        let replay = node
-            .process_block(block.clone())
-            .await
-            .unwrap_or_else(|e| panic!("{label}: node {i} replay failed: {e:?}"));
-        assert!(
-            matches!(replay, Either::Right(_)),
-            "{label}: node {i} replay {replay:?}"
-        );
-    }
-}
-
-/// Deploys sharing a seed, on two validators, that one merge rejects
-/// together (a third deploy wins the cell all three consume). Neither took
-/// effect, so neither holds the seed: one of them must still land.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial]
-async fn deploys_sharing_a_seed_rejected_by_one_merge_still_land_once() {
-    let genesis = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(
-            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(3)),
-        ))
-        .await
-        .expect("genesis");
-    let shard_id = genesis.genesis_block.shard_id.clone();
-    let mut nodes = TestNode::create_network(genesis, 3, None, None, None, None)
-        .await
-        .expect("network");
-    let deploy = |term: &str, timestamp: i64, phlo_limit: i64| {
-        construct_deploy::source_deploy(
-            term.to_string(),
-            timestamp,
-            Some(phlo_limit),
-            None,
-            None,
-            None,
-            Some(shard_id.clone()),
-        )
-        .expect("deploy")
-    };
-
-    let setup = deploy(r#"@"slot"!(0)"#, 1, 1_000_000);
-    let s0 = nodes[0]
-        .add_block_from_deploys(&[setup])
-        .await
-        .expect("setup block");
-    share(&mut nodes, 0, &s0, "setup").await;
-
-    let take = r#"new x in { for (_ <- @"slot") { @"slot"!(1) | x!(0) } }"#;
-    let first = deploy(take, 7, 1_000_000);
-    let second = deploy(take, 7, 1_000_001);
-    let winner = deploy(take, 8, 1_000_000);
-    // Each validator includes its deploy before seeing the others' blocks;
-    // once one has seen a carrier of the seed, admission refuses the other.
-    let mut siblings = Vec::new();
-    for (i, d) in [&first, &second, &winner].into_iter().enumerate() {
-        siblings.push(
-            nodes[i]
-                .add_block_from_deploys(std::slice::from_ref(d))
-                .await
-                .expect("sibling block"),
-        );
-    }
-    for (i, block) in siblings.iter().enumerate() {
-        share(&mut nodes, i, block, "sibling").await;
-    }
-
-    let mut landed = Vec::new();
-    let mut nonce = 0;
-    for round in 0..12 {
-        for proposer in 0..3 {
-            nonce += 1;
-            let marker = construct_deploy::basic_deploy_data(nonce, None, Some(shard_id.clone()))
-                .expect("marker");
-            let block = nodes[proposer]
-                .add_block_from_deploys(&[marker])
-                .await
-                .unwrap_or_else(|e| panic!("round {round} node {proposer}: {e:?}"));
-            if round == 0 && proposer == 0 {
-                let mut rejected: Vec<_> = block
-                    .body
-                    .rejected_deploys
-                    .iter()
-                    .filter(|r| !r.duplicate)
-                    .map(|r| r.sig.clone())
-                    .collect();
-                rejected.sort();
-                let mut both = vec![first.sig.to_vec(), second.sig.to_vec()];
-                both.sort();
-                // Added by the dev merge of 2026-11-18 (DR-138, P-SEED): the pair is
-                // one offered deploy, so the merge rejects it once.
-                both.dedup();
-                assert_eq!(
-                    rejected, both,
-                    "the merge must reject both deploys sharing the seed and keep the third"
-                );
-            }
-            landed.extend(
-                block
-                    .body
-                    .deploys
-                    .iter()
-                    // Changed by the dev merge of 2026-11-18 (DR-138): the offered
-                    // identity.
-                    // .filter(|pd| pd.deploy.sig == first.sig || pd.deploy.sig == second.sig)
-                    // .map(|pd| pd.deploy.sig.clone()),
-                    .filter(|pd| {
-                        pd.identity_bytes() == first.sig.as_ref()
-                            || pd.identity_bytes() == second.sig.as_ref()
-                    })
-                    .map(|pd| Bytes::copy_from_slice(pd.identity_bytes())),
-            );
-            share(&mut nodes, proposer, &block, "round").await;
-        }
-    }
+    let record = records_of(&mut nodes, &last.block_hash).await.remove(0);
     assert_eq!(
-        landed.len(),
-        1,
-        "exactly one deploy sharing the seed must land after both were rejected; landed {:?}",
-        landed
-            .iter()
-            .map(|s| hex::encode(&s[..8]))
-            .collect::<Vec<_>>()
+        recipient_balance(&nodes[0], record.post_root()).await,
+        BigInt::from(6),
+        "every transfer from the sender lands"
     );
 }
 
-/// A deploy that fails the checkpoint by itself is quarantined and the
-/// block is built without it. The seed filter would remove this twin first,
-/// so the snapshot here carries no seeds, as when the twin's carrier sits
-/// below the snapshot's scope.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial]
-async fn a_deploy_failing_the_checkpoint_on_its_own_is_quarantined() {
-    let (mut nodes, shard_id, _) = network().await;
-    let first = counter(7, 1_000_000, &shard_id);
-    let second = counter(7, 1_000_001, &shard_id);
-    propose_and_replay(
-        &mut nodes,
-        std::slice::from_ref(&first),
-        "the first counter",
-    )
-    .await;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): `share` and
+// `deploys_sharing_a_seed_rejected_by_one_merge_still_land_once`, whose only user `share` is. The
+// test needs a merge that rejects a deploy so that recovery lands it again. A protocol-6 block
+// carries no merge rejection (engine.rs create_block: `rejected_deploys: vec![]`), and its blocks
+// run in one order in which a later copy of a deploy is refused as already included (gate.rs
+// AlreadyIncluded). The amended
+// `transfers_sharing_key_and_timestamp_on_two_validators_must_merge_to_one`,
+// `private_sends_sharing_a_seed_on_two_validators_must_merge_to_one` and
+// close_charge_spec::an_envelope_with_a_prior_status_is_refused_at_no_charge_and_replay_needs_the_same_prior
+// check that the pair runs once. Restore:
+// git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '563,691p'
 
-    let unrelated = construct_deploy::basic_deploy_data(0, None, Some(shard_id.clone()))
-        .expect("unrelated deploy");
-    // Changed by the dev merge of 2026-11-18 (DR-138): the pool takes offered
-    // envelopes, and the test node admits an offered deploy under its adopted
-    // policy.
-    // nodes[0]
-    //     .deploy_storage
-    //     .add(vec![second.clone()])
-    //     .expect("twin in the pool");
-    // nodes[0]
-    //     .casper
-    //     .deploy(unrelated.clone())
-    //     .expect("admit the unrelated deploy");
-    nodes[0]
-        .deploy_storage
-        .add_envelopes(std::slice::from_ref(&second.envelope))
-        .expect("twin in the pool");
-    nodes[0]
-        .deploy(unrelated.clone())
-        .expect("admit the unrelated deploy");
-    let mut snapshot = nodes[0].casper.get_snapshot().await.expect("snapshot");
-    snapshot.seeds_in_scope = Arc::new(DashMap::new());
-    let validator = nodes[0].casper.get_validator().expect("validator");
-
-    // Changed by the dev merge of 2026-11-18 (DR-138): a proposal takes the
-    // policy that the node adopted at start (DR-99, DR-116 gap G6), as the
-    // proposals of `TestNode` do; without it no offered envelope is selected.
-    // let result = block_creator::create(
-    let adopted_casper = nodes[0].casper.clone();
-    let result = block_creator::create_with_adopted_policy(
-        adopted_casper.adopted_resource_policy.as_ref(),
-        adopted_casper.offered_funded_active,
-        &snapshot,
-        &validator,
-        None,
-        nodes[0].deploy_storage.clone(),
-        nodes[0].rejected_deploy_buffer.clone(),
-        &nodes[0].runtime_manager.clone(),
-        &mut nodes[0].block_store.clone(),
-        DeploySelection::Standard,
-    )
-    .await
-    .unwrap_or_else(|e| panic!("the proposal must not fail on the twin: {e:?}"));
-    let BlockCreatorResult::Created(block, ..) = result else {
-        panic!("expected a block, got {result:?}");
-    };
-    // Changed by the dev merge of 2026-11-18 (DR-138): the offered identity.
-    // let included: Vec<_> = block.body.deploys.iter().map(|pd| &pd.deploy.sig).collect();
-    // assert!(
-    //     included.contains(&&unrelated.sig),
-    //     "the unrelated deploy lands"
-    // );
-    // assert!(!included.contains(&&second.sig), "the twin is left out");
-    let included: Vec<&[u8]> = block
-        .body
-        .deploys
-        .iter()
-        .map(|pd| pd.identity_bytes())
-        .collect();
-    assert!(
-        included.contains(&unrelated.sig.as_ref()),
-        "the unrelated deploy lands"
-    );
-    assert!(
-        !included.contains(&second.sig.as_ref()),
-        "the twin is left out"
-    );
-    // Changed by the dev merge of 2026-11-18 (DR-138, P-SEED): the only offered
-    // twin that shares a seed is the same deploy. The already-applied filter of
-    // the block creator, which dev and the branch share, drops it before the
-    // checkpoint and keeps it in storage ("delay, never loss"), so it is never
-    // quarantined.
-    // assert!(!nodes[0].deploy_storage.contains_sig(&second.sig).unwrap());
-    assert!(
-        nodes[0]
-            .deploy_storage
-            .contains_sig(&second.sig)
-            .expect("read the pool"),
-        "the already-applied twin stays pending"
-    );
-    assert!(!nodes[0]
-        .rejected_deploy_buffer
-        .lock()
-        .unwrap()
-        .contains_sig(&second.sig)
-        .unwrap());
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F3 (a)
+// and F5): `a_deploy_failing_the_checkpoint_on_its_own_is_quarantined`, which drives the branch's
+// creator of offered blocks (`create_with_adopted_policy`) through its checkpoint, its quarantine
+// and its already-applied filter. That creator retires. A protocol-6 block is built without a
+// checkpoint (engine.rs `create_block`), its runs happen in the executor, and a later copy of an
+// included offer is refused at no charge
+// (close_charge_spec::an_envelope_with_a_prior_status_is_refused_at_no_charge_and_replay_needs_the_same_prior).
+// Restore:
+// git show 14b867d52:casper/tests/batch2/same_sender_transfer_spec.rs | sed -n '693,796p'

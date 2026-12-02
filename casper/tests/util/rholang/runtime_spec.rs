@@ -99,8 +99,26 @@ async fn state_hash_after_fixed_rholang_term_execution_should_be_hash_fixed_with
     // let expected_hash = Blake2b256Hash::from_hex(
     //     "3ced75535459db0d9988001cfb88272c22112f901faa2c218cda20374eed4e42",
     // );
+    // Changed by the ca-canary merge of 2026-11-30 (DR-140 items 1 and 4; DR-139 item 14,
+    // attribution, rule (ii), decision 2): two changes move the root. First, every stored region
+    // holds a firing limit (`CostRegion.firing_limit`, set to the implicit firing limit of an
+    // opened region), so the root moved from 3859b783 to b121deb7 (measured from 2026-11-26 to
+    // 2026-11-28). Other merged changes of that window can also be in this step. Second, a
+    // top-level opened region takes the origin identity of its deployment, so the instance id
+    // of every stored top-level region changes, and the root moved to e4a56352 (measured before
+    // and after the deletion apply of 2026-11-30). It was:
+    // let expected_hash = Blake2b256Hash::from_hex(
+    //     "3859b783e23c4e57005ab767a17c91bfd74075a80a2825268db49d002adbfffa",
+    // );
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308): no stored region
+    // holds the tag of an absent caller, and no stored signed term the tag of an absent held
+    // price, in the bincode that RSpace hashes, so the root moved from e4a56352 to 5a5c37e1
+    // (measured on 2026-12-01). It was:
+    // let expected_hash = Blake2b256Hash::from_hex(
+    //     "e4a56352bbe83b613685e6cb54b7b3de1b056647d0d6ddc77ea51f9b519168f3",
+    // );
     let expected_hash = Blake2b256Hash::from_hex(
-        "3859b783e23c4e57005ab767a17c91bfd74075a80a2825268db49d002adbfffa",
+        "5a5c37e13d3c78c95cb555a7c9998d1ac65146af9a49c83eabca9903225dd3d5",
     );
 
     assert_eq!(expected_hash, checkpoint.root);

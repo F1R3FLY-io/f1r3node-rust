@@ -33,6 +33,9 @@ mod funding;
 mod recorded_calls;
 // Added by G3 (DR-135, S6): native replay of runs with owner funding.
 mod owner_replay;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in native replay;
+// step 5): the REV natives in native replay.
+mod rev_cells;
 use funding::FundingFixture;
 
 fn extra_processes() -> Vec<Definition> {
@@ -216,6 +219,9 @@ async fn replay_process_logged(
     assert!(!budget.byte_observations().has_complete_measurements());
     let recording = budget.native_budget_recording().unwrap().unwrap();
     let mut prefix_usage = 0_u64;
+    // Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the bound counts
+    // each region once, so the limit that denies the first transfer COMM is the prefix counted once.
+    let mut prefix_once = 0_u64;
     let mut comm_limit = None;
     let mut denied_comm = false;
     for attempt in recording.attempts.iter() {
@@ -223,11 +229,15 @@ async fn replay_process_logged(
         if attempt.observation.kind == AuthorityByteEventKind::Comm {
             denied_comm |= !attempt.granted;
             if measurement.transfer_bytes > 0 && comm_limit.is_none() {
-                comm_limit = Some(prefix_usage);
+                // Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''). It
+                // was:
+                // comm_limit = Some(prefix_usage);
+                comm_limit = Some(prefix_once);
             }
         }
         if attempt.granted {
             prefix_usage += funding.charge(&attempt.observation);
+            prefix_once += funding.once_charge(&attempt.observation);
         }
     }
     assert_eq!(prefix_usage, recording.used);

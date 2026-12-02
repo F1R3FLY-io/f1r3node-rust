@@ -680,7 +680,7 @@ halted (`SlashFlow.tla` Burned branch; Rocq `redeem_burned_stays_halted`; `PoS.r
 branch). A deep-dive of how a Burned validator is used downstream settles the apparent tension with "Upon
 redemption, minting resumes": a Burned validator **cannot mint** (epoch-mint eligibility is
 `active ∧ ¬halted ∧ ¬minted`; Burned fails both `active` and `¬halted` — `PoS.rhox:460-464`), **cannot
-re-bond** (`bond` rejects a key in `burnedValidators` — `PoS.rhox:345-361`), and **cannot be
+re-bond** (`bond` rejects a key in `burnedValidators` — `PoS.rhox:741-757`), and **cannot be
 re-redeemed** (the Burned resolution clears quarantine and records the terminal key — `PoS.rhox:788-793`): it is
 permanently dead. So the spec's "Upon redemption, minting resumes" is realized by the **restorative**
 redemptions (Vindicated = proven right; Guilty = an arrangement, restored with a positive bond); Burned is the
@@ -9008,6 +9008,14 @@ the deployment that pays for the body.
    runs outside residue mode (`without_residue_seal`). It is the code of the
    caller, and a received term keeps its provenance (P1 `rem:signed-subst`,
    816-825). Its residue keeps $`P`$.
+   - *Amended on 2026-12-01
+     ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+     DR-146 supersedes this item. In a system body, a process held in a
+     variable or produced by a method runs in residue mode, as the body
+     itself. The firing deployment pays its work (F:267, F:530). The items
+     that it leaves are residue $`R`$, not $`P`$, and it has no authority
+     (F:308). P1 `rem:signed-subst` keeps the seal of a signed term, and the
+     running membrane checks that seal (F:306).
 6. Guards:
    - An offered deployment cannot be funded with a `Unit` payer:
      `set_deploy_id_funded` rejects `Sig::Unit`.
@@ -9137,6 +9145,12 @@ constructors model domain separation.
   earlier payer of system residue.
 - `demand_is_writer_independent` and
   `held_process_residue_keeps_its_senders_lane`.
+  - *Amended on 2026-12-01
+    ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+    Lane K5 retired `held_process_residue_keeps_its_senders_lane`
+    (`SystemResidueSeal.v:331-340`). DR-146 runs a received process of a
+    system body in residue mode. `held_process_residue_is_residue` (:346)
+    states that reading.
 - Negative controls `last_writer_seal_charges_a_foreign_payer` (the old rule)
   and `never_resolving_loses_in_deploy_charges` (no resolution).
 
@@ -9225,6 +9239,12 @@ of the value that holds it (P1 `rem:signed-subst`, P1:817-825):
 - Residue regions record the caller in `CostRegion.caller`. The residue
   identity does not read the caller, so resolution does not change.
 - Without an owner binding, item 5 applies as before.
+- *Amended on 2026-12-01
+  ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+  DR-146 withdraws this amendment with Rule H. A held process has no holder,
+  and a system body has no caller. `CostRegion.caller` is removed, and its
+  field number is reserved. A held process in a system body runs in residue
+  mode, with or without an owner binding (DR-146 item 2).
 
 **Cross-refs.** DR-31, DR-41, DR-68, DR-98, DR-100. Bug 10056
 (`bug-after-one-signer-writes-the-registry-any-other-signer-s-registry-lookup-or-insert-is-unfundable-work-charged-to-the-earlier-writer-s-authority-51d630`).
@@ -14138,7 +14158,7 @@ don't change much of Casper." Two more user decisions of 2026-10-10 apply:
      the lineage rule skip pinned chains (`dag_merger.rs:370`, `:456`). So
      the retry can force out a pinned chain. When the split closure removes
      a settled chain, the settled-rejection check fails the merge
-     (`assert_no_settled_rejection`, `interpreter_util.rs:2621`, called at
+     (`assert_no_settled_rejection`, `interpreter_util.rs:2383`, called at
      `:2270`). The check fails the merge of `dev` in the same case.
    - The witnesses `Unavailable` and `Mixing` are commented out, because no
      step of the round gives them.
@@ -14187,9 +14207,9 @@ don't change much of Casper." Two more user decisions of 2026-10-10 apply:
    action, the multi-writer set and the apply guard (`1edec8759`), so
    compose no longer copies them. `channel_action` in compose copies the
    number-channel override of `dev`, which calls
-   `calculate_number_channel_merge` (`dag_merger.rs:1651-1665`). Like the
+   `calculate_number_channel_merge` (`dag_merger.rs:1619-1633`). Like the
    merge of `dev`, compose gives the source block of each chain to the
-   order-dependence guard of `compute_merged_state` (`dag_merger.rs:2083`).
+   order-dependence guard of `compute_merged_state` (`dag_merger.rs:2005`).
    The dry run of item 7 is commented out (`compose.rs:177-220`). The apply
    closure is now at `dag_merger.rs:1683-1689` and the reader at
    `dag_merger.rs:1562-1566`. The base readers of the availability walk
@@ -17917,6 +17937,11 @@ implements DR-68. The user decisions were:
 - *Holder* of a value: the party whose provenance a value that a COMM binds
   keeps (P1 `rem:signed-subst`). *Held process*: a held value that runs as a
   process.
+- *Amended on 2026-12-01
+  ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+  DR-146 supersedes the Terms *Holder* and *Held process*. A value that a
+  COMM binds has no holder. It runs under the membrane of the continuation
+  that substitutes it (F:305).
 
 **Context.** DR-68 made the installer's located purse a funding source for its
 stored signed region, but nothing implemented it:
@@ -17942,6 +17967,12 @@ Twenty-six sites in fifteen test files used one signer "until gap G3".
    deployment. A system body (DR-101) keeps its residue mode. A process that
    it holds runs for the single holder of the code that the body received
    (item 9).
+   - *Amended on 2026-12-01
+     ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+     DR-146 supersedes the last sentence. A system body runs a received
+     process in residue mode, as itself, and the firing deployment pays
+     (F:267, F:530). The first sentence covers received code too: it opens
+     regions of the owner of the stored seal (F:305).
 2. *Purses (R2).* An owner signature that anyone can spell has no purse and
    budget 0 (P1:562-572). A compound with a forgeable atom has no purse.
 3. *Budgets (R3).* The budget of an owner purse $`p`$ for batch member $`i`$
@@ -18018,12 +18049,30 @@ Twenty-six sites in fifteen test files used one signer "until gap G3".
      (P1:830-930), uniform signing (P1:1252-1272) and `ex:cross-party`:
      "Neither party can impose costs on the other beyond what the sugar makes
      explicit" (P1:1312-1313).
+   - *Amended on 2026-12-01
+     ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+     DR-146 supersedes this item. A value that a COMM binds has no holder.
+     It runs under the membrane of the continuation that substitutes it
+     (F:305). The owner check tests its seals against that membrane (F:306,
+     F:307).
+     - No held term and no caller is stored. A system body has no caller,
+       and it runs a received process in residue mode (F:267, F:308).
+     - F:306 is the reading of `rem:signed-subst` in F, and F governs
+       (F:200). The seal of a signed term stays, and no holder is added.
+     - DR-144 had narrowed this item for a solely signed value with a wallet
+       seal. That rule is now a case of F:305 with F:306.
 10. *External replies (H8).* A recorded or live reply of a native recorded
     process must be plain data: Nil, the 15 ground kinds, and lists, tuples,
     sets and maps of plain data. Replay rejects any other recorded reply as an
     invalid recording. Play replaces it with the paid failure reply. Under
     owner funding, a forged reply that carries a signed term or an unforgeable
     name would otherwise draw on the purse that it names.
+    - *Amended on 2026-12-01
+      ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+      The rule stays, and DR-146 changes its reason. A reply that carries
+      code runs under the membrane of the receiver (F:305). Its seals and
+      names are checked against that membrane (F:306, F:307). So a forged
+      reply with code acts for the receiver, and replay rejects it.
 11. *Gating (R11).* `NativeRuntimeConfig::with_owner_funding` installs the
     binding for one member run. Without a binding every hook of items 1 and 3
     to 9 is inactive, and the run behaves as before this record. Item 10 and
@@ -18033,6 +18082,23 @@ Twenty-six sites in fifteen test files used one signer "until gap G3".
     absent and zero values. Bincode, which RSpace hashes and stores, adds 9
     bytes to each stored region and 1 byte to each stored signed term. Every
     state root changes once, genesis included.
+    - *Amended on 2026-12-01
+      ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+      The byte counts of this item are out of date.
+      - RSpace stores bincode 1.3.3 with fixed-width integers. A byte string
+        takes an 8-byte length and its bytes. An option takes a 1-byte tag.
+      - Since DR-138 item 22, `price` is field 5 and holds 32 bytes. So it
+        takes 40 bincode bytes and 34 prost bytes, also at the price 0.
+      - `held_price` became field 4, with 32 bytes when present. It takes 1
+        bincode byte when absent, and 41 bincode and 34 prost bytes when
+        present.
+      - An absent caller takes 1 bincode byte. A caller takes 42 bincode
+        bytes plus the bincode length of its signature.
+      - The "9 bytes" above were the old 8-byte price and the absent caller.
+      - DR-146 removes `held_price` and `caller` and reserves their numbers.
+        That takes 1 bincode byte from each stored region and each stored
+        signed term. Each state root that covers one changes, genesis
+        included. The metered prost bytes do not change.
 13. *The caller's bound (2026-10-20).* The caller's signed phlo limit and
     its hold before execution cover only the work that the caller pays. The
     meter keeps the total usage. It compares only the caller's part of each
@@ -18055,6 +18121,16 @@ Twenty-six sites in fifteen test files used one signer "until gap G3".
     seal, for example `[u -o slot]`. The check before execution, rule G-5
     and the exploratory dry run do not change. The dry run has no owner
     binding, so it reports the whole run, including owner work.
+    - *Amended on 2026-11-30.* DR-141 item 1 counts each region once in the
+      caller's part. The part is the usage of the charge counted once,
+      minus the usage counted once of its owner shares at a price of 1 or
+      more (`once_usage`, `priced_once_usage`). So the relation above holds
+      with each region counted once. The meter still keeps the total usage,
+      which counts each leaf of a compound. So for a lane of several leaves,
+      $`\mathrm{phlo\_used}`$ can be more than the limit, while each wallet
+      pays at most the limit times its price (F:296, F:329). Settlement
+      checks the charge of each wallet against its own commitment
+      (`casper/src/rust/v6/settle.rs`).
 
 **Diagram.** The sequence diagram of DR-68
 (`diagrams/installer-funded-continuation-sequence.svg`) shows items 1 to 8
@@ -18068,6 +18144,18 @@ at the recorded price, the owner and client rows, and the recorded refusal.
 2. Canonicalization, instantiation and rekeying keep `price` and `caller`,
    and report a conflict on a difference.
 3. The stack-safe cold-store decoder reads the new fields.
+   - *Amended on 2026-12-01
+     ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+     DR-146 removes `CostRegion.caller` and `CostSignedTerm.held_price` (U1).
+     So SA1 to SA3 read the price and no caller.
+     - The equality and the hash of `CostRegion` read no caller
+       (`models/src/lib.rs:221-229` and :243-245).
+     - `RegionTerms` has no caller
+       (`rholang/src/rust/interpreter/accounting/authority.rs:816-881`). So
+       canonicalization, instantiation and rekeying compare the signature,
+       the price and the firing limit (`RegionTerms::matches`, :868-872).
+     - The decoder has no op for a caller
+       (`models/src/rust/rholang/record_decoder.rs:735-748`).
 4. Replay also checks that each item of a refused tuple passes, so a
    producer cannot suppress an honest COMM.
 5. A refused stack produce aborts its stack transfer.
@@ -18111,11 +18199,24 @@ the construction:
 - a held process inside `{% code %}[S]` whose holder is the running context:
   S pays,
 - a conservative transferee check for `{% code %}[slot]`.
+- *Amended on 2026-12-01
+  ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+  DR-146 supersedes this list. The deviations were measured against Rule H,
+  which DR-146 withdraws. Each case runs under the membrane of the
+  continuation that runs it, and that membrane pays (F:305, F:306). F
+  governs (F:200). The transferee test itself stays (DR-143).
 
 **Scope of repeated runs.** Every run of a holder's code charges the holder:
 several runs inside one body, persistent copies (`y!!(code)`), and persistent
 receives. The only bound is the holder's owner budget. A sender that does not
 intend to fund a contract's use of its code sends names, not processes.
+
+- *Amended on 2026-12-01
+  ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+  DR-146 supersedes this paragraph. Each run of received code charges the
+  membrane that runs it (F:305). The code does not charge its sender when
+  another membrane runs it. The bound of the firing limits that work
+  (F:366, F:368).
 
 **Consequences.**
 
@@ -18219,6 +18320,13 @@ G3 (DR-135)" note. Each replaced line stays as a comment.
     whole run (item 13).
   - `direct_wallet_funding/snapshot.rs` (`owner_budget`) and `vault_payer.rs`
     (`purse_of`).
+- *Amended on 2026-12-01
+  ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+  DR-146 deletes the parts of this list that serve Rule H and the caller of
+  a system body. They are the held map, the held terms and their held
+  price, `code_free`, `CostRegion.caller`, `CostCaller` and
+  `CostSignedTerm.held_price`. `plain_data` stays (H8). DR-146 gives the
+  code and the restore commands.
 
 **Verification obligations.** The three failing tests pass. The 26 sites
 return to dev's signers. Three-node network tests cover each item of the
@@ -18268,6 +18376,16 @@ and it passes on the real code.
   | T24 | `an_owner_body_introduction_is_skipped_when_its_owner_cannot_pay` |
   | T25 | `a_fee_only_caller_triggers_a_sponsor_funded_slot` (item 13) |
   | G-1 | `the_play_and_replay_checks_hold_equal_client_lanes_and_rooms` |
+
+  - *Amended on 2026-12-01
+    ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+    Two rows name tests of Rule H.
+    - The test of the row "—" is now
+      `the_leftover_receive_is_residue_and_charges_no_caller`
+      (`offered_funded_api_test.rs:898`). The record of the send has one
+      row, and the caller has no draw row.
+    - The merge of 2026-11-28 retired T18. Its note and its restore command
+      are at `offered_owner_api_test.rs:281-288`.
 
 - *Property tests, one for each invariant:*
 
@@ -18837,9 +18955,9 @@ settle.
       and the ordered pass (S6.3) ran an overfill dry run. After the merge:
       - `channel_action` in compose copies the number-channel override of
         `dev`, which calls
-        `calculate_number_channel_merge` (`dag_merger.rs:1651-1665`). Like
+        `calculate_number_channel_merge` (`dag_merger.rs:1619-1633`). Like
         the merge of `dev`, compose gives the source block of each chain to
-        the order-dependence guard of `compute_merged_state` (`dag_merger.rs:2083`);
+        the order-dependence guard of `compute_merged_state` (`dag_merger.rs:2005`);
       - the overfill dry run of F12, the step S6.3 and the witness
         `Overfill` are commented out;
       - six configurations of the TLA+ model `FeeCursorBranchMerge` set
@@ -18858,7 +18976,7 @@ settle.
         round only and walks again. The victim is the candidate that the old
         repair loop chose (`balance_victim`). This follows the balance fold
         of `dev`, which runs once for each rejection option
-        (`get_merged_result_rejection`, `conflict_set_merger.rs:1279-1340`):
+        (`get_merged_result_rejection`, `conflict_set_merger.rs:1367-1428`):
         a balance victim does not strand a chain that lost only to it;
       - the lineage closure (S6.1), the conflict re-check (S6.2) and the
         repair loop are commented out, because the split closure and the
@@ -19506,3 +19624,4429 @@ settle.
 **Cross-refs.** DR-69, DR-70, DR-71, DR-116, DR-120, DR-129, DR-130, DR-131,
 DR-134, DR-135. The merge plan and the work log are local artifacts in pgmcp
 (epic `cost-dev-merge-20261118`) and are not in the repository.
+
+## DR-139 — The `ca-canary` merge of 2026-11-25 runs Greg's protocol-6 pipeline with the branch's cost accounting
+
+**Status.** Decided by the user on 2026-11-24 and 2026-11-25 for epic
+`cost-dev-merge-20261118`, in Phase 3 of the merge plan. The plan judges each
+change of `ca-canary` on its merit (plan decision D5), and the user ruled on
+each design that the two sides built differently. This record grows with the
+merge. The items below are decided. Each step of the merge adds its evidence
+to the Verification section.
+
+Items 15 to 31 record the decisions of steps 5 to 8 of the merge, made from
+2026-11-25 to 2026-11-28. Each item names its source in parentheses. Item 13
+gives the PoSV6 port in full. DR-140 records step 6, the declared limit of a
+firing.
+
+**Terms.**
+
+- *`ca-canary`*: `origin/ca-canary` at `3c5d4fe4c`, the release-train branch.
+  It holds Greg's protocol-6 design: order-then-execute blocks, REV stacks and
+  the first-come gate.
+- *Merge base*: `0380cbbd4`, the `dev` commit of DR-138.
+- *Greg's papers*: the stall-loop design, revision 28 (r28), and the F1R3Lang
+  cost-accounting paper (F), both under `publications/cost-accounting/` in
+  the publications repository. "F:307" is line 307 of the F paper.
+- *Merit class*: as in DR-138. Class (d) is a design that is incompatible
+  with the branch; the user rules on each class (d) row.
+- *Code note*: a comment that starts with "Changed by the ca-canary merge of
+  2026-11-25" or "Added by the ca-canary merge of 2026-11-25", followed by the
+  item. Replaced code stays below the note as a comment.
+- *REV stack*: a native wallet cell that holds REV. A token stack `s :: ()`
+  pays one unit of REV for each cell, from the wallet of the writer to the
+  wallet of the cell.
+- *Envelope*: the v6.1 deploy envelope of the branch
+  ([deploy-envelope-v6-1.md](cost-accounting-impl/deploy-envelope-v6-1.md)).
+  Its identity is the 32-byte `DeployIdV6`.
+- *Escrow*: the native wallet of one pair of a delegator and a validator.
+  It holds the delegated REV. Only `rho:rev:bondAdmin` moves REV out of
+  it, and only PoSV6 holds that name.
+- *Delegation receipt*: the unforgeable name that `rho:rev:bond`
+  `delegate` gives for one deposit. It names its pair. PoSV6 `delegate`
+  takes it, and the close settles it once.
+- *Delegator handle*: the unforgeable name that `rho:rev:bond`
+  `delegatorHandle` gives to a delegator at its own seal. `undelegate`,
+  `completeUndelegate` and `claimDelegatorRewards` take it.
+- *Delegation queue*: the PoSV6 channel `delegationQueueCh`. It holds the
+  registrations, refusals and payments of the current block. The close
+  takes it and leaves only the payments that failed.
+- *closePre*: the state of the block when the close starts, after every run
+  of the block.
+- *Close hold*: the part of a wallet that the close holds when it starts
+  (`CloseBudgets`, item 17). A user native moves REV out of the wallet only
+  above it.
+- *Journal-closed move*: a REV move that writes the wallet cells at once,
+  because no run journal is open. The close makes such moves.
+- $`\mathit{written}(\mathit{move})`$: the stored bytes that a move writes,
+  as a dry run of the move on closePre gives them (item 18).
+- *Evidence limits*: the limits on what the record of a run holds (item 21).
+- *Owner table*: the record of the owner wallets that a run read. It holds
+  the custody, the budget and the funded byte of each one (item 25).
+- *Fault* and *Differs*: the two classes of a replay failure
+  (`ReplayFailureV6`). A fault states an absence on this node. A difference
+  is evidence against the block (item 15).
+
+**Context.**
+
+- At the start of the merge, 91 paths had conflicts, with 219 conflict hunks.
+- Both sides use protocol 6, for different protocols:
+  - the branch runs offered-funded deploys through a merge-based block
+    pipeline (DR-34, DR-58, DR-70, DR-73, DR-99);
+  - `ca-canary` runs Greg's order-then-execute engine
+    (`casper/src/rust/v6/`) with REV stacks.
+- Without a resolution, the merged tree started Greg's engine for every
+  version-6 genesis, and decoded the branch's genesis policy as Greg's
+  57-byte caps.
+- Three `RhoTypes` fields have different meanings on the two sides, with the
+  same wire type: `CostSignedTerm` 4, `TaggedContinuation` 4 and
+  `ListParWithRandom` 3.
+- `DeployDataProto` fields 16 and 17 are Greg's cosigner fields. DR-138 moved
+  the branch's multi-signature fields to 23, 24 and 25.
+
+**Decision.**
+
+1. *Keystone (R-V6), ruled on 2026-11-24: "Combine per Greg's design".*
+   Greg's order-then-execute pipeline runs protocol 6. The branch's
+   cost-accounting layer runs inside his executor and replaces his
+   duplicates: the COMM-and-byte meter, the gate and owner funding. The
+   branch's merge-based pipeline retires: the v6 merge rule, the ordered batch
+   executor, the one-offer lane and offered recovery.
+   - r28 names run-to-completion execution and the merge that it forces as
+     the root of the stall (r28:95).
+   - r28 lists what leaves the execution path (r28:788-798).
+   - r28 lists what carries over from the branch: the normalizer of the
+     annotation syntax, the semantics of signed-term regions and stack
+     literals, `delta_sigma`, per-signature metering, owners, multi-signature
+     and footprints (r28:969-977).
+2. *Gate (ruling 1): Greg's first-come rule.* The gate admits an envelope
+   when its commitment fits the pre-state balance of each paying wallet, less
+   what earlier admitted envelopes of the block committed on that wallet
+   (F:325; `casper/src/rust/v6/gate.rs`, `decide`). On protocol 6 this rule
+   replaces the group rejection of DR-65 items 1 to 7 (r28:253-256).
+3. *Wallets and settlement (ruling 2): REV stacks with native settlement.*
+   SystemVault is not the custodian on protocol 6 (r28:726-727). Settlement
+   pays the COMM phlo to the proposer and the stored-byte phlo to the compute
+   wallet, at the signed price. Nothing is burned (F:343-355; r28:95).
+   - REV amounts widen from `u64` to the 256-bit token range of dev (the user
+     ruling of 2026-11-23, DR-138 item 22).
+   - `rho:rev:wallet` is registered only on protocol-6 shards (P2-03).
+   - The REV-stack natives read the branch's `CostAuthority`, not Greg's seal
+     record.
+4. *Deploy format (ruling 3): the branch's v6.1 envelope.* The gate input,
+   the statuses, the rejection log, the receipts, the records and the pending
+   counts of Greg's engine use `DeployIdV6` as the key. The branch's wire
+   numbers stand (F3), and Greg's cosigner fields 16 and 17 are reserved. The
+   colliding `RhoTypes` fields keep the branch's meanings. The merge reuses no
+   stored state and no test vector of `ca-canary` that encodes them.
+5. *Retirement (ruling 4): delete, with restore commands.* The merge commit
+   lists each deleted path and the `git` command that restores it. On
+   2026-11-25 the user approved the groups A1 (the branch's block pipeline),
+   A2 (group rejection), A3 (vault settlement) and A4 (Greg's code that the
+   merge does not take). Group A5, the cut of the funding families and of the
+   phlo-execution types, lands in its own commit after the merge. Group A6:
+   each superseded model retires with its code.
+6. *Metering (DR-131).* Only COMMs (compute) and stored bytes (storage) are
+   metered. The merge adds no charge and no limit. It does not adopt Greg's
+   compute charge priced by the cost schedule of dev. The reducer match stays
+   unlimited and uncharged (plan item D1).
+7. *Genesis policy (row F2, ruled on 2026-11-25).*
+   - The genesis stores one record, `ShardGenesisPolicy`: Greg's caps (57
+     bytes, encoding version 3) followed by the branch's phlo schedule.
+   - One reader decodes it, `find_genesis_resource_policy`. Greg's
+     `read_genesis_policy` delegates to it.
+   - The user chose "protocol-version": the setting `protocol-version`
+     decides the protocol version of the genesis, and `resource-policy`
+     supplies the schedule. The genesis must be protocol 6, and the schedule
+     must state the same version. Genesis construction and each ceremony
+     approver check this, and a mismatch fails.
+   - Genesis uses the default caps (`ShardGenesisPolicy::with_default_caps`).
+     The shipped Docker, run-local and Helm configurations set
+     `protocol-version = 6`.
+   - [genesis-resource-policy.md](cost-accounting-impl/genesis-resource-policy.md)
+     describes the record. `GenesisVersionAdoption.create_genesis` models the
+     rule.
+8. *Owner check (F:307), adopted.* At run time the node refuses any seal that
+   names a wallet that the running deployment neither signs nor holds (F:307;
+   Greg's decisions 52, 112 and 130). A refused seal fails its whole
+   deployment with the refusal "a signed term may name only the signatures of
+   the deployment's signers" (`rholang/src/rust/interpreter/reduce.rs`,
+   `check_region_signature`).
+   - This item supersedes DR-135 item 2 (R2). An owner signature that anyone
+     can spell no longer has a purse with budget 0. The node refuses its seal.
+   - The user chose "Rewrite both for REV" for the two example programs.
+     `examples/cost_accounting_demo.rho` and `examples/multi_sig_treasury.rho`
+     use `new`-bound actors, and the deployer funds their stack cells. Each
+     thief of the demo runs as a deployment of its own, which the owner check
+     refuses.
+   - *Amended on 2026-12-01
+     ([DR-144](#dr-144--the-running-membrane-checks-a-seal-in-received-data-r-19)
+     and [DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+     In this item, "the running deployment" becomes "the running membrane,
+     and none without a seal record".
+     - A seal in received data is checked against the membrane of the
+       continuation that runs it (F:306, DR-144).
+     - A body without a seal record has no signers. So the check refuses
+       each seal component there that names the key of a wallet (F:308,
+       DR-146).
+     - A seal component that is an unforgeable name passes, because the
+       term holds that name (F:172, F:307).
+     - A refusal fails the deployment, not the block.
+   - *Amended on 2026-12-01 (the verdict of 2026-12-01 on Greg's two-signer
+     test).* This amendment records the owner check in a fired owner body.
+     - The merged node checks a seal in the stored body against the owner
+       of the running body only. So it refuses a seal that names another
+       signer of the deployment that installed the body.
+     - The cause: the merged signed term has no origin record (DR-140 item
+       6). The deletion manifest of 2026-11-25 left out Greg's
+       `ElaboratedSeal` and `SealOrigin`, in group A4 (item 5).
+     - 3c5d4fe4c admits that seal through the signers of its origin
+       (`reduce.rs@3c5d4fe4c:1813-1828` and :2046-2056, and
+       [FX-19](../../rev-stacks/decisions/FX-19.md), line 13).
+     - The verdict found the refusal sound.
+     - Greg's test
+       `with_two_signers_the_inner_seals_owner_pays_the_bound_and_the_outer_pays_its_cell`
+       (`region_spec.rs@3c5d4fe4c:1840`) is amended to the refusal, under
+       the ruling of the user of 2026-11-29 (the tests target the new
+       code). Lane S5-C writes the test and its measured values.
+     - The papers state the rule that the merged node meets only in part.
+       r28:648: "A seal counts only if its owner wrote it: it must verify
+       against the signers of the envelope that admitted it, as recorded in
+       its origin (Decisions 52, 62)." r28:753: "Seals are checked against
+       the origin's signers, not against whoever is running."
+     - Follow-up work outside the merge: an origin record, and the payer of
+       moved bytes when a fired body's own seal differs from its
+       continuation's seal.
+9. *Test cap (plan item D4).* The `max_phlo_limit` of the test genesis
+   configurations becomes 100,000,000, the signed limit of the offered test
+   deploys (`OFFER_PHLO_LIMIT`).
+10. *Malformed-deploy script (plan item D5).* `scripts/ci/test-malformed-deploy.sh`
+    checks offered deploys.
+11. *Cumulative outflow admission (Greg's decision 49).* Owner draws and moves
+    are admitted cumulatively in block order before the merge, over all
+    outflows of a wallet (r28:650, r28:1046). This replaces Greg's rule of one
+    native payer for each wallet (decision 45, superseded at F:594). The model
+    `WalletOutflowAdmission` shows that the one-payer rule lets a block
+    overdraw a wallet.
+12. *Model first.* Each step writes its model, with one failing configuration
+    for each safety property, before its code:
+    - M1 `FirstComeGate` (the gate), M2 `OwnerShare` (owner budgets of
+      free(W)/n, F:368), M4 `CanonicalOrder`, M6 `GenesisComposite` and M7
+      `FiringLimit` (the declared limit of a firing, F:365-366);
+    - M3 `RecordReplay`: the record and the replay of one block, keyed by
+      `DeployIdV6`;
+    - M5 `NativeSettlementU256`: the settlement with 256-bit amounts, in TLA+
+      and Rocq;
+    - `CosignerNaming`, the step-7 extension of M1: the names by which a term
+      names the signers of a v6.1 deployment, and the wallets that the gate
+      charges for them.
+13. *PoS and vault on protocol 6 (overlap rows R7 and R15, ruled on
+    2026-11-25).* The user chose "Port into PoSV6".
+    - PoSV6 gets the three bond getters and the eleven delegation methods of
+      #1041, on native escrow accounts. Delegation uses Greg's receipt and
+      handle patterns (decisions 72, 73, 82, 84 and 87). The model
+      `DelegationEscrow` comes before the code.
+    - Delegated stake counts as consensus weight, as on `ca-canary`
+      (`getEffectiveBonds`).
+    - SystemVaultV6 gets a read-only facade. `findOrCreate` and the balance
+      of a vault answer. The `transfer` of a vault and the authorization keys
+      refuse with a message, because a transfer must be at the top level of
+      the payer's own deployment (decision 70).
+    - The merge does not port `getCoopVault`, `getInitialPosVault` or
+      `posVaultTransfer`. Greg removed them on protocol 6 (P2-11), and
+      slashing moves a bond to the compute wallet (F:435).
+    - Delegator rewards stay 0. The user approved a reward-sharing hook only
+      if it is Greg's design and does not conflict with the specification.
+      Genesis installs a REV hook that does nothing (F:437; Greg's decision
+      2), and only the hook authority replaces it (decisions 7 and 31).
+      Running a contract hook is later work in Greg's plan (P2-06 decision 4;
+      `casper/src/rust/v6/settle.rs` refuses a contract hook). So
+      `getDelegatorRewards` reports 0 and `claimDelegatorRewards` pays
+      nothing until that work lands.
+    - The port lands before the merge commit.
+    - *(a) Escrow accounts and natives.* Each pair of a delegator and a
+      validator has one native escrow wallet. Its owner is
+      `WalletOwner::Unforgeable` of a `Blake2b256` hash of the domain
+      `f1r3fly/rev-stack/delegation/v1` and the two keys
+      (`rev_stack/delegation.rs`). No name that a deployment holds has
+      that id, so the presented-slot path of `rho:rev:wallet` cannot reach
+      an escrow.
+      - `rho:rev:bond` gets three user commands. `delegate (deployerId,
+        validatorPk, amount)` moves REV from the wallet of the deployer to
+        the escrow and answers `(true, receipt)`. `delegatorHandle
+        deployerId` answers `(true, handle)`. `delegationBalance
+        (delegatorPk, validatorPk)` answers `(true, amount)`.
+      - `rho:rev:bondAdmin` gets four admin commands:
+        `delegationReceipt`, `delegatorKey`, `releaseDelegation` and
+        `slashExposure`. Only PoSV6 holds this name.
+        `releaseDelegation` pays only the wallet of the delegator.
+        `releaseDelegation` and `slashExposure` refuse while the journal
+        of a run is open.
+      - The deposit is an ordinary REV transfer in the journal. The port
+        adds no journal kind and no record tag.
+    - *(b) The ledger, the queue, the lock order and the conflict sets.*
+      PoSV6 keeps its delegation ledger on a second state channel,
+      `delegationCh`. The ledger holds `delegations`,
+      `validatorDelegators`, `delegatedTotals`, `pendingUndelegations`,
+      `pendingUndelegators`, `delegatorRewards` and
+      `spentDelegationReceipts`. The last map holds the outcome of each
+      receipt that a close settled.
+      - A third channel, `delegationQueueCh`, holds the work of the
+        current block: the registrations and the refusals of each
+        validator, and the payments of each pair.
+      - The lock order is `stateCh`, then `delegationCh`, then
+        `delegationQueueCh`. No contract holds a channel while it waits
+        for a channel that comes before it in this order.
+      - `delegate` writes only the queue. `completeUndelegate` writes the
+        ledger and the queue. `undelegate` writes only the ledger.
+        `withdraw` writes `stateCh` and the ledger. So `delegate` does not
+        conflict with `bond` or with `undelegate` when the executor merges
+        a block.
+    - *(c) Admission at the close.* `closeBlock` runs
+      `settlePendingBonds`, then `settleDelegations`, then the epoch
+      work. `settleDelegations` first pays the queued payments. Then it
+      admits or refuses each registration in queue order, with one fold
+      for each validator.
+      - The checks refuse with these texts, in this order:
+        - "Validator is not bonded."
+        - "Validator has no active bond."
+        - "Validator is pending withdrawal."
+        - "Delegation would exceed validator maximum effective bond."
+        - "Validator delegator limit reached."
+        - "The delegation escrow does not cover this delegation."
+      - The escrow covers a registration when its balance is at least the
+        sum of these amounts:
+        - the active stake of the pair
+        - the pending stake of the pair
+        - the payments of the pair that failed and wait in the queue
+        - the amounts that this close admitted for the pair
+        - the new amount
+      - The close records each outcome in `spentDelegationReceipts`.
+        `Nil` records an admission, and the refusal text records a
+        refusal. A second registration of a receipt that has an outcome
+        changes nothing.
+      - `getDelegationOutcome(receipt, returnCh)` answers `(true, Nil)`
+        for an admitted receipt and `(false, text)` for a refused receipt.
+        Before a close settles the receipt, it answers `Nil`.
+      - Then the close sweeps each pair that a registration or a refusal
+        touched. It returns to the delegator the escrow REV above the
+        active stake, the pending stake and the payments in the queue.
+    - *(d) Undelegation, completion, payment and handles.* A delegator
+      gets its handle from `rho:rev:bond` `delegatorHandle` in its own
+      sealed code. `undelegate`, `completeUndelegate` and
+      `claimDelegatorRewards` take this handle, not a deployer id. An
+      unknown handle gets "Unknown delegator handle".
+      - `undelegate` moves active stake to a pending entry. The entry
+        unlocks `epochLength` blocks later. A pair has at most one pending
+        entry.
+      - After the unlock, `completeUndelegate` queues a payment. The next
+        close pays it to the wallet of the delegator, never to the
+        caller.
+      - A payment that fails stays in the queue, and each later close
+        tries it again. The close does not fail because of it.
+      - `withdraw` of a validator moves its delegations to pending
+        entries. If a pair already has a pending entry, that entry keeps
+        the later unlock and adds the amounts.
+    - *(e) Slash exposure.* The slash moves the exposure of the validator
+      to the compute wallet. This is the rule of `dev` (port decision
+      D-a). Before the port, PoSV6 did not slash a withdrawn stake
+      (finding C6).
+      - The exposure has four amounts: the bond, the withdrawn stake in
+        quarantine, the active delegated stake and the pending delegated
+        stake.
+      - PoSV6 calls `slashExposure` with the exact self stake and the
+        exact exposure of each delegator. The native checks each amount
+        first and moves nothing when one check fails.
+      - After the slash, `allBonds` holds the validator at `0n` only if
+        its key was present. The slash does not add a validator that is
+        only in quarantine to `allBonds`.
+      - Queued payments of completed undelegations stay in the queue.
+        They are not exposure.
+    - *(f) Weight.* `getEffectiveBonds` gives each positive self bond
+      plus the delegated total of that key. On protocol 6,
+      `compute_bonds` reads it with the strict query and has no fallback.
+      On other versions it reads `getBonds`. The protocol version selects
+      the query, and an empty answer selects no other query.
+      `floor_committee` uses the result.
+    - *(g) BigInt stakes.* A stake is a `BigInt`, as in the PoS of `dev`
+      and in DR-138 item 22. PoSV6 refuses an `Int` stake with "Bond
+      amount must be a BigInt.". `bond_term` sends `{amount}n` with no
+      `i64` limit, and genesis writes each initial bond with the suffix
+      `n`. An earlier merge note in `PoSV6.rhox` said that a stake stays
+      an `Int`. That note was wrong, and the port corrects it.
+    - *(h) The vault facade.* `SystemVaultV6.rho` keeps `find` and
+      `balance`. `findOrCreate` answers `(true, vault)` when
+      `rho:rev:wallet` `find` accepts the owner. Otherwise it passes the
+      refusal of `find`.
+      - The vault object answers `balance` with the amount of the native
+        wallet. It answers `transfer` with `(false, message)`.
+      - `deployerAuthKey` and `unforgeableAuthKey` answer
+        `(false, message)`.
+      - Each message tells the client to move REV with `rho:rev:wallet`
+        at the top level of its own deployment (decision 70).
+      - The vault contracts that `findOrCreate` makes are persistent. A
+        deployment pays for their stored bytes (DR-131). An exploratory
+        read stores nothing.
+    - *(i) The common floor.*
+      - `/api/balance` reads the native wallet on protocol 6
+        (`WalletPath::for_protocol`).
+      - `/api/validators`, `/api/validator/{pubkey}` and
+        `/api/delegations` answer from the PoSV6 getters.
+      - The slashing models bind to the PoSV6 slash. The Coop vault of
+        the models is now the compute wallet, and `SlashFlow.tla` counts
+        the stake in quarantine.
+      - The bridge test contracts `bridge-v2.rho` and `bridge.rho` keep
+        their REV in the `rho:rev:wallet` wallet of a private name. A lock
+        has two phases. In one block the depositor moves REV to a new
+        name and sends `requestLock`. In a later block `settle` moves the
+        REV into the bridge. A draw from a name fails in the block of the
+        deposit into it, so a lock needs two blocks.
+      - The tests that made a vault transfer now move REV with
+        `rho:rev:wallet` at the top level of the deployment
+        (`multi_parent_casper_reporting_spec.rs` and
+        `vault_transfer_target_test.rs`). They check the answers of the
+        wallet.
+    - *(j) Retired tests.* The port deletes the tests that protocol 6
+      cannot run (port decision D-c). The command
+      `git show 3c5d4fe4cd2844e502b6847715fa15a53d6a181b:<path>` restores
+      each file.
+      - The RhoSpec suites `PoSTest.rho`, `PoSDelegationReviewTest.rho`
+        and `PoSDelegationScalabilityTest.rho` retire with their drivers
+        `pos_spec.rs`, `pos_delegation_review_spec.rs` and
+        `pos_delegation_scalability_spec.rs`. A RhoSpec deployment has no
+        cost authority, so the `rho:rev:bond` natives refuse it.
+      - The v6 executor tests carry each feature of these suites, and
+        `casper/tests/genesis/contracts/mod.rs` names them. Protocol 6
+        removed three of their features. P2-11 removed the payment and
+        the refund of a deployment by PoS, because the v6 settlement pays
+        for deployments. The third feature, the rewards of inactive
+        validators, has no subject, because rewards stay 0.
+      - `system_vault_v6_test::the_facade_has_no_transfer` and
+        `genesis_contracts_records_spec::the_v6_vault_facade_finds_and_reads_under_seal_records_and_has_no_transfer`
+        retire. A vault now refuses a transfer, and new tests check the
+        refusal.
+      - `bridge_vault_registration_test::a_bridge_without_its_vault_still_accepts_a_lock`
+        retires. Protocol 6 has no vault object to register.
+    - *(k) Rules for the close.*
+      - The close never sends on a name that a caller supplied. It
+        records each outcome in the ledger, and `getDelegationOutcome`
+        reads it.
+      - A void block keeps its pre-state, so state can pass from one
+        close to the next. Only code that cannot raise an evaluation error
+        and never sends on a name of a caller processes that state. In the
+        port, that state is the delegation queue.
+      - Each call from the close to a native passes an acknowledgment
+        name. Each receive on that name handles both `(true, _)` and
+        `(false, _)`. Each sum starts at `0n`, because an `Int` and a
+        `BigInt` in one sum or comparison give an evaluation error.
+    - *(l) The active set.* `pickActiveValidators` takes the first
+      `numberOfActiveValidators` keys of `allBonds`, as the PoS of `dev`
+      and the PoSV6 of `ca-canary` do (port decision D-b).
+    - *Side findings of the port.*
+      - C8: the `getWithdrawers` of Greg's PoSV6 answered `releases`, but
+        the node reads the shape of `dev`. The port answers the shape of
+        `dev`, `{pk: (stake, end)}`, so `quarantined_stakes` and
+        `slashable_stakes` read it unchanged.
+      - C9: the close of Greg's PoSV6 reads `spentReceipts`, which grows
+        with each bond. The port does not change it.
+
+14. *Attribution of a COMM row (design C+, ruled on 2026-11-28, and
+    decision 9 of 2026-11-29).* This item decides who pays each measure
+    of a COMM row whose regions come from different seals. It changes no
+    measure (C2-3) and adds no charge, limit or measure. Metering stays
+    COMMs and stored bytes (item 6, DR-131). The code notes of this item
+    cite "DR-139 item 14".
+    - *Terms.*
+      - *Region*: one `CostRegion` in the authority of a recorded row. Its
+        identity is its 32-byte `instance_id`.
+      - *Continuation side* $`C`$: the regions of the seal of the
+        continuation that the COMM fires, after the resolution of system
+        residue.
+      - *Data side* $`D`$: the regions of the data seals of the COMM that
+        are not in $`C`$. The comparison uses the identities before the
+        persistent rekey.
+      - *Cell*: the Compute quantity of a region in a COMM row. It is one
+        phlo at the price of the region (F:265, F:281).
+      - *Units* $`u(r)`$: the leaf units of the signature of the region
+        $`r`$ (`signature_leaf_units`). A Unit leaf adds 0.
+      - *Guard*: the condition that some region of $`C`$ has
+        $`u(r) > 0`$.
+      - *Membrane*: one seal of one origin. Two surfaces lie under one
+        membrane only if they have the same owner and the same origin
+        (F:204, decision 80).
+      - *Running deploy id*: the 32-byte identity of the deployment that
+        runs, the digest of its wire signature (`RuntimeBudget::deploy_id`).
+      - *Own-origin region*: a region whose identity is identity (i) of
+        the running deploy id (`has_origin_identity`).
+      - *Data-only mask* $`M`$: the new field `ByteObservation.data_only`
+        of a COMM row. $`M_i`$ is its bit for the region at position
+        $`i`$ of the authority of the row.
+    - *(a) The rule.* These rules apply to each COMM row.
+      - Each region of $`C`$ pays every measure of the row (F:241, F:256,
+        F:264, r28:646).
+      - When the guard holds, each region of $`D`$ pays only its cell
+        (F:265). Its bit in the mask is set.
+      - When the guard fails, the mask is empty, and each region pays
+        every measure, as in the base. The guard fails in these cases
+        (F:267, decision 81):
+        - $`C`$ is empty.
+        - $`C`$ is Unit genesis code.
+        - $`C`$ is foreign residue that does not resolve.
+      - One membrane is one region, so it pays one cell (F:204, F:220,
+        F:265, r28:628). Identity (i), rule (ii) and collapse (iii) give
+        this.
+      - With $`r_0, \dots, r_{n-1}`$ the regions of the row in identity
+        order, the mask is:
+
+        ```math
+        \mathit{guard} \iff \exists\, r \in C .\; u(r) > 0
+        \qquad\qquad
+        M_i = 1 \iff \mathit{guard} \land r_i \in D
+        ```
+
+      - A pair of a measure $`m`$ and a region $`r_i`$ pays exactly when
+        $`m`$ is the Compute quantity or $`M_i = 0`$.
+      - A compound region of $`C`$ pays in full for each of its
+        components, as the cost of coordination (decision 24, r28:643).
+        The mask has one bit for the whole region, not one bit for each
+        component.
+    - *(b) Identity (i).* `origin_cost_region` (`authority.rs`) gives a
+      region for the code of the deployment $`o`$. The region has the
+      signature $`\sigma`$, the price $`p`$ and the firing limit $`\ell`$.
+      Its identity is:
+
+      ```math
+      \mathit{id}(\sigma, o, p, \ell) = \mathrm{Blake2b256}\bigl(\delta
+      \,\Vert\, o \,\Vert\, \beta(p) \,\Vert\, \lambda(\ell) \,\Vert\,
+      \mathrm{le}(|\hat\sigma|) \,\Vert\, \hat\sigma\bigr)
+      ```
+
+      - $`o`$ is the 32-byte deploy id of the deployment.
+      - $`\delta`$ is the domain
+        `f1r3node:cost-accounted-rho:origin-region:v1`.
+      - $`\beta(p)`$ is the price as 32 unsigned big-endian bytes.
+      - $`\mathrm{le}(x)`$ is the number $`x`$ as 8 little-endian bytes.
+      - $`\lambda(\ell)`$ is the byte 0 when the region has no firing
+        limit. Otherwise it is the byte 1, then $`\mathrm{le}(\ell)`$.
+      - $`\hat\sigma`$ is the identity encoding of the canonical signature
+        (`signature_identity_encoding`), and $`|\hat\sigma|`$ is its
+        length.
+      - $`\Vert`$ joins byte strings.
+      - The identity has 32 bytes, as the entropy identity has. So no
+        stored byte and no measure changes (C2-3).
+      - The preimage holds every term of the region except the caller.
+        Decision 1 keeps each region with a caller off identity (i), so
+        two regions with one identity have equal terms (SA2,
+        `RegionTerms::matches`).
+        - *Amended on 2026-12-01 (the code of
+          [DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+          `RegionTerms` has no caller
+          (`rholang/src/rust/interpreter/accounting/authority.rs:816-881`).
+          `RegionTerms::matches` compares the signature, the price and the
+          firing limit (:868-872).
+      - `has_origin_identity` computes the identity again from the
+        signature, the price and the firing limit of a region. The region
+        is own-origin when the result equals its identity.
+    - *(c) Rule (ii).* A region that the code of the running deployment
+      opens takes identity (i) with the running deploy id
+      (`ReducerCore::signed_region`, `opens_origin_regions`).
+      - The implicit region of an unsigned surface takes it with the
+        implicit firing limit (`opened_region`).
+      - The region of a signed term takes it with the firing limit of the
+        term (`eval_cost_signed_term`).
+      - The region of a signed bind takes it with no firing limit.
+      - A reducer applies rule (ii) only in two places (decision 2). The
+        first is the top level of the running deployment. The second is a
+        fired body whose seal has an own-origin region (`fired_body_context`,
+        `seal_is_own_origin`). That body is not a system body and not a
+        fired owner body.
+      - Decision 9 adds a held reducer whose held seal has an own-origin
+        region (part (h)).
+        - *Amended on 2026-12-01
+          ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+          No held reducer exists after DR-146. Received code runs in the
+          reducer of its context, so this place has no case.
+      - Every other region keeps the entropy identity of its occurrence. A
+        system body keeps it, because in-deployment residue resolves to the
+        payer region from the entropy (`resolve_system_residue`). The two
+        cells of decision 85 depend on this (F:531).
+      - A fired owner body keeps the entropy identity as the safe choice.
+        Residual (f) records the effect.
+      - A fired body or a held process of an earlier deployment keeps it
+        (decision 2). Its seal does not compute again under (i) with the
+        running deploy id.
+        - *Amended on 2026-12-01
+          ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+          The held process of this bullet has no case after DR-146. A
+          received process runs in the reducer of the body that runs it. Its
+          regions take the identity that the rules of that body give.
+      - The region of the `SendRecord::Caller` arm keeps it (decision 1,
+        `entropy_opened_region`).
+        - *Amended on 2026-12-01
+          ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+          DR-146 removes the caller (U1), so the `SendRecord::Caller` arm
+          goes. A send that recorded a caller takes the region that its
+          context opens. Its row of design C+ and its hash change (DR-146,
+          output 10). Decision 1 of part (g) then has no case. In part (b),
+          no region has a caller to leave out of the preimage.
+        - *Amended on 2026-12-01 (the code of
+          [DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+          The `SendRecord::Caller` arm stays as an "It was:" comment in
+          `eval_send` (`rholang/src/rust/interpreter/reduce.rs:2950-2983`).
+          `entropy_opened_region` stays as a comment
+          (`rholang/src/rust/interpreter/accounting/owner_funding.rs:2839-2855`),
+          because no commit holds its text.
+    - *(d) Collapse (iii).* `comm_authority` (`observation_construction.rs`)
+      collapses the own-origin regions of one owner to one region. The
+      collapse runs after the canonical merge and before the mask and the
+      persistent rekey (decision 5).
+      - The owner of a region is the `signature_owner` of its signature. A
+        region whose owner fails, is Unit or is compound stays as it is.
+      - The collapse keeps the region of $`C`$ when the owner has one
+        there. Otherwise it keeps the region with the lowest identity, so
+        the recorded authority stays canonical.
+      - The deploy id comes from `ResidueContext::deploy_id`, which has
+        the same source as rule (ii).
+      - The reason: a seal `[d]` stays a Name signature after
+        substitution, and the implicit region of the deployer has a Ground
+        signature. A seal with a declared limit also has another firing
+        limit. So identity (i) alone gives two regions for one membrane.
+    - *(e) The record.* Each COMM row records its mask.
+      - $`M_i`$ is bit $`i \bmod 8`$ of byte $`\lfloor i / 8 \rfloor`$,
+        counted from the least significant bit.
+      - For a row with $`n`$ regions, the canonical length is 0 or
+        $`\lceil n / 8 \rceil`$. Each bit at a position of $`n`$ or more
+        is 0. A mask that is not empty has a set bit and a clear bit.
+      - Only a COMM row has a mask. The mask is empty when the guard fails
+        or when $`D`$ is empty.
+      - `comm_authority` builds the mask in three steps. It takes the data
+        keys less the continuation keys, before the rekey. It maps each
+        key through the rekey (`rekeyed_key`). It sets the position of
+        each key in the final canonical authority.
+      - This item extends budget V5 (`BUDGET_DOMAIN_V5`, item 21) in
+        place, with no new domain. `write_observation` writes the mask of
+        a COMM row after `legacy_amount`, as an 8-byte length and the
+        payload, also when the mask is empty. A row of another kind writes
+        nothing, and a mask on that row is malformed.
+      - `read_observation` reads the mask only under the version flag of
+        V5 (`limited`), and it refuses a mask that is not canonical. A V4
+        recording decodes with empty masks. The decoder passes the flag to
+        the restorations, the attempts and the retries.
+      - `observation_bytes` (`evidence.rs`) adds $`8 + |M|`$ for each COMM
+        row of V5, so the evidence limits (item 21) count each recorded
+        byte.
+      - Play passes the mask to `reserve_comm_authority_canonical`
+        (`observe_comm`). Replay computes the mask again and compares the
+        observation with the recorded attempt through the derived equality
+        of `ByteObservation`. A difference fails the replay with
+        `NativeBudgetTraceError::Observation`.
+      - Recordings from before this merge stay unusable. P-WIRE changes
+        the v6 signatures and deploy ids, and DR-66 item 5 requires a
+        fresh protocol-6 genesis. So decision 6 overturns red-team item
+        3(f).
+    - *(f) One filter.* The helper `pays` (`regions.rs`) decides each pair
+      of a measure and a region position. The Compute quantity always
+      pays. Any other quantity pays only when the bit of the position is
+      clear.
+      - `occurrences` and `indexed_occurrences` both filter through `pays`
+        (decision 7). So every reader gets the same pairs. The readers are
+        `prepare`, the owner charge, the share sums, `native_kappa`, the
+        client usage of the v6 meter, the located demands and the
+        acquisition.
+      - `region_demands_filtered` refuses a mask that is not canonical,
+        and a mask on a row that is not a COMM, with
+        `NonCanonicalAuthority`.
+      - The identity
+        $`\mathit{native} = \mathit{client} + \mathit{owner}`$ holds
+        exactly, because its three sums read the same filtered pairs. Its
+        check today is `check_metered_usage` in `direct_wallet_funding`.
+        The combined deletion (item 29) removes that directory. It moves
+        the check into the play and the replay of the v6 meter, with the
+        same verdicts.
+        - *Amended on 2026-12-01 (DR-145).* DR-145 item 1 corrects the owner
+          term. $`S_{\ge 1}`$ is the set of the owner shares of the run at a
+          price of 1 or more. $`u(s)`$ is the usage of a share $`s`$, with
+          each leaf counted (DR-141 item 1). The client term is $`\kappa`$
+          (`native_kappa`), which keeps the owner shares at price 0 (DR-135
+          item 13). The identity is:
+
+          ```math
+          \mathit{native} = \kappa + \sum_{s \in S_{\ge 1}} u(s)
+          ```
+
+          Before DR-145 the owner term counted every share
+          (`OwnerTotals.usage`). So a share at price 0 counted twice. The
+          check then gave an `Err` for a valid run, and every node stopped
+          at its block (item 15).
+      - The item test of a stored receive takes the mask
+        (`ItemTest::owner_charge`). So an owner that covers its cell and
+        not the whole row is a candidate for a match (F:367).
+      - `prepare`, `OwnerFundingBinding::owner_charge`, `share_totals`,
+        `native_kappa`, `producer.rs` and the v6 `meter.rs` do not change.
+        - *Amended on 2026-12-01 (DR-145).* DR-145 changes the v6
+          `meter.rs`. Its `metered_run` takes the priced owner usage
+          (`OwnerTotals::priced_usage`) as the owner term of the identity.
+          The other parts of this line do not change.
+      - *Amended on 2026-12-01 (the verdict of 2026-12-01 on side $`C`$).*
+        $`C`$ is the seal of the stored receive, which `comm_authority`
+        takes from the stored continuation. So the row keeps one cell for
+        each surface (F:253). The own seal of a fired body is outside the
+        row. Its work is the `used` of the firing (F:256, DR-140 items 8 and
+        9, `FiringLimit.v` Part C).
+    - *(g) The corrections of the red-team (decisions 1 to 8).*
+      1. The region of the `SendRecord::Caller` arm keeps the entropy
+         identity. It is not own-origin, so it keeps its own cell. Under
+         identity (i), a client-lane body that forwards foreign code to
+         its own receive failed with `RegionIdentityConflict`.
+         - *Amended on 2026-12-01 (the code of
+           [DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+           No send records a caller, so this decision has no case (part
+           (c)). Its test is now
+           `a_client_body_forwarding_foreign_code_to_its_own_receive_pays_one_cell`
+           (`body_owner.rs:2354`). The COMM succeeds, and the row of the
+           forwarded datum has one cell, with the origin identity.
+      2. Rule (ii) applies only at the top level and in own-origin fired
+         bodies. A client contract from an earlier deployment pays its own
+         cell. The code of the deployment that fires it pays another cell
+         (F:204).
+      3. `resolve_system_residue` resolves only the payer region of a
+         system body. So it is not the reason to exclude fired owner
+         bodies, and residual (f) records the effect of the exclusion.
+         Greg's comparison of the implicit form with the explicit form
+         (`forms_spec.rs`) stays commented out, and its note cites
+         residual (f).
+      4. Decision 4 drops the risk of the refused set and the co-signer
+         test that rested on it. The set has the identity of an introduction as
+         its key, not a region, and only a test reads it.
+      5. Collapse (iii) takes the deploy id from `ResidueContext`. It skips
+         failed, Unit and compound owners. It keeps the lowest identity on
+         a tie (part (d)).
+      6. The version flag reaches `read_observation` and its callers.
+         `observation_bytes` counts the mask only where the wire encodes
+         it. Replay compares the observation through the derived equality.
+         Decision 6 overturns red-team item 3(f) (part (e)).
+      7. Both iterators apply one mask through one helper. This is a
+         requirement (part (f)).
+      8. The restored region tests 6(a) and 6(b) assert the owner-draw and
+         charge rows, because `ExecutedBlock` has no `surfaces` field. The
+         expired-grant test 6(c) asserts a sponsor draw of `U256::ONE`.
+         The model texts of D4 and `DataOwnerPaysCell` cite F:265. The
+         forms one-party test needs a new measurement (class D).
+      - Not adopted: an optional byte payer when the guard fails. It stays
+        part of residual (a).
+    - *(h) Decision 9 (held reducers, 2026-11-29).* Under decision 2, a
+      held reducer of the running deployment that met the deployment's own
+      code cost two cells for one membrane (F:204).
+      - Decision 9 applies rule (ii) in a held reducer when the held seal
+        computes again under (i) with the running deploy id. Otherwise the
+        held reducer keeps the entropy identity.
+      - The reason of decision 2 holds. A held process of an earlier
+        deployment cannot take the running origin. Its seal does not
+        compute again under (i) with the running deploy id.
+        - *Amended on 2026-11-30 (the same-signer verdict).* This holds only
+          when the holder does not have the signature of its context. When
+          it has, `held_switch` makes no held reducer, and the process runs
+          inline, under the membrane of the continuation (F:305: "Data
+          received at run time and substituted into a continuation runs
+          under the continuation's membrane"; r28:538, r28:648). Its regions
+          take identity (i) where rule (ii) applies. The code stays.
+          `CommRowAttribution.tla` models the case as the inline place, with
+          the control `InlineKeepsDatumOrigin`.
+      - A held reducer comes from one of three paths. The code of decision 9
+        covers path 1 only (ruling 5, 2026-11-30).
+        1. Path 1 is a held variable or a held method target (H1,
+           `var_exit_holder`, `method_exit_holder` and `held_switch`). Its
+           holder comes from a held span. The span comes from the seal of a
+           datum of the fired body (H0), or from a match segment (H3).
+        2. Path 2 is a held term (H4, `held_term_holder` and
+           `eval_cost_signed_term`).
+        3. Path 3 is a process that a system body holds for its caller
+           (`held_process_reducer`).
+      - Decision 9 as coded (path 1, `owner_funding.rs`):
+        - Each `HeldSpan` has the flag `own_origin`. `data_spans` sets it
+          with `seal_is_own_origin`, from the seal of the datum and the
+          running deploy id. `fired_body_context` reads the deploy id once
+          for each fired body.
+        - A match segment takes the flag of the span of its target
+          (`match_case_reducer`).
+        - `held_switch` gives the flag to `held_reducer`. The held reducer
+          applies rule (ii) (`opens_origin_regions`) when the flag is set
+          and the holder is on a client lane. Otherwise it keeps the entropy
+          identity.
+      - Residual (g'). Paths 2 and 3 keep the entropy identity.
+        - A held term stores the signature, the price and the firing limit
+          of its holder (`held_term`), and no origin (`CostSignedTerm`). A
+          test of (i) needs a new stored field, and that field changes the
+          stored bytes. Byte measures do not change (C2-3, DR-131).
+        - Path 3 has no held seal.
+        - So a held term or a residue-held process of the running
+          deployment that meets the deployment's own code costs two cells
+          for one membrane. That is an overcharge of one cell, never an
+          undercharge.
+        - Lane K3 narrows the model claim to path 1 (task K3-5). Path 1 uses
+          the logic that K3-4 proved.
+      - Three tests in `owner_pays.rs` run in play and replay. The COMM that
+        each test measures has the form of shape b (part (j)). With one
+        region, its row pays 4,085. A second region adds its cell, 5.
+        - `a_held_process_of_the_running_deployment_pays_one_cell` (path 1)
+          binds `OneCellPerMembrane` (control `HeldNeverOrigin`). The row
+          has one region of identity (i) and pays 4,085, and the run uses
+          16,486. Before the code of decision 9, the row had two regions and
+          paid 4,090, and the run used 16,491.
+        - `a_held_process_of_an_earlier_deployment_keeps_its_own_cell` (path
+          1, a datum of an earlier deployment of the client) binds
+          `MembraneIsOneOrigin` (control `HeldAlwaysOrigin`). The row has two
+          regions and pays 4,090.
+        - `a_held_term_of_the_running_deployment_keeps_its_own_cell` (path 2)
+          pins residual (g'). This residual is outside the claims of the
+          models. The row has two regions and pays 4,090.
+        - *Added on 2026-11-30 (the same-signer verdict):*
+          `an_earlier_datum_of_the_same_signer_runs_inline_and_pays_one_cell`
+          (a datum of an earlier deployment of the client that a receive of
+          the client runs) binds `OneCellPerMembrane` for the inline place
+          (control `InlineKeepsDatumOrigin`). The row has one region of
+          identity (i) and pays 4,085.
+      - *Amended on 2026-12-01
+        ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+        DR-146 withdraws Rule H, so no held reducer exists. Decision 9, its
+        three paths and residual (g') have no case.
+        - Every received process runs under the membrane of the continuation
+          that runs it (F:305). The rule of the same-signer verdict above is
+          now the general rule.
+        - A send of received code in an owner body is a surface of the owner
+          (F:204, F:265). Its regions take identity (i) where rule (ii)
+          applies (part (c)).
+      - *Amended on 2026-12-01 (the code of
+        [DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+        Lane F305 re-specified the three tests above. In each, an owner body
+        runs the process of the client, so the send of the process is a
+        surface of the owner.
+        - `a_received_process_of_the_running_deployment_sends_as_the_owner`
+          (`owner_pays.rs:954`) and
+          `a_received_process_of_an_earlier_deployment_sends_as_the_owner`
+          (:1007) replace the two tests of path 1.
+        - `a_received_process_that_an_owners_nested_receive_runs_is_the_owners_surface`
+          (:1155) replaces the test of path 2. The old test stays as a
+          comment, because no commit holds its text.
+        - Each measured row has the payers `["firer@11", "owner@7 cell"]`:
+          the firer at the price 11, and the owner at the price 7 for its
+          cell only. The row measures 0 introduction bytes, 630 transfer
+          bytes and 128 trace bytes.
+        - The receive of the client is on side $`C`$ with 5 units. It pays
+          $`5 \times (1 + 630 + 128) = 3795`$. The send of the owner is on
+          side $`D`$ and pays its cell, 1. So the row pays 3,796, not
+          4,085 or 4,090.
+        - The datum carries the region of the owner, not the region of the
+          client. So it has 630 transfer bytes, not 688.
+    - *(i) Consequences.*
+      - Two equal keys in one seal now dedup in `extend_authority`. So
+        nested seals of one signer in one deployment with equal limits
+        store one region, for example `{% Q | {% P %}[d] %}[d]`, and their
+        state roots move. Protocol 6 is not active, so no live state
+        changes.
+      - The metered measures of a row do not depend on the number of its
+        regions. Only the recorded bytes and the purse count change, and
+        DR-131 meters neither.
+      - The client part, the owner draws and the used phlo of a run change
+        where a data seal is outside the continuation seal. The calibration
+        of item 30 uses the values after this item.
+        - *Amended on 2026-12-01 (DR-145).* The client part is $`\kappa`$,
+          the caller's bound (DR-135 item 13), not the REV row of the
+          client. The usage of an owner at price 0 is in $`\kappa`$ and in no
+          REV row, because the owner pays it at price 0.
+      - The two shape (b) expectations of `located_authority_spec.rs`
+        change from 2 regions to 1.
+      - Decision 59 (1) of the papers is withdrawn, and decision 75
+        replaces it (F:595, r28:646). `docs/rev-stacks/decisions/FX-2.md`
+        marks it. Decision 59 (5) survives as decision 81 (F:530).
+    - *(j) The shapes of R-a, before and after.* The R-a runs measured the
+      values before this item, and the tests of part (k) assert the values
+      after it. "Row" is the phlo of the COMM row, and "used" is the phlo
+      that the run uses. $`u`$ is the units and $`p`$ the price.
+
+      | Shape | $`C`$ pays | $`D`$ pays | Row | Used |
+      | --- | --- | --- | --- | --- |
+      | Datum peek ($`u = 5`$, storer $`p = 7`$, firer $`p = 11`$) | firer 4,085 | storer 5 (35 REV) | 8,170 to 4,090 | 12,070 to 7,990 (client 7,985) |
+      | a1, an `[owner]` seal | owner 817 (5,719 REV) | firer 5 | 4,902 to 822 | 9,414 to 5,334 (client 3,810) |
+      | a2, an undecorated stored `for` | storer 4,085 | firer 5 | 8,170 to 4,090 | 15,800 to 11,720 |
+      | a3, a contract that its writer pays | storer 4,055 | firer 5 | 8,110 to 4,060 | 19,585 to 15,535 |
+      | d, a contract with a Nil body | storer 4,055 (28,385 REV) | firer 5 | 8,110 to 4,060 | 11,905 to 7,855 (client 3,800) |
+      | c, the client's own earlier datum | firer at $`p = 11`$: 4,085 | firer at $`p = 7`$: 5 | 8,170 to 4,090 | 12,040 to 7,960 |
+      | b, a send and a receive of one run | the client: 4,085 | none | 8,170 to 4,085 | 15,840 to 11,755 |
+
+    - *(k) Tests.* The documentation of each test names the model element
+      that it binds.
+      - `owner_pays.rs` runs the shapes of part (j) in play and replay.
+        `a_peeked_datum_pays_its_writer_one_cell_and_the_client_the_bytes`
+        binds `EachMeasurePaidOnce` (control `EveryRegion`) and
+        `MeteredIdentity` (control `PaidUsageRouting`).
+      - `a_stored_continuation_pays_the_bytes_and_the_clients_send_one_cell`
+        (shapes a1, a2, a3 and d) binds `ContinuationPaysItsWork` (control
+        `OwnerOnly`) and `EachMeasurePaidOnce`.
+        `the_clients_earlier_datum_is_another_membrane_that_pays_one_cell`
+        (shape c) binds `EachMeasurePaidOnce`.
+        `a_send_and_a_receive_of_one_run_are_one_region` (shape b) binds
+        `OneCellPerMembrane` (control `PerRegionCell`).
+      - `body_owner.rs`:
+        `the_item_test_admits_a_data_owner_that_covers_only_its_cell`
+        binds `DataOwnerPaysCell` (control `RowItemTest`).
+        `a_deployer_seal_and_the_implicit_region_of_one_run_are_one_region`
+        binds `OneCellPerMembrane` (control `EncodingSplit`).
+      - `a_client_body_forwarding_foreign_code_to_its_own_receive_keeps_todays_cells`
+        (decision 1) binds `CanonicalIds` (control `CallerSharedId`).
+        `an_earlier_client_contract_and_the_firing_deployments_code_pay_two_cells`
+        (decision 2) binds `MembraneIsOneOrigin` (control
+        `ClientLaneWide`).
+        - *Amended on 2026-12-01 (the code of
+          [DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+          The test of decision 1 is now
+          `a_client_body_forwarding_foreign_code_to_its_own_receive_pays_one_cell`
+          (`body_owner.rs:2354`). It binds `OneCellPerMembrane` (control
+          `CallerRecorded`). `CanonicalIds` keeps its control
+          `EncodingBlindId`, and the model names no test for it now.
+      - `occurrences_and_indexed_occurrences_apply_one_mask` binds
+        `MeteredIdentity` at the helper (control `PaidUsageRouting`).
+      - Decision 9 names three tests (part (h)).
+        `a_held_process_of_the_running_deployment_pays_one_cell` binds
+        `OneCellPerMembrane` (control `HeldNeverOrigin`).
+        `a_held_process_of_an_earlier_deployment_keeps_its_own_cell` binds
+        `MembraneIsOneOrigin` (control `HeldAlwaysOrigin`).
+        `a_held_term_of_the_running_deployment_keeps_its_own_cell` pins
+        residual (g'), outside the claims of the models.
+        - *Amended on 2026-12-01
+          ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+          Lane K5 retired the controls `HeldNeverOrigin` and
+          `HeldAlwaysOrigin` with the held places of the model. It also
+          retired `CallerSharedId`, which no longer acts without a caller.
+          `EncodingBlindId` now refutes `CanonicalIds`, and `CallerRecorded`
+          refutes `OneCellPerMembrane` (DR-146, Verification).
+        - *Amended on 2026-12-01 (the code of
+          [DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+          Part (h) gives the three tests that replace these. Each of their
+          rows pays 3,796.
+          - `a_received_process_of_the_running_deployment_sends_as_the_owner`
+            binds `OneCellPerMembrane`, and
+            `a_received_process_of_an_earlier_deployment_sends_as_the_owner`
+            binds `MembraneIsOneOrigin`. Their controls are retired.
+          - `a_received_process_that_an_owners_nested_receive_runs_is_the_owners_surface`
+            replaces the pin of residual (g').
+      - Five tests bind premises outside the claims of the models.
+        `origin_identity_leaves_the_byte_measurements_equal` binds C2-3.
+        `two_peeks_of_a_persistent_datum_pay_two_cells_and_the_mask_follows_the_rekey`
+        binds the rekey. `a_flipped_mask_bit_fails_replay_with_observation`,
+        `a_non_canonical_mask_is_malformed` and
+        `observation_bytes_equals_the_encoded_length_with_a_mask` bind the
+        wire.
+      - Unit tests check the code of parts (b) to (e):
+        `the_data_only_mask_is_canonical_and_least_significant_bit_first`,
+        `a_masked_comm_row_round_trips_and_version_4_decodes_an_empty_mask`,
+        `rekeyed_key_is_the_identity_that_rekey_gives`,
+        `origin_identity_commits_its_terms_and_recomputes` and
+        `collapse_iii_keeps_one_region_for_each_own_origin_owner`.
+      - The casper tests of the ruling bind the other controls:
+        - a join of two owners with a client's send (`EveryRegion`,
+          `OwnerOnly`)
+        - a Unit continuation (`NoGuard`)
+        - a client's send that meets its resolved residue
+          (`ClientLaneWide`, decision 85)
+        - an owner of $`D`$ at price 0 (a premise)
+          - *Amended on 2026-12-01 (DR-145).* The premise is that an owner
+            of $`D`$ at price 0 stays in the client part. The model states
+            it as premise R-c (`CommRowAttribution.tla:455-459`). The client
+            part is $`\kappa`$, the caller's bound (DR-135 item 13), not the
+            REV row of the client. The owner pays its cell at price 0, so
+            the cell is in no REV row. DR-145 item 4 gives the expectations
+            of its test.
+      - The restored tests 6(a) and 6(b) and the expired grant 6(c) assert
+        the owner draws.
+    - *(l) Models.* The models came before the code (item 12).
+      - `CommRowAttribution.tla` checks seven invariants and `TypeOK`. The
+        safe configuration checks 368,928 distinct states with no error.
+      - Ten controls refute their targets. `PerRegionCell`,
+        `EncodingSplit` and `HeldNeverOrigin` refute `OneCellPerMembrane`.
+        `PaidUsageRouting` refutes `MeteredIdentity`. `OwnerOnly` refutes
+        `ContinuationPaysItsWork`.
+      - `EveryRegion` refutes `EachMeasurePaidOnce`. `NoGuard` refutes
+        `BytesNeverVanish`. `ClientLaneWide` and `HeldAlwaysOrigin` refute
+        `MembraneIsOneOrigin`. `CallerSharedId` refutes `CanonicalIds`.
+      - *Amended on 2026-11-30 (the same-signer verdict).* The model has the
+        inline place. The safe configuration checks 657,408 distinct states
+        with no error (528,720 just before the inline place). Eleven
+        controls refute their targets: `InlineKeepsDatumOrigin` refutes
+        `OneCellPerMembrane` too.
+      - `CommRowAttribution.v` proves `metered_identity`,
+        `bytes_once_under_guard`, `bytes_never_vanish`,
+        `one_cell_per_membrane` and `membrane_is_one_origin`, with negative
+        controls, all closed under the global context.
+      - `NativeOwnerRefusal.tla` splits each charge into a cell and bytes.
+        `EveryRegion` refutes `EachMeasurePaidOnce`, `NoGuard` refutes
+        `BytesNeverVanish` and `RowItemTest` refutes `DataOwnerPaysCell`.
+      - `SystemResidueSeal.v` proves `in_deploy_residue_has_units`. So a
+        resolved in-deployment residue satisfies the guard.
+      - *Amended on 2026-12-01
+        ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+        Lane K5 changed the models for DR-146.
+        - `CommRowAttribution.tla` has no held places. Only the control
+          `CallerRecorded` records a caller of a send. The safe configuration
+          checks 231,952 distinct states with no error.
+        - `HeldNeverOrigin`, `HeldAlwaysOrigin` and `CallerSharedId` are
+          retired. `CallerRecorded` refutes `OneCellPerMembrane`, and
+          `EncodingBlindId` refutes `CanonicalIds`. `InlineKeepsDatumOrigin`
+          stays.
+        - `CommRowAttribution.v` drops the caller of a region and the section
+          of the held places, with its two controls and the lemma of residual
+          (g'). It proves `nc_caller_recorded_keeps_two_regions`. Its 17
+          results are closed.
+        - `SystemResidueSeal.v` proves the rule of DR-146 for system bodies
+          (DR-146, Verification).
+    - *(m) Residuals.* This item does not close these points. Greg's
+      `3c5d4fe4c` has none of them.
+      - (a) The guard fails with two or more $`D`$ regions of different
+        membranes. Then each of them still pays the bytes.
+      - (b) Decision 85 counts two cells for genesis code, and the base
+        charges one. A second cell is a new charge (DR-131), so the base
+        stays.
+      - (c) Casper bills the cell of the client's own earlier datum at the
+        current price, not at the price of its origin.
+      - (d) Regions of an earlier deployment whose encodings or limits
+        differ still count two cells in a later run. The later run cannot
+        recover their origin.
+      - (e) R9. The peek of a datum that is not persistent restores the
+        datum. The owner of the datum pays the introduction bytes of the
+        restoration. F:288 charges storage once, when a run leaves it. A
+        later ruling decides whether the run of the peek pays these bytes,
+        or nobody pays them again.
+      - (f) Internal COMMs of undecorated fired owner bodies, and of the
+        client's earlier-origin bodies, cost two cells. The model of
+        decision 9 shows the same for two held processes of one earlier
+        membrane.
+      - *Amended on 2026-12-01
+        ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+        DR-146 withdraws Rule H. The last sentence of (f) has no case,
+        because no process is held. Residual (b) now also covers the items
+        that a received process in a system body leaves. These items are
+        residue, and the firing deployment pays them (F:267).
+
+15. *Faults and outcomes (step-5 review, rounds 1 and 2).* Under
+    order-then-execute, an evaluation failure is an outcome of its run,
+    never an `Err` that stops the block (F:413). Every node executes the
+    same ordered block, so an `Err` at that block stops every node.
+    - Node faults give `Err`, and the engine retries the block. They are
+      `RSpaceError::{HistoryError, RadixTreeError, KvStoreError}` and
+      `InterpreterError::IoError`.
+    - Every other platform or unclassified failure is a `UserFailure`, and
+      the run pays its commitment (F:352, decision 136). Evaluation errors
+      are outcomes, as `dev` records them in `ProcessedDeploy`
+      (`0380cbbd4`).
+    - *Amended on 2026-12-01 (the verdict of 2026-12-01 on a left-out
+      operation).* A native operation that the record leaves out is a
+      trace mismatch, not an outcome. Without a recorded limit, replay
+      marks the session (`NativeReplayError::Unrecorded`), the completion
+      check fails, and the replay is `Differs` (F:152, r28:530, r28:1125).
+      Play records a row or a limit for every operation, or publishes no
+      record. This keeps the branch's refusal of this case
+      (`casper/src/rust/util/rholang/costacc/direct_wallet_funding/execution/replay.rs@14b867d52:543-549`)
+      without refusing errors raised in play.
+      - The code (lane RX, 2026-12-01), under
+        `rholang/src/rust/interpreter/accounting/native_runtime/`:
+        - Play writes a row or records a limit for each operation
+          (`update_native_operations`, `operations.rs:862-885`). Any other
+          error of an operation marks the recording invalid, and the
+          capture refuses an invalid recording (`ensure_recording_complete`,
+          `recording.rs:1107-1118`).
+        - `ReplayInner` holds the flag `unrecorded: AtomicBool`
+          (`checked_operations/trace/replay.rs:206-210`). It starts false
+          (`replay.rs:551`), and no code resets it, so it stays set across
+          a restore.
+        - The two `None` arms of `checked_operations/trace/replay/limit.rs`
+          set the flag with `Release` and return their error as before. The
+          arm of `unrecorded` (`limit.rs:174-181`) returns the error of its
+          caller (`Source`, `Unavailable` or `Deferral`). The arm of
+          `unrecorded_deferral` (`limit.rs:210-217`) returns `Deferral`.
+        - The two completion checks read the flag with `Acquire` after
+          `check_firing_verdicts`, through `check_unrecorded`
+          (`replay.rs:620-628`). They are
+          `NativeOperationReplay::check_complete` (`replay.rs:1103-1110`)
+          and `NativeReplayBoundary::check_complete` (`replay.rs:1497-1509`).
+          A set flag fails both with `NativeReplayError::Unrecorded`
+          (`replay.rs:96-100`).
+        - `meter::replay` (`casper/src/rust/v6/meter.rs:1662`) evaluates the
+          run at :1775-1779. The replay evaluation
+          (`rholang/src/rust/interpreter/rho_runtime.rs:2373`) ends with
+          `completed_evidence` (:2397), which runs the completion check
+          first (`rspace++/src/rspace/replay_rspace/native_session.rs:311`).
+          The error is not an availability error, so
+          `ReplayFailureV6::classify` (`casper/src/rust/v6/backend.rs:108-113`)
+          makes it `Differs`. Replay does not reach the comparison of the
+          failure with the record (`meter.rs:1803-1816`).
+      - The models (lane K6, 2026-12-01), under
+        `formal/tlaplus/cost_accounted_rho/` and
+        `formal/rocq/cost_accounted_rho/theories/`:
+        - In `RetryOrVerdict.tla`, a dishonest proposer changes any
+          non-empty set of the parts of a record, with at most one change
+          of the trace (`Forgeries`, :205-207). So the model covers a
+          claimed `UserFailure` with a left-out row. `SessionFails`
+          (:365-368) fails the completion check on each trace mismatch.
+        - The failing configuration
+          `RetryOrVerdictLeftOutKeepsSessionUnsafe.cfg` keeps the code
+          before this amendment (the defect `LeftOutKeepsSession`). TLC
+          refutes `DifferenceAccused` there (246,444 distinct states).
+          `RetryOrVerdict.cfg` passes with every property (2,103,984
+          distinct states).
+        - In `RetryOrVerdict.v`, Rocq proves `difference_accused` (:653-680)
+          again with the same statement. The control
+          `nc_left_out_keeps_session_fixes_a_forged_failure` (:874-887)
+          shows that the code before this amendment fixes the forged
+          record. Rocq closes all 33 `Print Assumptions` queries that the
+          proofs gate makes for the module, with no axiom.
+        - In `NativeAttemptReplay.tla`, `ForgedLimitRejectedS5a` (:689-690)
+          rejects every forged record that no honest play makes
+          (`HonestlyMade`, :682). It holds in the four passing
+          configurations. The failing configuration
+          `NativeAttemptReplayOmissionAsFailureUnsafe.cfg` keeps the code
+          before this amendment (the defect `OmissionAsFailure` in
+          `ReplayUnrecorded`, :537-556). TLC refutes `ForgedLimitRejected`
+          there (231,893 distinct states).
+        - In `NativeAttemptReplay.v`, the control
+          `nc_omission_as_failure_accepts_a_left_out_row` (:998-1006) shows
+          that a replay without the mark accepts a record with a left-out
+          row (`replay_rows`, :979-990). Rocq closes all 55 `Print Assumptions`
+          queries that the proofs gate makes for the module, with no axiom.
+        - The TLA+ gate passes: `RetryOrVerdict` 8 of 8 (7 expected
+          refutations) and `NativeAttemptReplay` 26 of 26 (22 expected
+          refutations).
+      - The tests (lane RX, 2026-12-01). The paths of T1 to T3 are under
+        `rholang/src/rust/interpreter/accounting/native_runtime/checked_operations/trace/replay/session/`.
+        - T1 `replay_without_a_limit_still_fails_an_unrecorded_source`
+          (`operations/tests/limits.rs:701`) and T2
+          `replay_without_a_limit_fails_completion_after_a_deferral_without_a_row`
+          (`limits.rs:759`) cover the two `None` arms. Each asserts
+          `Unrecorded` at the completion check and at `completed_evidence`.
+        - T3
+          `native_replay_of_a_record_that_leaves_out_an_operation_is_incomplete`
+          (`execution/tests/recorded_calls.rs:629`) removes a row from a
+          played record. It asserts `Unrecorded` after a full Rholang
+          evaluation.
+        - T4
+          `a_claimed_user_failure_that_leaves_out_the_runs_operation_differs_in_replay`
+          (`casper/tests/v6/meter_block_spec.rs:1590`) changes the record of
+          a run that completes into a `UserFailure` with no operation. The
+          replay is `Differs`, and its message holds the text of
+          `Unrecorded`.
+        - The guards pass. In G1
+          `an_aborted_branch_beside_sibling_operations_replays_and_its_record_is_fixed`
+          (`meter_block_spec.rs:1684`), one branch aborts while its siblings
+          issue operations, and replay fixes the record. In G2
+          `racing_operations_with_one_source_replay_completely_without_unavailable`
+          (`limits.rs:824`), honest operations with one source race, and no
+          replay meets `Unavailable`.
+        - Six older tests ran an operation without a row, after its slot
+          completed or with a forged source. They now read the slot state
+          through the test-only `slot_completed` of the ledger
+          (`replay.rs:792-805`), or run the forged operations on a second
+          session. Each keeps its checks.
+    - Replay classifies each failure as `ReplayFailureV6::Fault` or
+      `ReplayFailureV6::Differs`. A failure is a fault exactly when
+      `CasperError::is_availability` holds for it, that is, when it states
+      an absence on this node. The engine retries a fault, and a fault is
+      not evidence. Only `Differs` is evidence against the block.
+    - `BlockPurses::free` returns its read error instead of 0. A shortfall
+      of a close draw is a traced `CloseFailed`. A store error of the close
+      draws is an untraced `Err`.
+    - *Amended on 2026-11-30.* Item 20 supersedes the two sentences on
+      close draws in the bullet above. The close draws nothing, so no close
+      draw can fall short and no store error of a close draw exists. The
+      note of `close_binding` (`casper/src/rust/v6/meter.rs`) states the
+      rule: the binding checks each owner charge alone and draws nothing.
+      The test `a_continuation_fired_in_the_close_charges_its_installer`
+      (`casper/tests/v6/close_charge_spec.rs`) checks that the close credits
+      the compute wallet nothing beyond the settlement.
+    - The pre-state funding read is an availability error,
+      `CasperError::PreStateFundingRead` (request R-3). A read error of a
+      close hold is a node fault, never a reply to the caller (C2-8).
+    - An allocation failure while the node decodes the signed controls is an
+      `Err` of the node, never `InvalidTerms` (round 3, F11). In the estimate,
+      an allocation failure of the unit walk panics, so it never becomes
+      `InvalidTerms`.
+16. *The meter in Greg's executor (step 5 in `casper`).* The branch's meter
+    runs inside Greg's executor (`casper/src/rust/v6/meter.rs`). The demand
+    of a lane is the lower of the estimate bound and the signed limit. The
+    budget of an owner is $`\mathit{free}(W)/n`$ over the $`n`$ admitted
+    runs, fixed at the pre-state root R (F:368). The play meter itself gives
+    the client work of record tags 16 and 20 (`native_kappa`).
+    - The close runs its own work as Unit, with no client lane. Its
+      observation counts a row only when no region of the row has an owner,
+      whatever its price (Greg's `cells[None]` and `work[None]`).
+    - Replay gives `Differs` when a recorded stored-byte charge or failure
+      differs from the live one (`ProcessedEnvelope`, field `evidence`).
+    - The minimum price is the `min_phlo_price` of the shard (deviation D3).
+    - A state with no genesis policy makes every envelope `InvalidTerms`,
+      and the close is unmetered (D7).
+    - The screen and the gate classify an envelope with one function (D8).
+    - `MeterPolicy::record_room` is the record room of DR-114. It is not a
+      new limit (D18).
+17. *Close holds (step-5 review, round 1, finding 3).* When the close
+    starts, each wallet is held at its whole close budget (`CloseBudgets`).
+    The budget is $`\mathit{free}_R(W)`$, the free balance of $`W`$ at the
+    pre-state root R. The draws of the runs and the kept moves come off it.
+    A user native moves REV out of $`W`$ only above the larger of the
+    reservation and the hold of $`W`$. The hold is a runtime source, not a
+    stored cell.
+    - The escrow natives of the system do not read the hold. They are the
+      `release` and `slash` of `rho:rev:bondAdmin` and the delegation
+      escrows. An escrow owns no seal.
+    - A shortfall of a close draw stays a failed close (`CloseFailed` void),
+      as a defense.
+    - Round 1 first held each draw as it was made. The model refuted that
+      rule, because a move before a draw still left the draw short
+      (`CloseHoldsAsMade` refutes `CloseNeverShort`).
+    - The journal-closed path of the user bond native now keeps the hold.
+      Before this change, it kept zero.
+    - `pay_stacks_from` keeps $`\mathit{kept}(W)`$ in the close (round 3,
+      F2). Before this change, a token-stack payment in the close passed
+      the hold.
+    - Every close draw goes to the compute wallet, as Greg's split gives.
+    - *Amended on 2026-11-30.* Item 20 supersedes two close-draw rules of
+      this item: the shortfall defense and the bullet on the compute wallet.
+      The round-1 bullet stays as history. Since item 20 the close draws
+      nothing. The hold is the close budget against which `close_check`
+      (`rholang/src/rust/interpreter/accounting/owner_funding.rs`) checks
+      each owner charge of the close alone. The amendment of item 15 gives
+      the evidence.
+18. *Stored bytes of the native REV cells (K14, corrected in round 2).* The
+    native REV cells are stored bytes, metered to the region of the caller.
+    DR-101 item 2 metered the vault state that they replace in the same way.
+    Round 1's premise that the vault state cost nothing was false.
+    - A move charges one `ProduceIntroduction` for each datum that it
+      writes, less the byte-identical re-puts (S1a). The charge is at the
+      call, before any write, to the region of the call's reply.
+    - The datums are one for each kept transfer, plus the funder records of
+      `move_rev` and `fund`. Journal entries, the marker and the
+      reservations are not charged.
+    - `RSpace` and `ReplayRSpace` report each native write through
+      `ISpace::observe_native_store`. The source of a write is the random
+      state followed by an 8-byte big-endian index (`native_store_source`).
+    - `rev_stack/store_meter.rs` holds `NativeStoreMeter`,
+      `SpaceStoreMeter`, `CellOverlay` and `charge_move`. The handlers
+      `native::handle_metered` and `bond::handle_metered` meter the wallet
+      and bond natives.
+    - The admin natives of `rho:rev:bondAdmin` and genesis keep their
+      unmetered handlers (C2-9). The block-level writes of settlement stay
+      unpaid, as the settlement deploys of the vault ran under Unit.
+    - Stack payments pay their stored bytes (round 3, F8). Their payer is
+      the region of the term, and the random state passes into
+      `eval_cost_stack`. Mints pay their stored bytes in the same way
+      (C2-7).
+    - A journal-closed move in the close is charged on closePre (F9). The
+      charge is $`\mathit{written}(\mathit{move})`$. Under the earlier
+      charge, two owners swapped 135 and 136 bytes between play and replay.
+19. *Metered moves in the close (case 2, rule A, C2-1).* A metered move of
+    the close first runs dry on closePre. If the dry run refuses, the call
+    is refused with the dry run's own reply. The call takes no step, writes
+    nothing and pays nothing. Otherwise its first accepted write applies
+    $`\mathit{written}(\mathit{move})`$ on closePre inside the step. The
+    storage claim of the close is per channel (C2-3).
+    - The metered moves are `transfer`, `fundGrant`, `drawGrant`,
+      `returnGrant`, `spendCompute`, `fund`, `refuse`, `bond` and
+      `replaceHook`. `replaceHook` writes a datum of any size, so it pays
+      its stored bytes (C2-5).
+    - *Amended on 2026-11-30.* `delegate` is a metered move too. A
+      delegation deposit moves REV out of the wallet of the delegator, so
+      the bond native meters it as it meters `bond`. Outside the close,
+      `handle_metered` charges both with `charge_move`. In the close,
+      `handle_close` charges both with `move_charge`
+      (`rholang/src/rust/interpreter/accounting/rev_stack/bond.rs`).
+    - The charge applies at the first accepted write of any kind, not only
+      at a spend. An end-of-call check makes an accepted write with a
+      pending charge a `BugFoundError` (C2-6).
+    - A refused stack payment or mint fails the close, and the block is
+      void (C2-7, F:413).
+    - The close runs path B, with the close handle (C2-4). A guard in
+      `handle_metered` makes close holds with no close call a
+      `BugFoundError`.
+    - A call whose meter is off keeps live acceptance. Rule A3 is not
+      adopted, so unit contexts keep live acceptance.
+    - Rule A closes a gap. Before it, a metered call whose dry run on
+      closePre failed, but whose live run succeeded, wrote cells and paid
+      no stored bytes.
+    - Options b1, b2 and c of the arbitration are not adopted. Neither is a
+      void when the dry run and the live run disagree. Neither is a dry run
+      that includes the earlier moves of the close.
+    - The close tests use a test meter that refuses charges, so a refused
+      charge and a refusal of the dry run are both exercised (C2-10).
+20. *Close budgets (C2-2, option alpha).* Each owner charge of the close is
+    checked alone against the close budget of its owner. Nothing is drawn
+    within the close: "The close is recorded, not charged" (F:448,
+    decision 119). The budget is the close hold, `CloseHolds::hold`, which
+    stays constant over the close (R-11). A refused charge replies
+    `refused_reply()`, writes nothing and takes its turn.
+    - The hold is the close room of the owner when the room lists the
+      owner. Otherwise it is `BlockPurses::free(owner)`, the balance of the
+      owner at the pre-state less the commitments of the block, floored at
+      0.
+    - The rule is free of order, needs no record field and adds no limit.
+    - Until this rule, the close owner table was empty with room 0 (D9).
+      Every priced owner charge in the close was refused then. The close
+      owner table now follows item 25 (O-11).
+    - *Amended on 2026-11-30.* This amendment corrects the last sentence of
+      the bullet above. The close owner table stays empty with room 0
+      (`OwnerTable::empty(0)` in `close_binding`,
+      `casper/src/rust/v6/meter.rs`). The close budgets of this item replace
+      the table for each owner charge of the close.
+      `OwnerFundingBinding::with_close_budgets` adds them, and `close_check`
+      checks each charge alone against them, with no room and no note
+      (`rholang/src/rust/interpreter/accounting/owner_funding.rs`).
+21. *Evidence limits are recorded outcomes (S5a, round 3, F2).* The
+    existing evidence limits become recorded outcomes. Play admits a
+    recording event $`e`$ only if
+    $`\mathit{used} + \mathit{evidence\_cost}(e) \le \mathit{limit}`$,
+    with the function that replay uses. The first event that does not fit
+    is named in `NativeBudgetRecording.limit` (`RefusedEvent`). That event
+    and every later event are refused. No limit is added.
+    - The evidence limits limit attempts, journal rows, items, field bytes,
+      restorations, user-log events and user-log bytes.
+    - The refusal is `InterpreterError::RecordingLimitExceeded` or
+      `RSpaceError::RecordingLimitExceeded`, classified User. The run is a
+      `UserFailure` and pays its commitment.
+    - Replay checks that the named event occurs and does not fit. Otherwise
+      it gives `Differs`. The wire domain is `BUDGET_DOMAIN_V5`.
+    - The measured region and purse limits join these outcomes (round 3,
+      F1). They are 4,096 regions, 262,144 authority bytes, 4,096 bindings
+      and 131,072 binding bytes, cumulative over a run. So `client_usage`
+      and `lane_overrun` cannot return `Err`.
+    - The prefix of the user log is limited by `evidence.total_bytes`, which
+      is 4,194,304 bytes (round 3, F4). It is not 8 MiB, as an earlier text
+      stated.
+    - The step-6 journal bytes count too: the firing index of completion 4
+      and the row index of tag 3, 8 bytes each. The indices are fixed
+      `u64` values (group B).
+    - An offered run holds at most 4,096 region occurrences, a limit older
+      than the merge. Crossing it is now a recorded `UserFailure`, not a
+      retried block.
+22. *One payer rule with multiplicity (round 3, F3).* The gate, the meter
+    and settlement use one payer rule, `lane_payers`. A funded joint wallet
+    that is a payer pays once. Otherwise each component pays once for each
+    leaf that it owns. The sealed owner P pays the funding lane of a
+    self-sealed envelope (Greg's `client()`, decisions 43 and 81). Any other
+    lane is foreign.
+    - The share of a wallet $`w`$ is:
+
+      ```math
+      \mathit{share}_w = \min\Bigl(\sum_{s} \mathit{mult}_w(s) \cdot \mathit{demand}_s,\ \Delta\Bigr)
+      ```
+
+      Here $`s`$ ranges over the lanes and $`\mathit{demand}_s`$ is the
+      layer demand of lane $`s`$. $`\Delta`$ is the commitment.
+    - $`\mathit{mult}_w(s)`$ is the multiplicity of $`w`$ in lane $`s`$.
+      It is 1 for a funded joint wallet and for the sealed owner. Otherwise
+      it is the number of leaves of $`s`$ that $`w`$ owns.
+    - Lemma: $`\mathit{mult}_w(s) \le u_s`$, where $`u_s`$ is the units of
+      lane $`s`$ (`signature_units`). So a charge never exceeds its
+      commitment.
+23. *Recording format V4 (round 3, F3, F5, F6, F7 and F10).*
+    `JOURNAL_DOMAIN_V4` has three new tags: an absent introduction, a
+    source-only COMM and a `NativeStored` completion. `RefusedEvent` gains
+    `CommSource` and `Firing`. An oversize or failed preparation is refused
+    and publishes its ticket (F5, H1). The native ticket is taken before the
+    first construction step that can fail.
+    - *Amended on 2026-11-30.* `RefusedEvent` gains `CommSource` only:
+      revision 1 of the recording-format design (2026-11-26) withdrew tag 5
+      (`Firing`) in its point 17. The record of a firing is the firing field
+      of the COMM attempt that starts it (`NativeBudgetAttempt::firing`). A
+      field that does not fit names that attempt as the refused event
+      (`attempt_use` in `evidence.rs`). `read_limit` (`wire.rs`) decodes
+      tags 0 to 3 only, and the enum has four variants.
+    - A row can lack its introduction or its COMM only under a recorded
+      limit refusal (F7). Such a row completes `Rejected`, and every row
+      keeps its completion.
+    - A `NativeStored` completion has width 0 in the trace binding, and its
+      rows log no user event (F6). It is accepted only with COMM tag 0, no
+      refusals and a produce source with no peeks.
+    - A refused tuple's source counts once (M1). The count `used` holds the
+      actual bytes, and the bound applies only at admission (M5). Only a
+      truncated produce carries refusals (M4, L1).
+    - The test at the bound changes a run only at the margin (M5). Let
+      $`U`$ be `used` before the test of a `CommSource` or a `Refusal`,
+      $`a`$ its actual size, $`B`$ its bound and $`L`$ the limit. Each value
+      has one component for each limit. A rule that tests the actual size
+      gives the same run, or the two runs first differ at one such test. At
+      that test, $`U + a \le L`$ in every component, and $`U + B > L`$ in
+      some component.
+    - The consulted set counts only the steps that play and replay both run
+      alike (T1). It counts step s4 on the channels where no datum passes,
+      and step s3 for the picked data. The checks of the named event count
+      nothing.
+    - A substitution is an event with no cost (OQ4).
+    - Record tag 22 holds the firings of the close, and tag 23 holds the
+      close order. The bytes of tag 23 are bounded by the transport's
+      `max_stream_message_size`. The decoder bounds a list by
+      `field_bytes/34` (L2).
+    - A guarded continuation counts as a candidate by its spatial and item
+      match, with its guard not evaluated (DR-129, E3-a). Play tests the
+      guard on its random pick.
+    - Replay reaches the owner table only through accessors that log their
+      reads, so the read log is complete by construction.
+    - For a deferral row whose introduction is a retry, the firing index is
+      below the `fresh_before` of the retry.
+24. *Replay of the REV natives (decision A, 2026-11-26).* Native replay
+    keeps the branch's native replay environment, which follows the
+    recorded decisions. A cell view of the session's store serves every
+    caller inside an evaluation. The callers are the REV natives,
+    `pay_stacks_from` and `mint_stacks`. In play the view wraps the hot
+    store (`ExecutionBackend::cells`).
+    - Greg's pooled replay runtime is not adopted. It executes the block
+      again and does not follow the recorded decisions under racing
+      evaluation (DR-132).
+    - When two readers race on a first read, the first entry stays (V1).
+      Every error of the view makes the session invalid.
+    - A session error inside a native gives an empty read. The native's
+      next session operation then fails as `Differs` (V2).
+    - No task outlives its evaluation (V3). The evaluation drains its
+      dispatch scope until no task is left, and that includes the tasks
+      that start during the drain. The session boundaries (`checkpoint`,
+      `restore`, `export`, `close` and the `completed_*` methods) run only
+      outside an evaluation. So the view, which reads the session gate
+      without a wait, cannot fail on that read inside an evaluation. A
+      cancelled drain is the exception, because an aborted task stops only
+      at its next await (inference).
+    - The session API is
+      `NativeReplaySession::{cell_data, put_cell, remove_cell, changes}`.
+25. *The owner table and the funded bit (S3-U, option G, rule RC, C1).*
+    The funded bit of an unlisted compound vault is a function of the
+    pre-state root R alone. It is read lazily through a read-only source
+    (`PreStateFunding::joint_wallet_funded`). Play writes the funded byte
+    from its one read, and replay compares it. A read error is a fault of
+    this node only: `Err` in play and `Fault` in replay.
+    - The binding constructor `with_pre_state_funding` requires the source
+      (U3). After a read error, `vault_funded` keeps the first error and
+      reads nothing more, and the run is void.
+    - Owner shares and hold shares use one function. The A5 transferee
+      test passes a funded joint transferee only with a positive vault.
+    - The owner table records the custody, the budget and the funded byte
+      of each entry, with no signature (option G). So the table always
+      fits its field, and `RefusedEvent` tag 4 for the owner table is
+      withdrawn. Replay checks each entry that it read against the live
+      signature after the drain.
+    - Replay builds the owner table from the record, with no store read.
+      The funded reads of unlisted compound vaults at R stay in both roles,
+      so the replay binding also keeps the pre-state source (R3-2).
+    - The read log of item 23 covers both owner tables that replay holds,
+      the table of the binding and the `OwnerReservation` of the fold
+      (R3-3). Each accessor takes the `OwnerPurse` and logs it.
+    - `OwnerTable::is_funded` takes the `OwnerPurse` and is the only point
+      that logs a funded read (R3-6). The A5 transferee test of a matched
+      row (`check_transferee`) only logs its reads, and it adds nothing to
+      the consulted set. `OwnerTotals.signatures` keeps the smallest
+      signature of each custody, as the check after the drain does.
+      Settlement takes the owner of a drawn purse from it.
+    - Option G alone failed its model (model 6.2). A join that named one
+      channel twice let a recorded pass omit a consulted purse and still
+      pass the check of replay. Rule RC repairs it. On a channel that the
+      join names more than once, the consultations up to the pick of each
+      pattern are replayable sites.
+    - On a channel that a join names more than once, play sorts the data
+      by source hash, the incoming datum first (DR-129, E1). Replay walks
+      such a channel in the same order, and rule RC rests on this order
+      (R3-5). So the consulted set of such a channel needs no assumption
+      that the patterns are independent.
+    - Wire (C1): `OwnerTableEntry { budget: U256, funded: bool }`, keyed by
+      custody. An entry has 81 bytes: 40 for the custody, 40 for the budget
+      and 1 for the funded byte. With the 8-byte count, a table of room 64
+      has 5,192 bytes.
+26. *The close order of the REV natives (model 6.4).* The journal-closed
+    cell steps of the close run in one order, which the record holds in
+    tag 23. Replay follows that order with a sequential async step driver
+    (R3-1). The close order covers every REV native, the funders stripe
+    and the hook channel. A `CloseCall` handle carries each call, with a
+    marker for the dry run (R3-7).
+    - Before the close order, the outcomes of two journal-closed moves that
+      overdraw one wallet depended on their order (`CloseOutcomesMatch`).
+    - The replay of the close has a progress word, so a stalled close order
+      is `Differs`. The check uses `armed_progress`, which arms the turns of
+      the close as the progress of the evaluation (R-8).
+    - A stalled close replay is a close-order mismatch. It never satisfies
+      `close_failed`, so it cannot pass as a failed close.
+    - The dry run of a REV move in the close runs with the call context
+      suspended and takes no turn.
+    - The call context of the close order takes its random state from the
+      evaluating term or from the contract call.
+    - For a call with random state $`r`$ of $`|r|`$ bytes, the id of the
+      step with index $`i`$ is
+      $`\mathrm{Blake2b256}(\texttt{"f1r3node:close-step:v1"} \,\|\, \mathrm{varint}(|r|) \,\|\, r \,\|\, \mathrm{varint}(i))`$.
+      The index is a varint with no bound (L4). A stack payment takes one
+      step plus two for each payee, so a payment to 150 payees takes 301
+      steps.
+27. *Seal identity and the filled limit (R-6, R-7).* One shared function
+    derives the identity of a seal without `locally_free` (R-6). Both
+    sides had the defect. Three readers fill their own copy of the term
+    with the signed limit (R-7, option a). They are the classification, the
+    static estimate and `seal_lanes`. So a hash seal over a process with no
+    declared limit has the lane that the run uses.
+28. *Exact funding intents (step 7).* On protocol 6 the gate admits only an
+    exact funding intent. The signed sources are exactly the paying wallets
+    (B1). Each need is within the hold cap and the debit cap of its source.
+    No source permits a fee or carries a resource. The intent uses no grant
+    (B2) and no conversion (B3).
+    - Each refusal charges nothing, and the refusal reuses `InvalidTerms`.
+    - *Amended on 2026-11-30.* F:352 charges a pre-execution error its
+      parsing cost, but DR-131 meters only COMMs and stored bytes, so
+      refusals pay nothing.
+    - The node CLI signs exact intents on protocol 6 (`offer`,
+      `paying_wallets` and `exact_offer` in `deploy_runtime.rs`).
+    - The multi-node helper `owner_offer` changes with the deletion of the
+      DR-116 path (item 29).
+29. *Combined deletion (ruled on 2026-11-28).* The user chose "Combine
+    D.1-D.3". The deletions D.1, D.2 and D.3 go in one change. The code
+    that survives moves with the owner-table code of item 25. One per-crate
+    nextest run (gate G7) follows the change. Greg's code that the merge
+    does not adopt (D.4) goes later.
+    - D.1 is the branch code that order-then-execute retires. D.2 is the
+      group funding code that the first-come gate replaces. D.3 is the code
+      that the REV stacks retire.
+30. *Test-side rulings.* Tests retire with their code (O-1, O-2). Fixture
+    limits come from the measured costs of step 5, by intent, within the
+    test cap of item 9 (O-3). The protocol-flag rule O3 also
+    covers the test runtime managers (O-4). The class L cap tests are
+    specified again for protocol 6.
+    - A fixture of 1,000,000 phlo stays inside the demand cap of 5,845,811
+      (O-8). The test of O-9 declares a limit of 5,000.
+    - The three phlo-cap tests port to offered envelopes. The cap plus 1 is
+      refused, and the cap is accepted (O-12). O-13 needs no action.
+    - The PoSV6 genesis renders `initialBonds` with the `BigInt` suffix.
+    - Six runtime tests in `deferral.rs` and `random_candidate_order.rs`
+      run with `EvidenceUse::UNBOUNDED`, in the test configuration only.
+      Production keeps the measured limits of item 21.
+    - The calibration sets the pins of `close_bound` again (D-JP-2 and
+      D-JP-3). The formula of `close_bound` does not change.
+31. *Known gaps and residuals.* The merge records these points and does not
+    close them.
+    - Record size (K16): the record size of an entry is not bounded by its
+      allowance. Owner work is outside the client's bound, and some
+      evidence bytes are bounded by no phlo. The records of the close have
+      no byte bound either.
+    - The user ruled on 2026-11-25 that K16 is not for the merge and that a
+      note of it is permitted. A per-entry record room was designed and not
+      adopted. Round 1's analytical bound r0 is withdrawn.
+    - Residual R1 of DR-129: a dishonest producer can claim Stored on a
+      guarded continuation, as `dev` allows. After the ruling on CommSource
+      guards of 2026-11-28, it can also name a CommSource limit event at a
+      met limit. The continuation is guarded, and its guard vetoes every
+      tuple. This power is narrower: it stops a run instead of suppressing
+      a COMM, and the bound check stays exact.
+    - The COMM-stage candidate search of an unnamed row counts a guarded
+      continuation in the same way. The limit truncated that row after a
+      granted introduction and before its COMM source. That case is
+      harmless. The run has already stopped at the named event, and the
+      writes of the deploy roll back. A stored row and a row truncated
+      before its source carry the same admitted events and charges
+      (inference).
+    - The code of residual R1 is `counts_guarded` and `evaluate_guard` in
+      `rspace++`, `counts_guarded_candidates`, and `refuses_comm_source` in
+      `rholang`.
+    - Repeated channels (residual of rule R-c): the merge records a
+      residual for a join that names one channel more than once. It covers
+      a refusal or a named limit event on such a join. No deploy reaches
+      such a join. The normalizer refuses it
+      (`ReceiveOnSameChannelsError`), and `eval_receive` never fires a join
+      whose channels resolve to one name (`dev` `61a3438a7`). Rule RC-R is
+      not adopted.
+    - The restricted collector is sound on a channel that a join names
+      once, because the order of play there is random (G3, F1-a). The
+      reason is not that channels are independent.
+    - `returnGrant` is outside model 6.5. Rule A covers it in code, and the
+      close tests bind it.
+    - Side finding: the history reader of `dev` panics on an I/O error
+      (`rspace_history_reader_impl.rs`). Inside an evaluation the panic
+      becomes a recorded unclassified failure. This is older than the merge
+      and holds for every history read.
+
+**Consequences.**
+
+- A configuration with `resource-policy` and the default
+  `protocol-version = 1` fails at genesis with an error that names both
+  versions.
+- The genesis policy record grows by the 57 bytes of the caps. Genesis state
+  roots therefore change, and the merge re-derives their pins.
+- The tests `a_legacy_genesis_holds_no_resource_policy` and
+  `a_legacy_genesis_mints_no_native_stacks` become `a_legacy_genesis_is_refused`
+  in `v6_genesis_spec.rs` and `v6_genesis_wallets_spec.rs`, because a genesis
+  without the policy is refused (DR-134).
+- dev `3eaa3df71` reaches the branch through `ca-canary`. It removes
+  `rho:io:grpcTell`, so a validator makes no network call for a deploy. The
+  DR-114 test `native_grpc_tell_reaches_the_client_in_play_only` has no process
+  to call, so it stays as a comment with its restore commands. UC-CA-112 and
+  TM-CA-107 cite the remaining evidence.
+- The node CLI refuses `cosign` (test `cosign_is_refused`). Greg's cosign
+  tooling writes the cosigner fields 16 and 17, which item 4 reserves (A4 row
+  G9). Before this change, the CLI accepted `cosign`, did nothing and exited
+  with status 0.
+- REV amounts in the REV-stack layer are 256-bit (item 3). Wallet cells,
+  journal entries, reservations, funder shares and the genesis supply are
+  stored as `GBigInt` instead of `GInt`, and the natives reply with a
+  `BigInt`. A Rholang term can give an amount as an `Int` of 0 or more, or as
+  a `BigInt` up to $`2^{256}-1`$. The node does not read a cell in the old `GInt`
+  form, because every genesis of the merged tree is a new protocol-6 genesis
+  (items 4 and 7).
+- `rho:rev:wallet` is registered only in the runtimes of a protocol-6 shard
+  (P2-03), in play and in replay. The runtimes of the `rholang` command-line
+  tool and of the benchmarks do not register it.
+- The REV wallet that a signed region authorizes comes from the one region of
+  the term. A term with more than one region gets no wallet authority, as
+  Greg's `stack_writer` refuses more than one.
+- The legacy guard (`scripts/check-cost-accounting-legacy-guard.sh`) also
+  scans `casper/src/rust/v6`, because execution on protocol 6 runs there
+  (review item R14). The guard refuses legacy charging and `CostManager` in
+  code lines of both directories.
+- The environment of one signer binds `rho:system:cosignerId:0` to the
+  signer's principal (item 12, C-2), the same binding that an envelope with
+  one signer gets. Before this change, the exploratory deploy (`dry_run.rs`)
+  and execution gave one envelope two environments, so a term that named
+  `cosignerId:0` failed only in the dry run.
+- dev `c9a4c3245` reaches the branch through `ca-canary`. The hot store keeps
+  every stored consume, also one that is the same as a waiting consume,
+  because the removed dedup lost a waiting receive. The `rspace++`
+  comm-observer property model counts each stored consume.
+- The genesis state roots change, because PoSV6, the facade and the
+  initial bonds with the suffix `n` change. The merge regenerates the
+  cross-host fixture.
+- A block keeps at most one deployment that writes the delegation queue.
+  One deployment can append many entries. Under the authority byte bound
+  of 262,144 encoded bytes, one envelope carries 40 entries but not 50.
+- The close never answers a delegation caller. PoSV6 records each
+  outcome, and `getDelegationOutcome` reads it.
+- On protocol 6, the node reads the validator weights with the strict
+  query and no fallback.
+- A withdrawn stake in quarantine is slashable on protocol 6 (finding C6,
+  port decision D-a).
+- Clients see these differences from the PoS of `ca-canary`. The table in
+  [POS_STAKE_DELEGATION.md](../POS_STAKE_DELEGATION.md#protocol-6) gives
+  the source of each one.
+  1. Move the REV with `rho:rev:bond` `delegate` in your own deployment.
+     Then give the receipt to PoSV6 `delegate`.
+  2. The close of the block admits or refuses a delegation. From the next
+     block, `getDelegationOutcome` gives the result for your receipt.
+  3. Get your delegator handle from `rho:rev:bond` `delegatorHandle`.
+     Give the handle to `undelegate`, `completeUndelegate` and
+     `claimDelegatorRewards`.
+  4. The close of the block pays a completed undelegation to the wallet
+     of the delegator.
+  5. Delegator rewards are 0. `claimDelegatorRewards` refuses with "No
+     delegator rewards available.".
+  6. Each delegation stays in the native escrow of its pair. PoSV6 has no
+     PoS vault methods.
+  7. A slash moves the bond, the withdrawn stake in quarantine and the
+     delegated stake to the compute wallet.
+  8. After a slash, `getBonds` shows the validator with the stake `0n`.
+  9. A block keeps at most one deployment that registers a delegation or
+     completes an undelegation. The executor gives a second such
+     deployment in the same block the outcome `Conflicted`. That
+     deployment changes no escrow and no delegation. Send it again. One
+     deployment can register more than one delegation.
+  10. A stake is a `BigInt`, for example `1000n`. PoSV6 refuses an `Int`
+      stake with "Bond amount must be a BigInt.".
+  11. `getCurrentEpochRewards` and `getRewards` give `0n` for each
+      validator.
+  12. The active set comes from the bonded keys.
+  13. PoSV6 refuses a receipt for another validator and a delegation that
+      the escrow does not cover. It settles each receipt once. A second
+      registration of the same receipt changes nothing.
+  14. The close returns escrow REV that no admitted delegation uses.
+  15. After a validator withdraws, your delegation to it is a pending
+      undelegation. `undelegate` then refuses with "Pending undelegation
+      already exists for validator." or "Undelegation amount exceeds
+      delegated stake.".
+  16. The legacy vault API reads balances. A vault transfer and the
+      authorization keys refuse with a message.
+  17. PoSV6 refuses a delegation to a slashed validator with "Validator
+      has no active bond.".
+  18. If the validator withdraws in the same block, PoSV6 refuses the
+      delegation with "Validator is pending withdrawal.".
+  19. Until step B6 of the rev-stacks plan, the protocol-6 engine runs no
+      slash deployment. Until then, `completeUndelegate` does not refuse
+      with "Validator has pending slash evidence.".
+  20. PoSV6 refuses a name that is not a delegator handle with "Unknown
+      delegator handle".
+  21. If your wallet holds too little REV, `rho:rev:bond` `delegate`
+      refuses with "Insufficient funds".
+  22. `getDelegationOutcome` gives `(true, Nil)` for an admitted receipt,
+      `(false, text)` for a refused receipt, and `Nil` before a close
+      settles the receipt.
+  23. Code that the close of a block runs cannot make a delegation
+      deposit. `rho:rev:bond` `delegate` refuses it with "a delegation
+      deposit is refused while the block closes".
+- A run that crosses an evidence limit is a recorded `UserFailure` that
+  pays its commitment (item 21). Before this change, the limit error
+  stopped the block, and the engine retried it. Production binds at
+  262,144 authority bytes, about 3,542 rows of one region each (about
+  1,700 COMMs).
+- Six runtime tests in `deferral.rs` and `random_candidate_order.rs` cross
+  the measured limits by design. They run with `EvidenceUse::UNBOUNDED` in
+  the test configuration only (item 30).
+- A close move that fits only after another effect of the close is refused
+  (item 19). Its reply is the reply that it gets at the start of the close.
+  It can succeed in a later block. Runs already check each move against the
+  balance before the run (F:354).
+- The node CLI signs exact intents on protocol 6 (item 28), and it cannot
+  read the state of a joint wallet. For a compound whose joint wallet holds
+  REV at the pre-state, the gate pays from the joint wallet. The CLI signs
+  for the components, so the gate refuses the offer as `InvalidTerms`, with
+  zero charge.
+  - This is a known limit of step 7. The refusal costs nothing, and offers
+    of one signer and compound offers that the components pay work.
+    Protocol 6 is not active (DR-66).
+  - Fix direction: the client reads the balance of the joint wallet through
+    the node API before it chooses the sources. The balance can change
+    before inclusion, so such an offer depends on the state in any case.
+- In a compound deployment, an unsealed top level opens a region of the
+  payer of the running deployment (decision 51). The deployer is the
+  compound of the selected members, because a v6.1 envelope has no primary
+  signer. So a REV hook with threshold 2 that both members signed
+  transfers. One member alone still transfers nothing.
+  - Greg's test expected no transfer, from his model with a primary signer.
+    The port asserts one transfer of the share (step 7, deviation 4,
+    confirmed). For such top levels, this refutes the merge plan's
+    inference that the innermost region is the current owner of Greg's
+    design.
+- A recording of version 4 decodes only with an empty owner table
+  (item 25).
+- On the DR-116 path, a listed compound vault with REV now pays from the
+  vault, as on the protocol-6 path (item 25). The DR-116 path retires with
+  the combined deletion (item 29).
+
+**Verification.**
+
+- `GenesisVersionAdoption.v` proves the genesis rule of item 7 with ten new
+  theorems, two of them negative controls. `coqc` checks all 21 theorems of
+  the module closed under the global context.
+- `RecordReplay.tla` (M3): the base configuration checks 635,904 distinct
+  states with no error. `ReplayReadsLiveSizes` refutes
+  `OrderIndependentCharge`, `DropJournal` refutes `RecordedEqualsRecomputed`
+  and `KeyByLegacySig` refutes `HonestRecordAccepted`.
+- `NativeSettlementU256.tla` (M5): the base configuration checks 5,077
+  distinct states with no error. `Burn` refutes `Conservation`, `I64Cell`
+  refutes `AcceptsDevRange` and `UncheckedArith` refutes `NoWrap`.
+  `NativeSettlementU256.v` proves 14 theorems closed under the global
+  context.
+- `FirstComeGate.tla` (M1): the base configuration checks 47,171 distinct
+  states with no error. `ForgetCommitments` refutes `NoOverdraft`,
+  `PooledPurses` refutes `PerPurseIndependence`, `SplitCompound` and
+  `JointUnfunded` refute `CompoundFullCharge`, `LiveBalance` refutes
+  `ReplayAgreement` and `RunBeforeGate` refutes `GateBeforeExecute`.
+  `FirstComeGate.v` proves 13 results closed under the global context, five
+  of them negative controls.
+- `OwnerShare.tla` (M2): the base configuration checks 77,299 distinct states
+  with no error. `SequentialCap` refutes `OwnerNoOverdraft` and `LiveFree`
+  refutes `ShareFixedAtR0`. `OwnerShare.v` proves 7 results closed under the
+  global context, two of them negative controls.
+- `WalletOutflowAdmission.tla` (item 11): the base configuration (three runs)
+  checks 41,704 distinct states and the large configuration (four runs)
+  2,011,904, with no error. `OnePayer` (the rule of `ca-canary` `3c5d4fe4c`)
+  and `DrawsOnly` refute `NoOverdraw`. `WalletOutflowAdmission.v` proves 8
+  results closed under the global context, two of them negative controls.
+- `CanonicalOrder.tla` (M4): the base configuration checks 10,350 scenarios
+  (every DAG of four blocks, hash order, balance, arrival order and floor
+  steps of two validators) with no error. `SortByHash` refutes
+  `TopologicalOrder`, `ForgetFresh` refutes `EachBlockOnce`, `MainChainOnly`
+  refutes `Complete`, `JumpEpoch` refutes `StepIndependence` and
+  `NonCanonicalFold` refutes `ReplayAgreement`.
+- `FiringLimit.tla` (M7): the base configuration checks 668,160 distinct
+  states with no error. `OuterLimit` refutes `InnermostBound`,
+  `ReceivedTermChangesBound` refutes `LimitFromWriterOnly`, `NoHold` refutes
+  `BoundHeldAgainstOwner` and `RefundOnExhaustion` refutes
+  `FailedFiringPaysBound`. `FiringLimit.v` proves 16 results closed under the
+  global context, four of them negative controls.
+- `CosignerNaming.tla` (step-7 extension of M1): the base configuration
+  checks 6,048 scenarios (every selected subset of three members, every set
+  of named members, the use of `deployerId`, the balances and the need) with
+  no error. `NoSelectionCheck` and `PrivilegedMemberZero` refute
+  `OnlySignersPay`, `IndexOverSelected` refutes `NamingIsStable` and
+  `ChargeOnRefusal` refutes `RefusedPaysNothing`.
+- `GenesisComposite.tla` (M6): the base configuration checks 9,324
+  scenarios (the protocol version, the policy, every `wallets.txt` of up to
+  three lines and every `bonds.txt` of two validators) with no error.
+  `AcceptLegacy` refutes `OnlyProtocolSix`, `DoubleMintBonds` refutes
+  `SupplyMatchesConfig`, `LastLineWins` refutes `WalletsAggregateLines`,
+  `NoCap` refutes `WithinCap`, `WrongPoS` refutes `PoSSelection` and
+  `RewardHookAtGenesis` refutes `NoOpHookAtGenesis`.
+- `rholang`: 4,023 of 4,023 tests pass on the merged tree, with the doctests.
+  `rho-pure-eval`: 44 of 44.
+- The legacy guard passes on the merged tree. Greg's `3c5d4fe4c` v6 tree has
+  no hit either. Controls in a scratch copy: a `.charge(` code line in
+  `casper/src/rust/v6` fails the guard, a `CostManager` code line fails it, a
+  comment line passes it, and the guard before this change passes the
+  `.charge(` line.
+- `DelegationEscrow.tla` (item 13): the base configuration checks
+  12,616,428 distinct states (depth 26) with no error. `SlashToNowhere`
+  refutes `Conservation`, `SkipCover` refutes `EscrowCovers`,
+  `ReleaseToCaller` refutes `ReleaseToOwner` and `EarlyRelease` refutes
+  `ReleaseAfterUnlock`. `SlashMissesPending` and `SkipWithdrawn` refute
+  `SlashTakesExposure`. `SlashWholeEscrow` refutes the action property
+  `SlashTakesOnlyExposure`, and `OpenAdmin` refutes the action property
+  `OnlyAdminMoves`. `NoSpentSet` refutes `ReceiptOnce`, `PayTwice`
+  refutes the ghost invariant `PaidWithinCompleted`, `PendingCounts`
+  refutes `EffectiveWeight` and `NoCap` refutes `DelegatorCap`.
+  `DelegationEscrow.v` proves 107 results closed under the global
+  context, 12 of them negative controls.
+- The slashing gate (`scripts/check-slashing-ALL.sh`) passes with the
+  re-bound models. The Rocq build of 27 modules, the 79 slashing
+  capstones with no axiom and the `coqchk` re-check pass. The bounded TLC
+  runs pass, among them `MC_SlashFlow.cfg`. The exhaustive detector run
+  stops at the time budget of the gate, and the gate reports it as a
+  skip. The Apalache inductive check and the Rust slashing tests pass.
+  The deep tiers run separately.
+- The ignored test
+  `measure_the_close_with_1_10_and_40_delegation_entries_from_one_envelope`
+  gives close costs of 414,900, 1,115,136 and 6,639,725 phlo. All entries
+  settle, and the closes replay.
+- The full gates of row 40 run these suites on the merged tree. <result:
+  the count of each suite>
+  - `pos_delegation_spec` (46 tests), `pos_bond_admin_spec`,
+    `close_charge_spec`, `close_bound_spec` and `conservation_spec`
+  - `genesis_contracts_records_spec`, `system_vault_v6_test` (the three
+    facade tests) and `system_contract_initialization_spec`
+  - `vault_transfer_target_test` (3 tests),
+    `bridge_vault_registration_test`, `bridge_contract_concurrent_merge`
+    and `runtime_manager_test`
+  - `rev_bond_spec`, the `rev_stack` unit tests and the node `web_api`
+    tests
+- *Amended on 2026-11-28.* The `FirstComeGate`, `WalletOutflowAdmission`
+  and `rholang` bullets above give the results of 2026-11-25. The bullets
+  below give the later results. DR-140 gives the later results of
+  `FiringLimit`.
+- `WalletOutflowAdmission.tla` (items 17 and 22): the base configuration
+  (three runs, balance 4) checks 42,054 distinct states with no error. The
+  large configuration (four runs, balance 5) checks 2,012,596, and the
+  escrow configuration 42,004. `CloseHoldsAsMade` refutes
+  `CloseNeverShort`. `OnePayer`, `DrawsOnly`, `CloseIgnoresMoves`,
+  `CloseMoveIgnoresHolds`, `EscrowCloseDraw` and `ChargeAboveCommit`
+  refute `NoOverdraw`.
+- Two witness configurations of `WalletOutflowAdmission` refute
+  `NoCloseMoveAndDraw` and `NoCloseDrawAfterOutflows`. So a close move with
+  a close draw, and a close draw after outflows, are reachable. The TLA+
+  gate passes 13 of 13.
+- `WalletOutflowAdmission.v` proves 31 results closed under the global
+  context. Among them are `upfront_close_never_short`,
+  `escrow_close_no_overdraw`, `lane_charge_within_commit`,
+  `cumulative_no_overdraw_from_lanes` and the negative control
+  `nc_charge_above_commit_overdraws`.
+- `RecordReplay.v` (M3) proves 15 results closed under the global context.
+  The test `a_two_envelope_record_keys_each_entry_by_deploy_id_and_replays`
+  binds the model to the executor.
+- `RetryOrVerdict.tla` (item 15) checks 439,128 distinct states with no
+  error. `AvailabilityAsVerdict`, `RefuseNonUserFailure`,
+  `StoreErrorAsCloseFailed` and `FundingReadAsVerdict` refute
+  `NoEvidenceAgainstHonest`. `OutcomeOnlyComparison` refutes
+  `DifferenceAccused`, and `EvaluationErrorAsErr` refutes
+  `RetryOnlyAfterNodeFault`. `RetryOrVerdict.v` proves 32 of 32 results
+  closed, and the TLA+ gate passes 7 of 7.
+- `NativeCellStorage.tla` (item 18): with the rule of S1a, it checks
+  10,121,592 distinct states over seven invariants with no error. Each of
+  seven controls refutes its target. The test
+  `gbigint_cell_bytes_are_monotone_and_subadditive_in_the_amount` binds the
+  amount lengths that `StoredBytesPaid` rests on.
+- `NativeCellStorage.tla` with the rule of F9 checks 2,971,448 distinct
+  states with no error. `ReadStateOverlay` refutes `ReplayMatchesPlay`.
+  `NativeStoredWidthOne` refutes `TraceCoverage`, and
+  `NativeStoreLogsEvent` refutes `NativeStoreRowsLogNoEvent`. The TLA+ gate
+  passes 11 of 11.
+- `NativeCellStorage.v` (model 6.5) proves 163 of 163 results closed. Among
+  them are `close_charge_is_order_free`, `close_bytes_paid_per_channel` and
+  `close_bytes_paid_per_channel_rule_a`. The negative control
+  `nc_live_only_acceptance_leaves_unpaid_bytes` shows the gap that rule A
+  closes.
+- `NativeAttemptReplay.tla` (item 21): the S5a configuration checks 222,208
+  distinct states, and the count configuration 237,568. `InvalidateOnLimit`
+  refutes `EveryRunHasAnOutcome`, `UncheckedLimit` refutes
+  `ForgedLimitRejected`, `UnnamedRefusal` refutes `HonestLimitAccepted` and
+  `CheckAfterAdd` refutes `RecordWithinCaps`.
+- `NativeAttemptReplay` for journal V4 (model 6.1, item 23) checks 691,132
+  distinct states, with 13 controls and 33 Rocq results. The
+  potential-part configuration checks 1,627,136 distinct states.
+  `PotentialOnDenial` refutes `HonestLimitAccepted`, and
+  `BindingsOutOfOrder` refutes `ForgedLimitRejected`. The TLA+ gate passes
+  25 of 25.
+- In the configuration for journal V4, `MarginOnlyDifference` holds, and
+  `BoundInUsedUnsafe`, which counts a source at its bound, refutes it. The
+  Rocq result `margin_only_difference` proves the margin rule of item 23
+  (M5). The tests `bound_refuses_only_at_the_margin` and
+  `used_counts_actual_source_bytes` pass.
+- `FirstComeGate.tla` (items 22 and 28): the configuration with
+  multiplicity checks 3,003,427 distinct states with no error.
+  `DedupComponents` and `ResidueToDeployer` refute
+  `ClientChargeWithinShare`. The intents configuration checks 1,566,728
+  distinct states. `IgnoreSources` refutes `SourcesArePayers`, `IgnoreCaps`
+  refutes `NeedWithinSignedCaps` and `ChargeOnRefusal` refutes
+  `RefusalChargesNothing`.
+- `FirstComeGate.v` proves 34 results closed under the global context, and
+  the TLA+ gate passes 13 of 13.
+- `NativeCellView.tla` (item 24) checks 25,646 distinct states with no
+  error, and each of 5 controls refutes its target. `NativeCellView.v`
+  proves 8 results, and the TLA+ gate passes 6 of 6.
+- `CompoundOwnerAllocation.tla` (item 25) checks 176,280 distinct states
+  with no error. `UnlistedFallsBackToRuleTwo`,
+  `FundedTransfereePassesByAtoms` and `ReplayReadsLiveBit` refute their
+  targets. Section 8 of `TokenConservation.v` proves 12 results, and the
+  TLA+ gate passes 4 of 4.
+- `NativeOwnerRefusal.tla` (item 25, model 6.2): option G alone violates
+  `OmittedPurseRejected` at depth 3. With rule RC the model checks
+  3,526,616 distinct states with no error. `RestrictedCollector` refutes
+  `OmittedPurseRejected`, `WalkPastPick` refutes
+  `HonestFinalPassAccepted`, and `CallerOrder` refutes both.
+- `NativeOwnerRefusal.v` proves 42 results closed under the global context.
+  The TLA+ gate passes 24 of 24, with 22 expected refutations, and
+  Apalache passes 5 of 5.
+- Model 6.2 covers R3-2, R3-3, R3-5 and R3-6 of item 25. `UnloggedDraw`,
+  a read log without the reads through the table of the fold, refutes
+  `DrawOwnersVerified`. `RepeatedChannelCollects`, a play walk without the
+  order of R3-5, refutes `HonestFinalPassAccepted`. The tests
+  `read_log_keeps_the_smallest_signature_of_each_custody` and
+  `owner_totals_keep_the_smallest_signature_of_each_billed_purse` pass
+  (R3-6).
+- `NativeCloseOrder.tla` (item 26, model 6.4) checks 1,140 distinct states
+  with no error, and each of 13 controls refutes its target.
+- `NativeCloseOrder.tla` with rule A (items 19 and 20, model 6.5) has three
+  safe configurations, with close budgets 0, 100 and 1000. They check 393,
+  539 and 1,648 distinct states with no error.
+  `NativeCloseOrderDryRunFailureLiveUnsafe` refutes `MeteredWriteIsPaid`,
+  `NativeCloseOrderDryRunFailureLiveBytesUnsafe` refutes `ChannelBytesPaid`
+  and `ClosePurseRace` refutes `CloseOutcomesMatch`.
+- `NativeCloseOrder.v` proves 55 of 55 results closed, among them
+  `pre_refusal_takes_no_turn` and `metered_write_is_paid`. The TLA+ gate
+  passes 20 of 20, with 17 controls.
+- After these models, the proofs gate passes with 301 modules and 3,971
+  closed assumption queries. The scale is 301 modules, 132,613 lines of
+  Rocq and 6,662 proof terms. The formal source substance gate passes with
+  2,388 artifacts.
+- Tests of the native REV cells (item 18) pass:
+  `a_stack_payment_charges_the_produce_introductions_of_its_written_cells`,
+  `a_stack_payment_whose_stored_bytes_the_bound_refuses_writes_nothing`,
+  `an_overdrawn_stack_payment_pays_no_stored_bytes`,
+  `pay_stacks_from_replays_in_native_session` and
+  `a_hold_in_the_session_cells_refuses_the_replayed_stack_payment`.
+- The 40 tests of `rev_stack/close_tests.rs` pass (item 19). Among them are
+  `a_refused_close_charge_writes_nothing_and_takes_its_turn`,
+  `an_unmetered_close_move_keeps_live_acceptance`,
+  `an_accepted_return_grant_pays_its_stored_bytes`,
+  `a_close_mint_pays_its_stored_bytes` and
+  `a_stack_payment_pays_its_stored_bytes_in_the_close`.
+- Tests of the close holds and close budgets (items 15 and 20) pass:
+  `a_close_hold_read_error_is_a_fault_not_a_reply`,
+  `the_close_budget_of_an_owner_is_its_close_hold` and
+  `continuations_of_one_owner_fired_in_the_close_fire_in_either_order_and_draw_nothing`.
+- Tests of the potential parts (item 21) pass:
+  `authority_bytes_crossing_the_measured_limit_are_refused_at_the_comm`,
+  `regions_crossing_the_measured_limit_are_refused_at_the_comm`,
+  `purse_bindings_and_binding_bytes_crossing_their_limits_are_refused` and
+  `potential_parts_bind_each_client_region_once`. The six tests of
+  `comm_source_guards.rs` pass (items 23 and 31).
+- Tests of the owner table (item 25) pass:
+  `owner_table_without_signatures_fits_at_room_64`,
+  `owner_table_decoder_rejects_unsorted_custody`,
+  `owner_table_decoder_rejects_a_funded_byte_other_than_0_or_1`,
+  `budget_v4_decodes_only_an_empty_owner_table` and
+  `the_record_carries_the_funded_bytes_of_the_binding`.
+- Tests of the close order (item 26) pass:
+  `an_honest_close_order_replays_through_the_reducer`,
+  `a_cyclic_close_order_stalls_through_the_reducer` and
+  `a_phantom_close_step_stalls_through_the_reducer`.
+- `step_index_beyond_255` passes (item 26, L4). A stack payment to 150
+  payees takes 301 close steps, each step has its own id, and the steps
+  replay.
+- Tests of the seal identity (item 27):
+  `the_self_seal_lane_is_the_lane_of_its_region_at_run_time` and
+  `owners_never_draw_more_than_their_free_share` failed before R-6 and R-7,
+  and they pass after them.
+  `the_gate_names_the_payer_and_lane_of_the_filled_self_sealed_process`
+  passes.
+- Tests of the exact intents (item 28): the 26 tests of `gate_spec.rs`
+  pass, and so do
+  `an_envelope_whose_intent_is_not_exact_is_refused_with_zero_charge` and
+  `the_cli_intent_on_protocol_6_passes_b1_and_the_owner_direct_intent_is_refused`.
+- A fit of the measure with 1, 10 and 40 entries gives the close cost of
+  $`N`$ delegation entries (D-JP-3). The cost is
+  $`364358 + 47810\,N + 2726.86\,N^2`$ phlo, with residuals of at most 16
+  phlo. This refutes the design claim that one entry stays inside
+  `close_bound(2)`, because 414,900 is more than 226,000.
+- On 2026-11-28 the full `rholang` and `rspace++` suites passed 5,062 of
+  5,062 tests (77 skipped), with the doctests. `owner_budget_spec` passed
+  16 of 16 and `meter_block_spec` 25 of 25.
+- The full gates of row 40 run on the merged tree. Their results:
+  <result: the workspace nextest, the doctests, and the formal, slashing
+  and legacy gates>
+- The calibration sets the test fixtures and the pins of `close_bound`
+  (item 30). Its results (2026-11-30):
+  - Each fixture limit and measurement pin that a measurement supports is
+    the measured cost, comm phlo plus byte phlo, and never a target. A run
+    whose cost equals its limit passes. A limit that pays to a REV address
+    takes the cost at 54 base58 characters, the longer of the two address
+    lengths.
+  - `close_bound(b)` is $`225014 + 13000\,b`$ (D-JP-2). The base is the
+    measured 238,014 at one validator and an epoch length of 1, less
+    13,000. The rate stays, because every measured slope is below it.
+  - `delegation_close_bound(N)` is $`364363 + 47810\,N + 2727\,N^2`$
+    (D-JP-3). It is the fit above with the coefficients rounded up. Its
+    constant is the smallest that puts none of the measurements for 1, 10,
+    20, 30 and 40 entries above the bound.
+  - The pin of `rholang_build_test` is 174,429. The term-count case of
+    `offered_funded_api_test.rs` signs its measured cost of 2,980,832,
+    which fits the demand cap of 5,845,811.
+  - Three expectations now follow the publications. Three runs that pay
+    from one wallet in one block all merge. Decision 49 replaces the rule
+    of one native payer per wallet per block (Decision 45, F:594). In the
+    lollipop, each of the two wallets pays two COMM cells (F:265, F:296).
+    The block records the close of a transfer and bond and charges nothing
+    for it (F:448, Decision 119).
+  - Every test with a calibrated value passes. The suites passed
+    `offered_funded_api_test` 31 of 31, `close_bound_spec` 6 of 6,
+    `gated_executor_spec` 19 of 19 and `pos_bond_admin_spec` 19 of 19.
+    They passed `conservation_spec` 9 of 10, `forms_spec` 8 of 9 and
+    `region_spec` 22 of 30. The 10 failures wait for four open defects,
+    and their limits stay until a measurement of the fixed code:
+    - The meter counts a two-signer row once for each signature against
+      the bound (R-17, 5 tests).
+      - *Amended on 2026-11-30
+        ([DR-141](#dr-141--the-run-bound-and-the-firing-bound-count-each-region-once-r-17)).*
+        R-17 is fixed. The five tests pass at the measured work of their
+        runs (DR-141, Verification).
+    - A stack signed with a received kind name records no COMM (R-18, 3
+      tests).
+      - *Amended on 2026-12-01
+        ([DR-143](#dr-143--a-comm-whose-body-is-a-kind-stack-has-no-transferee-r-18)).*
+        R-18 is fixed. The three tests still fail at their limits, which the
+        calibration (decision O-3) sets (DR-143, Verification). After the
+        calibration of 2026-12-01, the three tests pass (lane S5-C,
+        `test-p5-c3-rep1-r73d928b335c01baf.log`).
+    - A stack in the data sent to an owner's contract fails the delivery
+      (R-19, 1 test).
+      - *Amended on 2026-12-01
+        ([DR-144](#dr-144--the-running-membrane-checks-a-seal-in-received-data-r-19)).*
+        Rule (a') of DR-144 fixes R-19. The test still fails at its delivery
+        limit, which the calibration (decision O-3) sets (DR-144,
+        Verification). DR-146 keeps the test.
+    - A COMM that meets a data owner at price 0 fails the check of the
+      metered usage (R-21, 1 test).
+      - *Amended on 2026-12-01
+        ([DR-145](#dr-145--the-metered-identity-counts-only-the-priced-owner-usage-r-21)).*
+        R-21 is fixed. The test passes the check of the metered usage, and it
+        fails at the row of the client. Lane S5-C re-specifies the test
+        (DR-145 item 4). After the re-specification of 2026-12-01, the test
+        passes (`test-p5-c3-rep1-r73d928b335c01baf.log`).
+- The combined deletion follows item 29. Its results (2026-11-30):
+  - The change deletes 98 paths, and it changes or creates 124 others.
+    Each deleted path restores with
+    `git restore --source=14b867d52 -- <path>`. For 17 of them, a patch of
+    their merge edits follows the restore, from the durable copy
+    `~/.claude/plans/ca-merge-d123-pre-apply/`. The note of each changed
+    part in the code gives its restore command.
+  - The per-crate nextest after the change (gate G7) passed `rspace++` 713
+    of 713, `rholang` 4,379 of 4,379 and `models` 558 of 558. It passed
+    `block-storage` 301 of 301, `deploy-queue` 69 of 69 and `node` 553 of
+    553, with the doctests. In `casper`, 2,495 of 2,597 tests passed, and
+    a later fix made two more pass. Against the run before the change, no
+    test went from pass to fail, and no new test failed.
+  - The user ruled on 2026-11-30 to remove the 18 `casper` tests whose
+    behavior protocol 6 no longer has ("Remove all 18"). Each removal
+    keeps its restore command. Thirteen tests need a merge that rejects
+    deploys, and a protocol-6 block carries no merge results. The two
+    legacy vault suites need a genesis older than protocol 6, which the
+    node refuses (DR-134). Three tests of the listening-name API expect
+    names, and on protocol 6 the endpoints return an empty list, as on
+    `ca-canary`.
+
+**Cross-refs.** DR-65, DR-131, DR-134, DR-135, DR-138. The merge plan and the
+work log are local artifacts in pgmcp (epic `cost-dev-merge-20261118`) and are
+not in the repository.
+
+*Added on 2026-11-28:* DR-66, DR-101, DR-114, DR-116, DR-129, DR-132 and
+DR-140.
+
+*Added on 2026-11-29:* The implementation guide describes the code of step 5
+on these pages:
+
+- [The execution meter of protocol 6](cost-accounting-impl/protocol-6-execution-meter.md)
+- [The recording format of a protocol-6 run](cost-accounting-impl/protocol-6-recording-format.md)
+- [The close of a protocol-6 block](cost-accounting-impl/protocol-6-close.md)
+- [The native REV cells under the meter](cost-accounting-impl/protocol-6-native-rev-cells.md)
+
+## DR-140 — The `ca-canary` merge of 2026-11-25: the declared limit of a firing (step 6)
+
+**Status.** Decided for epic `cost-dev-merge-20261118`, in step 6 of the
+merge of DR-139. The design is items 1 to 11 of the step-6 part of the
+merge's step-5 design, with the rulings of 2026-11-26 to 2026-11-28. The
+item numbers below are the numbers that the code notes cite, for example
+"DR-140 item 6". The record follows section 6.3 of revision 2 of the
+recording-format design of the merge.
+
+**Terms.**
+
+- *Firing*: one run of the body of a stored continuation after a COMM, when
+  the seal of the continuation is gated (item 5).
+- *Declared limit*: the limit `n` of a seal `{P}[s ; n]`, in phlo.
+- *Writer's limit*: the signed phloLimit of the deployment that wrote a
+  seal (F:365).
+- *Holder*: a wallet that holds the bound of a firing at its price, from the
+  COMM to the end of the run (item 6).
+- *Firing scope*: the task-local state that counts the owner charges of one
+  firing (item 8).
+- *Exhausted firing*: a firing whose charges passed its bound or a hold. Its
+  payer pays the bound (item 8).
+
+**Context.**
+
+- The papers bound each firing of stored code (F:365-369). The bound uses
+  the existing metering of COMMs and stored bytes. It adds no charge and no
+  limit.
+- A seal can declare a limit, `{P}[s ; n]`. A seal that declares none takes
+  the writer's limit (F:365). The innermost seal bounds a firing (F:366).
+- An unfunded receive does not fire (F:367). The bound is held against the
+  owner and the owners that the body names, until the run ends (F:368).
+- The owner is debited what the firing used (F:369), or the bound when the
+  firing is exhausted (F:375, F:383).
+- Before step 6, the normalizer refused a declared limit (DR-138, P-LIMIT).
+
+**Decision.**
+
+1. *Wire.* `CostSignedTerm.firing_limit` is field 5, and
+   `CostRegion.firing_limit` is field 6. Both are `optional uint64`. The
+   limit is part of the sort score, so a filled term is sorted again. The
+   equality and the hash of the model types read the field.
+2. *The declared limit is kept.* The P-LIMIT refusal of DR-138 stays as a
+   comment, and the normalizer sets `firing_limit` on the term. The variant
+   `DeclaredFiringLimitUnsupported` and its classification are disabled.
+   The test `a_declared_firing_limit_fails_closed` becomes
+   `a_declared_firing_limit_is_kept`.
+3. *The writer's limit fills each seal with no declared limit (F:365).*
+   `fill_firing_limits` sets the writer's limit on each `CostSignedTerm`
+   with no limit. It walks every position of the term with an explicit
+   work stack. Play fills its parsed term in `inj_attempt_inner`, in native
+   mode. Replay fills the term that `NativeReplayEnvironment::evaluate`
+   evaluates, once, before the evaluation. The estimate fills with
+   `u64::MAX`, so its sizes stay an upper bound.
+   - The configuration of a run carries the limit:
+     `NativeRuntimeConfig.signed_firing_limit` is the signed phloLimit, and
+     `None` in the owner-only configuration of the close.
+     `reset_for_native_execution` sets it on the budget, which clears the
+     limit of an earlier run.
+   - Genesis does not fill. Its regions are Unit regions, which never owe an
+     owner charge. A seal that a run receives was filled by its own writer.
+   - In `casper`, the gate fills its own copy with the signed limit for the
+     classification and the estimate (DR-139 item 27).
+4. *Regions take the limit (F:366).* The region of a signed term copies the
+   limit of the term. A region that a fired body opens is an implicit seal.
+   It takes the limit of the owner's innermost region, or the deployment's
+   signed limit at top level (decision 51). Bind regions and token stacks
+   take no limit
+   ([FX-21](../../rev-stacks/decisions/FX-21.md)).
+   - `ReducerCore::implicit_firing_limit` gives the limit of an implicit
+     seal.
+   - A system body of a deployment opens its payer region with the signed
+     limit, so a resolved payer region carries it (R-1). A restored system
+     residue keeps that limit (`ResidueContext::with_firing_limit`).
+5. *Which firings are bounded
+   ([FX-19](../../rev-stacks/decisions/FX-19.md)).* A firing exists only
+   when the seal of the stored continuation is gated. Its innermost region
+   is an owner region whose signature resolves to a purse set. Its lane is
+   not a client lane of the running envelope. In the close every owner
+   region is gated, as Greg's `CloseFunding` gives. Unit regions and client
+   regions open no firing.
+   - Inside a firing, a charge under a client region goes to the meter of
+     the client at once. It does not count toward the firing.
+     - *Amended on 2026-12-01
+       ([DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+       This bullet applies only to the regions of the client's own code. An
+       example is the cell of a client datum that a COMM inside the firing
+       takes (F:265). Received code in an owner body runs under the membrane
+       of the owner (F:305). So its work counts toward the firing of the
+       owner (F:256, F:366).
+   - When a fired body is solely one gated signed term, not a token-stack
+     body, the firing takes the limit of that term (`own_seal`).
+   - A gated seal with no limit opens no firing. Only trusted code that no
+     deployment filled has such seals.
+6. *The plan of a firing.* `firing_plan` is a pure function of the stored
+   continuation and the binding of the run. The hold at the COMM and the
+   scope at dispatch both call it, in play and in replay.
+   - Bound (F:366, decision 133): the limit of the own seal of the body,
+     else the limit of the innermost region of the continuation. The limit
+     of a seal over several regions is the lowest limit of its non-Unit
+     regions (rule B1, `seal_firing_limit`, FX-21 decision 2).
+   - Flattening (rule A): `{ {P}[t ; m] }[s ; n]` flattens to the inner seal
+     with the inner limit `m`, not the lower of `m` and `n` (F:366).
+   - *Amended on 2026-11-30.* Rule A gives one term with the body `P`, the
+     sorted compound of the signatures `s` and `t`, and the inner limit
+     `m`. It does not give the inner seal alone. `flatten_nested_signature`
+     (`rholang/src/rust/interpreter/compiler/normalizer/cost_accounting/recognize.rs`)
+     builds the compound with `sort_signature`. It takes the limit of the
+     inner term, which is none when the inner term declares none.
+   - Payer of an exhausted bound: the purse set of the own seal, else the
+     purse set of the region of the continuation.
+   - Holders (decision 129, F:368): the purse set of the region of the
+     continuation, the payer, and each gated owner that `resolved_owners`
+     finds in the body. This static walk keeps each seal whose owner
+     resolves without a run of the body.
+   - Hold price: the highest price that the plan records for the purse. A
+     body-named owner with no recorded price takes the price of the owner
+     of the continuation (inference).
+   - Each reducer rebuild of a `CostSignedTerm` copies `firing_limit`. So
+     do the substitution, the lexical resolution, the spatial matcher and
+     `held_term`.
+   - Greg's code also compares the origin digest of the term with that of
+     the stored record. The `CostSignedTerm` of the branch has no origin
+     (risk K12).
+7. *Holds at candidacy (F:367-368, decisions 125, 126 and 129).* The
+   participants hook puts the plan in `OwnerCommExtras.firing`.
+   `hold_shares` turns the plan into owner shares of
+   $`\mathit{bound} \times \mathit{price}_w`$, with no COMM part. One
+   allocation takes the share of the COMM and each hold, all or nothing. A
+   shortfall refuses the COMM, and the receive and the data stay stored.
+   Holds last until the run ends, and they only grow.
+   - For each purse $`w`$ the test is
+     $`\mathit{holds}_w + \mathit{draws}_w + \mathit{need}_w \le \mathit{budget}_w`$,
+     with the budget fixed at R (DR-139 item 16).
+   - Holds only grow, so the fit of the recorded COMMs does not depend on
+     their order. Replay checks each recorded COMM in its recorded order.
+   - *Amended on 2026-11-30.* DR-141 item 4 replaces the amount of a hold
+     share. The share of a holder with $`k`$ leaves has the usage
+     $`k \times \mathit{bound}`$ and the amount
+     $`k \times \mathit{bound} \times \mathit{price}_w`$. So each purse of
+     the holder holds $`\mathit{bound} \times \mathit{price}_w`$: one
+     purse, each atom of a compound, or the funded joint wallet of a
+     compound once (F:296, F:368). Before the amendment the atoms of a
+     compound split the share, and a bound that the leaves did not divide
+     refused the COMM.
+8. *The firing scope (F:369, F:375, F:383, decision 132).* When
+   `firing_plan` gives a plan, dispatch runs the body inside a firing scope
+   (`run_in_firing`). Every task that the body spawns inherits the scope. A
+   charge that owner purses pay exhausts the firing when a purse is not a
+   holder. Otherwise the charge adds to `used` and to the draws of each
+   purse, and the draws stay pending.
+   - The firing is exhausted when `used` passes the bound, or when a draw
+     passes its hold. A charge that the holds cannot cover exhausts the
+     firing too (B2-1).
+   - Within the bound, the pending draws move to the owner ledger of the
+     run at the finish. The deferred operations then run outside the scope.
+   - Exhausted: the pending draws are discarded, and the payer is debited
+     the bound at its price. Every later charge in the scope fails, and the
+     deferred operations are dropped.
+   - The scope returns `FiringExhausted`, class User, which fails the whole
+     run (F:375, decision 132). The outcome of the run is
+     `FiringExhausted`, and the deployment pays its commitment.
+   - A firing waits for every task that inherited its scope before it
+     finishes. `FiringScope::id` and `firing_step` give one step for each
+     firing.
+   - The scope carries the index of the COMM attempt that opened it
+     (R3-8). That index is the scope flag of every attempt in the scope. A
+     firing with no recorded COMM attempt, as in the close, has no index
+     and records no flag. A COMM recorded as a retry cannot open a scope.
+     `comm_scope` treats a retry link, or the precharge link of an
+     introduction, as an invariant violation.
+   - The id of a close firing is
+     $`\mathrm{Blake2b256}(\texttt{"f1r3node:firing:v1"} \,\|\, \mathit{merged\_rand})`$,
+     over the merged random state of the dispatch. Two firings can have one
+     id, so the record compares firings as a sorted multiset.
+   - Replay checks the verdict of each firing against its hold view (B2,
+     `check_firing_verdict`). A different verdict is
+     `NativeReplayError::FiringVerdict`, and a different scope flag is
+     `NativeReplayError::Scope`.
+   - Before this rule, the run of R-14 returned `Ok` with an owner debit of
+     15,575 over the bound. Now that run is `FiringExhausted`, with a debit
+     of at most the bound times the price, and replay agrees with play.
+   - *Amended on 2026-11-30.* DR-141 item 3 sets the usage that a charge
+     adds to `used`: its owner usage with each region counted once
+     (`priced_once_usage`), in play and in the fold. A firing under a seal
+     of several leaves thus counts its work once against its bound (F:365),
+     and each atom pays the full charge through its draw (F:296). Before
+     the amendment the usage counted each leaf, so the work 3 exhausted a
+     firing of the bound 4 under a seal of two leaves.
+9. *Buffering (F:385).* Inside a scope, produce and consume leave the tuple
+   space alone. They charge the introduction bytes of the operation at
+   once, inside the scope. Each one pushes a deferred operation that later
+   runs as already charged. Introduction tag 3 (`Precharged`) names the
+   deferral row, so the second introduction charge is skipped. No COMM
+   happens inside a scope.
+   - So the `used` of a firing is the stored bytes that its body
+     introduces.
+   - *Amended on 2026-11-30.* The `used` of a firing also counts the store
+     charges of stack payments in its scope. Each such charge records the
+     scope flag of the firing (`NativeBudgetAttempt::scope`). The test
+     `stack_payment_in_scope_records_its_firing` (`stack_payments.rs`)
+     checks that the fold charges the firing for the payment and the
+     precharge of its deferred send.
+   - The deferred operations spawn in parallel, and their errors are
+     drained with no cut (OQ16). A sequential order stalls when an earlier
+     operation waits for a later one.
+   - Stack payments stay inline, as in Greg's code (S2, option b). A scope
+     flag marks each attempt under a firing.
+   - In `rspace++`, `observe_deferral`, `defer_with_authority` and
+     `finish_deferral` carry a deferral. A granted deferral precharge
+     completes only with `Deferred { firing }`.
+   - Exhaustion drops the deferred operations: "a firing over its bound
+     does no operations" (FX-19).
+10. *Firings set off by the close (F:413, decisions 109, 119 and 134).* The
+    close runs in owner-only mode with its close budgets (DR-139 item 20).
+    A firing that the close sets off is held, bounded and buffered like any
+    other firing. `RuntimeBudget::take_close_firings` collects each close
+    firing with its usage when it finishes (R-10). Record tag 22 holds
+    them.
+    - Risk K15: a firing that the close sets off and that exceeds its bound
+      fails the close, and the block is void (decision 134, F:413). The
+      envelope that stored the firing pays nothing.
+    - Greg's engine drops every envelope of a block whose close failed
+      (`release_voided`). F:413 returns them to the pool. The papers do not
+      settle which rule applies.
+11. *The record of a firing (F:383).* A run under a limit has at most one
+    run row, and the row can be truncated. Each attempt under a firing has
+    a scope flag. Completion 4 follows only a granted introduction. Its
+    firing index counts in the evidence limits (DR-139 item 21). Replay
+    computes each firing again and rejects a record that differs (F:383).
+    - Close firings go in block record tag 22, as a sorted multiset.
+    - For a deferral row whose introduction is a retry, the firing index
+      is below the `fresh_before` of the retry.
+12. *Stack safety (K13).* `rev_stack/region.rs` walks the owners of a term
+    with an explicit work stack, in the order of the recursive walk. It
+    keeps the static signature of each resolved owner.
+
+**Consequences.**
+
+- A declared limit runs. A program that the normalizer refused with
+  `DeclaredFiringLimitUnsupported` now runs.
+- A filled seal stores its limit, so a seal has more stored bytes. The
+  estimate counts a `u64::MAX` limit (`region_field_bytes`), so it stays an
+  upper bound.
+- A firing that exceeds its bound fails its whole run (F:375). The run pays
+  its commitment, and the payer of the firing pays the bound.
+- The owner pays the work of its stored code, up to the bound of each
+  firing. The run of R-14 no longer debits its owner over the bound.
+- The intermittent PoS failure is gone (R-1). The PoS test passes in 10 of
+  10 repeated runs, against 3 of 10 before.
+
+**Verification.**
+
+- *Amends DR-139.* `FiringLimit.tla` (M7, with the holders and rule B1)
+  checks 2,270,924 distinct states with no error. `ChargeUnheldWallet`,
+  `OuterOwnerPaysBound`, `NoRevCheck`, `HighestRegionLimit`,
+  `FirstRegionLimit` and `UnitRegionCounts` refute their targets. The four
+  controls of DR-139 refute their targets too.
+- `HighestRegionLimit` also refutes the stronger invariant, because a
+  charge never exceeds its bound. `FiringLimit.v` proves 76 results closed
+  under the global context, and the TLA+ gate passes 11 of 11.
+- `NativeFiringRecord.tla` (model 6.3, items 8, 9 and 11) checks 1,994,816
+  distinct states with no error. Each of 19 controls refutes only its
+  target. `ScopeNeverCharged` refutes `FiringBoundsOwnerCharges`.
+  `NativeFiringRecord.v` proves 22 results closed under the global context,
+  and the TLA+ gate passes 21 of 21.
+- `ResidueRestoreRegistration.tla` and `SystemResidueFiringLimit.v`
+  (item 4, R-1): `ResidueRestoreRegistrationCodeUnsafe` and
+  `ResidueRestoreRegistrationReducerLimitUnsafe` refute
+  `RestoreKeepsTheSendAuthority`. `ResidueRestoreRegistrationOrderWitness`
+  refutes `NoCleanCompletedPeek`. The TLA+ gate passes 5 of 5. The seven queried
+  results of `SystemResidueFiringLimit.v` are closed under the global
+  context.
+- Tests of the fill (item 3) pass:
+  `a_run_carries_the_signed_phlo_limit_of_its_deployment`,
+  `a_later_run_replaces_the_signed_phlo_limit_of_an_earlier_run`,
+  `the_close_carries_no_signed_phlo_limit`,
+  `a_token_reset_clears_the_signed_phlo_limit`,
+  `a_run_fills_its_seals_with_the_signed_phlo_limit` and
+  `play_and_replay_store_the_same_filled_seals`.
+- Tests of the scope (item 8) pass:
+  `a_firing_waits_for_every_task_that_inherited_its_scope`,
+  `the_waiter_of_a_firing_hands_its_count_to_the_last_task`,
+  `a_cancelled_wait_counts_its_waiter_again_once`,
+  `firing_exhaust_exhausts_the_fold_state_and_drops_its_draws` and
+  `exhausting_a_scope_refuses_later_charges_and_finishes_exhausted`.
+- Tests of the scope id (item 8, R3-8) pass:
+  `a_scope_carries_the_index_of_the_comm_attempt_that_opened_it` and
+  `a_comm_recorded_as_a_retry_cannot_open_a_scope`. Model 6.3 has no COMM
+  retries, so it does not check this rule.
+- Tests of the buffering (item 9) pass:
+  `deferred_operations_run_in_parallel_so_one_that_waits_for_a_later_one_ends`,
+  `deferred_operation_errors_are_drained_with_no_cut`,
+  `a_firing_run_finishes_after_its_inherited_tasks_then_spawns_its_deferred_operations`
+  and `an_exhausted_firing_run_fails_once_and_drops_its_deferred_operations`.
+  The control
+  `sequential_deferred_operations_never_end_when_one_waits_for_a_later_one`
+  passes.
+- Tests of the close firings (item 10) pass:
+  `a_close_firing_is_collected_with_its_usage_when_it_finishes`,
+  `a_close_firing_id_hashes_the_domain_and_the_merged_random_state`,
+  `a_close_fired_firing_is_collected_alike_in_play_and_replay`,
+  `the_close_keeps_its_firings_as_a_sorted_multiset` and
+  `a_continuation_sealed_by_its_owner_and_fired_in_the_close_is_tag_22_in_play_and_replay`.
+- Tests of the owner charge in a firing (item 8) pass:
+  `r14_the_owner_pays_the_body_and_the_firing_exhausts_at_bound_1`,
+  `control_covered_bound_the_owner_pays_within_its_firing`,
+  `o9_casper_share_covered_bound_the_owner_draws_at_most_its_share` and
+  `o9_declared_bound_the_owner_draws_at_most_its_share`.
+- The guards `resolved_payer_regions_of_comms_reach_no_firing_limit_reader`
+  and `resolved_payer_regions_of_owner_comms_reach_no_firing_limit_reader`
+  pass (item 4).
+- Tests of the record (items 8, 9 and 11) pass:
+  `fold_routes_in_scope_charges_to_the_hold_view`,
+  `persistent_identity_deferred_twice_ties_run_rows_by_tag_3`,
+  `retry_precharge_is_accepted_when_its_firing_is_within`,
+  `two_run_rows_for_one_deferral_are_rejected`,
+  `run_row_naming_a_non_deferral_row_is_rejected` and
+  `run_row_precharged_link_charges_once`.
+- More tests of the record pass:
+  `journal_rejects_a_run_row_for_an_exhausted_firing`,
+  `journal_rejects_a_missing_run_row_for_a_within_firing`,
+  `replay_rejects_a_scope_flag_differing_from_the_live_scope`,
+  `run_row_under_a_later_limit_is_accepted`,
+  `truncated_run_row_under_a_limit_is_accepted`,
+  `refused_deferral_precharge_is_an_ordinary_truncated_row` and
+  `replay_follows_recorded_scope_verdicts`.
+- On 2026-11-28 the full `rholang` and `rspace++` suites passed 5,034 of
+  5,034 tests (77 skipped) with the wiring of step 6, and the doctests
+  passed.
+- The follow-up of step 6 adds two tests that waited on B2, three replay
+  tests of OQ16 and three controls of model 6.1 (K3-1). Each run number
+  below names a local build log of step 6, which is not in the repository.
+  All runs are release builds.
+  - `stack_payment_in_scope_records_its_firing` passes (run 49). Each of
+    the two store charges of a stack payment in a firing carries the scope
+    flag. The fold charges the firing these charges and the precharge of
+    the deferred send, and replay reproduces play. With the two flags
+    cleared, replay rejects the record (`NativeReplayError::Scope`).
+  - `exhausted_firing_with_a_stack_payment_fails_and_discards_its_moves`
+    passes (run 49), with the journal open and with it closed. Let $`t`$
+    be the payment plus the precharge in a run under a covering bound.
+    Under the bound $`t`$, the fold charges the firing exactly $`t`$, and
+    the firing ends within its bound. Under the bound $`t - 1`$, play and
+    replay end in `FiringExhausted`, although the precharge alone fits.
+    The payment moves REV inline, and the revert of the caller then leaves
+    the wallets as they were.
+  - `deferred_ops_errors_are_drained_with_no_cut` passes (runs 42, 43 and
+    49). The firing defers three produces, and the receives of two of them
+    fail. Play and replay report both failures in one order, and the datum
+    of the third produce stays.
+  - `deferred_ops_spawn_in_parallel_replay_does_not_stall` passes (runs
+    42, 43 and 49). A produce or a consume never waits, so no program fixes
+    the order in which two deferred operations finish. In the shape that
+    the test needs, the run row of a later deferral precedes the run row of
+    an earlier one. The test plays 7 rounds on 1 worker, replays each
+    round, and requires the shape at least once.
+    - On 1 worker the shape occurred in 200 of 200 measured rounds (run 42,
+      the ignored test `measure_out_of_order_deferred_runs`). Let $`p`$ be
+      its rate there. The one-sided 99.9% lower bound of Clopper and
+      Pearson for $`p`$ is $`p_{L} = 0.001^{1/200} = 0.966`$
+      ([doi:10.1093/biomet/26.4.404](https://doi.org/10.1093/biomet/26.4.404)).
+    - So, at that confidence, the probability that all 7 rounds miss the
+      shape is at most $`(1-p_{L})^{7} = 5.2 \times 10^{-11}`$. A vacuous
+      run must have a probability below $`10^{-9}`$, and 6 rounds give
+      $`1.5 \times 10^{-9}`$.
+  - `sequential_deferred_runs_stall_native_replay`, the negative control,
+    passes (runs 42, 43 and 49). On the shaped records, a replay that runs
+    the deferred operations one at a time, in the order of their
+    deferrals, ends in `NativeReplayError::Stalled`. The parallel replay of
+    the same records passes, so the sequential order alone causes the
+    stall. A test-only switch selects the sequential order, and production
+    builds do not have it.
+  - The three controls of K3-1 bind the potential parts of model 6.1, and
+    they pass (run 52). Each test fails on a copy of the tree with the
+    defect of its control, and it passes on the copy with the other
+    defect.
+    - `a_denied_attempt_binds_no_bytes_toward_a_later_limit` binds
+      `HonestLimitAccepted` and fails under `PotentialOnDenial` (run 54).
+    - `replay_judges_a_refusal_with_the_bindings_in_record_order` binds
+      `HonestLimitAccepted` and fails under `BindingsOutOfOrder` (run 51).
+    - `a_forged_limit_on_an_attempt_that_the_bound_prefix_lets_fit_is_rejected`
+      binds `ForgedLimitRejected` and fails under `BindingsOutOfOrder`
+      (run 51).
+  - After the follow-up, the nextest of `rholang` and `rspace++` passed
+    5,070 of 5,070 tests, with 78 skipped (run 52). These are the 5,062
+    tests of DR-139 and the 8 new tests, and the 78 skipped tests include
+    the ignored measurement. The doctests passed: `rholang` 2 passed and 1
+    ignored, `rspace++` 0 passed and 1 ignored (run 53).
+
+**Cross-refs.** DR-101, DR-114, DR-131, DR-132, DR-138, DR-139. Greg's
+decisions [FX-19](../../rev-stacks/decisions/FX-19.md) and
+[FX-21](../../rev-stacks/decisions/FX-21.md). The step-5 design and the
+recording-format design are local artifacts in pgmcp (epic
+`cost-dev-merge-20261118`) and are not in the repository.
+
+*Added on 2026-11-29:* The implementation guide describes the code of step 6
+in [The declared limit of a firing](cost-accounting-impl/firing-declared-limit.md).
+
+## DR-141 — The run bound and the firing bound count each region once (R-17)
+
+**Status.** Decided for epic `cost-dev-merge-20261118`, in the `ca-canary`
+merge of 2026-11-30. Arbitration verdict B'' of 2026-11-30 decides it. The
+verdict is a local artifact in pgmcp (item
+`r-17-run-limit-counts-a-compound-client-lane-once-per-signature-leaf-not-once-per-wallet-091f71`)
+and is not in the repository. This record amends item 13 of DR-135 and items
+7 and 8 of DR-140.
+
+**Terms.**
+
+- *Leaves*: the units of a signature (`signature_leaf_units`). One signature
+  has one leaf, and a compound has one leaf for each of its atoms.
+- *Count once*: the usage of a region without its leaves,
+  `weight * quantity`. The meter multiplies the usage of each region by its
+  leaves, `weight * leaves * quantity`.
+- *Commitment*: the bound $`\Delta`$ that the gate commits against each
+  wallet of a deployment (F:329).
+
+**Context.**
+
+- A compound seal does not split the charge. Under
+  $`\langle P \rangle_{s_1 \otimes s_2}`$, the wallets at $`s_1`$ and at
+  $`s_2`$ each pay the full charge for the work of $`P`$ (F:296).
+- The gate commits $`\Delta`$ against each wallet, and the run's limit equals
+  the commitment (F:329). The seal bounds each firing of $`P`$ by $`n`$ phlo
+  (F:365), and the bound is held against the wallet of its owner (F:368).
+- Before this record the meter compared the usage of each leaf with the
+  bound. A lane of two leaves whose work was $`\Delta`$ used $`2\Delta`$, so
+  the bound refused it, although each wallet paid $`\Delta`$, within its
+  commitment. A probe showed it at the bound 30: a lane of one leaf passed
+  at the work 30, and a lane of two leaves got `BoundExceeded`.
+- A firing had the same defect. It counted the usage of each leaf against its
+  bound, and its hold share had the usage $`b`$ for every holder. So the atoms
+  of a compound holder split the hold, and a bound that did not divide by the
+  leaves refused the COMM.
+
+**Decision.**
+
+1. *The run bound counts each region once.* The caller's part of a charge
+   (DR-135 item 13) is the usage of the charge counted once, minus the usage
+   counted once of its owner shares at a price of 1 or more.
+   - `PreparedNativePhloCharge::once_usage` is the usage counted once, and
+     `OwnerCharge::priced_once_usage` is the owner usage counted once.
+   - Play (`NativePhloReservation::reserve_with_owner_usage`) and the replay
+     fold (`budget_trace.rs`) use them, so play and replay grant and deny the
+     same attempts.
+   - The total usage `used`, $`\kappa`$ (`native_kappa`, record tags 16 and
+     20) and the identity of the run do not change. Each counts each leaf.
+2. *$`\kappa`$ can be more than $`\Delta`$.* For a lane of several leaves,
+   $`\kappa`$ sums the phlo of each wallet. Each wallet stays within its
+   commitment.
+3. *A firing counts its work once (amends DR-140 item 8).* The usage of a
+   charge in a firing scope is `OwnerCharge::priced_once_usage`, in play's
+   recorder and in the fold. Replay's live scope takes the step of the fold.
+4. *Each purse of a holder holds the whole bound (amends DR-140 item 7).*
+   The hold share of a holder $`v`$ with $`k_{v}`$ leaves has the usage
+   $`k_{v} \cdot b`$ and the amount $`k_{v} \cdot b \cdot p_{v}`$. So each
+   atom of a compound, or its funded joint wallet once, holds
+   $`b \cdot p_{v}`$. An exhausted compound payer pays the whole bound from
+   each atom.
+5. *Multiplicity.* The gate and settlement count a repeated component of a
+   lane once (`gate.rs`; `paying_owners` in `region.rs`). So the R-17
+   theorems take a multiplicity of at most 1 (`client_usage_within_once`).
+   Read literally, r28:643 and r28:651 give each component its own payment
+   and its own commitment entry. The gate theorems of round 3 and DR-139
+   item 22 model that reading. The rule of this record is sound under each
+   reading while the gate and settlement agree, so the merge keeps the
+   count once of the code. The literal reading goes to the author of the
+   papers as a note, and pgmcp records it (epic
+   `followup-cost-dev-merge-20261118-deferred`).
+
+**Consequences.**
+
+- A lane of $`k`$ leaves can do the work $`\Delta`$. Each of its wallets pays
+  at most $`\Delta`$ times the price.
+- A firing of the bound $`b`$ under a seal of $`k`$ leaves can do the work
+  $`b`$, and each atom holds and pays at most $`b \cdot p_{v}`$.
+- With one leaf nothing changes: the count once is the count of each leaf.
+- The estimate of the gate keeps its leaves. It may be loose, but it is
+  never too low (F:329; `ClosedDemandBound.units_applied_once`).
+
+**Verification.**
+
+- Models, model first:
+  - `FirstComeGate.v`: `client_usage_within_once`, the premises of
+    `client_charge_within_share` and `client_charge_within_reservation`, and
+    the controls `nc_per_leaf_count_refuses_a_run_within_every_wallet_commitment`
+    and `nc_repeated_payer_charge_exceeds_a_once_commitment`.
+  - `WalletOutflowAdmission.v`: the premises of `charged_from_lanes`.
+  - `LocatedAuthoritySettlement.v`, section S11: `bound_usage`,
+    `caller_run_each_payer_within_limit`,
+    `caller_run_total_work_bounded` and the control
+    `nc_units_multiplied_count_refuses_a_run_within_every_commitment`.
+  - `FiringLimit.v`, Part E: `an_atom_pays_within_its_hold`,
+    `a_firing_within_its_bound_completes`, `each_atom_pays_the_full_charge`,
+    `one_leaf_runs_as_before`, and three controls.
+  - `CommRowAttribution.tla` and `FiringLimit.tla` state their scope: one
+    leaf, or one wallet for each holder. SANY parses both.
+  - The proofs gate passes in its cost-accounting mode with no axiom, with
+    296 modules and 3,935 closed assumption queries.
+- Tests:
+  - `a_two_leaf_client_lane_counts_its_work_once_against_the_bound` keeps
+    the case of the probe for item 1. The probe failed on the tree before
+    the change.
+  - `each_purse_of_a_compound_holder_holds_the_whole_bound` (item 4) and
+    `a_two_leaf_firing_counts_its_work_once_against_its_bound` (items 3 and
+    4) failed on the tree before the change. Of 131 tests, 129 passed, and
+    the two failures were these tests. After item 4 alone, only the second
+    test failed: the work 3 was refused by the bound 4.
+  - Six tests changed to the rule. They are the oracle and the loom test of
+    the execution meter, the parallel acceptance and the history refinement
+    of the native runtime, the funding replay fixture, and
+    `hold_shares_take_the_funded_bit_of_owner_shares`.
+  - Tests added by this record pass. In the rholang suite,
+    `play_and_the_replay_fold_agree_on_a_two_leaf_lane_at_the_bound`: under
+    the bound 30, play and the fold of replay grant a lane of two leaves at
+    the work 30, and they refuse it at the work 31. In the casper suite,
+    `each_component_of_a_compound_pays_the_full_charge` and
+    `each_component_of_an_exhausted_compound_pays_its_whole_commitment`. At
+    the limit 2,685, which is the work of the run counted once, the run
+    completes. Each component pays 2,685 phlo, within its commitment, and
+    $`\kappa`$ is 5,370. At the limit 2,684 the run is exhausted, and each
+    component pays its whole commitment (r28:699-700).
+  - Calibration (decision O-3). Five tests of the casper suite sign the work
+    of their runs, counted once. Each limit is the least limit at which the
+    run completes, and each measured run gave the same value. The limits are
+    2,685 phlo for a compound that each component pays and for a compound
+    that a funded joint wallet pays, 3,389 phlo for the spend of a joint
+    wallet, 1,906 phlo for a stack under the seal of a cosigner, and 5,121
+    phlo for the lollipop and for its layers. The spend names the address of
+    its payee, so its work is 3,389 phlo for an address of 54 characters and
+    3,387 phlo for an address of 53 characters. Before this record the
+    limits were 1,000 phlo, and 5,000 phlo for the lollipop. Each was less
+    than the work of its run.
+  - The rholang suite passes 4,382 of 4,382 tests (71 skipped), and the
+    doctests pass (2 passed, 1 ignored). The test of play and the fold and
+    a change of format came after that run, and then the 548 tests of the
+    changed modules pass. On 2026-11-30 the v6 module of the casper suite
+    passes 278 of 283 tests. The five failures are the tests of R-18
+    (three), R-19 and R-21, which wait for their own arbitration.
+
+**Cross-refs.** DR-135, DR-139, DR-140. FX-21.
+
+## DR-142 — On protocol 6 the deploy register reads the persisted statuses (D2)
+
+**Status.** Decided for epic `cost-dev-merge-20261118`, in the `ca-canary`
+merge of 2026-11-30. The arbitration verdict of 2026-11-30 decides it
+(section 2, "accept with changes"). The verdict is a local artifact in pgmcp
+(item
+`d2-on-protocol-6-a-deploy-in-a-block-off-the-main-parent-chain-never-reaches-finalized-b0df20`)
+and is not in the repository. This record amends FX-17 for protocol 6. The
+legacy shard keeps FX-17.
+
+**Terms.**
+
+- *Envelope*: an offered deployment of protocol 6. The register and the
+  engine key it by its `DeployIdV6`.
+- *Persisted status*: the first status that the protocol-6 engine stores for
+  an envelope (`first_status`). The status is *Included* at a position, or
+  *Discarded*. The store keeps the first status and does not overwrite it.
+- *Position*: the index of a block in the linear order of the engine
+  (`position_of`).
+- *Anchor*: the block at height 0 of the canonical order of the engine
+  (`anchor`). It is the genesis block, or the block from which a restored
+  node started.
+- *Basis*: the block at which the register decides the bound,
+  `floor_of_block(LFB)`.
+- *Closure*: $`\mathrm{cl}(m)`$ is the block $`m`$ and all its ancestors.
+
+**Context.**
+
+- On protocol 6 the linearizer executes $`\mathrm{cl}(m)`$ for each block
+  $`m`$ of the main chain. So the engine also executes a block that only a
+  secondary parent reaches, and its envelopes run.
+- Before this record the register walked only the `merge_base` chain. It did
+  not visit a carrier that only a secondary parent reaches. When the basis
+  passed the bound, the register wrote Expired for an envelope that ran. The
+  test `a_deploy_finalizes_from_a_carrier_the_spine_never_holds` shows it. In
+  the run before the change, node 0 wrote Expired at round 58.
+- The engine stores the first status of each envelope when it executes a
+  block. The gate refuses an envelope that has an earlier status inside its
+  validity window (`AlreadyIncluded` or `Discarded`). So the first status
+  tells whether the envelope ran, and where.
+- The unrun registry of `block_facts` is in memory. After a restart it is
+  empty, so it cannot answer for the blocks that the node executed before the
+  restart.
+
+**Decision.**
+
+1. *The persisted status answers (verdict change 1).* On protocol 6 the
+   register writes Finalized when one of these conditions is true:
+   - The first status is Included at a position at or below the position of
+     the LFB.
+   - The genesis anchor carried the envelope, and its run did not fail.
+2. *Pending.* The register keeps the row Pending when one of these
+   conditions is true:
+   - The first status is Included at a position above the position of the
+     LFB.
+   - The envelope has no status, and its `valid_after` is below the height
+     of the anchor. A restored node does not hold the statuses below its
+     anchor.
+   - The LFB or the anchor has no position.
+3. *Expired.* In all other cases the envelope has no Included status. Then
+   the bound decides against the basis, as on the legacy shard. The basis
+   stays `floor_of_block(LFB)` (question 4).
+4. *No walk and no memo (question 1, option M-a).* On protocol 6 the register
+   does not walk a lineage and does not use `LineageMemo`. The legacy walk and
+   the memo do not change. The register registers no records at start
+   (question 2). No consensus rule changes for late side chains (option R2 is
+   not chosen).
+5. *Premise P-late (question 3, option R1 as restated).* Expired is safe
+   under this premise. When the basis is above the decision height, no carrier
+   outside $`\mathrm{cl}(\mathit{basis})`$ enters $`\mathrm{cl}(L)`$ for a
+   later LFB $`L`$. In other words, each carrier that the node does not hold
+   yet has a height at or below $`\mathit{valid\_after} + \mathit{lifespan}`$.
+   Validation bounds the floor of a block, not its height. So P-late is a
+   premise, not a property that the code proves.
+
+The code: the trait `EnvelopeStatuses` and the function `status_answer` in
+`deploy_lifecycle.rs`. `V6Engine` implements the trait. `settle` takes the
+statuses, and `finalization_runner.rs` passes the engine when the node runs
+protocol 6. `SettlePass::by_status` computes the answers, and `settle_row`
+uses them.
+
+**Consequences.**
+
+- An envelope whose carrier only a secondary parent reaches is Finalized
+  when the position of the LFB reaches the carrier.
+- An envelope with an Included status is never Expired. Above the LFB it
+  stays Pending.
+- A restart does not change an answer, because the statuses persist.
+- On protocol 6 a failed run reads Finalized. A body entry after the genesis
+  carries no result (`OfferedProcessedDeploy::ordered` sets
+  `is_failed: false`). So the register did not write Failed on protocol 6
+  before this record, and it does not write it now. The documentation of
+  `DeployFinalizationState` says so.
+- Known limit: when the floor lags, an envelope with a first status at block
+  $`b`$ can run again at a height of $`b + \mathit{lifespan}`$ or more. The
+  first status then names the earlier run. The rule is exact inside the
+  validity window only. pgmcp records the limit (epic
+  `followup-cost-dev-merge-20261118-deferred`).
+- These points do not change in this merge, and pgmcp records each one. FX-17
+  permits the node to prune statuses, and that is not safe with a late
+  carrier. Nothing prunes the unrun registry. The other callers of the lineage walk
+  (`block_creator.rs`, `floor_context.rs`, `interpreter_util.rs`) still use
+  `block_facts` and the registry.
+
+**Verification.**
+
+- Models, model first:
+  - `SettledStateWalk.v`: `status_finalized_iff_executed`,
+    `status_never_expires_an_executed_deploy`, `status_finalized_is_stable`,
+    `finalized_stays_finalized_on_a_later_lfb`, `expired_safe_under_p_late`,
+    `restored_anchor_closure_holds_no_carrier`,
+    `included_at_or_below_iff_ran_within_window`,
+    `records_up_to_are_the_closure` and `state_walk_exact_linearized`. The
+    controls are `main_parent_walk_misses_secondary_carrier`,
+    `expired_unsafe_without_p_late` and
+    `status_misses_a_run_outside_the_window`.
+  - `SettleWalkLinearized.tla`: the configurations `SettleWalkLinearized` and
+    `SettleWalkLinearizedFloorLag` keep `Inv_EmittedIsClosure`,
+    `Inv_PositionsFollowEmission`, `Inv_FinalizedIffExecuted` and
+    `Inv_NeverExpiredWhenExecuted`. The controls find their
+    counterexamples. In `SettleWalkLinearizedMainParentUnsafe` the
+    `merge_base` walk misses the secondary carrier. In
+    `SettleWalkLinearizedLateSideChainUnsafe` a late side chain needs P-late.
+    In `SettleWalkLinearizedFloorLagClosureUnsafe` a closure walk from a
+    floor that lags misses a carrier of the LFB.
+  - Sections 1 and 2 of `scripts/check-finalized-floor-ALL.sh` pass: 34 of 34
+    headline results with no axiom, the `coqchk` kernel check, and 9 of 9
+    TLA+ runs. Sections 3 to 8 check nothing that this record changes. They
+    run with the gates of the merge.
+- Tests:
+  - The 12 tests of `deploy_lifecycle::protocol_6_settle_tests` pass. They
+    include the property test
+    `finalized_exactly_when_a_run_within_its_window_lies_in_the_closure_of_the_lfb`
+    (64 cases). They also include controls for the legacy walk, a restored
+    anchor, an LFB without a position and an Included status above the LFB.
+  - The counterexample `a_deploy_finalizes_from_a_carrier_the_spine_never_holds`
+    passes. `private_carrier_must_not_strand_the_verdict_pending_forever` and
+    `deep_uncontested_win_must_finalize_never_expire` also pass.
+  - Of 38 tests, 38 pass: the 35 tests of `deploy_lifecycle` and the 3 tests
+    of `verdict_convergence_spec`. The 23 earlier tests of `deploy_lifecycle`
+    pass without change to their assertions.
+  - `cargo clippy --locked -p casper --all-targets` passes with
+    `-D warnings`. `rustfmt --check` passes on each changed file.
+
+**Cross-refs.** FX-17, DR-139, DR-141. CLAIM-DEPLOY-EXPIRY-001
+([deploy admission](../../claims/deploy-admission.md)) and CLAIM-FINALITY-001
+([settled-effect probe](../../claims/settled-effect-probe-equivalence.md)).
+
+## DR-143 — A COMM whose body is a kind stack has no transferee (R-18)
+
+**Status.** Decided for epic `cost-dev-merge-20261118`, in the `ca-canary`
+merge of 2026-12-01. The arbitration verdict of 2026-11-30 decides it
+(section 1, "accept with changes", option R18-a). The verdict is a local
+artifact in pgmcp (item
+`r-18-no-comm-for-a-stack-signed-with-a-received-kind-name-0ff5ac`) and is
+not in the repository. This record adds one case to the transferee test of
+DR-135. It amends no item.
+
+**Terms.**
+
+- *Kind*: a token kind. Its name is an unforgeable name (`GPrivate`). The
+  contract that issues the kind holds that name (r28:676).
+- *Kind signature*: a signature element that names a kind. It is the name of
+  the kind, or the read-only bundle of that name (`bundle0`), as `stack_kind`
+  reads it. A stack under the name mints, and a stack under the bundle
+  transfers (F:502).
+- *Kind stack*: a stack body whose signature names a kind
+  (`signature_names_a_kind`), as in `{% s :: () %}[k]`.
+- *Nested kind form*: a kind stack inside the seal of its writer, as in
+  `{% {% s :: () %}[kind] %}[d]`.
+- *Transferee test* (A5): the test of DR-135 for a COMM whose continuation
+  body is one signed term. The body runs for its signer, so the signer must
+  keep a positive budget after the COMM (`transferee_funded`). The
+  *transferee* is the purse of that signer (`comm_transferee`).
+
+**Context.**
+
+- `comm_transferee` takes the transferee from the signature of the body.
+  After the substitution of the signature and the test for Unit and the
+  client lanes, it returns the located purse of the signature. Before this
+  record it had no test for a stack body.
+- For a kind signature, that purse is wrong in both forms:
+  - The read-only bundle has no owner (`name_owner`). So the transferee is a
+    signer that anyone can forge (`Some(None)`).
+  - The name of the kind gives one unlisted purse. In play its budget is 0
+    (DR-135, SA8).
+- `transferee_funded` refuses both forms. So the owner funding refused the
+  COMM as a shortfall, and the continuation stayed in the tuple space.
+- The reducer runs the same body in another way (`eval_cost_signed_term`).
+  For a kind stack it checks only the payer part of the signature, as the
+  writer. It opens no region, and it runs the mint or the transfer
+  (`mint_stacks`, `pay_stacks_from`) for the incoming authority. Only a
+  signature with no kind reaches the owner check and opens a region at its
+  region price.
+- `own_seal` (`firing.rs`) gives no seal for any stack body, before it calls
+  `comm_transferee`.
+- The probes of the investigation on the tree before this record show the
+  defect:
+  - A kind give, simple or nested, got a forgeable transferee and a
+    shortfall. No unit moved.
+  - A stack under the name of its kind got one unlisted purse and a
+    shortfall. The probe minted no unit.
+  - In Mallory's deployment, a nested kind form named the deployer id of
+    Alice as its payer. The run completed, and Alice drew (1, 837).
+- The defect needs no received name (an inference of the verdict). Every
+  call to a persistent contract that mints failed, for example
+  `for (x <= @"mint") { {% x :: () %}[k] }` with `k` bound by `new`. The test
+  `a_persistent_minting_contract_mints_when_another_deployer_calls_it`
+  confirms it.
+
+**Spec basis.**
+
+- F:502 (decision 42): "A stack signed with a kind's name mints; signed with
+  a read-only bundle of it, transfers."
+- r28:676 (decision 42): "signed with the kind's name it is a mint, which
+  only the holder of the name can write; signed with a read-only bundle of
+  the name it is a transfer from the writer's stack of that kind"
+- r28:675: "A stack literal `s :: S` of REV is a native transfer from the
+  writer's wallet onto the signature channel, never a mint."
+- F:204: "The seal draws on the wallet at $`s`$; that wallet is the purse
+  every charge under $`s`$ is taken from."
+- The premise of the transferee test, in the documentation of
+  `comm_transferee` before this record (DR-135, step S5): "When the body of
+  `continuation` is one signed term, the body runs for its signer, and the
+  signer must keep a positive budget after the COMM."
+
+The verdict reads these rules as follows. On a stack, a kind signature is
+the authority to mint, or the kind of a transfer. It names no wallet that
+pays. So the body does not run for that signature. It runs for the context,
+as the reducer already does. So the transferee test has no transferee for a
+kind stack.
+
+**Decision.**
+
+1. *A kind stack has no transferee (option R18-a).* `comm_transferee` gives
+   no transferee when the body is a kind stack. The test comes after the
+   substitution of the signature, and before the test for Unit and the
+   client lanes.
+2. *One shared predicate.* `signature_names_a_kind` (`rev_stack/kind.rs`)
+   decides whether a signature names a kind. The kind split of the reducer
+   (`split_kind`) and `comm_transferee` both use it. So the transferee test
+   and the kind branch of the reducer cannot drift apart.
+3. *Other bodies keep their transferee.* A REV stack has no kind, so it
+   opens the region of its seal, and that seal pays (F:204, r28:675). A
+   signed body that is not a stack also keeps its transferee.
+4. *Documentation.* The documentation of `comm_transferee` gives the new case
+   and its reason: no region opens (decision 42). The documentation of
+   `own_seal` says why it skips every stack body, while the transferee test
+   skips only kind stacks.
+
+The code (lane R3F, 2026-12-01), under `rholang/src/rust/interpreter/`:
+
+- `signature_names_a_kind` (`accounting/rev_stack/kind.rs:95-106`).
+  Before: none. After: a public predicate, true when the signature, or an
+  element of a compound signature, is the kind of a stack (`stack_kind`).
+- `split_kind` (`reduce.rs:451-484`). Before: its partition (:464) tested
+  `stack_kind(element).is_some()`. After: it uses `signature_names_a_kind`,
+  with the same split, because `sort_signature` flattens compounds.
+- `comm_transferee` (`accounting/owner_funding.rs:4817-4858`). Before: a
+  stack body took its kind signature as the transferee, and
+  `transferee_funded` (:1904-1918) refused the COMM. After: it gives
+  `Ok(None)` for a stack body whose substituted signature names a kind
+  (:4847-4851), before the test for Unit and the client lanes.
+- The documentation of `comm_transferee` (:4792-4816). After: it gives this
+  case and its reason, that no region opens (F:502, decision 42).
+- `own_seal` (`accounting/firing.rs:410-437`). Its code does not change,
+  and it skips every stack body. After: a paragraph of its documentation
+  (:401-409) says why the transferee test skips only kind stacks.
+- No probe name of the investigation is in the tree. A search of
+  `rholang/src`, `casper/src`, `casper/tests`, `formal` and `docs` for the
+  probe prefixes of lane S5-R finds no file.
+
+**Rejected alternatives.**
+
+1. *The kind signature as the transferee (the rule before this record).* Its
+   purse is forgeable or has the budget 0. So the transferee test refuses
+   every kind mint and every kind transfer in a COMM body.
+2. *No transferee test for any stack (the wider rule of `own_seal`).* A REV
+   stack under an unfunded seal then passes the test, while its region
+   draws on that seal.
+3. *A predicate of its own in `comm_transferee`, as in the probe.* Two
+   predicates can drift apart, so the verdict requires one shared
+   predicate.
+
+**Consequences.**
+
+- The change is visible to consensus, and decision 42 requires it. A COMM
+  whose body is a kind stack changes from a refused row to a granted row
+  with its kind moves. Its owner log loses the read of the transferee, and
+  the post-state changes. No other COMM changes.
+- There is no bypass. The context still pays for the COMM and for the bytes
+  of the stack. A named writer must still pass the owner check. In the probe
+  of Mallory's nested kind form, the owner check now refuses the run
+  (`UserFailure`), and Alice keeps her 3 units.
+- Residual (e) of DR-139 item 14 (the restoration bytes of R9) shows in
+  more runs. In the probe of Mallory's nested kind form, Alice now draws
+  (2, 1,643), not (1, 837), because the inner peek of her datum now fires.
+  The residual is not new. Any peek whose body is not a kind stack already
+  makes the owner of the datum pay these bytes (an inference of the
+  verdict). F:288 states the rule for it, and a later ruling decides it
+  (DR-139 item 14 (m)).
+
+**Residuals.**
+
+- The outer seal of the nested kind form opens no region, in the reducer
+  and in the transferee test. F:204 says that a seal draws on its wallet.
+  So the sealer can owe the charges under the outer seal (an inference of
+  the verdict). This point is outside this record, and this record does not
+  decide it.
+
+**Verification.**
+
+- Models, model first (lane K4, 2026-11-30):
+  - `TokenConservation.v`, section 8, models how the transferee test picks
+    its transferee. `signature_names_a_kind`, `split_kind_elements`,
+    `opens_region` and `transferee_of` model the shared predicate, the kind
+    split of the reducer, the region that a body opens, and this record.
+  - It proves `transferee_is_the_purse_of_the_opened_region`: the transferee
+    is the purse of the region that the body opens. It also proves
+    `kind_stack_has_no_transferee`, `rev_stack_keeps_its_transferee` and
+    `signed_body_keeps_its_transferee`.
+  - Two controls refute the wrong rules.
+    `nc_kind_signature_refuses_every_kind_stack` takes the kind signature as
+    the transferee, and its counterexample is a mint under one private name.
+    `nc_every_stack_skipped_passes_an_unfunded_rev_stack` skips the test for
+    every stack, and its counterexample is a REV stack under one key.
+  - The six results close with no axiom. The proofs gate prints their
+    assumptions (`scripts/check-cost-accounted-rho-proofs.sh:4505-4514`).
+    `formal/rocq/cost_accounted_rho/PROOF_ARTIFACTS.md` states them
+    (line 98).
+  - The earlier results of the transferee test stay:
+    `transferee_test_or`, `transferee_test_s3u`,
+    `funded_transferee_needs_vault`, `unfunded_transferee_keeps_the_or_test`
+    and `nc_funded_transferee_passes_by_atoms`. They test a given
+    transferee. `NativeOwnerRefusal.tla` does not change.
+  - The proofs gate in its cost-accounting mode passed on a copy of the tree
+    with the models of R-18, R-19 and R-21. It reported 296 modules and
+    3,954 closed assumption queries. That is 3,935 before, and 19 new: 6
+    for this record, 10 for the record of R-19 and 3 for DR-145.
+  - With the code, lane R3F changed only comments and Markdown in the
+    models. The three changed Rocq modules then compile, their 21 queried
+    results close under the global context, and `rocqchk` passes
+    (`r3f-p2-rocq2.log`). The scale claims of the proofs gate pass, with 296
+    modules, 132,914 lines and 6,623 proof terms (`r3f-p2-scale-claims.log`).
+    The whole proofs gate runs with the full gates of row 40 (DR-139,
+    Verification).
+- Tests:
+  - These tests fail on the tree before this record, at the cause that the
+    verdict names:
+    - `a_stack_signed_with_a_kind_has_no_comm_transferee`
+      (`owner_funding/tests.rs`). `comm_transferee` gives no transferee for
+      a stack under each signature below. Before this record each one gave
+      `Some(None)`, a forgeable transferee.
+      - a received name of a kind
+      - a received bundle of a kind
+      - a compound of a kind and a payer
+      - a kind that `new` binds, which no COMM received
+    - `a_comm_whose_body_is_a_kind_stack_replays_as_granted`
+      (`owner_replay.rs`). Play refuses no COMM, and an honest replay is
+      equal. Replay rejects a forged refusal of the COMM. Before this record
+      the owner funding refused the COMM.
+    - `a_kind_give_whose_comm_body_is_a_kind_stack_moves_its_units`
+      (`casper/tests/v6/region_spec.rs`, limit 10,000). Alice keeps 1 unit,
+      the slot gets 2, and the owner funding refuses no COMM. Before this
+      record the result was (3, 0, 1): no unit moved, and the owner funding
+      refused one COMM.
+    - `a_persistent_minting_contract_mints_when_another_deployer_calls_it`
+      (the same file). Bob calls the contract of Alice that mints. The slot
+      gets 1 unit of the kind, and the owner funding refuses no COMM. Before
+      this record the result was (0, 1).
+  - The pin
+    `a_rev_stack_and_a_signed_body_that_is_no_stack_keep_their_comm_transferee`
+    passes before and after this record. A REV stack under a wallet seal and
+    a signed body that is not a stack keep the located purse of their
+    signer.
+  - `a_minted_kind_is_audited_against_its_mints`
+    (`casper/tests/v6/conservation_spec.rs`) reached the shortfall on the
+    tree before this record. It failed with the kind wallets 1 against 2.
+  - `a_kind_mint_and_a_kind_transfer_reach_the_settled_root` and
+    `the_nested_kind_form_passes_the_gate_and_draws_only_on_its_sealer`
+    (`region_spec.rs`) run out of their limit of 1,000 before the COMM. So
+    they do not show the cause. The calibration (decision O-3) sets their
+    limits and the helper limit of `conservation_spec.rs`.
+  - The calibrated limits (lane S5-C, 2026-12-01). Each limit is a cost that
+    is the same in three measurement runs
+    (`test-p5-m1-rep1-r73d928b335c01baf.log` to
+    `test-p5-m1-rep3-r73d928b335c01baf.log`):
+    - `a_kind_mint_and_a_kind_transfer_reach_the_settled_root`: 3,611 phlo
+      for the transfer, its measured cost. The mint keeps its limit of 1,000
+      phlo, because it costs 932 phlo.
+    - `the_nested_kind_form_passes_the_gate_and_draws_only_on_its_sealer`:
+      3,649 phlo, the measured cost of its transfer. The transfer has the
+      largest cost of the three deployments of the test.
+    - The helper of `conservation_spec.rs`: 3,611 phlo, the measured cost of
+      the transfer of a minted kind. The earlier limit, 2,964 phlo, is the
+      cost of a REV transfer.
+    - After the calibration, the two tests and the four tests that use the
+      helper pass (`test-p5-c3-rep1-r73d928b335c01baf.log`).
+  - Lane R3F ran the tests after the code on 2026-12-01. Its logs are local
+    artifacts and are not in the repository.
+    - The four tests that failed at the cause pass, and so does the pin. The
+      module runs are in `r3f-p2-r18-rholang.log` and
+      `r3f-p2-r18-casper.log`. The final runs are in
+      `r3f-p2-final2-rholang-lib.log` and `r3f-p2-final-casper-v6.log`.
+    - The module runs passed 360 of 360 rholang tests and 11 of 14 casper
+      tests. The 3 casper failures are the three limit failures below.
+    - `a_minted_kind_is_audited_against_its_mints` still fails at
+      `conservation_spec.rs:329`, with the kind wallets 1 against 2. Lane
+      S5-R measured that with the candidate code its run uses up the helper
+      limit of 2,964.
+    - `a_kind_mint_and_a_kind_transfer_reach_the_settled_root` fails at
+      `region_spec.rs:1422`. Its run ends `Exhausted` at its signed limit
+      after 803 byte phlo. The limit refuses a `ConsumeIntroduction` of 885.
+    - `the_nested_kind_form_passes_the_gate_and_draws_only_on_its_sealer`
+      fails at `region_spec.rs:2085`. Its run ends `Exhausted` at its signed
+      limit after 963 byte phlo. The limit refuses a `ProduceIntroduction`
+      of 806.
+    - The final rholang library suite passed 3,057 of 3,057 tests, with 5
+      skipped. The v6 module of the casper suite passed 295 of 302 tests,
+      with 1,224 skipped.
+    - Its 7 failures are the three limit failures above, the test of R-19,
+      the test of R-21, and two ports of lanes T4 and T5. The calibration
+      sets the limits of the test of R-19 and of the two ports. Lane S5-C
+      re-specifies the test of R-21 (DR-145 item 4).
+  - The suite counts after the calibration: <result: the rholang library
+    suite and the v6 module of the casper suite>
+
+**Cross-refs.** DR-135 (the transferee test, SA8), DR-139 item 14 (m),
+DR-141, the record of R-19.
+
+## DR-144 — The running membrane checks a seal in received data (R-19)
+
+**Status.** Decided for epic `cost-dev-merge-20261118`, in the `ca-canary`
+merge of 2026-12-01. The arbitration verdict of 2026-11-30 decides it
+(section 2). It accepts option (a') "with changes", and it rejects option
+(b') as posed. The verdict is a local artifact in pgmcp (item
+`r-19-a-sealed-stack-sent-in-data-to-an-owner-s-contract-fails-and-one-case-lifts-a-seal-4ec73e`)
+and is not in the repository. This record amends item 8 of DR-139.
+
+On the same day,
+[DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)
+withdraws Rule H (DR-135 item 9), which this record narrowed. The text below
+states this record in the terms of DR-146. Rule (a') is now a case of F:305
+with F:306, items 3 and 4 are withdrawn, and DR-146 resolves the four
+residual cases.
+
+**Terms.**
+
+- *Received data*: the data that a COMM binds and that a continuation
+  substitutes (F:305).
+- *Solely signed value*: a value that is one signed term and nothing else
+  (`solely_signed`).
+- *Wallet seal*: a seal whose signature names a wallet, the key of a signer
+  or an unforgeable name. A Unit seal names no wallet. A stack whose
+  signature names only a kind has no wallet seal (DR-143).
+- *Exits*: the two places where the reducer runs a received value. The var
+  exit runs a variable (`EVarBody`), and the method exit runs a method
+  target (`EMethodBody`).
+- *Running membrane*: the signers of the running context and what it holds.
+  In an owner body the signers are the atoms of the owner. On a client lane
+  they are the signers of the running deployment. A body without a seal
+  record has no signers (DR-146, F:308). A context that runs a seal on an
+  unforgeable name holds that name.
+
+**Context.**
+
+- On the tree before this record, Rule H (DR-135 item 9) ran a received
+  value for its *holder*, the sender of its datum. Both exits called
+  `held_switch`, and no other code called it.
+  - With a switch, the value ran in a held reducer for the holder, with an
+    empty authority. With no switch, it ran in `held_process_reducer`, with
+    the incoming authority.
+  - `held_switch` gave a switch unless the signature of the holder equaled
+    the signature of the running context. On a client lane the held reducer
+    had no owner, and its held map was empty.
+- The owner check (`check_region_signature`) tests a seal against the
+  signers of the context (`context_signers`), the atoms of
+  `context_signature`. So for a solely signed value from a datum, the check
+  tested the seal against the holder, the sender. It did not test it
+  against the membrane that runs the value.
+- The probes of the investigation give the scenarios of the verdict. Alice
+  owns a contract that runs what it receives, `for (p <= @"eval") { *p }`.
+  Mallory is another deployer. On the tree before this record:
+  - D1: Mallory sent `{% slot :: slot :: () %}[a]`, where `a` is Alice. The
+    owner check refused the seal (`UserFailure`), and Mallory paid
+    2 + 9,998 phlo.
+  - D3: Mallory sent a value under her own seal, and the run completed.
+  - D4: Mallory ran a sealed datum of Alice. The run completed, and Alice
+    drew 1 + 770 phlo. This is a lift.
+  - D5: the owner check refused the seal of Alice inside a mixed par.
+  - D6 is D1 with the deployment of Mallory at the price 3.
+
+**Spec basis.**
+
+- F:306 (decision 130): "A seal written inside data is checked against the
+  membrane of the continuation that runs it, not against the deployment that
+  wrote it. If $`u_2`$ sends `{% R %}[a]` to $`u_1`$'s contract and $`a`$
+  is $`u_1`$, then $`R`$ runs and $`u_1`$ pays."
+- F:307 (decisions 52, 112 and 130): "At run time the node refuses any seal
+  naming a wallet that is neither a signer of the running deployment nor
+  held by it. A seal cannot be forged or lifted into another deployment."
+- F:305 (decision 77): "Data received at run time and substituted into a
+  continuation runs under the continuation's membrane."
+- F:204: "A *membrane* is one seal of one origin".
+- F:557 (decision 112): "A seal bound only at run time is guarded by the
+  run-time owner check."
+- F:524 (decision 49): "A sealed region's work is charged to its owner at
+  the owner's price."
+- r28:647: "An explicit region pays at the price recorded with its origin; a
+  `# P` region pays at the `phloPrice` of the envelope that installed
+  $`P`$, so a caller cannot drain $`P`$'s wallet by deploying at a high
+  price (Decision 59)." F replaces decision 59 (metering) with decision 75
+  (F:595). The price rule of F for a sealed region is decision 49.
+- r28:648: "A seal counts only if its owner wrote it: it must verify against
+  the signers of the envelope that admitted it, as recorded in its origin
+  (Decisions 52, 62)." F replaces decisions 62, 67, 68 and 71, "Seals and
+  stacks in data received at run time are refused", with decisions 77 and
+  130 (F:596). So F:306 governs a seal in data.
+- P1 `rem:signed-subst` (P1:823-824): "a signed term received on a channel
+  retains its provenance."
+- DR-135 item 9: "a held process runs for that holder at the holder's
+  recorded price."
+
+The verdict reads these rules as follows:
+
+- D1 is the example of F:306. The switch tested the seal against the
+  deployment that wrote it, which F:306 excludes. That is a defect.
+- D4 lifted the seal of Alice into the deployment of Mallory, which F:307
+  forbids.
+- In D3, F:306 excludes a check of the seal against its writer, Mallory.
+  The membrane of the contract of Alice is her seal (F:204), so the owner
+  check refuses the seal. F:307 says when the node must refuse a seal. It
+  does not require the admission of every signer of the running deployment
+  (an inference of the verdict).
+- Rule H rests on P1 `rem:signed-subst`, which keeps the provenance of a
+  signed term, that is, its seal. This record keeps that provenance: the
+  wallet of the seal pays. So this record does not depend on the question
+  of Rule H against F:305, which DR-146 settles.
+- F:524 gives the price of the owner. This record uses the region price of
+  the owner body, and D6 confirms it.
+
+**Decision.**
+
+1. *No held switch for a solely signed value with a wallet seal (option
+   (a')).* `held_switch` takes the evaluated value. It gives no switch when
+   the value is solely signed and its signature names a wallet. The value
+   then runs in the running context. The owner check tests its seal against
+   the running membrane (F:306). Its region takes the region price of that
+   context (F:524).
+   - DR-146 withdraws Rule H. No received value has a holder after it, so
+     no switch exists. Every received value runs in the running context, and
+     rule (a') is a case of F:305 with F:306.
+2. *Both exits.* The test is in `held_switch`, so it covers the var exit and
+   the method exit. The method exit also runs values from received data,
+   for example an element of a received list.
+3. *A stack whose signature names only a kind (withdrawn).* The verdict kept
+   the held switch for such a stack until a ruling settled Rule H against
+   F:305. DR-146 settles it, and the stack runs in the running context.
+4. *Residuals (withdrawn).* The verdict left four cases outside the claims,
+   as deviations from F:306. DR-146 resolves each case (see below).
+5. *Documentation.* This record amends DR-139 item 8. DR-146 supersedes
+   DR-135 item 9, which this record narrowed.
+
+The code (lane R3F, 2026-12-01), under `rholang/src/rust/interpreter/`. The
+lines are those of the tree before the code of DR-146:
+
+- `seal_names_a_wallet` (`accounting/owner_funding.rs:3693-3709`). Before:
+  none. After: a private predicate. It is false for no seal, for a Unit
+  seal, and for a stack whose signature has no element but a kind
+  (`signature_names_a_kind`). Every other seal names a wallet.
+- `held_switch` (`accounting/owner_funding.rs:3810-3825`).
+  - Before: `held_switch(held)` gave a switch to `held_reducer` when the
+    holder had a signature other than `context_signature()`.
+  - After: a second parameter takes the evaluated value. The switch gives no
+    held reducer when `solely_signed(value)` is a term whose seal names a
+    wallet (:3821-3823).
+  - Its documentation (:3776-3781) states the rule. The old signature stays
+    as an "It was:" comment.
+- The var exit and the method exit (`reduce.rs:2778-2781` and
+  :2806-2809). Before: `held_switch(self.var_exit_holder(..))` and
+  `held_switch(self.method_exit_holder(e, env)?)`. After: each exit also
+  passes `&res`, the evaluated value. The old calls stay as "It was:"
+  comments.
+- A correction during the work. The first predicate counted a Unit seal as
+  a wallet seal. In a system deployment the context is Unit. With the first
+  predicate, a solely Unit-sealed value ran there with no switch. Its seal
+  then passed (an inference of lane R3F from the code).
+  - The test `only_a_seal_that_names_a_wallet_skips_the_held_switch`
+    (`accounting/owner_funding/tests.rs`) came first. It failed on the first
+    predicate, and it passes after the correction.
+- Lane R3F changed only comments and Markdown in the models. It changed the
+  texts that name the code in `HeldProvenance.tla`, `SystemResidueSeal.v`
+  and `CommRowAttribution.tla`. It also changed line 83 of
+  `formal/rocq/cost_accounted_rho/PROOF_ARTIFACTS.md`.
+- No probe name of the investigation is in the tree. A search of
+  `rholang/src`, `casper/src`, `casper/tests`, `formal` and `docs` for the
+  probe prefixes of lane S5-R finds no file.
+- DR-146 removes the switch at both exits. `seal_names_a_wallet` and its
+  test then have no case, and they go with the dead code of Rule H.
+- *Amended on 2026-12-01 (the code of
+  [DR-146](#dr-146--received-data-runs-under-the-continuations-membrane-f305-rule-h-is-withdrawn)).*
+  The code of DR-146 removed the lines above. Their text is now here:
+  - `seal_names_a_wallet` stays as a comment
+    (`accounting/owner_funding.rs:3081-3100`), because no commit holds its
+    text.
+  - `held_switch` is deleted.
+    `git show 14b867d52:rholang/src/rust/interpreter/accounting/owner_funding.rs | sed -n '2334,2546p'`
+    prints the methods of Rule H of 14b867d52, `held_switch` among them.
+    That text has the old signature. No commit holds the second parameter
+    of this record.
+  - The old calls of the two exits stay as "It was:" comments
+    (`reduce.rs:2770-2782` and :2802-2814).
+  - The test `only_a_seal_that_names_a_wallet_skips_the_held_switch` stays
+    as a comment (`accounting/owner_funding/tests.rs:2327-2400`).
+
+**Rejected alternatives.**
+
+1. *Option (b') as posed.* It keeps the switch and checks the seal against
+   the running membrane inside the held reducer. That reducer has no owner
+   for a client-lane holder, so `region_price` gives the price of the
+   running deployment. D1 then charges Alice at the price of Mallory (an
+   inference of the verdict). That breaks F:524 and opens the drain of
+   r28:647. It also changes `ReducerCore` and each place that builds one.
+2. *Option (a') at the var exit only.* The method exit then keeps the
+   switch, so it still refuses D1.
+3. *The admission of the own seal of the sender (D3).* No paper states that
+   rule, and it needs a price rule of its own. The verdict does not propose
+   it.
+4. *A decision on the kind-only stack in this record.* The question of Rule
+   H against F:305 covered that stack. This record did not settle it as a
+   side effect. DR-146 settles it.
+
+**Consequences.**
+
+- Outcomes change only when a solely signed value with a wallet seal comes
+  from received data. The sender of its datum also differs from the
+  context in each such run. Runs like D1 now complete. Runs like D3 and D4
+  now fail with `UserFailure`. F:306 and F:307 require each change.
+- Play and replay stay equal. The record format does not change.
+- With this rule, D1 completes in the probes. Mallory pays 2 + 3,539 phlo,
+  Alice draws 2 + 2,084, and 2 REV reach the slot. In D4 Alice pays only
+  her data cell, (1, 0). D5 still fails until DR-146.
+- In D6 the REV of Alice ends at 92,893, as in D1:
+  $`94981 - 2086 \cdot 1 - 2 = 92893`$. A charge at the price of Mallory,
+  3, gives 88,721. So the region of Alice took her own price, 1 (an
+  inference of the verdict from the balances).
+- An owner's contract that runs received code spends the wallet of its
+  owner for each value under the seal of that owner. This is the example of
+  F:306. An owner that does not want this runs no received code, or names
+  its callers in its seal (DR-135 item 13).
+- The firing bound (F:366, F:368) and the budget of the owner limit the
+  work. Only the balance of the sealing wallet limits the token moves. An
+  installer that wants a bound installs under a seal of its own choosing,
+  and funds that wallet (r28:528, DR-146).
+- With DR-143, a nested kind form that names a wallet follows this record.
+  In an owner body whose owner it names, the owner check admits it, and it
+  moves the units of that owner (F:306).
+
+**Residual deviations from F:306 (resolved by DR-146).** The verdict left
+four cases outside the claims. Each case kept the held switch, so the owner
+check tested its seal against the holder, not against the running membrane.
+A test pinned each case. DR-146 withdraws Rule H and resolves each case:
+
+- *A seal inside mixed received data (D5),* as in `{% P %}[owner] | Q` from
+  another sender. The value runs inline under the membrane of the owner. The
+  owner check admits the seal of the owner, at the owner's price (F:306,
+  F:524).
+- *A held term whose body is a signed value (path 2 of DR-139 item 14
+  (h)).* No held term is stored. A later firing checks the seal against the
+  membrane of the owner, and admits it at the owner's price. The probes of
+  the models found two other effects on this path, and they also go. One
+  was a lift against F:307, and one was the price of the holder against
+  F:524.
+- *A value that a system body ran for its caller (path 3).* A system body
+  has no caller. It runs the value in residue mode, without a seal record.
+  So the owner check refuses a seal component that names the key of a
+  wallet (F:308, DR-146 item 4).
+- *A stack in received data whose signature names only a kind.* It runs for
+  the owner of the context. A transfer signed with a read-only bundle draws
+  on the stack of that kind of the context. This is an inference of the
+  arbitration verdict of DR-146 from r28:676.
+- The four tests that pinned these cases are inverted with the code of
+  DR-146.
+
+**Verification.**
+
+- Models, model first (lane K4, 2026-11-30):
+  - `HeldProvenance.tla` gives each value a seal (a wallet, a kind or none)
+    and a shape (solely signed or mixed). A running context has a membrane
+    and a region price. Three invariants claim a solely signed value with a
+    wallet seal from a datum, run in an owner body (`SealClaimed`). They are
+    `SealCheckedAgainstRunningMembrane` (F:306), `NoLift` (F:307) and
+    `SealPaysAtOwnerPrice` (F:524).
+  - `ChargedToHolder` and `HolderPrice` then claimed the values without a
+    wallet seal. `HeldProvenance.cfg` checked the seven invariants over all
+    the data in 4 steps: 347,061 distinct states in 11 s.
+    `HeldProvenanceLarge.cfg` kept its 6 steps over the data of Rule H
+    (`InitialData <- RuleHData`). Over all the data, 6 steps also met the
+    seven invariants: 16,655,251 distinct states in 249 s with 8 workers.
+  - Four new controls refuted their targets.
+    `HeldSwitchForSignedValues`, the code before this record, refuted
+    `SealCheckedAgainstRunningMembrane` (D1 refused).
+    `HeldSwitchForSignedValuesNoLift` refuted `NoLift` (D4 admitted).
+    `HeldReducerPrice`, option (b') as posed, refuted `SealPaysAtOwnerPrice`
+    (D6). `VarExitOnly` refuted `SealCheckedAgainstRunningMembrane` (D1 at
+    the method exit).
+  - With the filter `HeldProvenance`, the gate
+    `scripts/check-cost-accounted-rho-tla-invariants.sh` gave 13 passed and
+    0 failed, with 11 expected refutations. Before, it gave 9 passed with 7
+    refutations.
+  - The held-provenance section of `SystemResidueSeal.v` mirrored the
+    model. It proved `seal_checked_against_running_membrane`, `no_lift`,
+    `seal_pays_at_owner_price`, `value_without_wallet_seal_keeps_rule_h`,
+    `held_switch_charges_like_run_value` and
+    `residual_mixed_seal_is_checked_against_the_holder`. The last one stated
+    the residual D5.
+  - Its controls were `nc_held_switch_refuses_d1`,
+    `nc_held_switch_lifts_d4`, `nc_held_reducer_price_d6` and
+    `nc_var_exit_only_refuses_d1_at_the_method_exit`. The ten results closed
+    with no axiom (`scripts/check-cost-accounted-rho-proofs.sh`).
+    `PROOF_ARTIFACTS.md` stated them (line 83).
+  - The unrestricted forms of the three claims failed, and the model
+    recorded them with no change to the claims. `SealCheckedEveryRun`
+    failed at D5. `NoLiftEveryRun` and `SealPaysEveryRun` failed at path 2,
+    the second at the price 3 against the owner price 1.
+  - The proofs gate result of DR-143 covers these results.
+  - DR-146 restates these models for F:305 (lane K5, 2026-12-01). With no
+    switch, the four controls above no longer act, so lane K5 retired them.
+    New controls change the rule of F:305 instead. `checkAgainstWriter`
+    refutes `SealCheckedAgainstRunningMembrane` and `NoLift`, and
+    `sealAtSenderPrice` refutes `SealPaysAtOwnerPrice`.
+  - `SealClaimed` now claims every held run of a value with a wallet seal,
+    D5 included (DR-146, Verification).
+- Tests:
+  - These tests in `body_owner.rs` failed on the tree before this record. In
+    that file the owner stores at the price 7, the firing deployment runs at
+    11, and a later firing runs at 13.
+    - `a_solely_signed_value_from_held_data_is_admitted_in_the_owner_body_that_it_names`
+      (the var exit). The value opens its region under the owner at the
+      price 7. Before this record the owner check refused it ("a signed term
+      may name only the signatures of the deployment's signers").
+    - `a_solely_signed_element_of_held_data_is_admitted_at_the_method_exit`
+      gives the same result at the method exit. Before this record it
+      failed in the same way.
+    - `a_sealed_datum_that_another_deployment_runs_is_refused` (D4). The
+      owner check refuses the seal. Before this record the region opened
+      under the owner at the price 7, which is a lift.
+    - `a_seal_of_the_sender_in_held_data_is_refused_in_an_owner_body` (D3).
+      The owner check refuses the seal. Before this record the region opened
+      under the sender at the price 11.
+  - The four tests that pinned the residual cases passed before and after
+    this record. DR-146 inverts them.
+  - These tests in `casper/tests/v6/region_spec.rs` (limit 10,000) failed on
+    the tree before this record. Each one checks play and replay.
+    - `a_stack_sealed_by_the_owner_of_the_contract_that_runs_it_is_paid_at_the_owners_price`
+      (D1 and D6). The run completes, and 2 REV reach the slot. Alice draws
+      REV equal to her drawn phlo times her price, 1. Her REV debit is the
+      same when Mallory runs at the price 1 and at the price 3. Before this
+      record the run failed (`UserFailure`) and used 3,541 phlo.
+    - `a_sealed_datum_that_another_deployer_runs_is_refused_and_its_owner_pays_its_cell`
+      (D4). The run fails, and the owner draws of Alice are [(1, 0)]. Before
+      this record the run completed, and Alice drew [(1, 770)].
+    - `a_seal_of_the_sender_that_the_owners_contract_runs_is_refused` (D3).
+      The run fails. Before this record it completed.
+  - `data_sent_to_an_owners_contract_runs_under_the_owners_membrane_and_is_paid_there`
+    (`region_spec.rs`) runs out of its delivery limit of 1,000 before the
+    COMM. So it does not show the cause. The calibration (decision O-3) sets
+    its limit. The investigation measured 3,541 phlo for Mallory and 2,086
+    for Alice at the limit 10,000.
+  - Lane R3F ran the tests after the code on 2026-12-01. Its logs are local
+    artifacts and are not in the repository.
+    - The four tests of `body_owner.rs`, the three tests of `region_spec.rs`
+      and the four pins pass (`r3f-p2-r19-rholang.log`,
+      `r3f-p2-r19-casper.log`).
+    - The module runs passed 563 of 563 rholang tests and 6 of 7 casper
+      tests. The casper failure is the delivery test above. It fails at
+      `region_spec.rs:1765`, at the assertion that the delivery run does
+      not fail.
+    - `only_a_seal_that_names_a_wallet_skips_the_held_switch` failed on the
+      first predicate (`r3f-p2-unitseal-counterexample.log`). It passes in
+      the final run (`r3f-p2-final2-rholang-lib.log`).
+    - DR-143 gives the counts of the final suites. The test of R-19 is one
+      of their 7 casper failures.
+  - DR-146 keeps the seven tests of this record that failed before it as
+    regressions.
+
+**Cross-refs.** DR-135 items 9 and 13, DR-139 items 8 and 14 (h), DR-143,
+DR-146.
+
+## DR-145 — The metered identity counts only the priced owner usage (R-21)
+
+**Status.** Decided for epic `cost-dev-merge-20261118`, in the `ca-canary`
+merge of 2026-12-01. The arbitration verdict of 2026-11-30 decides it
+(section 3, "accept with changes", option R21-1). The verdict is a local
+artifact in pgmcp (item
+`r-21-a-price-0-data-owner-s-cell-is-counted-twice-so-check-metered-usage-fails-3f602c`)
+and is not in the repository. This record amends items 14 (f), 14 (i) and
+14 (k) of DR-139.
+
+**Terms.**
+
+- $`\mathit{native}`$: the native usage of a run (`native_phlo_usage`).
+- $`S`$: the owner shares of a run. $`S_{\ge 1}`$ is the set of its shares
+  at a price of 1 or more, and $`S_0`$ is the set of its shares at price 0.
+- $`u(s)`$: the usage of the share $`s`$, with each leaf counted (DR-141).
+- $`\kappa`$: the caller's part of a run, the usage that counts against the
+  caller's bound (`native_kappa`, record tags 16 and 20, DR-135 item 13).
+  It keeps the shares at price 0.
+- *Priced owner usage*: $`\sum_{s \in S_{\ge 1}} u(s)`$ (`priced_usage`).
+- *Owner phlo*: $`\sum_{s \in S} u(s)`$, the usage of every share
+  (`OwnerTotals.usage`, rule G-4).
+- *Client row*: the phlo that the client pays in REV, as a pair of COMM phlo
+  and byte phlo (`by_wallet`). It holds only the regions that are not owner
+  regions.
+- In the rows of a test, "introduced" is the byte phlo of the introductions
+  of the run. "Moved" is the byte phlo of the transfer and the trace of its
+  COMMs.
+
+**Context.**
+
+- The v6 meter checks the identity of DR-139 item 14 (f) in play and in
+  replay (`metered_run`, `check_metered_usage`). Before this record it
+  compared $`\mathit{native}`$ with $`\kappa`$ plus the owner phlo. A
+  difference gives `CasperError::RuntimeError`, and play and replay both
+  pass it up.
+- $`\kappa`$ keeps the usage of an owner at price 0. `native_kappa`
+  subtracts only the priced owner usage (`priced_usage`,
+  `priced_comm_usage`). Both skip a share whose amount is zero.
+- The owner phlo counts the same usage again. `grant`, `bill_reservation`
+  and `bill_firing` add the usage of every share (`share_totals`). The
+  documentation of `share_totals` says "A share at price 0 adds phlo and no
+  REV".
+- So the identity counted the cell of an owner at price 0 twice. A probe of
+  the investigation compared the native usage 1,600 with $`\kappa`$ 1,600
+  plus the owner phlo 1.
+- Before the combined deletion (DR-139 item 29), the check was in the direct
+  path (`direct_wallet_funding`). Its client term left out the owner regions
+  (`keeps_client_region`), so it counted an owner at price 0 once, in the
+  owner term. The deletion moved the check into the v6 meter, and
+  $`\kappa`$ took the place of the client term.
+- Before this record `OwnerTotals.usage` had one reader in production code,
+  the identity. No wire format holds `OwnerTotals`: it derives only
+  `Clone`, `Debug`, `PartialEq` and `Eq`.
+
+**Spec basis.**
+
+- DR-135 item 13: "That part is the usage of the charge minus the usage of
+  its owner shares at a price of 1 or more. Owner work at price 0 still
+  counts against the caller's bound." The item also says: "Who pays does not
+  change."
+- The user's choice of 2026-10-20 (DR-135, Status): "Keep today's rule for
+  0". DR-135 does not adopt "A refusal of owner shares at price 0."
+- F:265 (decisions 76 and 80): "A COMM between surfaces under different
+  membranes costs each one phlo, at its own price"
+- F:524 (decision 49): "A sealed region's work is charged to its owner at
+  the owner's price."
+- DR-139 item 14 (a): "When the guard holds, each region of $`D`$ pays only
+  its cell (F:265)."
+- DR-141 item 1: "The total usage `used`, $`\kappa`$ (`native_kappa`, record
+  tags 16 and 20) and the identity of the run do not change. Each counts
+  each leaf."
+- DR-139 item 15: "an evaluation failure is an outcome of its run, never an
+  `Err` that stops the block (F:413). Every node executes the same ordered
+  block, so an `Err` at that block stops every node."
+
+The verdict reads these rules as follows. The cell of an owner at price 0
+belongs in $`\kappa`$, the caller's bound. It belongs in no REV row, because
+its owner pays it at price 0. So the owner term of the identity counts only
+the priced owner usage, with each leaf counted. The check before this record
+gave an `Err` for a valid run, so every node stopped at its block. On a
+shard whose price floor is 0, any deployer can cause this (an inference of
+the verdict).
+
+**Decision.**
+
+1. *The owner term is the priced owner usage (option R21-1).* `native_kappa`
+   gives
+   $`\kappa = \mathit{native} - \sum_{s \in S_{\ge 1}} u(s)`$. So the
+   identity becomes:
+
+   ```math
+   \mathit{native} = \kappa + \sum_{s \in S_{\ge 1}} u(s)
+   ```
+
+   The owner term uses `priced_usage`. It has the same filter and the same
+   units as the usage that `native_kappa` subtracts. The check before this
+   record compared $`\mathit{native}`$ with
+   $`\kappa + \sum_{s \in S} u(s)`$. That sum is more than
+   $`\mathit{native}`$ by $`\sum_{s \in S_0} u(s)`$.
+2. *The owner phlo does not change.* `OwnerTotals.usage` stays the owner
+   phlo of rule G-4. Its documentation says so. It also names the priced
+   owner usage as the owner term of the identity.
+3. *The premise of DR-139 item 14 (k).* The client part of an owner of
+   $`D`$ at price 0 is $`\kappa`$, the caller's bound. It is not the REV row
+   of the client. DR-139 item 14 (i) uses the term in the same sense.
+4. *The test of a data owner at price 0.* Lane S5-C re-specifies the test
+   `a_price_zero_data_owner_stays_in_the_client_part` to this rule (verdict
+   section 3, change 2). Bob's row is (1, introduced + moved), and the
+   recorded $`\kappa`$ is (2, introduced + moved). `recording.used` is the
+   row of Bob plus 1. There is no owner draw, Alice pays 0, and replay is
+   equal. The test keeps its earlier expectation as an "It was:" comment.
+
+The code (lane R3F, 2026-12-01). The rholang paths are under
+`rholang/src/rust/interpreter/`.
+
+- `metered_run` (`casper/src/rust/v6/meter.rs:1556-1575`). Before: the
+  identity was `native_phlo_usage == kappa.total() + totals.usage`. After:
+  it is `native_phlo_usage == kappa.total() + totals.priced_usage`
+  (:1567-1572). `check_metered_usage` (:1606) does not change.
+- `OwnerReservation` (`accounting/native_phlo_rules/execution.rs:196`).
+  Before: only `usage`, every billed share at any price. After: also
+  `priced_usage` (:208-211), the sum of `OwnerCharge::priced_usage` in
+  `grant` (:448-453), `bill_reservation` (:551-556) and `bill_firing`
+  (:604-609). Its accessor is at :644-646.
+- `OwnerCharge::priced_usage` (`accounting/owner_funding.rs:2269-2281`)
+  does not change. It sums the shares whose amount is not zero, with each
+  leaf counted.
+- `OwnerTotals` (`accounting/owner_funding.rs:579-595`). Before: `usage` was
+  the owner term of the identity. After: the new `priced_usage` (:592-594)
+  is that term, and `usage` stays the owner phlo of rule G-4. The
+  documentation (:572-577) says so.
+- `CheckedNativeOperationJournal::owner_totals`
+  (`accounting/native_runtime/checked_operations.rs:146-176`). Before: no
+  `priced_usage`. After: it copies `ledger.priced_usage()` (:172-174).
+- `native_kappa` (`accounting/native_phlo_rules/execution.rs:932`) does not
+  change. It takes `owner.priced_usage()?` out of the usage of each row
+  (:957), with the same filter as the new owner term.
+- The model texts that name this code:
+  - `CommRowAttribution.tla:351-362`, the row of the exact identity, and
+    :385-407, its tests.
+  - `CommRowAttribution.v:119-129`, the parts of the identity, and :289,
+    which cites `v6/meter.rs:1556-1575`.
+  - `PROOF_ARTIFACTS.md:102`, which now names `v6/meter.rs` in place of
+    `producer.rs`.
+- The new expectations of the test of item 4, and its "It was:" comment:
+  - Lane S5-C wrote them on 2026-12-01 in
+    `a_price_zero_data_owner_stays_in_the_client_part`.
+  - Bob's charge row is (1, introduced + moved): his own cell and every
+    byte of his run.
+  - The recorded $`\kappa`$ of the run is (2, introduced + moved). It also
+    keeps the cell of the data owner at price 0.
+  - The used phlo is Bob's row plus 1, the cell of the data owner.
+  - The data owner draws nothing. Alice pays 0, the settlement is balanced,
+    and the replay is equal.
+  - The "It was:" comment keeps the two earlier assertions: the client part
+    was (2, introduced + moved), and the client part was equal to the used
+    phlo.
+  - The measured values: the send costs 767 phlo. The recorded
+    $`\kappa`$ of the receive is (2, 1,598), which is 1,600 phlo. Bob's row
+    is (1, 1,598), which is 1,599 phlo. The used phlo is 1,600, so the
+    limit of the receive, 1,600 phlo, is its measured $`\kappa`$.
+
+**Rejected alternatives.**
+
+1. *`priced_once_usage` in the owner term.* It counts each region once, so
+   it breaks the identity for every priced compound owner.
+2. *Only priced shares in `OwnerTotals.usage` (option R21-4).* It changes the
+   owner phlo of rule G-4. It also makes the checks of the free usage in
+   `total_work_stays_within_the_bound_and_the_owner_budgets` vacuous.
+3. *A price-0 usage from `native_kappa` that the identity subtracts (option
+   R21-5).* It mixes the two derivations.
+4. *The client term of the direct path.* The identity then no longer checks
+   the recorded $`\kappa`$.
+5. *A row of (2, introduced + moved) for Bob, the expectation before this
+   record.* Bob then pays the cell of Alice at the price of Bob. That
+   contradicts F:265 ("at its own price"), F:524 and "Who pays does not
+   change". It also adds a charge.
+6. *A refusal of owner shares at price 0.* DR-135 does not adopt it, and the
+   verdict does not propose it.
+
+**Consequences.**
+
+- $`\kappa`$, `used`, the client rows, the owner draws and the settlement do
+  not change. A run with an owner at price 0 now completes and does not stop
+  its block, as DR-139 item 15 requires.
+- Play and replay stay equal, because `metered_run` serves both. The new
+  sum comes from the recorded journal, and no format changes.
+- With this rule the probe of the investigation meets the identity. The
+  native usage is 1,600, and $`\kappa`$ is (2, 1,598). The owner phlo is 1,
+  and the priced owner usage is 0. The test of a data owner at price 0 then
+  passes the identity. It fails at the row of Bob, which is (1, 1,598)
+  against the expected (2, 1,598).
+- An owner of $`C`$ at price 0 had the same defect (an inference of the
+  verdict). The test
+  `a_price_zero_owner_of_a_called_continuation_stays_in_the_callers_bound`
+  confirms it.
+- The property test `total_work_stays_within_the_bound_and_the_owner_budgets`
+  already states this relation. It says "the price-0 owner usage counts
+  against the limit", and it checks `assert_eq!(total, client + priced)`.
+
+**Residuals.** The rule leaves no case outside the claims of the models.
+The models give the price 1 to the regions of the client and of genesis
+code. Only the price of an owner region decides its part.
+
+**Verification.**
+
+- Models, model first (lane K4, 2026-11-30):
+  - `CommRowAttribution.tla` gives each owner region a price, 0 or at least
+    1 (`Prices`). $`\kappa`$ is the regions of the client and the owner
+    regions at price 0 (`KappaRegions`, `ClientUsage`). The owner part is
+    the priced owner regions (`OwnerUsage`). The fold of rule G-4 is every
+    owner region (`FoldOwnerUsage`). `MeteredIdentity` keeps its form.
+  - The new invariant `ClientRowExcludesOwners` claims that the REV row of
+    the client sums only the regions of the client's lane (`ClientRow`).
+    The model states premise R-c (`CommRowAttribution.tla:455-459`): "The
+    client part is kappa, the caller's bound, not the REV row of the
+    client".
+  - Two new controls refute their targets. `PriceZeroTwice` counts every
+    share in the owner term, as the code before this record did. It refutes
+    `MeteredIdentity` with the native usage 3, $`\kappa`$ 3 and the owner
+    phlo 1. `PriceZeroToClientRow` puts the cell of the owner in the client
+    row, as the test before this record did. It refutes
+    `ClientRowExcludesOwners` with the client row 3 against 2.
+  - With the filter `CommRowAttribution`, the gate
+    `scripts/check-cost-accounted-rho-tla-invariants.sh:1266-1272` gives 14
+    passed and 0 failed, with 13 expected refutations. Before, it gave 12
+    passed with 11 refutations. The safe configuration checks 1,092,264
+    distinct states in 78 s, against 657,408 in 29 s before.
+  - `CommRowAttribution.v` gives each region a price (`r_price`). It splits
+    the total into `client_part` ($`\kappa`$) and `owner_part`
+    (`total_split_kappa`). It proves `metered_identity` again for every
+    number of units. `fold_identity` keeps the identity before this record
+    under new names, so no theorem is lost.
+  - `nc_price_zero_twice_breaks_identity` is its control.
+    `metered_identity_counts_each_leaf_of_a_priced_compound_owner` covers an
+    owner with 2 units at price 1, which the units of the TLA+ model leave
+    out. The proofs gate prints the assumptions of `fold_identity`, the leaf
+    theorem and the control
+    (`scripts/check-cost-accounted-rho-proofs.sh:3740-3748`).
+    `PROOF_ARTIFACTS.md` states them (line 102).
+  - `LocatedAuthoritySettlement.v`, section S11, does not change. Its
+    `zero_priced_owner_share` and `s11_limit_rule` already count shares at
+    price 0 against the limit.
+  - The proofs gate result of DR-143 covers these results.
+- Tests:
+  - These tests in `casper/tests/v6/region_spec.rs` fail on the tree before
+    this record. They stop with `RuntimeError("native settlement requires
+    complete observations and exact metered usage")`.
+    - `a_price_zero_owner_of_a_called_continuation_stays_in_the_callers_bound`.
+      Alice installs `contract @"svc"(_) = { Nil }` at price 0, and Bob
+      calls it at price 1. The call completes with one masked COMM and no
+      owner draw. The row of Bob is (1, introduced), and $`\kappa`$ is
+      (2, introduced + moved). `recording.used` is the row of Bob + 1 +
+      moved, and replay is equal.
+    - `the_metered_identity_counts_each_leaf_of_a_priced_owner_beside_a_price_zero_owner`.
+      A compound owner at price 2 and a data owner at price 0 meet in one
+      run. Each leaf of the compound draws the same amount at price 2, and
+      the owner at price 0 draws nothing. `recording.used` is $`\kappa`$
+      plus the phlo of all owner draw rows, with each leaf counted.
+    - `a_price_zero_data_owner_stays_in_the_client_part` stops at
+      `.expect("the receive executes")`. Decision item 4 changes its
+      expectations.
+  - `a_price_zero_share_counts_in_the_owner_phlo_and_not_in_the_priced_owner_usage`
+    (`native_phlo_rules/execution/tests.rs`) passes shares at price 0
+    through `grant`, `bill_reservation` and `bill_firing`. The grant also
+    has a priced compound share of 2 units at price 2. The pair of the owner
+    phlo and the priced owner usage is (11, 6), (15, 6) and (22, 6) after
+    the three steps. It calls `OwnerReservation::priced_usage`, which this
+    record adds, so it comes with the code.
+  - Lane R3F ran the tests after the code on 2026-12-01. Its logs are local
+    artifacts and are not in the repository.
+    - `a_price_zero_owner_of_a_called_continuation_stays_in_the_callers_bound`
+      and
+      `the_metered_identity_counts_each_leaf_of_a_priced_owner_beside_a_price_zero_owner`
+      pass (`r3f-p2-r21-casper.log`, and the final run
+      `r3f-p2-final-casper-v6.log`).
+    - `a_price_zero_share_counts_in_the_owner_phlo_and_not_in_the_priced_owner_usage`
+      passes (`r3f-p2-r21-rholang.log`, and the final run
+      `r3f-p2-final2-rholang-lib.log`).
+    - `a_price_zero_data_owner_stays_in_the_client_part` now passes the
+      identity. It fails at its row assertion (`region_spec.rs:4282`): the
+      row of Bob is (1, 1,598), and the test expects (2, 1,598). The
+      verdict predicts this failure, and lane S5-C re-specifies the test
+      (decision item 4).
+    - The module runs passed 593 of 593 rholang tests and 12 of 12 tests of
+      the casper meter (`r3f-p2-r21-rholang.log`,
+      `r3f-p2-r21-casper-meter.log`). The casper run passed 4 of 5 tests,
+      and the failure is the test above.
+    - DR-143 gives the counts of the final suites.
+  - After lane S5-C re-specifies the test: <result: the result of
+    `a_price_zero_data_owner_stays_in_the_client_part`, and the suite
+    counts after the calibration>
+
+**Cross-refs.** DR-135 item 13, DR-139 items 14, 15 and 29, DR-141,
+DR-143.
+
+## DR-146 — Received data runs under the continuation's membrane (F:305); Rule H is withdrawn
+
+**Status.** Decided for epic `cost-dev-merge-20261118`, in the `ca-canary`
+merge of 2026-12-01. The arbitration verdict of 2026-12-01 on Rule H decides
+it. That verdict rejects Rule H (DR-135 item 9) in each context of a run.
+The red-team verdict of the same day amends it. Change 4 becomes required
+and covers stacks, the held-term branch is deleted, and five outputs that
+consensus can see are added.
+
+Both verdicts are local artifacts of the merge and are not in the
+repository. The user raised no objection to the alignment with F:305, to U1
+or to U3 (items 7 and 9). So the defaults of the verdicts stand. This record
+supersedes DR-101 item 5 and these parts of DR-135:
+
+- item 9 (Rule H) and the Terms *Holder* and *Held process*
+- the last sentence of item 1, on a process that a system body holds
+- the residual deviations from P1 and the scope of repeated runs
+- the purpose of the fields of item 12.
+
+It withdraws the amendment of DR-101 by DR-135. It amends DR-135 items 10
+and 12, DR-139 items 8 and 14 and DR-140 item 5. It resolves the residual
+cases of DR-144.
+
+**Terms.**
+
+- *Received data*: the data that a COMM binds and that a continuation
+  substitutes (F:305). A *received process* is received data that runs as a
+  process, at the var exit or at the method exit (DR-144).
+- *Membrane*: "one seal of one origin" (F:204). The *running membrane* is
+  the membrane of the context that runs a term (DR-144).
+- *Body without a seal record*: a body that runs with no owner, in residue
+  mode (DR-101). A system body is one. F:530 charges its surface to the
+  client whose run fired it, and F:553 gives it no authority.
+- *Rule H*: the rule of DR-135 item 9. It ran a received value for its
+  *holder*, the sender of its datum, at the price of the holder. The table
+  names its parts, as DR-135 and the verdicts label them.
+
+| Part | What it did | Code |
+| --- | --- | --- |
+| H0 | It kept a held map of the spans of each datum of a fired body. | `data_spans` |
+| H1 | It switched a received value to a held reducer at both exits. | `held_switch` |
+| H2 | It kept the holder of each held use in a stored held term. | `wrap_held_uses`, `held_term`, `CostSignedTerm.held_price` |
+| H3 | A match segment took the holder of its target. | `match_case_reducer` |
+| H4 | A later firing ran a held term for its holder. | the held-term branch of `eval_cost_signed_term` |
+| H5 | A re-sent value recorded its holder as a caller. | `held_send_record`, `CostRegion.caller` |
+| H6 | A system body took the single holder of its code as its caller. | `system_body_caller` |
+| H7 | Without an owner binding, H0 to H6 did nothing. | none |
+| H8 | A reply of a native recorded process is plain data. | `plain_data` |
+
+- *Trap route*: the route of the red-team verdict (question 1) that change 4
+  closes. The Context describes it.
+
+**Context.**
+
+- Rule H rests on P1 `rem:signed-subst`: "a signed term received on a
+  channel retains its provenance" (P1:823-824). Its other support is a
+  sentence of P1 that DR-135 item 9 cites: "Neither party can impose costs
+  on the other beyond what the sugar makes explicit" (P1:1313-1314).
+- F governs this question (F:200). Rule H exists only on this branch.
+  3c5d4fe4c, the tip of `ca-canary` in this merge, has no holder, no held
+  term and no caller.
+- The port of test C of lane T5 shows the effect on the bound of a firing.
+  - The contract of an installer runs received code under a firing bound of
+    20,000. A call sends it heavy code 60 times, at the client limit
+    900,000.
+  - The call completes. Each firing of the installer records a charge of 0
+    (`firings [(20000, 0, false)]`). So the received work runs on the meter
+    of the client, outside the firing.
+  - At the client limit 10,000, the run ends `Exhausted` at the signed limit
+    of the caller.
+- Probe S2 of lane S5-R shows the effect on a holder. Mallory runs the code
+  of a datum of Alice. The run completes, and Alice draws 2 + 769 phlo
+  (Rule H).
+- *The trap route* (the red-team verdict, question 1). It opens when changes
+  1 and 2 land without change 4.
+  - A deployment X calls `map2` of `Either.rho` with a function that leaves
+    a receive on `@"trap"`. The body of that receive is a bare stack
+    literal.
+  - In residue mode the leftover receive is stored with a Unit residue seal.
+    A later deployment Z that sends on `@"trap"` fires it as a system body,
+    with no owner and no caller.
+  - Without change 4, the bare stack takes its units from the wallet of Z.
+    A seal that names Z also passes the owner check. The `"map2 <-"` chain
+    of `Either.rho` gives the same route.
+  - The tree before this record is safe from it: H2, H6 and DR-101 item 5
+    make X pay. 3c5d4fe4c refuses the route (`reduce.rs@3c5d4fe4c:1820`,
+    `:1839` and `:2044`).
+
+**Spec basis.**
+
+- F:305 (decision 77): "Data received at run time and substituted into a
+  continuation runs under the continuation's membrane. There is no separate
+  refusal of data received at run time".
+- r28:1074 (decision 77, agreed on November 2): "The data mark is removed;
+  received data runs under the continuation's membrane; seals keep origin
+  verification."
+- F:241: "In both, the continuation keeps its seal $`t`$ through the step,
+  and runs, and is paid for, under $`t`$." Both forms reduce to
+  $`P\{@Q/y\}`$ under the seal $`t`$ (F:249, F:254).
+- F:256: "The work of that instance of $`P`$, up to its next reduction, is
+  paid from $`t`$ and bounded by $`t`$'s declared limit".
+- F:264 (decision 75): "A receive stored by a deployment keeps that
+  deployment's seal. Its continuation runs under that seal and is charged
+  there, not to the deployment whose send fired it".
+- F:362: "Its work is paid by its own seal's owner, and bounded by a limit
+  the owner declared."
+- F:366 (decision 133): "If $`P`$ has no seal of its own, it is under
+  $`s_1`$ by the rooted seal tree, and $`m`$ bounds it."
+- F:306 (decision 130): "A seal written inside data is checked against the
+  membrane of the continuation that runs it, not against the deployment that
+  wrote it."
+- F:307 (decisions 52, 112 and 130): "At run time the node refuses any seal
+  naming a wallet that is neither a signer of the running deployment nor
+  held by it."
+- F:308 (decisions 54, 70 and 73): "Code without a seal record has no
+  authority. Genesis code does not draw on its caller's wallet; the
+  proof-of-stake contract acts through unforgeable names and handles it
+  alone holds". F:553 (decision 70): "Code with no seal record has no
+  authority."
+- F:267 (decisions 81 and 85): "Code installed at genesis has no deployer.
+  When a later deployment fires it, its surface and work are charged to that
+  deployment's deployer". F:530 (decision 81): "A surface with no seal
+  record is charged to the client whose run fired it."
+- F:172 (P10): "A stack may be drawn on, minted into or redirected only by a
+  term holding a matching surface: a seal, a channel name or an unforgeable
+  name."
+- F:524 (decision 49): "A sealed region's work is charged to its owner at
+  the owner's price."
+- F:150 (D4): "All f1r3lang work is paid for by someone. No step runs
+  unpaid, and no shortfall is passed silently to another party."
+- F:151 (D5): "The right to draw on a wallet is named in the term. It never
+  comes from who is running the code, from where the code sits, or from a
+  system name any term can reach."
+- F:368 (decisions 125, 126 and 129): "A firing's bound is held against its
+  seal owner's wallet, and against any owner its body names directly, until
+  the run ends."
+- r28:528: "An installer who wants to bound its exposure installs under a
+  seal of its own choosing (a separate signature or `# P`) and funds that
+  wallet (Decision 79)."
+- r28:175 records that revision 10 withdrew a rule that "marked whole stored
+  continuations, so that two bodies with the same elaboration behaved
+  differently (Decisions 62, 68, 71)".
+- Greg's [FX-13](../../rev-stacks/decisions/FX-13.md) decision 1: "A process
+  value (`*x`, a method result) is evaluated under the current record, and a
+  stored receive is stored under the current record." Its decision 2: "No
+  dead state in the record or the root."
+
+The verdicts read these rules as follows:
+
+- F's forms seal the send surface, never its payload (the red-team verdict,
+  question 1). In F:232 and F:236 the send of $`Q`$ lies under a seal, and
+  $`Q`$ carries no seal of its own.
+- The seal of the send pays the cell of the send (F:265). It does not
+  travel with $`Q`$. The firing runs $`P\{@Q/y\}`$ under $`t`$ and pays
+  from $`t`$ (F:256).
+- `rem:signed-subst` keeps the seal of a signed term through communication.
+  This record keeps that seal: F:306 checks it against the running membrane.
+  Neither P1 nor F names a holder of received data.
+- Under F, the code of the installer that runs a received process is the
+  explicit construction of P1:1313-1314. The example of F:306 states that
+  data can make the installer pay. F governs (F:200).
+- Decision 77 withdrew a mark on received data (r28:175, r28:1074). Rule H
+  keeps a mark of the same kind. Two bodies with one elaboration behave
+  differently by the holder of their data (an inference of the verdicts).
+- Rule H draws on the wallet of a holder that the term does not name
+  (F:151). The holder pays for work that its own run did not do (F:150).
+- Under Rule H, received work escapes the bound of the firing that runs it
+  (F:256, F:366, test C).
+- No ruling approves Rule H. The verdicts do not show F wrong. F:365 to
+  F:368 bound the work of a firing, and the choice of the seal bounds token
+  moves (r28:528).
+
+**Decision.** Received data runs under the membrane of the continuation
+that substitutes it, in every context (F:305). The table gives the payer,
+the price, the bound and the authority of each context.
+
+| Context | Payer | Price | Bound | Authority |
+| --- | --- | --- | --- | --- |
+| (a) An owner body | the owner | the recorded price of the owner | the firing of the owner (F:366, DR-140 item 6) | the membrane of the owner |
+| (b) A client lane | the running deployment | its signed price | the signed limit of the run | the signers of the running deployment |
+| (c) A system body | the firing deployment (F:267, F:530) | its signed price | the signed limit of the run | none (F:308, change 4) |
+| (d) A received process in a system body | as in (c) | as in (c) | as in (c) | none, as in (c) |
+| (e) A later firing of stored code | the owner of the stored seal | its recorded price | its firing limit | the membrane of the stored continuation |
+
+- In context (d), the items that the process leaves are residue $`R`$, not
+  the payer region $`P`$ (DR-101).
+- The owner check keeps `held_or_signed` (F:172, F:307). There, *held*
+  means that the term writes an unforgeable name. It does not mean Rule H.
+
+1. *No held map and no system caller (change 1).* A fired body gets no held
+   entries (H0). A system body gets no caller (H6). So no received value
+   has a holder.
+2. *Residue mode for a received process (change 2).* A system body runs a
+   received process in residue mode, as itself (context (d)). This does not
+   depend on an owner binding. The firing deployment pays (F:267, F:530).
+3. *No held term (change 3).* The held-term branch of
+   `eval_cost_signed_term` is deleted (H4). Each stored signed term is
+   checked as a signed term of the surface. No state with a held term exists
+   (item 8).
+4. *Code without a seal record has no authority (change 4, F:308).* This
+   applies to a body without a seal record. Its code has no signers.
+   - The owner check refuses each seal component that names the key of a
+     wallet.
+   - A stack outside every seal is refused with the message "a stack
+     outside every seal has no payer".
+   - A seal component that is an unforgeable name passes `held_or_signed`
+     (F:172, F:308).
+   - A refusal fails the deployment, not the block (DR-139 item 8).
+   - Changes 1, 2 and 4 are one unit. Without change 4, changes 1 and 2
+     open the trap route.
+5. *No held switch (H1).* Both exits run a received value with the
+   authority of their context. Every received value runs in the reducer of
+   the context that runs it.
+6. *No caller (H5, H6).* No region records a caller. A send that recorded a
+   caller takes the region that its context opens (output 10).
+7. *The two stored fields are removed (U1).* `CostSignedTerm.held_price`
+   and `CostRegion.caller` are removed, and their field numbers are
+   reserved. The message `CostCaller` is deleted, with each reader and
+   writer of the fields.
+   - The basis is the ruling of the user of 2026-11-29 to keep only active
+     code. Greg's FX-13 decision 2 gives the same rule: "No dead state in
+     the record or the root." 3c5d4fe4c has neither field.
+   - Field 4 of `CostSignedTerm` had the number and the wire type of Greg's
+     `ElaboratedSeal seal = 4`. The reservation removes that overlap.
+   - The removal takes one bincode byte from each stored region and from
+     each stored signed term. Each state root that covers one changes,
+     genesis included.
+   - The metered bytes do not change. The meter counts prost bytes, and
+     prost writes no absent field.
+   - The cross-host fixture pins the genesis root and the root of a block.
+     It is regenerated with its ignored writer test,
+     `write_cross_host_fixture` (`casper/tests/v6/exit_spec.rs`).
+8. *Old state (U2, moot).* Protocol 6 has not shipped, and DR-139 item 4
+   reuses no state of `ca-canary`. The encodings of this branch changed
+   after DR-135, so no older state is readable. So no code reads an old held
+   term or caller (an inference of the red-team verdict).
+9. *Lending (U3).* An owner body that runs received code lends its sealing
+   wallet to that code. Bare stacks in the code draw on it, and seals that
+   name the owner pass (F:305, F:306).
+   - The bound of the firing limits the work of that code (F:366, F:368).
+     It does not limit token moves.
+   - An installer that wants a bound installs under a seal of its own
+     choosing, and funds that wallet (r28:528).
+   - This is the answer of F, and this record adopts it.
+10. *Dead code.* Under the ruling of 2026-11-29, the code of H0 to H6 goes
+    with its tests. `plain_data`, `context_signature`, the residue helpers
+    and `held_or_signed` stay.
+11. *External replies stay plain data (H8).* The reason changes. A reply
+    that carries code runs under the membrane of the receiver (F:305). Its
+    seals and names are checked against that membrane (F:306, F:307). So a
+    forged recording with code acts for the receiver. Replay rejects it, as
+    before.
+12. *The difference from 3c5d4fe4c.* In 3c5d4fe4c, a body without a seal
+    record also refuses a seal component that is an unforgeable name.
+    - Its `check_region_signature` calls `region_signers` first
+      (`reduce.rs@3c5d4fe4c:1872-1875`). That function refuses when the
+      code runs outside every seal (:1819-1821).
+    - So the refusal comes before `held_or_signed` (:1880).
+    - This record admits the name. F:308 says that such code acts "through
+      unforgeable names and handles it alone holds". F:172 names an
+      unforgeable name as a surface.
+
+*Amended on 2026-12-01 (the code of this record).* Lane F305 wrote the code
+on 2026-12-01. The paths are under `rholang/src/rust/interpreter/` unless
+they start with `models/` or `casper/`. The lines are those of the tree
+after the code. Each replaced line stays as an "It was:" comment. Each
+deleted item has a note with its restore command at its old place.
+
+- Change 1 (item 1):
+  - `BodyContext` loses the fields `caller` and `held`
+    (`accounting/owner_funding.rs:2485-2495`). `ReducerCore` loses them
+    too (`reduce.rs:959-967`).
+  - `fired_body_context` takes no data
+    (`accounting/owner_funding.rs:2504-2523`).
+  - `body_context` reads no data span and calls no `system_body_caller`
+    (:2542-2622). A system body gets no owner (:2597-2608).
+- Change 2 (item 2): `held_process_reducer` is deleted. Its note is at
+  `reduce.rs:1047-1050`. A system body runs a received process in its own
+  reducer, in residue mode.
+- Change 3 (item 3): the held-term branch of `eval_cost_signed_term` is
+  deleted (`reduce.rs:3487-3511`). Every signed term takes the path of a
+  signed term of the surface.
+- The exits (item 5): both exits call
+  `self.eval_with_authority(res, env, rand, authority.clone())`
+  (`reduce.rs:2783-2784` and :2815-2816). The calls of `held_switch` stay
+  as "It was:" comments (:2770-2782 and :2802-2814).
+- Change 4 (item 4) acts in residue mode with no owner:
+  - (i) `check_region_signature` takes no signers
+    (`reduce.rs:3769-3777`). So `held_or_signed` (:10949) passes only
+    unforgeable names.
+  - (ii) The `[]` arm of `stack_writer` refuses with "a stack outside every
+    seal has no payer" (`reduce.rs:3714-3725`).
+  - The module documentation of `accounting/owner_funding.rs` states the
+    new context and the two refusals (:89-113).
+- No caller (item 6): `eval_send` records no holder and no caller
+  (`reduce.rs:2854-2983`). The datum takes the region that its context
+  opens (`opened_region`, `accounting/owner_funding.rs:2781`). The
+  `SendRecord::Caller` arm stays as an "It was:" comment
+  (`reduce.rs:2950-2983`).
+- The other readers of Rule H:
+  - `eval_continuation` compares no caller and no held map
+    (`reduce.rs:1212-1239`).
+  - `eval_receive` stores the body of the receive (:3187-3198).
+  - `eval_match` runs each case in the reducer of the match (:3308-3323).
+  - `context_signature` has no arm for a caller
+    (`accounting/owner_funding.rs:3107-3119`).
+  - `comm_transferee` reads no held price (:3453-3482).
+- U1 (item 7):
+  - `models/src/main/protobuf/RhoTypes.proto`: field 4 of `CostSignedTerm`
+    (`held_price`) and field 4 of `CostRegion` (`caller`) are
+    `reserved 4;` (:76-79 and :100-103). `message CostCaller` is deleted,
+    and its note is at :109-111.
+  - `models/src/lib.rs`: the equality and the hash of `CostSignedTerm`
+    read no held price (:189-197 and :207-208). Those of `CostRegion` read
+    no caller (:221-229 and :243-245). The note of the deleted impls of
+    `CostCaller` is at :252-254.
+  - `models/src/rust/rholang/record_decoder.rs`: the ops
+    `CostRegionFinish`, `CostCallerStart` and `CostCallerBuild` go
+    (:735-748), with their fields and checks.
+  - `models/src/rust/rholang/sorter/cost_accounting_sorter.rs`: a signed
+    term scores three parts, not four (:146-149).
+  - `accounting/authority.rs`: `RegionTerms` has no caller (:816-881 and
+    :1619-1620).
+  - `accounting/authority/residue.rs`: `system_residue_authority` has the
+    body of `dev` again (:184-193).
+  - `accounting/firing.rs`: `OwnSeal` has no price. The own seal holds at
+    the price of the owner (:497-505).
+  - Eleven other files remove the two fields from their literals.
+- `OwnerTotals.usage` stays the owner phlo of rule G-4 (DR-145 item 2).
+- Dead code (item 10). From the repository root,
+  `git show 14b867d52:<path> | sed -n '<a>,<b>p'` prints each deleted
+  item. The merge had changed the items that the table marks
+  "pre-merge". For them, the command prints the text of 14b867d52, and no
+  commit holds the merged text.
+
+  | `<path>` | Deleted items | `<a>,<b>` |
+  | --- | --- | --- |
+  | `models/src/main/protobuf/RhoTypes.proto` | `message CostCaller` | 96,104 |
+  | `models/src/lib.rs` | the impls of `CostCaller` | 224,237 |
+  | `models/src/rust/rholang/record_decoder.rs` | the import block with `CostCaller` | 121,130 |
+  | `rholang/src/rust/interpreter/reduce.rs` | `held_process_reducer` (pre-merge) | 679,712 |
+  | `rholang/src/rust/interpreter/accounting/owner_funding.rs` | `recorded_owner` and `first_recorded_owner` (pre-merge) | 1432,1463 |
+  | the same | `datum_holder`, `data_spans`, `single_holder`, the commented S3 helpers and `system_body_caller` (pre-merge) | 1570,1727 |
+  | the same | `enum DataShape` | 1791,1798 |
+  | the same | `code_free` | 1805,1810 |
+  | the same | `HeldSpan` to `strip_held_markers`, with the send classes of Rule H (pre-merge) | 1910,2318 |
+  | the same | `on_client_lane` to `residue_seal_with`, `held_switch` among them (pre-merge) | 2334,2546 |
+  | the same | `resolve` to `send_record` (pre-merge) | 2549,3026 |
+  | the same | `mod rule_h_tests;` | 3452,3454 |
+  | `rholang/src/rust/interpreter/accounting/authority/residue.rs` | `system_residue_authority_with_caller` (pre-merge) | 159,185 |
+
+  - The file `accounting/owner_funding/rule_h_tests.rs`, with 15 tests, is
+    deleted.
+    `git show 14b867d52:rholang/src/rust/interpreter/accounting/owner_funding/rule_h_tests.rs`
+    prints it (pre-merge).
+  - `HeldMap::span` and `HeldMap::var_span` exist only in the merged text
+    (DR-139 item 14). The commands print no text of them.
+  - No commit holds `entropy_opened_region` or `seal_names_a_wallet`. So
+    their text stays as comments (`accounting/owner_funding.rs:2839-2855`
+    and :3081-3100).
+- The regenerated artifacts. U1 takes the tag of an absent caller from each
+  stored region, and the tag of an absent held price from each stored
+  signed term. RSpace hashes that bincode, so the roots change.
+
+  | Artifact | sha256 before | sha256 after |
+  | --- | --- | --- |
+  | `models/tests/golden/sorter_canonical_forms.txt` | `d8bbb734a0df351b0a991aa5ca846a902d549edeb857e59a9e52689fd9980f5b` (165 lines) | `a45f461630cea1bef22d85be252c7601be7a5c331c8397f0ac59b536ab681403` (149 lines) |
+  | `casper/tests/fixtures/v6/cross_host/genesis.bin` | `c48c586451429be6ae74834bf617be93fe158af60c2576dd476f6570c7ccc39a` (1,096,145 bytes) | `4c58556b5fb780fd2ada7863eba42f17b51fa732acaa25ddc440d7606e7471a5` (1,096,146 bytes) |
+  | `casper/tests/fixtures/v6/cross_host/block.bin` | `7a555ad5949e60a2516b4331938d0d9c6061367ae99b09dbb2ce5e3725c3cc62` (8,644 bytes) | `8fb2e1370abe1df1a7dc690eed1aaf5a892db619d042c7443df102655ccb735a` (8,644 bytes) |
+  | `casper/tests/fixtures/v6/cross_host/record.bin` | `f1b31f0803f4e1855f359a1f32aee6a4cbd199d47c41b4a109b40ea897aeee83` (23,948 bytes) | `cd42a8d22477894504b5f0155c027125c4b7cffcf30074d78aa6879fb5ae4878` (23,948 bytes) |
+
+  - The golden file loses the 16 rows `signed/{0..7}/Some(0)` and
+    `signed/{0..7}/Some(U256::MAX)`. Its rows `par/full` and
+    `par/full-permuted` change. The bless run is
+    `SORTER_GOLDEN_BLESS=1 cargo test --release -p models --test sorter_canonical_golden -- sorter_canonical`.
+  - The ignored test `write_cross_host_fixture`
+    (`casper/tests/v6/exit_spec.rs:186`) writes the fixture.
+  - The pinned root of
+    `state_hash_after_fixed_rholang_term_execution_should_be_hash_fixed_without_hard_fork`
+    (`casper/tests/util/rholang/runtime_spec.rs:113-122`) moves from
+    `e4a56352bbe83b613685e6cb54b7b3de1b056647d0d6ddc77ea51f9b519168f3` to
+    `5a5c37e13d3c78c95cb555a7c9998d1ac65146af9a49c83eabca9903225dd3d5`.
+    Lane F305 measured the new root.
+
+**Outputs that consensus can see.** The red-team verdict (question 5) lists
+these outputs.
+
+1. *Run outcomes.* Heavy received work in an owner body fails at the bound
+   of the installer (F:256, F:366, F:375, F:383).
+2. *Payer and price.* The membrane that runs received work pays it, at its
+   price (F:241, F:256, F:305, F:524).
+3. *Firing usage.* Received work counts toward the firing that runs it. It
+   no longer goes to the meter of the client (F:256, F:366).
+4. *Holder draws.* No wallet pays as a holder. No `OwnerRefused` record
+   names a holder (F:150, F:151, F:368).
+5. *Seal admissions.* D5 and the seal of path 2 are admitted (F:306,
+   F:524). The seal of path 3 is refused (F:308). DR-144 and DR-139 item 14
+   (h) name these cases.
+6. *COMM rows.* The region sets of design C+ change (DR-139 item 14,
+   F:204, F:265).
+7. *Stored bytes and roots.* No held term and no caller is stored. The
+   items of a received process in a system body are residue.
+   - With U1, each root that covers a region or a signed term changes,
+     genesis included.
+   - The behavior alone does not change the genesis root. Only `map2` and
+     `map2Clean` of `Either.rho` run a received process in a genesis term,
+     and genesis calls neither (the red-team verdict).
+8. *Holds.* `own_seal` and the walk of the hold no longer see a holder
+   (F:368, an inference of the red-team verdict).
+9. *Authority.* A body without a seal record has no authority (change 4).
+   The node refuses its stacks and its seals that name a key.
+10. *Sends without a caller.* A send that recorded a caller takes the region
+    that its context opens. Its row of design C+ and its hash change.
+11. *Transferees.* The transferee test of DR-135 (A5) reads no held price.
+    Before, it read one for a COMM whose datum held a held term.
+12. *System bodies without a binding.* Change 2 does not depend on a
+    binding. So such a body also runs a received process in residue mode.
+13. *Metered bytes.* The prost bytes of an item that carried a held term or
+    a caller change.
+
+Play and replay stay equal. One dispatch serves both (the red-team verdict,
+question 5). Neither the scope of a firing nor the context of a fired body
+reads whether the run is a replay.
+
+**Rejected alternatives.**
+
+1. *Keep Rule H.* It charges a holder that the term does not name (F:151).
+   Received work escapes the bound of the firing (F:256, F:366).
+2. *Change only `held_switch`.* H2, H5 and H6 then stay. Held terms and
+   callers still charge the holder (the red-team verdict, question 4).
+3. *Change 4 as a separate change.* Changes 1 and 2 without change 4 open
+   the trap route.
+4. *A transparent held-term branch (the arbitration verdict).* No state with
+   a held term exists (item 8). So the branch is code for state that cannot
+   exist.
+5. *Keep the two fields, unwritten.* They are dead state in the record and
+   the root (FX-13 decision 2). The ruling of 2026-11-29 keeps only active
+   code.
+6. *The order of 3c5d4fe4c for unforgeable names.* It refuses a name that
+   the code writes and holds, against F:308 and F:172.
+
+**Consequences.**
+
+- An owner's contract that runs received code lends its sealing wallet to
+  that code (item 9). An owner that does not want this runs no received
+  code, or names its callers in its seal (DR-135 item 13).
+- Received work in an owner body at the price 0 is an owner share at the
+  price 0. It counts toward the firing (output 3). It also counts against the
+  bound of the caller (DR-135 item 13, DR-145).
+- The leftover receive of `map2` is residue with no owner. A later
+  deployment that fires it pays its surface and work (F:267, F:530). The
+  receive has no authority (F:308).
+- A stack in received data whose signature names only a kind runs for the
+  owner of the context. A transfer signed with a read-only bundle draws on
+  the stack of that kind of the context (r28:676, an inference of the
+  arbitration verdict).
+  - *Amended on 2026-12-01 (the coordinator's ruling of 2026-12-01 on the
+    kind stack).* Such a stack can mint or pay in received data. In an
+    owner body, its stored bytes go under the region that the context
+    opens, as the bytes of a send do. In a system body, the firing
+    deployment pays them, as before (F:267, F:530).
+    - The basis is F:305, F:288 and the arbitration verdict (question 4),
+      with this record. F:288: "Whatever a run leaves in the tuplespace pays
+      its storage as compute."
+    - The code changes, and the test
+      `a_stack_signed_only_by_a_kind_in_received_data_runs_for_the_owner`
+      does not. A later amendment gives the code facts.
+- The four residual cases of DR-144 resolve, and its four pins are inverted
+  (DR-144).
+- Residual (b) of DR-139 item 14 (m) widens (see Residuals).
+- Each state root that covers a stored region or signed term changes once,
+  genesis included (item 7).
+
+**Residuals.**
+
+- Residual (b) of DR-139 item 14 (m) now also covers the items that a
+  received process in a system body leaves. These items are residue (F:267).
+- The hold of a firing names each owner that its body names directly
+  (F:368). When the owner check refuses that seal, the hold charges nothing
+  and ends with the run (F:369).
+
+**Verification.**
+
+- Models, model first (lane K5, 2026-12-01), part 1:
+  - `HeldProvenance.tla` claims `ReceivedRunsUnderContinuationMembrane`
+    (F:305). The controls `ruleH` (the trace of probe S2) and `senderPrice`
+    refute it.
+  - `StoredUseChargesStoredSeal` (F:256, F:264) claims that a later firing
+    charges the stored seal. The control `heldTerm` refutes it.
+  - `FiringLimit.tla` claims `ReceivedWorkCountsInFiring` (F:256, F:366),
+    at the price 0 too. `ClientLaneHeldEscapes` (the trace of test C) and
+    `PriceZeroReceivedUncounted` refute it.
+  - New controls mutate the rule of F:305. `checkAgainstWriter` refutes
+    `SealCheckedAgainstRunningMembrane` and `NoLift`. `sealAtSenderPrice`
+    refutes `SealPaysAtOwnerPrice`.
+  - The controls of DR-144 no longer act on the new rule. So lane K5
+    retired `literalHolder`, both configurations of
+    `heldSwitchForSignedValues`, `heldReducerPrice` and `varExitOnly`.
+- Models, part 2:
+  - `NoAuthorityWithoutSealRecord` (F:308) has the parts `TrapSealRefused`
+    and `TrapStackRefused`. The controls `runningDeploymentAuthority`,
+    `stacksUnchecked` and `unforgeableRefused` refute it.
+  - `runningDeploymentAuthority` refutes it by the direct route, in 2 steps.
+    It refutes `TrapSealRefused` and `TrapStackRefused` by the trap route, in
+    4 steps.
+  - `SystemWorkChargedToFirer` (F:267, F:530) claims that the firing
+    deployment pays the work and the stored bytes of a system body. Each
+    item that the body leaves is residue and records no caller. The controls
+    `heldOutsideResidue` and `systemCaller` refute it.
+  - `NoCallerRecorded` claims that no item records a caller. The control
+    `resendCaller` refutes it.
+  - `NoLaundering` has a control again, `literalForSender`.
+  - `SealClaimed` now claims each held run of a value with a wallet seal, D5
+    included. `ruleH` refutes `SealCheckedAgainstRunningMembrane` with the
+    trace of D5.
+  - `FiringLimit.tla` claims `HoldChargesNothing` (F:368, F:369). The
+    control `HoldCharged` refutes it.
+  - In `CommRowAttribution.tla`, `OneCellPerMembrane` now claims the sends
+    that recorded a caller. The control `CallerRecorded` refutes it.
+    `EncodingBlindId` refutes `CanonicalIds`, in place of `CallerSharedId`.
+- Retirements of part 2. Each one is commented out with its reason.
+  - `HeldProvenance.tla`: the clauses of Rule H in contexts (c) and (d),
+    `SystemBodyChargedToHolder` and `SystemBodyExpectedPayer`.
+  - The controls `unwrappedStore`, `dropClientCaller`,
+    `bodyCallerOnMixedDatum`, `signerOnMixedForward` and `contextPrice` no
+    longer act on the new rule.
+  - `CommRowAttribution.tla`: `CallerSharedId` no longer acts. The held
+    places go with `HeldAlwaysOrigin` and `HeldNeverOrigin`.
+    `InlineKeepsDatumOrigin` stays.
+  - The 14 retired controls of parts 1 and 2 lose their configuration
+    files, because the formal source substance gate refuses a
+    configuration with no `SPECIFICATION` or `INIT` line (row 40,
+    2026-12-01). Their entries in
+    `check-cost-accounted-rho-tla-invariants.sh` stay commented out. To
+    restore a control, restore its configuration and remove the comment
+    marks of its two entries. Seven configurations are in `14b867d52`.
+    pgmcp note 31476 holds the text of all 14.
+- The state spaces after part 2:
+  - `HeldProvenance.cfg`: 810,373 distinct states with no error.
+  - `HeldProvenanceLarge.cfg`: 1,170,747 distinct states with no error.
+  - `CommRowAttribution.cfg`: 231,952 distinct states with no error. That
+    is fewer than the 1,092,264 before part 2, because the held places are
+    gone.
+  - `FiringLimit.cfg`: 5,121,708 distinct states with no error.
+- The gate `scripts/check-cost-accounted-rho-tla-invariants.sh` passes with
+  each filter:
+  - `HeldProvenance`: 19 passed and 0 failed, with 17 expected refutations.
+  - `FiringLimit`: 14 passed and 0 failed, with 13.
+  - `CommRowAttribution`: 13 passed and 0 failed, with 12.
+- Rocq:
+  - `SystemResidueSeal.v` states the new rule, with 42 closed results.
+    Seven results of Rule H and DR-101 item 5 are retired, among them
+    `held_process_residue_keeps_its_senders_lane`.
+  - It proves `held_process_residue_is_residue`, with the control
+    `nc_held_process_outside_residue_charges_a_later_deployment`.
+  - Its section on a body without a seal record proves
+    `system_body_work_is_charged_to_the_firer`, `residue_item_has_no_caller`,
+    `fired_residue_item_charges_its_firer` and
+    `seal_in_system_body_is_refused`, with five controls.
+  - It states the results of DR-144 again, among them
+    `value_without_wallet_seal_runs_for_the_context` and
+    `nc_rule_h_refuses_d5`.
+  - `CommRowAttribution.v` drops the caller of a region. It proves the
+    control `nc_caller_recorded_keeps_two_regions`. The section of the held
+    places is retired with its two controls and the lemma of residual (g').
+    Its 17 results are closed.
+- The proofs gate (`scripts/check-cost-accounted-rho-proofs.sh`,
+  `COST_ACCOUNTING_ONLY=1`) passes on a scratch copy whose verification
+  document carries the scale numbers of the tree. It checks 296 modules and
+  3,965 closed assumption queries.
+- `formal/rocq/cost_accounted_rho/PROOF_ARTIFACTS.md` states these results
+  (lines 49, 83, 90 and 102). Its rows are those of the system residue
+  seal, the held provenance, the declared firing limit and design C+.
+- *Amended on 2026-12-01 (the code of this record).* Lane F305 ran the
+  tests of the code on 2026-12-01. Its logs are local artifacts and are not
+  in the repository. The lines are those of the tree after the code.
+  - Short names: `body_owner.rs` and `received_data_routes.rs` are in
+    `rholang/src/rust/interpreter/accounting/native_runtime/tests/`.
+    `owner_pays.rs` is in
+    `rholang/src/rust/interpreter/accounting/native_runtime/checked_operations/trace/replay/session/execution/tests/owner_replay/`.
+    `region_spec.rs` is `casper/tests/v6/region_spec.rs`.
+  - The new tests came first. Before the code, 21 of them failed at their
+    own assertions, and four guards passed. After the code, each new test
+    passes, except a port of test C (see the marks for lane S5-C).
+    - `received_data_routes.rs`: one test for each of the eleven routes of
+      Greg's route matrix (:340 to :429), and
+      `a_stack_or_a_seal_in_code_that_a_system_body_receives_has_no_authority`
+      (:441). The guards are
+      `a_trap_that_received_code_leaves_in_a_system_body_never_draws_on_the_firing_wallet`
+      (:510),
+      `a_map2_chain_that_a_third_deployment_feeds_never_draws_on_its_wallet`
+      (:568) and
+      `an_unforgeable_seal_in_code_that_a_system_body_receives_still_passes`
+      (:632).
+    - `body_owner.rs`:
+      `an_owner_body_runs_received_processes_under_its_membrane_at_its_price`
+      (:2936),
+      `a_later_firing_of_captured_code_charges_the_owner_of_the_stored_seal`
+      (:2970),
+      `a_clients_code_that_an_owner_body_runs_now_and_later_charges_the_owner`
+      (:3007),
+      `a_persistent_rerun_of_a_senders_code_never_charges_the_sender`
+      (:3045),
+      `a_system_body_runs_received_processes_in_residue_mode` (:3106) and
+      `a_seal_in_code_that_a_system_body_receives_has_no_authority`
+      (:3158).
+    - `owner_pays.rs`:
+      `received_work_inside_a_firing_counts_toward_the_firing` (:1187).
+      Before the code, the firing charged 0 for the received sends. After
+      it, the firing equals the firing of the same two sends written in the
+      body.
+    - `region_spec.rs`: the port of test C,
+      `the_bound_comes_only_from_the_installers_seal_and_no_received_term_changes_it`
+      (:4727), and
+      `code_left_in_a_datum_runs_under_its_receivers_membrane_and_its_sender_pays_one_cell`
+      (:4835). The guard is
+      `received_code_in_a_price_zero_owner_body_counts_against_the_callers_limit`
+      (:4889).
+    - Before the code, the unsealed heavy call of the port completed. Its
+      firing had the bound 1,500, the charge 0 and no exhaustion. So the
+      received work ran outside the firing.
+    - Before the code, Alice drew 2 COMM phlo, 2 COMM REV and 769 byte phlo
+      in the test of the datum. The test expects 1, 1 and 0.
+  - List C. The arbitration verdict (question 6) lists the tests to invert,
+    re-specify, retire or keep, and the red-team verdict (question 6)
+    amends it. These 24 tests change their expectations:
+
+    | Row | Before the code (line) | After the code (line) | Change |
+    | --- | --- | --- | --- |
+    | 1 | `a_held_process_in_a_system_body_runs_for_its_recorded_caller` (`body_owner.rs:470`) | `a_held_process_in_a_system_body_runs_in_residue_mode` (:510) | inverted (change 2) |
+    | 2 | `a_client_lane_owner_runs_for_the_running_deployment` (:492) | the same name (:547) | re-specified |
+    | 3 | `no_binding_keeps_dev_dispatch` (:529) | `no_binding_keeps_dev_owner_dispatch_and_system_bodies_run_in_residue_mode` (:597) | re-specified (change 2) |
+    | 4 | `a_process_held_in_an_owner_body_runs_for_its_sender` (:698) | `a_process_received_in_an_owner_body_runs_for_the_owner` (:754) | inverted |
+    | 5 | `a_held_process_that_substitution_stores_keeps_its_sender_and_price` (:739) | `a_process_that_substitution_stores_runs_later_for_the_owner` (:803) | inverted |
+    | 6 | `a_pattern_bound_subterm_runs_for_its_sender` (:966) | `a_pattern_bound_subterm_runs_for_the_owner` (:986) | inverted |
+    | 7 | `a_match_extract_runs_for_its_sender` (:1017) | `a_match_extract_runs_for_the_owner` (:1045) | inverted |
+    | 8 | `a_method_on_a_held_target_runs_for_its_holder` (:1064) | `a_method_on_a_received_target_runs_for_the_owner` (:1100) | inverted |
+    | 9 | `a_join_runs_each_held_process_for_its_own_sender` (:1085) | `a_join_runs_each_received_process_for_the_owner` (:1127) | inverted |
+    | 10 | `either_map2_runs_f_for_the_caller_that_passed_it` (:1141) | `either_map2_runs_f_in_residue_mode` (:1192) | inverted (change 2) |
+    | 11 | `a_client_map2_chain_never_charges_the_owner_that_feeds_it` (:1165) | the same name (:1223) | re-specified |
+    | 12 | `a_code_carrying_map2_chain_never_draws_the_feeding_owner` (:1197) | the same name (:1266) | re-specified |
+    | 13 | `a_client_sender_pays_now_and_as_an_owner_later` (:1236) | `a_client_senders_process_is_the_owners_work_now_and_later` (:1311) | inverted |
+    | 14 | `held_work_opens_only_holder_regions` (:1694, a property test) | `received_work_opens_only_regions_of_the_running_membrane` (:1590) | re-specified |
+    | 15 | `held_regions_record_the_holder_price` (:1706, a property test) | `received_work_regions_record_the_running_membranes_price` (:1616) | re-specified |
+    | 16 | `a_client_body_forwarding_foreign_code_to_its_own_receive_keeps_todays_cells` (:2518) | `a_client_body_forwarding_foreign_code_to_its_own_receive_pays_one_cell` (:2354) | re-specified (design C+) |
+    | 17 | `a_seal_in_mixed_held_data_runs_for_its_holder_and_is_refused` (:2798) | `a_seal_in_mixed_received_data_is_admitted_in_the_owner_body` (:2662) | inverted (D5) |
+    | 18 | `a_held_term_whose_body_is_a_signed_value_runs_for_its_holder` (:2833) | `a_signed_value_that_a_stored_body_captures_is_admitted_for_the_owner` (:2710) | inverted (path 2) |
+    | 19 | `a_solely_signed_value_in_a_system_body_is_checked_against_its_caller` (:2880) | `a_solely_signed_value_in_a_system_body_is_refused` (:2829) | inverted (path 3, change 4) |
+    | 20 | `a_stack_signed_only_by_a_kind_in_held_data_runs_for_its_holder` (:2929) | `a_stack_signed_only_by_a_kind_in_received_data_runs_for_the_owner` (:2875) | inverted, and it fails |
+    | 21 | `a_held_process_of_the_running_deployment_pays_one_cell` (`owner_pays.rs:921`) | `a_received_process_of_the_running_deployment_sends_as_the_owner` (:954) | re-specified |
+    | 22 | `a_held_process_of_an_earlier_deployment_keeps_its_own_cell` (:952) | `a_received_process_of_an_earlier_deployment_sends_as_the_owner` (:1007) | re-specified |
+    | 23 | `a_system_body_runs_for_its_recorded_caller` (`accounting/owner_funding/tests.rs:1796`) | `a_system_body_runs_in_residue_mode_with_no_caller` (:1903) | re-specified (change 1) |
+    | 24 | `the_leftover_receive_charges_its_caller` (`casper/tests/api/offered_funded_api_test.rs:892`) | `the_leftover_receive_is_residue_and_charges_no_caller` (:898) | re-specified |
+
+    - The lines before the code are those of the tree before the code.
+    - Rows 17 to 20 are the four pins of DR-144. Rows 16, 21 and 22 are
+      tests of DR-139 item 14 (parts (g), (h) and (k)).
+    - Row 20 fails at `body_owner.rs:2922`. Its stack runs for the owner,
+      but the stored bytes of the stack do not go under the region of the
+      owner. The amendment of 2026-12-01 under Consequences decides the
+      case.
+    - The retired tests of list C are deleted. Where no commit holds their
+      text, they stay as comments. They are
+      `held_work_whose_holder_cannot_pay_records_owner_refused_and_the_run_continues`,
+      `only_a_seal_that_names_a_wallet_skips_the_held_switch`, the helper
+      `one_client_row` and
+      `a_held_term_of_the_running_deployment_keeps_its_own_cell`.
+      `a_received_process_that_an_owners_nested_receive_runs_is_the_owners_surface`
+      (`owner_pays.rs:1155`) replaces the last one.
+    - The kept tests of list C do not change. The reason of
+      `only_either_runs_a_process_held_in_a_variable`
+      (`casper/tests/genesis/system_bodies_spec.rs:110-118`) now names
+      residue mode and `either_map2_runs_f_in_residue_mode`.
+  - From the repository root, `git show 14b867d52:<path> | sed -n '<a>,<b>p'`
+    prints each deleted test. The table marks the tests whose merged text
+    no commit holds as "pre-merge".
+
+    | `<path>` | Deleted tests and helpers | `<a>,<b>` |
+    | --- | --- | --- |
+    | `rholang/src/rust/interpreter/substitute.rs` | `substitution_keeps_the_held_price` (pre-merge) | 2349,2388 |
+    | `rholang/src/rust/interpreter/accounting/lexical.rs` | `resolution_keeps_the_held_price` (pre-merge) | 1483,1512 |
+    | `rholang/src/rust/interpreter/accounting/authority/residue/tests.rs` | `the_residue_of_a_system_body_records_its_caller` (pre-merge) | 200,249 |
+    | `rholang/src/rust/interpreter/accounting/owner_funding/tests.rs` | the fixture `datum` | 1031,1039 |
+    | the same | the fixtures `code` and `binding_datum` | 1071,1086 |
+    | `rholang/src/rust/interpreter/accounting/native_runtime/tests/body_owner.rs` | the helper `datum_callers` | 588,596 |
+    | the same | the helper `holds_held_term` | 611,616 |
+    | the same | the helpers `caller_named` and `sentinel` | 626,645 |
+    | the same | `a_resent_held_process_records_its_holder` | 734,775 |
+    | the same | `a_tagged_forward_records_its_sender` | 800,837 |
+    | the same | `a_residue_caller_is_the_holder_of_its_datum` and `a_held_term_is_transparent_without_a_binding` | 1222,1297 |
+    | the same | `a_deferred_resend_from_a_stored_body_keeps_its_holder` and `a_deferred_forward_of_a_match_part_keeps_its_holder` | 1335,1422 |
+    | the same | `stripped_datum` and `markers_are_stripped_without_a_binding` | 1472,1520 |
+    | the same | the property test `no_value_or_datum_contains_a_held_term` | 1665,1674 |
+    | the same | the header of the held work and `held_tick` | 1703,1761 |
+    | the same | `a_recorded_caller_is_never_charged_at_the_comm` | 1980,2020 |
+    | `models/tests/record_corpus/mod.rs` | `quoting_caller` | 194,206 |
+    | `models/tests/record_decoder_differential.rs` | `caller_depth_and_release` and `a_deep_caller_signature_decodes_and_tears_down_on_a_small_stack` | 1009,1091 |
+    | `models/tests/scored_term_sort_test.rs` | `price_bytes`, `the_sort_keeps_and_scores_the_held_price` and `the_equality_and_the_hash_read_the_held_price` | 573,575 and 597,639 |
+
+    - `git show 14b867d52:models/tests/golden/sorter_canonical_forms.txt`
+      prints the golden file before the code.
+    - The commented copy of test C in `region_spec.rs` is deleted.
+      `git show 3c5d4fe4c:casper/tests/v6/region_spec.rs | sed -n '1571,1576p;1578,1665p'`
+      prints its code. No commit holds its comment form and its two notes.
+  - The rows of design C+ that change (outputs 6 and 10):
+
+    | Test | Before the code | After the code |
+    | --- | --- | --- |
+    | Row 21 | the payers `["firer@11"]`, and the row pays 4,085 | the payers `["firer@11", "owner@7 cell"]`, the bytes (0, 630, 128), and the row pays 3,796 |
+    | Row 22, and `owner_pays.rs:1155` in place of the test of path 2 | the payers `["firer@11", "firer@11 cell"]`, and the row pays 4,090 | as in row 21 |
+    | Row 16 | The forwarded row has two cells of `firer@11`. One records the caller `sender@11`, has no origin identity and has the data-only bit. | The run has two rows, the COMMs on `cf-in` and `cf-out`. The forwarded row has one cell, with the origin identity and no data-only bit. |
+    | Row 24 | The record of the send has two rows, and one is the draw row of the caller. | The record of the send has one row, and the caller has no draw row. |
+
+    The hashes of the golden file, of the cross-host fixture and of the
+    pinned root change too (see the code above).
+  - Marks for lane S5-C:
+    - The port of test C keeps Greg's install limit of 1,500
+      (`region_spec.rs:4735`, :4754 and :4816). It fails only there. Its
+      light call of two sends costs 1,532, so the firing exhausts its
+      bound.
+    - A scratch run at the install limit 16,000 charged the light call
+      1,532 at the client limits 10,000 and 900,000. The call of 60 sends
+      exhausted 16,000 at both limits, and the sealed call failed as a user
+      failure. Each assertion of the test held.
+    - A firing exhausts only when its usage is above its bound
+      (`accounting/firing.rs:690`). So each bound $`B`$ with
+      $`1532 \le B \le 16000`$ fits the two sends and refuses the 60 sends.
+      In that window the varint of $`B`$ stays at 2 bytes, so the light call
+      stays at 1,532 (an inference of lane F305).
+    - Lane S5-C sets the bound.
+  - The results of the final runs:
+    - The `rholang` library: 3,053 tests ran, and 3,052 passed. Row 20
+      failed, and 5 tests were skipped.
+    - `models`: 554 tests passed, none failed, and one is ignored.
+    - `casper` (the `v6` module, `offered_funded_api_test`,
+      `system_bodies_spec` and `runtime_spec`): 344 tests ran. Ten failed
+      before the new root and fixture. They were the seven failures of
+      DR-143, the pinned root, a cross-host reader and the port of test C.
+    - After the new root and fixture, the root test and both cross-host
+      readers pass (`exit_spec.rs:210` and :229).
+    - The seven tests of DR-144 that failed before it pass. The delivery
+      test of DR-144 still fails, as before.
+    - Clippy with `-D warnings` passes on `rholang`, `casper` and `models`,
+      with all targets. The doc tests of `models` and `rholang` pass.
+      rustfmt shows no new difference.
+    - Lane F305 changed only comments in the models. SANY parses
+      `HeldProvenance.tla` and `CommRowAttribution.tla`, and each of the
+      nine controls still refutes its invariant. Both changed Rocq files
+      compile, with 42 and 17 closed assumption queries.
+
+**Cross-refs.** DR-101 item 5 and DR-135 items 1, 9, 10, 12 and 13. DR-139
+items 8 and 14, DR-140 items 5 and 6, DR-141, DR-143, DR-144, DR-145 and
+[FX-13](../../rev-stacks/decisions/FX-13.md).

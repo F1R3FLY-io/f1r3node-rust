@@ -3,6 +3,7 @@ use std::marker::{Send, Sync};
 use models::rhoapi::expr::ExprInstance;
 use models::rust::rholang::implicits::vector_par;
 use models::rust::utils::{new_elist_expr, FreeMap};
+use prost::Message;
 use rho_pure_eval::Env as PureEnv;
 use rspace_plus_plus::rspace::r#match::Match;
 
@@ -99,6 +100,16 @@ impl Matcher {
     }
 }
 
+fn match_input_bytes(pattern: &BindPattern, data: &ListParWithRandom) -> usize {
+    let random_state = match data.random_state.is_empty() {
+        true => 0,
+        false => prost::encoding::bytes::encoded_len(2, &data.random_state),
+    };
+    pattern.encoded_len()
+        + prost::encoding::message::encoded_len_repeated(1, &data.pars)
+        + random_state
+}
+
 // Matcher must implement Send + Sync to satisfy Match trait bounds
 unsafe impl Send for Matcher {}
 unsafe impl Sync for Matcher {}
@@ -106,7 +117,7 @@ unsafe impl Sync for Matcher {}
 // See rholang/src/main/scala/coop/rchain/rholang/interpreter/storage/package.scala - matchListPar
 impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
     fn get(&self, pattern: &BindPattern, data: &ListParWithRandom) -> Option<ListParWithRandom> {
-        let mut spatial_matcher = SpatialMatcherContext::new();
+        let mut spatial_matcher = SpatialMatcherContext::new(match_input_bytes(pattern, data));
         Self::get_with_context(pattern, data, &mut spatial_matcher)
     }
 
@@ -261,6 +272,26 @@ mod tests {
             ..TaggedContinuation::default()
         };
         assert!(!matcher.check_commit_by_reference(&false_guard, &[]));
+    }
+
+    #[test]
+    fn the_step_budget_counts_the_pars_and_the_random_state() {
+        let pattern = BindPattern {
+            patterns: vec![bool_par(true)],
+            ..BindPattern::default()
+        };
+        let mut data = ListParWithRandom {
+            pars: vec![bool_par(true)],
+            random_state: vec![7; 64],
+            ..ListParWithRandom::default()
+        };
+        let plain = match_input_bytes(&pattern, &data);
+        assert_eq!(plain, data.encoded_len() + pattern.encoded_len());
+        data.cost_authority = Some(models::rhoapi::CostAuthority {
+            regions: vec![models::rhoapi::CostRegion::default()],
+        });
+        assert!(data.encoded_len() + pattern.encoded_len() > plain);
+        assert_eq!(match_input_bytes(&pattern, &data), plain);
     }
 
     fn bool_par(value: bool) -> Par {

@@ -27,6 +27,7 @@ use crate::rust::metrics_constants::APPROVE_BLOCK_METRICS_SOURCE;
 use crate::rust::util::bonds_parser::BondsParser;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::util::vault_parser::VaultParser;
+use crate::rust::v6::resource_policy::ShardGenesisPolicy;
 use crate::rust::validate::Validate;
 
 // Simple wrapper for ProtoSignature to work around orphan rules
@@ -99,6 +100,7 @@ impl ApproveBlockProtocolFactory {
         max_parent_depth: i32,
         deploy_lifespan: i64,
         min_phlo_price: TokenAmount,
+        max_phlo_limit: i64,
         shard_id: String,
         deploy_timestamp: Option<i64>,
         required_sigs: i32,
@@ -111,6 +113,7 @@ impl ApproveBlockProtocolFactory {
         native_token_symbol: String,
         native_token_decimals: u32,
         resource_policy: Option<models::rust::phlo_schedule::PhloGenesisPolicy>,
+        protocol_version: i64,
         fs_bundle: Vec<crate::rust::genesis::contracts::fs_genesis::BundleEntry>,
         runtime_manager: &RuntimeManager,
         last_approved_block: Arc<Mutex<Option<ApprovedBlock>>>,
@@ -146,17 +149,22 @@ impl ApproveBlockProtocolFactory {
             })
             .collect();
 
-        let genesis_version = if let Some(policy) = resource_policy.as_ref() {
-            let version = policy
-                .schedule()
-                .map_err(|error| CasperError::RuntimeError(error.to_string()))?
-                .protocol_version;
-            i64::try_from(version).map_err(|_| {
-                CasperError::RuntimeError("genesis protocol version exceeds i64".to_string())
-            })?
-        } else {
-            1
-        };
+        // Changed by the ca-canary merge of 2026-11-25 (row F2(a)): the configured
+        // protocol version decides the genesis version (user ruling of
+        // 2026-11-25), and the schedule must state the same version
+        // (`validate_context` in `create_genesis_block_with_policy`). The branch
+        // took the version from the schedule:
+        // let genesis_version = if let Some(policy) = resource_policy.as_ref() {
+        //     let version = policy
+        //         .schedule()
+        //         .map_err(|error| CasperError::RuntimeError(error.to_string()))?
+        //         .protocol_version;
+        //     i64::try_from(version).map_err(|_| {
+        //         CasperError::RuntimeError("genesis protocol version exceeds i64".to_string())
+        //     })?
+        // } else {
+        //     1
+        // };
 
         let genesis = Genesis {
             shard_id,
@@ -177,12 +185,13 @@ impl ApproveBlockProtocolFactory {
                 max_parent_depth,
                 deploy_lifespan,
                 min_phlo_price,
+                max_phlo_limit,
                 pos_multi_sig_public_keys,
                 pos_multi_sig_quorum,
             },
             vaults,
             supply: (i64::MAX as u64).into(),
-            version: genesis_version,
+            version: protocol_version,
             native_token_name,
             native_token_symbol,
             native_token_decimals,
@@ -190,12 +199,14 @@ impl ApproveBlockProtocolFactory {
             consensus_fs_snapshot_cadence: None,
         };
 
-        let genesis_block = Genesis::create_genesis_block_with_policy(
-            runtime_manager,
-            &genesis,
-            resource_policy.as_ref(),
-        )
-        .await?;
+        // Changed by the ca-canary merge of 2026-11-25 (row F2(a)): the configured
+        // protocol version decides the genesis version (user ruling of 2026-11-25),
+        // and the genesis records the composite shard policy, ca-canary's default
+        // caps with the configured schedule.
+        let policy = resource_policy.map(ShardGenesisPolicy::with_default_caps);
+        let genesis_block =
+            Genesis::create_genesis_block_with_policy(runtime_manager, &genesis, policy.as_ref())
+                .await?;
         let sigs = Arc::new(Mutex::new(HashSet::new()));
 
         Ok(ApproveBlockProtocolImpl::new(

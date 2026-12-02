@@ -5,6 +5,9 @@
 
 use casper::rust::errors::CasperError;
 use casper::rust::genesis::genesis::Genesis;
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the legacy
+// deploys of a block body for `replay_compute_state`.
+use casper::rust::util::proto_util;
 use casper::rust::util::rholang::costacc::offered_only::LEGACY_METERED_GENESIS_UNSUPPORTED;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
 use models::rhoapi::PCost;
@@ -47,10 +50,20 @@ async fn genesis_deploys_run_in_the_trusted_install_scope_and_record_cost_zero()
     }
 
     let manager = fresh_runtime_manager().await;
+    // Added by the ca-canary merge of 2026-11-30 (DR-139 item 3, P2-03): the test sets the
+    // protocol-6 flag from the genesis header version before it replays, as casper creation does
+    // from the approved block's header version (`hash_set_casper`).
+    manager
+        .set_protocol_v6(genesis.header.version == casper::rust::v6::resource_policy::PROTOCOL_V6);
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // genesis replay runs through `replay_compute_state`, because the envelope replay retires. It
+    // was:
+    // git show 14b867d52:casper/tests/evaluation_scopes/trusted_install_spec.rs | sed -n '50,60p'
     let replayed = manager
-        .replay_compute_state_envelopes(
+        .replay_compute_state(
             &RuntimeManager::empty_state_hash_fixed(),
-            genesis.body.deploys.clone(),
+            proto_util::legacy_deploys(genesis.body.deploys.clone())
+                .expect("the genesis deploys are legacy deploys"),
             Vec::<ProcessedSystemDeploy>::new(),
             &BlockData::from_block(genesis),
             None,
@@ -75,10 +88,14 @@ async fn a_genesis_that_records_a_legacy_cost_is_refused_before_replay() {
     first.cost = PCost { cost: 1 };
 
     let manager = fresh_runtime_manager().await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // genesis replay runs through `replay_compute_state`, because the envelope replay retires. It
+    // was:
+    // git show 14b867d52:casper/tests/evaluation_scopes/trusted_install_spec.rs | sed -n '78,88p'
     let error = manager
-        .replay_compute_state_envelopes(
+        .replay_compute_state(
             &RuntimeManager::empty_state_hash_fixed(),
-            deploys,
+            proto_util::legacy_deploys(deploys).expect("the genesis deploys are legacy deploys"),
             Vec::<ProcessedSystemDeploy>::new(),
             &BlockData::from_block(genesis),
             None,

@@ -36,7 +36,10 @@ mod integration_t_contains_future_deploy;
 mod integration_t_ignorable_equivocation;
 mod integration_t_invalid_block_hash_records;
 mod integration_t_invalid_block_number;
-mod integration_t_invalid_bonds_cache;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the module
+// of `integration_t_invalid_bonds_cache`, whose test checks dev's bonds-cache refusal; protocol 6
+// checks no bonds (validation_dispatcher.rs) (the file is deleted). Restore:
+// git show 14b867d52:casper/tests/slashing/mod.rs | sed -n '39,39p'
 mod integration_t_invalid_follows;
 mod integration_t_invalid_parents;
 mod integration_t_invalid_repeat_deploy;
@@ -46,7 +49,10 @@ mod integration_t_invalid_transaction;
 mod integration_t_invalid_transaction_block_exception;
 mod integration_t_slash_auth_storage_error;
 mod integration_t_valid_no_record;
-mod late_equivocation_liveness;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the module
+// of `late_equivocation_liveness`, whose four tests check that an honest validator slashes a late
+// equivocation; slash execution arrives in B6 (v6/slash.rs:24-34) (the file is deleted). Restore:
+// git show 14b867d52:casper/tests/slashing/mod.rs | sed -n '49,49p'
 mod observer;
 mod oracle;
 mod oracle_adapter;
@@ -213,4 +219,8 @@ mod stale_evidence_filtered;
 mod weighted_neglect_chain;
 mod threat_vector_ranking_priorities;
 mod zero_stake_direct_offender;
-mod quarantined_stake_spec;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the module
+// of `quarantined_stake_spec`, whose test checks the slash of an equivocator in quarantine. The
+// PoSV6 slash contract keeps its cover (v6/pos_bond_admin_spec.rs
+// `a_withdrawn_stake_in_quarantine_is_slashed`) (the file is deleted). Restore:
+// git show 14b867d52:casper/tests/slashing/mod.rs | sed -n '216,216p'

@@ -145,11 +145,20 @@ fi
 
 if ! rocq repl -Q "$THEORIES" CostAccountedRho > "$assumptions" 2>&1 <<'EOF'
 From CostAccountedRho Require Import CostAccountedSyntax TranslationFaithfulness Bisimulation Replication Settlement SlashingComposition MergeableChannelAccounting RuntimeBudgetRefinement AtomicCommAccounting MultiSignerRefinement LinearLogicResources LLIdentities MintingInjection MintingHalt UseCaseAdequacy SystemStructEquiv SyntacticSugar WalletNaming ChannelSeparation TokenConservation FuelEventDecomposition Exchange BoundedLedger GSLTOSLFCapstone Rule45ContinuationAdequacy CAReduction WrappingSubjectReduction SignatureMonoid CATokenConservation CAStrongNormalization CAConfluence CAStepDeterminism CACostDeterminism CAModulus ContinuedGSLTCapstone CAGradedTransition CATranslation CostMonad CATranslationLemmas CATranslationFaithfulness CABisimulation CASettlement CAMintingInjection CAExchange CAEconomicCapstone CALocatedPurses CAGradedAdequacy CAAdjunctions CATypeDiscipline CAOSLFSpatialModal CAGradedImageFinite CAGradedSuccPairs CAGradedCompleteness CAInternalisation CAGradedLimit CAForceSeparation CAJoinConservation CategoryInterface CACategory CACostFunctor CACostFunctorCI CACostMonadCat CAAdjunctionI CACostMonadInstances CASimulationBicat CAAdjunctionII CAProperSubcategory CAAbstractCapstone CAUntypedLambda CAUntypedLambdaCI EndToEndAuthority.
-From CostAccountedRho Require Import LocatedAuthoritySettlement RuntimeBoundAuthority PayloadSortPersistence SettlementMergeVisibility StructuralAuthorityBound RuntimeAuthorityScope StackTransferConservation StackIntroductionAtomicity EvaluationTransactionIsolation MergeableEvidenceAuthentication ParallelStackMaterialization StateBoundFrontierExpansion VaultBackedCostLifecycle AtomicVaultSettlementRefinement WalletFundedLollipop FundingSlotBootstrap PoSVaultAuthority PhysicalSettlementWorklist ReplayRootMaterialization CanonicalRevRedemption RedemptionCustodyAtomicity RedemptionMintResumption BondIssuanceLifecycle VaultBackedByteAccounting MultiShardConcurrency DeterministicParallelReduction.
+(* Changed by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):
+   SettlementMergeVisibility and AtomicVaultSettlementRefinement retired with their code. It was:
+   From CostAccountedRho Require Import LocatedAuthoritySettlement RuntimeBoundAuthority PayloadSortPersistence SettlementMergeVisibility StructuralAuthorityBound RuntimeAuthorityScope StackTransferConservation StackIntroductionAtomicity EvaluationTransactionIsolation MergeableEvidenceAuthentication ParallelStackMaterialization StateBoundFrontierExpansion VaultBackedCostLifecycle AtomicVaultSettlementRefinement WalletFundedLollipop FundingSlotBootstrap PoSVaultAuthority PhysicalSettlementWorklist ReplayRootMaterialization CanonicalRevRedemption RedemptionCustodyAtomicity RedemptionMintResumption BondIssuanceLifecycle VaultBackedByteAccounting MultiShardConcurrency DeterministicParallelReduction. *)
+From CostAccountedRho Require Import LocatedAuthoritySettlement RuntimeBoundAuthority PayloadSortPersistence StructuralAuthorityBound RuntimeAuthorityScope StackTransferConservation StackIntroductionAtomicity EvaluationTransactionIsolation MergeableEvidenceAuthentication ParallelStackMaterialization StateBoundFrontierExpansion VaultBackedCostLifecycle WalletFundedLollipop FundingSlotBootstrap PoSVaultAuthority PhysicalSettlementWorklist ReplayRootMaterialization CanonicalRevRedemption RedemptionCustodyAtomicity RedemptionMintResumption BondIssuanceLifecycle VaultBackedByteAccounting MultiShardConcurrency DeterministicParallelReduction.
 From CostAccountedRho Require Import ThresholdEnvelopeAuthority ReplayAdmissionPublication CanonicalCustodyAliasing EpochMintAtomicity MintedEpochRetention ValidatorEconomicsLifecycle ValidatorEconomicsRefinement ValidatorEconomicsReplay CheckpointAdmissionRecertification.
 From CostAccountedRho Require Import StateImportClosure StateImportStorage StateImportPage StateImportCodec StateImportCursor StateImportTraversal StateImportStack StateImportExport StateImportExecution StateImportWire StateImportCold StateImportEncodedCold StateImportOccurrence StateImportOverlay StateImportReceivedCold StateImportObservations StateImportHistoryObservations StateImportReadTape StateImportOwnedPage StateImportScan StateImportCheckpoint.
 From CostAccountedRho Require Import StateImportRetry.
-From CostAccountedRho Require OfferedOnlyActivation GenesisVersionAdoption NativePathDeltaCodec MeteredComparison NativeCandidateDigestCache CandidateSourceOrder ObservationReadCoverage IncrementalTreeBacking OrderedLookupBound NativeSharedReads NativePathTrie AggregatedAcquisitionDemand NativeDuplicatePrefilter FreeMapExtraction NativeDigestIndex NativeDirtyExport SystemResidueSeal FreeMapBindings MatcherReadsByReference FreeVariableFastPath ChannelPositions IncomingDatumMove FailedSettlementMergeIndex SignedLimitExhaustion RecordedExternalReplay CanonicalAuthorityWitness IntroductionMeasurementReuse StackSafeDemandWalk StackSafeLexicalResolver StackSafeSignatureSort StackSafeHistoryDecode ReceiveBodyNames CursorLinearity V6MergeLedger V6MergeOrder V6MergeOrderedPass CostCursorBuckets EstimateDemandWalk EstimateBinderKinds ClosedDemandBound BoundKindSoundness PlanComputeDominates HeldCapacityGuard SameBlockFundingGroups FundingFamilyEarlyExit PrepaidOccurrenceSelection.
+(* Changed by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):
+   FailedSettlementMergeIndex and SameBlockFundingGroups retired with their code. It was:
+   From CostAccountedRho Require OfferedOnlyActivation GenesisVersionAdoption NativePathDeltaCodec MeteredComparison NativeCandidateDigestCache CandidateSourceOrder ObservationReadCoverage IncrementalTreeBacking OrderedLookupBound NativeSharedReads NativePathTrie AggregatedAcquisitionDemand NativeDuplicatePrefilter FreeMapExtraction NativeDigestIndex NativeDirtyExport SystemResidueSeal FreeMapBindings MatcherReadsByReference FreeVariableFastPath ChannelPositions IncomingDatumMove FailedSettlementMergeIndex SignedLimitExhaustion RecordedExternalReplay CanonicalAuthorityWitness IntroductionMeasurementReuse StackSafeDemandWalk StackSafeLexicalResolver StackSafeSignatureSort StackSafeHistoryDecode ReceiveBodyNames CursorLinearity V6MergeLedger V6MergeOrder V6MergeOrderedPass CostCursorBuckets EstimateDemandWalk EstimateBinderKinds ClosedDemandBound BoundKindSoundness PlanComputeDominates HeldCapacityGuard SameBlockFundingGroups FundingFamilyEarlyExit PrepaidOccurrenceSelection. *)
+(* Changed by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): CostCursorBuckets and
+   HeldCapacityGuard retired with their code. It was:
+   From CostAccountedRho Require OfferedOnlyActivation GenesisVersionAdoption NativePathDeltaCodec MeteredComparison NativeCandidateDigestCache CandidateSourceOrder ObservationReadCoverage IncrementalTreeBacking OrderedLookupBound NativeSharedReads NativePathTrie AggregatedAcquisitionDemand NativeDuplicatePrefilter FreeMapExtraction NativeDigestIndex NativeDirtyExport SystemResidueSeal FreeMapBindings MatcherReadsByReference FreeVariableFastPath ChannelPositions IncomingDatumMove SignedLimitExhaustion RecordedExternalReplay CanonicalAuthorityWitness IntroductionMeasurementReuse StackSafeDemandWalk StackSafeLexicalResolver StackSafeSignatureSort StackSafeHistoryDecode ReceiveBodyNames CursorLinearity V6MergeLedger V6MergeOrder V6MergeOrderedPass CostCursorBuckets EstimateDemandWalk EstimateBinderKinds ClosedDemandBound BoundKindSoundness PlanComputeDominates HeldCapacityGuard FundingFamilyEarlyExit PrepaidOccurrenceSelection. *)
+From CostAccountedRho Require OfferedOnlyActivation GenesisVersionAdoption NativePathDeltaCodec MeteredComparison NativeCandidateDigestCache CandidateSourceOrder ObservationReadCoverage IncrementalTreeBacking OrderedLookupBound NativeSharedReads NativePathTrie AggregatedAcquisitionDemand NativeDuplicatePrefilter FreeMapExtraction NativeDigestIndex NativeDirtyExport SystemResidueSeal FreeMapBindings MatcherReadsByReference FreeVariableFastPath ChannelPositions IncomingDatumMove SignedLimitExhaustion RecordedExternalReplay CanonicalAuthorityWitness IntroductionMeasurementReuse StackSafeDemandWalk StackSafeLexicalResolver StackSafeSignatureSort StackSafeHistoryDecode ReceiveBodyNames CursorLinearity V6MergeLedger V6MergeOrder V6MergeOrderedPass EstimateDemandWalk EstimateBinderKinds ClosedDemandBound BoundKindSoundness PlanComputeDominates FundingFamilyEarlyExit PrepaidOccurrenceSelection.
 From CostAccountedRho Require Import RotatingMonetaryAllocation.
 From CostAccountedRho Require Import FeeCohortEligibility.
 From CostAccountedRho Require Import FeeCursorTransition.
@@ -409,6 +418,64 @@ Print Assumptions NativeAttemptReplay.checked_occurrences_unique.
 Print Assumptions NativeAttemptReplay.replay_keeps_occurrence_multiplicity.
 Print Assumptions NativeAttemptReplay.forged_affordable_denial_rejected.
 Print Assumptions NativeAttemptReplay.oversized_charge_cannot_be_accepted.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, model-first for step 5,
+   round 3): S5a, evidence limits are recorded outcomes (Plan agent A, F2
+   (4)). Play admits the attempts while the record fits the count limit and
+   the field-byte limit and names the first refusal; replay accepts the
+   record of play and rejects a named attempt that fits; two negative
+   controls. *)
+Print Assumptions NativeAttemptReplay.event_fits_true.
+Print Assumptions NativeAttemptReplay.event_fits_false.
+Print Assumptions NativeAttemptReplay.admitted_prefix_within_caps.
+Print Assumptions NativeAttemptReplay.named_refusal_is_justified.
+Print Assumptions NativeAttemptReplay.limit_check_accepts_every_play.
+Print Assumptions NativeAttemptReplay.limit_check_rejects_a_fitting_name.
+Print Assumptions NativeAttemptReplay.nc_unchecked_limit_accepts_a_truncation.
+Print Assumptions NativeAttemptReplay.nc_check_after_add_exceeds_the_room.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, section 6.1 of revision 2
+   of the recording-format design, with the decisions G, H1 and L1): journal V4.
+   The CommSource bound covers each candidate, play admits the events of its
+   picks, replay accepts every record of play and rejects a fitting name, the
+   bound changes a run only at the margin, L1 and H1, and eight negative
+   controls. *)
+Print Assumptions NativeAttemptReplay.vadd_length.
+Print Assumptions NativeAttemptReplay.vle_vadd_monotone.
+Print Assumptions NativeAttemptReplay.vfits_monotone.
+Print Assumptions NativeAttemptReplay.vle_trans.
+Print Assumptions NativeAttemptReplay.forall_cons_parts.
+Print Assumptions NativeAttemptReplay.vfits_false_exceeds.
+Print Assumptions NativeAttemptReplay.vexceeds_from_zero.
+Print Assumptions NativeAttemptReplay.varint_len_monotone.
+Print Assumptions NativeAttemptReplay.comm_source_bound_ge_candidate.
+Print Assumptions NativeAttemptReplay.admit_prefix_picked.
+Print Assumptions NativeAttemptReplay.admitted_prefix_within_caps_picked.
+Print Assumptions NativeAttemptReplay.limit_check_picked_accepts_every_play.
+Print Assumptions NativeAttemptReplay.limit_check_picked_rejects_a_fitting_name.
+Print Assumptions NativeAttemptReplay.unpreparable_never_fits.
+Print Assumptions NativeAttemptReplay.vadd_vzero.
+Print Assumptions NativeAttemptReplay.vadd_assoc.
+Print Assumptions NativeAttemptReplay.refusal_takes_over_source.
+Print Assumptions NativeAttemptReplay.margin_only_difference.
+Print Assumptions NativeAttemptReplay.last_on_none.
+Print Assumptions NativeAttemptReplay.last_on_app_unused.
+Print Assumptions NativeAttemptReplay.joins_untouched.
+Print Assumptions NativeAttemptReplay.deferred_start_cost_equals_play.
+Print Assumptions NativeAttemptReplay.nc_canonical_pick_rejects_an_honest_limit.
+Print Assumptions NativeAttemptReplay.nc_unrecorded_pick_unverifiable.
+(* Added by the ca-canary merge of 2026-12-01 (DR-139 item 15; arbitration
+   ARB4, Q4; lane K6): the ninth negative control of journal V4, a replay
+   that turns a left-out row of a record without a limit into a failure of
+   the run. *)
+Print Assumptions NativeAttemptReplay.nc_omission_as_failure_accepts_a_left_out_row.
+Print Assumptions NativeAttemptReplay.nc_v3_cannot_encode_a_truncated_row.
+Print Assumptions NativeAttemptReplay.nc_start_cost_at_meet_differs.
+Print Assumptions NativeAttemptReplay.nc_source_counted_twice_rejects_an_honest_limit.
+Print Assumptions NativeAttemptReplay.nc_footprint_bound_under_repeats.
+Print Assumptions NativeAttemptReplay.consume_progress_has_no_refusals.
+Print Assumptions NativeAttemptReplay.consume_truncations_carry_no_refusals.
+Print Assumptions NativeAttemptReplay.nc_consume_rejected_refusals_widen_forgery.
+Print Assumptions NativeAttemptReplay.unpreparable_after_ticket_publishes.
+Print Assumptions NativeAttemptReplay.nc_prepare_error_before_ticket_halts.
 Print Assumptions ContributionCursor.funding_cursor_pair_requires_both_checks.
 Print Assumptions ContributionCursor.funding_cursor_pair_counts_each_positive_role.
 Print Assumptions ContributionCursor.funding_cursor_pair_rejects_reuse_of_any_positive_role.
@@ -2089,14 +2156,16 @@ Print Assumptions mint_is_the_only_supply_growth.
 Print Assumptions independent_credit_is_unbacked.
 Print Assumptions lollipop_reservation_is_all_or_nothing.
 Print Assumptions lollipop_insufficient_continuation_payer_rejects_atomically.
-Print Assumptions native_apply_refines_reserve_then_settle.
-Print Assumptions native_apply_success_is_visible_and_conserving.
-Print Assumptions native_apply_insufficient_bound_has_no_result.
-Print Assumptions native_apply_rejects_realized_over_bound.
-Print Assumptions aggregate_native_apply_is_order_independent.
-Print Assumptions aggregate_native_apply_rejects_overdraw.
-Print Assumptions complete_funding_implies_protocol_only_funding.
-Print Assumptions migrated_recovery_fixture_complete_boundary.
+(* Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):
+   AtomicVaultSettlementRefinement retired with its code. The retired queries were:
+   [Print Assumptions native_apply_refines_reserve_then_settle.]
+   [Print Assumptions native_apply_success_is_visible_and_conserving.]
+   [Print Assumptions native_apply_insufficient_bound_has_no_result.]
+   [Print Assumptions native_apply_rejects_realized_over_bound.]
+   [Print Assumptions aggregate_native_apply_is_order_independent.]
+   [Print Assumptions aggregate_native_apply_rejects_overdraw.]
+   [Print Assumptions complete_funding_implies_protocol_only_funding.]
+   [Print Assumptions migrated_recovery_fixture_complete_boundary.] *)
 Print Assumptions pre_state_materialized_before_snapshot.
 Print Assumptions next_snapshot_pre_state_is_materialized.
 Print Assumptions all_snapshots_use_ordinary_runtime.
@@ -2154,15 +2223,17 @@ Print Assumptions replay_preserves_complete_payload.
 Print Assumptions free_capture_preserves_authority.
 Print Assumptions free_capture_preserves_stack_order.
 Print Assumptions free_capture_preserves_conditionals.
-Print Assumptions settlement_pop_is_event_visible.
-Print Assumptions replay_reproduces_settlement_removal.
-Print Assumptions same_linear_instance_conflicts.
-Print Assumptions distinct_linear_instances_do_not_conflict.
-Print Assumptions soft_checkpoint_returns_current_segment.
-Print Assumptions soft_checkpoint_clears_active_segment.
-Print Assumptions consecutive_soft_checkpoints_are_disjoint.
-Print Assumptions checkpoint_segments_reconstruct_execution_trace.
-Print Assumptions settlement_extends_trace_prefix.
+(* Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):
+   SettlementMergeVisibility retired with its code. The retired queries were:
+   [Print Assumptions settlement_pop_is_event_visible.]
+   [Print Assumptions replay_reproduces_settlement_removal.]
+   [Print Assumptions same_linear_instance_conflicts.]
+   [Print Assumptions distinct_linear_instances_do_not_conflict.]
+   [Print Assumptions soft_checkpoint_returns_current_segment.]
+   [Print Assumptions soft_checkpoint_clears_active_segment.]
+   [Print Assumptions consecutive_soft_checkpoints_are_disjoint.]
+   [Print Assumptions checkpoint_segments_reconstruct_execution_trace.]
+   [Print Assumptions settlement_extends_trace_prefix.] *)
 Print Assumptions realized_authority_never_exceeds_structural_demand.
 Print Assumptions runtime_unit_has_zero_demand.
 Print Assumptions runtime_unit_is_left_neutral.
@@ -2968,6 +3039,730 @@ Print Assumptions U256Settlement.apply_credits_none_above_token_max.
 Print Assumptions U256Settlement.hold_total_after_check_matches_exact.
 Print Assumptions U256Settlement.hold_total_after_check_never_fails.
 Print Assumptions U256Settlement.hold_total_first_matches_exact_within_token_max.
+(* The ca-canary merge of 2026-11-25 (DR-139, model M5): native REV settlement
+   with 256-bit amounts. The gate need, the conservation of one settlement and
+   of a block, the settlement inside a supply, the cell read, and three negative
+   controls: a signed 64-bit cell, a wrapping product and a settlement that
+   burns. Required without Import, so that no name of the module shadows a
+   later unqualified query. *)
+From CostAccountedRho Require NativeSettlementU256.
+Print Assumptions NativeSettlementU256.gate_need_exact.
+Print Assumptions NativeSettlementU256.gate_need_refuses_exactly_out_of_range.
+Print Assumptions NativeSettlementU256.checked_add_token_some_sum.
+Print Assumptions NativeSettlementU256.checked_add_token_within.
+Print Assumptions NativeSettlementU256.checked_sub_token_some_difference.
+Print Assumptions NativeSettlementU256.checked_sub_token_covered.
+Print Assumptions NativeSettlementU256.settle_conserves.
+Print Assumptions NativeSettlementU256.settle_refuses_an_uncovered_payment.
+Print Assumptions NativeSettlementU256.settle_never_fails_within_supply.
+Print Assumptions NativeSettlementU256.settle_block_conserves.
+Print Assumptions NativeSettlementU256.cell_read_u256_accepts_every_token_amount.
+Print Assumptions NativeSettlementU256.ce_i64_cell_refuses_a_dev_balance.
+Print Assumptions NativeSettlementU256.ce_wrapping_need_is_zero_where_the_gate_refuses.
+Print Assumptions NativeSettlementU256.ce_burning_settlement_loses_rev.
+(* The ca-canary merge of 2026-11-25 (DR-139, model M1): the first-come gate.
+   One test per paying wallet, no overdraft after the gate, the charge of a
+   compound with and without a funded joint wallet, replay agreement, and
+   five negative controls. Required without Import. *)
+From CostAccountedRho Require FirstComeGate.
+Print Assumptions FirstComeGate.member_true_iff.
+Print Assumptions FirstComeGate.covers_iff_each_purse.
+Print Assumptions FirstComeGate.add_on_within.
+Print Assumptions FirstComeGate.gate_no_overdraft.
+Print Assumptions FirstComeGate.compound_unfunded_charges_each_component.
+Print Assumptions FirstComeGate.compound_funded_charges_the_joint_wallet_once.
+Print Assumptions FirstComeGate.forallb_pointwise.
+Print Assumptions FirstComeGate.gate_reads_only_the_pre_state.
+Print Assumptions FirstComeGate.nc_forgotten_commitments_overdraw.
+Print Assumptions FirstComeGate.nc_pooled_purses_admit_an_unfunded_component.
+Print Assumptions FirstComeGate.nc_split_compound_charges_half.
+Print Assumptions FirstComeGate.nc_unfunded_joint_wallet_leaves_a_component_uncharged.
+Print Assumptions FirstComeGate.nc_live_balance_disagrees_with_replay.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, model-first for step 5,
+   round 3): one lane_payers rule with multiplicity (Plan agent A, F3 (4)).
+   The client charge of a run on a wallet stays within the share that the
+   gate committed on it, for a complete and an incomplete estimate, and the
+   control of a gate that commits a repeated component once. *)
+Print Assumptions FirstComeGate.client_usage_nonneg.
+Print Assumptions FirstComeGate.client_usage_within_layer_share.
+Print Assumptions FirstComeGate.client_usage_within_kappa.
+Print Assumptions FirstComeGate.client_charge_within_share.
+Print Assumptions FirstComeGate.client_charge_within_reservation.
+Print Assumptions FirstComeGate.nc_dedup_payers_charge_exceeds_the_commitment.
+(* Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict):
+   the run bound counts each region once. The client charge stays within the
+   committed share and the reservation under once <= delta and mult <= 1, and
+   two negative controls: the per-leaf count refuses a run within every
+   wallet's commitment, and a repeated payer with a commitment counted once
+   is charged above it. *)
+Print Assumptions FirstComeGate.client_usage_within_once.
+Print Assumptions FirstComeGate.nc_per_leaf_count_refuses_a_run_within_every_wallet_commitment.
+Print Assumptions FirstComeGate.nc_repeated_payer_charge_exceeds_a_once_commitment.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, model-first for step
+   7; note 30673, Q6 and Q12): the funding-intent guards. The sources of an
+   admitted envelope are its paying wallets, the share of each source is
+   within its signed caps, a refusal commits nothing and changes no later
+   verdict, per-purse independence, no overdraft and replay agreement hold
+   with the guards, and three negative controls. *)
+Print Assumptions FirstComeGate.add_on_adds_the_share.
+Print Assumptions FirstComeGate.sources_match_iff.
+Print Assumptions FirstComeGate.caps_cover_iff.
+Print Assumptions FirstComeGate.admits_true.
+Print Assumptions FirstComeGate.gate_signed_app.
+Print Assumptions FirstComeGate.sources_are_payers.
+Print Assumptions FirstComeGate.need_within_signed_caps.
+Print Assumptions FirstComeGate.refusal_charges_nothing.
+Print Assumptions FirstComeGate.admits_iff_each_purse.
+Print Assumptions FirstComeGate.signed_gate_no_overdraft.
+Print Assumptions FirstComeGate.signed_gate_reads_only_the_pre_state.
+Print Assumptions FirstComeGate.signed_gate_with_holding_intents_is_the_gate.
+Print Assumptions FirstComeGate.nc_ignore_sources_admits_a_foreign_source.
+Print Assumptions FirstComeGate.nc_ignore_caps_commits_above_a_cap.
+Print Assumptions FirstComeGate.nc_charge_on_refusal_refuses_a_later_envelope.
+(* The ca-canary merge of 2026-11-25 (DR-139, model M2): the owner share
+   free(W)/n of concurrent runs, fixed at the pre-state, and two negative
+   controls. Required without Import. *)
+From CostAccountedRho Require OwnerShare.
+Print Assumptions OwnerShare.request_within.
+Print Assumptions OwnerShare.fold_holds_within_budget.
+Print Assumptions OwnerShare.sum_runs_bounded.
+Print Assumptions OwnerShare.owner_no_overdraft.
+Print Assumptions OwnerShare.share_fixed_at_r0.
+Print Assumptions OwnerShare.nc_sequential_cap_overdraws.
+Print Assumptions OwnerShare.nc_live_free_changes_the_share.
+(* The ca-canary merge of 2026-11-25 (DR-139, Decision 49): cumulative
+   admission of the outflows of a wallet in block order, two negative
+   controls and a concurrency witness. Required without Import. *)
+From CostAccountedRho Require WalletOutflowAdmission.
+Print Assumptions WalletOutflowAdmission.fit_moves_within_room.
+Print Assumptions WalletOutflowAdmission.sum_of_le.
+Print Assumptions WalletOutflowAdmission.sum_of_bounded.
+Print Assumptions WalletOutflowAdmission.sum_of_nonneg.
+Print Assumptions WalletOutflowAdmission.cumulative_no_overdraw.
+Print Assumptions WalletOutflowAdmission.nc_one_payer_overdraws.
+Print Assumptions WalletOutflowAdmission.nc_draws_only_overdraws.
+Print Assumptions WalletOutflowAdmission.cumulative_keeps_two_movers_and_a_drawer.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, model-first for step 5,
+   risk K10): the close's room on the wallet after the kept moves, the rule
+   that ignores the kept moves as a negative control, and a close witness. *)
+Print Assumptions WalletOutflowAdmission.draws_within_free.
+Print Assumptions WalletOutflowAdmission.close_room_nonneg.
+Print Assumptions WalletOutflowAdmission.close_no_overdraw.
+Print Assumptions WalletOutflowAdmission.close_ignoring_moves_overdraws_iff.
+Print Assumptions WalletOutflowAdmission.nc_close_ignores_moves_overdraws.
+Print Assumptions WalletOutflowAdmission.close_draws_after_a_move_and_a_draw.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, model-first for step 5,
+   risk K10, review round 1 finding 3): the moves during the close under the
+   upfront hold, the escrow exemption, and three negative controls. *)
+Print Assumptions WalletOutflowAdmission.close_room_within_live.
+Print Assumptions WalletOutflowAdmission.upfront_step_keeps_bounds.
+Print Assumptions WalletOutflowAdmission.upfront_run_keeps_bounds.
+Print Assumptions WalletOutflowAdmission.upfront_close_bounds.
+Print Assumptions WalletOutflowAdmission.upfront_close_no_overdraw.
+Print Assumptions WalletOutflowAdmission.upfront_close_never_short.
+Print Assumptions WalletOutflowAdmission.escrow_step_keeps_bounds.
+Print Assumptions WalletOutflowAdmission.escrow_run_keeps_bounds.
+Print Assumptions WalletOutflowAdmission.escrow_close_bounds.
+Print Assumptions WalletOutflowAdmission.escrow_close_no_overdraw.
+Print Assumptions WalletOutflowAdmission.escrow_close_never_short.
+Print Assumptions WalletOutflowAdmission.nc_close_holds_as_made_comes_up_short.
+Print Assumptions WalletOutflowAdmission.nc_close_moves_read_no_hold_overdraws.
+Print Assumptions WalletOutflowAdmission.nc_escrow_with_a_close_draw_overdraws.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, model-first for step 5,
+   round 3): the premise that each client charge is at most its commitment,
+   derived from the lanes of FirstComeGate (Plan agent A, F3 (4)), and a
+   negative control. *)
+(* Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict):
+   the premises of charged_from_lanes are once <= delta and mult <= 1 (they
+   were kappa <= delta and mult <= units). The two theorems are proved again
+   under them. *)
+Print Assumptions WalletOutflowAdmission.lane_charge_within_commit.
+Print Assumptions WalletOutflowAdmission.cumulative_no_overdraw_from_lanes.
+Print Assumptions WalletOutflowAdmission.nc_charge_above_commit_overdraws.
+(* The ca-canary merge of 2026-11-25 (DR-139, model M7): the declared limit of
+   a firing of stored code. The innermost seal and its writer give the bound,
+   the held bounds stay within the share, a firing that exhausts its bound pays
+   it and ends the run, and four negative controls. Required without Import. *)
+From CostAccountedRho Require FiringLimit.
+Print Assumptions FiringLimit.a_declared_limit_is_the_bound.
+Print Assumptions FiringLimit.the_inner_seal_bounds_the_firing.
+Print Assumptions FiringLimit.the_bound_ignores_the_outer_seal.
+Print Assumptions FiringLimit.the_bound_reads_only_the_writer.
+Print Assumptions FiringLimit.run_cons.
+Print Assumptions FiringLimit.empty_ledger_within.
+Print Assumptions FiringLimit.fund_stays_within.
+Print Assumptions FiringLimit.the_run_stays_within_the_share.
+Print Assumptions FiringLimit.the_owner_pays_at_most_its_share.
+Print Assumptions FiringLimit.every_charge_is_within_its_bound.
+Print Assumptions FiringLimit.the_run_stops_after_an_exhaustion.
+Print Assumptions FiringLimit.an_exhausted_firing_pays_its_bound.
+Print Assumptions FiringLimit.ce_outer_limit_differs_from_the_innermost_bound.
+Print Assumptions FiringLimit.ce_received_term_changes_the_bound.
+Print Assumptions FiringLimit.ce_no_hold_exceeds_the_share.
+Print Assumptions FiringLimit.ce_refund_charges_nothing_and_carries_on.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, model-first for step 6,
+   risk K9): the holders of a firing. Every holder covers and holds the bound,
+   a wallet that holds nothing pays nothing, each charge stays within the hold,
+   an exhausted bound goes to the payer, the single-holder case runs as
+   before, and three negative controls. *)
+Print Assumptions FiringLimit.member_true_iff.
+Print Assumptions FiringLimit.run_holders_cons.
+Print Assumptions FiringLimit.covered_true.
+Print Assumptions FiringLimit.after_by_held.
+Print Assumptions FiringLimit.after_by_held_in.
+Print Assumptions FiringLimit.after_by_held_out.
+Print Assumptions FiringLimit.after_by_paid.
+Print Assumptions FiringLimit.a_completed_firing_charges_a_holder_or_nothing.
+Print Assumptions FiringLimit.a_firing_charges_only_its_holders.
+Print Assumptions FiringLimit.a_firing_charges_at_most_its_hold.
+Print Assumptions FiringLimit.an_exhausted_bound_goes_to_the_payer.
+Print Assumptions FiringLimit.a_funded_firing_stays_within.
+Print Assumptions FiringLimit.the_holders_stay_within_the_share.
+Print Assumptions FiringLimit.a_wallet_that_holds_nothing_pays_nothing.
+Print Assumptions FiringLimit.an_exhausted_firing_charges_its_payer.
+Print Assumptions FiringLimit.the_holders_run_stops_after_an_exhaustion.
+Print Assumptions FiringLimit.payer_of_lift.
+Print Assumptions FiringLimit.exhausts_lift.
+Print Assumptions FiringLimit.charge_by_lift.
+Print Assumptions FiringLimit.lift_paid.
+Print Assumptions FiringLimit.fund_held.
+Print Assumptions FiringLimit.fund_paid.
+Print Assumptions FiringLimit.lift_after_firing.
+Print Assumptions FiringLimit.covered_single.
+Print Assumptions FiringLimit.one_holder_runs_as_before.
+Print Assumptions FiringLimit.ce_charge_unheld_wallet_charges_a_wallet_that_holds_nothing.
+Print Assumptions FiringLimit.ce_outer_owner_pays_the_bound_of_an_own_seal.
+Print Assumptions FiringLimit.ce_no_rev_check_exceeds_the_hold.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, rule B1 of lane S6):
+   a seal over several regions. The limit of a seal is the fold of
+   firing.rs and the lowest limit of its owner regions, the charge of each
+   firing stays within the limit of every owner region of its innermost
+   seal, the bound reads only the writers of those regions, the run
+   invariants of Part C still hold, a seal of one region runs as before,
+   and three negative controls. *)
+Print Assumptions FiringLimit.seal_limit_cons.
+Print Assumptions FiringLimit.lowest_firing_limit_assoc.
+Print Assumptions FiringLimit.lowest_firing_limit_none_l.
+Print Assumptions FiringLimit.lowest_firing_limit_none_r.
+Print Assumptions FiringLimit.fold_left_lowest.
+Print Assumptions FiringLimit.seal_limit_is_the_fold_of_the_node.
+Print Assumptions FiringLimit.seal_limit_spec.
+Print Assumptions FiringLimit.seal_limit_some.
+Print Assumptions FiringLimit.seal_limit_none.
+Print Assumptions FiringLimit.seal_limit_is_lowest.
+Print Assumptions FiringLimit.a_seal_without_an_owner_region_has_no_limit.
+Print Assumptions FiringLimit.one_region_keeps_its_limit.
+Print Assumptions FiringLimit.seal_limit_reads_only_the_writers.
+Print Assumptions FiringLimit.seal_limit_matches_the_node_test.
+Print Assumptions FiringLimit.bound_of_collapse.
+Print Assumptions FiringLimit.the_own_seal_bounds_a_firing_under_regions.
+Print Assumptions FiringLimit.bound_of_collapse_regions.
+Print Assumptions FiringLimit.the_bound_is_the_lowest_region_limit.
+Print Assumptions FiringLimit.the_bound_is_within_every_innermost_limit.
+Print Assumptions FiringLimit.not_reached_charges_nothing.
+Print Assumptions FiringLimit.every_outcome_is_within_its_bound.
+Print Assumptions FiringLimit.forall2_map_l.
+Print Assumptions FiringLimit.forall2_weaken.
+Print Assumptions FiringLimit.bound_within_every_region.
+Print Assumptions FiringLimit.the_bound_reads_only_the_writers_of_the_regions.
+Print Assumptions FiringLimit.the_regions_run_keeps_the_earlier_invariants.
+Print Assumptions FiringLimit.bound_of_one_region.
+Print Assumptions FiringLimit.after_firing_of_one_region.
+Print Assumptions FiringLimit.one_region_runs_as_before.
+Print Assumptions FiringLimit.nc_highest_region_limit_overruns.
+Print Assumptions FiringLimit.nc_first_region_limit_differs.
+Print Assumptions FiringLimit.nc_unit_region_limit_counts.
+(* The ca-canary merge of 2026-11-30 (R-17, arbitration verdict B'', change
+   3), Part E: a firing under a compound seal counts its work once against
+   its bound, and each atom holds the whole bound and pays the full charge.
+   The three controls are the defects of the node before the change. *)
+Print Assumptions FiringLimit.atom_part_is_the_full_charge.
+Print Assumptions FiringLimit.atom_hold_is_the_whole_hold.
+Print Assumptions FiringLimit.atom_rev_is_the_full_charge.
+Print Assumptions FiringLimit.each_atom_pays_the_full_charge.
+Print Assumptions FiringLimit.a_firing_within_its_bound_completes.
+Print Assumptions FiringLimit.an_atom_pays_within_its_hold.
+Print Assumptions FiringLimit.one_leaf_runs_as_before.
+Print Assumptions FiringLimit.nc_leaf_count_exhausts_a_firing_within_every_atom_hold.
+Print Assumptions FiringLimit.nc_split_hold_refuses_an_odd_bound.
+Print Assumptions FiringLimit.nc_once_count_with_split_hold_pays_past_the_hold.
+(* The ca-canary merge of 2026-11-25 (DR-139 item 13): the delegation of
+   validator stake on PoSV6, held on the native escrow of each pair
+   (delegator, validator). Conservation, cover, the payment to the
+   delegator, the slash of the exposure only, the bond, the receipts, the
+   weight and the delegator cap, and twelve negative controls. Required
+   without Import. *)
+From CostAccountedRho Require DelegationEscrow.
+Print Assumptions DelegationEscrow.escrow_injective.
+Print Assumptions DelegationEscrow.move_at_source.
+Print Assumptions DelegationEscrow.move_at_destination.
+Print Assumptions DelegationEscrow.move_elsewhere.
+Print Assumptions DelegationEscrow.move_zero.
+Print Assumptions DelegationEscrow.move_lowers_only_its_source.
+Print Assumptions DelegationEscrow.move_raises_only_its_destination.
+Print Assumptions DelegationEscrow.move_never_lowers_another.
+Print Assumptions DelegationEscrow.total_ext.
+Print Assumptions DelegationEscrow.total_move_count.
+Print Assumptions DelegationEscrow.move_preserves_total.
+Print Assumptions DelegationEscrow.fold_right_is_sum_over.
+Print Assumptions DelegationEscrow.sum_over_ext.
+Print Assumptions DelegationEscrow.sum_over_zero.
+Print Assumptions DelegationEscrow.sum_over_point.
+Print Assumptions DelegationEscrow.move_escrows_elsewhere.
+Print Assumptions DelegationEscrow.move_escrows_at.
+Print Assumptions DelegationEscrow.move_escrows_compute.
+Print Assumptions DelegationEscrow.move_escrows_total.
+Print Assumptions DelegationEscrow.upd_same.
+Print Assumptions DelegationEscrow.upd_other.
+Print Assumptions DelegationEscrow.upd2_same.
+Print Assumptions DelegationEscrow.upd2_other_delegator.
+Print Assumptions DelegationEscrow.upd2_other_validator.
+Print Assumptions DelegationEscrow.sum_upd2_column.
+Print Assumptions DelegationEscrow.filter_point_length.
+Print Assumptions DelegationEscrow.existsb_eqb_in.
+Print Assumptions DelegationEscrow.existsb_eqb_false.
+Print Assumptions DelegationEscrow.map_nodup.
+Print Assumptions DelegationEscrow.kind_in_escrows.
+Print Assumptions DelegationEscrow.escrows_nodup.
+Print Assumptions DelegationEscrow.kind_after_wallets.
+Print Assumptions DelegationEscrow.kind_after_validator_wallets.
+Print Assumptions DelegationEscrow.kind_after_bonds.
+Print Assumptions DelegationEscrow.delegated_is_sum.
+Print Assumptions DelegationEscrow.delegated_exposure_is_sum.
+Print Assumptions DelegationEscrow.all_accounts_nodup.
+Print Assumptions DelegationEscrow.all_accounts_members.
+Print Assumptions DelegationEscrow.deposit_conserves.
+Print Assumptions DelegationEscrow.pay_conserves.
+Print Assumptions DelegationEscrow.sweep_conserves.
+Print Assumptions DelegationEscrow.release_validator_conserves.
+Print Assumptions DelegationEscrow.slash_conserves.
+Print Assumptions DelegationEscrow.admit_moves_no_rev.
+Print Assumptions DelegationEscrow.undelegate_moves_no_rev.
+Print Assumptions DelegationEscrow.complete_moves_no_rev.
+Print Assumptions DelegationEscrow.withdraw_moves_no_rev.
+Print Assumptions DelegationEscrow.epoch_move_moves_no_rev.
+Print Assumptions DelegationEscrow.deposit_never_lowers_an_escrow.
+Print Assumptions DelegationEscrow.deposit_keeps_cover.
+Print Assumptions DelegationEscrow.admit_keeps_cover.
+Print Assumptions DelegationEscrow.undelegate_keeps_cover.
+Print Assumptions DelegationEscrow.complete_keeps_cover.
+Print Assumptions DelegationEscrow.pay_keeps_cover.
+Print Assumptions DelegationEscrow.sweep_keeps_cover.
+Print Assumptions DelegationEscrow.withdraw_keeps_cover.
+Print Assumptions DelegationEscrow.epoch_move_keeps_cover.
+Print Assumptions DelegationEscrow.release_validator_keeps_cover.
+Print Assumptions DelegationEscrow.slash_keeps_cover.
+Print Assumptions DelegationEscrow.complete_waits_for_unlock.
+Print Assumptions DelegationEscrow.complete_pays_the_delegator.
+Print Assumptions DelegationEscrow.pay_raises_only_the_payee.
+Print Assumptions DelegationEscrow.pay_empties_the_queue.
+Print Assumptions DelegationEscrow.pay_twice_moves_nothing_more.
+Print Assumptions DelegationEscrow.sweep_leaves_the_committed_stake.
+Print Assumptions DelegationEscrow.slash_clears_exposure.
+Print Assumptions DelegationEscrow.slash_moves_exposure_to_compute.
+Print Assumptions DelegationEscrow.slash_takes_only_exposure.
+Print Assumptions DelegationEscrow.slash_leaves_other_escrows.
+Print Assumptions DelegationEscrow.epoch_move_keeps_bond_stake.
+Print Assumptions DelegationEscrow.release_validator_keeps_bond_stake.
+Print Assumptions DelegationEscrow.slash_keeps_bond_stake.
+Print Assumptions DelegationEscrow.deposit_keeps_bond_stake.
+Print Assumptions DelegationEscrow.admit_keeps_bond_stake.
+Print Assumptions DelegationEscrow.undelegate_keeps_bond_stake.
+Print Assumptions DelegationEscrow.complete_keeps_bond_stake.
+Print Assumptions DelegationEscrow.pay_keeps_bond_stake.
+Print Assumptions DelegationEscrow.sweep_keeps_bond_stake.
+Print Assumptions DelegationEscrow.withdraw_keeps_bond_stake.
+Print Assumptions DelegationEscrow.admit_records_the_receipt.
+Print Assumptions DelegationEscrow.a_spent_receipt_credits_nothing.
+Print Assumptions DelegationEscrow.receipt_credits_once.
+Print Assumptions DelegationEscrow.admit_skips_a_withdrawing_validator.
+Print Assumptions DelegationEscrow.admit_keeps_totals.
+Print Assumptions DelegationEscrow.undelegate_keeps_totals.
+Print Assumptions DelegationEscrow.withdraw_keeps_totals.
+Print Assumptions DelegationEscrow.slash_keeps_totals.
+Print Assumptions DelegationEscrow.deposit_keeps_totals.
+Print Assumptions DelegationEscrow.complete_keeps_totals.
+Print Assumptions DelegationEscrow.pay_keeps_totals.
+Print Assumptions DelegationEscrow.sweep_keeps_totals.
+Print Assumptions DelegationEscrow.epoch_move_keeps_totals.
+Print Assumptions DelegationEscrow.release_validator_keeps_totals.
+Print Assumptions DelegationEscrow.weight_is_bond_plus_delegated.
+Print Assumptions DelegationEscrow.cap_kept.
+Print Assumptions DelegationEscrow.ce_slash_to_nowhere_breaks_conservation.
+Print Assumptions DelegationEscrow.ce_skip_cover_overcommits.
+Print Assumptions DelegationEscrow.ce_release_to_caller_pays_another.
+Print Assumptions DelegationEscrow.ce_early_release_before_unlock.
+Print Assumptions DelegationEscrow.ce_slash_misses_pending_leaves_stake.
+Print Assumptions DelegationEscrow.ce_skip_withdrawn_leaves_quarantine.
+Print Assumptions DelegationEscrow.ce_slash_whole_escrow_takes_unbacked_rev.
+Print Assumptions DelegationEscrow.ce_open_admin_drains_escrow.
+Print Assumptions DelegationEscrow.ce_no_spent_set_credits_twice.
+Print Assumptions DelegationEscrow.ce_pay_twice_pays_more_than_completed.
+Print Assumptions DelegationEscrow.ce_pending_counts_overweights.
+Print Assumptions DelegationEscrow.ce_no_cap_exceeds_cap.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, model-first for step 5,
+   model M3): the record and the replay of one protocol-6 block. An accepted
+   record equals the replay, the charges do not depend on the play order,
+   replay accepts an honest record, and three negative controls. Required
+   without Import. *)
+From CostAccountedRho Require RecordReplay.
+Print Assumptions RecordReplay.member_true_iff.
+Print Assumptions RecordReplay.deploy_id_injective.
+Print Assumptions RecordReplay.entry_matches_true.
+Print Assumptions RecordReplay.accepted_entries_equal.
+Print Assumptions RecordReplay.recorded_equals_recomputed.
+Print Assumptions RecordReplay.run_in_order_store_blind.
+Print Assumptions RecordReplay.order_independent_charge.
+Print Assumptions RecordReplay.lookup_absent.
+Print Assumptions RecordReplay.lookup_record_from.
+Print Assumptions RecordReplay.lookup_record_of.
+Print Assumptions RecordReplay.entry_matches_refl.
+Print Assumptions RecordReplay.honest_record_accepted.
+Print Assumptions RecordReplay.nc_replay_reads_live_sizes_changes_the_charge.
+Print Assumptions RecordReplay.nc_drop_journal_accepts_a_forged_journal.
+Print Assumptions RecordReplay.nc_key_by_legacy_sig_rejects_an_honest_record.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, model-first for step 5,
+   review round 2 findings 1, 4, 6 and 7): which errors make a node retry a
+   protocol-6 block, and which become a verdict. No evidence against an honest
+   citer, evidence against every differing record, one outcome function for play
+   and replay, retries only after node-local faults, and five negative controls.
+   Required without Import. *)
+From CostAccountedRho Require RetryOrVerdict.
+Print Assumptions RetryOrVerdict.same_outcome_true.
+Print Assumptions RetryOrVerdict.same_outcome_refl.
+Print Assumptions RetryOrVerdict.same_trace_true.
+Print Assumptions RetryOrVerdict.same_trace_refl.
+Print Assumptions RetryOrVerdict.same_close_true.
+Print Assumptions RetryOrVerdict.same_close_refl.
+Print Assumptions RetryOrVerdict.same_root_true.
+Print Assumptions RetryOrVerdict.same_root_refl.
+Print Assumptions RetryOrVerdict.det_mismatch_false.
+Print Assumptions RetryOrVerdict.play_and_replay_share_the_outcome.
+Print Assumptions RetryOrVerdict.platform_or_unclassified_gives_user_failure.
+Print Assumptions RetryOrVerdict.certificate_denial_gives_certificate_overrun.
+Print Assumptions RetryOrVerdict.lane_overrun_gives_certificate_overrun.
+Print Assumptions RetryOrVerdict.honest_replay_returns_the_root.
+Print Assumptions RetryOrVerdict.honest_record_fixed.
+Print Assumptions RetryOrVerdict.absence_retries.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, S3-U, request R-3 of lane
+   S5-C): the failed read of the pre-state funding is an availability error, so
+   replay retries it with no evidence. *)
+Print Assumptions RetryOrVerdict.pre_state_funding_read_is_availability.
+Print Assumptions RetryOrVerdict.funding_read_error_retries.
+Print Assumptions RetryOrVerdict.no_evidence_against_honest.
+Print Assumptions RetryOrVerdict.difference_accused.
+Print Assumptions RetryOrVerdict.retry_only_after_node_fault.
+Print Assumptions RetryOrVerdict.honest_record_deterministic.
+Print Assumptions RetryOrVerdict.block_executes.
+Print Assumptions RetryOrVerdict.block_executes_eventually.
+Print Assumptions RetryOrVerdict.honest_publication_replays_without_evidence.
+Print Assumptions RetryOrVerdict.shortfall_void_is_fixed.
+Print Assumptions RetryOrVerdict.nc_availability_as_verdict_accuses_honest.
+Print Assumptions RetryOrVerdict.nc_refuse_non_user_failure_rejects_honest_records.
+Print Assumptions RetryOrVerdict.nc_outcome_only_accepts_a_changed_trace.
+Print Assumptions RetryOrVerdict.nc_evaluation_error_as_err_never_executes.
+Print Assumptions RetryOrVerdict.nc_store_error_as_close_failed_accuses_honest.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, S3-U, request R-3 of lane
+   S5-C): the sixth negative control. *)
+Print Assumptions RetryOrVerdict.nc_funding_read_as_verdict_accuses_honest.
+(* Added by the ca-canary merge of 2026-12-01 (DR-139 item 15; arbitration
+   ARB4, Q4; lane K6): the seventh negative control, a left-out row that does
+   not close the replay session. *)
+Print Assumptions RetryOrVerdict.nc_left_out_keeps_session_fixes_a_forged_failure.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, model-first for step 5,
+   K14): the stored bytes of the native REV cells (S1a). The charge of a move is
+   written(move) as canonical introductions, the store gains exactly written
+   content, replay recomputes play, the resolved region pays, a run that is not
+   kept keeps its charge, nothing credits removed bytes, and seven negative
+   controls. Required without Import. *)
+From CostAccountedRho Require NativeCellStorage.
+Print Assumptions NativeCellStorage.native_charge_is_canonical_introduction.
+Print Assumptions NativeCellStorage.count_app.
+Print Assumptions NativeCellStorage.count_remove_one.
+Print Assumptions NativeCellStorage.count_bag_diff.
+Print Assumptions NativeCellStorage.count_filter_le.
+Print Assumptions NativeCellStorage.final_view_counts.
+Print Assumptions NativeCellStorage.stored_growth_is_written.
+Print Assumptions NativeCellStorage.spend_present.
+Print Assumptions NativeCellStorage.deposit_present.
+Print Assumptions NativeCellStorage.write_present.
+Print Assumptions NativeCellStorage.credit_present.
+Print Assumptions NativeCellStorage.draw_present.
+Print Assumptions NativeCellStorage.move_steps_remove_present.
+Print Assumptions NativeCellStorage.native_charge_is_a_function_of_the_call.
+Print Assumptions NativeCellStorage.rewrites_and_combines_credit_nothing.
+Print Assumptions NativeCellStorage.residue_call_charges_firing_payer.
+Print Assumptions NativeCellStorage.kept_storage_is_paid.
+Print Assumptions NativeCellStorage.not_kept_runs_keep_their_charge.
+Print Assumptions NativeCellStorage.charge_is_written_content.
+Print Assumptions NativeCellStorage.nc_unmetered_cells_leave_kept_storage_unpaid.
+Print Assumptions NativeCellStorage.nc_unit_valued_cells_charge_no_lane.
+Print Assumptions NativeCellStorage.nc_combine_credit_lowers_the_paid_total.
+Print Assumptions NativeCellStorage.nc_replay_drops_misses_the_play_charges.
+Print Assumptions NativeCellStorage.nc_settlement_charge_frees_failed_runs.
+Print Assumptions NativeCellStorage.nc_re_put_charge_exceeds_written_content.
+Print Assumptions NativeCellStorage.nc_deposit_only_leaves_the_remainder_unpaid.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, round 3
+   arbitration, F9): the charges of the close are the same for every order of
+   its moves, each channel grows by at most what the moves paid on it for every
+   monotone, subadditive amount length, and the rule before F9 fails. *)
+Print Assumptions NativeCellStorage.ledger_after_move.
+Print Assumptions NativeCellStorage.payer_paid_bound.
+Print Assumptions NativeCellStorage.deposit_paid_bound.
+Print Assumptions NativeCellStorage.ledger_paid_bound.
+Print Assumptions NativeCellStorage.amount_bytes_monotone.
+Print Assumptions NativeCellStorage.amount_bytes_subadditive.
+Print Assumptions NativeCellStorage.close_charge_is_order_free.
+Print Assumptions NativeCellStorage.close_bytes_paid_per_channel.
+Print Assumptions NativeCellStorage.close_bytes_paid_per_channel_binary.
+Print Assumptions NativeCellStorage.nc_read_state_overlay_draws_depend_on_order.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, recording format
+   V4, F6): a native store row completes with NativeStored, has width 0 and logs
+   no event; the sum of the widths of the rows of a run equals the length of its
+   user log; and two negative controls. *)
+Print Assumptions NativeCellStorage.native_store_rows_add_no_events.
+Print Assumptions NativeCellStorage.trace_coverage_with_native_rows.
+Print Assumptions NativeCellStorage.nc_stored_native_row_misbinds_the_trace.
+Print Assumptions NativeCellStorage.nc_native_store_event_enters_the_user_log.
+(* Added by the ca-canary merge of 2026-11-28 (DR-139, model 6.5; the case 2
+   arbitration record, C2-1 and C2-3): Rule A in the close. Under the premises of
+   F9 the close under Rule A is the close of F9; with no premise on the moves, each
+   channel grows by at most what the accepted moves paid on it for every monotone,
+   subadditive amount length; and the rule before Rule A fails. *)
+Print Assumptions NativeCellStorage.rule_a_accepts_true.
+Print Assumptions NativeCellStorage.close_pre_live_agrees.
+Print Assumptions NativeCellStorage.close_charges_pre_live_eq.
+Print Assumptions NativeCellStorage.close_charge_is_order_free_pre_live.
+Print Assumptions NativeCellStorage.cell_bytes_with.
+Print Assumptions NativeCellStorage.remove_one_perm.
+Print Assumptions NativeCellStorage.wsum_sub_bag.
+Print Assumptions NativeCellStorage.final_le_view_written.
+Print Assumptions NativeCellStorage.wallet_weight_after_move.
+Print Assumptions NativeCellStorage.on_weight_cell.
+Print Assumptions NativeCellStorage.remainder_amount.
+Print Assumptions NativeCellStorage.balance_after_move_any.
+Print Assumptions NativeCellStorage.ledger_after_self_move.
+Print Assumptions NativeCellStorage.deposit_bytes_sum.
+Print Assumptions NativeCellStorage.remainder_growth.
+Print Assumptions NativeCellStorage.record_term_bound.
+Print Assumptions NativeCellStorage.wallet_step_rule_a.
+Print Assumptions NativeCellStorage.close_wallet_rule_a.
+Print Assumptions NativeCellStorage.ledger_step_rule_a.
+Print Assumptions NativeCellStorage.close_ledger_rule_a.
+Print Assumptions NativeCellStorage.close_bytes_paid_per_channel_rule_a.
+Print Assumptions NativeCellStorage.close_bytes_paid_per_channel_rule_a_binary.
+Print Assumptions NativeCellStorage.nc_live_only_acceptance_leaves_unpaid_bytes.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, recording format V4
+   and the cell view): the replay cell view of the REV natives (design section
+   9.8) and review finding V1. The view prepends and removes at the index as the
+   HotStore does, every sequence of operations matches the HotStore, a restore
+   undoes the cell writes, the warm step keeps a present entry, and three negative
+   controls. Required without Import. *)
+From CostAccountedRho Require NativeCellView.
+Print Assumptions NativeCellView.view_put_is_cons.
+Print Assumptions NativeCellView.view_remove_is_remove_nth.
+Print Assumptions NativeCellView.view_ops_match_hot_store.
+Print Assumptions NativeCellView.restore_undoes_cells.
+Print Assumptions NativeCellView.idempotent_warm_keeps_the_present_entry.
+Print Assumptions NativeCellView.nc_strict_fill_fails_on_a_present_key.
+Print Assumptions NativeCellView.nc_append_view_misremoves.
+Print Assumptions NativeCellView.nc_separate_store_misses_the_reservation.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, section 6.4 of revision 2
+   of the recording-format design): the close order of the REV natives. A replay
+   that follows the lists of a play repeats that play, the waits of an honest
+   record are acyclic, the charges are order free (F9 and T8), every verdict on
+   the record of a completed play is Accepted, the cyclic forged order of C1
+   stalls, and three negative controls. Required without Import. *)
+From CostAccountedRho Require NativeCloseOrder.
+Print Assumptions NativeCloseOrder.len_snoc.
+Print Assumptions NativeCloseOrder.nth_error_snoc_old.
+Print Assumptions NativeCloseOrder.nth_error_snoc_new.
+Print Assumptions NativeCloseOrder.nth_error_snoc_inv.
+Print Assumptions NativeCloseOrder.nth_error_some_lt.
+Print Assumptions NativeCloseOrder.lt_nth_error_some.
+Print Assumptions NativeCloseOrder.firstn_snoc_prefix.
+Print Assumptions NativeCloseOrder.firstn_snoc_len.
+Print Assumptions NativeCloseOrder.firstn_S_nth.
+Print Assumptions NativeCloseOrder.upd_same.
+Print Assumptions NativeCloseOrder.upd_other.
+Print Assumptions NativeCloseOrder.updt_same.
+Print Assumptions NativeCloseOrder.updt_other.
+Print Assumptions NativeCloseOrder.charge_exact_start.
+Print Assumptions NativeCloseOrder.charge_exact_step.
+Print Assumptions NativeCloseOrder.play_facts_start.
+Print Assumptions NativeCloseOrder.E_step_inv.
+Print Assumptions NativeCloseOrder.E_step_old.
+Print Assumptions NativeCloseOrder.E_step_new.
+Print Assumptions NativeCloseOrder.state_at_step.
+Print Assumptions NativeCloseOrder.h_step_old.
+Print Assumptions NativeCloseOrder.h_step_len.
+Print Assumptions NativeCloseOrder.play_facts_step.
+Print Assumptions NativeCloseOrder.play_facts_hold.
+Print Assumptions NativeCloseOrder.replay_facts_hold.
+Print Assumptions NativeCloseOrder.close_replay_follows_recorded_order.
+Print Assumptions NativeCloseOrder.unexecuted_step.
+Print Assumptions NativeCloseOrder.enabled_below.
+Print Assumptions NativeCloseOrder.close_turn_waits_acyclic.
+Print Assumptions NativeCloseOrder.play_charge_exact.
+Print Assumptions NativeCloseOrder.replay_charge_exact.
+Print Assumptions NativeCloseOrder.draw_over_ext.
+Print Assumptions NativeCloseOrder.close_charge_is_order_free.
+Print Assumptions NativeCloseOrder.enabled_is_live.
+Print Assumptions NativeCloseOrder.behind_enabled.
+Print Assumptions NativeCloseOrder.caught_up.
+Print Assumptions NativeCloseOrder.consumed_when_caught_up.
+Print Assumptions NativeCloseOrder.honest_close_replay_accepts.
+Print Assumptions NativeCloseOrder.start_state_play.
+Print Assumptions NativeCloseOrder.run_play.
+Print Assumptions NativeCloseOrder.nc_close_order_dropped_differs.
+Print Assumptions NativeCloseOrder.nc_source_only_order_misorders_deposit.
+Print Assumptions NativeCloseOrder.cyclic_replay_stuck.
+Print Assumptions NativeCloseOrder.forged_cycle_stalls.
+Print Assumptions NativeCloseOrder.nc_cyclic_order_hangs_without_progress.
+(* Added by the ca-canary merge of 2026-11-28 (DR-139, model 6.5; the case 2
+   arbitration record, C2-1): Rule A. A call whose dry run on closePre refuses takes
+   no step and pays nothing in play and in replay, and every call that wrote passed
+   its dry run and pays its F9 charge. *)
+Print Assumptions NativeCloseOrder.play_no_step_empty.
+Print Assumptions NativeCloseOrder.replay_no_step_empty.
+Print Assumptions NativeCloseOrder.replay_consumed_named.
+Print Assumptions NativeCloseOrder.pre_refusal_takes_no_turn.
+Print Assumptions NativeCloseOrder.metered_write_is_paid.
+Print Assumptions NativeCloseOrder.rule_a_prog_holds.
+(* Added by the ca-canary merge of 2026-11-30 (DR-139; fix F-1, the close-failure
+   check of lane DOC): the close step of the record's replay with the close's cost.
+   Under the corrected rule, an accepted failed close replays with kappa = 0, so the
+   record of a play replays; the rule keeps the check of the measured cost on a
+   record that claims no failed close, and a void record with a cost does not
+   replay. The negative control is the rule before fix F-1. *)
+Print Assumptions NativeCloseOrder.honest_close_record_replays.
+Print Assumptions NativeCloseOrder.void_cost_zero_keeps_the_measured_check.
+Print Assumptions NativeCloseOrder.void_cost_zero_rejects_a_void_record_with_cost.
+Print Assumptions NativeCloseOrder.nc_measured_failed_close_cost_rejects_honest.
+(* Added by the ca-canary merge of 2026-11-25 (DR-140, section 6.3 of revision 2
+   of the recording-format design, with R3-4 and R3-8 of its third review): step 6
+   and its record. The verdict and the settlement of a firing are order free, the
+   fold that the scope flags route equals play, the fold's remaining_at with the
+   holds equals play's ledger, the holds of the close fit in any order, a precharge
+   is charged once, and five negative controls. Required without Import. *)
+From CostAccountedRho Require NativeFiringRecord.
+Print Assumptions NativeFiringRecord.scope_run_exhausted_stays.
+Print Assumptions NativeFiringRecord.scope_run_exhausted_iff.
+Print Assumptions NativeFiringRecord.usage_sum_permutation.
+Print Assumptions NativeFiringRecord.draw_sum_permutation.
+Print Assumptions NativeFiringRecord.has_non_holder_permutation.
+Print Assumptions NativeFiringRecord.firing_verdict_order_free.
+Print Assumptions NativeFiringRecord.scope_run_within_totals.
+Print Assumptions NativeFiringRecord.firing_settlement_order_free.
+Print Assumptions NativeFiringRecord.scope_flag_fold_equals_play.
+Print Assumptions NativeFiringRecord.fold_remaining_with_holds_equals_play.
+Print Assumptions NativeFiringRecord.granted_needs_fit.
+Print Assumptions NativeFiringRecord.all_fit_of_sum.
+Print Assumptions NativeFiringRecord.need_sum_permutation.
+Print Assumptions NativeFiringRecord.holds_fit_any_order.
+Print Assumptions NativeFiringRecord.reused_links_cost_nothing.
+Print Assumptions NativeFiringRecord.precharge_retry_charges_once.
+Print Assumptions NativeFiringRecord.precharged_link_charges_once.
+Print Assumptions NativeFiringRecord.nc_accepted_attempt_tie_ambiguous.
+Print Assumptions NativeFiringRecord.nc_live_scope_verdict_diverges.
+Print Assumptions NativeFiringRecord.nc_unrecorded_holds_misfold.
+Print Assumptions NativeFiringRecord.nc_sequential_deferred_runs_stall.
+Print Assumptions NativeFiringRecord.nc_none_otherwise_rejects_honest.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, section 6.2 of revision 2
+   of the recording-format design, with R3-2, R3-3, R3-5 and R3-6 of its third
+   review and rule RC): the owner refusals of the Stored check. Replay's walk on
+   a repeated channel takes play's picks, the collector keeps only purses that
+   play consulted, an honest final pass collects nothing, an omission that
+   changes the outcome is collected, the read log covers the decisions, Play-0
+   gives the tree's outcome on a fixpoint, relisting ends within room + 1
+   passes, and four negative controls. Required without Import. *)
+From CostAccountedRho Require NativeOwnerRefusal.
+Print Assumptions NativeOwnerRefusal.item_ok_agree.
+Print Assumptions NativeOwnerRefusal.consult_owner.
+Print Assumptions NativeOwnerRefusal.available_marked.
+Print Assumptions NativeOwnerRefusal.available_unmarked.
+Print Assumptions NativeOwnerRefusal.rwalk_available.
+Print Assumptions NativeOwnerRefusal.rassign_available.
+Print Assumptions NativeOwnerRefusal.available_unmarked_list.
+Print Assumptions NativeOwnerRefusal.replay_walk_matches_play_walk.
+Print Assumptions NativeOwnerRefusal.walk_agree.
+Print Assumptions NativeOwnerRefusal.assign_agree.
+Print Assumptions NativeOwnerRefusal.group_agree.
+Print Assumptions NativeOwnerRefusal.join_agree.
+Print Assumptions NativeOwnerRefusal.group_fires_single.
+Print Assumptions NativeOwnerRefusal.group_seen_single.
+Print Assumptions NativeOwnerRefusal.group_kept_single.
+Print Assumptions NativeOwnerRefusal.group_kept_repeated.
+Print Assumptions NativeOwnerRefusal.group_kept_in_seen.
+Print Assumptions NativeOwnerRefusal.play0_le_truth.
+Print Assumptions NativeOwnerRefusal.play0_le_lenient.
+Print Assumptions NativeOwnerRefusal.pick_monotone.
+Print Assumptions NativeOwnerRefusal.pick_found_iff.
+Print Assumptions NativeOwnerRefusal.pick_none_seen.
+Print Assumptions NativeOwnerRefusal.pick_permutation_none.
+Print Assumptions NativeOwnerRefusal.group_kept_subset.
+Print Assumptions NativeOwnerRefusal.restricted_s4_subset_of_play_walk.
+Print Assumptions NativeOwnerRefusal.filter_none.
+Print Assumptions NativeOwnerRefusal.rc_honest_final_pass_collects_nothing.
+Print Assumptions NativeOwnerRefusal.forallb_false_exists.
+Print Assumptions NativeOwnerRefusal.omission_consulted.
+Print Assumptions NativeOwnerRefusal.group_omission_kept.
+Print Assumptions NativeOwnerRefusal.end_check_detects_omission.
+Print Assumptions NativeOwnerRefusal.rc_outcome_changing_omission_collected.
+Print Assumptions NativeOwnerRefusal.read_log_covers_decisions.
+Print Assumptions NativeOwnerRefusal.group_lenient_fires.
+Print Assumptions NativeOwnerRefusal.play_zero_equals_lenient_on_fixpoint.
+Print Assumptions NativeOwnerRefusal.reaches_final_mono.
+Print Assumptions NativeOwnerRefusal.relist_reaches_final_within.
+Print Assumptions NativeOwnerRefusal.relist_monotone_terminates.
+Print Assumptions NativeOwnerRefusal.nc_restricted_collector_misses_coupling.
+Print Assumptions NativeOwnerRefusal.nc_unrestricted_s4_rejects_honest_pass.
+Print Assumptions NativeOwnerRefusal.nc_named_event_collects.
+Print Assumptions NativeOwnerRefusal.nc_unverified_read_accepts_forged_budget.
+(* Added by the ca-canary merge of 2026-11-28 (DR-139; design C+ of the
+   attribution ruling of 2026-11-28, lane K3, task K3-3): who pays the measures
+   of a COMM row. The native total is the client part plus the owner part, one
+   region pays the byte measures under the guard, the byte measures never
+   vanish, the collapse gives a membrane one region, a region has one origin,
+   and five negative controls. Changed by the ca-canary merge of 2026-11-29
+   (DR-139; decision 9, lane K3, task K3-4): two negative controls of the held
+   reducers. Changed by the ca-canary merge of 2026-11-30 (DR-139; ruling 5,
+   lane K3, task K3-5): the residual (g') of the opaque held place. Changed by
+   the ca-canary merge of 2026-12-01 (lane K5, part 2; F:305; the ARB3 verdict
+   of 2026-12-01, Q4 and Q5; the RT3 verdict of 2026-12-01, Q5 output (10)): no
+   held reducer exists, so the held places go with their two controls and the
+   residual (g'), and a negative control keeps today's send that records a
+   caller. Required without Import. *)
+From CostAccountedRho Require CommRowAttribution.
+Print Assumptions CommRowAttribution.metered_identity.
+Print Assumptions CommRowAttribution.bytes_once_under_guard.
+Print Assumptions CommRowAttribution.bytes_never_vanish.
+Print Assumptions CommRowAttribution.guard_fails_for_all_unit_continuation.
+Print Assumptions CommRowAttribution.nc_all_unit_continuation_loses_bytes.
+Print Assumptions CommRowAttribution.nc_all_unit_continuation_instance.
+Print Assumptions CommRowAttribution.nc_every_region_pays_bytes_twice.
+Print Assumptions CommRowAttribution.nc_paid_usage_routing_breaks_identity.
+Print Assumptions CommRowAttribution.one_cell_per_membrane.
+Print Assumptions CommRowAttribution.membrane_is_one_origin.
+Print Assumptions CommRowAttribution.nc_per_region_cell_keeps_two_regions.
+Print Assumptions CommRowAttribution.nc_encoding_split_keeps_two_regions.
+Print Assumptions CommRowAttribution.nc_client_lane_wide_joins_origins.
+Print Assumptions CommRowAttribution.nc_caller_recorded_keeps_two_regions.
+(* Retired by the ca-canary merge of 2026-12-01 (lane K5, part 2; F:305; the
+   ARB3 verdict of 2026-12-01, Q4 and Q5: "Remove the held places, retire their
+   two controls and the (g') lemma"). The retired queries were:
+   [Print Assumptions CommRowAttribution.nc_held_never_origin_keeps_two_regions.]
+   [Print Assumptions CommRowAttribution.nc_held_always_origin_joins_origins.]
+   [Print Assumptions CommRowAttribution.residual_g_prime_opaque_held_of_the_run_keeps_its_own_region.] *)
+(* Added by the ca-canary merge of 2026-11-30 (R-21, the arbitration verdict of
+   2026-11-30, section 3): a region has a price, the client part is kappa (the
+   client's regions and the owner regions at price 0), and the owner part is the
+   priced owner regions, each leaf counted (metered_identity, above). The
+   identity before R-21 stays as fold_identity, and the control counts an owner
+   at price 0 twice. *)
+Print Assumptions CommRowAttribution.fold_identity.
+Print Assumptions CommRowAttribution.metered_identity_counts_each_leaf_of_a_priced_compound_owner.
+Print Assumptions CommRowAttribution.nc_price_zero_twice_breaks_identity.
 (* item 2509 — consensus-core vs diagnostic-only split of the full replay payload. *)
 Print Assumptions rb_full_replay_payload_equiv_split.
 Print Assumptions rb_full_replay_payload_equiv_implies_consensus.
@@ -3071,6 +3866,16 @@ Print Assumptions GenesisVersionAdoption.joined_anchor_version_mismatch_fails_ad
 Print Assumptions GenesisVersionAdoption.policy_identity_is_the_genesis_root.
 Print Assumptions GenesisVersionAdoption.adopted_identity_is_anchor_independent.
 Print Assumptions GenesisVersionAdoption.anchor_bound_identity_splits_joined_nodes.
+Print Assumptions GenesisVersionAdoption.create_genesis_some.
+Print Assumptions GenesisVersionAdoption.created_genesis_has_the_configured_version.
+Print Assumptions GenesisVersionAdoption.created_genesis_is_protocol_6_with_a_policy.
+Print Assumptions GenesisVersionAdoption.created_genesis_is_context_valid.
+Print Assumptions GenesisVersionAdoption.created_genesis_passes_adopt_check.
+Print Assumptions GenesisVersionAdoption.genesis_without_a_schedule_is_refused.
+Print Assumptions GenesisVersionAdoption.genesis_other_than_protocol_6_is_refused.
+Print Assumptions GenesisVersionAdoption.schedule_that_disagrees_with_the_version_is_refused.
+Print Assumptions GenesisVersionAdoption.schedule_derived_genesis_ignores_the_configured_version.
+Print Assumptions GenesisVersionAdoption.caps_only_genesis_keeps_the_local_version.
 Print Assumptions NativePathDeltaCodec.encode_one_decodes.
 Print Assumptions NativePathDeltaCodec.decode_one_canonical.
 Print Assumptions NativePathDeltaCodec.delta_codec_round_trip.
@@ -3207,15 +4012,95 @@ Print Assumptions SystemResidueSeal.no_foreign_lane.
 Print Assumptions SystemResidueSeal.system_residue_charges_only_the_current_payer.
 Print Assumptions SystemResidueSeal.comm_charges_only_payer_or_user_signers.
 Print Assumptions SystemResidueSeal.demand_is_writer_independent.
-Print Assumptions SystemResidueSeal.held_process_residue_keeps_its_senders_lane.
+(* Changed by the ca-canary merge of 2026-12-01 (lane K5, part 2; F:267, F:305;
+   the ARB3 verdict of 2026-12-01, Q1 (d), which withdraws DR-101 item 5): a
+   process held in a variable that a system body runs stays in residue mode,
+   and a negative control keeps today's held_process_reducer. The replaced
+   query was
+   [Print Assumptions SystemResidueSeal.held_process_residue_keeps_its_senders_lane.] *)
+Print Assumptions SystemResidueSeal.held_process_residue_is_residue.
+Print Assumptions SystemResidueSeal.nc_held_process_outside_residue_charges_a_later_deployment.
 Print Assumptions SystemResidueSeal.last_writer_seal_charges_a_foreign_payer.
 Print Assumptions SystemResidueSeal.never_resolving_loses_in_deploy_charges.
-(* G3 step S3b (DR-135), Rule H: held provenance. *)
-Print Assumptions SystemResidueSeal.held_wrap_charges_the_holder.
+(* Added by the ca-canary merge of 2026-11-28 (DR-139; the guard of design C+):
+   a resolved in-deployment residue has units > 0. *)
+Print Assumptions SystemResidueSeal.in_deploy_residue_has_units.
+(* Added by the ca-canary merge of 2026-11-28 (DR-139; R-1 of lane R1D): the
+   full-region form of in_deploy_resolution_returns_the_payer_region with the
+   firing limit of DR-140 item 4. The code before R-1 conflicts on a restoration,
+   the fix is idempotent, the branch before DR-140 item 4 keeps the round trip,
+   the fix keeps the lanes, and a wrong fix conflicts. Required without Import. *)
+From CostAccountedRho Require SystemResidueFiringLimit.
+Print Assumptions SystemResidueFiringLimit.resolve_in_deploy.
+Print Assumptions SystemResidueFiringLimit.code_resolution_drops_every_limit.
+Print Assumptions SystemResidueFiringLimit.code_restore_conflicts.
+Print Assumptions SystemResidueFiringLimit.fixed_resolution_returns_the_opened_region.
+Print Assumptions SystemResidueFiringLimit.fixed_restore_is_idempotent.
+Print Assumptions SystemResidueFiringLimit.pre_dr140_round_trip.
+Print Assumptions SystemResidueFiringLimit.the_fix_changes_no_lane.
+Print Assumptions SystemResidueFiringLimit.fixed_foreign_residue_never_resolves.
+Print Assumptions SystemResidueFiringLimit.reducer_limit_restore_conflicts.
+(* G3 step S3b (DR-135), Rule H: held provenance.
+   Changed by the ca-canary merge of 2026-12-01 (lane K5, part 2; F:256, F:264,
+   F:305, F:524; the ARB3 verdict of 2026-12-01, Q5): Rule H is withdrawn. A
+   received value runs for the context that runs it, a stored use charges the
+   stored context, the control of F:256 is a theorem now, and two negative
+   controls keep Rule H. The replaced queries were
+   [Print Assumptions SystemResidueSeal.held_wrap_charges_the_holder.],
+   [Print Assumptions SystemResidueSeal.held_price_is_independent_of_context.] and
+   [Print Assumptions SystemResidueSeal.nc_unwrapped_subst_charges_the_body_owner.] *)
+Print Assumptions SystemResidueSeal.received_value_runs_for_the_context.
 Print Assumptions SystemResidueSeal.literal_never_takes_a_holder.
-Print Assumptions SystemResidueSeal.held_price_is_independent_of_context.
-Print Assumptions SystemResidueSeal.nc_unwrapped_subst_charges_the_body_owner.
+Print Assumptions SystemResidueSeal.unwrapped_subst_charges_the_body_owner.
+Print Assumptions SystemResidueSeal.nc_rule_h_switch_charges_the_sender.
+Print Assumptions SystemResidueSeal.nc_held_term_charges_the_sender_later.
 Print Assumptions SystemResidueSeal.nc_literal_laundering_charges_the_caller.
+(* Added by the ca-canary merge of 2026-11-30 (R-19, the arbitration verdict of
+   2026-11-30, section 2): a value that is solely one signed term naming a
+   wallet takes no held switch, so its seal is checked against the running
+   membrane (F:306, F:307) and its region takes the price of the running
+   context (F:524); a stated residual (D5); four negative controls.
+   Changed by the ca-canary merge of 2026-12-01 (lane K5, part 2; F:305; the
+   ARB3 verdict of 2026-12-01, Q4 and Q5): every value runs for its context, so
+   a value without a wallet seal runs for the context, D5 runs inline and is
+   claimed, and two negative controls keep Rule H. The replaced queries were
+   [Print Assumptions SystemResidueSeal.value_without_wallet_seal_keeps_rule_h.],
+   [Print Assumptions SystemResidueSeal.held_switch_charges_like_run_value.] and
+   [Print Assumptions SystemResidueSeal.residual_mixed_seal_is_checked_against_the_holder.] *)
+Print Assumptions SystemResidueSeal.seal_checked_against_running_membrane.
+Print Assumptions SystemResidueSeal.no_lift.
+Print Assumptions SystemResidueSeal.seal_pays_at_owner_price.
+Print Assumptions SystemResidueSeal.value_without_wallet_seal_runs_for_the_context.
+Print Assumptions SystemResidueSeal.nc_rule_h_runs_an_unsealed_value_for_the_sender.
+Print Assumptions SystemResidueSeal.nc_held_switch_refuses_d1.
+Print Assumptions SystemResidueSeal.nc_held_switch_lifts_d4.
+Print Assumptions SystemResidueSeal.nc_held_reducer_price_d6.
+Print Assumptions SystemResidueSeal.nc_var_exit_only_refuses_d1_at_the_method_exit.
+Print Assumptions SystemResidueSeal.nc_rule_h_refuses_d5.
+(* Added by the ca-canary merge of 2026-12-01 (lane K5, part 2; F:267, F:308;
+   D81; the ARB3 verdict of 2026-12-01, changes 1, 2 and 4; the RT3 verdict of
+   2026-12-01, Q1 (3) and Q4): a body without a seal record. Its work is
+   charged to the firer, a residue item records no caller, and its owner check
+   admits only the unforgeable names that the body holds; five negative
+   controls. *)
+Print Assumptions SystemResidueSeal.system_body_work_is_charged_to_the_firer.
+Print Assumptions SystemResidueSeal.nc_held_outside_residue_charges_the_caller.
+Print Assumptions SystemResidueSeal.residue_item_has_no_caller.
+Print Assumptions SystemResidueSeal.fired_residue_item_charges_its_firer.
+Print Assumptions SystemResidueSeal.nc_system_caller_charges_the_caller.
+Print Assumptions SystemResidueSeal.seal_in_system_body_is_refused.
+Print Assumptions SystemResidueSeal.nc_running_deployment_authority_admits_the_firers_seal.
+Print Assumptions SystemResidueSeal.nc_stacks_unchecked_admit_a_bare_stack.
+Print Assumptions SystemResidueSeal.nc_unforgeable_name_is_refused.
+(* Added by the ca-canary merge of 2026-12-01 (lane K5, part 3; F:288, F:305;
+   the ARB3 verdict of 2026-12-01, Q4): the stored bytes of the deposits of a
+   stack that a kind alone signs go under the owner's region in a body with a
+   seal record, and are charged to the firer in a body without one; one
+   negative control (today's fallback to the region of the running
+   deployment). *)
+Print Assumptions SystemResidueSeal.stack_bytes_go_under_the_owner_region.
+Print Assumptions SystemResidueSeal.stack_bytes_in_a_system_body_charge_the_firer.
+Print Assumptions SystemResidueSeal.nc_stack_bytes_fallback_charges_the_firing_deployment.
 Print Assumptions FreeMapBindings.free_map_search_covered.
 Print Assumptions FreeMapBindings.insert_level_moves_bounded.
 Print Assumptions FreeMapBindings.insert_level_work_bounded.
@@ -3303,26 +4188,28 @@ Print Assumptions IncomingDatumMove.first_only_fill_differs_example.
 Print Assumptions IncomingDatumMove.unfilled_selection_differs_example.
 Print Assumptions IncomingDatumMove.copy_first_fill_is_not_covered_example.
 Print Assumptions IncomingDatumMove.tiny_value_pass_exceeds_copies_example.
-Print Assumptions FailedSettlementMergeIndex.failed_offered_index_is_settlement_suffix.
-Print Assumptions FailedSettlementMergeIndex.failed_offered_index_is_the_committed_part.
-Print Assumptions FailedSettlementMergeIndex.failed_offered_index_has_no_rolled_back_event.
-Print Assumptions FailedSettlementMergeIndex.successful_index_is_whole_log.
-Print Assumptions FailedSettlementMergeIndex.failed_legacy_index_is_empty.
-Print Assumptions FailedSettlementMergeIndex.replay_prefix_and_index_partition_the_log.
-Print Assumptions FailedSettlementMergeIndex.branch_merge_equals_base_commitment.
-Print Assumptions FailedSettlementMergeIndex.failed_wallet_delta_survives_branch_merge.
-Print Assumptions FailedSettlementMergeIndex.offered_branch_never_drops_silently.
-Print Assumptions FailedSettlementMergeIndex.applied_set_covers_every_kept_settlement.
-Print Assumptions FailedSettlementMergeIndex.failed_offered_witness_is_bound.
-Print Assumptions FailedSettlementMergeIndex.failed_offered_witness_index.
-Print Assumptions FailedSettlementMergeIndex.skip_rule_drops_failed_settlement.
-Print Assumptions FailedSettlementMergeIndex.full_log_rule_indexes_rolled_back_event.
-Print Assumptions FailedSettlementMergeIndex.user_prefix_rule_drops_settlement.
-Print Assumptions FailedSettlementMergeIndex.low_boundary_indexes_rolled_back_event.
-Print Assumptions FailedSettlementMergeIndex.high_boundary_drops_settlement_event.
-Print Assumptions FailedSettlementMergeIndex.dropped_wallet_map_loses_charge.
-Print Assumptions FailedSettlementMergeIndex.legacy_extension_changes_failed_legacy_index.
-Print Assumptions FailedSettlementMergeIndex.excluding_failed_deploys_misses_a_kept_settlement.
+(* Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):
+   FailedSettlementMergeIndex retired with its code. The retired queries were:
+   [Print Assumptions FailedSettlementMergeIndex.failed_offered_index_is_settlement_suffix.]
+   [Print Assumptions FailedSettlementMergeIndex.failed_offered_index_is_the_committed_part.]
+   [Print Assumptions FailedSettlementMergeIndex.failed_offered_index_has_no_rolled_back_event.]
+   [Print Assumptions FailedSettlementMergeIndex.successful_index_is_whole_log.]
+   [Print Assumptions FailedSettlementMergeIndex.failed_legacy_index_is_empty.]
+   [Print Assumptions FailedSettlementMergeIndex.replay_prefix_and_index_partition_the_log.]
+   [Print Assumptions FailedSettlementMergeIndex.branch_merge_equals_base_commitment.]
+   [Print Assumptions FailedSettlementMergeIndex.failed_wallet_delta_survives_branch_merge.]
+   [Print Assumptions FailedSettlementMergeIndex.offered_branch_never_drops_silently.]
+   [Print Assumptions FailedSettlementMergeIndex.applied_set_covers_every_kept_settlement.]
+   [Print Assumptions FailedSettlementMergeIndex.failed_offered_witness_is_bound.]
+   [Print Assumptions FailedSettlementMergeIndex.failed_offered_witness_index.]
+   [Print Assumptions FailedSettlementMergeIndex.skip_rule_drops_failed_settlement.]
+   [Print Assumptions FailedSettlementMergeIndex.full_log_rule_indexes_rolled_back_event.]
+   [Print Assumptions FailedSettlementMergeIndex.user_prefix_rule_drops_settlement.]
+   [Print Assumptions FailedSettlementMergeIndex.low_boundary_indexes_rolled_back_event.]
+   [Print Assumptions FailedSettlementMergeIndex.high_boundary_drops_settlement_event.]
+   [Print Assumptions FailedSettlementMergeIndex.dropped_wallet_map_loses_charge.]
+   [Print Assumptions FailedSettlementMergeIndex.legacy_extension_changes_failed_legacy_index.]
+   [Print Assumptions FailedSettlementMergeIndex.excluding_failed_deploys_misses_a_kept_settlement.] *)
 Print Assumptions SignedLimitExhaustion.admissible_signed_limit_source_fixes_the_bound.
 Print Assumptions SignedLimitExhaustion.admissible_bound_fits_the_limit.
 Print Assumptions SignedLimitExhaustion.signed_limit_exhaustion_is_billable.
@@ -3514,16 +4401,18 @@ Print Assumptions V6MergeOrderedPass.untagged_closed_no_cross_mix.
 Print Assumptions V6MergeOrderedPass.walk_closed_untagged_closed.
 Print Assumptions V6MergeOrderedPass.nc_round_mixing_check_strands_bystander.
 Print Assumptions V6MergeOrderedPass.nc_branch_level_mixing_check_misses_untagged_writer.
-Print Assumptions CostCursorBuckets.same_leaf_same_bucket.
-Print Assumptions CostCursorBuckets.kept_creations_distinct_leaves.
-Print Assumptions CostCursorBuckets.existing_scopes_disjoint_claims.
-Print Assumptions CostCursorBuckets.independent_existing_scopes_survive.
-Print Assumptions CostCursorBuckets.same_scope_existing_settlements_conflict.
-Print Assumptions CostCursorBuckets.bucket_rule_detects_the_shared_leaf.
-Print Assumptions CostCursorBuckets.nc_global_lock_conflicts_distinct_scopes.
-Print Assumptions CostCursorBuckets.nc_no_creation_lock_two_leaf_datums.
-Print Assumptions CostCursorBuckets.nc_no_creation_lock_witness.
-Print Assumptions CostCursorBuckets.nc_scope_byte_bucket_splits_leaf.
+(* Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): CostCursorBuckets
+   retired with its code. The retired queries were:
+   [Print Assumptions CostCursorBuckets.same_leaf_same_bucket.]
+   [Print Assumptions CostCursorBuckets.kept_creations_distinct_leaves.]
+   [Print Assumptions CostCursorBuckets.existing_scopes_disjoint_claims.]
+   [Print Assumptions CostCursorBuckets.independent_existing_scopes_survive.]
+   [Print Assumptions CostCursorBuckets.same_scope_existing_settlements_conflict.]
+   [Print Assumptions CostCursorBuckets.bucket_rule_detects_the_shared_leaf.]
+   [Print Assumptions CostCursorBuckets.nc_global_lock_conflicts_distinct_scopes.]
+   [Print Assumptions CostCursorBuckets.nc_no_creation_lock_two_leaf_datums.]
+   [Print Assumptions CostCursorBuckets.nc_no_creation_lock_witness.]
+   [Print Assumptions CostCursorBuckets.nc_scope_byte_bucket_splits_leaf.] *)
 Print Assumptions EstimateDemandWalk.vector_chain_reverses.
 Print Assumptions EstimateDemandWalk.vector_program_equals_recursion.
 Print Assumptions EstimateDemandWalk.vector_walk_refines_recursion.
@@ -3615,31 +4504,35 @@ Print Assumptions PlanComputeDominates.plan_compute_dominates_vector.
 Print Assumptions PlanComputeDominates.plan_bounds_realized_compute.
 Print Assumptions PlanComputeDominates.plan_counts_data_layers.
 Print Assumptions PlanComputeDominates.nc_plan_without_own_counts_breaks_the_bound.
-Print Assumptions HeldCapacityGuard.guard_true_iff.
-Print Assumptions HeldCapacityGuard.held_capacity_guard_preserves_later_holds.
-Print Assumptions HeldCapacityGuard.guard_implies_vault_reservation.
-Print Assumptions HeldCapacityGuard.single_member_guard_is_vault_condition.
-Print Assumptions HeldCapacityGuard.rollback_charge_fits_restored_balance.
-Print Assumptions HeldCapacityGuard.rollback_keeps_later_holds.
-Print Assumptions HeldCapacityGuard.settled_keeps_later_holds.
-Print Assumptions HeldCapacityGuard.replay_accepts_exactly_the_honest_class.
-Print Assumptions HeldCapacityGuard.nc_vault_only_loses_a_later_hold.
-Print Assumptions HeldCapacityGuard.nc_no_guard_lets_a_self_drain_run_free.
-Print Assumptions HeldCapacityGuard.nc_replay_trusting_the_failure_class.
-Print Assumptions SameBlockFundingGroups.batch_held_capacity_guard_preserves_later_holds.
-Print Assumptions SameBlockFundingGroups.group_holds_prevent_overdraft.
-Print Assumptions SameBlockFundingGroups.rollback_charge_at_most_the_hold_is_within_the_cap.
-Print Assumptions SameBlockFundingGroups.group_decision_permutation_invariant.
-Print Assumptions SameBlockFundingGroups.subset_of_accepted_group_is_accepted.
-Print Assumptions SameBlockFundingGroups.shipped_prefix_is_accepted.
-Print Assumptions SameBlockFundingGroups.guard_monotone_in_later_holds.
-Print Assumptions SameBlockFundingGroups.accepted_members_fit_every_purse.
-Print Assumptions SameBlockFundingGroups.accepted_batch_keeps_every_later_hold.
-Print Assumptions SameBlockFundingGroups.shipped_prefix_keeps_every_later_hold.
-Print Assumptions SameBlockFundingGroups.nc_prefix_admission_splits_a_group.
-Print Assumptions SameBlockFundingGroups.nc_independent_capacity_overdraws.
-Print Assumptions SameBlockFundingGroups.nc_rollback_without_cap_loses_a_later_hold.
-Print Assumptions SameBlockFundingGroups.nc_kept_guard_rollback_disagrees_with_prefix_replay.
+(* Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): HeldCapacityGuard
+   retired with its code. The retired queries were:
+   [Print Assumptions HeldCapacityGuard.guard_true_iff.]
+   [Print Assumptions HeldCapacityGuard.held_capacity_guard_preserves_later_holds.]
+   [Print Assumptions HeldCapacityGuard.guard_implies_vault_reservation.]
+   [Print Assumptions HeldCapacityGuard.single_member_guard_is_vault_condition.]
+   [Print Assumptions HeldCapacityGuard.rollback_charge_fits_restored_balance.]
+   [Print Assumptions HeldCapacityGuard.rollback_keeps_later_holds.]
+   [Print Assumptions HeldCapacityGuard.settled_keeps_later_holds.]
+   [Print Assumptions HeldCapacityGuard.replay_accepts_exactly_the_honest_class.]
+   [Print Assumptions HeldCapacityGuard.nc_vault_only_loses_a_later_hold.]
+   [Print Assumptions HeldCapacityGuard.nc_no_guard_lets_a_self_drain_run_free.]
+   [Print Assumptions HeldCapacityGuard.nc_replay_trusting_the_failure_class.] *)
+(* Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): SameBlockFundingGroups
+   retired with its code. The retired queries were:
+   [Print Assumptions SameBlockFundingGroups.batch_held_capacity_guard_preserves_later_holds.]
+   [Print Assumptions SameBlockFundingGroups.group_holds_prevent_overdraft.]
+   [Print Assumptions SameBlockFundingGroups.rollback_charge_at_most_the_hold_is_within_the_cap.]
+   [Print Assumptions SameBlockFundingGroups.group_decision_permutation_invariant.]
+   [Print Assumptions SameBlockFundingGroups.subset_of_accepted_group_is_accepted.]
+   [Print Assumptions SameBlockFundingGroups.shipped_prefix_is_accepted.]
+   [Print Assumptions SameBlockFundingGroups.guard_monotone_in_later_holds.]
+   [Print Assumptions SameBlockFundingGroups.accepted_members_fit_every_purse.]
+   [Print Assumptions SameBlockFundingGroups.accepted_batch_keeps_every_later_hold.]
+   [Print Assumptions SameBlockFundingGroups.shipped_prefix_keeps_every_later_hold.]
+   [Print Assumptions SameBlockFundingGroups.nc_prefix_admission_splits_a_group.]
+   [Print Assumptions SameBlockFundingGroups.nc_independent_capacity_overdraws.]
+   [Print Assumptions SameBlockFundingGroups.nc_rollback_without_cap_loses_a_later_hold.]
+   [Print Assumptions SameBlockFundingGroups.nc_kept_guard_rollback_disagrees_with_prefix_replay.] *)
 Print Assumptions PrepaidOccurrenceSelection.forward_agrees_on_increasing_prefix.
 Print Assumptions PrepaidOccurrenceSelection.forward_never_lengthens.
 Print Assumptions PrepaidOccurrenceSelection.forward_preserves_canonical_selection.
@@ -3657,6 +4550,32 @@ Print Assumptions TokenConservation.nc_max_min_share_breaks_rule2.
 Print Assumptions TokenConservation.owner_debit_is_usage_times_owner_price.
 Print Assumptions TokenConservation.owner_debit_independent_of_client_price.
 Print Assumptions TokenConservation.nc_client_price_scales_owner_debit.
+(* Added by the ca-canary merge of 2026-11-25 (DR-139, step 5, owner
+   allocation: K7 and S3-U): owner_compound_share_exact is restated for S3
+   (above); the S3 rule, its conservation, S3-U, A5 under S3-U, the funded bit
+   from R alone, and four negative controls. *)
+Print Assumptions TokenConservation.share_part_is_per_atom.
+Print Assumptions TokenConservation.s3_rule_three_exactly_when_funded.
+Print Assumptions TokenConservation.owner_compound_s3_conserves.
+Print Assumptions TokenConservation.nc_old_rule3_breaks_s3.
+Print Assumptions TokenConservation.funded_never_rule_two.
+Print Assumptions TokenConservation.s3u_share_meets_s3.
+Print Assumptions TokenConservation.nc_unlisted_falls_back_to_rule_two.
+Print Assumptions TokenConservation.funded_transferee_needs_vault.
+Print Assumptions TokenConservation.unfunded_transferee_keeps_the_or_test.
+Print Assumptions TokenConservation.nc_funded_transferee_passes_by_atoms.
+Print Assumptions TokenConservation.replay_bit_from_r_matches_play.
+Print Assumptions TokenConservation.nc_replay_reads_live_bit.
+(* Added by the ca-canary merge of 2026-11-30 (R-18, the arbitration verdict of
+   2026-11-30, section 1): the transferee of A5 is the purse of the region that
+   the body opens; a kind stack has none, a REV stack and a signed body that is
+   not a stack keep theirs; two negative controls. *)
+Print Assumptions TokenConservation.transferee_is_the_purse_of_the_opened_region.
+Print Assumptions TokenConservation.kind_stack_has_no_transferee.
+Print Assumptions TokenConservation.rev_stack_keeps_its_transferee.
+Print Assumptions TokenConservation.signed_body_keeps_its_transferee.
+Print Assumptions TokenConservation.nc_kind_signature_refuses_every_kind_stack.
+Print Assumptions TokenConservation.nc_every_stack_skipped_passes_an_unfunded_rev_stack.
 Print Assumptions FundingSlotBootstrap.installer_share_activation_is_exact_and_conserving.
 Print Assumptions FundingSlotBootstrap.installer_share_never_overdraws.
 Print Assumptions FundingSlotBootstrap.unpaid_installer_share_refuses_activation.
@@ -3670,6 +4589,11 @@ Print Assumptions LocatedAuthoritySettlement.caller_run_ignores_priced_owner_usa
 Print Assumptions LocatedAuthoritySettlement.caller_run_total_work_bounded.
 Print Assumptions LocatedAuthoritySettlement.nc_counting_priced_owner_usage_refuses_a_fee_only_caller.
 Print Assumptions LocatedAuthoritySettlement.nc_uncounted_zero_price_work_exceeds_the_bound.
+(* Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict):
+   the limit counts each region once, each payer is charged within the
+   limit, and a negative control for the count before R-17. *)
+Print Assumptions LocatedAuthoritySettlement.caller_run_each_payer_within_limit.
+Print Assumptions LocatedAuthoritySettlement.nc_units_multiplied_count_refuses_a_run_within_every_commitment.
 Quit.
 EOF
 then

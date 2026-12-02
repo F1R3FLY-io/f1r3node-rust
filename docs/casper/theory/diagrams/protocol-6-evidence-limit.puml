@@ -1,0 +1,64 @@
+' The evidence limits of a run as a recorded outcome (S5a, DR-139 item 21).
+' Play admits each recording event only if the evidence that the run already
+' holds, plus the cost of the event, fits the limits in every component. The
+' first event that does not fit is named in the recording, and the refusal is
+' sticky. The run fails with RecordingLimitExceeded, class User, and pays its
+' commitment. Replay checks that the named event occurs and does not fit, and
+' gives Differs otherwise.
+'
+' Source of truth: docs/casper/theory/cost-accounting-impl/protocol-6-recording-format.md
+' Palette: admission = supply blue · refusal and failure = reject red ·
+'   a run that ends within the limits = pool green · replay check = capability indigo
+' Render:  ./render.sh protocol-6-evidence-limit.puml
+
+@startuml protocol-6-evidence-limit
+!include palette.iuml
+$ca_base_skin()
+skinparam state {
+  BorderColor #333333
+  ArrowColor $ca_neutral
+  StartColor #333333
+  EndColor #333333
+}
+skinparam maxMessageSize 320
+title The evidence limits of a run as a recorded outcome (S5a, DR-139 item 21)
+
+state "Admitting (limit = none)" as Admitting $ca_supply : each event <latex>e</latex> is tested before\nit changes any state (admit_evidence)
+state "Refused (sticky)" as Refused $ca_rejectfill : limit = the first event that did not fit.\nThat event and every later event\nrecord nothing (RecordingLimitExceeded)
+state "Within the limits" as Within $ca_pool : the run ends with limit = none.\nIts outcome comes from the meter
+state "UserFailure" as Failed $ca_rejectfill : class User. The run pays its commitment,\nand its writes roll back
+
+state "Replay check" as Check $ca_capability {
+  state "Named event" as Named $ca_capability : the replay reaches the event\nthat the record names
+  state "Accepted" as Accepted $ca_pool : the named event occurs,\nand it does not fit
+  state "Differs" as Differs $ca_rejectfill : the event does not occur,\nor it fits: evidence against the block
+  Named --> Accepted : <latex>U + c(e) > L</latex>\nin some component
+  Named --> Differs : otherwise
+}
+
+[*] --> Admitting : the run starts with <latex>U = 0</latex>
+Admitting --> Admitting : <latex>U + c(e) \le L</latex> in every component:\nadmit <latex>e</latex>, then <latex>U \gets U + a(e)</latex>
+Admitting --> Refused : <latex>U + c(e) > L</latex> in some component,\nor <latex>e</latex> cannot be prepared
+Admitting --> Within : the run ends
+Refused --> Refused : a later event: refused,\nits ticket is published
+Refused --> Failed : the run ends
+Within --> [*]
+Failed --> Check : replay of the record
+Check --> [*]
+
+legend bottom
+  |= colour |= meaning |
+  |<$ca_supply>| play admits recording events |
+  |<$ca_rejectfill>| the refused event, the failed run and a replay difference |
+  |<$ca_pool>| a run within the limits, or a named event that replay accepts |
+  |<$ca_capability>| the check of replay |
+
+  |= symbol |= meaning |
+  | <latex>e</latex> | one recording event: the start of an operation, an attempt, a refused COMM, or the source of a COMM |
+  | <latex>U</latex> | the evidence that the run holds before the test, one component for each limit |
+  | <latex>c(e)</latex> | the cost of <latex>e</latex> that the test uses: the actual size, or the bound of a COMM source or a refusal |
+  | <latex>a(e)</latex> | the actual size of <latex>e</latex>, which the count keeps |
+  | <latex>L</latex> | the evidence limits: the existing wire, log, region and purse limits |
+endlegend
+
+@enduml

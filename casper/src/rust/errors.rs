@@ -1,10 +1,14 @@
 use std::fmt;
 
 use comm::rust::errors::CommError;
-use models::rust::block::state_hash::StateHash;
+// Retired by the ca-canary merge of 2026-11-28 (decision Q7; the user's ruling of 2026-11-29): an
+// import of the retired `OfferedCandidateRejection`. Restore:
+// git show 14b867d52:casper/src/rust/errors.rs | sed -n '4,4p'
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::rust::deploy_id::DeployIdV6;
+// Retired by the ca-canary merge of 2026-11-28 (decision Q7; the user's ruling of 2026-11-29): an
+// import of the retired `OfferedCandidateRejection`. Restore:
+// git show 14b867d52:casper/src/rust/errors.rs | sed -n '7,7p'
 use rholang::rust::interpreter::errors::InterpreterError;
 use rspace_plus_plus::rspace::errors::HistoryError;
 use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
@@ -47,11 +51,11 @@ pub enum CasperError {
     /// (`FloorOfView::IncompatibilityHold`). Typed so that regime split is a
     /// match, not a string search. Carries the full preformatted detail.
     IncompatibleFinalizedFork(String),
-    /// An offered-funded candidate failed before publication for a reason
-    /// that belongs to the candidate (envelope, funding, metering, settlement,
-    /// or producer self-replay). The proposer removes it from the pending pool
-    /// and tries the next candidate. It is never a verdict about a block.
-    OfferedCandidateRejected(OfferedCandidateRejection),
+    // Retired by the ca-canary merge of 2026-11-28 (D.1 and D.2, deletion-manifest.md sections 1
+    // and 2; decision Q7; the user's ruling of 2026-11-29): the variant `OfferedCandidateRejected`,
+    // which only the retired offered batch and the creator rejection arms used. The reason strings
+    // of the status endpoint come from `EnvelopeRejectionLog`. Restore:
+    // git show 14b867d52:casper/src/rust/errors.rs | sed -n '50,54p'
     /// A multi-parent merge whose floor distance (highest parent minus the
     /// derived floor) exceeds the cap. Deterministic from the block's own
     /// parents and justifications; on propose it is a hold, not a fault.
@@ -61,19 +65,19 @@ pub enum CasperError {
         floor_block: i64,
         parents: usize,
     },
+    // Added by the ca-canary merge of 2026-11-25 (DR-139 item 25; step 5, S3-U and arbitration
+    // R3-2): a read of the funded bit of a compound vault at the block's pre-state failed on this
+    // node. The read is node-local, so the error is a statement about this node and never about
+    // the block being judged: `is_availability` holds, and `ReplayFailureV6::classify` makes it a
+    // Fault that the engine retries (s3u-design.md:99-104). It carries the source's error text.
+    PreStateFundingRead(String),
     Other(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OfferedCandidateRejection {
-    pub deploy_id: DeployIdV6,
-    pub pre_state_root: StateHash,
-    pub reason: String,
-    /// Added by DR-134 (DR-65 item 4, O-5): the other members of the rejected
-    /// funding groups of a batch, which the proposer quarantines with
-    /// `deploy_id`. A rejection of one candidate alone names none.
-    pub group: Vec<DeployIdV6>,
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1 and D.2, deletion-manifest.md sections 1 and 2;
+// decision Q7; the user's ruling of 2026-11-29): `OfferedCandidateRejection`, the payload of the
+// retired variant, with the DR-65 funding group. Restore:
+// git show 14b867d52:casper/src/rust/errors.rs | sed -n '67,77p'
 
 impl fmt::Display for CasperError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -99,13 +103,9 @@ impl fmt::Display for CasperError {
             // violation: ... — incompatible finalized fork"), and harness
             // forbidden-log patterns key on that text — print it verbatim.
             CasperError::IncompatibleFinalizedFork(detail) => write!(f, "{}", detail),
-            CasperError::OfferedCandidateRejected(rejection) => write!(
-                f,
-                "Offered candidate rejected: deploy={} pre_state_root={} reason={}",
-                hex::encode(rejection.deploy_id.as_array()),
-                hex::encode(&rejection.pre_state_root),
-                rejection.reason
-            ),
+            // Retired by the ca-canary merge of 2026-11-28 (decision Q7; the user's ruling of
+            // 2026-11-29): the text of the retired variant. Restore:
+            // git show 14b867d52:casper/src/rust/errors.rs | sed -n '102,108p'
             CasperError::FloorDistanceExceeded {
                 distance,
                 cap,
@@ -117,6 +117,10 @@ impl fmt::Display for CasperError {
                  wide is refused until finality advances",
                 distance, cap, parents, floor_block
             ),
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 25; step 5, S3-U).
+            CasperError::PreStateFundingRead(error) => {
+                write!(f, "pre-state funding read failed on this node: {}", error)
+            }
             CasperError::Other(error) => write!(f, "Other error: {}", error),
         }
     }
@@ -132,12 +136,23 @@ impl CasperError {
         use rholang::rust::interpreter::errors::InterpreterError;
         use rspace_plus_plus::rspace::errors::{HistoryError, RSpaceError, RootError};
 
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 25; step 5, S3-U and
+        // arbitration R3-2): a failed read of the pre-state funding is node-local, so it is a Fault
+        // like an absence, and replay retries it with no evidence (s3u-design.md:99-104). It was:
+        // matches!(
+        //     self,
+        //     CasperError::BlockNotHeld(..)
+        //         | CasperError::InterpreterError(InterpreterError::RSpaceError(
+        //             RSpaceError::HistoryError(HistoryError::RootError(RootError::RootNotFound(_))),
+        //         ))
+        // )
         matches!(
             self,
             CasperError::BlockNotHeld(..)
                 | CasperError::InterpreterError(InterpreterError::RSpaceError(
                     RSpaceError::HistoryError(HistoryError::RootError(RootError::RootNotFound(_))),
                 ))
+                | CasperError::PreStateFundingRead(_)
         )
     }
 }

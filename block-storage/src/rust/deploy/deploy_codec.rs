@@ -65,13 +65,12 @@ pub(super) fn checked_payload(bytes: &[u8]) -> Result<&[u8], KvStoreError> {
 }
 
 fn verify_signature(deploy: &Signed<DeployData>) -> Result<(), KvStoreError> {
-    if deploy.verify() {
-        Ok(())
-    } else {
-        Err(KvStoreError::SerializationError(
+    if !deploy.verify() {
+        return Err(KvStoreError::SerializationError(
             "Invalid deploy signature".to_string(),
-        ))
+        ));
     }
+    Ok(())
 }
 
 pub(super) fn decode(bytes: &BitVector) -> Result<Signed<DeployData>, KvStoreError> {

@@ -1,0 +1,34 @@
+pub mod backend;
+pub mod block_record;
+pub mod body;
+pub mod conservation;
+pub mod core;
+pub mod engine;
+pub mod evidence;
+pub mod executor;
+pub mod footprint;
+pub mod gate;
+pub mod genesis_policy;
+pub mod genesis_wallets;
+pub mod history;
+pub mod hooks;
+pub mod inclusion;
+pub mod lag;
+pub mod linearizer;
+pub mod merge;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 items 1, 6, 17; step 5): the branch meter.
+pub mod meter;
+pub mod price;
+pub mod propose;
+pub mod receipt;
+pub mod record;
+pub mod resource_policy;
+pub mod run;
+pub mod settle;
+pub mod slash;
+pub mod store;
+pub mod surface;
+pub mod validators;
+pub mod validity;
+
+pub use engine::V6Engine;

@@ -5,6 +5,9 @@ fn retry_waits_for_its_exact_accepted_owner_while_independent_work_proceeds() {
     let accepted = observation(2, AuthorityByteEventKind::ProduceIntroduction, 1);
     let attempts = vec![
         NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(2, NativeAttemptStage::ProduceIntroduction),
             observation: accepted.clone(),
             granted: true,
@@ -14,6 +17,9 @@ fn retry_waits_for_its_exact_accepted_owner_while_independent_work_proceeds() {
             restorations: Arc::from([]),
         },
         NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(1, NativeAttemptStage::ProduceIntroduction),
             observation: observation(1, AuthorityByteEventKind::ProduceIntroduction, 2),
             granted: true,
@@ -44,6 +50,9 @@ fn retry_waits_for_its_exact_accepted_owner_while_independent_work_proceeds() {
         paths: fixture_paths(),
         // Added by G3 (DR-135, S4).
         owner_table: Arc::from([]),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+        limit: None,
+        budget_v5: true,
     };
     let replay = bind(&recording, rows.into(), log)
         .unwrap()
@@ -163,6 +172,9 @@ proptest! {
         commands in prop::collection::vec((any::<usize>(), any::<bool>()), 0..129),
     ) {
         let attempts: Vec<_> = channels.iter().enumerate().map(|(id, _)| NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(id as u64, NativeAttemptStage::ProduceIntroduction),
             observation: observation(id as u8, AuthorityByteEventKind::ProduceIntroduction, 1),
             granted: true,
@@ -184,6 +196,9 @@ proptest! {
             session: [0; 32], attempts: attempts.into(), retries: Arc::from([]), used: channels.len() as u64, paths: fixture_paths(),
             // Added by G3 (DR-135, S4).
             owner_table: Arc::from([]),
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+            limit: None,
+            budget_v5: true,
         };
         let replay = bind(&recording, rows.into(), log).unwrap().into_replay().unwrap();
         let root = replay.checkpoint().unwrap();
@@ -192,9 +207,25 @@ proptest! {
             for (index, publish) in commands.iter().copied().chain((0..channels.len()).map(|index| (index, true))) {
                 let index = index % channels.len();
                 let ready = !completed[index] && replay.trace().operation(index).unwrap().predecessors.iter().all(|prior| completed[*prior]);
-                let actual = reserve_slot(&replay, index);
-                prop_assert_eq!(actual.is_ok(), ready);
-                if let Ok(mut ticket) = actual {
+                // Changed by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended; the check of a
+                // completed slot): the test reads the state of a completed slot. A reservation of a
+                // completed slot is a live operation without a row, which marks the replay and fails
+                // the completion checks. An open slot is reserved as before. It was:
+                // let actual = reserve_slot(&replay, index);
+                // prop_assert_eq!(actual.is_ok(), ready);
+                // if let Ok(mut ticket) = actual {
+                let actual = match completed[index] {
+                    true => {
+                        prop_assert!(replay.slot_completed(index), "slot {} is completed", index);
+                        None
+                    }
+                    false => {
+                        let actual = reserve_slot(&replay, index);
+                        prop_assert_eq!(actual.is_ok(), ready);
+                        actual.ok()
+                    }
+                };
+                if let Some(mut ticket) = actual {
                     ticket.authenticate_footprint(&[channels[index]], &[]).unwrap();
                     ticket.observe_introduction(&recording.attempts[index].observation).unwrap();
                     if publish {

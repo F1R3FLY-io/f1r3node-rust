@@ -12,18 +12,23 @@ use std::collections::HashMap;
 // Changed by DR-134 (DR-66 item 1): the builders take offered deploys.
 // use crypto::rust::signatures::signed::Signed;
 // use models::rust::casper::protocol::casper_message::{BlockMessage, DeployData};
-use block_storage::rust::deploy::key_value_deploy_storage::PendingDeployCandidate;
-use casper::rust::casper::Casper;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the imports
+// of `PendingDeployCandidate` and `Casper`, which only the retired checkpoint builders used.
+// Restore:
+// git show 14b867d52:casper/tests/slashing/integration_helpers.rs | sed -n '15,16p'
 use casper::rust::errors::CasperError;
 use casper::rust::util::proto_util;
-use casper::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
-use casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
-use casper::rust::util::rholang::{interpreter_util, system_deploy_util};
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the imports
+// of the close-block system deploy and of `interpreter_util`, which only the retired checkpoint
+// builders used. Restore:
+// git show 14b867d52:casper/tests/slashing/integration_helpers.rs | sed -n '19,21p'
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use num_traits::ToPrimitive;
 use prost::bytes::Bytes;
-use rholang::rust::interpreter::system_processes::BlockData;
 
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the import
+// of `BlockData`, which only the retired checkpoint builders used. Restore:
+// git show 14b867d52:casper/tests/slashing/integration_helpers.rs | sed -n '25,25p'
 use super::production_adapter::SlashingProductionAdapter;
 use crate::helper::offered_deploy::OfferedDeploy;
 use crate::helper::test_node::TestNode;
@@ -145,32 +150,20 @@ pub fn bonds_by_label(bonds: &[(Bytes, i64)], validators: &[Bytes]) -> HashMap<S
     out
 }
 
-/// Construct a Byzantine-equivocation sibling of `b1`: a properly-
-/// signed block by the SAME validator at the SAME `seq_num` and
-/// SAME parents/justifications as `b1`, but with a different deploy
-/// set. Replay validation passes for this block in isolation; only
-/// `check_equivocations` (run after the block's own validation)
-/// detects the equivocation by comparing creator-justifications
-/// against the receiving node's already-recorded latest message.
-///
-/// Per the Plan agent's design (§Track 2 of design/14a-tier-
-/// architecture.md): the only correct construction is to pick a
-/// distinct deploy set and run replay forward — no header-mutation
-/// shortcut works because system deploys (`rho:block:data`) read
-/// header fields and recompute via `compute_state_with_bonds`.
-///
-/// `producing_node` must be a TestNode whose DAG state is the
-/// SAME parent state `b1` was created from (typically genesis).
-/// The simplest way to get that: spin up a fresh TestNode using
-/// v0's key, do not feed it `b1`, then call `equivocate_block`.
-///
-/// `alt_deploys` must be DISJOINT from `b1.body.deploys` (otherwise
-/// `Validate::repeat_deploy` rejects). Use distinct deploy nonces.
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the offered
+// checkpoint that built the sibling (`interpreter_util::compute_deploys_checkpoint_envelopes`)
+// retires, and every node of the network runs protocol 6, whose block orders its envelopes without
+// a result and carries no system deploy (engine.rs create_block; v6/validity.rs check_structure).
+// The sibling keeps b1's protocol-6 body and orders the given envelopes in place of b1's, as the
+// engine orders a selected envelope. It was:
+// sed -n '148,312p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__tests__slashing__integration_helpers.rs
+/// A Byzantine-equivocation sibling of `b1`, signed by `producing_node`'s validator: `b1` with the
+/// envelopes `alt_deploys` ordered in place of its own, so the same sender, sequence number,
+/// parents, justifications, timestamp and protocol-6 extension, with other content. `alt_deploys`
+/// must be disjoint from `b1.body.deploys`. Use distinct deploy nonces.
 pub async fn equivocate_block(
     producing_node: &mut TestNode,
     b1: &BlockMessage,
-    // Changed by DR-134 (DR-66 item 1).
-    // alt_deploys: Vec<Signed<DeployData>>,
     alt_deploys: Vec<OfferedDeploy>,
 ) -> Result<BlockMessage, CasperError> {
     let validator_identity = producing_node
@@ -180,292 +173,25 @@ pub async fn equivocate_block(
             CasperError::RuntimeError("producing_node has no validator identity".to_string())
         })?
         .clone();
-
-    // Take a snapshot from the producing node — its DAG must NOT
-    // contain b1 (otherwise the snapshot's max_seq_num for v0 would
-    // be b1.seq_num, and the new block's seq_num would be b1.seq_num + 1).
-    let snapshot = producing_node.casper.get_snapshot().await?;
-
-    let next_block_num = b1.body.state.block_number;
-    let next_seq_num = b1.seq_num;
-    let shard_id = snapshot.on_chain_state.shard_conf.shard_name.clone();
-
-    // Build the same parent set b1 used.
-    let parents = snapshot.parents.clone();
-    let justifications: Vec<_> = snapshot.justifications.iter().cloned().collect();
-
-    // Build BlockData from b1's header (matching the timestamp in
-    // particular — `rho:block:data` reads it during replay; an
-    // honest sibling at the same sequence COULD have been produced
-    // at a different millisecond, but using b1's timestamp keeps
-    // the replay invariant simple). The `block_number` and
-    // `seq_num` match b1's; the sender is v0.
-    let block_data = BlockData {
-        time_stamp: b1.header.timestamp,
-        block_number: next_block_num,
-        sender: validator_identity.public_key.clone(),
-        seq_num: next_seq_num,
-    };
-
-    // System deploys: just CloseBlock. No SlashDeploys (this is the
-    // Byzantine validator's first-equivocation block — it would not
-    // self-slash).
-    let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {
-        initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
-            validator_identity.public_key.clone(),
-            next_seq_num,
-        ),
-    })];
-
-    let invalid_blocks = snapshot.invalid_blocks.clone();
-
-    // Compute checkpoint via the real interpreter — this is what
-    // gives us a post-state hash that matches replay.
-    // Changed by DR-134 (DR-66 item 1): the offered checkpoint.
-    // let checkpoint = interpreter_util::compute_deploys_checkpoint(
-    //     &mut producing_node.block_store,
-    //     parents.clone(),
-    //     alt_deploys,
-    //     system_deploys,
-    //     &snapshot,
-    //     &producing_node.runtime_manager,
-    //     block_data.clone(),
-    let adopted_casper = producing_node.casper.clone();
-    let checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-        &mut producing_node.block_store,
-        parents.clone(),
-        alt_deploys
-            .into_iter()
-            .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-            .collect(),
-        system_deploys,
-        &snapshot,
-        &producing_node.runtime_manager,
-        adopted_casper.adopted_resource_policy.as_ref(),
-        block_data.clone(),
-        invalid_blocks,
-        Some(&producing_node.rejected_deploy_buffer),
-        None,
-        None,
-    )
-    .await?;
-
-    // Changed by DR-134 (DR-66 item 1).
-    // let interpreter_util::DeploysCheckpoint {
-    let interpreter_util::DeploysEnvelopeCheckpoint {
-        pre_state_hash,
-        post_state_hash,
-        deploys: processed_deploys,
-        rejected_deploys,
-        system_deploys: processed_system_deploys,
-        bonds: new_bonds,
-        applied_from_scope,
-        merge_base,
-        block_hash_leaves: _,
-    } = checkpoint;
-
-    let casper_version = snapshot.on_chain_state.shard_conf.casper_version;
-
-    // Inline the equivalent of `block_creator::package_block` —
-    // that function is private to block_creator.rs (`fn`, not
-    // `pub fn`), so we replicate its 25-line body here. The
-    // proto_util helpers are public.
-    use models::rust::casper::protocol::casper_message::{Body, F1r3flyState, Header};
-
-    let state = F1r3flyState {
-        pre_state_hash,
-        post_state_hash,
-        bonds: new_bonds,
-        block_number: block_data.block_number,
-    };
-    let body = Body {
-        state,
-        // Changed by DR-134 (DR-66 item 1): the envelope checkpoint holds
-        // processed user deploys.
-        // deploys: processed_deploys.into_iter().map(Into::into).collect(),
-        deploys: processed_deploys,
-        rejected_deploys,
-        system_deploys: processed_system_deploys,
-        extra_bytes: Bytes::new(),
-        applied_from_scope,
-        merge_base: merge_base.unwrap_or_default(),
-    };
-    let header = Header {
-        parents_hash_list: parents.iter().map(|p| p.block_hash.clone()).collect(),
-        timestamp: block_data.time_stamp,
-        version: casper_version,
-        extra_bytes: Bytes::new(),
-        chain_id: snapshot.chain_id.clone(),
-    };
-    let unsigned = proto_util::unsigned_block_proto(
-        body,
-        header,
-        justifications,
-        shard_id,
-        Some(block_data.seq_num),
-    );
-
-    // Sign with v0's identity — this is the Byzantine signing step.
-    let signed = validator_identity.sign_block(&unsigned);
-    Ok(signed)
+    let mut sibling = b1.clone();
+    sibling.body.deploys = Vec::with_capacity(alt_deploys.len());
+    for deploy in alt_deploys {
+        let ordered =
+            models::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy::ordered(
+                deploy.envelope,
+            )
+            .map_err(CasperError::RuntimeError)?;
+        sibling.body.deploys.push(
+            models::rust::casper::protocol::casper_message::ProcessedUserDeploy::Offered(ordered),
+        );
+    }
+    Ok(validator_identity.sign_block(&sibling))
 }
 
-/// Like `propose_neglecting_block` but with caller-supplied
-/// `Justification` entries — used when the producing node's
-/// natural snapshot does NOT contain a justification we need (for
-/// example, because the latest-messages-index does not promote
-/// invalid blocks). The caller-supplied justifications MERGE with
-/// snapshot's natural justifications, with caller's overriding
-/// for any (validator) key collision.
-///
-/// Use case: NeglectedEquivocation production-tier integration
-/// test — the seeder must produce a block whose justifications
-/// explicitly cite b1p (an invalid block), but the natural
-/// snapshot only carries valid latest messages.
-pub async fn propose_with_explicit_justifications(
-    producing_node: &mut TestNode,
-    // Changed by DR-134 (DR-66 item 1).
-    // alt_deploys: Vec<Signed<DeployData>>,
-    alt_deploys: Vec<OfferedDeploy>,
-    extra_justifications: Vec<models::rust::casper::protocol::casper_message::Justification>,
-) -> Result<BlockMessage, CasperError> {
-    let validator_identity = producing_node
-        .validator_id_opt
-        .as_ref()
-        .ok_or_else(|| {
-            CasperError::RuntimeError("producing_node has no validator identity".to_string())
-        })?
-        .clone();
-
-    let snapshot = producing_node.casper.get_snapshot().await?;
-
-    let next_seq_num = snapshot
-        .max_seq_nums
-        .get(&validator_identity.public_key.bytes)
-        .map(|seq| (*seq + 1) as i32)
-        .unwrap_or(1);
-    let next_block_num = snapshot.max_block_num + 1;
-    let shard_id = snapshot.on_chain_state.shard_conf.shard_name.clone();
-
-    let parents = snapshot.parents.clone();
-
-    use std::collections::HashMap;
-    let mut merged: HashMap<
-        prost::bytes::Bytes,
-        models::rust::casper::protocol::casper_message::Justification,
-    > = HashMap::new();
-    for j in snapshot.justifications.iter() {
-        merged.insert(j.validator.clone(), j.clone());
-    }
-    for j in extra_justifications {
-        merged.insert(j.validator.clone(), j);
-    }
-    let justifications: Vec<_> = merged.into_values().collect();
-
-    let parent_max_ts = parents
-        .iter()
-        .map(|p| p.header.timestamp)
-        .max()
-        .unwrap_or(0);
-    let block_data = BlockData {
-        time_stamp: parent_max_ts + 1,
-        block_number: next_block_num,
-        sender: validator_identity.public_key.clone(),
-        seq_num: next_seq_num,
-    };
-
-    let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {
-        initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
-            validator_identity.public_key.clone(),
-            next_seq_num,
-        ),
-    })];
-
-    let invalid_blocks = snapshot.invalid_blocks.clone();
-
-    // Changed by DR-134 (DR-66 item 1): the offered checkpoint.
-    // let checkpoint = interpreter_util::compute_deploys_checkpoint(
-    //     &mut producing_node.block_store,
-    //     parents.clone(),
-    //     alt_deploys,
-    //     system_deploys,
-    //     &snapshot,
-    //     &producing_node.runtime_manager,
-    //     block_data.clone(),
-    let adopted_casper = producing_node.casper.clone();
-    let checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-        &mut producing_node.block_store,
-        parents.clone(),
-        alt_deploys
-            .into_iter()
-            .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-            .collect(),
-        system_deploys,
-        &snapshot,
-        &producing_node.runtime_manager,
-        adopted_casper.adopted_resource_policy.as_ref(),
-        block_data.clone(),
-        invalid_blocks,
-        Some(&producing_node.rejected_deploy_buffer),
-        None,
-        None,
-    )
-    .await?;
-
-    // Changed by DR-134 (DR-66 item 1).
-    // let interpreter_util::DeploysCheckpoint {
-    let interpreter_util::DeploysEnvelopeCheckpoint {
-        pre_state_hash,
-        post_state_hash,
-        deploys: processed_deploys,
-        rejected_deploys,
-        system_deploys: processed_system_deploys,
-        bonds: new_bonds,
-        applied_from_scope,
-        merge_base,
-        block_hash_leaves: _,
-    } = checkpoint;
-
-    let casper_version = snapshot.on_chain_state.shard_conf.casper_version;
-
-    use models::rust::casper::protocol::casper_message::{Body, F1r3flyState, Header};
-
-    let state = F1r3flyState {
-        pre_state_hash,
-        post_state_hash,
-        bonds: new_bonds,
-        block_number: block_data.block_number,
-    };
-    let body = Body {
-        state,
-        // Changed by DR-134 (DR-66 item 1): the envelope checkpoint holds
-        // processed user deploys.
-        // deploys: processed_deploys.into_iter().map(Into::into).collect(),
-        deploys: processed_deploys,
-        rejected_deploys,
-        system_deploys: processed_system_deploys,
-        extra_bytes: Bytes::new(),
-        applied_from_scope,
-        merge_base: merge_base.unwrap_or_default(),
-    };
-    let header = Header {
-        parents_hash_list: parents.iter().map(|p| p.block_hash.clone()).collect(),
-        timestamp: block_data.time_stamp,
-        version: casper_version,
-        extra_bytes: Bytes::new(),
-        chain_id: snapshot.chain_id.clone(),
-    };
-    let unsigned = proto_util::unsigned_block_proto(
-        body,
-        header,
-        justifications,
-        shard_id,
-        Some(block_data.seq_num),
-    );
-
-    let signed = validator_identity.sign_block(&unsigned);
-    Ok(signed)
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+// `propose_with_explicit_justifications` has no caller, here or at 3c5d4fe4c, and its checkpoint
+// (`interpreter_util::compute_deploys_checkpoint_envelopes`) retires. Restore:
+// sed -n '314,470p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__tests__slashing__integration_helpers.rs
 
 /// Process a block past intake's of-interest filter (shard, version, age).
 /// Used for UC-32 InvalidShardId, which that filter would otherwise reject
@@ -484,24 +210,17 @@ pub async fn process_block_bypassing_of_interest_filter(
         .await
 }
 
-/// Build a normally-proposed block, then apply `mutator` to the
-/// unsigned block before signing. The signing step recomputes the
-/// block_hash for the mutated body, so the resulting block is
-/// correctly-signed but semantically invalid in whatever way the
-/// mutator dictates.
-///
-/// Use case: drive each non-equivocation slashable `InvalidBlock`
-/// variant from production validators (Item 6 of the principled-
-/// resolution session). Each Tier-1 production-driven variant test
-/// passes a different `mutator` that sabotages the field its
-/// targeted validator inspects, while keeping all earlier validators
-/// happy. For the validator order see
-/// `casper/src/rust/validate.rs::block_summary` and
-/// `engine::multi_parent_casper::validate_block_checkpoint` flow.
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the offered checkpoint of the runtime manager refuses offers (compute_state_with_bonds_envelopes:
+// "offered envelopes execute in the v6 executor"), and every node of the network runs protocol 6,
+// so the block comes from the engine of the producing node. The engine selects no envelope that is
+// not yet valid (propose.rs select_envelopes), so the helper orders the given envelopes in the
+// engine's block itself, as the engine orders a selected envelope (engine.rs create_block). The
+// mutation applies before the block is signed again, and the verdicts of `block_summary` come
+// before the protocol-6 structural check (validation_dispatcher.rs). It was:
+// sed -n '489,641p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__tests__slashing__integration_helpers.rs
 pub async fn propose_with_block_mutation(
     producing_node: &mut TestNode,
-    // Changed by DR-134 (DR-66 item 1).
-    // alt_deploys: Vec<Signed<DeployData>>,
     alt_deploys: Vec<OfferedDeploy>,
     mutator: impl FnOnce(&mut models::rust::casper::protocol::casper_message::BlockMessage),
 ) -> Result<BlockMessage, CasperError> {
@@ -513,266 +232,30 @@ pub async fn propose_with_block_mutation(
         })?
         .clone();
 
-    let snapshot = producing_node.casper.get_snapshot().await?;
+    let allow_empty_blocks = producing_node.allow_empty_blocks;
+    producing_node.allow_empty_blocks = true;
+    let created = producing_node
+        .create_block_unsafe(&Vec::<OfferedDeploy>::new())
+        .await;
+    producing_node.allow_empty_blocks = allow_empty_blocks;
+    let mut block = created?;
+    for deploy in alt_deploys {
+        let ordered =
+            models::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy::ordered(
+                deploy.envelope,
+            )
+            .map_err(CasperError::RuntimeError)?;
+        block.body.deploys.push(
+            models::rust::casper::protocol::casper_message::ProcessedUserDeploy::Offered(ordered),
+        );
+    }
 
-    let next_seq_num = snapshot
-        .max_seq_nums
-        .get(&validator_identity.public_key.bytes)
-        .map(|seq| (*seq + 1) as i32)
-        .unwrap_or(1);
-    let next_block_num = snapshot.max_block_num + 1;
-    let shard_id = snapshot.on_chain_state.shard_conf.shard_name.clone();
+    mutator(&mut block);
 
-    let parents = snapshot.parents.clone();
-    let justifications: Vec<_> = snapshot.justifications.iter().cloned().collect();
-
-    let parent_max_ts = parents
-        .iter()
-        .map(|p| p.header.timestamp)
-        .max()
-        .unwrap_or(0);
-    let block_data = BlockData {
-        time_stamp: parent_max_ts + 1,
-        block_number: next_block_num,
-        sender: validator_identity.public_key.clone(),
-        seq_num: next_seq_num,
-    };
-
-    let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {
-        initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
-            validator_identity.public_key.clone(),
-            next_seq_num,
-        ),
-    })];
-
-    let invalid_blocks = snapshot.invalid_blocks.clone();
-
-    // Changed by DR-134 (DR-66 item 1): the offered checkpoint.
-    // let checkpoint = interpreter_util::compute_deploys_checkpoint(
-    //     &mut producing_node.block_store,
-    //     parents.clone(),
-    //     alt_deploys,
-    //     system_deploys,
-    //     &snapshot,
-    //     &producing_node.runtime_manager,
-    //     block_data.clone(),
-    let adopted_casper = producing_node.casper.clone();
-    let checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-        &mut producing_node.block_store,
-        parents.clone(),
-        alt_deploys
-            .into_iter()
-            .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-            .collect(),
-        system_deploys,
-        &snapshot,
-        &producing_node.runtime_manager,
-        adopted_casper.adopted_resource_policy.as_ref(),
-        block_data.clone(),
-        invalid_blocks,
-        Some(&producing_node.rejected_deploy_buffer),
-        None,
-        None,
-    )
-    .await?;
-
-    // Changed by DR-134 (DR-66 item 1).
-    // let interpreter_util::DeploysCheckpoint {
-    let interpreter_util::DeploysEnvelopeCheckpoint {
-        pre_state_hash,
-        post_state_hash,
-        deploys: processed_deploys,
-        rejected_deploys,
-        system_deploys: processed_system_deploys,
-        bonds: new_bonds,
-        applied_from_scope,
-        merge_base,
-        block_hash_leaves: _,
-    } = checkpoint;
-
-    let casper_version = snapshot.on_chain_state.shard_conf.casper_version;
-
-    use models::rust::casper::protocol::casper_message::{Body, F1r3flyState, Header};
-
-    let state = F1r3flyState {
-        pre_state_hash,
-        post_state_hash,
-        bonds: new_bonds,
-        block_number: block_data.block_number,
-    };
-    let body = Body {
-        state,
-        // Changed by DR-134 (DR-66 item 1): the envelope checkpoint holds
-        // processed user deploys.
-        // deploys: processed_deploys.into_iter().map(Into::into).collect(),
-        deploys: processed_deploys,
-        rejected_deploys,
-        system_deploys: processed_system_deploys,
-        extra_bytes: Bytes::new(),
-        applied_from_scope,
-        merge_base: merge_base.unwrap_or_default(),
-    };
-    let header = Header {
-        parents_hash_list: parents.iter().map(|p| p.block_hash.clone()).collect(),
-        timestamp: block_data.time_stamp,
-        version: casper_version,
-        extra_bytes: Bytes::new(),
-        chain_id: snapshot.chain_id.clone(),
-    };
-    let mut unsigned = proto_util::unsigned_block_proto(
-        body,
-        header,
-        justifications,
-        shard_id,
-        Some(block_data.seq_num),
-    );
-
-    // Apply the caller's mutation BEFORE signing. The signing step
-    // recomputes the block_hash, so the mutated block is correctly
-    // signed but its body deliberately violates the validator the
-    // test targets.
-    mutator(&mut unsigned);
-
-    let signed = validator_identity.sign_block(&unsigned);
-    Ok(signed)
+    Ok(validator_identity.sign_block(&block))
 }
 
-/// A block by `producing_node`'s validator that cites its whole view in
-/// justifications and carries no slash. Built through
-/// `compute_deploys_checkpoint` with only `CloseBlockDeploy`, bypassing
-/// `prepare_slashing_deploys`, which would slash every held pair.
-pub async fn propose_neglecting_block(
-    producing_node: &mut TestNode,
-    // Changed by DR-134 (DR-66 item 1).
-    // alt_deploys: Vec<Signed<DeployData>>,
-    alt_deploys: Vec<OfferedDeploy>,
-) -> Result<BlockMessage, CasperError> {
-    let validator_identity = producing_node
-        .validator_id_opt
-        .as_ref()
-        .ok_or_else(|| {
-            CasperError::RuntimeError("producing_node has no validator identity".to_string())
-        })?
-        .clone();
-
-    let snapshot = producing_node.casper.get_snapshot().await?;
-
-    // Compute the proposer's natural seq + block_num from snapshot.
-    let next_seq_num = snapshot
-        .max_seq_nums
-        .get(&validator_identity.public_key.bytes)
-        .map(|seq| (*seq + 1) as i32)
-        .unwrap_or(1);
-    let next_block_num = snapshot.max_block_num + 1;
-    let shard_id = snapshot.on_chain_state.shard_conf.shard_name.clone();
-
-    let parents = snapshot.parents.clone();
-    let justifications: Vec<_> = snapshot.justifications.iter().cloned().collect();
-
-    // Honest block timestamp: pick "now" matching production
-    // semantics. Use the max parent timestamp + 1 so we satisfy
-    // the parent-timestamp ordering.
-    let parent_max_ts = parents
-        .iter()
-        .map(|p| p.header.timestamp)
-        .max()
-        .unwrap_or(0);
-    let block_data = BlockData {
-        time_stamp: parent_max_ts + 1,
-        block_number: next_block_num,
-        sender: validator_identity.public_key.clone(),
-        seq_num: next_seq_num,
-    };
-
-    let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {
-        initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
-            validator_identity.public_key.clone(),
-            next_seq_num,
-        ),
-    })];
-
-    let invalid_blocks = snapshot.invalid_blocks.clone();
-
-    // Changed by DR-134 (DR-66 item 1): the offered checkpoint.
-    // let checkpoint = interpreter_util::compute_deploys_checkpoint(
-    //     &mut producing_node.block_store,
-    //     parents.clone(),
-    //     alt_deploys,
-    //     system_deploys,
-    //     &snapshot,
-    //     &producing_node.runtime_manager,
-    //     block_data.clone(),
-    let adopted_casper = producing_node.casper.clone();
-    let checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-        &mut producing_node.block_store,
-        parents.clone(),
-        alt_deploys
-            .into_iter()
-            .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-            .collect(),
-        system_deploys,
-        &snapshot,
-        &producing_node.runtime_manager,
-        adopted_casper.adopted_resource_policy.as_ref(),
-        block_data.clone(),
-        invalid_blocks,
-        Some(&producing_node.rejected_deploy_buffer),
-        None,
-        None,
-    )
-    .await?;
-
-    // Changed by DR-134 (DR-66 item 1).
-    // let interpreter_util::DeploysCheckpoint {
-    let interpreter_util::DeploysEnvelopeCheckpoint {
-        pre_state_hash,
-        post_state_hash,
-        deploys: processed_deploys,
-        rejected_deploys,
-        system_deploys: processed_system_deploys,
-        bonds: new_bonds,
-        applied_from_scope,
-        merge_base,
-        block_hash_leaves: _,
-    } = checkpoint;
-
-    let casper_version = snapshot.on_chain_state.shard_conf.casper_version;
-
-    use models::rust::casper::protocol::casper_message::{Body, F1r3flyState, Header};
-
-    let state = F1r3flyState {
-        pre_state_hash,
-        post_state_hash,
-        bonds: new_bonds,
-        block_number: block_data.block_number,
-    };
-    let body = Body {
-        state,
-        // Changed by DR-134 (DR-66 item 1): the envelope checkpoint holds
-        // processed user deploys.
-        // deploys: processed_deploys.into_iter().map(Into::into).collect(),
-        deploys: processed_deploys,
-        rejected_deploys,
-        system_deploys: processed_system_deploys,
-        extra_bytes: Bytes::new(),
-        applied_from_scope,
-        merge_base: merge_base.unwrap_or_default(),
-    };
-    let header = Header {
-        parents_hash_list: parents.iter().map(|p| p.block_hash.clone()).collect(),
-        timestamp: block_data.time_stamp,
-        version: casper_version,
-        extra_bytes: Bytes::new(),
-        chain_id: snapshot.chain_id.clone(),
-    };
-    let unsigned = proto_util::unsigned_block_proto(
-        body,
-        header,
-        justifications,
-        shard_id,
-        Some(block_data.seq_num),
-    );
-
-    let signed = validator_identity.sign_block(&unsigned);
-    Ok(signed)
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+// `propose_neglecting_block` has no caller, here or at 3c5d4fe4c, and its checkpoint
+// (`interpreter_util::compute_deploys_checkpoint_envelopes`) retires. Restore:
+// sed -n '643,782p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__tests__slashing__integration_helpers.rs

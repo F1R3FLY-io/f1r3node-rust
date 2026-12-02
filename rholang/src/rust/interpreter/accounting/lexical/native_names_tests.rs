@@ -22,6 +22,7 @@ use crate::rust::interpreter::accounting::authority::UnprovableDemand;
 use crate::rust::interpreter::accounting::delta_sigma::static_authority_plan;
 use crate::rust::interpreter::accounting::Sig;
 use crate::rust::interpreter::compiler::compiler::Compiler;
+use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::rho_runtime::RhoRuntime;
 use crate::rust::interpreter::test_utils::resources::with_runtime;
 
@@ -98,6 +99,20 @@ fn signatures_by_label(resolved: &Par) -> HashMap<String, Option<CostSignatureVa
     signatures
 }
 
+/// Added by the ca-canary merge of 2026-11-25 (F:307): the one error of a run
+/// of `PROGRAM` is the refusal of the seal that names the bundled `stdout`.
+fn assert_only_the_urn_seal_is_refused(errors: &[InterpreterError]) {
+    assert!(
+        matches!(
+            errors,
+            [InterpreterError::ReduceError(message)]
+                if message.starts_with("a signed term may name only the signatures of the deployment's signers: invalid wallet owner: the signature names no wallet: Some(Name(")
+                    && message.contains("bundles: [Bundle")
+        ),
+        "errors: {errors:?}"
+    );
+}
+
 fn native_name(observed: &HashMap<String, Par>, label: &str) -> Option<CostSignatureValue> {
     observed
         .get(label)
@@ -112,7 +127,12 @@ async fn funding_resolver_names_match_native_allocation() {
             .evaluate(PROGRAM, Cost::unsafe_max(), HashMap::new(), rand.clone())
             .await
             .expect("the program evaluates");
-        assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+        // Changed by the ca-canary merge of 2026-11-25 (F:307): a seal names a
+        // wallet, and the bundled channel of a URN names none, so the run
+        // refuses the seal on `label-stdout` and runs the rest. The assertion
+        // was:
+        // assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+        assert_only_the_urn_seal_is_refused(&result.errors);
 
         let mut observed = HashMap::new();
         for label in ["outer", "stdout", "inner", "matched", "received"] {
@@ -170,7 +190,12 @@ async fn head_resolver_claimed_another_name_for_a_receive_body() {
             .evaluate(PROGRAM, Cost::unsafe_max(), HashMap::new(), rand.clone())
             .await
             .expect("the program evaluates");
-        assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+        // Changed by the ca-canary merge of 2026-11-25 (F:307): a seal names a
+        // wallet, and the bundled channel of a URN names none, so the run
+        // refuses the seal on `label-stdout` and runs the rest. The assertion
+        // was:
+        // assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+        assert_only_the_urn_seal_is_refused(&result.errors);
         let channel = new_gstring_par("observe-received".to_string(), Vec::new(), false);
         let data = runtime.get_data(&channel).await;
         let received = data[0].a.pars.first().cloned().expect("an observed name");

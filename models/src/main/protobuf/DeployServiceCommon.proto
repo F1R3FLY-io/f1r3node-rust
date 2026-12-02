@@ -44,6 +44,12 @@ message BlocksQuery {
 message BlocksQueryByHeight{
   int64 startBlockNumber = 1;
   int64 endBlockNumber   = 2;
+  // Opt into the pruned / unavailable metadata introduced by #1087.
+  // proto3 default is false, so existing clients see only `blockInfo`
+  // stream items as before. Clients that set it true also receive
+  // `pruned` and `unavailable` items for hashes topo_sort named at a
+  // walked height whose bodies this node no longer holds.
+  bool include_missing   = 3;
 }
 
 message DataAtNameQuery {
@@ -281,44 +287,31 @@ message SingleReport{
   ReportPhase phase           = 2;
 }
 
-// Added by DR-134 (DR-70): one purse row of the settlement receipt of an
-// offered deploy. The REV amounts are decimal strings, because they are
-// 128-bit values.
-// (DR-138 item 22 corrected this text: every amount is dev's token amount, up to
-// 2^256 - 1, so the balance is a decimal string too.)
-message OfferedPurseReport{
-  bytes address      = 1;
-  string resourceRev = 2;
-  string feeRev      = 3;
-  // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balance is a decimal string
-  // under a new number. The field was: uint64 postBalance = 4;
-  string postBalance = 5;
-  reserved 4;
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3; review
+// decision Q4): the purse rows and the wallet settlement receipt of an offered deploy, whose wallet
+// settlement retires. Restore:
+// git show 14b867d52:models/src/main/protobuf/DeployServiceCommon.proto | sed -n '284,314p'
 
-// Added by DR-134 (DR-70): the settlement receipt of an offered deploy, the
-// same data as the receipt route of the HTTP API.
-message OfferedSettlementReport{
-  uint64 phloUsed                    = 1;
-  uint64 freshPhlo                   = 2;
-  uint64 retainedPhlo                = 3;
-  uint64 phloLimit                   = 4;
-  string feeRev                      = 6;
-  string revSpent                    = 7;
-  string revCeiling                  = 8;
-  repeated OfferedPurseReport purses = 9;
-  // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a decimal string under
-  // a new number. The field was: uint64 phloPrice = 5;
-  string phloPrice                   = 10;
-  reserved 5;
-}
-
-// Added by DR-134 (DR-70): the committed native cost evidence of an offered
-// deploy and its settlement receipt. An offered deploy reports no event
-// batches.
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md sections 3.3 and 10;
+// review decision Q4): an offered deploy of a protocol-6 block reports the receipt of its record
+// entry, the data of the receipt route. The native cost evidence and the wallet settlement receipt
+// retire, and their numbers stay reserved. It was:
+// git show 14b867d52:models/src/main/protobuf/DeployServiceCommon.proto | sed -n '316,322p'
 message OfferedDeployReport{
-  bytes nativeCostEvidence        = 1;
-  OfferedSettlementReport receipt = 2;
+  reserved 1, 2;
+  OfferedReceiptReport receipt = 3;
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10; review decision
+// Q4): the receipt of an offered deploy in a protocol-6 block, as the receipt route reports it: the
+// outcome of its record entry, its phlo for COMMs, its phlo for stored bytes (computePhlo), the
+// number of its events and the block that executed it.
+message OfferedReceiptReport{
+  string outcome     = 1;
+  uint64 commPhlo    = 2;
+  uint64 computePhlo = 3;
+  uint64 eventCount  = 4;
+  bytes blockHash    = 5;
 }
 
 message DeployInfoWithEventData{
@@ -376,6 +369,7 @@ message Status {
   optional int64  deployLifespan         = 20;
   optional uint32 maxUserDeploysPerBlock = 21;
   optional int32  maxParentDepth         = 22;
+  optional int64  maxPhloLimit           = 23;
 }
 
 message VersionInfo {

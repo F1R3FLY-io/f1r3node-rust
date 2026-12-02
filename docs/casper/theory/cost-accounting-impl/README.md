@@ -71,6 +71,11 @@ funding slots, lollipop delegation, exact settlement, replay, and finalization.
 35. [Economic failure observation](economic-failure-observation.md) — parallel failure summaries, legacy compatibility, bounded classification, and settlement proof boundaries.
 36. [Observed funding outcome](observed-funding-outcome.md) — exact resource matching, equivalent cases, ambiguous settlements, and native evidence requirements.
 37. [Raw byte observations](raw-byte-observations.md) — paired measurements, legacy charge preservation, retry identity, and evaluation boundaries.
+38. [The declared limit of a firing](firing-declared-limit.md) — firing scopes, bounds, payers, deferral rows and close firings (DR-140).
+39. [The execution meter of protocol 6](protocol-6-execution-meter.md) — the gate, payer rule, owner budgets, play, replay and settlement (DR-139).
+40. [The recording format of a protocol-6 run](protocol-6-recording-format.md) — the block record, the evidence of a run and the owner table.
+41. [The close of a protocol-6 block](protocol-6-close.md) — close holds, close budgets, rule A, the close order and the close phlo.
+42. [The native REV cells under the meter](protocol-6-native-rev-cells.md) — the stored bytes of native moves and their replay.
 
 This path follows the ingress envelope through normalization, admission,
 proposal, replay, atomic RevVault settlement, merge, fork choice, and finality.

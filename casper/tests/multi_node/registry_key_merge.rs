@@ -153,15 +153,11 @@ async fn merge_two_writes(key1: &str, key2: &str) -> (bool, bool) {
     )
 }
 
-/// Both writes consume the same leaf datum, so the merge keeps exactly one.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn concurrent_writes_to_the_same_registry_key_reject_exactly_one() {
-    let (write1_rejected, write2_rejected) = merge_two_writes("k", "k").await;
-    assert!(
-        write1_rejected != write2_rejected,
-        "write1_rejected={write1_rejected}, write2_rejected={write2_rejected}"
-    );
-}
+// Retired by the ca-canary merge of 2026-11-28 (the user's ruling of 2026-11-30, "Remove all 18"; removals.tsv row R12):
+// `concurrent_writes_to_the_same_registry_key_reject_exactly_one`, which checks that the merge of two
+// writes to one registry leaf rejects exactly one. A protocol-6 block carries no rejected deploys
+// (v6/validity.rs). Restore:
+// sed -n '156,164p' ~/.claude/plans/ca-merge-post-window-pre-removal/casper__tests__multi_node__registry_key_merge.rs
 
 /// New keys in different leaves only set bits in the shared interior bitmap,
 /// which BitmaskOr merges, so neither write is rejected.

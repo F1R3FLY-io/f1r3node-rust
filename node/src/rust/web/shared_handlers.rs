@@ -11,17 +11,21 @@ use axum::http::request::Parts;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use casper::rust::api::block_api::{
-    BlockNotFoundError, BlockPrunedError, DeployExpiredError, DeployNotFoundError,
-    DeployValidationError, ExploratoryDeployReadOnlyError, ExploratoryDeployRejection,
-    InvalidHashError, InvalidPublicKeyError, LatestBlockMessageError, NoNewDeploysError,
-    ProposeReadOnlyError, ProposeRefusal, ProposeRefusedError, ValidatorNotBondedError,
+    BlockNotFoundError, BlockPrunedError, BlockUnavailableError, DeployExpiredError,
+    DeployNotFoundError, DeployValidationError, ExploratoryDeployReadOnlyError,
+    ExploratoryDeployRejection, InvalidHashError, InvalidPublicKeyError, LatestBlockMessageError,
+    NoNewDeploysError, ProposeReadOnlyError, ProposeRefusal, ProposeRefusedError,
+    ValidatorNotBondedError,
 };
 use casper::rust::api::block_report_api::BlockReportAPI;
 use casper::rust::casper::DeployError;
 use casper::rust::errors::CasperError;
 use comm::rust::discovery::node_discovery::NodeDiscovery;
 use comm::rust::rp::connect::ConnectionsCell;
-use models::rust::deploy_request::DeployRequest;
+// Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+// 2026-11-29): the import of `DeployRequest`, the body of the retired body-only deploy route.
+// Restore:
+// git show 14b867d52:node/src/rust/web/shared_handlers.rs | sed -n '24,24p'
 use rholang::rust::interpreter::errors::InterpreterError;
 use serde::Serialize;
 use serde_json::json;
@@ -31,6 +35,9 @@ use utoipa::ToSchema;
 
 use crate::rust::api::admin_web_api::AdminWebApi;
 use crate::rust::api::serde_types::block_info::BlockInfoSerde;
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10): the branch
+// settlement receipt retires. It was:
+// sed -n '35,38p' ~/.claude/plans/ca-merge-d123-pre-apply/node__src__rust__web__shared_handlers.rs
 use crate::rust::api::web_api::{
     ExploreDeployRequest, OfferedDeployRequest, OfferedReceiptResponse, RhoDataResponse,
     SimpleExploreDeployRequest, ViewMode, WebApi,
@@ -98,10 +105,9 @@ pub struct ApiErrorResponse {
     /// `method_not_allowed`
     ///
     /// **410 Gone:**
-    /// `block_pruned` — the block was once held by this node but the
-    /// retention sweep has deleted it. The response body includes the
-    /// block height and the node's current prune floor so the consumer
-    /// can decide whether to retry against an archive node.
+    /// `block_pruned` — the block was once held by this node and the
+    /// retention sweep has advanced past its height, so the body has
+    /// been deleted. Permanent on this node; consult an archive.
     ///
     /// **413 Payload Too Large:**
     /// `deploy_too_large`
@@ -125,8 +131,12 @@ pub struct ApiErrorResponse {
     /// `comm_error`, `external_service_error`
     ///
     /// **503 Service Unavailable:**
-    /// `observer_busy` — carries `Retry-After`; `deploy_pool_busy`,
-    /// `deploy_admission_busy`, `validator_not_bonded`
+    /// `observer_busy`, `deploy_pool_full` — carry `Retry-After`; `deploy_pool_busy`,
+    /// `deploy_admission_busy`, `validator_not_bonded`,
+    /// `block_unavailable` — the DAG knows the hash but the body is
+    /// not in the store and the retention sweep has not advanced past
+    /// its height (LFS backfill horizon, pending-body race). Retry
+    /// may succeed.
     ///
     /// **504 Gateway Timeout:**
     /// `exploratory_timeout`
@@ -134,6 +144,8 @@ pub struct ApiErrorResponse {
     /// Human-readable description of the error.
     pub message: String,
 }
+
+const DEPLOY_POOL_FULL_RETRY_AFTER_SECS: u64 = 5;
 
 pub struct AppError(pub eyre::Error);
 
@@ -173,6 +185,14 @@ impl IntoResponse for AppError {
 /// variant rather than recomputed from the rendered message, so the header and
 /// the body cannot disagree.
 fn retry_after_secs(err: &eyre::Error) -> Option<u64> {
+    if err.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<DeployError>(),
+            Some(DeployError::PoolFull { .. })
+        )
+    }) {
+        return Some(DEPLOY_POOL_FULL_RETRY_AFTER_SECS);
+    }
     match ExploratoryDeployRejection::classify(err) {
         Some(ExploratoryDeployRejection::Busy { retry_after_secs }) => Some(retry_after_secs),
         Some(ExploratoryDeployRejection::Timeout { .. }) | None => None,
@@ -188,11 +208,11 @@ where E: Into<eyre::Error>
 /// Json extractor that returns rejection errors as JSON instead of plain text
 pub struct AppJson<T>(pub T);
 
-// Changed by the dev merge of 2026-11-18 (DR-138, P-API): the extractor also
-// takes an offered submission, so both deploy routes share dev's submission
-// limit. The default keeps dev's `DeployJson` for a body-only deploy.
-// pub struct DeployJson(pub DeployRequest, DeployRequestPermit);
-pub struct DeployJson<T = DeployRequest>(pub T, DeployRequestPermit);
+// Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+// 2026-11-29): the extractor takes the offered submission only. Its default type, the
+// `DeployRequest` of the retired body-only deploy route, retires. It was:
+// git show 14b867d52:node/src/rust/web/shared_handlers.rs | sed -n '191,195p'
+pub struct DeployJson<T>(pub T, DeployRequestPermit);
 
 // impl FromRequest<AppState> for DeployJson {
 impl<T> FromRequest<AppState> for DeployJson<T>
@@ -308,11 +328,25 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
             return classify_casper_error(ce);
         }
         match cause.downcast_ref::<DeployError>() {
+            Some(DeployError::ParsingError(_)) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    "rholang_bad_term",
+                    cause.to_string(),
+                );
+            }
             Some(DeployError::DuplicateDeploy(_)) => {
                 return (StatusCode::CONFLICT, "duplicate_deploy", cause.to_string());
             }
             Some(DeployError::SeedReuse(_)) => {
                 return (StatusCode::CONFLICT, "seed_reuse", cause.to_string());
+            }
+            Some(DeployError::PhloLimitAboveCap { .. }) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    "illegal_argument",
+                    cause.to_string(),
+                );
             }
             _ => {}
         }
@@ -354,6 +388,13 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
                 cause.to_string(),
             );
         }
+        if let Some(DeployError::PoolFull { .. }) = cause.downcast_ref::<DeployError>() {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "deploy_pool_full",
+                cause.to_string(),
+            );
+        }
         if cause.downcast_ref::<DeployNotFoundError>().is_some() {
             return (StatusCode::NOT_FOUND, "deploy_not_found", cause.to_string());
         }
@@ -368,6 +409,20 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
         // deleted block apart from a gap.
         if cause.downcast_ref::<BlockPrunedError>().is_some() {
             return (StatusCode::GONE, "block_pruned", cause.to_string());
+        }
+        // `block_unavailable` is the retry-eligible cousin of
+        // `block_pruned` (#1087): the DAG metadata lists the hash but
+        // the body is not in the store AND the retention sweep has not
+        // yet advanced past this height. Causes include LFS-restore
+        // backfill horizons, pending-body races, or storage
+        // inconsistency. HTTP 503 Service Unavailable signals a
+        // retry-eligible miss rather than a permanent gap.
+        if cause.downcast_ref::<BlockUnavailableError>().is_some() {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "block_unavailable",
+                cause.to_string(),
+            );
         }
         if cause.downcast_ref::<InvalidHashError>().is_some() {
             return (StatusCode::BAD_REQUEST, "invalid_hash", cause.to_string());
@@ -471,12 +526,9 @@ fn classify_casper_error(err: &CasperError) -> (StatusCode, &'static str, String
         // the same request may succeed once it has. 503 tells the caller to
         // retry; the 500 class would say the node is broken.
         BlockNotHeld(..) => (S::SERVICE_UNAVAILABLE, "block_not_held", err.to_string()),
-
-        OfferedCandidateRejected(_) => (
-            S::UNPROCESSABLE_ENTITY,
-            "offered_candidate_rejected",
-            err.to_string(),
-        ),
+        // Retired by the ca-canary merge of 2026-11-28 (decision Q7; the user's ruling of
+        // 2026-11-29): the HTTP mapping of the retired `OfferedCandidateRejected`. Restore:
+        // git show 14b867d52:node/src/rust/web/shared_handlers.rs | sed -n '474,479p'
 
         // A hold until finality advances, not a node fault.
         FloorDistanceExceeded { .. } => (
@@ -494,6 +546,9 @@ fn classify_casper_error(err: &CasperError) -> (StatusCode, &'static str, String
         StreamError(_) => internal("stream_error"),
         LockError(_) => internal("lock_error"),
         IncompatibleFinalizedFork(_) => internal("incompatible_finalized_fork"),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 25; step 5, S3-U): a failed read
+        // of this node's pre-state store is a node fault, as a history or store error is.
+        PreStateFundingRead(_) => internal("pre_state_funding_read"),
         Other(_) => internal("other_error"),
     }
 }
@@ -520,9 +575,11 @@ fn classify_interpreter_error(ie: &InterpreterError) -> (StatusCode, &'static st
         | UnboundVariableRefPos { .. }
         | ReceiveOnSameChannelsError { .. }
         | PatternReceiveError(_)
-        // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT): the normalizer
-        // refuses a term that declares a firing limit.
-        | DeclaredFiringLimitUnsupported { .. }
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the variant is
+        // disabled, because the declared limit is kept. It was:
+        // // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT): the normalizer
+        // // refuses a term that declares a firing limit.
+        // | DeclaredFiringLimitUnsupported { .. }
         | UnexpectedBundleContent(_) => (S::BAD_REQUEST, "rholang_bad_term", ie.to_string()),
 
         // Bad arguments to a system process (e.g. rho:io:stdout) — client error
@@ -542,9 +599,23 @@ fn classify_interpreter_error(ie: &InterpreterError) -> (StatusCode, &'static st
             "signed_limit_exhausted",
             ie.to_string(),
         ),
+        NestingLimitExceeded { .. } => (
+            S::UNPROCESSABLE_ENTITY,
+            "nesting_limit_exceeded",
+            ie.to_string(),
+        ),
         HostWorkRejected => (
             S::UNPROCESSABLE_ENTITY,
             "host_work_rejected",
+            ie.to_string(),
+        ),
+        FiringExhausted => (S::UNPROCESSABLE_ENTITY, "firing_exhausted", ie.to_string()),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5, a build fix for the
+        // S5a error of lane S5-R): a run whose evidence reaches its recording limit fails as a
+        // user failure (PhloFailure::User), so the term was valid and its execution failed.
+        RecordingLimitExceeded => (
+            S::UNPROCESSABLE_ENTITY,
+            "recording_limit_exceeded",
             ie.to_string(),
         ),
         UserAbortError => (S::UNPROCESSABLE_ENTITY, "user_abort", ie.to_string()),
@@ -633,34 +704,31 @@ pub async fn status_handler(State(app_state): State<AppState>) -> Response {
     }
 }
 
+// Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+// 2026-11-29): `deploy_handler`, the handler of the body-only deploy route. It could only refuse:
+// `WebApi::deploy` called `BlockAPI::deploy`, which refuses every body-only deploy. Deploys take
+// `deploy_offered_handler`. Restore:
+// git show 14b867d52:node/src/rust/web/shared_handlers.rs | sed -n '636,667p'
+
 #[utoipa::path(
-    post,
-    path = "/deploy",
-    request_body = DeployRequest,
+    get,
+    path = "/deploy/offered/{deploy_id}/receipt",
+    params(
+        ("deploy_id" = String, Path, description = "Hex-encoded deploy ID (the deploy signature)"),
+    ),
     responses(
-        (status = 200, description = "Deploy accepted; returns the deploy ID (hex)", body = String),
-        (status = 400, description = "Malformed JSON causes `invalid_request_body`. Invalid amounts after decoding, hexadecimal values, public keys, algorithms, and signatures cause `illegal_argument`. An invalid term causes `rholang_bad_term`. Admission failures cause `illegal_argument`: read-only node, shard ID mismatch, forbidden key, or phlo price below minimum. A closed validity window or a past expiration timestamp causes `deploy_expired`. A validity height beyond the admission horizon causes `invalid_deploy_window`.", body = ApiErrorResponse),
-        (status = 409, description = "Deploy is already known (`duplicate_deploy`)", body = ApiErrorResponse),
-        (status = 413, description = "Deploy record exceeds the configured pool byte limit (`deploy_too_large`)", body = ApiErrorResponse),
-        (status = 415, description = "Unsupported content type (`invalid_request_body`)", body = ApiErrorResponse),
-        (status = 422, description = "Invalid JSON field type or value, including deploy parameter names and values (`invalid_request_body`), or execution failed (`rholang_execution_error`, `out_of_phlogistons`, `user_abort`)", body = ApiErrorResponse),
-        (status = 500, description = "Node-side failure (`interpreter_internal_error`, `replay_failure`, `signing_error`)", body = ApiErrorResponse),
-        (status = 502, description = "Upstream or peer communication failure (`comm_error`, `external_service_error`)", body = ApiErrorResponse),
-        (status = 503, description = "Retry later: the deploy pool is at its record or byte limit (`deploy_pool_busy`), admission changed during its attempts or the submission limit is reached (`deploy_admission_busy`), or the node's validator is not bonded (`validator_not_bonded`)", body = ApiErrorResponse),
+        (status = 200, description = "Offer status: `unknown`, `pending`, `rejected` (with the reason, pre-state root and block number), `ordered`, `notRetained`, or `executed` (with the receipt from the block record)", body = OfferedReceiptResponse),
+        (status = 400, description = "Deploy ID is empty or not hex (`invalid_hash`)", body = ApiErrorResponse),
+        (status = 500, description = "Node-side failure", body = ApiErrorResponse),
     ),
     tag = "Deployment"
 )]
-pub async fn deploy_handler(
+pub async fn offered_receipt_handler(
     State(app_state): State<AppState>,
-    DeployJson(request, permit): DeployJson,
+    AppPath(deploy_id): AppPath<String>,
 ) -> Response {
     let web_api = app_state.web_api.clone();
-    match offload(move || async move {
-        let _permit = permit;
-        web_api.deploy(request).await
-    })
-    .await
-    {
+    match offload(move || async move { web_api.offered_receipt(deploy_id).await }).await {
         Ok(response) => Json(response).into_response(),
         Err(e) => AppError(e).into_response(),
     }
@@ -672,7 +740,10 @@ pub async fn deploy_handler(
     request_body = OfferedDeployRequest,
     responses(
         (status = 200, description = "Offered-funded deploy accepted", body = String),
-        (status = 400, description = "Malformed JSON causes `invalid_request_body`. An invalid offered-funded deploy, an inactive genesis policy, a read-only node, or a phlo price below the minimum causes `illegal_argument`. A closed validity window or a past expiration timestamp causes `deploy_expired`. A validity height beyond the admission horizon causes `invalid_deploy_window`.", body = ApiErrorResponse),
+        // Changed by the ca-canary merge of 2026-11-25: offered admission applies
+        // ca-canary's phlo limit cap and term parse check. It was:
+        // (status = 400, description = "Malformed JSON causes `invalid_request_body`. An invalid offered-funded deploy, an inactive genesis policy, a read-only node, or a phlo price below the minimum causes `illegal_argument`. A closed validity window or a past expiration timestamp causes `deploy_expired`. A validity height beyond the admission horizon causes `invalid_deploy_window`.", body = ApiErrorResponse),
+        (status = 400, description = "Malformed JSON causes `invalid_request_body`. An invalid offered-funded deploy, an inactive genesis policy, a read-only node, a phlo price below the minimum, or a phlo limit above `maxPhloLimit` causes `illegal_argument`. An invalid term causes `rholang_bad_term`. A closed validity window or a past expiration timestamp causes `deploy_expired`. A validity height beyond the admission horizon causes `invalid_deploy_window`.", body = ApiErrorResponse),
         (status = 409, description = "Deploy is already known (`duplicate_deploy`)", body = ApiErrorResponse),
         // Added by the dev merge of 2026-11-18 (DR-138, P-POOL): dev's pool
         // limits refuse an offered deploy too.
@@ -706,29 +777,10 @@ pub async fn deploy_offered_handler(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/deploy/offered/{deploy_id}/receipt",
-    params(("deploy_id" = String, Path, description = "Hex-encoded v6 deploy ID")),
-    responses(
-        (status = 200, description = "Verified offered-funded settlement receipt, or null when absent", body = Option<OfferedReceiptResponse>),
-        (status = 400, description = "Invalid deploy ID", body = ApiErrorResponse),
-        (status = 404, description = "Deploy not found", body = ApiErrorResponse),
-        (status = 500, description = "Stored receipt failed verification", body = ApiErrorResponse),
-    ),
-    tag = "Deployment"
-)]
-pub async fn offered_settlement_receipt_handler(
-    State(app_state): State<AppState>,
-    AppPath(deploy_id): AppPath<String>,
-) -> Response {
-    let web_api = app_state.web_api.clone();
-    match offload(move || async move { web_api.offered_settlement_receipt(deploy_id).await }).await
-    {
-        Ok(response) => Json(response).into_response(),
-        Err(error) => AppError(error).into_response(),
-    }
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10):
+// `offered_settlement_receipt_handler`, the branch settlement receipt. `offered_receipt_handler`
+// serves the receipt route. Restore:
+// sed -n '804,829p' ~/.claude/plans/ca-merge-d123-pre-apply/node__src__rust__web__shared_handlers.rs
 
 #[utoipa::path(
     post,
@@ -843,7 +895,9 @@ pub async fn get_blocks_handler(
         (status = 200, description = "Block information", body = BlockInfoSerde),
         (status = 400, description = "Hash is shorter than 6 characters or contains non-hex characters (`invalid_hash`)", body = ApiErrorResponse),
         (status = 404, description = "No block matches the given hash or prefix (`block_not_found`)", body = ApiErrorResponse),
+        (status = 410, description = "Block known to DAG but body deleted by retention sweep at or below `prune_floor` (`block_pruned`); consult an archive", body = ApiErrorResponse),
         (status = 500, description = "Node-side failure (`runtime_error`, `history_error`)", body = ApiErrorResponse),
+        (status = 503, description = "Block known to DAG but body missing with `block_height > prune_floor` (`block_unavailable`); retry may succeed", body = ApiErrorResponse),
     ),
     tag = "Blocks"
 )]
@@ -917,6 +971,18 @@ mod tests {
     }
 
     #[test]
+    fn a_full_deploy_pool_is_service_unavailable_with_retry_after() {
+        let error = eyre::Report::new(casper::rust::casper::DeployError::pool_full(8192, 8192));
+        let (status, kind, _) = classify_error(&error);
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(kind, "deploy_pool_full");
+
+        let response = AppError(error).into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(response.headers().get(header::RETRY_AFTER).is_some());
+    }
+
+    #[test]
     fn exploratory_deploy_timeout_response_has_no_retry_after() {
         let response = AppError(eyre::Report::new(ExploratoryDeployTimeoutError {
             timeout_ms: 15_000,
@@ -940,9 +1006,9 @@ mod tests {
         use axum::http::StatusCode;
         use axum::response::IntoResponse;
         use casper::rust::api::block_api::{
-            BlockNotFoundError, BlockPrunedError, DeployExpiredError, DeployNotFoundError,
-            DeployValidationError, ExploratoryDeployReadOnlyError, InvalidHashError,
-            InvalidPublicKeyError, LatestBlockMessageError, NoNewDeploysError,
+            BlockNotFoundError, BlockPrunedError, BlockUnavailableError, DeployExpiredError,
+            DeployNotFoundError, DeployValidationError, ExploratoryDeployReadOnlyError,
+            InvalidHashError, InvalidPublicKeyError, LatestBlockMessageError, NoNewDeploysError,
             ProposeReadOnlyError, ProposeRefusal, ProposeRefusedError, ValidatorNotBondedError,
         };
         use casper::rust::casper::DeployError;
@@ -971,9 +1037,10 @@ mod tests {
                 (StatusCode::NOT_FOUND, "block_not_found".to_string())
             );
             // A pruned block is deliberately 410 Gone, not 404 Not Found:
-            // the node held the block and the retention sweep deleted it.
-            // Consumers walking /reporting/trace can tell deleted history
-            // from a gap without probing an archive node first.
+            // the node held the block, the retention sweep has advanced
+            // past its height, and the body is gone. Consumers walking
+            // /reporting/trace can tell deleted history from a gap
+            // without probing an archive node first.
             assert_eq!(
                 classify(BlockPrunedError {
                     hash: "cc".to_string(),
@@ -981,6 +1048,21 @@ mod tests {
                     prune_floor: 100,
                 }),
                 (StatusCode::GONE, "block_pruned".to_string())
+            );
+            // `block_unavailable` is the retry-eligible cousin: the DAG
+            // metadata names the hash but the body is absent and the
+            // retention sweep has NOT reached the height yet. HTTP 503
+            // signals "retry later" distinctly from 410 "gone forever".
+            assert_eq!(
+                classify(BlockUnavailableError {
+                    hash: "dd".to_string(),
+                    block_height: 150,
+                    prune_floor: 100,
+                }),
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "block_unavailable".to_string()
+                )
             );
             assert_eq!(
                 classify(InvalidHashError("bad hash".to_string())),
@@ -1059,11 +1141,39 @@ mod tests {
         }
 
         #[test]
+        fn a_phlo_limit_above_the_cap_is_an_illegal_argument() {
+            assert_eq!(
+                classify(DeployError::PhloLimitAboveCap {
+                    phlo_limit: 20_000_001,
+                    max_phlo_limit: 20_000_000,
+                }),
+                (StatusCode::BAD_REQUEST, "illegal_argument".to_string())
+            );
+        }
+
+        #[test]
         fn invalid_deploy_window_is_a_client_error() {
             assert_eq!(
                 classify(DeployError::InvalidFreshness),
                 (StatusCode::BAD_REQUEST, "invalid_deploy_window".to_string())
             );
+        }
+
+        #[tokio::test]
+        async fn deploy_parsing_errors_return_bad_term() {
+            let err = DeployError::parsing_error("unexpected end of input".into());
+            let response =
+                AppError(eyre::Report::new(err).wrap_err("deploy failed")).into_response();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["error"], "rholang_bad_term");
+            assert!(body["message"]
+                .as_str()
+                .unwrap()
+                .contains("unexpected end of input"));
         }
 
         #[tokio::test]

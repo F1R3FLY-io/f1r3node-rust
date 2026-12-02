@@ -107,14 +107,17 @@ mod http_deploy_validation {
     use casper::rust::casper::MultiParentCasper;
     use casper::rust::engine::engine::Engine;
     use casper::rust::errors::CasperError;
-    use crypto::rust::signatures::secp256k1::Secp256k1;
-    use crypto::rust::signatures::signatures_alg::SignaturesAlg;
-    use crypto::rust::signatures::signed::Signed;
-    use models::rust::casper::protocol::casper_message::{CasperMessage, DeployData};
-    use models::rust::deploy_request::DeployRequest;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): the signing imports served the body-only request of the retired route, and the
+    // tests post offers. It was:
+    // git show 14b867d52:node/tests/http_deploy_validation_spec.rs | sed -n '110,114p'
+    use models::rust::casper::protocol::casper_message::CasperMessage;
+    use models::rust::deploy_request::OfferedDeployRequest;
     use node::rust::web::web_api_routes::WebApiRoutes;
     use serde_json::{json, Value};
-    use shared::rust::token_amount::TokenAmount;
+    // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): the import of `TokenAmount` for the body-only request. Restore:
+    // git show 14b867d52:node/tests/http_deploy_validation_spec.rs | sed -n '117,117p'
     use tower::ServiceExt;
 
     use super::*;
@@ -133,37 +136,10 @@ mod http_deploy_validation {
         }
     }
 
-    fn signed_request() -> DeployRequest {
-        let data = DeployData {
-            term: "Nil".into(),
-            time_stamp: 1,
-            phlo_price: TokenAmount::max(),
-            phlo_limit: 1,
-            valid_after_block_number: 0,
-            shard_id: "root".into(),
-            expiration_timestamp: None,
-            parameters: vec![
-                models::rust::deploy_parameters::DeployParameter {
-                    name: "input".into(),
-                    value: models::rust::deploy_parameters::RholangValue::BigInt(
-                        (num_bigint::BigInt::from(1) << 512usize) - 1,
-                    ),
-                },
-                models::rust::deploy_parameters::DeployParameter {
-                    name: "count".into(),
-                    value: models::rust::deploy_parameters::RholangValue::Int(42),
-                },
-            ],
-        };
-        let (key, _) = Secp256k1.new_key_pair();
-        let signed = Signed::create(data, Box::new(Secp256k1), key).unwrap();
-        DeployRequest {
-            data: signed.data,
-            deployer: hex::encode(signed.pk.bytes),
-            signature: hex::encode(signed.sig),
-            sig_algorithm: "secp256k1".into(),
-        }
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): `signed_request`, the body-only request of the retired route `POST /deploy`.
+    // Restore:
+    // git show 14b867d52:node/tests/http_deploy_validation_spec.rs | sed -n '136,166p'
 
     async fn router() -> (Router, Arc<AtomicUsize>) {
         let calls = Arc::new(AtomicUsize::new(0));
@@ -178,7 +154,10 @@ mod http_deploy_validation {
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/deploy")
+                    // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's
+                    // ruling of 2026-11-29): the offered deploy route; the body-only route retires.
+                    // The line was `.uri("/deploy")`.
+                    .uri("/deploy/offered")
                     .header("content-type", content_type)
                     .body(Body::from(body))
                     .unwrap(),
@@ -190,121 +169,34 @@ mod http_deploy_validation {
         (status, serde_json::from_slice(&bytes).unwrap())
     }
 
-    #[tokio::test]
-    async fn invalid_deploys_return_400_without_reaching_admission() {
-        let valid = signed_request();
-        let mut cases = Vec::new();
-        let mut overflow = valid.clone();
-        overflow.data.phlo_limit = 2;
-        cases.push((overflow, "Invalid deploy amount: maximum phlo charge"));
-        let mut negative_limit = valid.clone();
-        negative_limit.data.phlo_limit = -1;
-        cases.push((negative_limit, "Invalid deploy amount: Phlo limit"));
-        let mut key_hex = valid.clone();
-        key_hex.deployer = "zz".into();
-        cases.push((key_hex, "Public key is not valid base16"));
-        let mut sig_hex = valid.clone();
-        sig_hex.signature = "zz".into();
-        cases.push((sig_hex, "Signature is not valid base16"));
-        let mut algorithm = valid.clone();
-        algorithm.sig_algorithm = "unsupported".into();
-        cases.push((algorithm, "Signature algorithm not supported"));
-        let invalid_signature_message =
-            "Invalid signature: the signature does not verify for this deployer and deploy data";
-        let mut public_key = valid.clone();
-        public_key.deployer = "00".repeat(65);
-        cases.push((public_key, invalid_signature_message));
-        let mut signature = valid.clone();
-        signature.signature = "0011".into();
-        cases.push((signature, invalid_signature_message));
-        let mut signature = valid.clone();
-        let mut signature_bytes = hex::decode(&signature.signature).unwrap();
-        signature_bytes[10] ^= 0xFF;
-        signature.signature = hex::encode(signature_bytes);
-        cases.push((signature, invalid_signature_message));
-        let mut timestamp = valid.clone();
-        timestamp.data.time_stamp = 2;
-        cases.push((timestamp, invalid_signature_message));
-        let mut tampered = valid;
-        tampered.data.term = "new x in { x!(1) }".into();
-        cases.push((tampered, invalid_signature_message));
-        let (router, calls) = router().await;
-        for (request, message) in cases {
-            let (status, body) = response(
-                router.clone(),
-                serde_json::to_string(&request).unwrap(),
-                "application/json",
-            )
-            .await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-            assert_eq!(body["error"], "illegal_argument");
-            assert!(
-                body["message"].as_str().unwrap().contains(message),
-                "{body}"
-            );
-        }
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
-    async fn valid_exact_values_reach_admission_and_internal_failures_remain_500() {
-        let (router, calls) = router().await;
-        let request = signed_request();
-        let json = serde_json::to_value(&request).unwrap();
-        assert_eq!(json["data"]["phloPrice"], TokenAmount::max().to_string());
-        assert_eq!(json["data"]["parameters"][1]["value"]["value"], "42");
-        assert_eq!(
-            json["data"]["parameters"][0]["value"]["value"],
-            ((num_bigint::BigInt::from(1) << 512usize) - 1u32).to_string()
-        );
-        let (status, body) = response(router, json.to_string(), "application/json").await;
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(body["error"], "unknown_error");
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): `invalid_deploys_return_400_without_reaching_admission` and
+    // `valid_exact_values_reach_admission_and_internal_failures_remain_500`, which checked the
+    // body-only request of the retired route `POST /deploy`: its amounts, hexadecimal fields,
+    // signature algorithm and signature, and its exact values on the way to admission. An offer
+    // carries its deploy as canonical protobuf, whose decode refusals
+    // `an_offered_request_decodes_only_its_canonical_encoding` (models/src/rust/deploy_request.rs)
+    // and `offered_http_wire_decoding_preserves_full_proto_and_rejects_noncanonical_data`
+    // (node/src/rust/api/web_api.rs) check. Restore:
+    // git show 14b867d52:node/tests/http_deploy_validation_spec.rs | sed -n '193,264p'
 
     #[tokio::test]
     async fn invalid_json_fields_return_422_and_preserve_other_rejection_statuses() {
-        let valid = serde_json::to_value(signed_request()).unwrap();
+        // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+        // 2026-11-29): the invalid JSON fields are those of an offer, the body of the active deploy
+        // route. It was:
+        // git show 14b867d52:node/tests/http_deploy_validation_spec.rs | sed -n '268,307p'
         let (router, calls) = router().await;
-        let invalid = vec![
-            json!(1),
-            json!(1.5),
-            json!("01"),
-            json!("-0"),
-            json!("+1"),
-            json!("1e2"),
-            json!("1.0"),
-            json!("-1"),
-            json!((num_bigint::BigInt::from(1) << 256usize).to_string()),
-        ];
-        for value in invalid {
-            let mut request = valid.clone();
-            request["data"]["phloPrice"] = value;
-            let (status, body) =
-                response(router.clone(), request.to_string(), "application/json").await;
-            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-            assert_eq!(body["error"], "invalid_request_body");
-        }
-        for value in [
-            json!({"type":"int", "value":42}),
-            json!({"type":"int", "value":"01"}),
-            json!({"type":"bigInt", "value":(num_bigint::BigInt::from(1) << 512usize).to_string()}),
-            json!({"type":"bigInt", "value":(-(num_bigint::BigInt::from(1) << 512usize)).to_string()}),
+        for request in [
+            json!({ "deployDataProtoBase64": 1 }),
+            json!({ "deployDataProtoBase64": ["AA=="] }),
+            json!({}),
         ] {
-            let mut request = valid.clone();
-            request["data"]["parameters"][0]["value"] = value;
             let (status, body) =
                 response(router.clone(), request.to_string(), "application/json").await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
             assert_eq!(body["error"], "invalid_request_body");
         }
-        let mut invalid_name = valid;
-        invalid_name["data"]["parameters"][0]["name"] = json!("invalid:name");
-        let (status, body) =
-            response(router.clone(), invalid_name.to_string(), "application/json").await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-        assert_eq!(body["error"], "invalid_request_body");
         for (text, content_type, expected) in [
             ("{", "application/json", StatusCode::BAD_REQUEST),
             ("{}", "text/plain", StatusCode::UNSUPPORTED_MEDIA_TYPE),
@@ -316,14 +208,22 @@ mod http_deploy_validation {
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): the programmatic refusal of an offer that does not decode keeps the validation
+    // error type, as the refusal of a body-only request with invalid parameters did. It was:
+    // git show 14b867d52:node/tests/http_deploy_validation_spec.rs | sed -n '319,327p'
     #[tokio::test]
-    async fn programmatic_invalid_parameters_retain_validation_error_type() {
+    async fn programmatic_invalid_offers_retain_validation_error_type() {
         let web = app_state(EngineCell::init()).web_api;
-        let mut request = signed_request();
-        request.data.parameters[0].name = "invalid:name".into();
-        let error = web.deploy(request).await.unwrap_err();
+        let request = OfferedDeployRequest {
+            deploy_data_proto_base64: "not base64".into(),
+        };
+        let error = web
+            .deploy_offered(request)
+            .await
+            .expect_err("an offer that is not base64 is refused");
         assert!(error.downcast_ref::<DeployValidationError>().is_some());
-        assert!(error.to_string().contains("Invalid deploy parameters"));
+        assert!(error.to_string().contains("Invalid offered-funded base64"));
     }
 
     #[test]
@@ -336,7 +236,9 @@ mod http_deploy_validation {
         for api in [PublicApi::openapi(), AdminApi::openapi()] {
             let api = serde_json::to_value(api).unwrap();
             for route in [
-                "/deploy",
+                // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's
+                // ruling of 2026-11-29): the retired route `/deploy`. Restore:
+                // git show 14b867d52:node/tests/http_deploy_validation_spec.rs | sed -n '339,339p'
                 "/explore-deploy",
                 "/explore-deploy-by-block-hash",
                 "/api/prepare-deploy",

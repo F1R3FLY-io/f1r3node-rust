@@ -42,4 +42,6 @@ pub trait Match<P, A, K>: Send + Sync {
         let owned: Vec<A> = matched.iter().map(|value| (*value).clone()).collect();
         self.check_commit(k, &owned)
     }
+
+    fn admits_waiting(&self, _k: &K) -> bool { true }
 }

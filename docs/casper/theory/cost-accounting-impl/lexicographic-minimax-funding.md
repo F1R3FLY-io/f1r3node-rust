@@ -868,7 +868,7 @@ Adapter tests also check canonical source coordinates, restored outcome order, d
 
 #### Concurrent publication model
 
-[`FamilyCursorSettlement.tla`](../../../../formal/tlaplus/cost_accounted_rho/FamilyCursorSettlement.tla) separates preparation, outcome selection, commit, and abort across concurrent workers.
+`FamilyCursorSettlement.tla` separates preparation, outcome selection, commit, and abort across concurrent workers. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FamilyCursorSettlement` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/lexicographic-minimax-funding.md | sed -n '871,871p'`.
 Each prepared plan captures balances, cursor positions, a revision, and a complete abstract family certificate.
 Commit requires the captured state to match the current scope state.
 Commit also requires an unused transaction identity within that scope.
@@ -959,7 +959,7 @@ Returning original cursor values does not restore prior absence or undo partiall
 Runtime rollback must restore the original root after rejection, interpreter failure, malformed results, or a missing reply.
 The contract alone does not establish that rollback guarantee.
 
-[`FundingCursorCells.tla`](../../../../formal/tlaplus/cost_accounted_rho/FundingCursorCells.tla) refines the joint acquisition and publication boundary.
+`FundingCursorCells.tla` refines the joint acquisition and publication boundary. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FundingCursorCells` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/lexicographic-minimax-funding.md | sed -n '962,962p'`.
 Its finite configuration uses two workers and three initialized scopes.
 Each worker requires zero, one, or two scopes.
 These are cursor roles, not a limit on funding wallets.
@@ -977,11 +977,11 @@ Publication steps can interleave between workers with overlapping or disjoint sc
 
 [`ContributionCursor.v`](../../../../formal/rocq/cost_accounted_rho/theories/ContributionCursor.v) proves pair-check obligations and positive-contribution revision accounting for arbitrary natural-number bounds.
 It also proves rejection of reused plans when either role has a positive contribution.
-[`FeeCursorCells.tla`](../../../../formal/tlaplus/cost_accounted_rho/FeeCursorCells.tla) separately models initialization and split revision/position publication.
+`FeeCursorCells.tla` separately models initialization and split revision/position publication. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeCursorCells` (TLA+) retired with its code. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/lexicographic-minimax-funding.md | sed -n '980,980p'`.
 The new acquisition model abstracts each numeric pair as one coherent scope cell.
 It does not model purse balances, crash recovery, or absent-cell rollback.
 
-The [Loom tests](../../../../formal/loom/cost_accounting/tests/funding_cursor_cells.rs) exercise an atomic scope-set acquisition abstraction.
+The Loom tests exercise an atomic scope-set acquisition abstraction. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** the Loom test `funding_cursor_cells.rs` retired with the funding-cursor code that it abstracts. Restore the replaced line: `git show 14b867d52:docs/casper/theory/cost-accounting-impl/lexicographic-minimax-funding.md | sed -n '984,984p'`.
 They do not execute RSpace or establish a refinement proof for its matcher.
 The [native regression tests](https://github.com/F1R3FLY-io/f1r3node-rust/blob/f9bd3895dbcb3df41984498bac864887e8d1c9ea/casper/tests/util/rholang/funding_cursor_vault.rs) exercise the actual contract, runtime rollback, and replay.
 Generated request tests cover contribution presence and transport fields across payer counts, revisions, and positions.

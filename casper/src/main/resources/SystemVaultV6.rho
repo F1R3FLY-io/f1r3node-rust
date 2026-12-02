@@ -1,0 +1,51 @@
+new
+  SystemVault, rs(`rho:registry:insertSigned:secp256k1`), uriOut,
+  RevWallet(`rho:rev:wallet`)
+in {
+  contract SystemVault(@"find", @owner, ret) = {
+    RevWallet!("find", owner, *ret)
+  } |
+  contract SystemVault(@"balance", @owner, ret) = {
+    RevWallet!("balance", owner, *ret)
+  } |
+  // Added by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the legacy vault API
+  // reads balances on protocol 6, and a vault transfer and the authorization keys refuse with a
+  // message. This amends FX-11 decision 2: the facade answers `transfer` with a refusal and never
+  // hangs (ruling 2026-11-25).
+  contract SystemVault(@"findOrCreate", @owner, ret) = {
+    new foundCh in {
+      RevWallet!("find", owner, *foundCh) |
+      for (@found <- foundCh) {
+        match found {
+          (true, _) => {
+            new vault in {
+              ret!((true, bundle+{*vault})) |
+              contract vault(@"balance", balanceRet) = {
+                new balanceCh in {
+                  RevWallet!("balance", owner, *balanceCh) |
+                  for (@(_, amount) <- balanceCh) { balanceRet!(amount) }
+                }
+              } |
+              contract vault(@"transfer", @_, @_, _, transferRet) = {
+                transferRet!((false, "A vault transfer is not available on protocol 6. Move REV with rho:rev:wallet at the top level of your own deployment (decision 70)."))
+              }
+            }
+          }
+          (false, message) => { ret!((false, message)) }
+        }
+      }
+    }
+  } |
+  contract SystemVault(@"deployerAuthKey", _, ret) = {
+    ret!((false, "An authorization key is not available on protocol 6. Move REV with rho:rev:wallet at the top level of your own deployment (decision 70)."))
+  } |
+  contract SystemVault(@"unforgeableAuthKey", _, ret) = {
+    ret!((false, "An authorization key is not available on protocol 6. Move REV with rho:rev:wallet at the top level of your own deployment (decision 70)."))
+  } |
+  rs!(
+    "040f035630a5d2199184890b4b6b83440c842da0b6becca539f788f7b35d6e873561f673cd6ebe2e32236398a86f29dad992e8fba32534734300fcc5104bcfea0e".hexToBytes(),
+    (9223372036854775807, bundle+{*SystemVault}),
+    "3045022100c58cd73cd1a5c153d4edb3fc6e48aa2344c549a9225bde3def9b98c35e44399902205c3b615a1f19b8b2de23aecfea24dea30ae96eecd5f8bda1c125f47cb92a08d2".hexToBytes(),
+    *uriOut
+  )
+}

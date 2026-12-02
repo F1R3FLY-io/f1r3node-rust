@@ -7,15 +7,20 @@ use std::thread;
 
 use crypto::rust::hash::blake2b256::Blake2b256;
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
+use crypto::rust::public_key::PublicKey;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, TestRunner};
 use rand::Rng;
 use rholang::rust::interpreter::accounting::costs::Cost;
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 3). It
+// was:
+// use rholang::rust::interpreter::accounting::rev_stack::{RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, RevStacks, WalletOwner};
 use rholang::rust::interpreter::accounting::{
-    BillableKind, BillableTokenEvent, CostReservationBatch, RedexId, RuntimeBudget, Sig,
-    SignatureChannel, SignedProcess, SourcePath, Token, MAX_COST_TRACE_PRIMITIVE_DESCRIPTOR_BYTES,
-    MAX_COST_TRACE_SOURCE_PATH_COMPONENTS,
+    principal_ground_v61, BillableKind, BillableTokenEvent, CostReservationBatch, RedexId,
+    RuntimeBudget, Sig, SignatureChannel, SignedProcess, SourcePath, Token,
+    MAX_COST_TRACE_PRIMITIVE_DESCRIPTOR_BYTES, MAX_COST_TRACE_SOURCE_PATH_COMPONENTS,
 };
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::external_services::ExternalServices;
@@ -1326,16 +1331,64 @@ async fn later_deploy_abort_rolls_back_stack_custody_without_refunding_work() {
     let store = kvm.r_space_stores().await.unwrap();
     let (mut runtime, _, _) =
         create_runtimes_with_cost_log(store, Some(false), Some(&mut Vec::new())).await;
-    install_test_payer(&runtime);
+    // Changed by the ca-canary merge of 2026-11-25 (ruling 2, plan D.4): a
+    // token stack is a native REV payment from the writer's wallet to the
+    // wallet of each cell. The writer is a key with a funded wallet, the cell
+    // is an unforgeable name, and the abort rolls the payment back. The run
+    // was:
+    // install_test_payer(&runtime);
+    //
+    // let failed = runtime
+    //     .evaluate_with_phlo(
+    //         r#"a :: () | new abort(`rho:execution:abort`) in { abort!("rollback") }"#,
+    //         Cost::create(100_000, "stack then abort"),
+    //     )
+    //     .await
+    //     .unwrap();
+    let writer_key = [4_u8; 65];
+    runtime.cost.set_deploy_signature_funded(
+        b"cost-accounting-spec-deploy",
+        Sig::Ground(principal_ground_v61(&writer_key)),
+    );
+    let writer = WalletOwner::from_public_key(&PublicKey::from_bytes(&writer_key))
+        .expect("a 65-byte key owns a wallet");
+    let wallets = RevStacks::over_hot_store(
+        runtime
+            .reducer
+            .space
+            .hot_store()
+            .expect("the runtime has a hot store"),
+    );
+    wallets
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 3). It was:
+        // .deposit(&writer, 5)
+        .deposit(&writer, RevAmount::from_u64(5))
+        .expect("the writer's wallet is funded");
 
     let failed = runtime
         .evaluate_with_phlo(
-            r#"a :: () | new abort(`rho:execution:abort`) in { abort!("rollback") }"#,
+            r#"new a in { a :: () } | new abort(`rho:execution:abort`) in { abort!("rollback") }"#,
             Cost::create(100_000, "stack then abort"),
         )
         .await
         .unwrap();
     assert!(failed.errors.contains(&InterpreterError::UserAbortError));
+    // The revert installs the hot store of the soft checkpoint, so the balance
+    // is read through the store that the runtime holds after the run.
+    let wallets = RevStacks::over_hot_store(
+        runtime
+            .reducer
+            .space
+            .hot_store()
+            .expect("the runtime has a hot store"),
+    );
+    assert_eq!(
+        wallets.balance(&writer).expect("the writer's balance"),
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 3). It was:
+        // 5,
+        RevAmount::from_u64(5),
+        "the abort rolls the stack payment back"
+    );
     assert!(failed.cost.value > 0);
     assert!(failed.authority_stack_births.is_empty());
     assert_eq!(
@@ -2206,6 +2259,23 @@ async fn rejected_comm_does_not_mutate_rspace() {
         .unwrap();
     assert_eq!(result.errors, vec![InterpreterError::OutOfPhlogistonsError]);
     assert_eq!(runtime.get_hot_changes().await, before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn running_out_of_phlo_at_a_storage_or_comm_charge_reports_out_of_phlogistons() {
+    for contract in [r#"@"a"!(1)"#, r#"for (_ <- @"a") { Nil } | @"a"!(1)"#] {
+        for initial_phlo in 1..=400 {
+            let (result, _) = evaluate_with_cost_log(initial_phlo, contract.to_string()).await;
+            assert!(
+                result
+                    .errors
+                    .iter()
+                    .all(|e| matches!(e, InterpreterError::OutOfPhlogistonsError)),
+                "{contract} at {initial_phlo} phlo: {:?}",
+                result.errors
+            );
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

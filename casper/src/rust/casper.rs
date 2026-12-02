@@ -32,12 +32,38 @@ use crate::rust::blocks::ingest::block_ingest::IngestHandle;
 use crate::rust::engine::multi_parent_casper::{FinalizedBondCache, MultiParentCasperImpl};
 use crate::rust::errors::CasperError;
 use crate::rust::estimator::Estimator;
+use crate::rust::safety::clique_oracle::OracleCacheBounds;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validator_identity::ValidatorIdentity;
 
 /// Default for `CasperShardConf::active_validators_cache_max_entries`.
 /// See the commit centralizing Phase 13 hardcoded defaults.
 pub const ACTIVE_VALIDATORS_CACHE_MAX_ENTRIES_DEFAULT: usize = 4096;
+
+pub const FINALIZER_ORACLE_CACHE_BOUNDS_DEFAULT: OracleCacheBounds = OracleCacheBounds {
+    latest_justifications: 8192,
+    self_justification: 131_072,
+    ancestor: 131_072,
+};
+
+pub const FINALIZER_TIMEOUT_RERUNS_DEFAULT: u32 = 3;
+
+pub const FINALIZER_DERIVATION_BUDGET_DEFAULT: Duration = Duration::from_secs(15);
+
+pub const FINALIZER_STEP_BACKSTOP_DEFAULT: Duration = Duration::from_secs(60);
+
+pub const DEPLOY_POOL_BLOCKS_OF_BACKLOG_DEFAULT: usize = 64;
+
+pub const PROPOSAL_PACING_FLOOR_DISTANCE_DEFAULT: i64 = 128;
+
+pub const REJECTION_SEARCH_GROUP_BRANCH_CAP_DEFAULT: usize = 16;
+
+pub const V6_RETAINED_RECORDS_DEFAULT: usize = 1024;
+
+pub const DEPLOY_LIFESPAN_DEFAULT: i64 = 50;
+
+pub const FINALIZER_CURSOR_MAX_INVALIDATIONS_DEFAULT: u32 =
+    crate::rust::finality::floor_runner::MAX_CONSECUTIVE_INVALIDATIONS;
 
 /// Wire convention for `CasperShardConf::max_number_of_parents`: `-1`
 /// disables the parent-count cap. C15 / Smell-3: hoisted from two
@@ -60,6 +86,10 @@ pub enum DeployError {
     /// Another deploy, named by its sig, already has this deploy's name seed.
     SeedReuse(DeployId),
     InvalidFreshness,
+    PhloLimitAboveCap {
+        phlo_limit: i64,
+        max_phlo_limit: i64,
+    },
     RecordTooLarge {
         record_bytes: u64,
         limit: u64,
@@ -70,6 +100,10 @@ pub enum DeployError {
         limit: u64,
     },
     AdmissionBusy,
+    PoolFull {
+        pending: usize,
+        cap: usize,
+    },
 }
 
 impl DeployError {
@@ -84,6 +118,8 @@ impl DeployError {
     pub fn signature_verification_failed() -> Self { DeployError::SignatureVerificationFailed }
     pub fn duplicate_deploy(deploy_id: DeployId) -> Self { DeployError::DuplicateDeploy(deploy_id) }
     pub fn seed_reuse(holder: DeployId) -> Self { DeployError::SeedReuse(holder) }
+
+    pub fn pool_full(pending: usize, cap: usize) -> Self { DeployError::PoolFull { pending, cap } }
 }
 
 impl Display for DeployError {
@@ -92,6 +128,11 @@ impl Display for DeployError {
             DeployError::ParsingError(details) => write!(f, "Parsing error: {}", details),
             DeployError::MissingUser => write!(f, "Missing user"),
             DeployError::InvalidFreshness => write!(f, "invalid_deploy_window: deploy validity height is beyond the admission horizon. Retry the same deploy after the chain advances."),
+            DeployError::PhloLimitAboveCap { phlo_limit, max_phlo_limit } => write!(
+                f,
+                "Phlo limit {} is greater than maximum limit {}.",
+                phlo_limit, max_phlo_limit
+            ),
             DeployError::RecordTooLarge { record_bytes, limit } => write!(
                 f,
                 "deploy_too_large: deploy record size {} exceeds the configured pool byte limit {}",
@@ -119,6 +160,11 @@ impl Display for DeployError {
                 f,
                 "deploy_admission_busy: admission state changed during retries. Deploy was not accepted. Retry later."
             ),
+            DeployError::PoolFull { pending, cap } => write!(
+                f,
+                "Deploy pool is full ({} pending, cap {}); retry later",
+                pending, cap
+            ),
         }
     }
 }
@@ -131,6 +177,15 @@ pub trait Casper {
     /// ("naming the missing block lets the caller fetch it and retry").
     /// Defaulted to a no-op so effect mocks need no block ingest.
     async fn request_block_from_peers(&self, _hash: BlockHash) -> Result<(), CasperError> { Ok(()) }
+
+    fn v6_engine(&self) -> Option<Arc<crate::rust::v6::V6Engine>> { None }
+
+    fn offered_pool_status(
+        &self,
+        _deploy_id: &[u8],
+    ) -> Result<crate::rust::v6::receipt::PoolStatus, CasperError> {
+        Ok(crate::rust::v6::receipt::PoolStatus::Absent)
+    }
 
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError>;
 
@@ -374,10 +429,20 @@ pub async fn hash_set_casper(
     // using. The ppm remains the sole DECISION input; this f32 is display-only.
     casper_shard_conf.fault_tolerance_threshold = (onchain_ppm as f64 / 1_000_000.0) as f32;
 
+    if approved_block.header.version == crate::rust::v6::resource_policy::PROTOCOL_V6 {
+        tracing::info!(
+            target: "f1r3fly.v6",
+            "the approved block is protocol 6: this node runs the v6 executor"
+        );
+        casper_shard_conf.v6_order_then_execute = true;
+        casper_shard_conf.casper_version = approved_block.header.version;
+    }
+
     // Same adoption, same reasoning, for the parameters the VALIDITY rules
     // fork on: parent spread (max-parent-depth), expiry and repeat-deploy
-    // windows (deploy-lifespan), the phlo floor (min-phlo-price), and the
-    // epoch slash authorization and neglect are judged in (epoch-length). The
+    // windows (deploy-lifespan), the phlo floor (min-phlo-price), the epoch
+    // slash authorization and neglect are judged in (epoch-length), and the
+    // per-deploy phlo cap (max-phlo-limit). The
     // assignment is unconditional — `reconcile(local, onchain) = onchain` —
     // and absent/out-of-range fails the node (see
     // `read_on_chain_consensus_parameters`).
@@ -391,6 +456,7 @@ pub async fn hash_set_casper(
         deploy_lifespan: casper_shard_conf.deploy_lifespan,
         min_phlo_price: casper_shard_conf.min_phlo_price.clone(),
         epoch_length: casper_shard_conf.epoch_length,
+        max_phlo_limit: casper_shard_conf.max_phlo_limit,
     };
     if onchain != local {
         tracing::info!(
@@ -403,6 +469,7 @@ pub async fn hash_set_casper(
     casper_shard_conf.deploy_lifespan = onchain.deploy_lifespan;
     casper_shard_conf.min_phlo_price = onchain.min_phlo_price;
     casper_shard_conf.epoch_length = onchain.epoch_length;
+    casper_shard_conf.max_phlo_limit = onchain.max_phlo_limit;
 
     // Startup validation ran on the LOCAL values; everything derived from or
     // judged against max-parent-depth is finished HERE, on the adopted one.
@@ -532,6 +599,61 @@ pub async fn hash_set_casper(
     let effective_anchor = Arc::new(std::sync::atomic::AtomicI64::new(
         anchor_from_approved.max(anchor_persisted),
     ));
+    let deploy_storage = Arc::new(deploy_storage);
+    let v6 = if casper_shard_conf.v6_order_then_execute {
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 6; step 5): the engine also
+        // takes the branch meter policy, which comes from the same read of the genesis policy and
+        // the adopted minimum phlo price. The lines were
+        // `let policy = match crate::rust::v6::genesis_policy::read_genesis_policy(`, `.await?`
+        // and `{`.
+        let genesis_policy = crate::rust::v6::genesis_policy::read_genesis_policy(
+            &runtime_manager,
+            &approved_block.body.state.post_state_hash,
+        )
+        .await?;
+        let policy = match genesis_policy.as_ref() {
+            // Changed by the ca-canary merge of 2026-11-25 (row F2(a)): the engine takes
+            // the caps of the composite shard policy. It was:
+            // Some(policy) => policy,
+            Some(policy) => policy.caps,
+            None => {
+                tracing::warn!(
+                    target: "f1r3fly.v6",
+                    "the approved block's state holds no shard resource policy; using the defaults"
+                );
+                crate::rust::v6::resource_policy::ShardResourcePolicy::default()
+            }
+        };
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 6; step 5).
+        let meter = genesis_policy.map(|genesis| {
+            Arc::new(crate::rust::v6::meter::MeterPolicy::at_genesis(
+                Arc::new(genesis),
+                shared::rust::u256::U256::from(casper_shard_conf.min_phlo_price.clone()),
+            ))
+        });
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 3, P2-03): the shard runs
+        // protocol 6, so each later runtime registers `rho:rev:wallet`.
+        runtime_manager.set_protocol_v6(true);
+        let engine = crate::rust::v6::V6Engine::new(
+            &approved_block,
+            runtime_manager.clone(),
+            block_store.clone(),
+            block_dag_storage.clone(),
+            deploy_storage.clone(),
+            casper_shard_conf.v6_execution_lag_threshold,
+            casper_shard_conf.v6_fallback_distance,
+            policy,
+            casper_shard_conf.v6_retained_records,
+            casper_shard_conf.v6_conservation_audit_interval,
+            casper_shard_conf.deploy_lifespan,
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 6; step 5).
+            meter,
+        )?;
+        engine.start();
+        Some(engine)
+    } else {
+        None
+    };
     let finalization = crate::rust::engine::multi_parent_casper::FinalizationContext {
         observer: Arc::new(std::sync::OnceLock::new()),
         finalized_bond_cache: finalized_bond_cache.clone(),
@@ -542,8 +664,9 @@ pub async fn hash_set_casper(
         divergence_monitor: Arc::new(
             crate::rust::engine::multi_parent_casper::DivergenceMonitor::default(),
         ),
-        deploy_storage: Arc::new(deploy_storage),
+        deploy_storage,
         shard_conf: casper_shard_conf,
+        v6: v6.clone(),
     };
     Ok(MultiParentCasperImpl {
         observer: finalization.observer.clone(),
@@ -567,6 +690,7 @@ pub async fn hash_set_casper(
         heartbeat_signal_ref,
         deploys_in_scope_cache: Arc::new(parking_lot::Mutex::new(None)),
         active_validators_cache: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+        v6,
         judged_twins: Arc::new(crate::rust::util::bounded_cache::BoundedCache::new(
             MultiParentCasperImpl::MAX_JUDGED_TWINS,
         )),
@@ -706,6 +830,7 @@ pub struct CasperShardConf {
     pub epoch_length: i32,
     pub quarantine_length: i32,
     pub min_phlo_price: TokenAmount,
+    pub max_phlo_limit: i64,
     /// When `true`, `add_deploy` triggers an immediate heartbeat-signal
     /// wake so the heartbeat task picks up the new deploy on the next
     /// tick rather than waiting up to `check_interval` seconds. Defaults
@@ -718,6 +843,11 @@ pub struct CasperShardConf {
     /// When enabled, uses safe reachability-based GC (required for multi-parent mode).
     /// When disabled (default), mergeable data is retained.
     pub enable_mergeable_channel_gc: bool,
+    pub rejection_search_cap_from_height: Option<i64>,
+    pub rejection_search_group_branch_cap: usize,
+    pub v6_order_then_execute: bool,
+    pub v6_retained_records: usize,
+    pub v6_conservation_audit_interval: u64,
     /// Depth buffer for mergeable channels garbage collection.
     /// Additional safety margin beyond max-parent-depth before deleting data.
     pub mergeable_channels_gc_depth_buffer: i32,
@@ -726,12 +856,14 @@ pub struct CasperShardConf {
     /// horizon and predicate; requires `enable_mergeable_channel_gc = true`.
     pub enable_block_store_gc: bool,
     /// Mark-and-sweep the `rspace/history` radix-trie LMDB env, deleting
-    /// nodes no retained state root can reach. Issue #923, Option D.
-    /// Default off: enabling mutates the trie-node store, and the sweep's
-    /// correctness envelope assumes a stable `compute_forward_horizon_roots`
-    /// enumeration — a soak run should confirm no `UnknownRootError`
-    /// regressions before flipping on by default. File does not shrink
-    /// after sweeping (LMDB holds freed pages for reuse).
+    /// nodes no retained state root can reach. Issue #923, Option D; #1061
+    /// fixed the LFB-bound walk and the writer-vs-sweep race. Default off:
+    /// enabling mutates the trie-node store, and the sweep's correctness
+    /// envelope assumes a stable `compute_gc_retention_roots` enumeration
+    /// combined with the rspace `PruneGuard`'s pinned-roots LRU — a soak
+    /// run should confirm no `MissingNode` regressions before flipping on
+    /// by default. File does not shrink after sweeping (LMDB holds freed
+    /// pages for reuse).
     pub enable_history_pruning: bool,
     pub synchrony_recovery_stall_window: Duration,
     pub synchrony_recovery_cooldown: Duration,
@@ -740,6 +872,8 @@ pub struct CasperShardConf {
     pub synchrony_finalized_baseline_max_distance: u64,
     pub max_user_deploys_per_block: u32,
     pub deploy_admission: DeployPoolLimits,
+    pub v6_execution_lag_threshold: u64,
+    pub v6_fallback_distance: usize,
     /// Native token metadata baked into the TokenMetadata contract at genesis.
     /// Present on every node (joiner, validator, ceremony master, observer, standalone)
     /// so each path can log the effective values at startup.
@@ -751,6 +885,13 @@ pub struct CasperShardConf {
     /// no conf key feeds it. Distinct from the `runtime_manager`'s own
     /// 256-entry validator-key cache.
     pub active_validators_cache_max_entries: usize,
+    pub finalizer_oracle_cache_bounds: OracleCacheBounds,
+    pub finalizer_timeout_reruns: u32,
+    pub finalizer_derivation_budget: Duration,
+    pub finalizer_step_backstop: Duration,
+    pub finalizer_cursor_max_invalidations: u32,
+    pub deploy_pool_blocks_of_backlog: usize,
+    pub proposal_pacing_floor_distance: i64,
 }
 
 impl CasperShardConf {
@@ -775,9 +916,16 @@ impl CasperShardConf {
             epoch_length: 0,
             quarantine_length: 0,
             min_phlo_price: (0).into(),
+            max_phlo_limit: i64::MAX,
             deploy_heartbeat_wake_enabled: false,
             disable_validator_progress_check: false,
             enable_mergeable_channel_gc: false,
+            rejection_search_cap_from_height: None,
+            rejection_search_group_branch_cap: REJECTION_SEARCH_GROUP_BRANCH_CAP_DEFAULT,
+            v6_order_then_execute: false,
+            v6_retained_records: V6_RETAINED_RECORDS_DEFAULT,
+            v6_conservation_audit_interval:
+                crate::rust::v6::conservation::CONSERVATION_AUDIT_INTERVAL_DEFAULT,
             mergeable_channels_gc_depth_buffer: 10,
             enable_block_store_gc: false,
             enable_history_pruning: false,
@@ -788,10 +936,19 @@ impl CasperShardConf {
             synchrony_finalized_baseline_max_distance: 2048,
             max_user_deploys_per_block: 128,
             deploy_admission: DeployPoolLimits::default(),
+            v6_execution_lag_threshold: crate::rust::v6::lag::DEFAULT_LAG_THRESHOLD,
+            v6_fallback_distance: crate::rust::v6::core::DEFAULT_FALLBACK_DISTANCE,
             native_token_name: "F1R3CAP".to_string(),
             native_token_symbol: "F1R3".to_string(),
             native_token_decimals: 8,
             active_validators_cache_max_entries: ACTIVE_VALIDATORS_CACHE_MAX_ENTRIES_DEFAULT,
+            finalizer_oracle_cache_bounds: FINALIZER_ORACLE_CACHE_BOUNDS_DEFAULT,
+            finalizer_timeout_reruns: FINALIZER_TIMEOUT_RERUNS_DEFAULT,
+            finalizer_derivation_budget: FINALIZER_DERIVATION_BUDGET_DEFAULT,
+            finalizer_step_backstop: FINALIZER_STEP_BACKSTOP_DEFAULT,
+            finalizer_cursor_max_invalidations: FINALIZER_CURSOR_MAX_INVALIDATIONS_DEFAULT,
+            deploy_pool_blocks_of_backlog: DEPLOY_POOL_BLOCKS_OF_BACKLOG_DEFAULT,
+            proposal_pacing_floor_distance: PROPOSAL_PACING_FLOOR_DISTANCE_DEFAULT,
         }
     }
 }

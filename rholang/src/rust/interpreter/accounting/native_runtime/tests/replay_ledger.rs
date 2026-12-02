@@ -18,6 +18,9 @@ fn replay_fixture() -> NativeOperationReplay {
     for index in 0..4 {
         let start = attempts.len();
         attempts.push(NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(index, NativeAttemptStage::ProduceIntroduction),
             observation: observation(
                 index as u8,
@@ -49,9 +52,14 @@ fn replay_fixture() -> NativeOperationReplay {
                     peeks: Arc::from([]),
                     repetitions: Arc::from([(source, 0)]),
                 }),
-                observation: NativeObservationLink::Attempt(attempts.len()),
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+                // observation: NativeObservationLink::Attempt(attempts.len()),
+                observation: Some(NativeObservationLink::Attempt(attempts.len())),
             });
             attempts.push(NativeBudgetAttempt {
+                // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+                scope: None,
+                firing: None,
                 occurrence: occurrence(index, NativeAttemptStage::Comm),
                 observation: observation(
                     index as u8,
@@ -81,6 +89,9 @@ fn replay_fixture() -> NativeOperationReplay {
         paths: fixture_paths(),
         // Added by G3 (DR-135, S4).
         owner_table: Arc::from([]),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+        limit: None,
+        budget_v5: true,
     };
     let log = events(&rows);
     bind(&recording, rows.into(), log)
@@ -168,10 +179,14 @@ fn every_slot_including_denials_must_complete_exactly_once() {
             Err(NativeReplayError::Incomplete)
         ));
         publish_slot(&replay, slot);
-        assert!(matches!(
-            reserve_slot(&replay, slot),
-            Err(NativeReplayError::Unavailable)
-        ));
+        // Changed by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended): the test reads
+        // the slot state. A probe reservation of the completed slot is a live operation without a
+        // row, which marks the replay and fails the completion checks. It was:
+        // assert!(matches!(
+        //     reserve_slot(&replay, slot),
+        //     Err(NativeReplayError::Unavailable)
+        // ));
+        assert!(replay.slot_completed(slot), "slot {slot} is completed");
     }
     replay.check_complete().unwrap();
 }
@@ -214,6 +229,9 @@ fn single_footprint_fixture(footprint: Vec<Arc<[u8]>>) -> NativeOperationReplay 
     let recording = NativeBudgetRecording {
         session: [0; 32],
         attempts: Arc::from([NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(0, NativeAttemptStage::ProduceIntroduction),
             observation: observation(0, AuthorityByteEventKind::ProduceIntroduction, 1),
             granted: true,
@@ -227,6 +245,9 @@ fn single_footprint_fixture(footprint: Vec<Arc<[u8]>>) -> NativeOperationReplay 
         paths: fixture_paths(),
         // Added by G3 (DR-135, S4).
         owner_table: Arc::from([]),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+        limit: None,
+        budget_v5: true,
     };
     let mut row = operation(0, 0, 1, NativeObservationLink::Attempt(0));
     row.footprint = footprint.into();
@@ -617,6 +638,9 @@ fn empty_replay_is_complete_and_supports_root_checkpoint() {
         paths: fixture_paths(),
         // Added by G3 (DR-135, S4).
         owner_table: Arc::from([]),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+        limit: None,
+        budget_v5: true,
     };
     let replay = bind(&recording, Arc::from([]), Vec::new())
         .unwrap()
@@ -686,14 +710,25 @@ fn independent_publications_can_finish_in_reverse_reservation_order() {
     let prefix = replay.checkpoint().unwrap();
     publish_slot(&replay, 2);
     replay.restore(&prefix).unwrap();
-    assert!(matches!(
-        reserve_slot(&replay, 0),
-        Err(NativeReplayError::Unavailable)
-    ));
-    assert!(matches!(
-        reserve_slot(&replay, 1),
-        Err(NativeReplayError::Unavailable)
-    ));
+    // Changed by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended): the test reads the
+    // slot state. A probe reservation of a completed slot is a live operation without a row, which
+    // marks the replay, and the mark stays set across the restore below. It was:
+    // assert!(matches!(
+    //     reserve_slot(&replay, 0),
+    //     Err(NativeReplayError::Unavailable)
+    // ));
+    // assert!(matches!(
+    //     reserve_slot(&replay, 1),
+    //     Err(NativeReplayError::Unavailable)
+    // ));
+    assert!(
+        replay.slot_completed(0),
+        "slot 0 is completed in the prefix"
+    );
+    assert!(
+        replay.slot_completed(1),
+        "slot 1 is completed in the prefix"
+    );
     drop(reserve_slot(&replay, 2).unwrap());
     replay.restore(&root).unwrap();
     for slot in 0..4 {
@@ -834,6 +869,9 @@ const P2_SOURCES: u8 = 6;
 fn source_chain_fixture(sources: &[u8]) -> (NativeOperationReplay, NativeBudgetRecording) {
     let attempts: Vec<_> = (0..sources.len())
         .map(|id| NativeBudgetAttempt {
+            // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+            scope: None,
+            firing: None,
             occurrence: occurrence(id as u64, NativeAttemptStage::ProduceIntroduction),
             observation: observation(id as u8, AuthorityByteEventKind::ProduceIntroduction, 1),
             granted: true,
@@ -868,6 +906,9 @@ fn source_chain_fixture(sources: &[u8]) -> (NativeOperationReplay, NativeBudgetR
         paths: fixture_paths(),
         // Added by G3 (DR-135, S4).
         owner_table: Arc::from([]),
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+        limit: None,
+        budget_v5: true,
     };
     let replay = bind(&recording, rows.into(), log)
         .expect("the generated journal binds")
@@ -1026,10 +1067,31 @@ proptest! {
                 }
                 _ => (),
             }
+            // Changed by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended; the check of a
+            // completed slot): the test reads the state of a completed slot. A probe reservation of a
+            // completed slot is a live operation without a row, which marks the replay and fails the
+            // completion checks. An open slot is reserved as before. It was:
+            // for check_slot in 0..4 {
+            //     let ticket = reserve_slot(&replay, check_slot);
+            //     prop_assert_eq!(ticket.is_ok(), !completed.iter().any(|entry| entry.0 == check_slot));
+            //     drop(ticket);
+            // }
             for check_slot in 0..4 {
-                let ticket = reserve_slot(&replay, check_slot);
-                prop_assert_eq!(ticket.is_ok(), !completed.iter().any(|entry| entry.0 == check_slot));
-                drop(ticket);
+                match completed.iter().any(|entry| entry.0 == check_slot) {
+                    true => {
+                        prop_assert!(replay.slot_completed(check_slot), "slot {} is completed", check_slot);
+                    }
+                    false => {
+                        let ticket = reserve_slot(&replay, check_slot);
+                        prop_assert!(
+                            ticket.is_ok(),
+                            "open slot {} met {:?}",
+                            check_slot,
+                            ticket.as_ref().err()
+                        );
+                        drop(ticket);
+                    }
+                }
             }
             prop_assert_eq!(replay.check_complete().is_ok(), completed.len() == 4);
             let expected_usage: u64 = completed.iter().map(|entry| [1, 4, 0, 4][entry.0]).sum();

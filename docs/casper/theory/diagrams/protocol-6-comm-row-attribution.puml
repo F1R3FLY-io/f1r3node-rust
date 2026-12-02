@@ -1,0 +1,103 @@
+' The attribution of one COMM row (DR-139 item 14, design C+). comm_authority
+' merges the resolved seals of the continuation and of the data. Collapse (iii)
+' keeps one own-origin region for each single owner. The guard asks whether a
+' region of the continuation seal has units. When it holds, the data-only mask
+' sets the bit of each data-seal region outside the continuation seal, at its
+' position after the rekey. Play records the mask, replay computes it again,
+' and the helper pays decides each pair of a measure and a region for every
+' reader.
+'
+' Source of truth: docs/casper/theory/cost-accounting-impl/protocol-6-execution-meter.md
+' Palette: the COMM = process lilac · collapse (iii) = control amber ·
+'   guard and mask = gate teal · record and replay = supply blue ·
+'   readers = pool green · no mask = note grey · replay difference = reject red
+' Render:  ./render.sh protocol-6-comm-row-attribution.puml
+
+@startuml protocol-6-comm-row-attribution
+!include palette.iuml
+$ca_base_skin()
+skinparam ActivityBorderColor #333333
+skinparam ActivityDiamondBorderColor #333333
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ArrowColor $ca_neutral
+skinparam SwimlaneBorderColor #666666
+skinparam maxMessageSize 320
+title The attribution of one COMM row (DR-139 item 14)
+
+|$ca_process|The COMM (comm_authority)|
+start
+:the seal of the continuation and the seal of each datum,
+each resolved for system residue (resolved_seal);
+:merge_canonical: one authority,
+its regions in identity order;
+
+|$ca_control|Collapse (iii)|
+:for each own-origin region (has_origin_identity
+with the running deploy id) whose owner is single:
+keep one region for each owner. Keep the region
+of the continuation seal when the owner has one
+there, else the region with the lowest identity;
+
+|$ca_gate|Guard and mask|
+:<latex>\mathcal{C}</latex>: the regions of the continuation seal.
+<latex>\mathcal{D}</latex>: the data-seal regions outside <latex>\mathcal{C}</latex>
+that the collapse keeps;
+:the guard <latex>g</latex>: some region of <latex>\mathcal{C}</latex> has units above 0
+(signature_leaf_units);
+:rekey: each persistent region takes a fresh identity
+from its identity and the occurrence of the COMM;
+if (<latex>g</latex> holds and <latex>\mathcal{D}</latex> is not empty?) then (yes)
+  :<latex>M</latex>: set the bit of each region of <latex>\mathcal{D}</latex>
+  at its position after the rekey (rekeyed_key),
+  least significant bit first; <<$ca_gate>>
+else (no)
+  :<latex>M</latex> is empty: every region of the row
+  pays every measure, as in the base; <<$ca_note_grey>>
+endif
+
+|$ca_supply|Record and replay|
+if (the role?) then (play)
+  :observe_comm passes <latex>M</latex> to reserve_comm_authority_canonical.
+  write_observation writes <latex>M</latex> after the legacy amount
+  (budget V5: an 8-byte length and the bytes).
+  observation_bytes counts <latex>8 + |M|</latex>; <<$ca_supply>>
+else (replay)
+  :replay computes <latex>M</latex> again and compares the observation
+  with the recorded attempt (the derived equality);
+  if (the observations are equal?) then (yes)
+  else (no)
+    :NativeBudgetTraceError::Observation:
+    the replay fails; <<$ca_rejectfill>>
+    stop
+  endif
+endif
+
+|$ca_pool|Readers (pays)|
+:pays(<latex>\mu</latex>, <latex>i</latex>): the Compute quantity always pays.
+Any other measure pays only when bit <latex>i</latex> of <latex>M</latex> is clear;
+:occurrences and indexed_occurrences both filter through pays.
+prepare, the owner charge, the share sums, native_kappa,
+client_usage, the located demands and the acquisition
+read the same pairs, so native = client + owner holds exactly; <<$ca_pool>>
+stop
+
+legend bottom
+  |= colour |= meaning |
+  |<$ca_process>| the seals of the COMM and their merge |
+  |<$ca_control>| collapse (iii) of the own-origin regions |
+  |<$ca_gate>| the guard and the data-only mask |
+  |<$ca_supply>| the record of the mask in play, and its check in replay |
+  |<$ca_pool>| the readers of the filtered pairs |
+  |<$ca_note_grey>| a row with no mask |
+  |<$ca_rejectfill>| a replay difference |
+
+  |= symbol |= meaning |
+  | <latex>\mathcal{C}</latex> | the continuation side: the regions of the continuation seal |
+  | <latex>\mathcal{D}</latex> | the data side: the data-seal regions outside <latex>\mathcal{C}</latex> that the collapse keeps |
+  | <latex>g</latex> | the guard: some region of <latex>\mathcal{C}</latex> has units above 0 |
+  | <latex>M</latex> | the data-only mask of the row, one bit for each region position |
+  | <latex>\mu</latex>, <latex>i</latex> | a measure of the row, and the position of a region in its authority |
+  | own-origin | a region whose identity recomputes under identity (i) with the running deploy id |
+endlegend
+
+@enduml

@@ -9,9 +9,11 @@ use axum::routing::{get, post};
 use axum::Router;
 use futures::{SinkExt, StreamExt, TryStreamExt};
 use metrics_exporter_prometheus::PrometheusHandle;
-// Changed by the dev merge of 2026-11-18 (DR-138 item 18).
-// use models::rust::deploy_request::DeployRequest;
-use models::rust::deploy_request::{DeployRequest, OfferedDeployRequest};
+// Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+// 2026-11-29): the queue takes offers only; the body-only `DeployRequest` served the retired routes
+// `/api/deploy` and `/api/v1/deploy`. It was:
+// git show 14b867d52:deploy-queue/src/http.rs | sed -n '12,14p'
+use models::rust::deploy_request::OfferedDeployRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
@@ -48,8 +50,11 @@ pub struct HttpState {
 
 pub fn router(state: HttpState) -> Router {
     Router::new()
-        .route("/api/deploy", post(deploy_handler))
-        .route("/api/v1/deploy", post(deploy_handler))
+        // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+        // 2026-11-29): the body-only routes `/api/deploy` and `/api/v1/deploy`, as on the node.
+        // Their handler could only refuse: `QueuedDeploy::from_deploy_request` refused every
+        // body-only deploy. Restore:
+        // git show 14b867d52:deploy-queue/src/http.rs | sed -n '51,52p'
         // Added by the dev merge of 2026-11-18 (DR-138 item 18): the node's
         // offered-funded routes.
         .route("/api/deploy/offered", post(offered_deploy_handler))
@@ -81,35 +86,9 @@ fn intake_error_response(error: IntakeError) -> Response {
     response
 }
 
-/// Takes a deploy in the node's `/api/deploy` shape and answers as the node
-/// would: the deploy id on success, the node's error envelope otherwise.
-async fn deploy_handler(State(state): State<HttpState>, body: Bytes) -> Response {
-    let request: DeployRequest = match serde_json::from_slice(&body) {
-        Ok(request) => request,
-        Err(e) => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                "invalid_request_body",
-                e.to_string(),
-            )
-        }
-    };
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 18): the node refuses
-    // a body-only deploy once its signature verifies (DR-134), and so does the
-    // queue, with the node's answer.
-    // let deploy = match request.to_signed() {
-    //     Ok(deploy) => deploy,
-    //     Err(e) => return intake_error_response(IntakeError::IllegalArgument(e.to_string())),
-    // };
-    // match state.engine.intake(deploy).await {
-    //     Ok(sig) => Json(format!("Success!\nDeployId is: {}", hex::encode(sig))).into_response(),
-    //     Err(e) => intake_error_response(e),
-    // }
-    match QueuedDeploy::from_deploy_request(&request) {
-        Ok(deploy) => intake_answer(state.engine.intake(deploy).await),
-        Err(e) => intake_error_response(e),
-    }
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+// 2026-11-29): `deploy_handler`, the handler of the retired body-only routes. Restore:
+// git show 14b867d52:deploy-queue/src/http.rs | sed -n '84,112p'
 
 /// Added by the dev merge of 2026-11-18 (DR-138 item 18): takes an
 /// offered-funded deploy in the node's `/api/deploy/offered` shape and answers

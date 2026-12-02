@@ -31,8 +31,14 @@ fn calculate_unforgeable_name(deploy: &DeployEnvelope) -> String {
 
 #[tokio::test]
 async fn our_build_system_should_allow_import_of_rholang_sources_into_scala_code() {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P7): the charge and
+    // the effect of the deploy are in the record of its block, and the node alone fixes a record only
+    // when the genesis bonds one validator (window fix F22). It was
+    // `.build_genesis_with_parameters(None)`.
     let genesis = GenesisBuilder::new()
-        .build_genesis_with_parameters(None)
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1)),
+        ))
         .await
         .expect("Failed to build genesis");
 
@@ -81,7 +87,24 @@ in {
     // uint64 field left out, adds 34 bytes, and a price below 128 adds 32 bytes. The measured phlo
     // grows from 199_154 to 207_348 (measured on 2026-11-24).
     // assert_eq!(signed_block.body.deploys[0].cost().cost, 199_154);
-    assert_eq!(signed_block.body.deploys[0].cost().cost, 207_348);
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P7): the body entry
+    // of an offer is always ordered, with cost 0 (OfferedProcessedDeploy::ordered), and the record
+    // entry holds the COMM and stored-byte phlo of the run (v6_network::executed_entry). It was
+    // `assert_eq!(signed_block.body.deploys[0].cost().cost, 207_348);`.
+    let executed = crate::helper::v6_network::executed_entry(
+        std::slice::from_mut(&mut node),
+        &signed_block.block_hash,
+        deploy.sig.as_ref(),
+    )
+    .await;
+    assert_eq!(
+        executed.outcome,
+        casper::rust::v6::block_record::EnvelopeOutcome::Completed
+    );
+    // Changed by the ca-canary merge of 2026-11-25 (decision O-3, calibration): the pin is the
+    // measured COMM and stored-byte phlo of the record entry on protocol 6, 174,429. It was:
+    // assert_eq!(executed.comm_phlo + executed.byte_phlo, 207_348);
+    assert_eq!(executed.comm_phlo + executed.byte_phlo, 174_429);
 
     let expected_timestamp = signed_block.header.timestamp;
     let expected = format!(
@@ -89,11 +112,24 @@ in {
         expected_timestamp
     );
 
-    let data = rspace_util::get_data_at_private_channel(
-        &signed_block,
-        // Changed by DR-134 (DR-66 item 1).
-        // &calculate_unforgeable_name(deploy.data.time_stamp),
-        &calculate_unforgeable_name(&deploy.envelope),
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P7): the read is at
+    // the post-state root of the block's record. It was:
+    // let data = rspace_util::get_data_at_private_channel(
+    //     &signed_block,
+    //     // Changed by DR-134 (DR-66 item 1).
+    //     // &calculate_unforgeable_name(deploy.data.time_stamp),
+    //     &calculate_unforgeable_name(&deploy.envelope),
+    //     &node.runtime_manager,
+    // )
+    // .await;
+    let block_root = crate::helper::v6_network::record_post_root(
+        std::slice::from_mut(&mut node),
+        &signed_block.block_hash,
+    )
+    .await;
+    let data = rspace_util::get_data_at(
+        &block_root,
+        &crate::helper::v6_network::private_channel(&calculate_unforgeable_name(&deploy.envelope)),
         &node.runtime_manager,
     )
     .await;

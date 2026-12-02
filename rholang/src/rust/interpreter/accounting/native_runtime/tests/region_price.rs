@@ -17,6 +17,7 @@ use super::*;
 use crate::rust::interpreter::accounting::authority::{is_unit_cost_signature, stored_price};
 use crate::rust::interpreter::rho_runtime::RhoRuntime;
 use crate::rust::interpreter::test_utils::resources::create_runtimes;
+use crate::rust::interpreter::test_utils::signers::cosigned_by_source_seals;
 
 /// The term covers the four places where a run creates a region: the region
 /// that an unsigned send and receive open, the region of a signed term, the
@@ -39,9 +40,16 @@ async fn region_prices(price: u64) -> (Vec<U256>, Vec<U256>) {
     let mut manager = InMemoryStoreManager::new();
     let stores = manager.r_space_stores().await.expect("in-memory stores");
     let (mut runtime, _, _) = create_runtimes(stores, false, &mut Vec::new()).await;
-    runtime
-        .cost
-        .set_deploy_signature_funded(b"g3-region-price", Sig::Ground(vec![9]));
+    // Changed by the ca-canary merge of 2026-11-25 (F:307): a seal may name
+    // only a signer of the running deployment, so the deployment is co-signed
+    // by `signer` and `binder`. It was:
+    // runtime
+    //     .cost
+    //     .set_deploy_signature_funded(b"g3-region-price", Sig::Ground(vec![9]));
+    runtime.cost.set_deploy_signature_funded(
+        b"g3-region-price",
+        cosigned_by_source_seals(&Sig::Ground(vec![9]), TERM),
+    );
     let evaluation = runtime
         .evaluate_with_native_phlo(
             TERM,

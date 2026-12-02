@@ -34,8 +34,12 @@ pub struct EnvelopeRejection {
     pub reason: String,
 }
 
+// Changed by the ca-canary merge of 2026-11-25 (A4 G10): the bounds are
+// ca-canary's configured `offer_rejection_log_capacity` and
+// `offer_rejection_reason_bytes`. A capacity of zero turns the log off.
 struct EnvelopeRejectionEntries {
     capacity: usize,
+    reason_bytes: usize,
     order: VecDeque<DeployIdV6>,
     entries: HashMap<DeployIdV6, EnvelopeRejection>,
 }
@@ -44,8 +48,17 @@ impl EnvelopeRejectionEntries {
     fn with_capacity(capacity: usize) -> Self {
         Self {
             capacity,
+            reason_bytes: MAX_ENVELOPE_REJECTION_REASON_BYTES,
             order: VecDeque::new(),
             entries: HashMap::new(),
+        }
+    }
+
+    fn evict_to_capacity(&mut self) {
+        while self.order.len() > self.capacity {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            }
         }
     }
 }
@@ -65,24 +78,51 @@ impl EnvelopeRejectionLog {
         )))
     }
 
+    fn set_bounds(&self, capacity: usize, reason_bytes: usize) {
+        let mut log = self.0.lock();
+        log.capacity = capacity;
+        log.reason_bytes = reason_bytes;
+        log.evict_to_capacity();
+    }
+
+    // Changed by the ca-canary merge of 2026-11-25 (A4 G10): the bounds are
+    // read under the lock, because `set_bounds` can change them.
+    // fn record(&self, mut rejection: EnvelopeRejection) {
+    //     if rejection.reason.len() > MAX_ENVELOPE_REJECTION_REASON_BYTES {
+    //         let mut end = MAX_ENVELOPE_REJECTION_REASON_BYTES;
+    //         while !rejection.reason.is_char_boundary(end) {
+    //             end -= 1;
+    //         }
+    //         rejection.reason.truncate(end);
+    //     }
+    //     let deploy_id = rejection.deploy_id;
+    //     let mut log = self.0.lock();
+    //     if log.entries.insert(deploy_id, rejection).is_none() {
+    //         log.order.push_back(deploy_id);
+    //     }
+    //     while log.order.len() > log.capacity {
+    //         if let Some(oldest) = log.order.pop_front() {
+    //             log.entries.remove(&oldest);
+    //         }
+    //     }
+    // }
     fn record(&self, mut rejection: EnvelopeRejection) {
-        if rejection.reason.len() > MAX_ENVELOPE_REJECTION_REASON_BYTES {
-            let mut end = MAX_ENVELOPE_REJECTION_REASON_BYTES;
+        let mut log = self.0.lock();
+        if log.capacity == 0 {
+            return;
+        }
+        if rejection.reason.len() > log.reason_bytes {
+            let mut end = log.reason_bytes;
             while !rejection.reason.is_char_boundary(end) {
                 end -= 1;
             }
             rejection.reason.truncate(end);
         }
         let deploy_id = rejection.deploy_id;
-        let mut log = self.0.lock();
         if log.entries.insert(deploy_id, rejection).is_none() {
             log.order.push_back(deploy_id);
         }
-        while log.order.len() > log.capacity {
-            if let Some(oldest) = log.order.pop_front() {
-                log.entries.remove(&oldest);
-            }
-        }
+        log.evict_to_capacity();
     }
 
     fn get(&self, deploy_id: &DeployIdV6) -> Option<EnvelopeRejection> {
@@ -182,7 +222,10 @@ impl DeployPoolLimits {
 pub trait DeployStoreName {
     const NAME: &'static str;
     const QUARANTINE_NAME: &'static str;
-    const ENVELOPE_NAME: &'static str;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): only a
+    // store with an envelope table names one; the rejected-deploy buffer has none. It was:
+    // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '185,185p'
+    const ENVELOPE_NAME: Option<&'static str> = None;
     // Added by the dev merge of 2026-11-18 (DR-138, P-SEED): dev's seed store.
     const SEEDS_NAME: &'static str;
     const SIZE_WARNING_THRESHOLD: Option<usize> = None;
@@ -193,7 +236,10 @@ pub struct DeployStorageName;
 
 impl DeployStoreName for DeployStorageName {
     const NAME: &'static str = DEPLOY_STORAGE_DB;
-    const ENVELOPE_NAME: &'static str = "deploy_envelope_storage";
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // deploy storage is the store with an envelope table. It was:
+    // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '196,196p'
+    const ENVELOPE_NAME: Option<&'static str> = Some("deploy_envelope_storage");
     const QUARANTINE_NAME: &'static str = DEPLOY_STORAGE_QUARANTINE_DB;
     const SEEDS_NAME: &'static str = DEPLOY_STORAGE_SEEDS_DB;
 }
@@ -203,7 +249,10 @@ pub struct RejectedDeployBufferName;
 
 impl DeployStoreName for RejectedDeployBufferName {
     const NAME: &'static str = REJECTED_DEPLOY_BUFFER_DB;
-    const ENVELOPE_NAME: &'static str = "rejected_envelope_buffer";
+    // Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // envelope table of the rejected-deploy buffer. Offered recovery was its only writer and reader
+    // and retires; the buffer keeps the tables of 3c5d4fe4c. Restore:
+    // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '206,206p'
     const QUARANTINE_NAME: &'static str = REJECTED_DEPLOY_BUFFER_QUARANTINE_DB;
     const SEEDS_NAME: &'static str = REJECTED_DEPLOY_BUFFER_SEEDS_DB;
     const SIZE_WARNING_THRESHOLD: Option<usize> = Some(1_000);
@@ -220,7 +269,10 @@ impl DeployStoreName for RejectedDeployBufferName {
 pub struct KeyValueDeployStore<N: DeployStoreName> {
     pub store: KeyValueTypedStoreImpl<ByteString, Signed<DeployData>>,
     quarantine: DeployRecordQuarantine,
-    pub envelope_store: KeyValueTypedStoreImpl<ByteString, StoredDeployEnvelope>,
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): `None`
+    // for a store without an envelope table. It was:
+    // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '223,223p'
+    pub envelope_store: Option<KeyValueTypedStoreImpl<ByteString, StoredDeployEnvelope>>,
     pub envelope_rejections: EnvelopeRejectionLog,
     envelope_operations: Arc<parking_lot::Mutex<()>>,
     // Added by the dev merge of 2026-11-18 (DR-138, P-SEED): dev's seed store.
@@ -307,18 +359,33 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
     pub async fn new(kvm: &mut impl KeyValueStoreManager) -> Result<Self, KvStoreError> {
         let kv_store = kvm.store(N::NAME.to_string()).await?;
         let quarantine_kv_store = kvm.store(N::QUARANTINE_NAME.to_string()).await?;
-        let envelopes = kvm.store(N::ENVELOPE_NAME.to_string()).await?;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): a
+        // store opens an envelope table only when it names one. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '310,310p'
+        let envelopes = match N::ENVELOPE_NAME {
+            Some(name) => Some(kvm.store(name.to_string()).await?),
+            None => None,
+        };
         // Changed by the dev merge of 2026-11-18 (DR-138, P-SEED): dev's seed
         // store joins the branch's envelope store.
         // Self::from_stores(kv_store, quarantine_kv_store, envelopes)
         let seeds_kv_store = kvm.store(N::SEEDS_NAME.to_string()).await?;
-        Self::from_stores(kv_store, quarantine_kv_store, envelopes, seeds_kv_store)
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // shared constructor takes the envelope table when the store has one. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '315,315p'
+        Self::from_key_value_stores(kv_store, quarantine_kv_store, envelopes, seeds_kv_store)
     }
 
-    pub fn from_stores(
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // constructor that both stores share; the `from_stores` of each store names its tables. It was:
+    // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '318,318p'
+    fn from_key_value_stores(
         store: Arc<dyn KeyValueStore>,
         quarantine: Arc<dyn KeyValueStore>,
-        envelopes: Arc<dyn KeyValueStore>,
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // envelope table is optional. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '321,321p'
+        envelopes: Option<Arc<dyn KeyValueStore>>,
         // Added by the dev merge of 2026-11-18 (DR-138, P-SEED): dev's seed store.
         seeds: Arc<dyn KeyValueStore>,
     ) -> Result<Self, KvStoreError> {
@@ -334,7 +401,10 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
             // branch adds the envelope store.
             // quarantine: DeployRecordQuarantine::new(N::NAME, quarantine),
             quarantine,
-            envelope_store: KeyValueTypedStoreImpl::new(envelopes),
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+            // `None` without an envelope table. It was:
+            // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '337,337p'
+            envelope_store: envelopes.map(KeyValueTypedStoreImpl::new),
             envelope_rejections: EnvelopeRejectionLog::default(),
             envelope_operations: Arc::new(parking_lot::Mutex::new(())),
             seeds,
@@ -344,6 +414,28 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         storage.quarantine.restore_readable(&storage.store)?;
         storage.drop_claims_without_records()?;
         Ok(storage)
+    }
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the deploy
+// storage is the store with an envelope table: its constructor takes the table, and the envelope
+// writes are its methods alone. The rejected-deploy buffer has no envelope table.
+impl KeyValueDeployStorage {
+    pub fn from_stores(
+        store: Arc<dyn KeyValueStore>,
+        quarantine: Arc<dyn KeyValueStore>,
+        envelopes: Arc<dyn KeyValueStore>,
+        seeds: Arc<dyn KeyValueStore>,
+    ) -> Result<Self, KvStoreError> {
+        Self::from_key_value_stores(store, quarantine, Some(envelopes), seeds)
+    }
+
+    fn envelope_table(
+        &self,
+    ) -> Result<&KeyValueTypedStoreImpl<ByteString, StoredDeployEnvelope>, KvStoreError> {
+        self.envelope_store.as_ref().ok_or_else(|| {
+            KvStoreError::InvalidArgument("the deploy storage has no envelope table".to_string())
+        })
     }
 
     pub fn add_envelopes(&self, envelopes: &[DeployEnvelope]) -> Result<(), KvStoreError> {
@@ -368,7 +460,10 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
             .map(|(key, value)| (key.clone(), value.len() as u64))
             .collect();
         let mut sizes = self.sizes()?;
-        self.envelope_store.raw_store().put(entries)?;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // envelope table of the deploy storage. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '371,371p'
+        self.envelope_table()?.raw_store().put(entries)?;
         for (key, len) in sized {
             sizes.insert(key, len);
         }
@@ -385,13 +480,32 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
     ) -> Result<(BitVector, BitVector), KvStoreError> {
         let stored =
             StoredDeployEnvelope::new(envelope).map_err(KvStoreError::SerializationError)?;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // envelope table of the deploy storage. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '388,392p'
+        let envelope_store = self.envelope_table()?;
         Ok((
-            self.envelope_store
-                .encode_key(&deploy_id.as_ref().to_vec())?,
-            self.envelope_store.encode_value(&stored)?,
+            envelope_store.encode_key(&deploy_id.as_ref().to_vec())?,
+            envelope_store.encode_value(&stored)?,
         ))
     }
+}
 
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+// rejected-deploy buffer opens the stores of 3c5d4fe4c, without an envelope table.
+impl KeyValueRejectedDeployBuffer {
+    pub fn from_stores(
+        store: Arc<dyn KeyValueStore>,
+        quarantine: Arc<dyn KeyValueStore>,
+        seeds: Arc<dyn KeyValueStore>,
+    ) -> Result<Self, KvStoreError> {
+        Self::from_key_value_stores(store, quarantine, None, seeds)
+    }
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the methods of
+// both stores continue.
+impl<N: DeployStoreName> KeyValueDeployStore<N> {
     pub fn get_by_sig(&self, sig: &[u8]) -> Result<Option<Signed<DeployData>>, KvStoreError> {
         let key: ByteString = sig.to_vec();
         let results = self.store.get(&vec![key])?;
@@ -481,12 +595,17 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         sizes.load(&self.store)?;
         if !self.envelopes_counted.load(Ordering::Relaxed) {
             let mut rows = Vec::new();
-            self.envelope_store
-                .raw_store()
-                .iterate_while(&mut |key, value| {
-                    rows.push((key, value.len() as u64));
-                    Ok(true)
-                })?;
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+            // the envelope rows of a store with an envelope table. It was:
+            // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '484,489p'
+            if let Some(envelope_store) = &self.envelope_store {
+                envelope_store
+                    .raw_store()
+                    .iterate_while(&mut |key, value| {
+                        rows.push((key, value.len() as u64));
+                        Ok(true)
+                    })?;
+            }
             for (key, len) in rows {
                 sizes.insert(key, len);
             }
@@ -693,14 +812,24 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
     }
 
     pub fn contains_envelope_id(&self, deploy_id: &DeployIdV6) -> Result<bool, KvStoreError> {
-        Ok(self
-            .envelope_store
-            .contains(vec![deploy_id.as_ref().to_vec()])?
-            .into_iter()
-            .next()
-            .unwrap_or(false))
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): a
+        // store without an envelope table holds no envelope. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '696,701p'
+        match &self.envelope_store {
+            Some(envelope_store) => Ok(envelope_store
+                .contains(vec![deploy_id.as_ref().to_vec()])?
+                .into_iter()
+                .next()
+                .unwrap_or(false)),
+            None => Ok(false),
+        }
     }
+}
 
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the envelope
+// admission, quarantine and rejection log of the deploy storage, the store with an envelope table.
+// The rejection log is the deploy storage's alone in 3c5d4fe4c too.
+impl KeyValueDeployStorage {
     // Changed by the dev merge of 2026-11-18 (DR-138, P-POOL): the unchecked
     // insert charges dev's pool totals, as dev's `add_prepared_if_absent`
     // does, through the checked insert with no limit.
@@ -770,7 +899,10 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         let _operation = self.envelope_operations.lock();
         {
             let mut sizes = self.sizes()?;
-            let store = self.envelope_store.raw_store();
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+            // the envelope table of the deploy storage. It was:
+            // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '773,773p'
+            let store = self.envelope_table()?.raw_store();
             if let [true] = store.contains(&vec![envelope.key.clone()])?.as_slice() {
                 return Ok(EnvelopeInsertResult::AlreadyPresent);
             }
@@ -799,7 +931,22 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         self.envelope_rejections.get(deploy_id)
     }
 
+    // Added by the ca-canary merge of 2026-11-25 (A4 G10): ca-canary's
+    // configured rejection-log bounds apply to the envelope rejection log.
+    pub fn set_rejection_log_bounds(&self, capacity: usize, reason_bytes: usize) {
+        self.envelope_rejections.set_bounds(capacity, reason_bytes)
+    }
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the methods of
+// both stores continue.
+impl<N: DeployStoreName> KeyValueDeployStore<N> {
     pub fn remove_envelope_by_id(&self, deploy_id: &DeployIdV6) -> Result<bool, KvStoreError> {
+        // Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): a
+        // store without an envelope table holds no envelope to remove.
+        let Some(envelope_store) = &self.envelope_store else {
+            return Ok(false);
+        };
         let key: ByteString = deploy_id.as_ref().to_vec();
         // Changed by the dev merge of 2026-11-18 (DR-138, P-POOL): the deletion
         // releases the row's charge in dev's pool totals, as dev's
@@ -809,9 +956,12 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         //     .raw_store()
         //     .delete(vec![self.envelope_store.encode_key(&key)?])?
         //     > 0)
-        let key = self.envelope_store.encode_key(&key)?;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // envelope table of the store. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '812,814p'
+        let key = envelope_store.encode_key(&key)?;
         let mut sizes = self.sizes()?;
-        let removed = self.envelope_store.raw_store().delete(vec![key.clone()])?;
+        let removed = envelope_store.raw_store().delete(vec![key.clone()])?;
         sizes.remove(&key);
         Self::publish(&sizes);
         Ok(removed > 0)
@@ -829,12 +979,15 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         //     Ok(true)
         // })?;
         let mut sigs = self.quarantine.sigs(&self.store)?;
-        self.envelope_store
-            .raw_store()
-            .iterate_while(&mut |key, _| {
-                sigs.push(self.envelope_store.decode_key(&key)?);
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // envelope identities of a store with an envelope table. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '832,837p'
+        if let Some(envelope_store) = &self.envelope_store {
+            envelope_store.raw_store().iterate_while(&mut |key, _| {
+                sigs.push(envelope_store.decode_key(&key)?);
                 Ok(true)
             })?;
+        }
         Ok(sigs)
     }
 
@@ -922,7 +1075,23 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
 
     /// Check if the storage contains any pending deploys. O(1) time and space.
     pub fn non_empty(&self) -> Result<bool, KvStoreError> {
-        Ok(self.store.non_empty()? || self.envelope_store.non_empty()?)
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): a
+        // store without an envelope table checks its legacy table, as in 3c5d4fe4c. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '925,925p'
+        match &self.envelope_store {
+            Some(envelope_store) => Ok(self.store.non_empty()? || envelope_store.non_empty()?),
+            None => self.store.non_empty(),
+        }
+    }
+
+    // Changed by the ca-canary merge of 2026-11-25 (ruling 3): the pending
+    // count is the pool total, which counts the v6.1 envelope rows and the
+    // legacy rows. ca-canary counted the legacy rows only.
+    // pub fn pending_count(&self) -> Result<Option<usize>, KvStoreError> {
+    //     self.store.raw_store().entry_count()
+    // }
+    pub fn pending_count(&self) -> Result<Option<usize>, KvStoreError> {
+        Ok(Some(self.sizes()?.records()))
     }
 }
 
@@ -937,7 +1106,10 @@ impl KeyValueDeployStore<DeployStorageName> {
             .map(PendingDeployCandidate::Legacy)
             .collect::<Vec<_>>();
         let legacy_count = envelopes.len();
-        for (key, stored) in self.envelope_store.to_map()? {
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // envelope table of the deploy storage. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '940,940p'
+        for (key, stored) in self.envelope_table()?.to_map()? {
             let deploy_id = DeployIdV6::try_from(key.as_slice())
                 .map_err(|error| KvStoreError::SerializationError(error.to_string()))?;
             let envelope = stored
@@ -964,26 +1136,10 @@ impl KeyValueDeployStore<DeployStorageName> {
     }
 }
 
-impl KeyValueDeployStore<RejectedDeployBufferName> {
-    pub fn read_all_envelopes(
-        &self,
-        limits: DeployEnvelopeLimits,
-    ) -> Result<Vec<DeployEnvelope>, KvStoreError> {
-        let rows = self.envelope_store.to_map()?;
-        let mut envelopes = Vec::with_capacity(rows.len());
-        for (key, stored) in rows {
-            let deploy_id = DeployIdV6::try_from(key.as_slice())
-                .map_err(|error| KvStoreError::SerializationError(error.to_string()))?;
-            let envelope = stored
-                .decode(&DeployLookupId::V6(deploy_id), limits)
-                .map_err(KvStoreError::SerializationError)?;
-            envelopes.push(envelope);
-        }
-        envelopes
-            .sort_by(|left, right| left.identity().as_bytes().cmp(right.identity().as_bytes()));
-        Ok(envelopes)
-    }
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; decision Q8):
+// `read_all_envelopes` of the rejected-deploy buffer, which only offered recovery read
+// (interpreter_util.rs, block_creator.rs, block_admission.rs). Restore:
+// git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '967,987p'
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -1128,6 +1284,25 @@ pub(crate) mod tests {
         assert!(storage.contains_sig(&legacy.sig).unwrap());
     }
 
+    // Added by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+    // ported from the retired buffer test `an_envelope_stored_under_another_identity_fails_closed`
+    // (module `rejected_envelope_tests`). The pool reader decodes each row under its key, as the
+    // retired buffer reader did, so a row stored under another identity fails closed.
+    #[tokio::test]
+    async fn a_pool_envelope_stored_under_another_identity_fails_closed() {
+        let mut kvm = InMemoryStoreManager::new();
+        let storage = KeyValueDeployStorage::new(&mut kvm)
+            .await
+            .expect("the deploy pool opens");
+        let stored = StoredDeployEnvelope::new(&body_envelope()).expect("the envelope encodes");
+        storage
+            .envelope_table()
+            .expect("the deploy storage has an envelope table")
+            .put(vec![(vec![7; 32], stored)])
+            .expect("the row is written");
+        assert!(storage.read_all_envelopes(envelope_limits()).is_err());
+    }
+
     fn rejection(deploy_id: DeployIdV6, reason: &str) -> EnvelopeRejection {
         EnvelopeRejection {
             deploy_id,
@@ -1211,6 +1386,8 @@ pub(crate) mod tests {
     enum LogOperation {
         Record(u64, String),
         Clear(u64),
+        // Added by the ca-canary merge of 2026-11-25 (A4 G10).
+        SetBounds(usize, usize),
     }
 
     fn log_operation() -> impl proptest::strategy::Strategy<Value = LogOperation> {
@@ -1219,11 +1396,22 @@ pub(crate) mod tests {
             3 => (0u64..6, "[a-zé]{0,600}")
                 .prop_map(|(id, reason)| LogOperation::Record(id, reason)),
             1 => (0u64..6).prop_map(LogOperation::Clear),
+            1 => (0usize..5, prop_oneof![Just(MAX_ENVELOPE_REJECTION_REASON_BYTES), 0usize..64])
+                .prop_map(|(capacity, reason_bytes)| LogOperation::SetBounds(capacity, reason_bytes)),
         ]
     }
 
-    fn bounded_reason(reason: &str) -> String {
-        let mut end = reason.len().min(MAX_ENVELOPE_REJECTION_REASON_BYTES);
+    // Changed by the ca-canary merge of 2026-11-25 (A4 G10): the bound is a
+    // parameter, because `set_bounds` sets it.
+    // fn bounded_reason(reason: &str) -> String {
+    //     let mut end = reason.len().min(MAX_ENVELOPE_REJECTION_REASON_BYTES);
+    //     while !reason.is_char_boundary(end) {
+    //         end -= 1;
+    //     }
+    //     reason[..end].to_string()
+    // }
+    fn bounded_reason(reason: &str, reason_bytes: usize) -> String {
+        let mut end = reason.len().min(reason_bytes);
         while !reason.is_char_boundary(end) {
             end -= 1;
         }
@@ -1236,23 +1424,29 @@ pub(crate) mod tests {
         /// Extracted from `OfferedCandidateQuarantine.tla`: `LogBounded`,
         /// `LogDistinct`, `PendingNotLogged` (clear on readmission), and
         /// `QuarantineAppendsAndEvictsOldest`, checked against a reference
-        /// bounded FIFO.
+        /// bounded FIFO. The ca-canary merge of 2026-11-25 adds
+        /// `set_bounds`: a smaller capacity evicts the oldest entries, a
+        /// capacity of zero turns the log off, and later reasons take the
+        /// new byte bound.
         #[test]
         fn envelope_rejection_log_matches_bounded_fifo_reference(
-            capacity in 1usize..5,
+            initial_capacity in 1usize..5,
             operations in proptest::collection::vec(log_operation(), 0..48),
         ) {
-            let log = EnvelopeRejectionLog::with_capacity(capacity);
-            let mut reference: Vec<(DeployIdV6, String)> = Vec::with_capacity(capacity + 1);
+            let log = EnvelopeRejectionLog::with_capacity(initial_capacity);
+            let mut capacity = initial_capacity;
+            let mut reason_bytes = MAX_ENVELOPE_REJECTION_REASON_BYTES;
+            let mut reference: Vec<(DeployIdV6, String)> = Vec::with_capacity(initial_capacity + 1);
             for operation in operations {
                 match operation {
                     LogOperation::Record(index, reason) => {
                         let deploy_id = deploy_id_at(index);
                         log.record(rejection(deploy_id, &reason));
-                        let reason = bounded_reason(&reason);
-                        match reference.iter_mut().find(|(id, _)| *id == deploy_id) {
-                            Some(entry) => entry.1 = reason,
-                            None => {
+                        let reason = bounded_reason(&reason, reason_bytes);
+                        match (capacity, reference.iter_mut().find(|(id, _)| *id == deploy_id)) {
+                            (0, _) => {}
+                            (_, Some(entry)) => entry.1 = reason,
+                            (_, None) => {
                                 reference.push((deploy_id, reason));
                                 if reference.len() > capacity {
                                     reference.remove(0);
@@ -1265,6 +1459,13 @@ pub(crate) mod tests {
                         log.clear(&deploy_id);
                         reference.retain(|(id, _)| *id != deploy_id);
                         proptest::prop_assert_eq!(log.get(&deploy_id), None);
+                    }
+                    LogOperation::SetBounds(new_capacity, new_reason_bytes) => {
+                        log.set_bounds(new_capacity, new_reason_bytes);
+                        capacity = new_capacity;
+                        reason_bytes = new_reason_bytes;
+                        let excess = reference.len().saturating_sub(capacity);
+                        reference.drain(..excess);
                     }
                 }
                 let ordered = log.ordered_ids();
@@ -1300,6 +1501,55 @@ pub(crate) mod tests {
 
     fn seed(deploy: &Signed<DeployData>) -> ByteString {
         models::rust::deploy_seed::deploy_name_seed(deploy)
+    }
+
+    // Changed by the ca-canary merge of 2026-11-25 (A4 G10): ca-canary's
+    // `record_rejection_removes_the_offer_records_why_and_resubmission_clears_it`
+    // is `quarantine_removes_envelope_records_status_and_readmission_clears_it`
+    // once it is keyed by the v6.1 deploy id. Restore ca-canary's test with
+    // `git show 3c5d4fe4c:block-storage/src/rust/deploy/key_value_deploy_storage.rs`.
+
+    #[tokio::test]
+    async fn the_rejection_log_takes_configured_bounds() {
+        let mut kvm = InMemoryStoreManager::new();
+        let storage = KeyValueDeployStorage::new(&mut kvm)
+            .await
+            .expect("in-memory deploy storage opens");
+        storage.set_rejection_log_bounds(2, 4);
+        for index in 1..=3 {
+            storage
+                .quarantine_envelope(EnvelopeRejection {
+                    deploy_id: deploy_id_at(index),
+                    pre_state_root: None,
+                    block_number: index as i64,
+                    reason: "too long a reason".to_string(),
+                })
+                .expect("quarantine succeeds");
+        }
+        assert!(storage.envelope_rejection(&deploy_id_at(1)).is_none());
+        assert_eq!(
+            storage
+                .envelope_rejection(&deploy_id_at(3))
+                .expect("the newest rejection is recorded")
+                .reason,
+            "too "
+        );
+    }
+
+    #[test]
+    fn shrinking_the_bounds_evicts_the_oldest_and_zero_turns_the_log_off() {
+        let log = EnvelopeRejectionLog::default();
+        for index in 0..10 {
+            log.record(rejection(deploy_id_at(index), "x"));
+        }
+        log.set_bounds(4, 8);
+        assert_eq!(log.len(), 4);
+        assert!(log.get(&deploy_id_at(5)).is_none());
+        assert!(log.get(&deploy_id_at(6)).is_some());
+        log.set_bounds(0, 8);
+        assert_eq!(log.len(), 0);
+        log.record(rejection(deploy_id_at(11), "x"));
+        assert_eq!(log.len(), 0);
     }
 
     #[tokio::test]
@@ -2089,8 +2339,11 @@ pub(crate) mod tests {
         }
     }
 
-    fn admit_envelope<N: DeployStoreName>(
-        storage: &KeyValueDeployStore<N>,
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): only the
+    // deploy storage admits envelopes. It was:
+    // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '2092,2093p'
+    fn admit_envelope(
+        storage: &KeyValueDeployStorage,
         envelope: &DeployEnvelope,
         limits: DeployPoolLimits,
     ) -> EnvelopeInsertResult {
@@ -2102,10 +2355,10 @@ pub(crate) mod tests {
             .expect("the checked insert runs")
     }
 
-    fn envelope_bytes<N: DeployStoreName>(
-        storage: &KeyValueDeployStore<N>,
-        envelope: &DeployEnvelope,
-    ) -> u64 {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): only the
+    // deploy storage encodes envelopes. It was:
+    // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '2105,2108p'
+    fn envelope_bytes(storage: &KeyValueDeployStorage, envelope: &DeployEnvelope) -> u64 {
         storage
             .prepare_envelope(envelope)
             .expect("the envelope encodes")
@@ -2364,8 +2617,12 @@ pub(crate) mod tests {
             .prepare_envelope(&envelope_at(3))
             .expect("the envelope encodes");
         let late_bytes = late.value.len() as u64;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // envelope table of the deploy storage. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '2367,2368p'
         reopened
-            .envelope_store
+            .envelope_table()
+            .expect("the deploy storage has an envelope table")
             .raw_store()
             .put_one(late.key, late.value)
             .expect("the raw row is written");
@@ -2390,72 +2647,34 @@ pub(crate) mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn the_buffer_counts_its_envelopes_without_a_limit() {
-        let mut kvm = InMemoryStoreManager::new();
-        let buffer = KeyValueRejectedDeployBuffer::new(&mut kvm)
-            .await
-            .expect("the rejected-deploy buffer opens");
-        let envelopes: Vec<_> = (1..=3).map(envelope_at).collect();
-        let bytes: u64 = envelopes
-            .iter()
-            .map(|envelope| envelope_bytes(&buffer, envelope))
-            .sum();
-
-        let recorder = DebuggingRecorder::new();
-        let snapshotter = recorder.snapshotter();
-        metrics::with_local_recorder(&recorder, || {
-            buffer
-                .add_envelopes(&envelopes)
-                .expect("the envelopes are buffered")
-        });
-
-        let gauges = store_gauges(&snapshotter);
-        let gauge = |name: &str| gauges[&(name.to_string(), REJECTED_DEPLOY_BUFFER_DB.to_string())];
-        assert_eq!(gauge(DEPLOY_STORE_SIZE_METRIC), 3.0);
-        assert_eq!(gauge(DEPLOY_STORE_BYTES_METRIC), bytes as f64);
-        let one = DeployPoolLimits {
-            max_records: 1,
-            max_bytes: u64::MAX,
-        };
-        let prepared = buffer
-            .prepare_envelope(&envelope_at(4))
-            .expect("the envelope encodes");
-        assert!(matches!(
-            buffer
-                .envelope_refusal(&prepared, one)
-                .expect("the pool check runs"),
-            Some(PoolRefusal::Full {
-                resource: "records",
-                ..
-            })
-        ));
-        assert_eq!(
-            buffer
-                .read_all_envelopes(envelope_limits())
-                .expect("the buffer reads")
-                .len(),
-            3
-        );
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+    // `the_buffer_counts_its_envelopes_without_a_limit`, which checks the pool totals of the
+    // envelope table of the rejected-deploy buffer. That table retires with offered recovery, its
+    // only writer; the totals of the deploy storage keep their tests
+    // (`legacy_records_and_envelopes_share_the_pool_totals` and the pool property test). Restore:
+    // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '2393,2441p'
 
     #[tokio::test]
     async fn a_read_reports_the_pool_totals_once_they_hold_the_envelope_rows() {
         let mut kvm = InMemoryStoreManager::new();
-        let buffer = KeyValueRejectedDeployBuffer::new(&mut kvm)
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // property belongs to the store with an envelope table, the deploy storage; the
+        // rejected-deploy buffer has none. It was:
+        // git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '2445,2469p'
+        let storage = KeyValueDeployStorage::new(&mut kvm)
             .await
-            .expect("the rejected-deploy buffer opens");
-        buffer
+            .expect("the deploy storage opens");
+        storage
             .add_envelopes(&[envelope_at(1), envelope_at(2)])
-            .expect("the envelopes are buffered");
-        buffer
+            .expect("the envelopes are stored");
+        storage
             .add(vec![deploy(3)])
-            .expect("the legacy record is buffered");
+            .expect("the legacy record is stored");
 
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
         let read = metrics::with_local_recorder(&recorder, || {
-            buffer.read_all().expect("the buffer reads")
+            storage.read_all().expect("the deploy storage reads")
         });
 
         assert_eq!(read.len(), 1);
@@ -2463,7 +2682,7 @@ pub(crate) mod tests {
         assert_eq!(
             gauges[&(
                 DEPLOY_STORE_SIZE_METRIC.to_string(),
-                REJECTED_DEPLOY_BUFFER_DB.to_string()
+                DEPLOY_STORAGE_DB.to_string()
             )],
             3.0
         );
@@ -2669,110 +2888,10 @@ pub(crate) mod tests {
     }
 }
 
-#[cfg(test)]
-mod rejected_envelope_tests {
-    use crypto::rust::private_key::PrivateKey;
-    use crypto::rust::signatures::secp256k1::Secp256k1;
-    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-
-    use super::tests::{body_envelope, envelope_limits};
-    use super::*;
-    fn deploy(time_stamp: i64) -> Signed<DeployData> {
-        Signed::create(
-            DeployData {
-                parameters: Vec::new(),
-                term: "Nil".to_string(),
-                time_stamp,
-                phlo_price: (1).into(),
-                phlo_limit: 100_000,
-                valid_after_block_number: 0,
-                shard_id: "root".to_string(),
-                expiration_timestamp: None,
-            },
-            Box::new(Secp256k1),
-            PrivateKey::from_bytes(&[1; 32]),
-        )
-        .unwrap()
-    }
-
-    async fn buffer() -> KeyValueRejectedDeployBuffer {
-        let mut kvm = InMemoryStoreManager::new();
-        KeyValueRejectedDeployBuffer::new(&mut kvm).await.unwrap()
-    }
-
-    #[tokio::test]
-    async fn envelope_table_keeps_legacy_rows_and_round_trips_v6_envelopes() {
-        let mut kvm = InMemoryStoreManager::new();
-        let buffer = KeyValueRejectedDeployBuffer::new(&mut kvm).await.unwrap();
-        let legacy = deploy(5);
-        buffer.add(vec![legacy.clone()]).unwrap();
-        let envelope = body_envelope();
-        let DeployLookupId::V6(id) = envelope.identity() else {
-            panic!("a body envelope has a v6 identity")
-        };
-        let id = *id;
-
-        buffer
-            .add_envelopes(std::slice::from_ref(&envelope))
-            .unwrap();
-        buffer
-            .add_envelopes(std::slice::from_ref(&envelope))
-            .unwrap();
-        assert_eq!(buffer.read_all_envelopes(envelope_limits()).unwrap(), vec![
-            envelope.clone()
-        ]);
-        assert_eq!(buffer.read_all().unwrap(), HashSet::from([legacy.clone()]));
-
-        let reopened = KeyValueRejectedDeployBuffer::new(&mut kvm).await.unwrap();
-        assert_eq!(
-            reopened.read_all_envelopes(envelope_limits()).unwrap(),
-            vec![envelope]
-        );
-        assert_eq!(
-            reopened.read_all().unwrap(),
-            HashSet::from([legacy.clone()])
-        );
-
-        assert!(buffer.remove_envelope_by_id(&id).unwrap());
-        assert!(!buffer.remove_envelope_by_id(&id).unwrap());
-        assert!(buffer
-            .read_all_envelopes(envelope_limits())
-            .unwrap()
-            .is_empty());
-        assert!(buffer.contains_sig(&legacy.sig).unwrap());
-    }
-
-    /// DR-116 (gap G6): the identity lookups take a deploy identity. A 32-byte
-    /// key names the envelope table.
-    #[tokio::test]
-    async fn the_identity_lookups_name_a_buffered_envelope_by_its_deploy_id() {
-        let buffer = buffer().await;
-        let legacy = deploy(5);
-        buffer.add(vec![legacy.clone()]).unwrap();
-        let envelope = body_envelope();
-        let DeployLookupId::V6(id) = envelope.identity() else {
-            panic!("a body envelope has a v6 identity")
-        };
-        let id = *id;
-        buffer
-            .add_envelopes(std::slice::from_ref(&envelope))
-            .unwrap();
-        assert!(buffer.contains_sig(id.as_ref()).unwrap());
-        assert!(!buffer.contains_sig(&[7; 32]).unwrap());
-        assert!(buffer.remove_by_sig(id.as_ref()).unwrap());
-        assert!(!buffer.contains_sig(id.as_ref()).unwrap());
-        assert!(!buffer.remove_by_sig(id.as_ref()).unwrap());
-        assert!(buffer.contains_sig(&legacy.sig).unwrap());
-    }
-
-    #[tokio::test]
-    async fn an_envelope_stored_under_another_identity_fails_closed() {
-        let buffer = buffer().await;
-        let stored = StoredDeployEnvelope::new(&body_envelope()).unwrap();
-        buffer
-            .envelope_store
-            .put(vec![(vec![7; 32], stored)])
-            .unwrap();
-        assert!(buffer.read_all_envelopes(envelope_limits()).is_err());
-    }
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5):
+// the module `rejected_envelope_tests` of the envelope table of the rejected-deploy buffer, which
+// offered recovery used. The pool tests `envelope_storage_preserves_legacy_rows_and_v6_identity`
+// and `the_identity_lookups_name_an_envelope_by_its_deploy_id` check the same store code, and
+// `a_pool_envelope_stored_under_another_identity_fails_closed` is the port of the third test.
+// Restore:
+// git show 14b867d52:block-storage/src/rust/deploy/key_value_deploy_storage.rs | sed -n '2672,2778p'

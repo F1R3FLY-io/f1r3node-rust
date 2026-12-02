@@ -104,6 +104,8 @@ fn snapshot(quantities: [u64; 3], owners: usize, copies: usize) -> ByteObservati
             trace_bytes: quantities[2],
         }),
         legacy_amount: None,
+        // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+        data_only: Vec::new(),
     });
     ByteObservationSnapshot {
         rows: vec![row; copies],

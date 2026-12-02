@@ -21,7 +21,15 @@ pub enum InterpreterError {
     /// Added by DR-113: a native charge exceeds the signed phlo limit. It is a
     /// classified user failure.
     SignedLimitExhausted,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): an event of
+    /// the run does not fit the evidence limits. The recording names the event, and the run
+    /// fails as a classified user failure.
+    RecordingLimitExceeded,
+    NestingLimitExceeded {
+        limit: usize,
+    },
     HostWorkRejected,
+    FiringExhausted,
     UserAbortError,
     TopLevelWildcardsNotAllowedError(String),
     TopLevelFreeVariablesNotAllowedError(String),
@@ -144,13 +152,15 @@ pub enum InterpreterError {
     },
     /// Raised during replay when we encounter a failed non-deterministic produce that we cannot replay.
     CanNotReplayFailedNonDeterministicProcess,
-    /// Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT): a signed term
-    /// declares a per-firing phlo limit (`; n`, Decision 127). This node does
-    /// not enforce firing limits yet, so the normalizer refuses the term
-    /// instead of ignoring its declared bound.
-    DeclaredFiringLimitUnsupported {
-        limit: u64,
-    },
+    // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the declared limit is
+    // kept, so the normalizer no longer refuses it. It was:
+    // /// Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT): a signed term
+    // /// declares a per-firing phlo limit (`; n`, Decision 127). This node does
+    // /// not enforce firing limits yet, so the normalizer refuses the term
+    // /// instead of ignoring its declared bound.
+    // DeclaredFiringLimitUnsupported {
+    //     limit: u64,
+    // },
 }
 
 pub fn illegal_argument_error(method_name: &str) -> InterpreterError {
@@ -200,8 +210,21 @@ impl fmt::Display for InterpreterError {
                 write!(f, "Computation exhausted its signed phlo limit.")
             }
 
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+            InterpreterError::RecordingLimitExceeded => {
+                write!(f, "An event of the run exceeds its evidence limits.")
+            }
+
+            InterpreterError::NestingLimitExceeded { limit } => {
+                write!(f, "Nesting is deeper than the limit of {}.", limit)
+            }
+
             InterpreterError::HostWorkRejected => {
                 write!(f, "Host work budget rejected evaluation.")
+            }
+
+            InterpreterError::FiringExhausted => {
+                write!(f, "A firing of stored code passed its declared bound.")
             }
 
             InterpreterError::UserAbortError => {
@@ -410,15 +433,15 @@ impl fmt::Display for InterpreterError {
 
             InterpreterError::CanNotReplayFailedNonDeterministicProcess => {
                 write!(f, "Cannot replay failed non-deterministic process")
-            }
-
-            // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
-            InterpreterError::DeclaredFiringLimitUnsupported { limit } => write!(
-                f,
-                "Normalizer error: a signed term declares the per-firing phlo limit {}, which \
-                 this node does not enforce",
-                limit
-            ),
+            } // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the declared
+              // limit is kept, so the variant is disabled. It was:
+              // // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
+              // InterpreterError::DeclaredFiringLimitUnsupported { limit } => write!(
+              //     f,
+              //     "Normalizer error: a signed term declares the per-firing phlo limit {}, which \
+              //      this node does not enforce",
+              //     limit
+              // ),
         }
     }
 }
@@ -428,6 +451,16 @@ impl From<RSpaceError> for InterpreterError {
         match err {
             RSpaceError::OutOfPhlogistons => InterpreterError::OutOfPhlogistonsError,
             RSpaceError::SignedLimitExhausted => InterpreterError::SignedLimitExhausted,
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+            RSpaceError::RecordingLimitExceeded => InterpreterError::RecordingLimitExceeded,
+            RSpaceError::NestingLimitExceeded { limit } => {
+                InterpreterError::NestingLimitExceeded { limit }
+            }
+            RSpaceError::InterpreterError(msg)
+                if msg == InterpreterError::FiringExhausted.to_string() =>
+            {
+                InterpreterError::FiringExhausted
+            }
             other => InterpreterError::RSpaceError(other),
         }
     }
@@ -438,6 +471,11 @@ impl From<InterpreterError> for RSpaceError {
         match error {
             InterpreterError::OutOfPhlogistonsError => Self::OutOfPhlogistons,
             InterpreterError::SignedLimitExhausted => Self::SignedLimitExhausted,
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+            InterpreterError::RecordingLimitExceeded => Self::RecordingLimitExceeded,
+            InterpreterError::NestingLimitExceeded { limit } => {
+                Self::NestingLimitExceeded { limit }
+            }
             InterpreterError::RSpaceError(error) => error,
             other => Self::InterpreterError(other.to_string()),
         }
@@ -513,6 +551,10 @@ mod tests {
             (
                 InterpreterError::OutOfPhlogistonsError,
                 "Computation ran out of phlogistons.".to_string(),
+            ),
+            (
+                InterpreterError::FiringExhausted,
+                "A firing of stored code passed its declared bound.".to_string(),
             ),
             (
                 InterpreterError::UserAbortError,
@@ -618,13 +660,15 @@ mod tests {
                 InterpreterError::CanNotReplayFailedNonDeterministicProcess,
                 "Cannot replay failed non-deterministic process".to_string(),
             ),
-            // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
-            (
-                InterpreterError::DeclaredFiringLimitUnsupported { limit: 7 },
-                "Normalizer error: a signed term declares the per-firing phlo limit 7, which \
-                 this node does not enforce"
-                    .to_string(),
-            ),
+            // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the declared
+            // limit is kept, so the variant is disabled. It was:
+            // // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
+            // (
+            //     InterpreterError::DeclaredFiringLimitUnsupported { limit: 7 },
+            //     "Normalizer error: a signed term declares the per-firing phlo limit 7, which \
+            //      this node does not enforce"
+            //         .to_string(),
+            // ),
         ];
 
         for (error, expected) in cases {
@@ -748,6 +792,15 @@ mod tests {
             RSpaceError::InterpreterError("Reduce error: r".to_string())
         );
 
+        for typed in [
+            InterpreterError::OutOfPhlogistonsError,
+            InterpreterError::NestingLimitExceeded { limit: 128 },
+        ] {
+            let crossed: RSpaceError = typed.clone().into();
+            let back: InterpreterError = crossed.into();
+            assert_eq!(back, typed);
+        }
+
         let io = std::io::Error::other("disk gone");
         let from_io: InterpreterError = io.into();
         assert_eq!(from_io, InterpreterError::IoError("disk gone".to_string()));
@@ -758,6 +811,24 @@ mod tests {
         let expected = InterpreterError::OutOfPhlogistonsError;
         let transported = RSpaceError::from(expected.clone());
         assert_eq!(InterpreterError::from(transported), expected);
+    }
+
+    // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): both error
+    // forms of a refused evidence event convert to each other, so the class survives every hop
+    // between the interpreter and rspace.
+    #[test]
+    fn recording_limit_keeps_its_class_across_rspace() {
+        let mut transported = InterpreterError::RecordingLimitExceeded;
+        for _ in 0..8 {
+            let crossed = RSpaceError::from(transported);
+            assert_eq!(crossed, RSpaceError::RecordingLimitExceeded);
+            transported = InterpreterError::from(crossed);
+        }
+        assert_eq!(transported, InterpreterError::RecordingLimitExceeded);
+        assert_eq!(
+            InterpreterError::from(RSpaceError::RecordingLimitExceeded),
+            InterpreterError::RecordingLimitExceeded
+        );
     }
 
     proptest::proptest! {
@@ -806,5 +877,14 @@ mod tests {
             illegal_argument_error("nth"),
             InterpreterError::IllegalArgumentError("Incorrect arguments for nth".to_string())
         );
+    }
+
+    #[test]
+    fn a_membrane_stop_keeps_its_kind_through_the_space() {
+        let through: InterpreterError = RSpaceError::from(InterpreterError::FiringExhausted).into();
+        assert_eq!(through, InterpreterError::FiringExhausted);
+        let other: InterpreterError =
+            RSpaceError::from(InterpreterError::ReduceError("r".to_string())).into();
+        assert!(matches!(other, InterpreterError::RSpaceError(_)));
     }
 }

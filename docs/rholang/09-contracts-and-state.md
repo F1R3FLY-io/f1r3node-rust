@@ -331,4 +331,4 @@ To diagnose, use the block report API (`getEventByHash` with `forceReplay=true`,
 
 On a protocol-6 shard, every user deploy is an offered deploy. Its block report shows the produces, consumes and COMMs of its user run in a USER batch, so the same diagnosis works (DR-70).
 
-Defensive practice: any contract that exposes an address it computed at runtime and expects to receive sends on it should ensure the receiver is installed *before* the address leaves the contract. See [Vaults and Tokens — Self-Registering Contracts](12-vaults-and-tokens.md#self-registering-contracts).
+Defensive practice: any contract that exposes an address it computed at runtime and expects to receive sends on it should ensure the receiver is installed *before* the address leaves the contract. The vault system handles this internally — see [Vaults and Tokens — Vault Registration](12-vaults-and-tokens.md#vault-registration).

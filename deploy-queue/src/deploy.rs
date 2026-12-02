@@ -11,7 +11,10 @@
 use models::casper::DeployDataProto;
 use models::rust::casper::protocol::casper_message::DeployData as BodyOnlyDeployData;
 use models::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeRef};
-use models::rust::deploy_request::{DeployRequest, OfferedDeployRequest};
+// Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+// 2026-11-29): the body-only `DeployRequest` served `from_deploy_request`, which retires. It was:
+// git show 14b867d52:deploy-queue/src/deploy.rs | sed -n '14,14p'
+use models::rust::deploy_request::OfferedDeployRequest;
 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the retired offered version is
 // routed to its explicit refusal. The import was:
 // use models::rust::signed_phlo_deploy::OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION;
@@ -108,14 +111,11 @@ impl QueuedDeploy {
         Err(IntakeError::IllegalArgument(BODY_ONLY_REFUSAL.to_string()))
     }
 
-    /// The deploy that the node's `POST /api/deploy` takes: a body-only deploy,
-    /// verified as dev verifies it and then refused, as the node refuses it.
-    pub fn from_deploy_request(request: &DeployRequest) -> Result<Self, IntakeError> {
-        request
-            .to_signed()
-            .map_err(|error| IntakeError::IllegalArgument(error.to_string()))?;
-        Err(IntakeError::IllegalArgument(BODY_ONLY_REFUSAL.to_string()))
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+    // 2026-11-29): `from_deploy_request`, the decode of the retired body-only routes, which refused
+    // every deploy. A body-only deploy still reaches the queue on gRPC `doDeploy`, which
+    // `from_deploy_proto` refuses. Restore:
+    // git show 14b867d52:deploy-queue/src/deploy.rs | sed -n '111,118p'
 
     /// The deploy id, which the node keys the deploy by.
     pub fn id(&self) -> &[u8] { &self.id }

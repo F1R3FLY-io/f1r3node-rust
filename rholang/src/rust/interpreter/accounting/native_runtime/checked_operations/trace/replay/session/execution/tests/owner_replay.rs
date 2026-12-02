@@ -26,6 +26,10 @@ use crate::rust::interpreter::accounting::authority::{
     cost_signature_to_sig, sig_to_cost_signature,
 };
 use crate::rust::interpreter::accounting::economic_failure::EvaluationFailureSummary;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a).
+use crate::rust::interpreter::accounting::native_runtime::{
+    EvidenceUse, NativeRuntimeConfig, RefusedEvent,
+};
 use crate::rust::interpreter::accounting::native_runtime::{
     NativeBudgetRecording, NativeCommSource, NativeObservationLink, NativeOperationRecord,
     NativeOperationSource, NativeProduceSource, NativeRefusal,
@@ -51,9 +55,44 @@ const WEIGHTS: [u64; 4] = [1; 4];
 type Outcome = (Result<(), InterpreterError>, EvaluationFailureSummary);
 type PlaySpace = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
 
-fn storer() -> Sig { Sig::Ground(vec![1]) }
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a): the
+// evidence limits that a test sets for the client run and its replay.
+tokio::task_local! {
+    static EVIDENCE_LIMITS: EvidenceUse;
+}
 
-fn firer() -> Sig { Sig::Ground(vec![2]) }
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a): the
+// client configuration under the evidence limits of the test, when it sets them.
+fn limited(settings: NativeRuntimeConfig) -> NativeRuntimeConfig {
+    match EVIDENCE_LIMITS.try_with(|limits| *limits) {
+        Ok(limits) => settings.with_evidence_limits(limits),
+        Err(_) => settings,
+    }
+}
+
+// Changed by the ca-canary merge of 2026-11-25 (F:307): a seal may name only
+// a signer of the running deployment, so each run is co-signed by the
+// identities that these tests seal with. The roles were:
+// fn storer() -> Sig { Sig::Ground(vec![1]) }
+//
+// fn firer() -> Sig { Sig::Ground(vec![2]) }
+fn storer() -> Sig { cosigned(vec![1]) }
+
+fn firer() -> Sig { cosigned(vec![2]) }
+
+/// Added by the ca-canary merge of 2026-11-25 (F:307): `ground` co-signed by
+/// each identity that these tests seal with.
+fn cosigned(ground: Vec<u8>) -> Sig {
+    ["owner", "sender", "other_sender", "w"].into_iter().fold(
+        Sig::Ground(ground),
+        |signature, name| {
+            Sig::And(
+                Box::new(signature),
+                Box::new(Sig::Ground(canon_ground(name))),
+            )
+        },
+    )
+}
 
 /// The signature that the surface signature `[ name ]` gives.
 fn named(name: &str) -> CostSignature {
@@ -94,11 +133,14 @@ fn binding(budgets: &[(&str, u64)]) -> Arc<OwnerFundingBinding> {
                 .find(|(name, _)| named(name) == signature)
                 .map_or(FUNDED, |(_, budget)| *budget);
             (custody_of(&signature), OwnerTableEntry {
-                signature,
+                // Changed by the ca-canary merge of 2026-11-28 (group C, option G; C1 owner-table
+                // switch): the entry has no signature and a funded byte of false. It was:
+                // `signature,`
                 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a table budget is a U256
                 // token amount (D1); the helper keeps its u64 budgets and widens them. It was:
                 // `budget,`
                 budget: U256::from_u64(budget),
+                funded: false,
             })
         })
         .collect();
@@ -139,6 +181,24 @@ struct Played {
 /// Stores `store` for `storer` without a binding, checkpoints, and plays
 /// `run` for `firer` with `binding` and the deploy seed `seed`.
 async fn play(store: &str, run: &str, seed: &[u8], binding: &Arc<OwnerFundingBinding>) -> Played {
+    // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the body moved to
+    // `play_by`, with `storer` as the signer of the store run.
+    play_by(storer(), store, run, seed, binding).await
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): `play` with the signer
+/// of the store run as a parameter, so that the client can store its own datum in an earlier run
+/// (shape c of R-a).
+// Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the signer of the
+// store run is the parameter `store_signer`. It was:
+// async fn play(store: &str, run: &str, seed: &[u8], binding: &Arc<OwnerFundingBinding>) -> Played {
+async fn play_by(
+    store_signer: Sig,
+    store: &str,
+    run: &str,
+    seed: &[u8],
+    binding: &Arc<OwnerFundingBinding>,
+) -> Played {
     let mut stores = InMemoryStoreManager::new();
     let (space, _) = RSpace::create_with_replay(
         stores.r_space_stores().await.expect("in-memory stores"),
@@ -146,7 +206,10 @@ async fn play(store: &str, run: &str, seed: &[u8], binding: &Arc<OwnerFundingBin
     )
     .expect("the space opens");
     let budget = RuntimeBudget::new(Cost::unsafe_max());
-    budget.set_deploy_signature_funded(b"owner-replay-store", storer());
+    // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the store run is
+    // signed by `store_signer`. It was:
+    // budget.set_deploy_signature_funded(b"owner-replay-store", storer());
+    budget.set_deploy_signature_funded(b"owner-replay-store", store_signer);
     budget
         .reset_for_native_execution(priced_config(LIMIT, WEIGHTS, STORE_PRICE))
         .expect("the store run starts");
@@ -175,9 +238,14 @@ async fn play(store: &str, run: &str, seed: &[u8], binding: &Arc<OwnerFundingBin
     space.create_checkpoint().await.expect("the stored root");
     budget.set_deploy_signature_funded(seed, firer());
     budget
-        .reset_for_native_execution(
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step
+        // 5a): the client run takes the evidence limits of its test (`limited`). It was:
+        // .reset_for_native_execution(
+        //     priced_config(LIMIT, WEIGHTS, FIRE_PRICE).with_owner_funding(Arc::clone(binding)),
+        // )
+        .reset_for_native_execution(limited(
             priced_config(LIMIT, WEIGHTS, FIRE_PRICE).with_owner_funding(Arc::clone(binding)),
-        )
+        ))
         .expect("the run starts");
     let parsed = Compiler::source_to_adt(run).expect("the run parses");
     let scope = budget.enter_comm_accounting_scope();
@@ -248,9 +316,14 @@ async fn replay(
     let budget = RuntimeBudget::new(Cost::unsafe_max());
     budget.set_deploy_signature_funded(&played.seed, firer());
     budget
-        .reset_for_native_execution(
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step
+        // 5a): the replay takes the evidence limits of its test (`limited`). It was:
+        // .reset_for_native_execution(
+        //     priced_config(LIMIT, WEIGHTS, FIRE_PRICE).with_owner_funding(Arc::clone(binding)),
+        // )
+        .reset_for_native_execution(limited(
             priced_config(LIMIT, WEIGHTS, FIRE_PRICE).with_owner_funding(Arc::clone(binding)),
-        )
+        ))
         .map_err(|error| format!("budget: {error:?}"))?;
     let mut environment = create_native_replay_env(
         trace,
@@ -369,9 +442,22 @@ fn row_position(
 
 /// The attempt index that the introduction of `row` links.
 fn introduction_attempt(row: &NativeOperationRecord) -> usize {
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+    // match row.introduction {
+    //     NativeObservationLink::Attempt(index) => index,
+    //     NativeObservationLink::Retry(_) => panic!("the introduction is an attempt"),
+    // }
+    // Changed by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): a run row's link is no
+    // attempt either. It was:
+    // match row.introduction {
+    //     Some(NativeObservationLink::Attempt(index)) => index,
+    //     Some(NativeObservationLink::Retry(_)) | None => panic!("the introduction is an attempt"),
+    // }
     match row.introduction {
-        NativeObservationLink::Attempt(index) => index,
-        NativeObservationLink::Retry(_) => panic!("the introduction is an attempt"),
+        Some(NativeObservationLink::Attempt(index)) => index,
+        Some(NativeObservationLink::Retry(_) | NativeObservationLink::Precharged(_)) | None => {
+            panic!("the introduction is an attempt")
+        }
     }
 }
 
@@ -638,11 +724,20 @@ async fn a_matched_comm_leaves_its_transferee_funded() {
     assert_replays(&played, honest, &NAMES, "the funded transferee").await;
 
     let mut recording = played.recording.clone();
-    let mut entries: Vec<OwnerTableEntry> = recording.owner_table.to_vec();
-    for entry in &mut entries {
-        if entry.signature == named("w") {
-            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
-            // so the literal amounts widen. It was: `entry.budget = 0;`
+    // Changed by the ca-canary merge of 2026-11-28 (group C, option G; C1 owner-table switch): a
+    // recorded entry is found by its custody key, as it carries no signature. It was:
+    // let mut entries: Vec<OwnerTableEntry> = recording.owner_table.to_vec();
+    // for entry in &mut entries {
+    //     if entry.signature == named("w") {
+    //         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+    //         // so the literal amounts widen. It was: `entry.budget = 0;`
+    //         entry.budget = U256::ZERO;
+    //     }
+    // }
+    let mut entries: Vec<([u8; 32], OwnerTableEntry)> = recording.owner_table.to_vec();
+    let transferee = custody_of(&named("w"));
+    for (custody, entry) in &mut entries {
+        if *custody == transferee {
             entry.budget = U256::ZERO;
         }
     }
@@ -656,6 +751,65 @@ async fn a_matched_comm_leaves_its_transferee_funded() {
     )
     .await;
     assert_rejected(&played, replayed, "a transferee without budget");
+}
+
+// Added by the ca-canary merge of 2026-11-30 (R-18; arbitration of 2026-11-30, section 1).
+#[tokio::test]
+async fn a_comm_whose_body_is_a_kind_stack_replays_as_granted() {
+    const STORE: &str =
+        r#"new kind, slot in { for (@x <- @"r18-in") { {% slot :: () %}[ kind ] } }"#;
+    const RUN: &str = r#"@"r18-in"!(1)"#;
+    const NAMES: [&str; 1] = ["r18-in"];
+    let binding = binding(&[]);
+    let played = play(STORE, RUN, b"r18-kind", &binding).await;
+    assert!(played.outcome.0.is_ok(), "{:?}", played.outcome.0);
+    let refusals: Vec<(String, usize)> = played
+        .operations
+        .iter()
+        .flat_map(|row| {
+            row.refusals
+                .iter()
+                .map(move |refusal| (format!("{:?}", row.completion), refusal.position))
+        })
+        .collect();
+    assert_eq!(
+        (
+            refusals.len(),
+            values(&played.space.get_data(&channel("r18-in")).await).len(),
+        ),
+        (0, 0),
+        "a stack signed with a kind's name mints and opens no region, so its COMM has no A5 \
+         transferee and fires (F:502, D42); every purse of the table is funded, and the COMMs \
+         that the owner funding refused (row completion, budget position): {refusals:?}"
+    );
+    let honest = replay(
+        &played,
+        &played.recording,
+        Arc::clone(&played.operations),
+        &binding,
+        &NAMES,
+    )
+    .await;
+    assert_replays(&played, honest, &NAMES, "the granted COMM of a kind stack").await;
+    let produce = row_position(&played.operations, |row| {
+        matches!(&row.source, NativeOperationSource::Produce(source)
+            if source.channel == channel_hash(&channel("r18-in")))
+            && row.completion == RSpaceOperationCompletion::Matched
+    });
+    let mut forged = played.operations.to_vec();
+    let comm = forged[produce]
+        .comm
+        .as_ref()
+        .expect("a matched COMM")
+        .source
+        .clone();
+    let position = forged[produce].budget_start;
+    forged[produce].refusals = Arc::from([NativeRefusal {
+        source: comm,
+        position,
+    }]);
+    let replayed = replay(&played, &played.recording, forged.into(), &binding, &NAMES).await;
+    assert_rejected(&played, replayed, "a refusal of the COMM of a kind stack");
 }
 
 /// R8, SA5 (plan S6): the body of a stored receive runs for `owner`, whose
@@ -755,3 +909,113 @@ async fn an_owner_refused_introduction_replays_as_a_skip() {
     assert_replays(&played, replayed, &NAMES, "the skipped introduction").await;
     assert_eq!(refused, 1, "the replay budget records the refusal");
 }
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 25; step 5; S3-U): native replay of an
+// unlisted compound vault whose funded bit comes from the pre-state R.
+mod pre_state_funding;
+
+// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; point 5): native replay of COMMs
+// that start a firing: the holds in the refusal check and the tie of the firing field.
+mod firing_holds;
+
+// Added by the ca-canary merge of 2026-11-28 (M10; coordinator decision 1 of 07:50 UTC): an
+// allocation failure in replay's refusal check.
+mod allocation_failure;
+
+// Added by the ca-canary merge of 2026-11-28 (group C, option G): the read log and the collector
+// C_U of a replay binding, on an honest final pass and on a pass that omits a consulted purse.
+mod owner_log;
+
+// Added by the ca-canary merge of 2026-11-28 (R1D part 4, O-9 and R-14): who pays for a stored
+// process, in play and in native replay.
+mod owner_pays;
+
+// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (c)): native
+// replay follows the verdicts of the recorded scope steps of a firing.
+mod scope_verdicts;
+
+// Added by the ca-canary merge of 2026-11-28 (group C, option G; C1 owner-table switch): the record
+// carries the funded bytes of the play binding's table, and replay compares them with its binding's.
+mod funded_bytes;
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a): two
+// stored continuations on one channel. The body of the first runs for `w` (A5).
+const T5A_STORE: &str = r#"
+    for (@y <- @"t5a-c") { {% @"t5a-out"!(y) %}[ w ] } |
+    for (@y <- @"t5a-c") { @"t5a-done"!(y) }
+"#;
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a): the
+// client produce that matches both stored continuations.
+const T5A_RUN: &str = r#"@"t5a-c"!(5)"#;
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a).
+const T5A_NAMES: [&str; 3] = ["t5a-c", "t5a-out", "t5a-done"];
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+/// revision 1 Part 4 F3 (lane K 6.1 `HonestLimitAccepted`; Rocq `refusal_takes_over_source`).
+/// With `w` unfunded, a play that picks the continuation of `w` first records its owner refusal,
+/// whose source a(s) and overhead O enter `used`, and then refuses the COMM source of the second
+/// pick at B(1); the run fails with `RecordingLimitExceeded`. Replay verifies the refusal, finds
+/// the second candidate past it, and accepts the named `CommSource`. A play that picks the other continuation first fires it, and replays too.
+#[tokio::test]
+async fn replay_accepts_comm_source_named_after_owner_refusals() {
+    let binding = binding(&[("w", 0)]);
+    let limits = EvidenceUse {
+        sources: 8,
+        ..EvidenceUse::UNBOUNDED
+    };
+    let mut named = 0_usize;
+    for round in 0_u8..16 {
+        let seed = [b't', b'5', b'a', round];
+        let context = format!("round {round}");
+        named += EVIDENCE_LIMITS
+            .scope(limits, async {
+                let played = play(T5A_STORE, T5A_RUN, &seed, &binding).await;
+                match played.recording.limit {
+                    Some(_) => assert_eq!(
+                        played.outcome.0,
+                        Err(InterpreterError::RecordingLimitExceeded),
+                        "{context}"
+                    ),
+                    None => assert!(
+                        played.outcome.0.is_ok(),
+                        "{context}: play fails: {:?}",
+                        played.outcome.0
+                    ),
+                }
+                let replayed = replay(
+                    &played,
+                    &played.recording,
+                    Arc::clone(&played.operations),
+                    &binding,
+                    &T5A_NAMES,
+                )
+                .await;
+                assert_replays(&played, replayed, &T5A_NAMES, &context).await;
+                match played.recording.limit {
+                    Some(RefusedEvent::CommSource { row }) => {
+                        let refused = &played.operations[row];
+                        assert_eq!(refused.refusals.len(), 1, "{context}");
+                        assert_eq!(
+                            refused.completion,
+                            RSpaceOperationCompletion::Rejected,
+                            "{context}"
+                        );
+                        1
+                    }
+                    other => {
+                        assert_eq!(other, None, "{context}");
+                        0
+                    }
+                }
+            })
+            .await;
+    }
+    assert!(named > 0, "no play picked the refused continuation first");
+}
+
+// Added by the ca-canary merge of 2026-11-28 (open question 16; recording-format revision 2, Part
+// 4, step 6; coordinator decisions of 16:41 UTC): native replay of the deferred operations of a
+// firing: their errors drain with no cut, and their parallel spawn does not stall replay.
+mod deferred_runs;

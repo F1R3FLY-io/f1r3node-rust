@@ -24,8 +24,11 @@ use models::rust::par_set_type_mapper::ParSetTypeMapper;
 use models::rust::rholang::implicits::vector_par;
 use models::rust::utils::*;
 use proptest::prelude::*;
+use prost::Message;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
-use rholang::rust::interpreter::matcher::spatial_matcher::{SpatialMatcher, SpatialMatcherContext};
+use rholang::rust::interpreter::matcher::spatial_matcher::{
+    SpatialMatcher, SpatialMatcherContext, StepBudget,
+};
 use rholang::rust::interpreter::util::{prepend_connective, prepend_expr};
 
 fn assert_spatial_match(
@@ -36,7 +39,8 @@ fn assert_spatial_match(
     // println!("\ntest target: {:?}", target);
     // println!("\ntest pattern: {:?}", pattern);
 
-    let mut spatial_matcher = SpatialMatcherContext::new();
+    let mut spatial_matcher =
+        SpatialMatcherContext::new(target.encoded_len() + pattern.encoded_len());
     let spatial_match_result = spatial_matcher.spatial_match(target, pattern);
     let result = spatial_matcher.free_map;
 
@@ -102,7 +106,7 @@ proptest! {
             conditionals: vec![conditional.conditionals[0].clone(); conditional_count],
             ..Par::default()
         };
-        let mut matcher = SpatialMatcherContext::new();
+        let mut matcher = SpatialMatcherContext::with_budget(StepBudget::new(usize::MAX));
         prop_assert!(matcher
             .spatial_match(target.clone(), new_freevar_par(0, Vec::new()))
             .is_some());

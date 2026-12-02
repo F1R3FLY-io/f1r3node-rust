@@ -18,8 +18,10 @@ use casper::rust::api::deploy_finalization_status::{self, DeployFinalizationStat
 use casper::rust::casper::MultiParentCasper;
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::engine_with_casper::EngineWithCasper;
-use casper::rust::finality::floor::floor_of_block;
-use casper::rust::safety::clique_oracle::FtThreshold;
+// Changed by the ca-canary merge of 2026-12-01 (DR-142, decision 1): on protocol 6 the cycle's
+// LFB, not its floor, decides Finalized, so no test of this file derives a floor. It was:
+// use casper::rust::finality::floor::floor_of_block;
+// use casper::rust::safety::clique_oracle::FtThreshold;
 use crypto::rust::public_key::PublicKey;
 
 use crate::helper::test_node::{ShardOverrides, TestNode};
@@ -431,6 +433,85 @@ async fn a_finality_advance_settles_the_verdict_without_another_block() {
         "with no finalizer the LFB never moved, so nothing can be settled yet"
     );
 
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P17): on protocol 6 a
+    // finalizer cycle commits the block that dev's rule finalizes as the order floor
+    // (finalization_runner.rs `adopt`, `commit_order`). The last finalized block, the state floor,
+    // moves only to a block whose execution validators with more than two thirds of the stake attest
+    // (v6/core.rs `attested_position`, finalization_runner.rs `commit_state_floor`), and a validator
+    // attests in its blocks. The marker blocks above came before the engine executed anything, so
+    // they attest only the genesis. The cycles here move the order floor, the engine executes the
+    // ordered blocks, and two more marker blocks attest the execution, with no cycle after them. The
+    // advance below then still admits no block.
+    for _ in 0..12 {
+        nodes[0]
+            .casper
+            .finalize()
+            .await
+            .expect("an order floor cycle");
+    }
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P17, round 3): the
+    // engine executes a block once the order floor passes it, and it fixes the block only when a
+    // later ordered block carries the block's record (v6/core.rs `next_action`; store.rs `executed`
+    // reads only fixed blocks). A validator attests its last fixed block (v6/core.rs `attestation`).
+    // So the engine first executes the ordered blocks, two marker blocks carry the records, cycles
+    // order them, and the engine fixes the carrier. Rounds 1 and 2 waited for the carrier's record or
+    // fixed root right after the first cycles, before any block carried a record. It was:
+    // assert!(
+    //     crate::helper::v6_network::wake_until(&nodes, 100, |node| {
+    //         crate::helper::v6_network::engine(node)
+    //             .executed(&carrier.block_hash)
+    //             .is_some()
+    //     })
+    //     .await,
+    //     "the engine executes the carrier once the order floor passes it"
+    // );
+    crate::helper::v6_network::tick_until_idle(&nodes[0], 1_000).await;
+    for round in 14..16i32 {
+        let marker = {
+            tokio::time::sleep(tokio::time::Duration::from_millis(2)).await;
+            construct_deploy::basic_deploy_data(round, None, Some(shard_id.clone()))
+                .expect("marker")
+        };
+        nodes[0]
+            .add_block_from_deploys(std::slice::from_ref(&marker))
+            .await
+            .expect("a proposal that carries records");
+    }
+    for _ in 0..12 {
+        nodes[0]
+            .casper
+            .finalize()
+            .await
+            .expect("an order floor cycle");
+    }
+    crate::helper::v6_network::tick_until_idle(&nodes[0], 1_000).await;
+    assert!(
+        crate::helper::v6_network::engine(&nodes[0])
+            .executed(&carrier.block_hash)
+            .is_some(),
+        "the engine fixes the carrier once an ordered block carries its record"
+    );
+    // The replaced loop was `for round in 12..14i32 {`; one attesting block follows the fix.
+    for round in 12..13i32 {
+        let marker = {
+            tokio::time::sleep(tokio::time::Duration::from_millis(2)).await;
+            construct_deploy::basic_deploy_data(round, None, Some(shard_id.clone()))
+                .expect("marker")
+        };
+        nodes[0]
+            .add_block_from_deploys(std::slice::from_ref(&marker))
+            .await
+            .expect("an attesting proposal");
+    }
+    let dag = nodes[0].casper.block_dag().await.expect("dag");
+    assert_eq!(
+        deploy_finalization_status::resolve(&dag, nodes[0].casper.block_store(), &sig, None)
+            .expect("resolve")
+            .state,
+        DeployFinalizationState::Pending,
+        "no cycle ran after the attesting blocks, so the LFB has not passed the carrier yet"
+    );
+
     // Advance the LFB, admitting NO further block. Each cycle adopts at most
     // one new LFB.
     for _ in 0..12 {
@@ -491,32 +572,98 @@ async fn an_advance_persisted_without_its_settle_is_settled_by_the_next_cycle() 
     )
     .expect("build deploy");
     let sig = deploy.sig.clone();
-    nodes[0]
+    // Changed by the ca-canary merge of 2026-12-01 (DR-142, decision 2): on protocol 6 the register
+    // keeps a row Pending while the LFB has no position, and the engine gives a block a position
+    // only when it fixes the block (store.rs `fix_rows`). The persisted tip below had no position,
+    // because no cycle had ordered a block, so no settle could decide the row. A cycle persists
+    // only the engine's state floor (finalization_runner.rs `commit_state_floor`): a block that the
+    // engine fixed and a later block attests. So the cycles below order the blocks until the engine
+    // fixes the carrier, one block attests the fix, and the state floor is persisted without a
+    // settle, as by a cycle that stopped after its commit. `record_directly_finalized` ignores a
+    // refused commit, so the test checks that the LFB is that state floor and covers the carrier.
+    // It was:
+    // nodes[0]
+    //     .add_block_from_deploys(std::slice::from_ref(&deploy))
+    //     .await
+    //     .expect("propose the carrier");
+    // let mut tip = None;
+    // for round in 0..3i32 {
+    //     let marker = {
+    //         tokio::time::sleep(tokio::time::Duration::from_millis(2)).await;
+    //         construct_deploy::basic_deploy_data(round, None, Some(shard_id.clone()))
+    //             .expect("marker")
+    //     };
+    //     tip = Some(
+    //         nodes[0]
+    //             .add_block_from_deploys(std::slice::from_ref(&marker))
+    //             .await
+    //             .expect("proposal"),
+    //     );
+    // }
+    //
+    // // The advance is persisted, but no settle ran after it.
+    // nodes[0]
+    //     .block_dag_storage
+    //     .record_directly_finalized(tip.expect("tip").block_hash, 1.0, |_| async { Ok(()) })
+    //     .await
+    //     .expect("persist the advance");
+    let carrier = nodes[0]
         .add_block_from_deploys(std::slice::from_ref(&deploy))
         .await
         .expect("propose the carrier");
-    let mut tip = None;
-    for round in 0..3i32 {
+    let engine = crate::helper::v6_network::engine(&nodes[0]);
+    let mut round = 0i32;
+    while engine.executed(&carrier.block_hash).is_none() {
+        assert!(
+            round < 20,
+            "fixture precondition: the engine fixes the carrier within the driven rounds"
+        );
         let marker = {
             tokio::time::sleep(tokio::time::Duration::from_millis(2)).await;
             construct_deploy::basic_deploy_data(round, None, Some(shard_id.clone()))
                 .expect("marker")
         };
-        tip = Some(
-            nodes[0]
-                .add_block_from_deploys(std::slice::from_ref(&marker))
-                .await
-                .expect("proposal"),
-        );
+        nodes[0]
+            .add_block_from_deploys(std::slice::from_ref(&marker))
+            .await
+            .expect("a proposal that carries records");
+        nodes[0]
+            .casper
+            .finalize()
+            .await
+            .expect("an order floor cycle");
+        crate::helper::v6_network::tick_until_idle(&nodes[0], 1_000).await;
+        round += 1;
     }
+    let marker = {
+        tokio::time::sleep(tokio::time::Duration::from_millis(2)).await;
+        construct_deploy::basic_deploy_data(round, None, Some(shard_id.clone())).expect("marker")
+    };
+    nodes[0]
+        .add_block_from_deploys(std::slice::from_ref(&marker))
+        .await
+        .expect("an attesting proposal");
+    let advance = engine
+        .state_floor()
+        .await
+        .expect("the state floor reads")
+        .expect("the attesting block lets the state floor pass the LFB");
 
     // The advance is persisted, but no settle ran after it.
     nodes[0]
         .block_dag_storage
-        .record_directly_finalized(tip.expect("tip").block_hash, 1.0, |_| async { Ok(()) })
+        .record_directly_finalized(advance.clone(), 1.0, |_| async { Ok(()) })
         .await
         .expect("persist the advance");
     let dag = nodes[0].casper.block_dag().await.expect("dag");
+    assert!(
+        dag.last_finalized_block() == advance
+            && (advance == carrier.block_hash
+                || dag
+                    .is_dag_ancestor(&carrier.block_hash, &advance)
+                    .expect("ancestry")),
+        "fixture precondition: the persisted LFB is the state floor, and it covers the carrier"
+    );
     assert_eq!(
         deploy_finalization_status::resolve(&dag, nodes[0].casper.block_store(), &sig, None)
             .expect("resolve")
@@ -527,6 +674,15 @@ async fn an_advance_persisted_without_its_settle_is_settled_by_the_next_cycle() 
 
     nodes[0].casper.finalize().await.expect("finalizer cycle");
     let dag = nodes[0].casper.block_dag().await.expect("dag");
+    // Added by the ca-canary merge of 2026-12-01 (DR-142, decision 2): the control that the cycle
+    // under test leaves the LFB where the persisted advance put it. A cycle may move the order
+    // floor, but only an attestation above the state floor moves the LFB, and no block came after
+    // the attesting one.
+    assert_eq!(
+        dag.last_finalized_block(),
+        advance,
+        "the cycle under test does not advance the LFB"
+    );
     assert_eq!(
         deploy_finalization_status::resolve(&dag, nodes[0].casper.block_store(), &sig, None)
             .expect("resolve")
@@ -536,10 +692,16 @@ async fn an_advance_persisted_without_its_settle_is_settled_by_the_next_cycle() 
     );
 }
 
-/// End to end on a real node: the cycle that puts the deploy's effect on the
-/// state lineage of the adopted LFB's floor also writes its Finalized
-/// verdict. No later block is needed for the verdict to appear, and the API
-/// reports it.
+// Changed by the ca-canary merge of 2026-12-01 (DR-142, decision 1): on protocol 6 the register
+// writes Finalized when the first status of the envelope is Included at a position at or below
+// the position of the LFB. The engine executed every position up to the LFB, and validators
+// attest it, so the LFB, not its floor, is compared (deploy_lifecycle.rs `status_answer`). End to
+// end on a real node, the cycle whose LFB first covers the carrier writes the Finalized verdict,
+// no later block is needed, and the API reports it. The lines were:
+// /// End to end on a real node: the cycle that puts the deploy's effect on the
+// /// state lineage of the adopted LFB's floor also writes its Finalized
+// /// verdict. No later block is needed for the verdict to appear, and the API
+// /// reports it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_finalizer_cycle_writes_the_verdict_it_decides() {
     use crate::helper::offered_deploy as construct_deploy;
@@ -591,36 +753,52 @@ async fn a_finalizer_cycle_writes_the_verdict_it_decides() {
             .expect("proposal");
         let lfb = nodes[0].casper.finalize().await.expect("finalizer cycle");
         let dag = nodes[0].casper.block_dag().await.expect("dag");
-        let floor = floor_of_block(
-            &dag,
-            nodes[0].casper.block_store(),
-            &lfb.block_hash,
-            FtThreshold::from_ppm(100_000),
-        )
-        .await
-        .expect("floor of the LFB");
-        let covered = floor.hash == carrier.block_hash
+        // Changed by the ca-canary merge of 2026-12-01 (DR-142, decision 1): the cycle's LFB
+        // decides. The engine fixes the blocks of this single chain in chain order and stores the
+        // first status of the envelope when it fixes the carrier, so that status is Included at a
+        // position at or below the LFB's exactly when the LFB is the carrier or a descendant of it.
+        // It was:
+        // let floor = floor_of_block(
+        //     &dag,
+        //     nodes[0].casper.block_store(),
+        //     &lfb.block_hash,
+        //     FtThreshold::from_ppm(100_000),
+        // )
+        // .await
+        // .expect("floor of the LFB");
+        // let covered = floor.hash == carrier.block_hash
+        //     || dag
+        //         .is_dag_ancestor(&carrier.block_hash, &floor.hash)
+        //         .expect("ancestry");
+        let covered = lfb.block_hash == carrier.block_hash
             || dag
-                .is_dag_ancestor(&carrier.block_hash, &floor.hash)
+                .is_dag_ancestor(&carrier.block_hash, &lfb.block_hash)
                 .expect("ancestry");
         let state =
             deploy_finalization_status::resolve(&dag, nodes[0].casper.block_store(), &sig, None)
                 .expect("resolve")
                 .state;
+        // Changed by the ca-canary merge of 2026-12-01 (DR-142, decision 1): the message names the
+        // LFB. It was:
+        // "the verdict must be Finalized exactly when the floor of the cycle's \
+        //  LFB covers the single-parent carrier: covered={covered}, state={state:?}"
         assert_eq!(
             covered,
             state == DeployFinalizationState::Finalized,
-            "the verdict must be Finalized exactly when the floor of the cycle's \
-             LFB covers the single-parent carrier: covered={covered}, state={state:?}"
+            "the verdict must be Finalized exactly when the cycle's LFB covers the \
+             single-parent carrier: covered={covered}, state={state:?}"
         );
         if covered {
             finalized = true;
             break;
         }
     }
+    // Changed by the ca-canary merge of 2026-12-01 (DR-142, decision 1): the message names the LFB.
+    // It was:
+    // "the carrier must reach the LFB's floor within the driven rounds"
     assert!(
         finalized,
-        "the carrier must reach the LFB's floor within the driven rounds"
+        "the LFB must reach the carrier within the driven rounds"
     );
 
     let api_status =

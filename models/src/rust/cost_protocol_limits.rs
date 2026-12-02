@@ -1,7 +1,9 @@
 use std::num::NonZeroUsize;
 
 use super::deploy_envelope::DeployEnvelopeLimits;
-use super::native_cost_evidence::{NativeFundingCaseLimits, NativePrepaidDeltaLimits};
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3): the native
+// evidence sections. Restore:
+// git show 14b867d52:models/src/rust/cost_protocol_limits.rs | sed -n '4,4p'
 use super::phlo_controls::PhloControlsLimits;
 use super::phlo_intent::PhloFundingIntentLimits;
 use super::phlo_wire::PhloWireLimits;
@@ -11,8 +13,11 @@ use super::signed_phlo_deploy::FundedDeployLimits;
 pub struct OfferedFundedProtocolLimits {
     pub envelope: DeployEnvelopeLimits,
     pub evidence: PhloWireLimits,
-    pub funding_case: NativeFundingCaseLimits,
-    pub prepaid_delta: NativePrepaidDeltaLimits,
+    // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3): the
+    // limits of the funding-case and prepaid-delta sections, which retire with the native evidence
+    // sections. The encoded authority bound keeps its value 262,144 as `V6_ENCODED_AUTHORITY_BYTES`
+    // in casper production_limits.rs. Restore:
+    // git show 14b867d52:models/src/rust/cost_protocol_limits.rs | sed -n '14,15p'
     pub deploy_log_events: usize,
     pub deploy_log_items: usize,
     pub deploy_log_bytes: usize,
@@ -54,27 +59,9 @@ pub fn offered_funded_v6_limits() -> OfferedFundedProtocolLimits {
             total_bytes: 4_194_304,
             field_bytes: 1_048_576,
         },
-        funding_case: NativeFundingCaseLimits {
-            wire: PhloWireLimits {
-                total_bytes: 1_048_576,
-                field_bytes: 262_144,
-            },
-            sources: 64,
-            obligations: 4_096,
-            cells: 65_536,
-            custody_bytes: 131_072,
-            key_bytes: 262_144,
-        },
-        prepaid_delta: NativePrepaidDeltaLimits {
-            wire: PhloWireLimits {
-                total_bytes: 1_048_576,
-                field_bytes: 262_144,
-            },
-            draws: 4_096,
-            positions: 4_096,
-            births: 4_096,
-            replacements: 4_096,
-        },
+        // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3): the
+        // values of the retired section limits. Restore:
+        // git show 14b867d52:models/src/rust/cost_protocol_limits.rs | sed -n '57,77p'
         deploy_log_events: 65_536,
         deploy_log_items: 262_144,
         deploy_log_bytes: 8_388_608,
@@ -95,13 +82,13 @@ mod tests {
         assert!(funding.controls.wire.field_bytes <= funding.controls.wire.total_bytes);
         assert_eq!(limits.envelope.members.get(), funding.sources);
         assert!(limits.evidence.total_bytes >= limits.evidence.field_bytes);
-        assert!(limits.evidence.field_bytes >= limits.funding_case.wire.total_bytes);
-        assert!(limits.evidence.field_bytes >= limits.prepaid_delta.wire.total_bytes);
+        // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3): the
+        // asserts on the retired section limits. Restore:
+        // git show 14b867d52:models/src/rust/cost_protocol_limits.rs | sed -n '98,99p'
         assert!(limits.deploy_log_events <= limits.deploy_log_items);
         assert!(limits.deploy_log_bytes >= limits.evidence.total_bytes);
-        assert!(
-            limits.funding_case.cells
-                <= limits.funding_case.sources * limits.funding_case.obligations
-        );
+        // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 3.3): the
+        // assert on the retired funding-case limits. Restore:
+        // git show 14b867d52:models/src/rust/cost_protocol_limits.rs | sed -n '102,105p'
     }
 }

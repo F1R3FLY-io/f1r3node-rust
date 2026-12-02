@@ -18,8 +18,8 @@ use models::rhoapi::g_unforgeable::UnfInstance::{
     GAuthorityIdBody, GDeployerIdBody, GPrincipalIdBody, GPrivateBody,
 };
 use models::rhoapi::{
-    Bundle, ETuple, Expr, GAuthorityId, GDeployerId, GPrincipalId, GPrivate, GUnforgeable,
-    ListParWithRandom, Par, Var,
+    Bundle, CostAuthority, ETuple, Expr, GAuthorityId, GDeployerId, GPrincipalId, GPrivate,
+    GUnforgeable, ListParWithRandom, Par, Var,
 };
 use models::rust::casper::protocol::casper_message;
 use models::rust::casper::protocol::casper_message::BlockMessage;
@@ -31,14 +31,15 @@ use shared::rust::{BitSet, Byte};
 
 // Added by G3 (DR-135, S3b H8): a native recorded reply must be plain data.
 use super::accounting::owner_funding::plain_data;
-use super::accounting::RuntimeBudget;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5; recording format F6).
+use super::accounting::rev_stack::store_meter::SpaceStoreMeter;
+use super::accounting::{rev_stack, RuntimeBudget};
 use super::contract_call::ContractCall;
 use super::dispatch::RhoDispatch;
 use super::errors::{illegal_argument_error, InterpreterError};
 // Changed by the dev merge of 2026-11-18 (DR-138): dev removed the space
 // fields (a0b9aa6b7), so the type is unused here.
 // use super::execution_space::ExecutionSpace;
-use super::grpc_client_service::GrpcClientService;
 use super::ollama_service::{ChatMessage, SharedOllamaService};
 use super::openai_service::SharedOpenAIService;
 use super::pretty_printer::PrettyPrinter;
@@ -211,6 +212,14 @@ impl FixedChannels {
 
     pub fn deployer_id_ops() -> Par { byte_name(13) }
 
+    pub fn rev_wallet() -> Par { byte_name(69) }
+
+    pub fn rev_genesis() -> Par { byte_name(70) }
+
+    pub fn rev_bond() -> Par { byte_name(71) }
+
+    pub fn rev_bond_admin() -> Par { byte_name(72) }
+
     pub fn reg_lookup() -> Par { byte_name(14) }
 
     pub fn reg_insert_random() -> Par { byte_name(15) }
@@ -248,8 +257,6 @@ impl FixedChannels {
     /// `rho:registry:v1:internal` URN (at byte 19) stays in place during
     /// the rollout; a follow-up cleanup commit will remove it.
     pub fn reg_v1() -> Par { byte_name(24) }
-
-    pub fn grpc_tell() -> Par { byte_name(25) }
 
     pub fn dev_null() -> Par { byte_name(26) }
 
@@ -490,13 +497,16 @@ impl BodyRefs {
     pub const GET_INVALID_BLOCKS: i64 = 12;
     pub const VAULT_ADDRESS: i64 = 13;
     pub const DEPLOYER_ID_OPS: i64 = 14;
+    pub const REV_WALLET: i64 = 69;
+    pub const REV_GENESIS: i64 = 70;
+    pub const REV_BOND: i64 = 71;
+    pub const REV_BOND_ADMIN: i64 = 72;
     pub const REG_OPS: i64 = 15;
     pub const SYS_AUTHTOKEN_OPS: i64 = 16;
     pub const REG_OPS_V1: i64 = 17;
     pub const GPT4: i64 = 18;
     pub const DALLE3: i64 = 19;
     pub const TEXT_TO_AUDIO: i64 = 20;
-    pub const GRPC_TELL: i64 = 23;
     pub const DEV_NULL: i64 = 24;
     pub const ABORT: i64 = 25;
     pub const OLLAMA_CHAT: i64 = 26;
@@ -623,7 +633,6 @@ pub fn non_deterministic_ops() -> HashSet<i64> {
         BodyRefs::OLLAMA_CHAT,
         BodyRefs::OLLAMA_GENERATE,
         BodyRefs::OLLAMA_MODELS,
-        BodyRefs::GRPC_TELL,
         BodyRefs::CHROMA_QUERY,
         // File I/O: every fs_* syscall reply must be replay-cached so a
         // follower's Oracular-echo path (dispatch_via_trait step 4) sees
@@ -686,7 +695,9 @@ fn is_native_service_op(body_ref: BodyRef) -> bool {
             | BodyRefs::OLLAMA_CHAT
             | BodyRefs::OLLAMA_GENERATE
             | BodyRefs::OLLAMA_MODELS
-            | BodyRefs::GRPC_TELL
+            // Changed by the ca-canary merge of 2026-11-25: dev 3eaa3df71
+            // removed grpcTell.
+            // | BodyRefs::GRPC_TELL
             | BodyRefs::CHROMA_QUERY
             | BodyRefs::CHROMA_GET_COLLECTION_META
             | BodyRefs::CHROMA_CREATE_COLLECTION
@@ -724,7 +735,7 @@ enum NativeCallOutcome {
 }
 
 /// Added by DR-114: the name, the arity and the acknowledgement of each
-/// recorded process. `grpcTell` is fire-and-forget and has no ack.
+/// recorded process.
 fn native_recorded_signature(
     body_ref: BodyRef,
 ) -> Result<(&'static str, usize, bool), InterpreterError> {
@@ -735,7 +746,9 @@ fn native_recorded_signature(
         BodyRefs::OLLAMA_CHAT => ("ollama_chat", 3, true),
         BodyRefs::OLLAMA_GENERATE => ("ollama_generate", 3, true),
         BodyRefs::OLLAMA_MODELS => ("ollama_models", 1, true),
-        BodyRefs::GRPC_TELL => ("grpc_tell", 3, false),
+        // Changed by the ca-canary merge of 2026-11-25: dev 3eaa3df71 removed
+        // grpcTell, the one recorded process without an acknowledgement.
+        // BodyRefs::GRPC_TELL => ("grpc_tell", 3, false),
         BodyRefs::CHROMA_QUERY => ("chroma_query", 3, true),
         BodyRefs::CHROMA_GET_COLLECTION_META => ("chroma_get_collection_meta", 2, true),
         BodyRefs::CHROMA_CREATE_COLLECTION => ("chroma_create_collection", 4, true),
@@ -814,9 +827,9 @@ impl ProcessContext {
         urn_map: Arc<HashMap<String, Par>>,
         openai_service: SharedOpenAIService,
         ollama_service: SharedOllamaService,
-        grpc_client_service: GrpcClientService,
         chromadb_service: SharedChromaDBService,
         cost: RuntimeBudget,
+        urn_phase: UrnPhase,
     ) -> Self {
         ProcessContext {
             dispatcher: dispatcher.clone(),
@@ -831,8 +844,8 @@ impl ProcessContext {
                 urn_map,
                 openai_service,
                 ollama_service,
-                grpc_client_service,
                 chromadb_service,
+                urn_phase,
             ),
             cost,
         }
@@ -1100,6 +1113,93 @@ impl DeployData {
     }
 }
 
+#[derive(Clone)]
+pub struct UrnPhase {
+    pub fs_native_filtered: Arc<std::sync::atomic::AtomicBool>,
+    pub genesis: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl UrnPhase {
+    pub fn refusal(
+        &self,
+        urn: &str,
+        resolved: Option<&Par>,
+        authority: &CostAuthority,
+    ) -> Option<String> {
+        urn_refusal(
+            urn,
+            resolved,
+            self.fs_native_filtered
+                .load(std::sync::atomic::Ordering::Acquire),
+            self.genesis.load(std::sync::atomic::Ordering::Acquire),
+            in_process_region(authority),
+        )
+    }
+
+    pub fn is_genesis(&self) -> bool { self.genesis.load(std::sync::atomic::Ordering::Acquire) }
+}
+
+pub fn genesis_only_channels() -> [Par; 2] {
+    [
+        FixedChannels::rev_genesis(),
+        FixedChannels::rev_bond_admin(),
+    ]
+}
+
+pub fn runner_context_channels() -> [Par; 2] {
+    [
+        FixedChannels::get_block_data(),
+        FixedChannels::deploy_data(),
+    ]
+}
+
+pub fn resolved_channel(value: &Par) -> Option<&Par> {
+    match value.bundles.as_slice() {
+        [bundle] if value.sends.is_empty() && value.unforgeables.is_empty() => bundle.body.as_ref(),
+        _ => None,
+    }
+}
+
+pub fn in_process_region(authority: &CostAuthority) -> bool {
+    authority.regions.iter().any(|region| {
+        region.signature.as_ref().is_some_and(|signature| {
+            let (hashes, others) = rev_stack::process::split_hash_seals(signature);
+            !hashes.is_empty() && others.is_empty()
+        })
+    })
+}
+
+pub fn urn_refusal(
+    urn: &str,
+    resolved: Option<&Par>,
+    fs_native_filtered: bool,
+    genesis: bool,
+    in_process_region: bool,
+) -> Option<String> {
+    let channel = resolved.and_then(resolved_channel);
+    let resolves_to = |channels: [Par; 2]| channel.is_some_and(|c| channels.contains(c));
+    if fs_native_filtered && urn.starts_with(super::io::FS_NATIVE_URN_PREFIX) {
+        return Some(format!(
+            "urn `{urn}` is not resolvable in this phase; \
+             rho:io:fs:native:* URNs are reserved for the \
+             genesis-blessed FsGenesis deploy — user code \
+             must instead go through the Fs cap published \
+             at genesis"
+        ));
+    }
+    if !genesis
+        && (rev_stack::genesis::is_genesis_only_urn(urn) || resolves_to(genesis_only_channels()))
+    {
+        return Some(format!("urn `{urn}` is reserved for genesis"));
+    }
+    if in_process_region && resolves_to(runner_context_channels()) {
+        return Some(format!(
+            "urn `{urn}` answers from the running deployment, which a `# P` region may not read"
+        ));
+    }
+    None
+}
+
 // TODO: Remove Clone
 #[derive(Clone)]
 pub struct SystemProcesses {
@@ -1114,8 +1214,8 @@ pub struct SystemProcesses {
     /// legacy URNs.
     pub urn_map: Arc<HashMap<String, Par>>,
     openai_service: SharedOpenAIService,
+    urn_phase: UrnPhase,
     ollama_service: SharedOllamaService,
-    grpc_client_service: GrpcClientService,
     pretty_printer: PrettyPrinter,
     #[allow(dead_code)] // Note: This isn't dead when the chromadb flag is used
     chromadb_service: SharedChromaDBService,
@@ -1132,8 +1232,8 @@ impl SystemProcesses {
         urn_map: Arc<HashMap<String, Par>>,
         openai_service: SharedOpenAIService,
         ollama_service: SharedOllamaService,
-        grpc_client_service: GrpcClientService,
         chromadb_service: SharedChromaDBService,
+        urn_phase: UrnPhase,
     ) -> Self {
         SystemProcesses {
             dispatcher,
@@ -1142,9 +1242,9 @@ impl SystemProcesses {
             urn_map,
             openai_service,
             ollama_service,
-            grpc_client_service,
             pretty_printer: PrettyPrinter::new(),
             chromadb_service,
+            urn_phase,
         }
     }
 
@@ -1516,25 +1616,29 @@ impl SystemProcesses {
                     Err(_) => Failed,
                 }
             }
-            BodyRefs::GRPC_TELL => {
-                let [host, port, payload] = request else {
-                    return BadArgument;
-                };
-                let (Some(host), Some(port), Some(payload)) = (
-                    RhoString::unapply(host),
-                    RhoNumber::unapply(port),
-                    RhoString::unapply(payload),
-                ) else {
-                    return BadArgument;
-                };
-                let Ok(port) = u64::try_from(port) else {
-                    return BadArgument;
-                };
-                match self.grpc_client_service.tell(&host, port, &payload).await {
-                    Ok(_) => Reply(vec![Par::default()]),
-                    Err(_) => Failed,
-                }
-            }
+            // Changed by the ca-canary merge of 2026-11-25: dev 3eaa3df71
+            // ("Remove grpcTell so validators make no network calls for
+            // deploys") removed the gRPC client. To restore, restore the
+            // client and the process from 3eaa3df71^ and uncomment this arm.
+            // BodyRefs::GRPC_TELL => {
+            //     let [host, port, payload] = request else {
+            //         return BadArgument;
+            //     };
+            //     let (Some(host), Some(port), Some(payload)) = (
+            //         RhoString::unapply(host),
+            //         RhoNumber::unapply(port),
+            //         RhoString::unapply(payload),
+            //     ) else {
+            //         return BadArgument;
+            //     };
+            //     let Ok(port) = u64::try_from(port) else {
+            //         return BadArgument;
+            //     };
+            //     match self.grpc_client_service.tell(&host, port, &payload).await {
+            //         Ok(_) => Reply(vec![Par::default()]),
+            //         Err(_) => Failed,
+            //     }
+            // }
             #[cfg(feature = "chromadb")]
             BodyRefs::CHROMA_CREATE_COLLECTION => {
                 let [name, ignore_or_update, metadata] = request else {
@@ -1714,6 +1818,321 @@ impl SystemProcesses {
         produce(&[response], ack).await
     }
 
+    fn wallet_authority(
+        contract_args: &(Vec<ListParWithRandom>, bool, Vec<Par>),
+    ) -> (Option<rev_stack::WalletOwner>, Vec<rev_stack::WalletOwner>) {
+        let authority = contract_args
+            .0
+            .first()
+            .and_then(|call| call.cost_authority.as_ref());
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 4):
+        // `wallet_owners_of` maps the seal of the one region around the call.
+        // A call under more than one region has no single seal, as a stack
+        // there has no single payer (`stack_writer`). It was:
+        // let owner = match authority.map(|authority| authority.regions.as_slice()) {
+        //     Some([region]) => region
+        //         .signature
+        //         .as_ref()
+        //         .and_then(|signature| rev_stack::region::signature_owner(signature).ok()),
+        //     _ => None,
+        // };
+        // let signers = match &owner {
+        //     Some(rev_stack::WalletOwner::Compound(components)) => {
+        //         let mut signers = components.clone();
+        //         signers.push(rev_stack::WalletOwner::Compound(components.clone()));
+        //         signers
+        //     }
+        //     Some(owner) => vec![owner.clone()],
+        //     None => Vec::new(),
+        // };
+        // (owner, signers)
+        let owners = match authority.map(|authority| authority.regions.as_slice()) {
+            Some([region]) => region
+                .signature
+                .as_ref()
+                .and_then(|signature| rev_stack::region::wallet_owners_of(signature).ok()),
+            _ => None,
+        };
+        match owners {
+            Some((owner, signers)) => (Some(owner), signers),
+            None => (None, Vec::new()),
+        }
+    }
+
+    pub async fn rev_wallet(
+        &self,
+        contract_args: (Vec<ListParWithRandom>, bool, Vec<Par>),
+    ) -> Result<Vec<Par>, InterpreterError> {
+        let (seal_owner, signers) = Self::wallet_authority(&contract_args);
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5; recording
+        // format F6): the seal and the random state of the call, which name the payer and the
+        // sources of the move's stored bytes (S1a N2, N4).
+        let (call_seal, call_random_state) = contract_args
+            .0
+            .first()
+            .map(|call| (call.cost_authority.clone(), call.random_state.clone()))
+            .unwrap_or_default();
+        let Some((produce, _, _, args)) = self.is_contract_call().unapply(contract_args) else {
+            return Err(illegal_argument_error("rev_wallet"));
+        };
+
+        let [first_par, second_par, ack] = args.as_slice() else {
+            return Err(illegal_argument_error("rev_wallet"));
+        };
+
+        let Some(command) = RhoString::unapply(first_par) else {
+            return Err(illegal_argument_error("rev_wallet"));
+        };
+
+        let block_number = self.block_data.read().await.block_number;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 17; step 5): the call
+        // keeps the close hold of its runtime, which only the close's owner-only mode has
+        // (S7b). It was:
+        // let Some(response) = rev_stack::native::handle(
+        //     self.dispatcher.reducer()?.space.hot_store(),
+        //     &command,
+        //     second_par,
+        //     &signers,
+        //     seal_owner.as_ref(),
+        //     block_number,
+        // ) else {
+        //     return Err(illegal_argument_error("rev_wallet"));
+        // };
+        let reducer = self.dispatcher.reducer()?;
+        let close_holds = reducer.metering.budget().close_holds();
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order): in
+        // the close, the call runs in its close call context, with the call's random state (C3).
+        let close_call =
+            rev_stack::close_order::CloseCall::for_close(close_holds.as_deref(), || {
+                call_random_state.clone()
+            });
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5; recording
+        // format F6): the meter of the move's stored bytes, paid by the authority of the call's
+        // reply (S1a N2).
+        let meter = SpaceStoreMeter::for_call(Arc::clone(&reducer), call_seal, call_random_state);
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5; recording
+        // format F6): the move pays its stored bytes before it writes (S1a N3). It was:
+        // let Some(response) = rev_stack::native::handle(
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order): the
+        // call runs in its close call context. It was:
+        // let Some(response) = rev_stack::native::handle_metered(
+        let Some(response) = rev_stack::close_order::in_close_call(
+            close_call,
+            rev_stack::native::handle_metered(
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in
+                // native replay; step 5): the call uses the space's token cells, which native
+                // replay gives as the session's cell view. It was:
+                // reducer.space.hot_store(),
+                reducer.space.cells(),
+                // Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5;
+                // recording format F6).
+                &meter,
+                &command,
+                second_par,
+                &signers,
+                seal_owner.as_ref(),
+                block_number,
+                close_holds.as_deref(),
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5;
+                // recording format F6): the metered handler is async and fails with the charge's
+                // error. It was:
+                // ) else {
+            ),
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order):
+            // the close call context ends with the handler. It was:
+            // )
+        )
+        .await?
+        else {
+            return Err(illegal_argument_error("rev_wallet"));
+        };
+
+        produce(&[response], ack).await
+    }
+
+    pub async fn rev_bond(
+        &self,
+        contract_args: (Vec<ListParWithRandom>, bool, Vec<Par>),
+    ) -> Result<Vec<Par>, InterpreterError> {
+        let random_state = contract_args
+            .0
+            .first()
+            .map(|call| call.random_state.clone())
+            .unwrap_or_default();
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5; recording
+        // format F6): the seal of the call, which names the payer of the bond's stored bytes (S1a
+        // N2).
+        let call_seal = contract_args
+            .0
+            .first()
+            .and_then(|call| call.cost_authority.clone());
+        let (_, signers) = Self::wallet_authority(&contract_args);
+        let Some((produce, _, _, args)) = self.is_contract_call().unapply(contract_args) else {
+            return Err(illegal_argument_error("rev_bond"));
+        };
+
+        let [first_par, second_par, ack] = args.as_slice() else {
+            return Err(illegal_argument_error("rev_bond"));
+        };
+
+        let Some(command) = RhoString::unapply(first_par) else {
+            return Err(illegal_argument_error("rev_bond"));
+        };
+
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 17; step 5): a bond keeps
+        // the close hold of its runtime, which only the close's owner-only mode has (S7b). It
+        // was:
+        // let Some(response) = rev_stack::bond::handle(
+        //     self.dispatcher.reducer()?.space.hot_store(),
+        //     &command,
+        //     second_par,
+        //     &signers,
+        //     &random_state,
+        // ) else {
+        //     return Err(illegal_argument_error("rev_bond"));
+        // };
+        let reducer = self.dispatcher.reducer()?;
+        let close_holds = reducer.metering.budget().close_holds();
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order): in
+        // the close, the call runs in its close call context, with the call's random state (C3).
+        let close_call =
+            rev_stack::close_order::CloseCall::for_close(close_holds.as_deref(), || {
+                random_state.clone()
+            });
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5; recording
+        // format F6): the meter of the bond's stored bytes, paid by the authority of the call's
+        // reply (S1a N2).
+        let meter =
+            SpaceStoreMeter::for_call(Arc::clone(&reducer), call_seal, random_state.clone());
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5; recording
+        // format F6): the bond pays its stored bytes before it writes (S1a N3). It was:
+        // let Some(response) = rev_stack::bond::handle(
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order): the
+        // call runs in its close call context. It was:
+        // let Some(response) = rev_stack::bond::handle_metered(
+        let Some(response) = rev_stack::close_order::in_close_call(
+            close_call,
+            rev_stack::bond::handle_metered(
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in
+                // native replay; step 5): the call uses the space's token cells, which native
+                // replay gives as the session's cell view. It was:
+                // reducer.space.hot_store(),
+                reducer.space.cells(),
+                // Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5;
+                // recording format F6).
+                &meter,
+                &command,
+                second_par,
+                &signers,
+                &random_state,
+                close_holds.as_deref(),
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23; step 5;
+                // recording format F6): the metered handler is async and fails with the charge's
+                // error. It was:
+                // ) else {
+            ),
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order):
+            // the close call context ends with the handler. It was:
+            // )
+        )
+        .await?
+        else {
+            return Err(illegal_argument_error("rev_bond"));
+        };
+
+        produce(&[response], ack).await
+    }
+
+    pub async fn rev_bond_admin(
+        &self,
+        contract_args: (Vec<ListParWithRandom>, bool, Vec<Par>),
+    ) -> Result<Vec<Par>, InterpreterError> {
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order): the
+        // random state of the call, from its contract arguments as `rev_bond` takes it (C3).
+        let random_state = contract_args
+            .0
+            .first()
+            .map(|call| call.random_state.clone())
+            .unwrap_or_default();
+        let Some((produce, _, _, args)) = self.is_contract_call().unapply(contract_args) else {
+            return Err(illegal_argument_error("rev_bond_admin"));
+        };
+
+        let [first_par, second_par, ack] = args.as_slice() else {
+            return Err(illegal_argument_error("rev_bond_admin"));
+        };
+
+        let Some(command) = RhoString::unapply(first_par) else {
+            return Err(illegal_argument_error("rev_bond_admin"));
+        };
+
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 26; step 5, close order): in
+        // the close, the admin call runs through its async step driver in its close call context
+        // (C3, R3-1). It was:
+        // let Some(response) = rev_stack::bond::admin_handle(
+        //     // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in
+        //     // native replay; step 5): the call uses the space's token cells, which native replay
+        //     // gives as the session's cell view. It was:
+        //     // self.dispatcher.reducer()?.space.hot_store(),
+        //     self.dispatcher.reducer()?.space.cells(),
+        //     &command,
+        //     second_par,
+        // ) else {
+        //     return Err(illegal_argument_error("rev_bond_admin"));
+        // };
+        let reducer = self.dispatcher.reducer()?;
+        let close_holds = reducer.metering.budget().close_holds();
+        let close_call =
+            rev_stack::close_order::CloseCall::for_close(close_holds.as_deref(), || random_state);
+        let Some(response) = rev_stack::close_order::in_close_call(
+            close_call,
+            rev_stack::bond::admin_handle_async(reducer.space.cells(), &command, second_par),
+        )
+        .await?
+        else {
+            return Err(illegal_argument_error("rev_bond_admin"));
+        };
+
+        produce(&[response], ack).await
+    }
+
+    pub async fn rev_genesis(
+        &self,
+        contract_args: (Vec<ListParWithRandom>, bool, Vec<Par>),
+    ) -> Result<Vec<Par>, InterpreterError> {
+        let Some((produce, _, _, args)) = self.is_contract_call().unapply(contract_args) else {
+            return Err(illegal_argument_error("rev_genesis"));
+        };
+
+        if !self.urn_phase.is_genesis() {
+            return Err(InterpreterError::ReduceError(
+                "rho:rev:genesis runs only during genesis".to_string(),
+            ));
+        }
+
+        let [first_par, second_par, ack] = args.as_slice() else {
+            return Err(illegal_argument_error("rev_genesis"));
+        };
+
+        let Some(command) = RhoString::unapply(first_par) else {
+            return Err(illegal_argument_error("rev_genesis"));
+        };
+
+        let Some(response) = rev_stack::genesis::handle(
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in native
+            // replay; step 5): the call uses the space's token cells, which native replay gives as the
+            // session's cell view. It was:
+            // self.dispatcher.reducer()?.space.hot_store(),
+            self.dispatcher.reducer()?.space.cells(),
+            &command,
+            second_par,
+        ) else {
+            return Err(illegal_argument_error("rev_genesis"));
+        };
+
+        produce(&[response], ack).await
+    }
+
     pub async fn registry_ops(
         &self,
         contract_args: (Vec<ListParWithRandom>, bool, Vec<Par>),
@@ -1823,6 +2242,11 @@ impl SystemProcesses {
         &self,
         contract_args: (Vec<ListParWithRandom>, bool, Vec<Par>),
     ) -> Result<Vec<Par>, InterpreterError> {
+        let authority = contract_args
+            .0
+            .first()
+            .and_then(|call| call.cost_authority.clone())
+            .unwrap_or_default();
         let Some((produce, _, _, args)) = self.is_contract_call().unapply(contract_args) else {
             return Err(illegal_argument_error("registry_lookup"));
         };
@@ -1836,6 +2260,13 @@ impl SystemProcesses {
             .ok_or_else(|| {
                 illegal_argument_error("registry_lookup: urn arg must be a String or Uri")
             })?;
+
+        if let Some(reason) =
+            self.urn_phase
+                .refusal(&urn_str, self.urn_map.get(&urn_str), &authority)
+        {
+            return Err(InterpreterError::TermStructureError(reason));
+        }
 
         // 1. Legacy URN: serve directly from urn_map.
         if let Some(stored) = self.urn_map.get(&urn_str) {
@@ -2353,84 +2784,6 @@ impl SystemProcesses {
             });
         }
         Ok(output)
-    }
-
-    pub async fn grpc_tell(
-        &self,
-        contract_args: (Vec<ListParWithRandom>, bool, Vec<Par>),
-    ) -> Result<Vec<Par>, InterpreterError> {
-        let Some((_produce, is_replay, previous_output, args)) =
-            self.is_contract_call().unapply(contract_args)
-        else {
-            return Err(illegal_argument_error("grpc_tell"));
-        };
-
-        // Handle replay case
-        if is_replay {
-            tracing::debug!("grpcTell (replay): args: {:?}", args);
-            return Ok(previous_output);
-        }
-
-        // Handle normal case - expecting clientHost, clientPort, notificationPayload
-        // grpcTell is a fire-and-forget mechanism with no ack channel (arity = 3)
-        match args.as_slice() {
-            [client_host_par, client_port_par, notification_payload_par] => {
-                match (
-                    RhoString::unapply(client_host_par),
-                    RhoNumber::unapply(client_port_par),
-                    RhoString::unapply(notification_payload_par),
-                ) {
-                    (Some(client_host), Some(client_port), Some(notification_payload)) => {
-                        // Convert client_port from i64 to u64
-                        let port = if client_port < 0 {
-                            return Err(InterpreterError::BugFoundError(
-                                "Invalid port number: must be non-negative".to_string(),
-                            ));
-                        } else {
-                            client_port as u64
-                        };
-
-                        // Use GrpcClientService abstraction for proper NoOp handling on observer nodes
-                        match self
-                            .grpc_client_service
-                            .tell(&client_host, port, &notification_payload)
-                            .await
-                        {
-                            Ok(_) => {
-                                tracing::debug!(
-                                    "grpcTell: successfully sent to {}:{}",
-                                    client_host,
-                                    port
-                                );
-                                Ok(vec![Par::default()])
-                            }
-                            Err(e) => {
-                                tracing::warn!("GrpcClient error: {}", e);
-                                Err(InterpreterError::NonDeterministicProcessFailure {
-                                    cause: Box::new(InterpreterError::BugFoundError(format!(
-                                        "gRPC client error: {}",
-                                        e
-                                    ))),
-                                    output_not_produced: vec![],
-                                })
-                            }
-                        }
-                    }
-                    _ => {
-                        tracing::warn!("grpcTell: invalid argument types: {:?}", args);
-                        Err(illegal_argument_error("grpc_tell"))
-                    }
-                }
-            }
-            _ => {
-                tracing::warn!(
-                    "grpcTell: isReplay {} invalid arguments (expected 3): {:?}",
-                    is_replay,
-                    args
-                );
-                Err(illegal_argument_error("grpc_tell"))
-            }
-        }
     }
 
     pub async fn dev_null(

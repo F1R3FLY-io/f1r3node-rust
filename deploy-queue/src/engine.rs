@@ -540,6 +540,21 @@ impl Engine {
                 "offered phloPrice is below the adopted minimum".to_string(),
             )));
         }
+        // Changed by the ca-canary merge of 2026-11-25: the queue holds offered deploys, so the
+        // cap applies to the signed phlo limit of the offer. It was:
+        // if deploy.data.phlo_limit > shard.max_phlo_limit {
+        //     return Ok(Err(IntakeError::IllegalArgument(format!(
+        //         "Phlo limit {} is greater than maximum limit {}.",
+        //         deploy.data.phlo_limit, shard.max_phlo_limit
+        //     ))));
+        // }
+        if deploy.phlo_limit() > shard.max_phlo_limit {
+            return Ok(Err(IntakeError::IllegalArgument(format!(
+                "Phlo limit {} is greater than maximum limit {}.",
+                deploy.phlo_limit(),
+                shard.max_phlo_limit
+            ))));
+        }
         let now_ms = now_millis();
         // if deploy.data.is_expired_at(now_ms) {
         //     return Ok(Err(IntakeError::DeployExpired(format!(

@@ -10,6 +10,9 @@
 // rejection should occur. Without the fix, one bridge gets rejected and
 // this test fails — that is the observable repro.
 //
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): bridge-v2.rho keeps its
+// REV in the rho:rev:wallet wallet of a private name, and the test also merges both phases of a
+// lock on each bridge (lane J design section 5.5). The lines were:
 // Bridge fixture invariant: bridge-v2.rho calls
 // `SystemVault.findOrCreate(bridgeVaultAddr)` at init. Without that call,
 // transfers to the bridge's vault have their `_deposit` send orphaned. This
@@ -57,6 +60,108 @@ fn read_bridge_rho() -> String {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/resources/bridge-v2.rho"),
     )
     .expect("read bridge-v2.rho")
+}
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the name that
+// `rho:system:deployId` binds for an offered deploy with lookup identity `sig`.
+fn deploy_id_par(sig: &[u8]) -> models::rhoapi::Par {
+    use models::rhoapi::g_unforgeable::UnfInstance;
+    use models::rhoapi::{GDeployId, GUnforgeable, Par};
+    Par::default().with_unforgeables(vec![GUnforgeable {
+        unf_instance: Some(UnfInstance::GDeployIdBody(GDeployId { sig: sig.to_vec() })),
+    }])
+}
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the items of a list.
+fn list_items(par: &models::rhoapi::Par) -> &[models::rhoapi::Par] {
+    use models::rhoapi::expr::ExprInstance;
+    match par.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+        Some(ExprInstance::EListBody(list)) => &list.ps,
+        other => panic!("expected a list, got {other:?}"),
+    }
+}
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): the lock URI, the second
+// of the three URIs that a bridge publishes on its deploy id.
+fn lock_uri(published: &[models::rhoapi::Par]) -> String {
+    use models::rhoapi::expr::ExprInstance;
+    published
+        .iter()
+        .find_map(|par| match &par.exprs.first()?.expr_instance {
+            Some(ExprInstance::EListBody(list)) if list.ps.len() == 3 => {
+                match &list.ps[1].exprs.first()?.expr_instance {
+                    Some(ExprInstance::GUri(uri)) => Some(uri.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .expect("the bridge publishes its three contract URIs on deployId")
+}
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): validators 0 and 1
+// propose `first` and `second` as sibling blocks, validator 2 proposes an empty sibling, every node
+// syncs, and validator 0 proposes the block that merges them with `trigger`. It returns the merge
+// block.
+async fn merge_concurrent_offers(
+    nodes: &mut [TestNode],
+    first: &construct_deploy::OfferedDeploy,
+    second: &construct_deploy::OfferedDeploy,
+    trigger: &construct_deploy::OfferedDeploy,
+) -> models::rust::casper::protocol::casper_message::BlockMessage {
+    for (index, offer) in [(0, first), (1, second)] {
+        let sibling = nodes[index]
+            .add_block_from_deploys(std::slice::from_ref(offer))
+            .await
+            .expect("a validator proposes its sibling block");
+        assert_eq!(
+            sibling.body.deploys.len(),
+            1,
+            "validator {index} includes its offer"
+        );
+        assert!(
+            sibling
+                .body
+                .deploys
+                .iter()
+                .all(|deploy| !deploy.is_failed()),
+            "the offer of validator {index} failed"
+        );
+    }
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P12, round 3):
+    // validate.rs's progress rule refuses an empty block whose parents are all ancestors of its
+    // sender's previous block, and a protocol-6 block carries no heartbeat close-block deploy. After
+    // the record rounds (v6_network::records_of) validator 2 can be the last proposer, so its sibling
+    // carries a marker offer of its own, valid after the highest block (window fix F19). Round 2
+    // failed here with `Left(Invalid(InvalidParents))`. The highest block is the one in validator
+    // 2's DAG: the siblings of validators 0 and 1 are one block higher and not yet synced, so in
+    // round 3 an offer valid after them was outside the window of validator 2's block, the block
+    // was empty, and the progress rule refused it again. It was:
+    // nodes[2]
+    //     .add_block_from_deploys(&[])
+    //     .await
+    //     .expect("validator 2 proposes an empty sibling block");
+    let sibling_marker = construct_deploy::source_deploy_now(
+        format!(
+            r#"@"bridge_merge_sibling_{}"!(0)"#,
+            hex::encode(&trigger.sig[..8.min(trigger.sig.len())])
+        ),
+        Some(construct_deploy::DEFAULT_SEC2.clone()),
+        Some(crate::helper::v6_network::highest_block_number(
+            std::slice::from_ref(&nodes[2]),
+        )),
+        Some(nodes[2].genesis.shard_id.clone()),
+    )
+    .expect("the sibling marker signs");
+    nodes[2]
+        .add_block_from_deploys(std::slice::from_ref(&sibling_marker))
+        .await
+        .expect("validator 2 proposes its sibling block");
+    TestNode::sync_all(nodes).await.expect("full pairwise sync");
+    nodes[0]
+        .add_block_from_deploys(std::slice::from_ref(trigger))
+        .await
+        .expect("validator 0 proposes the merge block")
 }
 
 /// Mirrors the integration-test scenario: two validators each deploy a bridge
@@ -246,4 +351,150 @@ async fn two_concurrent_bridges_should_merge_without_rejection() {
         bridge1_rejected,
         bridge2_rejected,
     );
+
+    // Added by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): both phases of a
+    // lock on each bridge merge in one block each (lane J design section 5.5). In each phase the
+    // two sibling offers have different signers, so they share no cost cursor.
+    TestNode::sync_all(&mut nodes)
+        .await
+        .expect("full pairwise sync after the bridge merge");
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P12): the body of a
+    // protocol-6 block holds the root that it attests, the state before its own deploys. The engine
+    // executes the merge block after both bridge blocks, its parents, so both bridges are installed at
+    // the post-state root of the merge block's record. It was
+    // `let bridges_state = casper::rust::util::proto_util::post_state_hash(&merge_block);`.
+    let bridges_state =
+        crate::helper::v6_network::record_post_root(&mut nodes, &merge_block.block_hash).await;
+    let mut lock_uris = Vec::with_capacity(2);
+    for sig in [&bridge1_sig, &bridge2_sig] {
+        let published = nodes[0]
+            .runtime_manager
+            .get_data(bridges_state.clone(), &deploy_id_par(sig))
+            .await
+            .expect("the bridge data reads");
+        lock_uris.push(lock_uri(&published));
+    }
+    let deposit_source = |lock_uri: &str| {
+        format!(
+            r#"
+new w(`rho:rev:wallet`), deployerId(`rho:system:deployerId`), rl(`rho:registry:lookup`),
+    depositSlot, deposited, lockCh, requested in {{
+  w!("transfer", (*deployerId, *depositSlot, 100), *deposited) |
+  rl!(`{lock_uri}`, *lockCh) |
+  for (lock <- lockCh) {{
+    lock!("requestLock", 100, "0x0000000000000000000000000000000000000001", *depositSlot, *requested)
+  }}
+}}
+"#
+        )
+    };
+    let settle_source = |lock_uri: &str| {
+        format!(
+            r#"
+new rl(`rho:registry:lookup`), deployId(`rho:system:deployId`), lockCh in {{
+  rl!(`{lock_uri}`, *lockCh) |
+  for (lock <- lockCh) {{ lock!("settle", *deployId) }}
+}}
+"#
+        )
+    };
+
+    let deposit1 = deploy(
+        deposit_source(&lock_uris[0]),
+        5_000_000,
+        construct_deploy::DEFAULT_SEC.clone(),
+        3,
+    );
+    let deposit2 = deploy(
+        deposit_source(&lock_uris[1]),
+        5_000_000,
+        construct_deploy::DEFAULT_SEC2.clone(),
+        4,
+    );
+    let deposit_trigger = deploy(
+        "Nil".to_string(),
+        1_000_000,
+        construct_deploy::DEFAULT_SEC.clone(),
+        5,
+    );
+    let deposit_merge =
+        merge_concurrent_offers(&mut nodes, &deposit1, &deposit2, &deposit_trigger).await;
+    assert!(
+        deposit_merge.header.parents_hash_list.len() >= 2,
+        "the deposit merge block has {} parents",
+        deposit_merge.header.parents_hash_list.len()
+    );
+    assert!(
+        deposit_merge.body.rejected_deploys.is_empty(),
+        "the deposit phase rejected {} deploys at the merge",
+        deposit_merge.body.rejected_deploys.len()
+    );
+
+    TestNode::sync_all(&mut nodes)
+        .await
+        .expect("full pairwise sync after the deposit merge");
+    let settle1 = deploy(
+        settle_source(&lock_uris[0]),
+        5_000_000,
+        construct_deploy::DEFAULT_SEC.clone(),
+        6,
+    );
+    let settle2 = deploy(
+        settle_source(&lock_uris[1]),
+        5_000_000,
+        construct_deploy::DEFAULT_SEC2.clone(),
+        7,
+    );
+    let settle_trigger = deploy(
+        "Nil".to_string(),
+        1_000_000,
+        construct_deploy::DEFAULT_SEC.clone(),
+        8,
+    );
+    let settle_merge =
+        merge_concurrent_offers(&mut nodes, &settle1, &settle2, &settle_trigger).await;
+    assert!(
+        settle_merge.header.parents_hash_list.len() >= 2,
+        "the settle merge block has {} parents",
+        settle_merge.header.parents_hash_list.len()
+    );
+    assert!(
+        settle_merge.body.rejected_deploys.is_empty(),
+        "the settle phase rejected {} deploys at the merge",
+        settle_merge.body.rejected_deploys.len()
+    );
+
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P12, round 2): only
+    // validator 0 holds the settle merge block, and the record rounds broadcast each block to every
+    // node (v6_network::records_of), so every node first receives it. Round 1 failed here with
+    // `block rejected: Left(MissingBlocks)`.
+    TestNode::sync_all(&mut nodes)
+        .await
+        .expect("full pairwise sync after the settle merge");
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P12): both settles
+    // are at the post-state root of the settle merge block's record. It was
+    // `let settled_state = casper::rust::util::proto_util::post_state_hash(&settle_merge);`.
+    let settled_state =
+        crate::helper::v6_network::record_post_root(&mut nodes, &settle_merge.block_hash).await;
+    for settle in [&settle1, &settle2] {
+        let answers = nodes[0]
+            .runtime_manager
+            .get_data(settled_state.clone(), &deploy_id_par(&settle.sig))
+            .await
+            .expect("the settle data reads");
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        let results = list_items(&answers[0]);
+        assert_eq!(results.len(), 1, "{results:?}");
+        let marker = list_items(&results[0])
+            .first()
+            .and_then(|par| par.exprs.first())
+            .and_then(|expr| expr.expr_instance.as_ref());
+        assert!(
+            matches!(
+                marker,
+                Some(models::rhoapi::expr::ExprInstance::GString(text)) if text == "bridge lock OK"
+            ),
+            "the settle reports {marker:?}"
+        );
+    }
 }

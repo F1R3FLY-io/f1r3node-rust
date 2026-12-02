@@ -45,9 +45,16 @@ fn with_reader<T>(
             Ok(space.get_store().get_continuations(channels))
         })
     };
+    // Changed by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+    // amended 12:12 UTC): the fixtures walk as the Stored check. It was:
+    // action(&CandidateReader {
+    //     data: &data,
+    //     continuations: &continuations,
+    // })
     action(&CandidateReader {
         data: &data,
         continuations: &continuations,
+        counts_guarded: false,
     })
 }
 
@@ -107,7 +114,7 @@ fn state(space: &Space) -> (Vec<u8>, String, String, String, i64) {
 
 /// D-D5 (DR-107) fixtures: the matched candidate of a produce selection and
 /// its join group, or `None` when the selection gave the datum back.
-fn matched<C, P: Clone + PartialEq, A: Clone, K: Clone + PartialEq>(
+fn matched<C, P: Clone, A: Clone, K: Clone>(
     selection: ProduceSelection<C, P, A, K>,
 ) -> Option<(PreparedProduceCandidate<C, P, A, K>, usize)> {
     match selection {
@@ -502,9 +509,16 @@ fn with_string_reader<T>(
             Ok(space.get_store().get_continuations(channels))
         })
     };
+    // Changed by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+    // amended 12:12 UTC): the fixtures walk as the Stored check. It was:
+    // action(&CandidateReader {
+    //     data: &data,
+    //     continuations: &continuations,
+    // })
     action(&CandidateReader {
         data: &data,
         continuations: &continuations,
+        counts_guarded: false,
     })
 }
 
@@ -668,7 +682,10 @@ proptest! {
             let actual = space
                 // Changed by G3 (DR-135, S6): no owner checks.
                 // .match_data(&channels, positions, &patterns, &continuation, data)
-                .match_data(&channels, positions, &patterns, &continuation, data, None)
+                // Changed by the ca-canary merge of 2026-11-28 (CommSource guard
+                // ruling, amended 12:12 UTC): the walk evaluates the guard. It was:
+                // .match_data(&channels, positions, &patterns, &continuation, data, None)
+                .match_data(&channels, positions, &patterns, &continuation, data, None, true)
                 .expect("current selection");
             let expected = legacy_match_data(space, &channels, &patterns, &continuation, data);
             assert_eq!(actual.is_some(), expected.is_some());
@@ -738,6 +755,9 @@ async fn match_data_rejects_inconsistent_positions() {
             &data,
             // Added by G3 (DR-135, S6): no owner checks.
             None,
+            // Added by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+            // amended 12:12 UTC): the walk evaluates the guard.
+            true,
         )
     };
     assert!(matches!(run(&[0]), Ok(Some(_))));
@@ -802,9 +822,9 @@ fn legacy_channel_data<'v, C, P, A, K>(
 ) -> (Vec<ChannelData<'v, C, A>>, Vec<usize>)
 where
     C: Clone + Debug + Default + Serialize + Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + PartialEq + Debug + Default + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + PartialEq + Debug + Default + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     let mut result = Vec::with_capacity(channels.len());
     let mut positions = Vec::with_capacity(channels.len());
@@ -943,9 +963,9 @@ fn legacy_prepare_produce<C, P, A, K>(
 ) -> Result<Option<(PreparedProduceCandidate<C, P, A, K>, usize)>>
 where
     C: Clone + Debug + Default + Serialize + Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + PartialEq + Debug + Default + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + PartialEq + Debug + Default + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     if keys.groups.len() != grouped_channels.len() {
         return Err(RSpaceError::BugFoundError(
@@ -1487,4 +1507,102 @@ async fn a_matched_produce_without_its_own_datum_is_rejected_under_owner_funding
     };
     assert!(select(None).is_some(), "dev replays the produce that drops its own datum");
     assert!(select(Some(&OwnDatum)).is_none(), "the owner checks require the produce's own datum");
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (group C, option G;
+/// recording-format revision 2, F10 common part item 3; rule RC): owner checks
+/// that refuse each item whose datum is `refused` and record, in order, whether
+/// the match commits each channel's consultations.
+struct SettleLog {
+    refused: u8,
+    settled: std::sync::Mutex<Vec<bool>>,
+    tested: std::sync::atomic::AtomicUsize,
+}
+
+impl SettleLog {
+    fn new(refused: u8) -> Self {
+        Self {
+            refused,
+            settled: std::sync::Mutex::new(Vec::with_capacity(2)),
+            tested: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn tested(&self) -> usize { self.tested.load(std::sync::atomic::Ordering::SeqCst) }
+
+    fn settled(&self) -> Vec<bool> { self.settled.lock().expect("the settle log").clone() }
+}
+
+impl NativeOwnerFilter<u8, u8, u8, u8> for SettleLog {
+    fn admit_item(&self, _: &u8, _: bool, _: usize, datum: &u8, _: bool) -> Result<bool> {
+        self.tested
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(*datum != self.refused)
+    }
+
+    fn names_refusal_for(&self, _: &Consume) -> bool { false }
+
+    fn requires_own_datum(&self) -> bool { true }
+
+    fn settle_channel(&self, commit: bool) {
+        self.settled.lock().expect("the settle log").push(commit);
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (group C, option G): the Stored
+/// check of a consume over `channels` with the owner checks `filter`.
+fn stored_check(space: &Space, channels: &[u8], filter: &SettleLog) -> bool {
+    let patterns = vec![0; channels.len()];
+    let consume = Consume::create(&channels.to_vec(), &patterns, &9, false);
+    let keys = channel_keys(channels);
+    with_reader(space, |reader| {
+        space.prepare_consume_candidate(
+            channels,
+            &keys,
+            &patterns,
+            &9,
+            &consume,
+            &BTreeSet::new(),
+            None,
+            Some((filter as &dyn NativeOwnerFilter<u8, u8, u8, u8>, false)),
+            reader,
+        )
+    })
+    .expect("consume selection")
+    .is_some()
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10
+/// common part item 3): on channels that the join names once, the Stored check
+/// commits the consultations of a channel where no datum passes and drops those
+/// of a channel where one passes.
+#[tokio::test]
+async fn stored_check_collects_only_channels_without_a_passing_datum() {
+    let space = space().await;
+    put(&space, 1, 7, false);
+    put(&space, 2, 8, false);
+    let filter = SettleLog::new(8);
+    assert!(!stored_check(&space, &[1, 2], &filter), "channel 2 has no passing datum");
+    assert_eq!(filter.settled(), vec![false, true]);
+    let passing = SettleLog::new(0);
+    assert!(stored_check(&space, &[1, 2], &passing), "every channel has a passing datum");
+    assert_eq!(passing.settled(), vec![false, false]);
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (group C, option G; rule RC of
+/// the arbitration; E1, `order_repeated_channels`): on a channel that the join
+/// names more than once, every pattern commits its consultations up to and
+/// including its pick, so a found datum does not drop them.
+#[tokio::test]
+async fn repeated_channel_stored_check_collects_within_play_notes() {
+    let space = space().await;
+    put(&space, 1, 7, false);
+    put(&space, 1, 8, false);
+    let filter = SettleLog::new(0);
+    assert!(stored_check(&space, &[1, 1], &filter), "each pattern picks one datum");
+    assert_eq!(filter.settled(), vec![true, true]);
+    assert_eq!(filter.tested(), 2, "no walk passes a pick: one item test for each pattern");
+    let short = SettleLog::new(8);
+    assert!(!stored_check(&space, &[1, 1], &short), "the second pattern finds no datum");
+    assert_eq!(short.settled(), vec![true, true]);
 }

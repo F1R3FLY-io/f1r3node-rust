@@ -170,8 +170,10 @@ fn error_or_bug(err: &InterpreterError) -> ErrorKind {
         InterpreterError::UnexpectedProcContext { .. } => ErrorKind::UserError,
         InterpreterError::UnrecognizedNormalizerError(_) => ErrorKind::UserError,
         InterpreterError::IoError(_) => ErrorKind::UserError,
-        // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
-        InterpreterError::DeclaredFiringLimitUnsupported { .. } => ErrorKind::UserError,
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the variant is
+        // disabled. It was:
+        // // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
+        // InterpreterError::DeclaredFiringLimitUnsupported { .. } => ErrorKind::UserError,
         _ => ErrorKind::Bug,
     }
 }
@@ -248,9 +250,13 @@ async fn evaluate(runtime: &mut impl RhoRuntime, source: &str) -> Result<(), Int
                 | InterpreterError::UnexpectedBundleContent(_)
                 | InterpreterError::UnexpectedNameContext { .. }
                 | InterpreterError::UnexpectedProcContext { .. }
-                | InterpreterError::UnrecognizedNormalizerError(_)
-                // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
-                | InterpreterError::DeclaredFiringLimitUnsupported { .. } => {
+                // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the
+                // variant `DeclaredFiringLimitUnsupported` is disabled, so the pattern ends here.
+                // It was:
+                // | InterpreterError::UnrecognizedNormalizerError(_)
+                // // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
+                // | InterpreterError::DeclaredFiringLimitUnsupported { .. } => {
+                | InterpreterError::UnrecognizedNormalizerError(_) => {
                     eprint!("{}", error);
                 }
                 _ => {

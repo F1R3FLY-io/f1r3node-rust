@@ -663,6 +663,9 @@ fn the_narrow_numeric_arms_are_not_range_checked() {
 /// Changed by the dev merge of 2026-11-18 (DR-138): dev's `ELambda`, `EApp`,
 /// `EPi` and `ConnFixedPointBody` make 77 types and 59 machine types.
 ///
+/// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): the
+/// schema has no `CostCaller`, so it has 76 types and 58 machine types.
+///
 /// Three guards keep the partition true:
 ///
 /// 1. A new FIELD on a machine type fails to compile: every `*Build` op of
@@ -680,7 +683,10 @@ fn record_decoder_type_partition() {
     // Changed by the dev merge of 2026-11-18 (DR-138): dev's `ELambda`, `EApp`,
     // `EPi` and `ConnFixedPointBody` hold a `Par`, so they are machine types.
     // const MACHINE_TYPES: [&str; 55] = [
-    const MACHINE_TYPES: [&str; 59] = [
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): `CostCaller` is
+    // removed. It was:
+    // const MACHINE_TYPES: [&str; 59] = [
+    const MACHINE_TYPES: [&str; 58] = [
         // the cycle through `Par` (46), the cost family included
         "Par",
         "Send",
@@ -741,9 +747,10 @@ fn record_decoder_type_partition() {
         "ListBindPatterns",
         "CostRegion",
         "CostAuthority",
-        // Added by G3 (DR-135): the caller of a region (9 types outside the
-        // cycle).
-        "CostCaller",
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+        // // Added by G3 (DR-135): the caller of a region (9 types outside the
+        // // cycle).
+        // "CostCaller",
     ];
 
     /// Outside the cycle and without `Par`: a fixed maximum nesting, so a
@@ -804,7 +811,10 @@ fn record_decoder_type_partition() {
     // assert_eq!(generated.len(), 72, "the generated schema has 72 types");
     // Changed by the dev merge of 2026-11-18 (DR-138): dev adds four types.
     // assert_eq!(generated.len(), 73, "the generated schema has 73 types");
-    assert_eq!(generated.len(), 77, "the generated schema has 77 types");
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): `CostCaller` is
+    // removed. It was:
+    // assert_eq!(generated.len(), 77, "the generated schema has 77 types");
+    assert_eq!(generated.len(), 76, "the generated schema has 76 types");
     let partition: BTreeSet<&str> = machine.union(&bounded).copied().collect();
     let unclassified: Vec<&&str> = generated.difference(&partition).collect();
     let stale: Vec<&&str> = partition.difference(&generated).collect();

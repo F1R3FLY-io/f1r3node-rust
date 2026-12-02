@@ -18,7 +18,7 @@ Several tests import production transitions directly:
 | [`loom_native_publication_closure.rs`](tests/loom_native_publication_closure.rs) | Native-session publication guard and closure ordering |
 | [`loom_production_sparse_transaction.rs`](tests/loom_production_sparse_transaction.rs) | Shared sparse-store transaction staging and guard lifetime |
 
-The remaining tests model smaller concurrency contracts, including settlement ownership, funding cursors, host-work admission, deterministic reduction, and replay scheduling. Their assertions establish the modeled interleavings only. Native and interpreter tests check the corresponding integration boundaries.
+The remaining tests model smaller concurrency contracts, including settlement ownership, funding cursors, host-work admission, deterministic reduction, and replay scheduling. **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** the funding-cursor test `tests/funding_cursor_cells.rs` retired with the funding-cursor code that it abstracts. Restore the replaced line: `git show 14b867d52:formal/loom/cost_accounting/README.md | sed -n '21,21p'`. Their assertions establish the modeled interleavings only. Native and interpreter tests check the corresponding integration boundaries.
 
 **Note (DR-131).** The host-work admission model of this list is deleted (`75de2dc39`).
 

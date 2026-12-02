@@ -69,15 +69,19 @@ use models::rhoapi::var::{VarInstance, WildcardMsg};
 // Changed by G3 (DR-135): the corpus also builds the caller of a region.
 // use models::rhoapi::{
 //     BindPattern, Bundle, Connective, ConnectiveBody, CostAuthority, CostRegion, CostSignature,
+// Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): the corpus builds no
+// caller of a region. It was:
+// use models::rhoapi::{
+//     BindPattern, Bundle, ConnFixedPointBody, Connective, ConnectiveBody, CostAuthority, CostCaller,
 use models::rhoapi::{
-    BindPattern, Bundle, ConnFixedPointBody, Connective, ConnectiveBody, CostAuthority, CostCaller,
-    CostRegion, CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EAnd, EApp, EDiv,
-    EEq, EGt, EGte, ELambda, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod,
-    EMult, ENeg, ENeq, ENot, EOr, EPathMap, EPercentPercent, EPi, EPlus, EPlusPlus, ESet, ETuple,
-    EVar, EZipper, Expr, GAuthorityId, GBigRational, GDeployId, GDeployerId, GFixedPoint,
-    GPrincipalId, GPrivate, GSysAuthToken, GUnforgeable, If, KeyValuePair, ListBindPatterns,
-    ListParWithRandom, Match, MatchCase, New, Par, ParWithRandom, Receive, ReceiveBind, Send,
-    TaggedContinuation, Var, VarRef,
+    BindPattern, Bundle, ConnFixedPointBody, Connective, ConnectiveBody, CostAuthority, CostRegion,
+    CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EAnd, EApp, EDiv, EEq, EGt,
+    EGte, ELambda, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod, EMult,
+    ENeg, ENeq, ENot, EOr, EPathMap, EPercentPercent, EPi, EPlus, EPlusPlus, ESet, ETuple, EVar,
+    EZipper, Expr, GAuthorityId, GBigRational, GDeployId, GDeployerId, GFixedPoint, GPrincipalId,
+    GPrivate, GSysAuthToken, GUnforgeable, If, KeyValuePair, ListBindPatterns, ListParWithRandom,
+    Match, MatchCase, New, Par, ParWithRandom, Receive, ReceiveBind, Send, TaggedContinuation, Var,
+    VarRef,
 };
 use models::rust::rholang::record_decoder::{
     connective_instance_variant_index, cost_value_variant_index, expr_instance_variant_index,
@@ -166,7 +170,10 @@ pub fn cost_authority() -> CostAuthority {
                 signature: Some(compound_signature()),
                 // Added by G3 (DR-135): an unpriced region without a caller.
                 price: price_bytes(0),
-                caller: None,
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+                // caller: None,
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
             },
             CostRegion {
                 instance_id: Vec::new(),
@@ -174,10 +181,13 @@ pub fn cost_authority() -> CostAuthority {
                 // Added by G3 (DR-135): the widest price, and a caller with no
                 // signature.
                 price: U256::MAX.to_be_bytes().to_vec(),
-                caller: Some(CostCaller {
-                    signature: None,
-                    price: price_bytes(0),
-                }),
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+                // caller: Some(CostCaller {
+                //     signature: None,
+                //     price: price_bytes(0),
+                // }),
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
             },
             // Added by G3 (DR-135): a priced region whose caller quotes a
             // `Par`, so the caller's signature is a machine value (SA3).
@@ -185,25 +195,22 @@ pub fn cost_authority() -> CostAuthority {
                 instance_id: vec![9; 32],
                 signature: Some(unit_signature()),
                 price: price_bytes(3),
-                caller: Some(quoting_caller()),
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): the region
+                // has no caller, so it is a priced region of Unit with the widest firing limit. It
+                // was:
+                // caller: Some(quoting_caller()),
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the widest
+                // firing limit after a caller.
+                firing_limit: Some(u64::MAX),
             },
         ],
     }
 }
 
-/// Added by G3 (DR-135): a caller whose signature quotes a `Par` with every
-/// field, at a price whose eight bytes all differ.
-/// (DR-138 item 22 corrected this text: the price has 32 bytes, all different.)
-pub fn quoting_caller() -> CostCaller {
-    CostCaller {
-        signature: Some(CostSignature {
-            value: Some(CostValue::Quote(all_par_fields())),
-        }),
-        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
-        // `price: 0x0102_0304_0506_0708,`.
-        price: (1..=32).collect(),
-    }
-}
+// Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): `quoting_caller`, the caller
+// whose signature quotes a `Par` with every field, because no region records a caller. Restore
+// (the pre-merge text, which the merge did not change):
+// git show 14b867d52:models/tests/record_corpus/mod.rs | sed -n '194,206p'
 
 pub fn cost_stack() -> CostStack {
     CostStack {
@@ -681,15 +688,22 @@ pub fn all_par_fields() -> Par {
             CostSignedTerm {
                 body: Some(gint(24)),
                 signature: Some(unit_signature()),
-                // Added by G3 (DR-135, S3b): a held term, so the corpus holds
-                // a held price.
-                held_price: Some(price_bytes(25)),
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                // // Added by G3 (DR-135, S3b): a held term, so the corpus holds
+                // // a held price.
+                // held_price: Some(price_bytes(25)),
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): a firing
+                // limit after a held price.
+                firing_limit: Some(26),
             },
             CostSignedTerm {
                 body: None,
                 signature: None,
-                // Added by G3 (DR-135, S3b): no held price.
-                held_price: None,
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                // // Added by G3 (DR-135, S3b): no held price.
+                // held_price: None,
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
             },
         ],
         cost_stacks: vec![
@@ -819,11 +833,14 @@ pub fn deep_mixed_par(depth: usize) -> Par {
                 cost_signed_terms: vec![CostSignedTerm {
                     body: Some(p),
                     signature: None,
-                    // Added by G3 (DR-135, S3b): the held price follows the
-                    // body in the stream, so a deep chain interleaves both.
-                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
-                    // `held_price: Some(level as u64),`.
-                    held_price: Some(price_bytes(level as u64)),
+                    // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                    // // Added by G3 (DR-135, S3b): the held price follows the
+                    // // body in the stream, so a deep chain interleaves both.
+                    // // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+                    // // `held_price: Some(level as u64),`.
+                    // held_price: Some(price_bytes(level as u64)),
+                    // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                    firing_limit: None,
                 }],
                 ..Default::default()
             },

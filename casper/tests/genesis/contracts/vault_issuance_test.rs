@@ -93,11 +93,24 @@ async fn rev_vault_balance(node: &mut TestNode, shard_id: &str, rev_address: &st
         .await
         .expect("Failed to add balance-query block");
 
-    let data = rspace_util::get_data_at_private_channel(
-        &block,
-        // Changed by DR-134 (DR-66 item 1).
-        // &calculate_unforgeable_name(deploy.data.time_stamp),
-        &calculate_unforgeable_name(&deploy.envelope),
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P8): the body of a
+    // protocol-6 block holds the root that it attests, the state before its own deploys, so the
+    // balance is read at the post-state root of the block's record (v6_network::record_post_root).
+    // It was:
+    // let data = rspace_util::get_data_at_private_channel(
+    //     &block,
+    //     // Changed by DR-134 (DR-66 item 1).
+    //     // &calculate_unforgeable_name(deploy.data.time_stamp),
+    //     &calculate_unforgeable_name(&deploy.envelope),
+    //     &node.runtime_manager,
+    // )
+    // .await;
+    let block_root =
+        crate::helper::v6_network::record_post_root(std::slice::from_mut(node), &block.block_hash)
+            .await;
+    let data = rspace_util::get_data_at(
+        &block_root,
+        &crate::helper::v6_network::private_channel(&calculate_unforgeable_name(&deploy.envelope)),
         &node.runtime_manager,
     )
     .await;
@@ -132,7 +145,10 @@ async fn vault_issuance_test() {
     // balances.
     // let (validator_key_pairs, genesis_vaults, mut genesis_params) =
     //     GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
-    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P8): the node alone
+    // fixes the record of a query block only when the genesis bonds one validator (window fix F22).
+    // It was `let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);`.
+    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
     GenesisBuilder::apply_offered_v6(&mut parameters);
     let (validator_key_pairs, genesis_vaults, mut genesis_params) = parameters;
 

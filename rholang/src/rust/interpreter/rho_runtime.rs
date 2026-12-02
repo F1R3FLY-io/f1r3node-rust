@@ -34,12 +34,17 @@ use super::accounting::authority::ResourceMultiset;
 use super::accounting::cost_accounting::CostAccounting;
 use super::accounting::costs::Cost;
 use super::accounting::has_cost::HasCost;
+// Changed by DR-132 (P16): the deterministic scheduler is gone (D3-A).
+// use super::deterministic_reduction::{DeterministicRSpace, ReductionCoordinator};
+use super::accounting::rev_stack::bond::{REV_BOND_ADMIN_URN, REV_BOND_URN};
+use super::accounting::rev_stack::genesis::REV_GENESIS_URN;
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 4; P2-03):
+// the definition of `rho:rev:wallet` moved to the rev-stack module. It was:
+// use super::accounting::rev_stack::native::REV_WALLET_URN;
 use super::accounting::{
     BillableTokenEvent, CheckedNativeOperationTrace, NativeRuntimeConfig,
     NativeRuntimeReplaySession, RuntimeBudget,
 };
-// Changed by DR-132 (P16): the deterministic scheduler is gone (D3-A).
-// use super::deterministic_reduction::{DeterministicRSpace, ReductionCoordinator};
 use super::dispatch::{RhoDispatch, RholangAndScalaDispatcher};
 use super::env::Env;
 use super::errors::InterpreterError;
@@ -54,11 +59,10 @@ use super::registry::registry_bootstrap::ast;
 use super::substitute::Substitute;
 use super::system_processes::{
     Arity, BlockData, BodyRef, Definition, DeployData, InvalidBlocks, Name, ProcessContext,
-    Remainder, RhoDispatchMap,
+    Remainder, RhoDispatchMap, UrnPhase,
 };
 use crate::rust::interpreter::chromadb_service::SharedChromaDBService;
 use crate::rust::interpreter::external_services::ExternalServices;
-use crate::rust::interpreter::grpc_client_service::GrpcClientService;
 use crate::rust::interpreter::metrics_constants::{
     CREATE_CHECKPOINT_TIME_METRIC, CREATE_SOFT_CHECKPOINT_TIME_METRIC, EVALUATE_TIME_METRIC,
     RUNTIME_CHECKPOINT_TOTAL_METRIC, RUNTIME_METRICS_SOURCE,
@@ -198,6 +202,12 @@ pub trait RhoRuntime: HasCost {
      * @return
      */
     async fn reset(&mut self, root: &Blake2b256Hash) -> Result<(), InterpreterError>;
+
+    async fn reset_to_soft_checkpoint(
+        &mut self,
+        root: &Blake2b256Hash,
+        checkpoint: SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
+    ) -> Result<(), InterpreterError>;
 
     /**
      * Consume the result in the rspace.
@@ -364,6 +374,57 @@ impl RhoRuntimeImpl {
         result
     }
 
+    pub async fn is_replay(&self) -> bool { self.reducer.space.is_replay().await }
+
+    fn reset_files(&mut self, root: &Blake2b256Hash) {
+        // PB-M-13 / Slice 28: seed FileHandleTable::next_fd from the
+        // state root.  Every block boundary triggers a reset via this
+        // path (see `casper::rholang::runtime::play_deploys_for_state`,
+        // `play_deploys_for_genesis`, `play_system_deploy`), and every
+        // validator resetting to the same root computes the same
+        // watermark — so fd values captured by the leader are
+        // reproducibly replayable by followers.
+        //
+        // **Consensus commitment**: fd values are consensus-observable
+        // via Rholang tuplespace state (`fdP` cells inside File
+        // agents).  This seed derivation is therefore an implicit
+        // consensus commitment — any future change to
+        // `seed_next_fd_from_state_hash`'s derivation constants or
+        // hash algorithm is a hard fork.
+        //
+        // **Aliasing prevention**: a fresh runtime spawned per block
+        // (via `RuntimeManager::spawn_runtime`) starts fd allocation
+        // from the state-hash-derived watermark, NOT from `next_fd =
+        // 1`.  Two independent runtimes at the same state hash
+        // allocate identical fd sequences (leader/follower replay).
+        self.fs_handles.seed_next_fd_from_state_hash(&root.bytes());
+        // Streaming-backing slice (2026-08-25): seed the dir-stream
+        // fd counter from the same state hash.  Same PB-M-13 aliasing
+        // threat as file fds — dir-stream fd values flow through the
+        // tuplespace as GInt, so a joining validator (or restart) that
+        // allocated fresh dir-stream fds starting from 1 could alias a
+        // stream fd a prior lifetime stashed in tuplespace state.
+        self.fs_handles
+            .dir_handles
+            .seed_next_fd_from_state_hash(&root.bytes());
+        // H-29-F2 review fix (defense in depth): clear the consensus
+        // WAL on reset.  All correctness paths drain the WAL per-
+        // deploy via `Wal::take_deploy_entries`; this clear guarantees
+        // that if a caller resets to a state root without first
+        // draining, the follower observes an empty WAL — no ghost
+        // entries from an earlier block leak into the next.
+        self.fs_handles.wal.clear();
+        // M6 round-2 fix: also clear stashed checkpoint marks so a
+        // subsequent revert doesn't pop a stale mark (which would
+        // truncate the fd table to a pre-reset watermark or the WAL
+        // to a length below the cleared zero).  A reset semantically
+        // means "start fresh at this state root"; leaving a mark
+        // stashed is inconsistent with that.
+        self.fs_snapshot_stack.lock().unwrap().clear();
+        self.dir_fs_snapshot_stack.lock().unwrap().clear();
+        self.wal_snapshot_stack.lock().unwrap().clear();
+    }
+
     fn new(
         reducer: Arc<DebruijnInterpreter>,
         cost: RuntimeBudget,
@@ -443,6 +504,18 @@ impl RhoRuntimeImpl {
         FsNativeUrnFilterExemption {
             flag: self.reducer.filter_fs_native_urns.clone(),
         }
+    }
+
+    pub fn enter_genesis_phase(&self) -> GenesisPhase {
+        let flag = self.reducer.genesis_phase.clone();
+        let prev = flag.swap(true, std::sync::atomic::Ordering::AcqRel);
+        GenesisPhase { flag, prev }
+    }
+
+    pub fn in_genesis_phase(&self) -> bool {
+        self.reducer
+            .genesis_phase
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Introspection helper for tests and diagnostics.  Returns
@@ -652,58 +725,26 @@ impl RhoRuntime for RhoRuntimeImpl {
         checkpoint
     }
 
+    async fn reset_to_soft_checkpoint(
+        &mut self,
+        root: &Blake2b256Hash,
+        checkpoint: SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
+    ) -> Result<(), InterpreterError> {
+        self.reducer
+            .space
+            .revert_to_soft_checkpoint(checkpoint)
+            .await?;
+        self.reset_files(root);
+        Ok(())
+    }
+
     async fn reset(&mut self, root: &Blake2b256Hash) -> Result<(), InterpreterError> {
         // Drop any trapped-GPrivate ids held from a prior deploy; reset
         // means "start fresh at this root", so carrying ids forward
         // would be a cross-deploy leak.
         let _ = self.reducer.drain_trapped();
         self.reducer.space.reset(root).await?;
-        // PB-M-13 / Slice 28: seed FileHandleTable::next_fd from the
-        // state root.  Every block boundary triggers a reset via this
-        // path (see `casper::rholang::runtime::play_deploys_for_state`,
-        // `play_deploys_for_genesis`, `play_system_deploy`), and every
-        // validator resetting to the same root computes the same
-        // watermark — so fd values captured by the leader are
-        // reproducibly replayable by followers.
-        //
-        // **Consensus commitment**: fd values are consensus-observable
-        // via Rholang tuplespace state (`fdP` cells inside File
-        // agents).  This seed derivation is therefore an implicit
-        // consensus commitment — any future change to
-        // `seed_next_fd_from_state_hash`'s derivation constants or
-        // hash algorithm is a hard fork.
-        //
-        // **Aliasing prevention**: a fresh runtime spawned per block
-        // (via `RuntimeManager::spawn_runtime`) starts fd allocation
-        // from the state-hash-derived watermark, NOT from `next_fd =
-        // 1`.  Two independent runtimes at the same state hash
-        // allocate identical fd sequences (leader/follower replay).
-        self.fs_handles.seed_next_fd_from_state_hash(&root.bytes());
-        // Streaming-backing slice (2026-08-25): seed the dir-stream
-        // fd counter from the same state hash.  Same PB-M-13 aliasing
-        // threat as file fds — dir-stream fd values flow through the
-        // tuplespace as GInt, so a joining validator (or restart) that
-        // allocated fresh dir-stream fds starting from 1 could alias a
-        // stream fd a prior lifetime stashed in tuplespace state.
-        self.fs_handles
-            .dir_handles
-            .seed_next_fd_from_state_hash(&root.bytes());
-        // H-29-F2 review fix (defense in depth): clear the consensus
-        // WAL on reset.  All correctness paths drain the WAL per-
-        // deploy via `Wal::take_deploy_entries`; this clear guarantees
-        // that if a caller resets to a state root without first
-        // draining, the follower observes an empty WAL — no ghost
-        // entries from an earlier block leak into the next.
-        self.fs_handles.wal.clear();
-        // M6 round-2 fix: also clear stashed checkpoint marks so a
-        // subsequent revert doesn't pop a stale mark (which would
-        // truncate the fd table to a pre-reset watermark or the WAL
-        // to a length below the cleared zero).  A reset semantically
-        // means "start fresh at this state root"; leaving a mark
-        // stashed is inconsistent with that.
-        self.fs_snapshot_stack.lock().unwrap().clear();
-        self.dir_fs_snapshot_stack.lock().unwrap().clear();
-        self.wal_snapshot_stack.lock().unwrap().clear();
+        self.reset_files(root);
         Ok(())
     }
 
@@ -787,6 +828,18 @@ impl HasCost for RhoRuntimeImpl {
 #[must_use = "the exemption ends when the guard is dropped; letting it drop \
               immediately after construction re-enables the filter and \
               the enclosed code sees the filter ON"]
+pub struct GenesisPhase {
+    flag: Arc<std::sync::atomic::AtomicBool>,
+    prev: bool,
+}
+
+impl Drop for GenesisPhase {
+    fn drop(&mut self) {
+        self.flag
+            .store(self.prev, std::sync::atomic::Ordering::Release);
+    }
+}
+
 pub struct FsNativeUrnFilterExemption {
     flag: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -869,6 +922,31 @@ impl RSpaceAccountingObserver<Par, BindPattern, ListParWithRandom, TaggedContinu
         // Added by G3 (DR-135, S5): the owner checks end with the operation.
         super::accounting::owner_funding::leave_owner_operation();
         self.budget.finish_native_operation(source, completion);
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 item 5; S3, S4):
+    /// the deferral row of `source` starts as an operation starts, with its owner checks, and
+    /// returns its name and journal index.
+    fn observe_deferred_start(
+        &self,
+        source: RSpaceOperationSource<'_>,
+    ) -> Result<
+        Option<(
+            rspace_plus_plus::rspace::operation_context::OperationOrder,
+            usize,
+        )>,
+        RSpaceError,
+    > {
+        match self.budget.start_native_deferral(source) {
+            Ok((started, handle)) => {
+                super::accounting::owner_funding::enter_owner_operation(handle);
+                Ok(started)
+            }
+            Err(error) => {
+                super::accounting::owner_funding::enter_owner_operation(None);
+                Err(RSpaceError::from(error))
+            }
+        }
     }
 
     /// Added by G3 (DR-135, S5): an operation of a run with owner funding
@@ -1086,11 +1164,21 @@ impl RSpaceAccountingObserver<Par, BindPattern, ListParWithRandom, TaggedContinu
         //         observed.measurement,
         //     )
         //     .map_err(RSpaceError::from)?;
+        // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the
+        // reservation takes the data-only mask of the observation. It was:
+        // self.budget
+        //     .reserve_comm_authority_canonical(
+        //         observed.event_id,
+        //         observed.authority,
+        //         observed.measurement,
+        //     )
+        //     .map_err(RSpaceError::from)?;
         self.budget
             .reserve_comm_authority_canonical(
                 observed.event_id,
                 observed.authority,
                 observed.measurement,
+                observed.data_only,
             )
             .map_err(RSpaceError::from)?;
         Ok(())
@@ -1249,6 +1337,63 @@ fn std_system_processes() -> Vec<Definition> {
             }),
             remainder: None,
         },
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3, step 4;
+        // P2-03): `rho:rev:wallet` is registered only on a protocol-6 shard.
+        // Casper passes `rev_stack::native::rev_wallet_definition()` in the
+        // extra system processes of a protocol-6 runtime, in play and in
+        // replay. The definition was:
+        // Definition {
+        //     urn: REV_WALLET_URN.to_string(),
+        //     fixed_channel: FixedChannels::rev_wallet(),
+        //     arity: 3,
+        //     body_ref: BodyRefs::REV_WALLET,
+        //     handler: Box::new(|ctx| {
+        //         Box::new(move |args| {
+        //             let ctx = ctx.clone();
+        //             Box::pin(async move { ctx.system_processes.clone().rev_wallet(args).await })
+        //         })
+        //     }),
+        //     remainder: None,
+        // },
+        Definition {
+            urn: REV_BOND_URN.to_string(),
+            fixed_channel: FixedChannels::rev_bond(),
+            arity: 3,
+            body_ref: BodyRefs::REV_BOND,
+            handler: Box::new(|ctx| {
+                Box::new(move |args| {
+                    let ctx = ctx.clone();
+                    Box::pin(async move { ctx.system_processes.clone().rev_bond(args).await })
+                })
+            }),
+            remainder: None,
+        },
+        Definition {
+            urn: REV_BOND_ADMIN_URN.to_string(),
+            fixed_channel: FixedChannels::rev_bond_admin(),
+            arity: 3,
+            body_ref: BodyRefs::REV_BOND_ADMIN,
+            handler: Box::new(|ctx| {
+                Box::new(move |args| {
+                    let ctx = ctx.clone();
+                    Box::pin(async move { ctx.system_processes.clone().rev_bond_admin(args).await })
+                })
+            }),
+            remainder: None,
+        },
+        Definition {
+            urn: REV_GENESIS_URN.to_string(),
+            fixed_channel: FixedChannels::rev_genesis(),
+            arity: 3,
+            body_ref: BodyRefs::REV_GENESIS,
+            handler: Box::new(|ctx| {
+                Box::new(move |args| {
+                    let ctx = ctx.clone();
+                    Box::pin(async move { ctx.system_processes.clone().rev_genesis(args).await })
+                })
+            }),
+            remainder: None,
+        },
         Definition {
             urn: "rho:system:deployerId:ops".to_string(),
             fixed_channel: FixedChannels::deployer_id_ops(),
@@ -1325,19 +1470,6 @@ fn std_system_processes() -> Vec<Definition> {
                     Box::pin(
                         async move { ctx.system_processes.clone().sys_auth_token_ops(args).await },
                     )
-                })
-            }),
-            remainder: None,
-        },
-        Definition {
-            urn: "rho:io:grpcTell".to_string(),
-            fixed_channel: FixedChannels::grpc_tell(),
-            arity: 3,
-            body_ref: BodyRefs::GRPC_TELL,
-            handler: Box::new(|ctx| {
-                Box::new(move |args| {
-                    let ctx = ctx.clone();
-                    Box::pin(async move { ctx.system_processes.clone().grpc_tell(args).await })
                 })
             }),
             remainder: None,
@@ -1729,10 +1861,10 @@ fn dispatch_table_creator(
     extra_system_processes: &mut Vec<Definition>,
     openai_service: SharedOpenAIService,
     ollama_service: SharedOllamaService,
-    grpc_client_service: GrpcClientService,
     chromadb_service: SharedChromaDBService,
     cost: RuntimeBudget,
     fs_handles: super::io::handle_table::FileHandleTable,
+    urn_phase: UrnPhase,
 ) -> RhoDispatchMap {
     let mut dispatch_table = HashMap::new();
 
@@ -1796,9 +1928,9 @@ fn dispatch_table_creator(
             urn_map.clone(),
             openai_service.clone(),
             ollama_service.clone(),
-            grpc_client_service.clone(),
             chromadb_service.clone(),
             cost.clone(),
+            urn_phase.clone(),
         ));
 
         dispatch_table.insert(tuple.0, tuple.1);
@@ -1876,13 +2008,16 @@ async fn setup_reducer(
     mergeable_tags: Arc<HashMap<Par, MergeType>>,
     openai_service: SharedOpenAIService,
     ollama_service: SharedOllamaService,
-    grpc_client_service: GrpcClientService,
     chromadb_service: SharedChromaDBService,
     cost: RuntimeBudget,
     // Changed by DR-132 (P16): no coordinator (D3-A).
     // reduction_coordinator: ReductionCoordinator,
     fs_handles: super::io::handle_table::FileHandleTable,
 ) -> Arc<ReducerCore> {
+    let urn_phase = UrnPhase {
+        fs_native_filtered: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        genesis: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    };
     let reducer_cell = Arc::new(std::sync::OnceLock::new());
 
     let temp_dispatcher = Arc::new(RholangAndScalaDispatcher {
@@ -1904,14 +2039,14 @@ async fn setup_reducer(
         block_data_ref,
         invalid_blocks,
         urn_map.clone(),
-        deploy_data_ref,
+        deploy_data_ref.clone(),
         extra_system_processes,
         openai_service,
         ollama_service,
-        grpc_client_service,
         chromadb_service,
         cost.clone(),
         fs_handles,
+        urn_phase.clone(),
     );
 
     let dispatcher = Arc::new(RholangAndScalaDispatcher {
@@ -1936,10 +2071,15 @@ async fn setup_reducer(
         residue_seal: false,
         // Added by G3 (DR-135): the root reducer has no owner and no caller.
         owner: None,
-        caller: None,
-        // Added by G3 (DR-135, S3b): nor held values.
-        held: super::accounting::owner_funding::HeldMap::default(),
-        filter_fs_native_urns: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308). It was:
+        // caller: None,
+        // // Added by G3 (DR-135, S3b): nor held values.
+        // held: super::accounting::owner_funding::HeldMap::default(),
+        // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, rule (ii)):
+        // the root reducer runs the top level of each deployment.
+        own_origin: true,
+        filter_fs_native_urns: urn_phase.fs_native_filtered.clone(),
+        genesis_phase: urn_phase.genesis.clone(),
         trapped_gprivates: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
     });
 
@@ -1982,6 +2122,22 @@ fn setup_maps_and_refs(
         .for_each(|(key, value)| {
             urn_map.insert(key, value);
         });
+
+    let genesis_only = super::system_processes::genesis_only_channels();
+    let bound_to_genesis_only: Vec<&String> = urn_map
+        .iter()
+        .filter(|(_, value)| {
+            super::system_processes::resolved_channel(value)
+                .is_some_and(|channel| genesis_only.contains(channel))
+        })
+        .map(|(urn, _)| urn)
+        .collect();
+    assert!(
+        bound_to_genesis_only
+            .iter()
+            .all(|urn| super::accounting::rev_stack::genesis::is_genesis_only_urn(urn)),
+        "a URN outside the genesis-only list resolves to a genesis-only channel: {bound_to_genesis_only:?}"
+    );
 
     let mut proc_defs: Vec<(Par, i32, Option<Var>, i64)> = combined_processes
         .iter()
@@ -2220,6 +2376,15 @@ impl NativeReplayEnvironment {
         rand: Blake2b512Random,
     ) -> Result<EvaluateResult, InterpreterError> {
         self.ensure_fresh_evaluation()?;
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 3; step 6, part 2 item 12; F:365,
+        // M7 `LimitFromWriterOnly`): replay fills each seal of the term that declares no limit with
+        // the signed phloLimit of the run, as play fills its parsed term (interpreter.rs
+        // `inj_attempt_inner`), so that the replayed term and the seals that it stores are play's.
+        // The one copy that the replay evaluates is filled once.
+        let mut par = par;
+        if let Some(limit) = self.budget.signed_firing_limit() {
+            super::accounting::firing::fill_firing_limits(&mut par, limit);
+        }
         let interpreter = InterpreterImpl::new(self.budget.clone(), self.merge_chs.clone());
         let checkpoint = self.checkpoint().await?;
         self.unavailable = true;
@@ -2330,6 +2495,36 @@ impl NativeReplayEnvironment {
         self.ensure_available()?;
         self.session.get_joins(channel).await
     }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in native replay;
+    /// step 5): the token cells of the session's cell view, which the REV natives of the
+    /// evaluation also use, for the hold and the journal around a replayed run.
+    pub fn cells(
+        &self,
+    ) -> Result<Arc<dyn super::accounting::rev_stack::CellStore>, InterpreterError> {
+        self.ensure_available()?;
+        Ok(self.session.cells())
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in native replay;
+    /// step 5): the changes of the replayed run for the merge: the entries that a write changed
+    /// since the session began.
+    pub async fn changes(
+        &self,
+    ) -> Result<
+        Vec<
+            rspace_plus_plus::rspace::hot_store_action::HotStoreAction<
+                Par,
+                BindPattern,
+                ListParWithRandom,
+                TaggedContinuation,
+            >,
+        >,
+        InterpreterError,
+    > {
+        self.ensure_evaluated()?;
+        Ok(self.session.changes().await?)
+    }
 }
 
 /// Added by DR-134 (DR-70): the logger of a native replay for a block report.
@@ -2431,7 +2626,6 @@ pub async fn create_native_replay_env_with_logger(
         mergeable_tags,
         external_services.openai,
         external_services.ollama,
-        external_services.grpc_client,
         external_services.chroma,
         cost.clone(),
         fs_handles.clone(),
@@ -2531,7 +2725,6 @@ where
     // Use services from ExternalServices
     let openai_service = external_services.openai.clone();
     let ollama_service = external_services.ollama.clone();
-    let grpc_client_service = external_services.grpc_client.clone();
     let chromadb_service = external_services.chroma.clone();
     let core = setup_reducer(
         // Changed by DR-134 (DR-66 item 3).
@@ -2546,7 +2739,6 @@ where
         mergeable_tags,
         openai_service,
         ollama_service,
-        grpc_client_service,
         chromadb_service,
         cost,
         // Changed by DR-132 (P16): no coordinator (D3-A).

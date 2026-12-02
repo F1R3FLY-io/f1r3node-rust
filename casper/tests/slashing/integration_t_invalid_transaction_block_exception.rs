@@ -55,7 +55,10 @@
 //   EquivocationRecord at (v0, seq-1) identically to the
 //   AdmissibleEquivocation arm.
 
-use casper::rust::block_status::BlockError;
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the verdict
+// is `Valid` (below). It was:
+// use casper::rust::block_status::BlockError;
+use casper::rust::block_status::ValidBlock;
 use rspace_plus_plus::rspace::history::Either;
 
 use super::integration_helpers::{
@@ -70,7 +73,11 @@ use crate::util::genesis_builder::GenesisBuilder;
 
 #[serial_test::serial]
 #[tokio::test]
-async fn integration_t_invalid_transaction_block_exception() {
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the old name
+// states a refusal that protocol 6 does not make; the test checks that the receiving node accepts
+// the block (below). It was:
+// async fn integration_t_invalid_transaction_block_exception() {
+async fn integration_t_a_block_with_a_later_timestamp_is_valid() {
     let genesis = GenesisBuilder::new()
         .build_genesis_with_parameters(None)
         .await
@@ -104,25 +111,38 @@ async fn integration_t_invalid_transaction_block_exception() {
         .await
         .expect("process_block");
 
-    // Status assertion: the BlockException is returned to the caller
-    // verbatim. The `Validation::judge` catch-all does NOT
-    // convert the status — only the DAG-level state. This is the
-    // semantic distinction from UC-34, which receives the converted
-    // `Left(BlockError::Invalid(InvalidTransaction))` because the
-    // dispatcher normalizes status BEFORE the value reaches
-    // `Validation::judge`'s match arms (validation_dispatcher.rs:114-118).
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): no node
+    // replays a protocol-6 block on the consensus path: the checkpoint step runs only on a node
+    // without a v6 engine (validation_dispatcher.rs; the same condition at 3c5d4fe4c), and a
+    // protocol-6 block carries no close-block system deploy (v6/validity.rs check_structure), so a
+    // timestamp one millisecond later passes `block_summary` and the protocol-6 checks, and the
+    // receiving node accepts the block. It was:
+    // // Status assertion: the BlockException is returned to the caller
+    // // verbatim. The `Validation::judge` catch-all does NOT
+    // // convert the status — only the DAG-level state. This is the
+    // // semantic distinction from UC-34, which receives the converted
+    // // `Left(BlockError::Invalid(InvalidTransaction))` because the
+    // // dispatcher normalizes status BEFORE the value reaches
+    // // `Validation::judge`'s match arms (validation_dispatcher.rs:114-118).
+    // assert!(
+    //     matches!(status, Either::Left(BlockError::BlockException(_))),
+    //     "expected BlockException raised by closeBlock replay \
+    //      (SystemRuntimeError(ConsumeFailed) after 3-retry budget), \
+    //      got: {:?}",
+    //     status
+    // );
     assert!(
-        matches!(status, Either::Left(BlockError::BlockException(_))),
-        "expected BlockException raised by closeBlock replay \
-         (SystemRuntimeError(ConsumeFailed) after 3-retry budget), \
-         got: {:?}",
+        matches!(status, Either::Right(ValidBlock::Valid)),
+        "expected Valid, got: {:?}",
         status
     );
 
-    // DAG-layer assertion: the dispatcher routed the InvalidTransaction
-    // verdict to the drop arm — replay-mismatch is judged against local
-    // state, so it is demoted and must NOT mint an EquivocationRecord.
-    // The status layer still carries the original BlockException.
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30): the
+    // receiving node accepts the block, so it holds no slash evidence of the block. It was:
+    // // DAG-layer assertion: the dispatcher routed the InvalidTransaction
+    // // verdict to the drop arm — replay-mismatch is judged against local
+    // // state, so it is demoted and must NOT mint an EquivocationRecord.
+    // // The status layer still carries the original BlockException.
     let snapshot = production_snapshot_at(
         &nodes[1],
         &genesis.genesis_block,

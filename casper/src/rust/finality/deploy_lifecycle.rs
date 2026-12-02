@@ -22,6 +22,22 @@
 //! - **Expired** ⟺ beyond the bound, not on that lineage, and no failed
 //!   execution in the closure.
 //!
+//! On protocol 6 the engine executes every block of the closure of each
+//! main-chain block in the linear order, so the `merge_base` chain is not
+//! the state lineage, and nothing is walked. **Finalized** ⟺ the engine's
+//! first persisted status of the envelope is Included at a record position
+//! at or below the LFB's, or the genesis anchor carried the envelope. The
+//! LFB's position is executed and attested, so the LFB, not its floor, is
+//! compared. An Included status above the LFB keeps the row Pending, and
+//! so does a window that opens below the anchor of a restored node, which
+//! holds no status for the anchor's closure. Failed and Expired follow the
+//! rules above, against the basis. `SettledStateWalk.v` proves that the
+//! status rule is execution in the linear order up to the LFB for every
+//! run within the lifespan window, and that an Expired verdict is safe
+//! under premise P-late: once the basis is above the bound, no carrier
+//! outside the basis's closure enters the closure of a later LFB
+//! (CLAIM-DEPLOY-EXPIRY-001).
+//!
 //! A sig whose lineage segment crosses this node's restore horizon stays
 //! Pending: "not on the lineage" is unknowable over an unreadable segment,
 //! and only a readable re-application above the horizon can settle it.
@@ -31,6 +47,8 @@
 //! re-apply the sig. The horizon derives from `max_parent_depth` alone; the
 //! unlimited sentinel disables Expired and Failed, never Finalized.
 
+// Added by the ca-canary merge of 2026-11-30 (D2; arbitration verdict of 2026-11-30, changes 1-3):
+// the paragraph "On protocol 6" of the module documentation above.
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
@@ -48,6 +66,8 @@ use super::block_facts::{block_facts, BlockFacts, LineageNext};
 use super::floor::floor_of_block;
 use crate::rust::errors::CasperError;
 use crate::rust::safety::clique_oracle::FtThreshold;
+// Added by the ca-canary merge of 2026-11-30 (D2): the persisted statuses of the protocol-6 engine.
+use crate::rust::v6::record::{PriorEntry, PriorStatus};
 
 /// The citability horizon: how far below the LFB an admissible block can
 /// still cite. Derives from `max_parent_depth` ALONE (shard config — the
@@ -322,8 +342,88 @@ pub(crate) async fn verdict_basis(
     Ok(floor_of_block(dag, block_store, &lfb, ftt).await?.hash)
 }
 
+// Added by the ca-canary merge of 2026-11-30 (D2; arbitration verdict of 2026-11-30, change 1):
+// the statuses of the protocol-6 engine, which tell the register whether an envelope ran. The
+// engine writes an envelope's first status in the same put as the record that gives it and never
+// replaces it (store.rs, fix_marked), so the answer survives restarts and does not depend on
+// retention.
+pub(crate) trait EnvelopeStatuses {
+    fn first_status(&self, envelope: &[u8]) -> Option<PriorEntry>;
+
+    fn position_of(&self, block: &BlockHash) -> Option<usize>;
+
+    fn anchor(&self) -> Option<BlockHash>;
+}
+
+impl EnvelopeStatuses for crate::rust::v6::V6Engine {
+    fn first_status(&self, envelope: &[u8]) -> Option<PriorEntry> {
+        crate::rust::v6::V6Engine::first_status(self, envelope)
+    }
+
+    fn position_of(&self, block: &BlockHash) -> Option<usize> {
+        crate::rust::v6::V6Engine::position_of(self, block)
+    }
+
+    fn anchor(&self) -> Option<BlockHash> { crate::rust::v6::V6Engine::anchor(self) }
+}
+
+// Added by the ca-canary merge of 2026-11-30 (D2): what the statuses answer for one open row.
+// `Yes`: the first status is Included at or below the LFB, or the genesis anchor carried the
+// envelope (status_finalized, SettledStateWalk.v). `NotYet`: the first status is Included above the
+// LFB, the LFB or the anchor has no position yet, or the window opens below a restored node's
+// anchor. `No`: the contestability bound decides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ran {
+    Yes,
+    NotYet,
+    No,
+}
+
+// Added by the ca-canary merge of 2026-11-30 (D2): the status rule for one open row.
+fn status_answer(
+    statuses: &dyn EnvelopeStatuses,
+    sig: &[u8],
+    row: &LifecycleEvents,
+    valid_after: i64,
+    lfb_position: Option<usize>,
+    anchor: Option<&(BlockHash, i64)>,
+) -> Ran {
+    let (Some(lfb_position), Some((anchor, anchor_height))) = (lfb_position, anchor) else {
+        return Ran::NotYet;
+    };
+    let included_at = match statuses.first_status(sig) {
+        Some(PriorEntry {
+            status: PriorStatus::Included,
+            position,
+            ..
+        }) => Some(position),
+        Some(PriorEntry {
+            status: PriorStatus::Discarded,
+            ..
+        })
+        | None => None,
+    };
+    let genesis_carried = *anchor_height == 0
+        && row.events.iter().any(|event| {
+            matches!(event.kind, LifecycleEventKind::Included {
+                is_failed: false
+            }) && event.block_hash.as_slice() == &anchor[..]
+        });
+    match included_at {
+        Some(position) if position <= lfb_position as u64 => Ran::Yes,
+        _ if genesis_carried => Ran::Yes,
+        Some(_) => Ran::NotYet,
+        None if valid_after < *anchor_height => Ran::NotYet,
+        None => Ran::No,
+    }
+}
+
 /// Writes every verdict `basis` now decides. `memo` only spares re-reading
 /// lineage an earlier settle read.
+// Changed by the ca-canary merge of 2026-11-30 (D2; arbitration verdict of 2026-11-30, change 1
+// and Q1): on protocol 6 `statuses` answers whether each open envelope ran, so nothing is walked
+// and the memo is not read; a legacy shard passes None and keeps its lineage walk. It was:
+// git show 14b867d52:casper/src/rust/finality/deploy_lifecycle.rs | sed -n '327,344p'
 pub(crate) fn settle(
     dag: &KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
@@ -331,17 +431,31 @@ pub(crate) fn settle(
     deploy_lifespan: i64,
     citability_horizon: Option<i64>,
     memo: &mut LineageMemo,
+    statuses: Option<&dyn EnvelopeStatuses>,
 ) -> Result<Settled, CasperError> {
     let rows = dag.open_lifecycle_rows().map_err(CasperError::from)?;
-    let (pass, walked) = SettlePass::walk(
-        dag,
-        block_store,
-        basis,
-        &rows,
-        deploy_lifespan,
-        citability_horizon,
-        memo,
-    )?;
+    let (pass, walked) = match statuses {
+        Some(statuses) => (
+            SettlePass::by_status(
+                dag,
+                basis,
+                &rows,
+                statuses,
+                deploy_lifespan,
+                citability_horizon,
+            )?,
+            0,
+        ),
+        None => SettlePass::walk(
+            dag,
+            block_store,
+            basis,
+            &rows,
+            deploy_lifespan,
+            citability_horizon,
+            memo,
+        )?,
+    };
     // One row's failure costs that row, never the rows after it: each is
     // retried by the next settle.
     let mut terminal = Vec::new();
@@ -377,11 +491,58 @@ struct SettlePass {
     applied_at: HashMap<Bytes, i64>,
     /// Set when the lineage crosses this node's restore horizon.
     gap_lowest_read: Option<i64>,
+    // Added by the ca-canary merge of 2026-11-30 (D2): on protocol 6, the statuses' answer for each
+    // open row with a valid_after; None on a legacy shard, which reads `applied_at`.
+    ran: Option<HashMap<Bytes, Ran>>,
     deploy_lifespan: i64,
     citability_horizon: Option<i64>,
 }
 
 impl SettlePass {
+    // Added by the ca-canary merge of 2026-11-30 (D2; arbitration verdict of 2026-11-30, change 1
+    // and Q4): the pass of a protocol-6 settle. The basis stays the floor of the LFB for the
+    // contestability bound; Finalized compares a status position with the LFB's position. A status
+    // fixed after the LFB's position is read has a higher position, so the reads need no lock in
+    // common.
+    fn by_status(
+        dag: &KeyValueDagRepresentation,
+        basis: &BlockHash,
+        rows: &[(Vec<u8>, LifecycleEvents)],
+        statuses: &dyn EnvelopeStatuses,
+        deploy_lifespan: i64,
+        citability_horizon: Option<i64>,
+    ) -> Result<Self, CasperError> {
+        let basis_height = dag.block_number_unsafe(basis).map_err(CasperError::from)?;
+        let lfb_position = statuses.position_of(&dag.last_finalized_block());
+        let anchor = match statuses.anchor() {
+            Some(anchor) => dag.block_number(&anchor)?.map(|height| (anchor, height)),
+            None => None,
+        };
+        let mut ran = HashMap::with_capacity(rows.len());
+        for (sig, row) in rows {
+            if let Some(valid_after) = row.valid_after {
+                let answer = status_answer(
+                    statuses,
+                    sig,
+                    row,
+                    valid_after,
+                    lfb_position,
+                    anchor.as_ref(),
+                );
+                ran.insert(Bytes::from(sig.clone()), answer);
+            }
+        }
+        Ok(Self {
+            basis: basis.clone(),
+            basis_height,
+            applied_at: HashMap::new(),
+            gap_lowest_read: None,
+            ran: Some(ran),
+            deploy_lifespan,
+            citability_horizon,
+        })
+    }
+
     /// Walks the basis's lineage down to the lowest open `valid_after`, or
     /// only down to the last walk's start when that walk still answers every
     /// open sig. Returns the pass and the number of blocks walked.
@@ -460,6 +621,8 @@ impl SettlePass {
                 basis_height,
                 applied_at,
                 gap_lowest_read,
+                // Added by the ca-canary merge of 2026-11-30 (D2): a walked pass has no statuses.
+                ran: None,
                 deploy_lifespan,
                 citability_horizon,
             },
@@ -482,19 +645,32 @@ impl SettlePass {
             .map_err(CasperError::from)?;
             return Ok(None);
         };
-        let state = if self
-            .applied_at
-            .get(sig)
-            .is_some_and(|height| *height >= valid_after)
-        {
-            Some(TerminalState::Finalized)
-        } else if self
-            .gap_lowest_read
-            .is_some_and(|lowest_read| valid_after < lowest_read)
-        {
-            None
-        } else {
-            self.beyond_contest_state(dag, row, valid_after)?
+        // Changed by the ca-canary merge of 2026-11-30 (D2): on protocol 6 the statuses' answer
+        // decides, and only `Ran::No` reaches the contestability bound; a legacy shard keeps its
+        // lineage rule unchanged. It was:
+        // git show 14b867d52:casper/src/rust/finality/deploy_lifecycle.rs | sed -n '485,498p'
+        let state = match &self.ran {
+            Some(ran) => match ran.get(sig) {
+                Some(Ran::Yes) => Some(TerminalState::Finalized),
+                Some(Ran::No) => self.beyond_contest_state(dag, row, valid_after)?,
+                Some(Ran::NotYet) | None => None,
+            },
+            None => {
+                if self
+                    .applied_at
+                    .get(sig)
+                    .is_some_and(|height| *height >= valid_after)
+                {
+                    Some(TerminalState::Finalized)
+                } else if self
+                    .gap_lowest_read
+                    .is_some_and(|lowest_read| valid_after < lowest_read)
+                {
+                    None
+                } else {
+                    self.beyond_contest_state(dag, row, valid_after)?
+                }
+            }
         };
         state
             .map(|state| write_terminal(dag, sig, state, row))
@@ -690,6 +866,9 @@ fn settle_at_lfb(
         deploy_lifespan,
         citability_horizon,
         memo,
+        // Changed by the ca-canary merge of 2026-11-30 (D2): settle takes the
+        // protocol-6 statuses, and this legacy-shard test passes None.
+        None,
     )
 }
 
@@ -875,6 +1054,9 @@ mod tests {
             10,
             Some(10),
             &mut LineageMemo::default(),
+            // Changed by the ca-canary merge of 2026-11-30 (D2): settle takes the
+            // protocol-6 statuses, and this legacy-shard test passes None.
+            None,
         )
         .expect("settle at genesis")
         .terminal_sigs();
@@ -905,6 +1087,9 @@ mod tests {
             10,
             Some(10),
             &mut LineageMemo::default(),
+            // Changed by the ca-canary merge of 2026-11-30 (D2): settle takes the
+            // protocol-6 statuses, and this legacy-shard test passes None.
+            None,
         )
         .expect("settle at c's floor")
         .terminal_sigs();
@@ -1747,6 +1932,9 @@ mod settle_and_release_tests {
                     1,
                     Some(1),
                     &mut LineageMemo::default(),
+                    // Changed by the ca-canary merge of 2026-11-30 (D2): settle takes the
+                    // protocol-6 statuses, and this legacy-shard test passes None.
+                    None,
                 )
                 .expect("settle");
                 assert_ne!(
@@ -1863,6 +2051,9 @@ mod settle_and_release_tests {
             1,
             Some(1),
             &mut LineageMemo::default(),
+            // Changed by the ca-canary merge of 2026-11-30 (D2): settle takes the
+            // protocol-6 statuses, and this legacy-shard test passes None.
+            None,
         )
         .expect("settle")
         .terminal_sigs();
@@ -2360,5 +2551,717 @@ mod stage_metric_tests {
             samples.get(DEPLOY_LIFECYCLE_CARRIER_PRUNE_TIME_METRIC),
             Some(&vec![2.0])
         );
+    }
+}
+
+// Added by the ca-canary merge of 2026-11-30 (D2; arbitration verdict of 2026-11-30, "Focused tests
+// to add"): the protocol-6 settle reads the engine's persisted statuses. Lane DEL's five tests
+// (design-d2.md, section (d)) restated for the status rule, the verdict's tests 6 and 7, and the
+// anchor and position clauses. The verdict's test 8 is
+// casper/tests/batch2/verdict_convergence_spec.rs, which stays green.
+#[cfg(test)]
+mod protocol_6_settle_tests {
+    use std::collections::{BTreeSet, HashMap};
+
+    use block_storage::rust::dag::block_dag_key_value_storage::{
+        BlockDagKeyValueStorage, InsertMode,
+    };
+    use models::rust::block_implicits::get_random_block;
+    use models::rust::casper::protocol::casper_message::{BlockMessage, ProcessedDeploy};
+    use proptest::prelude::*;
+    use proptest::sample::Index;
+    use proptest::test_runner::TestCaseError;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    use super::*;
+
+    lazy_static::lazy_static! {
+        static ref SETTLE_RUNTIME: tokio::runtime::Runtime =
+            tokio::runtime::Runtime::new().expect("tokio runtime");
+    }
+
+    struct Statuses {
+        first: HashMap<Vec<u8>, PriorEntry>,
+        positions: HashMap<BlockHash, usize>,
+        anchor: Option<BlockHash>,
+    }
+
+    impl EnvelopeStatuses for Statuses {
+        fn first_status(&self, envelope: &[u8]) -> Option<PriorEntry> {
+            self.first.get(envelope).copied()
+        }
+
+        fn position_of(&self, block: &BlockHash) -> Option<usize> {
+            self.positions.get(block).copied()
+        }
+
+        fn anchor(&self) -> Option<BlockHash> { self.anchor.clone() }
+    }
+
+    fn block(number: i64, parents: Vec<BlockHash>, seq: i32) -> BlockMessage {
+        get_random_block(
+            Some(number),
+            Some(seq),
+            None,
+            None,
+            None,
+            None,
+            Some(i64::from(seq)),
+            Some(parents),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some("test".to_string()),
+            None,
+        )
+    }
+
+    fn signed(n: i32) -> (Bytes, ProcessedDeploy) {
+        let deploy = crate::rust::util::construct_deploy::basic_deploy_data(
+            n,
+            None,
+            Some("test".to_string()),
+        )
+        .expect("deploy data");
+        (deploy.sig.clone(), ProcessedDeploy::empty(deploy))
+    }
+
+    fn carry(block: &mut BlockMessage, deploy: &ProcessedDeploy) {
+        block.body.deploys.push(deploy.clone().into());
+    }
+
+    fn included(block_number: i64, position: usize) -> PriorEntry {
+        PriorEntry {
+            block_number,
+            position: position as u64,
+            status: PriorStatus::Included,
+        }
+    }
+
+    fn positions_in_order(blocks: &[BlockMessage]) -> HashMap<BlockHash, usize> {
+        blocks
+            .iter()
+            .enumerate()
+            .map(|(position, block)| (block.block_hash.clone(), position))
+            .collect()
+    }
+
+    async fn adopted(
+        blocks: &[BlockMessage],
+        lfb: &BlockHash,
+    ) -> (KeyValueBlockStore, BlockDagKeyValueStorage) {
+        let mut kvm = InMemoryStoreManager::new();
+        let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm)
+            .await
+            .expect("block store");
+        let dag_storage = BlockDagKeyValueStorage::new(&mut kvm)
+            .await
+            .expect("dag storage");
+        for block in blocks {
+            block_store.put_block_message(block).expect("store block");
+        }
+        dag_storage
+            .insert(&blocks[0], InsertMode::Approved)
+            .expect("insert genesis");
+        for block in &blocks[1..] {
+            dag_storage
+                .insert(block, InsertMode::Normal)
+                .expect("insert block");
+        }
+        dag_storage
+            .record_directly_finalized(lfb.clone(), 0.5, |_| async { Ok(()) })
+            .await
+            .expect("adopt the LFB");
+        (block_store, dag_storage)
+    }
+
+    fn settled_state(
+        block_store: &KeyValueBlockStore,
+        dag_storage: &BlockDagKeyValueStorage,
+        sig: &Bytes,
+        deploy_lifespan: i64,
+        horizon: i64,
+        statuses: Option<&dyn EnvelopeStatuses>,
+    ) -> Option<TerminalState> {
+        let dag = dag_storage.get_representation().expect("dag");
+        let lfb = dag.last_finalized_block();
+        settle(
+            &dag,
+            block_store,
+            &lfb,
+            deploy_lifespan,
+            Some(horizon),
+            &mut LineageMemo::default(),
+            statuses,
+        )
+        .expect("settle");
+        dag.deploy_terminal(sig)
+            .expect("lookup")
+            .map(|record| record.state)
+    }
+
+    fn d2_shape(deploy: &ProcessedDeploy, top: i64) -> Vec<BlockMessage> {
+        let genesis = block(0, Vec::new(), 0);
+        let base = block(1, vec![genesis.block_hash.clone()], 1);
+        let s = block(2, vec![base.block_hash.clone()], 2);
+        let mut b = block(2, vec![base.block_hash.clone()], 3);
+        carry(&mut b, deploy);
+        let mut m = block(3, vec![s.block_hash.clone(), b.block_hash.clone()], 4);
+        m.body.merge_base = s.block_hash.clone();
+        let mut blocks = Vec::with_capacity(usize::try_from(top + 2).expect("a block count"));
+        blocks.extend([genesis, base, s, b, m]);
+        for number in 4..=top {
+            let parent = blocks.last().expect("a parent").block_hash.clone();
+            blocks.push(block(number, vec![parent], number as i32 + 1));
+        }
+        blocks
+    }
+
+    fn main_chain(carrier: Option<i64>, deploy: &ProcessedDeploy, top: i64) -> Vec<BlockMessage> {
+        let mut blocks = Vec::with_capacity(usize::try_from(top + 1).expect("a block count"));
+        blocks.push(block(0, Vec::new(), 0));
+        for number in 1..=top {
+            let parent = blocks.last().expect("a parent").block_hash.clone();
+            let mut next = block(number, vec![parent], number as i32);
+            if carrier == Some(number) {
+                carry(&mut next, deploy);
+            }
+            blocks.push(next);
+        }
+        blocks
+    }
+
+    // Added by the ca-canary merge of 2026-11-30 (D2; design-d2.md, test 1): the shape of the
+    // design. G (0) <- base (1) <- S (2), base <- B (2), and M (3) has the parents [S, B] and the
+    // merge_base S. Main-chain blocks follow up to #62. The linear order is G, base, S, B, M, ...,
+    // so B has position 3. The record of B ran the envelope, and the LFB #62 is past the bound
+    // max(0 + 50, 2) + 10 = 60.
+    #[tokio::test]
+    async fn a_linearized_carrier_off_the_main_chain_is_finalized() {
+        let (sig, deploy) = signed(1);
+        let blocks = d2_shape(&deploy, 62);
+        let statuses = Statuses {
+            first: HashMap::from([(sig.to_vec(), included(2, 3))]),
+            positions: positions_in_order(&blocks),
+            anchor: Some(blocks[0].block_hash.clone()),
+        };
+        let lfb = blocks.last().expect("the LFB").block_hash.clone();
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 50, 10, Some(&statuses)),
+            Some(TerminalState::Finalized),
+            "a deploy that ran in a carrier off the main chain is Finalized"
+        );
+    }
+
+    // Added by the ca-canary merge of 2026-11-30 (D2; design-d2.md, test 2): the shape of the test
+    // above, but the gate refused the envelope in B, so no record gives it a status. Past the bound
+    // the register writes Expired.
+    #[tokio::test]
+    async fn an_envelope_that_did_not_run_off_the_main_chain_expires() {
+        let (sig, deploy) = signed(2);
+        let blocks = d2_shape(&deploy, 62);
+        let statuses = Statuses {
+            first: HashMap::new(),
+            positions: positions_in_order(&blocks),
+            anchor: Some(blocks[0].block_hash.clone()),
+        };
+        let lfb = blocks.last().expect("the LFB").block_hash.clone();
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 50, 10, Some(&statuses)),
+            Some(TerminalState::Expired),
+            "an envelope that no record ran expires past the bound"
+        );
+    }
+
+    // Added by the ca-canary merge of 2026-11-30 (D2; design-d2.md, test 3): a legacy shard keeps
+    // its lineage walk. The merge_base of M is S, and the legacy merge did not apply B again, so the
+    // deploy is not in the state of the basis and the register writes Expired. On protocol 6 the
+    // same walk was the defect.
+    #[tokio::test]
+    async fn a_legacy_shard_keeps_its_lineage_walk() {
+        let (sig, deploy) = signed(3);
+        let blocks = d2_shape(&deploy, 62);
+        let lfb = blocks.last().expect("the LFB").block_hash.clone();
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 50, 10, None),
+            Some(TerminalState::Expired),
+            "the lineage walk misses the carrier off the merge_base chain"
+        );
+    }
+
+    // Added by the ca-canary merge of 2026-11-30 (D2; design-d2.md, test 4, restated for the status
+    // rule): an Included status above the LFB keeps the row Pending past the bound. This is the
+    // late side chain of SettledStateWalk.v. G (0) <- c1 (1) <- c2 (2) <- c3 (3) is the main chain,
+    // the side carrier Y (1) has the parent G, and W (4) has the parents [c3, Y]. The order of the
+    // engine is ahead of the LFB c3 (position 3) and fixed Y at position 4. The bound is
+    // max(0 + 1, 1) + 1 = 2. Without the status, the same row expires.
+    #[tokio::test]
+    async fn an_envelope_included_above_the_lfb_stays_pending_past_the_bound() {
+        let (sig, deploy) = signed(4);
+        let genesis = block(0, Vec::new(), 0);
+        let c1 = block(1, vec![genesis.block_hash.clone()], 1);
+        let c2 = block(2, vec![c1.block_hash.clone()], 2);
+        let c3 = block(3, vec![c2.block_hash.clone()], 3);
+        let mut y = block(1, vec![genesis.block_hash.clone()], 4);
+        carry(&mut y, &deploy);
+        let w = block(4, vec![c3.block_hash.clone(), y.block_hash.clone()], 5);
+        let blocks = vec![genesis, c1, c2, c3, y, w];
+        let lfb = blocks[3].block_hash.clone();
+        let positions = positions_in_order(&blocks);
+
+        let ahead = Statuses {
+            first: HashMap::from([(sig.to_vec(), included(1, 4))]),
+            positions: positions.clone(),
+            anchor: Some(blocks[0].block_hash.clone()),
+        };
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 1, 1, Some(&ahead)),
+            None,
+            "an Included status above the LFB blocks Expired"
+        );
+
+        let none = Statuses {
+            first: HashMap::new(),
+            positions,
+            anchor: Some(blocks[0].block_hash.clone()),
+        };
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 1, 1, Some(&none)),
+            Some(TerminalState::Expired),
+            "control: without the status the same row expires"
+        );
+    }
+
+    // Added by the ca-canary merge of 2026-11-30 (D2; arbitration verdict of 2026-11-30, test 6):
+    // after a restart the in-memory unrun registry is empty. The gate refused the envelope for funds
+    // in the main-chain carrier c1, so no record gives it a status. The status rule never writes
+    // Finalized, and past the bound max(0 + 1, 1) + 1 = 2 it writes Expired. The lineage walk counts
+    // a carried deploy as applied when the registry has no entry for its block, and writes Finalized
+    // on the same DAG (FX-17.md, the start-up rule).
+    #[tokio::test]
+    async fn after_a_restart_an_envelope_refused_for_funds_is_never_finalized() {
+        let (sig, deploy) = signed(6);
+        let blocks = main_chain(Some(1), &deploy, 4);
+        let lfb = blocks.last().expect("the LFB").block_hash.clone();
+        let statuses = Statuses {
+            first: HashMap::new(),
+            positions: positions_in_order(&blocks),
+            anchor: Some(blocks[0].block_hash.clone()),
+        };
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 1, 1, Some(&statuses)),
+            Some(TerminalState::Expired),
+            "an envelope refused for funds is never Finalized"
+        );
+
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 1, 1, None),
+            Some(TerminalState::Finalized),
+            "control: the lineage walk takes the carried deploy as applied"
+        );
+    }
+
+    // Added by the ca-canary merge of 2026-11-30 (D2; arbitration verdict of 2026-11-30, test 7):
+    // the deploy ran in A, a carrier off the main chain at position 3. The main-chain block C
+    // carried it again, and the gate refused it there as AlreadyIncluded, so the first status stays
+    // the status of A. The row holds both inclusions, and the register writes Finalized through A.
+    #[tokio::test]
+    async fn a_carrier_refused_as_already_included_finalizes_through_the_earlier_carrier() {
+        let (sig, deploy) = signed(7);
+        let mut blocks = d2_shape(&deploy, 8);
+        carry(&mut blocks[5], &deploy);
+        let lfb = blocks.last().expect("the LFB").block_hash.clone();
+        let statuses = Statuses {
+            first: HashMap::from([(sig.to_vec(), included(2, 3))]),
+            positions: positions_in_order(&blocks),
+            anchor: Some(blocks[0].block_hash.clone()),
+        };
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        let dag = dag_storage.get_representation().expect("dag");
+        let row = dag
+            .open_lifecycle_rows()
+            .expect("rows")
+            .into_iter()
+            .find(|(key, _)| key.as_slice() == &sig[..])
+            .expect("the row of the deploy");
+        assert_eq!(
+            row.1.events.len(),
+            2,
+            "the row holds the inclusion in A and in C"
+        );
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 1, 1, Some(&statuses)),
+            Some(TerminalState::Finalized),
+            "the first status, the status of A, finalizes the deploy"
+        );
+    }
+
+    // Added by the ca-canary merge of 2026-11-30 (D2; SettledStateWalk.v, status_finalized): the
+    // genesis anchor has no record and so no status. Its body deploys ran when its state was built,
+    // and the register writes Finalized for them.
+    #[tokio::test]
+    async fn a_deploy_of_the_genesis_anchor_is_finalized() {
+        let (sig, deploy) = signed(8);
+        let mut blocks = main_chain(None, &deploy, 4);
+        carry(&mut blocks[0], &deploy);
+        let lfb = blocks.last().expect("the LFB").block_hash.clone();
+        let statuses = Statuses {
+            first: HashMap::new(),
+            positions: positions_in_order(&blocks),
+            anchor: Some(blocks[0].block_hash.clone()),
+        };
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 1, 1, Some(&statuses)),
+            Some(TerminalState::Finalized),
+            "a deploy that the genesis carried is Finalized"
+        );
+    }
+
+    // Added by the ca-canary merge of 2026-11-30 (D2; SettledStateWalk.v,
+    // restored_anchor_closure_holds_no_carrier): a node restored at the anchor X (#3) holds no
+    // status for the closure of X, where the carrier c1 is. A row whose window opens below X
+    // (valid_after 0) stays Pending past the bound max(0 + 1, 1) + 1 = 2. With the genesis as the
+    // anchor, no status means that no record ran the envelope, and the same row expires.
+    #[tokio::test]
+    async fn a_window_below_a_restored_anchor_stays_pending() {
+        let (sig, deploy) = signed(9);
+        let blocks = main_chain(Some(1), &deploy, 5);
+        let lfb = blocks.last().expect("the LFB").block_hash.clone();
+        let restored = Statuses {
+            first: HashMap::new(),
+            positions: positions_in_order(&blocks[3..]),
+            anchor: Some(blocks[3].block_hash.clone()),
+        };
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 1, 1, Some(&restored)),
+            None,
+            "a restored node cannot know a run below its anchor"
+        );
+
+        let fresh = Statuses {
+            first: HashMap::new(),
+            positions: positions_in_order(&blocks),
+            anchor: Some(blocks[0].block_hash.clone()),
+        };
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 1, 1, Some(&fresh)),
+            Some(TerminalState::Expired),
+            "control: from the genesis anchor the same row expires"
+        );
+    }
+
+    // Added by the ca-canary merge of 2026-11-30 (D2; SettledStateWalk.v,
+    // included_at_or_below_iff_ran_within_window): the LFB c4 carried the envelope and ran it, so
+    // the first status has the position of the LFB. A status at or below the position of the LFB
+    // finalizes, here long before the bound max(0 + 50, 4) + 10 = 60.
+    #[tokio::test]
+    async fn a_deploy_that_ran_in_the_lfb_itself_is_finalized() {
+        let (sig, deploy) = signed(12);
+        let blocks = main_chain(Some(4), &deploy, 4);
+        let lfb = blocks.last().expect("the LFB").block_hash.clone();
+        let statuses = Statuses {
+            first: HashMap::from([(sig.to_vec(), included(4, 4))]),
+            positions: positions_in_order(&blocks),
+            anchor: Some(blocks[0].block_hash.clone()),
+        };
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 50, 10, Some(&statuses)),
+            Some(TerminalState::Finalized),
+            "a status at the position of the LFB finalizes"
+        );
+    }
+
+    // Added by the ca-canary merge of 2026-11-30 (D2; FX-17.md, section 4): the void record of the
+    // main-chain carrier c1 discarded the envelope, so its first status is Discarded at position 1.
+    // A Discarded status is not a run, and past the bound max(0 + 1, 1) + 1 = 2 the register writes
+    // Expired.
+    #[tokio::test]
+    async fn an_envelope_discarded_by_a_void_record_expires() {
+        let (sig, deploy) = signed(13);
+        let blocks = main_chain(Some(1), &deploy, 4);
+        let lfb = blocks.last().expect("the LFB").block_hash.clone();
+        let discarded = PriorEntry {
+            block_number: 1,
+            position: 1,
+            status: PriorStatus::Discarded,
+        };
+        let statuses = Statuses {
+            first: HashMap::from([(sig.to_vec(), discarded)]),
+            positions: positions_in_order(&blocks),
+            anchor: Some(blocks[0].block_hash.clone()),
+        };
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 1, 1, Some(&statuses)),
+            Some(TerminalState::Expired),
+            "a Discarded status never finalizes"
+        );
+    }
+
+    // Added by the ca-canary merge of 2026-11-30 (D2): the status reader has no position for the
+    // LFB. No row settles, and the next settle tries again.
+    #[tokio::test]
+    async fn an_lfb_without_a_position_settles_nothing() {
+        let (sig, deploy) = signed(10);
+        let blocks = d2_shape(&deploy, 62);
+        let lfb = blocks.last().expect("the LFB").block_hash.clone();
+        let mut positions = positions_in_order(&blocks);
+        positions.remove(&lfb);
+        let statuses = Statuses {
+            first: HashMap::from([(sig.to_vec(), included(2, 3))]),
+            positions,
+            anchor: Some(blocks[0].block_hash.clone()),
+        };
+        let (block_store, dag_storage) = adopted(&blocks, &lfb).await;
+        assert_eq!(
+            settled_state(&block_store, &dag_storage, &sig, 50, 10, Some(&statuses)),
+            None,
+            "no verdict without the position of the LFB"
+        );
+    }
+
+    #[derive(Clone, Debug)]
+    struct Scenario {
+        parents: Vec<(usize, Option<usize>)>,
+        carries: Vec<(bool, bool, bool)>,
+        lfb_pick: Index,
+        lifespan: i64,
+        horizon: i64,
+    }
+
+    prop_compose! {
+        fn scenario()(n in 2usize..9)(
+            picks in proptest::collection::vec(
+                (any::<Index>(), proptest::option::of(any::<Index>())),
+                n,
+            ),
+            carries in proptest::collection::vec(
+                (any::<bool>(), any::<bool>(), any::<bool>()),
+                n,
+            ),
+            lfb_pick in any::<Index>(),
+            lifespan in 1i64..4,
+            horizon in 0i64..3,
+        ) -> Scenario {
+            let parents = picks
+                .iter()
+                .enumerate()
+                .map(|(i, (main, secondary))| {
+                    let main = main.index(i + 1);
+                    let secondary = secondary
+                        .map(|pick| pick.index(i + 1))
+                        .filter(|parent| *parent != main);
+                    (main, secondary)
+                })
+                .collect();
+            Scenario { parents, carries, lfb_pick, lifespan, horizon }
+        }
+    }
+
+    fn closure_of(parents: &[Vec<usize>], top: usize) -> BTreeSet<usize> {
+        let mut seen = BTreeSet::new();
+        let mut stack = Vec::with_capacity(parents.len());
+        stack.push(top);
+        while let Some(b) = stack.pop() {
+            if seen.insert(b) {
+                stack.extend(parents[b].iter().copied());
+            }
+        }
+        seen
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 64,
+            max_shrink_iters: 64,
+            ..ProptestConfig::default()
+        })]
+
+        // Added by the ca-canary merge of 2026-11-30 (D2; design-d2.md, test 5, restated for the
+        // status rule): each case is a DAG whose blocks have a main parent and possibly a second
+        // parent. A carrier has a void record, or a funded or an unfunded envelope. The oracle
+        // emulates the linearizer (the epoch of each main-chain block is its closure minus the
+        // blocks already emitted, with the block last), the statuses of void records, the funds
+        // refusal and the prior window of the gate, and it records each run. The register writes
+        // Finalized exactly when a run within its window lies in the closure of the LFB
+        // (status_finalized_iff_executed), never writes Expired while a record gives an Included
+        // status, and otherwise follows the bound.
+        #[test]
+        fn finalized_exactly_when_a_run_within_its_window_lies_in_the_closure_of_the_lfb(
+            s in scenario()
+        ) {
+            SETTLE_RUNTIME.block_on(async move {
+                let (sig, deploy) = signed(11);
+                let n = s.parents.len();
+                let mut parents: Vec<Vec<usize>> = Vec::with_capacity(n + 1);
+                let mut heights: Vec<i64> = Vec::with_capacity(n + 1);
+                let mut blocks: Vec<BlockMessage> = Vec::with_capacity(n + 1);
+                parents.push(Vec::new());
+                heights.push(0);
+                blocks.push(block(0, Vec::new(), 0));
+                for (i, (main, secondary)) in s.parents.iter().enumerate() {
+                    let mut block_parents = Vec::with_capacity(2);
+                    block_parents.push(*main);
+                    block_parents.extend(secondary.iter().copied());
+                    let height = 1 + block_parents
+                        .iter()
+                        .map(|p| heights[*p])
+                        .max()
+                        .expect("a parent");
+                    let hashes = block_parents
+                        .iter()
+                        .map(|p| blocks[*p].block_hash.clone())
+                        .collect();
+                    let mut next = block(height, hashes, i as i32 + 1);
+                    if secondary.is_some() {
+                        next.body.merge_base = blocks[*main].block_hash.clone();
+                    }
+                    if s.carries[i].0 {
+                        carry(&mut next, &deploy);
+                    }
+                    parents.push(block_parents);
+                    heights.push(height);
+                    blocks.push(next);
+                }
+
+                let mut chain = Vec::with_capacity(n + 1);
+                chain.push(n);
+                while let Some(&main) = parents[*chain.last().expect("a block")].first() {
+                    chain.push(main);
+                }
+                chain.reverse();
+                let lfb = chain[s.lfb_pick.index(chain.len())];
+
+                let mut order: Vec<usize> = Vec::with_capacity(n + 1);
+                let mut emitted = BTreeSet::new();
+                for &m in &chain {
+                    let mut epoch: Vec<usize> = closure_of(&parents, m)
+                        .into_iter()
+                        .filter(|b| !emitted.contains(b))
+                        .collect();
+                    epoch.sort_by_key(|b| (heights[*b], *b == m, *b));
+                    for b in epoch {
+                        emitted.insert(b);
+                        order.push(b);
+                    }
+                }
+                let position: HashMap<usize, usize> =
+                    order.iter().enumerate().map(|(p, b)| (*b, p)).collect();
+
+                let mut first: Option<(usize, PriorStatus)> = None;
+                let mut runs: Vec<(usize, Option<usize>)> = Vec::with_capacity(n);
+                for &y in order.iter().skip(1) {
+                    let (carried, funded, void) = s.carries[y - 1];
+                    if !carried {
+                        continue;
+                    }
+                    let refused = first
+                        .is_some_and(|(x, _)| heights[x] + s.lifespan > heights[y]);
+                    if void {
+                        if first.is_none() {
+                            first = Some((y, PriorStatus::Discarded));
+                        }
+                    } else if funded && !refused {
+                        runs.push((y, first.map(|(x, _)| x)));
+                        if first.is_none() {
+                            first = Some((y, PriorStatus::Included));
+                        }
+                    }
+                }
+
+                let statuses = Statuses {
+                    first: first
+                        .map(|(x, status)| {
+                            HashMap::from([(sig.to_vec(), PriorEntry {
+                                block_number: heights[x],
+                                position: position[&x] as u64,
+                                status,
+                            })])
+                        })
+                        .unwrap_or_default(),
+                    positions: position
+                        .iter()
+                        .map(|(b, p)| (blocks[*b].block_hash.clone(), *p))
+                        .collect(),
+                    anchor: Some(blocks[0].block_hash.clone()),
+                };
+                let lfb_hash = blocks[lfb].block_hash.clone();
+                let (block_store, dag_storage) = adopted(&blocks, &lfb_hash).await;
+                let state = settled_state(
+                    &block_store,
+                    &dag_storage,
+                    &sig,
+                    s.lifespan,
+                    s.horizon,
+                    Some(&statuses),
+                );
+
+                let carriers: Vec<usize> = (1..=n).filter(|b| s.carries[b - 1].0).collect();
+                if carriers.is_empty() {
+                    prop_assert_eq!(state, None, "no carrier, no row");
+                    return Ok(());
+                }
+                let in_lfb = closure_of(&parents, lfb);
+                let executed_within_window = runs.iter().any(|(y, earlier)| {
+                    in_lfb.contains(y)
+                        && match earlier {
+                            Some(x) => heights[*y] < heights[*x] + s.lifespan,
+                            None => true,
+                        }
+                });
+                prop_assert_eq!(
+                    state == Some(TerminalState::Finalized),
+                    executed_within_window,
+                    "Finalized exactly when a run within its window lies in cl(LFB): {:?}",
+                    s
+                );
+                match first {
+                    Some((_, PriorStatus::Included)) => {
+                        prop_assert_ne!(
+                            state,
+                            Some(TerminalState::Expired),
+                            "an Included status blocks Expired: {:?}",
+                            s
+                        );
+                        if !executed_within_window {
+                            prop_assert_eq!(
+                                state,
+                                None,
+                                "an Included status above the LFB stays Pending: {:?}",
+                                s
+                            );
+                        }
+                    }
+                    Some((_, PriorStatus::Discarded)) | None => {
+                        let decide_at = carriers
+                            .iter()
+                            .map(|b| heights[*b])
+                            .fold(s.lifespan, i64::max)
+                            + s.horizon;
+                        let expected =
+                            (heights[lfb] > decide_at).then_some(TerminalState::Expired);
+                        prop_assert_eq!(
+                            state,
+                            expected,
+                            "without an Included status the bound decides: {:?}",
+                            s
+                        );
+                    }
+                }
+                Ok::<(), TestCaseError>(())
+            })?;
+        }
     }
 }

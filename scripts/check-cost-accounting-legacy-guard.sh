@@ -29,9 +29,12 @@ echo "Checking for legacy user-path cost accounting..."
 #   echo "error: found legacy CostManager usage outside compatibility modules" >&2
 #   exit 1
 # fi
+# Changed by the ca-canary merge of 2026-11-25 (DR-139, ruling R14 of note 30673): the guard
+# also scans the protocol-6 executor in casper/src/rust/v6. It scanned only the interpreter.
 code_hits() {
   rg -n "$1" \
     "$ROOT/rholang/src/rust/interpreter" \
+    "$ROOT/casper/src/rust/v6" \
     --glob '!**/tests/**' \
     --glob '!**/tests.rs' \
     --glob '!accounting/cost_accounting.rs' \

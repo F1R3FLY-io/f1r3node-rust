@@ -80,9 +80,9 @@ fn require_denial<T>(result: Result<(), RSpaceError>) -> Result<T, RSpaceError> 
 impl<C, P, A, K> ReplayRSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + PartialEq + Debug + Default + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + PartialEq + Debug + Default + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     fn directive_comm(directive: ReplayOperationDirective) -> (Arc<COMM>, bool) {
         match directive {

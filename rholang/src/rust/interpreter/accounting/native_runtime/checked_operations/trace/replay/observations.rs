@@ -139,17 +139,30 @@ impl NativeReplayReservation {
         .map_err(construction_error)?
         .into_native()
         .map_err(construction_error)?;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; recording
+        // format F7): a source-only COMM has no recorded counterpart for its attempt. It was:
+        // let link = self
+        //     .operation()
+        //     .comm
+        //     .as_ref()
+        //     .ok_or(NativeReplayError::Stage)?
+        //     .observation;
         let link = self
             .operation()
             .comm
             .as_ref()
-            .ok_or(NativeReplayError::Stage)?
-            .observation;
+            .and_then(|comm| comm.observation)
+            .ok_or(NativeReplayError::Stage)?;
         // Changed by G3 (DR-135, S6): a granted COMM attempt keeps its
         // transferee funded (A5). A retry links an earlier attempt, which
         // play checked when it granted it.
         // self.observe(link, &observed, ObservationStage::Complete)
         let decision = self.observe(link, &observed, ObservationStage::Complete)?;
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; point 5): the firing field of
+        // every consumed COMM attempt, granted or denied, is the live tuple's plan (`FiringPlan`).
+        if let NativeObservationLink::Attempt(index) = link {
+            self.check_firing_plan(index, continuation, data)?;
+        }
         if let (
             NativeBudgetReplayDecision::Accepted { .. },
             NativeObservationLink::Attempt(index),

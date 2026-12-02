@@ -12,9 +12,14 @@ use crate::rust::web::{
     paths(
         status_info::status_info_handler,
         web_api_routes::ready_handler,
-        shared_handlers::deploy_handler,
+        // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+        // 2026-11-29): the retired body-only deploy route. Restore:
+        // git show 14b867d52:node/src/rust/web/web_api_docs.rs | sed -n '15,15p'
         shared_handlers::deploy_offered_handler,
-        shared_handlers::offered_settlement_receipt_handler,
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10): ca's
+        // receipt route returns, and the branch settlement receipt retires. It was:
+        // sed -n '17,21p' ~/.claude/plans/ca-merge-d123-pre-apply/node__src__rust__web__web_api_docs.rs
+        shared_handlers::offered_receipt_handler,
         shared_handlers::explore_deploy_handler,
         shared_handlers::explore_deploy_by_block_hash_handler,
         shared_handlers::get_blocks_handler,
@@ -32,6 +37,8 @@ use crate::rust::web::{
         web_api_routes::balance_handler,
         web_api_routes::registry_handler,
         web_api_routes::validators_handler,
+        web_api_routes::delegations_handler,
+        web_api_routes::delegator_handler,
         web_api_routes::validator_handler,
         web_api_routes::bond_status_handler,
         web_api_routes::epoch_handler,
@@ -52,9 +59,14 @@ pub struct PublicApi;
 #[openapi(
     paths(
         status_info::status_info_handler,
-        shared_handlers::deploy_handler,
+        // Retired by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of
+        // 2026-11-29): the retired body-only deploy route. Restore:
+        // git show 14b867d52:node/src/rust/web/web_api_docs.rs | sed -n '55,55p'
         shared_handlers::deploy_offered_handler,
-        shared_handlers::offered_settlement_receipt_handler,
+        // Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md section 10): ca's
+        // receipt route returns, and the branch settlement receipt retires. It was:
+        // sed -n '63,67p' ~/.claude/plans/ca-merge-d123-pre-apply/node__src__rust__web__web_api_docs.rs
+        shared_handlers::offered_receipt_handler,
         shared_handlers::explore_deploy_handler,
         shared_handlers::explore_deploy_by_block_hash_handler,
         shared_handlers::get_blocks_handler,
@@ -72,6 +84,8 @@ pub struct PublicApi;
         web_api_routes::balance_handler,
         web_api_routes::registry_handler,
         web_api_routes::validators_handler,
+        web_api_routes::delegations_handler,
+        web_api_routes::delegator_handler,
         web_api_routes::validator_handler,
         web_api_routes::bond_status_handler,
         web_api_routes::epoch_handler,

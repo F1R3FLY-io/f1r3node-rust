@@ -20,6 +20,12 @@ use crate::rust::interpreter::accounting::IntroductionRecord;
 fn decision(
     result: Result<NativeBudgetReplayDecision, NativeReplayError>,
 ) -> Result<NativeReplayDecision, RSpaceError> {
+    // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a): a
+    // stage that the recorded limit refused.
+    let result = match result {
+        Err(NativeReplayError::LimitRefused) => return Ok(NativeReplayDecision::LimitRefused),
+        other => other,
+    };
     result
         .map(|result| match result {
             NativeBudgetReplayDecision::Accepted { .. } => NativeReplayDecision::Granted,
@@ -51,6 +57,16 @@ impl NativeOperationEpoch<Par, BindPattern, ListParWithRandom, TaggedContinuatio
         source: RSpaceOperationSource<'_>,
     ) -> Result<Option<Self::Ticket>, RSpaceError> {
         self.replay.reserve_ready(source).map_err(error)
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): the deferral row of
+    /// `source` in the firing `firing`.
+    fn begin_deferred_operation(
+        &self,
+        source: RSpaceOperationSource<'_>,
+        firing: usize,
+    ) -> Result<Option<Self::Ticket>, RSpaceError> {
+        self.replay.reserve_deferral(source, firing).map_err(error)
     }
 }
 
@@ -124,6 +140,11 @@ impl NativeOperationTicket<Par, BindPattern, ListParWithRandom, TaggedContinuati
         persistent: bool,
         data: &[ConsumeCandidate<Par, ListParWithRandom>],
     ) -> Result<NativeReplayDecision, RSpaceError> {
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+        // the COMM stage of a row that the recorded limit truncated there.
+        if self.limit_truncated() {
+            return decision(self.refuse_comm(source, continuation, persistent, data));
+        }
         let mut participants = Vec::with_capacity(data.len());
         participants.extend(
             data.iter()
@@ -166,6 +187,15 @@ impl NativeOperationTicket<Par, BindPattern, ListParWithRandom, TaggedContinuati
     fn prepare(self, outcome: NativeReplayOutcome) -> Result<Self::Publication, RSpaceError> {
         self.prepare_completion(outcome).map_err(error)
     }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): the journal index of the
+    /// reserved row, which marks the run of a deferred operation.
+    fn journal_row(&self) -> Option<usize> { self.replay.inner.trace.journal_index(self.slot) }
+
+    /// Added by the ca-canary merge of 2026-11-28 (CommSource guard ruling, amended 12:12 UTC):
+    /// the state of the row selects the search, not the name of the limit
+    /// (`refuses_comm_source`). The bound check of a named `CommSource` stays on its row only.
+    fn counts_guarded_candidates(&self) -> bool { self.refuses_comm_source() }
 
     /// Added by G3 (DR-135, S6): the owner checks of a member with owner
     /// funding (`owners.rs`).

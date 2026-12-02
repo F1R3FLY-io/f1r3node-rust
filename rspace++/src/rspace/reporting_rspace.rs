@@ -111,9 +111,9 @@ where
 pub struct ReportingRspace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     replay_rspace: ReplayRSpace<C, P, A, K>,
     // Global lock order (hold this order in every path, and never acquire
@@ -151,25 +151,9 @@ where
         + Eq
         + for<'a> Deserialize<'a>
         + 'static,
-    P: Clone
-        + Debug
-        + Default
-        + PartialEq
-        + Send
-        + Sync
-        + Serialize
-        + for<'a> Deserialize<'a>
-        + 'static,
+    P: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-    K: Clone
-        + Debug
-        + Default
-        + PartialEq
-        + Send
-        + Sync
-        + Serialize
-        + for<'a> Deserialize<'a>
-        + 'static,
+    K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
 {
     /// Creates [[ReportingRspace]] from [[HistoryRepository]] and [[HotStore]].
     pub fn apply(
@@ -330,25 +314,9 @@ where
         + Eq
         + for<'a> Deserialize<'a>
         + 'static,
-    P: Clone
-        + Debug
-        + Default
-        + PartialEq
-        + Send
-        + Sync
-        + Serialize
-        + for<'a> Deserialize<'a>
-        + 'static,
+    P: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-    K: Clone
-        + Debug
-        + Default
-        + PartialEq
-        + Send
-        + Sync
-        + Serialize
-        + for<'a> Deserialize<'a>
-        + 'static,
+    K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
 {
     fn set_accounting_observer(
         &self,
@@ -363,6 +331,10 @@ where
 
     async fn get_data(&self, channel: &C) -> Vec<Datum<A>> {
         self.replay_rspace.get_data(channel).await
+    }
+
+    fn hot_store(&self) -> Option<Arc<Box<dyn HotStore<C, P, A, K>>>> {
+        self.replay_rspace.hot_store()
     }
 
     async fn get_data_at(
@@ -464,6 +436,38 @@ where
         persist: bool,
     ) -> Result<MaybeProduceResult<C, P, A, K>, RSpaceError> {
         ReportingRspace::produce(self, channel, data, persist).await
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23;
+    /// step 5; recording format F6): a native cell datum is observed as the
+    /// underlying replay space observes it, and no report event is logged.
+    async fn observe_native_store(&self, channel: C, source: A, data: A) -> Result<(), RSpaceError>
+    where
+        C: 'async_trait,
+        A: 'async_trait,
+    {
+        self.replay_rspace
+            .observe_native_store(channel, source, data)
+            .await
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part
+    /// 2 item 5; S3): a deferral row is observed as the underlying replay
+    /// space observes it, and no report event is logged.
+    async fn observe_deferred_operation(
+        &self,
+        operation: crate::rspace::rspace_interface::DeferredOperation<C, P, A, K>,
+        firing: Option<usize>,
+    ) -> Result<Option<usize>, RSpaceError>
+    where
+        C: 'async_trait,
+        P: 'async_trait,
+        A: 'async_trait,
+        K: 'async_trait,
+    {
+        self.replay_rspace
+            .observe_deferred_operation(operation, firing)
+            .await
     }
 
     async fn install(

@@ -1,0 +1,165 @@
+' The record of a protocol-6 block and the evidence of one run (DR-139 items
+' 16, 21, 23, 25 and 26, DR-140 item 11). The block record holds one entry for
+' each envelope. An entry holds the outcome, the COMM phlo, the stored-byte
+' phlo and the evidence of the run: the budget recording of version 5, the
+' operation journal of version 4 and the bound source. The budget recording
+' ends with the owner table and the refused event of the evidence limits. The
+' block record also holds the firings of the close and the close order.
+'
+' Source of truth: docs/casper/theory/cost-accounting-impl/protocol-6-recording-format.md
+' Palette: block record = pool green · budget recording = supply blue ·
+'   operation journal = delta orange · owner table = gate teal ·
+'   refused event = reject red · close order = control amber · firings = process lilac
+' Render:  ./render.sh protocol-6-record-format.puml
+
+@startuml protocol-6-record-format
+!include palette.iuml
+$ca_base_skin()
+skinparam class {
+  BorderColor #333333
+  ArrowColor $ca_neutral
+  AttributeFontSize 11
+}
+skinparam maxMessageSize 300
+hide circle
+hide methods
+hide empty members
+title The record of a protocol-6 block and the evidence of one run (DR-139 items 16, 21, 23, 25 and 26)
+
+class "BlockRecordProto" as Block $ca_pool {
+  1 target: the block hash
+  2 pre_root, 3 mid_root, 4 post_root
+  5 entries: one for each envelope
+  6 system_deploys
+  11 gate: one GateEntryProto for each envelope
+  12 settlement
+  {field} 13 void_reason: 0 none, 2 (b), 3 (c), 4 (d)
+  20 close_phlo
+  22 close_firings
+  23 close_order
+}
+
+class "RecordEntryProto" as Entry $ca_pool {
+  1 envelope_id: the 32-byte DeployIdV6
+  5 outcome: 0 to 9
+  13 user_log
+  16 comm_phlo
+  17 footprint
+  20 byte_phlo
+  21 native_recording: the budget recording
+  22 native_operations: the operation journal
+  23 bound_source: 0 SignedLimit, 1 Certificate
+}
+
+class "Budget recording, version 5" as Budget $ca_supply {
+  domain: f1r3node:native-budget-recording:v5
+  session: the envelope identity, 32 bytes
+  used: u64
+  attempts: a count, then each attempt
+  retries: a count, then each retry
+  owner table: a count, then each entry
+  limit: u8 0, or u8 1 and a refused event
+}
+
+class "Attempt" as Attempt $ca_supply {
+  occurrence: session, path delta, stage
+  observation of the charge
+  decision: u8 0 denied, 1 granted, 2 owner refused
+  restorations of a peek COMM
+  scope flag: the index of the opening COMM attempt
+  firing field of a COMM attempt
+}
+
+class "Retry" as Retry $ca_supply {
+  occurrence and observation
+  accepted_attempt: u64
+  fresh_before: u64
+}
+
+class "OwnerTableEntry, 81 bytes" as Owner $ca_gate {
+  custody: 8-byte length and 32 bytes
+  budget: 8-byte length and 32 bytes
+  funded: u8 0 or 1
+}
+
+class "RefusedEvent" as Refused $ca_rejectfill {
+  tag 0 Start: the 32-byte source digest
+  tag 1 Attempt: the row and the stage
+  tag 2 Refusal: the row
+  tag 3 CommSource: the row
+}
+
+class "Operation journal, version 4" as Journal $ca_delta {
+  domain: f1r3node:native-operation-journal:v4
+  rows: a count, then each row
+}
+
+class "Journal row" as Row $ca_delta {
+  session, path delta
+  source: tag 0 produce or 1 consume
+  peeks, footprint, predecessors
+  introduction: link tag 0 attempt, 1 retry,\n3 precharged, or tag 2 absent
+  COMM: tag 0 none, 1 COMM, 2 source only
+  refusals: the refused COMMs
+  completion: 0 Stored, 1 Matched, 2 Rejected,\n3 NativeStored, 4 Deferred and its firing
+  budget_start, budget_end: u64
+}
+
+class "FiringUsageProto" as Firing $ca_process {
+  1 firing_id: 32 bytes
+  2 payer: sorted custody keys
+  3 bound, 4 charged: phlo
+  5 exhausted
+}
+
+class "CloseChannelOrder" as Order $ca_control {
+  1 channel: 32 bytes, strictly ascending
+  2 steps: the step ids in play order, never empty
+}
+
+Block "1" *-- "0..*" Entry : tag 5
+Block "1" *-- "0..*" Firing : tag 22
+Block "1" *-- "0..*" Order : tag 23
+Entry "1" *-- "1" Budget : tag 21
+Entry "1" *-- "1" Journal : tag 22
+Budget "1" *-- "0..*" Attempt
+Budget "1" *-- "0..*" Retry
+Budget "1" *-- "0..64" Owner : room 64
+Budget "1" *-- "0..1" Refused : limit
+Journal "1" *-- "0..*" Row
+Row ..> Attempt : introduction and COMM\nlink to attempts
+Retry ..> Attempt : accepted_attempt
+
+note right of Attempt $ca_note_grey
+  The scope flag and the firing field are
+  the record of a firing (DR-140 item 11).
+  The observation of a COMM attempt holds
+  the data-only mask (DR-139 item 14).
+  Each region of the continuation side pays
+  every measure. When the guard holds, each
+  data-side region pays only its cell
+  (F:265), and its bit is set. Otherwise
+  the mask is empty.
+  As DR-146 amends it, received code runs
+  under the membrane of the continuation
+  (F:305), and no send records a caller.
+end note
+
+legend bottom
+  |= colour |= meaning |
+  |<$ca_pool>| the block record and its entries |
+  |<$ca_supply>| the budget recording of one run |
+  |<$ca_delta>| the operation journal of one run |
+  |<$ca_gate>| the owner table of one run |
+  |<$ca_rejectfill>| the first event that did not fit the evidence limits |
+  |<$ca_process>| the firings of the close |
+  |<$ca_control>| the close order |
+
+  |= notation |= meaning |
+  | <i>k</i> name | the protobuf field number <i>k</i> of a record message |
+  | u8, u64 | a fixed-width big-endian integer of 1 or 8 bytes |
+  | field | an 8-byte big-endian length, then the bytes |
+  | (b), (c), (d) | the void reasons: slash records, unreadable terms, failed close |
+endlegend
+
+@enduml

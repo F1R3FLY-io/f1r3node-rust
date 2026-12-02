@@ -27,6 +27,7 @@ const SYSTEM_AUTHORITY_ID_URI: &str = "rho:system:authorityId";
 const SYSTEM_SIGNERS_URI: &str = "rho:system:signers";
 const SYSTEM_POLICY_MEMBERS_URI: &str = "rho:system:policyMembers";
 const SYSTEM_AUTHORITY_THRESHOLD_URI: &str = "rho:system:authorityThreshold";
+pub const SYSTEM_COSIGNER_ID_URI_PREFIX: &str = "rho:system:cosignerId:";
 const LEGACY_DEPLOY_ID_URI: &str = "rho:rchain:deployId";
 const LEGACY_DEPLOYER_ID_URI: &str = "rho:rchain:deployerId";
 
@@ -274,6 +275,24 @@ fn bound_normalizer_env<A: std::fmt::Debug + serde::Serialize + ToMessage>(
         );
     }
 
+    // Added by the ca-canary merge of 2026-11-25 (Decision 41, cosigner
+    // naming C-2): `rho:system:cosignerId:<i>` names policy member `i`, with
+    // the principal of `deployerId`, when that member signed.
+    for (index, signer) in deploy.signers().iter().enumerate() {
+        if signer.sig.is_empty() {
+            continue;
+        }
+        env.insert(
+            format!("{SYSTEM_COSIGNER_ID_URI_PREFIX}{index}"),
+            Par::default().with_unforgeables(vec![GUnforgeable {
+                unf_instance: Some(UnfInstance::GPrincipalIdBody(GPrincipalId {
+                    key_family: 1,
+                    public_key: signer.pk.bytes.to_vec(),
+                })),
+            }]),
+        );
+    }
+
     env
 }
 
@@ -329,6 +348,13 @@ pub fn normalizer_env_from_v61_single_signer(
         })),
     }]);
     env.insert(SYSTEM_DEPLOYER_ID_URI.to_string(), deployer_id_par.clone());
+    // Added by the ca-canary merge of 2026-11-25 (Decision 41, cosigner naming C-2): the
+    // single signer is policy member 0, so `rho:system:cosignerId:0` names it, as
+    // `bound_normalizer_env` binds it for an envelope with one signer.
+    env.insert(
+        format!("{SYSTEM_COSIGNER_ID_URI_PREFIX}0"),
+        deployer_id_par.clone(),
+    );
     insert_legacy_alias(
         &mut env,
         LEGACY_DEPLOYER_ID_URI,

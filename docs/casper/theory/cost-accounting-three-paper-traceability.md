@@ -151,10 +151,10 @@ Neither artifact proves that native execution can discover the required backing 
 Their arithmetic and termination claims do not establish the paper's static all-branch acceptance guarantee.
 
 The [funding path audit](multi-wallet-funding-path-audit.md#approved-test-implementation) records the exact cases, results, source hashes, and limits.
-The [formal fee control](multi-wallet-funding-path-audit.md#checked-fee-obligation-boundary-control) demonstrates that existing conservation checks accept an excessive supplied fee.
-Adding the independent monetary invariant rejects that trace.
-This checks a proof boundary, not a production repair or complete native refinement.
-Both catalog entries remain `source_inspected`.
+**Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `FeeObligationBoundary` (TLA+), the [formal fee control](multi-wallet-funding-path-audit.md#checked-fee-obligation-boundary-control), retired with its code. It showed that existing conservation checks accept an excessive supplied fee and that the independent monetary invariant rejects that trace. Restore the replaced lines: `git show 14b867d52:docs/casper/theory/cost-accounting-three-paper-traceability.md | sed -n '154,157p'`.
+No source maps the fee now: the D.1-D.3 change of the ca-canary merge of 2026-11-28 removed the runtime sources of the fee mapping.
+The catalog records CA3P-FEE-MAPPING as `open`, with the boundary `unmapped-obligation` and no source.
+CA3P-ACCEPTANCE-DISCOVERY stays `source_inspected`, with the boundary `abstract-algebra`, because only its TLA+ and Rocq sources remain.
 The catalog check validates references, not the failing behavior or a future correction.
 
 ## Knotted-topoi obligation inventory

@@ -7,11 +7,15 @@ use std::time::Instant;
 use models::rhoapi::Par;
 use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the replay
+// takes legacy deploys only, as in 3c5d4fe4c. It was:
+// git show 14b867d52:casper/src/rust/rholang/replay_runtime.rs | sed -n '10,12p'
 use models::rust::casper::protocol::casper_message::{
-    Event, ProcessedDeploy, ProcessedSystemDeploy, ProcessedUserDeploy, SystemDeployData,
+    Event, ProcessedDeploy, ProcessedSystemDeploy, SystemDeployData,
 };
-use models::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy;
-use models::rust::cost_protocol_limits::offered_funded_v6_limits;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F3
+// (b)): the evidence-bearing body and its limits of the offered replay checks. Restore:
+// git show 14b867d52:casper/src/rust/rholang/replay_runtime.rs | sed -n '13,14p'
 use models::rust::validator::Validator;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
@@ -48,112 +52,12 @@ pub struct ReplayRuntimeOps {
     pub runtime_ops: RuntimeOps,
 }
 
-struct OfferedReplayPreflight {
-    candidate_count: usize,
-}
-
-fn inspect_offered_replay_preflight(
-    start_hash: &StateHash,
-    terms: &[ProcessedUserDeploy],
-) -> Result<Option<OfferedReplayPreflight>, CasperError> {
-    let limits = offered_funded_v6_limits();
-    let mut count = 0usize;
-    for (index, term) in terms.iter().enumerate() {
-        let ProcessedUserDeploy::Offered(processed) = term else {
-            continue;
-        };
-        let evidence_bytes = processed.native_cost_evidence_bytes().len();
-        if evidence_bytes > limits.evidence.total_bytes
-            || processed.deploy_log().len() > limits.deploy_log_events
-        {
-            return Err(CasperError::RuntimeError(
-                "offered replay candidate exceeds protocol limits".to_string(),
-            ));
-        }
-        processed
-            .validate(limits.evidence)
-            .map_err(CasperError::RuntimeError)?;
-        let evidence = processed
-            .evidence(limits.evidence)
-            .map_err(CasperError::RuntimeError)?;
-        if index == 0 && evidence.original_funding_root.as_slice() != start_hash.as_ref() {
-            return Err(CasperError::RuntimeError(
-                "first offered deploy funding root differs from block pre-state".to_string(),
-            ));
-        }
-        count = count.checked_add(1).ok_or_else(|| {
-            CasperError::RuntimeError("offered replay candidate count overflows".to_string())
-        })?;
-    }
-    Ok((count > 0).then_some(OfferedReplayPreflight {
-        candidate_count: count,
-    }))
-}
-
-pub(crate) fn validate_offered_replay_preflight(
-    start_hash: &StateHash,
-    terms: &[ProcessedUserDeploy],
-) -> Result<bool, CasperError> {
-    Ok(inspect_offered_replay_preflight(start_hash, terms)?.is_some())
-}
-
-fn check_offered_log_completion(
-    expected: &[Event],
-    user_events: usize,
-    grant_events: usize,
-    settlement_events: &[Event],
-) -> Result<(), CasperError> {
-    let boundary = user_events.checked_add(grant_events).ok_or_else(|| {
-        CasperError::RuntimeError("offered replay event boundary overflows".to_string())
-    })?;
-    let tail = expected.get(boundary..).ok_or_else(|| {
-        CasperError::RuntimeError("offered replay event boundary exceeds deploy log".to_string())
-    })?;
-    if tail != settlement_events {
-        return Err(CasperError::RuntimeError(
-            "offered replay did not consume the complete settlement log".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-pub fn verify_offered_replay_completion(
-    processed: &OfferedProcessedDeploy,
-    user_events: usize,
-    grant_events: usize,
-    settlement_events: &[Event],
-    final_root: &[u8],
-    wallet_receipt: &[u8],
-    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the REV amounts are U256 token
-    // amounts, as the cost evidence carries them (M8). They were:
-    // resource_rev: u128,
-    // fee_rev: u128,
-    // ) -> Result<(), CasperError> {
-    resource_rev: shared::rust::u256::U256,
-    fee_rev: shared::rust::u256::U256,
-) -> Result<(), CasperError> {
-    let evidence = processed
-        .evidence(offered_funded_v6_limits().evidence)
-        .map_err(CasperError::RuntimeError)?;
-    if final_root != evidence.post_state_root
-        || wallet_receipt != evidence.wallet_settlement
-        || resource_rev
-            != evidence
-                .resource_rev()
-                .map_err(|error| CasperError::RuntimeError(error.to_string()))?
-        || fee_rev != evidence.fee_rev
-    {
-        return Err(CasperError::RuntimeError(
-            "offered replay settlement differs from committed cost evidence".to_string(),
-        ));
-    }
-    check_offered_log_completion(
-        processed.deploy_log(),
-        user_events,
-        grant_events,
-        settlement_events,
-    )
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F3 (b);
+// the user's ruling of 2026-11-29): `inspect_offered_replay_preflight`,
+// `validate_offered_replay_preflight`, `check_offered_log_completion` and
+// `verify_offered_replay_completion`. The preflight read the cost evidence of the evidence-bearing
+// body, which gives way, and the replay takes legacy deploys only. Restore:
+// git show 14b867d52:casper/src/rust/rholang/replay_runtime.rs | sed -n '51,156p'
 
 impl ReplayRuntimeOps {
     pub fn new(runtime_ops: RuntimeOps) -> Self { Self { runtime_ops } }
@@ -195,32 +99,11 @@ impl ReplayRuntimeOps {
         invalid_blocks: Option<HashMap<BlockHash, Validator>>,
         is_genesis: bool,
     ) -> Result<(Blake2b256Hash, Vec<NumberChannelsEndVal>, Vec<[u8; 32]>), CasperError> {
-        self.replay_compute_state_envelopes(
-            start_hash,
-            terms.into_iter().map(ProcessedUserDeploy::Legacy).collect(),
-            system_deploys,
-            block_data,
-            invalid_blocks,
-            is_genesis,
-        )
-        .await
-    }
-
-    pub async fn replay_compute_state_envelopes(
-        &mut self,
-        start_hash: &StateHash,
-        terms: Vec<ProcessedUserDeploy>,
-        system_deploys: Vec<ProcessedSystemDeploy>,
-        block_data: &BlockData,
-        invalid_blocks: Option<HashMap<BlockHash, Validator>>,
-        is_genesis: bool, //FIXME have a better way of knowing this. Pass the replayDeploy function maybe? - OLD
-    ) -> Result<(Blake2b256Hash, Vec<NumberChannelsEndVal>, Vec<[u8; 32]>), CasperError> {
-        if let Some(preflight) = inspect_offered_replay_preflight(start_hash, &terms)? {
-            return Err(CasperError::RuntimeError(format!(
-                "offered-funded replay of {} candidates requires complete independent native settlement validation",
-                preflight.candidate_count,
-            )));
-        }
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; review F3 (b); the user's ruling of
+        // 2026-11-29): `replay_compute_state` holds its body again, as in 3c5d4fe4c.
+        // `replay_compute_state_envelopes` retires: its callers wrapped every term as legacy, so
+        // its offered refusal could not run. It was:
+        // git show 14b867d52:casper/src/rust/rholang/replay_runtime.rs | sed -n '198,223p'
         let invalid_blocks = invalid_blocks.unwrap_or_default();
         if tracing::enabled!(target: "f1r3fly.casper.invalid_blocks", tracing::Level::DEBUG) {
             let entries: Vec<String> = invalid_blocks
@@ -259,8 +142,12 @@ impl ReplayRuntimeOps {
         } else {
             None
         };
+        let _genesis = is_genesis.then(|| self.runtime_ops.runtime.enter_genesis_phase());
 
-        self.replay_deploys_envelopes(start_hash, terms, system_deploys, !is_genesis, block_data)
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // call of 3c5d4fe4c. It was:
+        // git show 14b867d52:casper/src/rust/rholang/replay_runtime.rs | sed -n '263,264p'
+        self.replay_deploys(start_hash, terms, system_deploys, !is_genesis, block_data)
             .await
     }
 
@@ -277,30 +164,11 @@ impl ReplayRuntimeOps {
         with_cost_accounting: bool,
         block_data: &BlockData,
     ) -> Result<(Blake2b256Hash, Vec<NumberChannelsEndVal>, Vec<[u8; 32]>), CasperError> {
-        self.replay_deploys_envelopes(
-            start_hash,
-            terms.into_iter().map(ProcessedUserDeploy::Legacy).collect(),
-            system_deploys,
-            with_cost_accounting,
-            block_data,
-        )
-        .await
-    }
-
-    pub async fn replay_deploys_envelopes(
-        &mut self,
-        start_hash: &StateHash,
-        terms: Vec<ProcessedUserDeploy>,
-        system_deploys: Vec<ProcessedSystemDeploy>,
-        with_cost_accounting: bool,
-        block_data: &BlockData,
-    ) -> Result<(Blake2b256Hash, Vec<NumberChannelsEndVal>, Vec<[u8; 32]>), CasperError> {
-        if let Some(preflight) = inspect_offered_replay_preflight(start_hash, &terms)? {
-            return Err(CasperError::RuntimeError(format!(
-                "offered-funded replay of {} candidates requires complete independent native settlement validation",
-                preflight.candidate_count,
-            )));
-        }
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; review F3 (b); the user's ruling of
+        // 2026-11-29): `replay_deploys` holds its body again, as in 3c5d4fe4c, with the DR-134
+        // checks below. `replay_deploys_envelopes` retires: its callers wrapped every term as
+        // legacy, so its offered refusal could not run. It was:
+        // git show 14b867d52:casper/src/rust/rholang/replay_runtime.rs | sed -n '280,303p'
         // Added by DR-134 (DR-66 item 5): body-only user deploys and a genesis
         // that the legacy meter produced are historical execution. They return
         // the compatibility error before any state reset.
@@ -309,17 +177,13 @@ impl ReplayRuntimeOps {
                 crate::rust::util::rholang::costacc::offered_only::body_only_deploys_unsupported(),
             );
         }
-        if !with_cost_accounting {
-            let genesis_deploys = terms
-                .iter()
-                .filter_map(ProcessedUserDeploy::as_legacy)
-                .cloned()
-                .collect::<Vec<_>>();
-            if crate::rust::util::rholang::costacc::offered_only::is_legacy_metered_genesis(
-                &genesis_deploys,
-            ) {
-                return Err(crate::rust::util::rholang::costacc::offered_only::legacy_metered_genesis_unsupported());
-            }
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // terms are legacy deploys, so the genesis check reads them directly. It was:
+        // git show 14b867d52:casper/src/rust/rholang/replay_runtime.rs | sed -n '312,323p'
+        if !with_cost_accounting
+            && crate::rust::util::rholang::costacc::offered_only::is_legacy_metered_genesis(&terms)
+        {
+            return Err(crate::rust::util::rholang::costacc::offered_only::legacy_metered_genesis_unsupported());
         }
         tracing::debug!(target: "f1r3fly.casper.replay_rho_runtime", start_hash = %hex::encode(&start_hash[..8.min(start_hash.len())]), n_user = terms.len(), n_system = system_deploys.len(), "replay.replay_deploys ENTER (reset to pre-state, then replay deploys vs recorded COMMs)");
         metrics::histogram!(BLOCK_REPLAY_PHASE_USER_DEPLOYS_WORK_METRIC, "source" => CASPER_METRICS_SOURCE)
@@ -350,9 +214,9 @@ impl ReplayRuntimeOps {
         let user_deploys_start = Instant::now();
         let mut deploy_results = Vec::new();
         for term in terms {
-            let ProcessedUserDeploy::Legacy(term) = term else {
-                unreachable!("offered replay rejected before state reset")
-            };
+            // Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+            // the legacy pattern of an envelope term; the terms are legacy deploys. Restore:
+            // git show 14b867d52:casper/src/rust/rholang/replay_runtime.rs | sed -n '353,355p'
             let result = self.replay_deploy_e(with_cost_accounting, &term).await?;
             // Hash the leaf while `term` is still hot and we have proved
             // replay succeeded for it.  A bad deploy would have errored
@@ -519,6 +383,10 @@ impl ReplayRuntimeOps {
     // deleted (DR-134, class d). dev added `validate_amounts` to it; the offered
     // decode refuses a REV ceiling above 2^256-1 (DR-138 item 22, D8), which
     // covers that check. It cited the retired `offered_phlo_price` bound.
+    // The ca-canary merge of 2026-11-25 keeps it deleted. ca-canary added a
+    // status and cost check for a failed pre-charge system deploy, which an
+    // offered deploy does not have. Restore:
+    // git show 3c5d4fe4c:casper/src/rust/rholang/replay_runtime.rs
     async fn process_deploy_without_cost_accounting(
         &mut self,
         processed_deploy: &ProcessedDeploy,
@@ -609,6 +477,15 @@ impl ReplayRuntimeOps {
         block_data: &BlockData,
         processed_system_deploy: &ProcessedSystemDeploy,
     ) -> Result<NumberChannelsEndVal, CasperError> {
+        if let ProcessedSystemDeploy::Failed { error_msg, .. } = processed_system_deploy {
+            if self.runtime_ops.trace_close_failure
+                && error_msg.starts_with(crate::rust::rholang::runtime::CLOSE_FAILED_PREFIX)
+            {
+                return Err(self
+                    .replay_failed_close(block_data, processed_system_deploy, error_msg)
+                    .await);
+            }
+        }
         let system_deploy = match processed_system_deploy {
             ProcessedSystemDeploy::Succeeded {
                 ref system_deploy, ..
@@ -708,6 +585,45 @@ impl ReplayRuntimeOps {
                 ReplayFailure::internal_error("Expected system deploy".to_string()),
             )),
         }
+    }
+
+    async fn replay_failed_close(
+        &mut self,
+        block_data: &BlockData,
+        processed_system_deploy: &ProcessedSystemDeploy,
+        recorded: &str,
+    ) -> CasperError {
+        let mut close = CloseBlockDeploy {
+            initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_validator(
+                block_data.sender.bytes.clone(),
+                block_data.seq_num,
+            ),
+        };
+        if let Err(error) = self.rig_system_deploy(processed_system_deploy).await {
+            return error;
+        }
+        let failure = match self.runtime_ops.eval_system_deploy(&mut close).await {
+            Err(CasperError::SystemRuntimeError(failure)) => failure,
+            Err(other) => return other,
+            Ok(_) => {
+                return CasperError::ReplayFailure(ReplayFailure::replay_status_mismatch(
+                    true, false,
+                ))
+            }
+        };
+        let replayed = crate::rust::rholang::runtime::close_failure_message(&failure);
+        if replayed != recorded {
+            return CasperError::ReplayFailure(ReplayFailure::system_deploy_error_mismatch(
+                recorded.to_string(),
+                replayed,
+            ));
+        }
+        if let Err(error) = self.runtime_ops.runtime.check_replay_data().await {
+            return CasperError::RuntimeError(format!(
+                "the failed close does not consume its recorded trace: {error}"
+            ));
+        }
+        CasperError::SystemRuntimeError(failure)
     }
 
     #[tracing::instrument(
@@ -878,31 +794,6 @@ impl ReplayRuntimeOps {
     }
 }
 
-#[cfg(test)]
-mod offered_replay_tests {
-    use models::rust::casper::protocol::casper_message::ProduceEvent;
-
-    use super::*;
-
-    fn event(value: u8) -> Event {
-        Event::Produce(ProduceEvent {
-            channels_hash: vec![value].into(),
-            hash: Default::default(),
-            persistent: false,
-            times_repeated: 0,
-            is_deterministic: true,
-            output_value: Vec::new(),
-            failed: false,
-        })
-    }
-
-    #[test]
-    fn offered_replay_completion_requires_exact_settlement_suffix() {
-        let expected = vec![event(1), event(2), event(3)];
-        assert!(check_offered_log_completion(&expected, 1, 1, &expected[2..]).is_ok());
-        assert!(check_offered_log_completion(&expected, 1, 1, &[]).is_err());
-        assert!(check_offered_log_completion(&expected, 1, 1, &[event(2)]).is_err());
-        assert!(check_offered_log_completion(&expected, 2, 2, &[]).is_err());
-        assert!(check_offered_log_completion(&expected, usize::MAX, 1, &[]).is_err());
-    }
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the test of
+// `check_offered_log_completion`. Restore:
+// git show 14b867d52:casper/src/rust/rholang/replay_runtime.rs | sed -n '881,908p'

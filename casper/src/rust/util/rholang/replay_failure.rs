@@ -24,13 +24,10 @@ pub enum ReplayFailure {
         play_error: String,
         replay_error: String,
     },
-
-    // Added by the dev merge of 2026-11-18 (DR-138, P-TWIN): the offered replay
-    // computed another post-state than the block commits. Validation judges it
-    // as dev judges a computed post-state that differs from the block's.
-    OfferedPostStateMismatch {
-        msg: String,
-    },
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; D1-F3):
+    // the variant `OfferedPostStateMismatch`, whose only producer (offered_block.rs) retires.
+    // Restore:
+    // git show 14b867d52:casper/src/rust/util/rholang/replay_failure.rs | sed -n '28,33p'
 }
 
 impl ReplayFailure {
@@ -59,10 +56,9 @@ impl ReplayFailure {
         }
     }
 
-    // Added by the dev merge of 2026-11-18 (DR-138, P-TWIN).
-    pub fn offered_post_state_mismatch(msg: String) -> Self {
-        ReplayFailure::OfferedPostStateMismatch { msg }
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; D1-F3):
+    // the constructor `offered_post_state_mismatch`. Restore:
+    // git show 14b867d52:casper/src/rust/util/rholang/replay_failure.rs | sed -n '62,65p'
 }
 
 impl std::fmt::Display for ReplayFailure {
@@ -94,6 +90,9 @@ impl std::fmt::Display for ReplayFailure {
                     initial_cost, replay_cost
                 )
             }
+            // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1;
+            // D1-F3): the arm of `OfferedPostStateMismatch` that followed this arm. Restore:
+            // git show 14b867d52:casper/src/rust/util/rholang/replay_failure.rs | sed -n '107,110p'
             ReplayFailure::SystemDeployErrorMismatch {
                 play_error,
                 replay_error,
@@ -103,10 +102,6 @@ impl std::fmt::Display for ReplayFailure {
                     "System deploy error mismatch:\n  Play error: {}\n  Replay error: {}",
                     play_error, replay_error
                 )
-            }
-            // Added by the dev merge of 2026-11-18 (DR-138, P-TWIN).
-            ReplayFailure::OfferedPostStateMismatch { msg } => {
-                write!(f, "Offered post-state mismatch: {}", msg)
             }
         }
     }

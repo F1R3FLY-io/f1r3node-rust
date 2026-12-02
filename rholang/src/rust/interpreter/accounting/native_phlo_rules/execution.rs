@@ -10,9 +10,15 @@ use models::rhoapi::CostSignature;
 use shared::rust::u256::U256;
 use thiserror::Error;
 
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3; step 5): the preparation
+// splits the COMM dimension. It was:
+// use super::{
+//     NativePhloMeasurementError, NativePhloRegionError, NativePhloRegionLimits, NativePhloRuleError,
+//     NativePhloRules,
+// };
 use super::{
-    NativePhloMeasurementError, NativePhloRegionError, NativePhloRegionLimits, NativePhloRuleError,
-    NativePhloRules,
+    NativePhloDimension, NativePhloMeasurementError, NativePhloRegionError, NativePhloRegionLimits,
+    NativePhloRuleError, NativePhloRules,
 };
 // Changed by G3 (DR-135, S4): the owner ledger keeps its budgets in a
 // resource multiset.
@@ -30,9 +36,27 @@ use crate::rust::interpreter::accounting::monetary_allocation::FundingSearchErro
 // use crate::rust::interpreter::accounting::owner_funding::{
 //     allocate, OwnerCharge, OwnerNotes, OwnerPurse, OwnerShortfall, OwnerTable, UnlistedRule,
 // };
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3; step 5): the ledger keeps
+// the COMM and byte sums of each purse. It was:
+// use crate::rust::interpreter::accounting::owner_funding::{
+//     allocate, allocate_parts, OwnerCharge, OwnerDraws, OwnerNotes, OwnerPurse, OwnerShortfall,
+//     OwnerTable, UnlistedRule,
+// };
+// Changed by the ca-canary merge of 2026-11-28 (group C, option G; rev2 §3): the allocations take
+// an `OwnerSink`, and the ledger keeps the smallest signature of each billed purse. It was:
+// use crate::rust::interpreter::accounting::owner_funding::{
+//     add_purse_totals, allocate, allocate_parts, OwnerCharge, OwnerDraws, OwnerNotes, OwnerPurse,
+//     OwnerPurseTotals, OwnerShortfall, OwnerTable, UnlistedRule,
+// };
 use crate::rust::interpreter::accounting::owner_funding::{
-    allocate, allocate_parts, OwnerCharge, OwnerDraws, OwnerNotes, OwnerPurse, OwnerShortfall,
+    add_purse_totals, allocate, allocate_parts, keep_smallest_signature, OwnerCharge, OwnerDraws,
+    OwnerPurse, OwnerPurseSet, OwnerPurseTotals, OwnerRegionShare, OwnerShortfall, OwnerSink,
     OwnerTable, UnlistedRule,
+};
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 16; step 5): the owner shares that
+// leave the client κ of `native_kappa`.
+use crate::rust::interpreter::accounting::owner_funding::{
+    prepared_owner_charge, OwnerFundingBinding,
 };
 use crate::rust::interpreter::accounting::phlo_controls::{
     CheckedPhloControls, PhloScheduleBinding,
@@ -112,6 +136,17 @@ pub struct PreparedNativePhloCharge {
     /// Added by G3 (DR-135): the usage of each region of the observation's
     /// authority, by position. The entries sum to `usage` (R4).
     region_usages: Arc<[u64]>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 3; step 5): the COMM part of
+    /// each entry of `region_usages`, by position.
+    region_comm_usages: Arc<[u64]>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 6; step 5): the quantity of
+    /// each native dimension of the observation, in the order of `NativePhloDimension::ALL`:
+    /// its COMM count and its introduction, transfer and trace bytes (S7).
+    quantities: [u64; 4],
+    /// Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the usage with
+    /// each region counted once, without its units. The run bound counts it (F:329, F:334,
+    /// F:343).
+    once_usage: u64,
 }
 
 #[derive(Debug)]
@@ -138,6 +173,9 @@ struct ReservedRestoration {
     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws are REV, a token
     // multiset (D1). It was a `ResourceMultiset`.
     draws: TokenMultiset<[u8; 32]>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 3; step 5): the COMM and byte
+    /// sums of each purse in `draws`.
+    totals: BTreeMap<[u8; 32], OwnerPurseTotals>,
 }
 
 /// Added by G3 (DR-135, S4): the owner part of the meter (R3, R4, R8, R9).
@@ -167,6 +205,10 @@ pub(crate) struct OwnerReservation {
     debits: TokenMultiset<[u8; 32]>,
     usage: u64,
     rev: U256,
+    /// Added by the ca-canary merge of 2026-12-01 (R-21; arbitration of 2026-11-30, section 3,
+    /// R21-1): the billed usage of the shares at a price of 1 or more, each leaf counted
+    /// (`OwnerCharge::priced_usage`), the owner term of the metered identity (`OwnerTotals`).
+    priced_usage: u64,
     // Changed by G3 (DR-135, G-4): each reservation keeps its charge and its
     // draws, in the order of the grants.
     // /// The restorations that granted peek COMMs paid for, counted by their
@@ -179,6 +221,13 @@ pub(crate) struct OwnerReservation {
     /// identity.
     reserved: BTreeMap<[u8; 32], VecDeque<ReservedRestoration>>,
     refused: BTreeSet<[u8; 32]>,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 3; step 5): the billed COMM and
+    /// byte sums of each purse. The REV of a purse sums to its debit.
+    per_purse: BTreeMap<[u8; 32], OwnerPurseTotals>,
+    /// Added by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 G item 6; review3
+    /// R3-6 (c)): the smallest signature of each purse that a grant or a billed reservation drew
+    /// from, the holds included (`OwnerTotals.signatures`).
+    signatures: BTreeMap<[u8; 32], CostSignature>,
 }
 
 impl OwnerReservation {
@@ -192,14 +241,31 @@ impl OwnerReservation {
                 remaining.insert(*custody, entry.budget);
             }
         }
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 3; step 5): the ledger
+        // starts with no billed sum of any purse. It was:
+        // Self {
+        //     table,
+        //     remaining: Arc::new(TokenMultiset(remaining)),
+        //     debits: TokenMultiset::default(),
+        //     usage: 0,
+        //     rev: U256::ZERO,
+        //     reserved: BTreeMap::new(),
+        //     refused: BTreeSet::new(),
+        // }
         Self {
             table,
             remaining: Arc::new(TokenMultiset(remaining)),
             debits: TokenMultiset::default(),
             usage: 0,
             rev: U256::ZERO,
+            // Added by the ca-canary merge of 2026-12-01 (R-21; arbitration of 2026-11-30,
+            // section 3, R21-1).
+            priced_usage: 0,
             reserved: BTreeMap::new(),
             refused: BTreeSet::new(),
+            per_purse: BTreeMap::new(),
+            // Added by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 G item 6).
+            signatures: BTreeMap::new(),
         }
     }
 
@@ -219,26 +285,48 @@ impl OwnerReservation {
 
     /// Allocates `charge` against the remaining budgets, with `rule` for an
     /// unlisted purse (SA8).
+    // Changed by the ca-canary merge of 2026-11-28 (group C, option G; rev2 §3): the allocation
+    // passes its consultations to `sink`. It was:
+    // pub(crate) fn allocate(
+    //     &self,
+    //     charge: &OwnerCharge,
+    //     rule: UnlistedRule,
+    //     notes: Option<&OwnerNotes>,
+    // ) -> Result<TokenMultiset<[u8; 32]>, OwnerShortfall> {
+    //     let view = |purse: &OwnerPurse| self.remaining(&purse.custody);
+    //     allocate(charge, &view, rule, self.table.has_room(), notes)
+    // }
     pub(crate) fn allocate(
         &self,
         charge: &OwnerCharge,
         rule: UnlistedRule,
-        notes: Option<&OwnerNotes>,
+        sink: Option<&dyn OwnerSink>,
     ) -> Result<TokenMultiset<[u8; 32]>, OwnerShortfall> {
         let view = |purse: &OwnerPurse| self.remaining(&purse.custody);
-        allocate(charge, &view, rule, self.table.has_room(), notes)
+        allocate(charge, &view, rule, self.table.has_room(), sink)
     }
 
     /// Added by G3 (DR-135, G-4): `allocate` with the draws of each part of
     /// the charge (`OwnerDraws`).
+    // Changed by the ca-canary merge of 2026-11-28 (group C, option G; rev2 §3): the allocation
+    // passes its consultations to `sink`. It was:
+    // pub(crate) fn allocate_parts(
+    //     &self,
+    //     charge: &OwnerCharge,
+    //     rule: UnlistedRule,
+    //     notes: Option<&OwnerNotes>,
+    // ) -> Result<OwnerDraws, OwnerShortfall> {
+    //     let view = |purse: &OwnerPurse| self.remaining(&purse.custody);
+    //     allocate_parts(charge, &view, rule, self.table.has_room(), notes)
+    // }
     pub(crate) fn allocate_parts(
         &self,
         charge: &OwnerCharge,
         rule: UnlistedRule,
-        notes: Option<&OwnerNotes>,
+        sink: Option<&dyn OwnerSink>,
     ) -> Result<OwnerDraws, OwnerShortfall> {
         let view = |purse: &OwnerPurse| self.remaining(&purse.custody);
-        allocate_parts(charge, &view, rule, self.table.has_room(), notes)
+        allocate_parts(charge, &view, rule, self.table.has_room(), sink)
     }
 
     // Changed by G3 (DR-135, G-4): `grant` deducts the total, bills the main
@@ -304,36 +392,100 @@ impl OwnerReservation {
     /// REV gain the share totals of the main charge. Each restoration of the
     /// charge gets one reservation with its charge and its draws (R9). On an
     /// error nothing changes.
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 3 and 25; step 5): the owner
+    // REV gains the billed draws, which equal the share totals except under Rule 3, where a
+    // funded vault draws `amount / units` once (S3). Each purse's COMM and byte sums gain its
+    // part, and each reservation keeps the sums of its draws. It was:
+    // pub(crate) fn grant(
+    //     &mut self,
+    //     draws: &OwnerDraws,
+    //     charge: &OwnerCharge,
+    // ) -> Result<(), AuthorityError> {
+    //     if draws.restorations.len() != charge.restorations.len() {
+    //         return Err(AuthorityError::AllocationMismatch);
+    //     }
+    //     let (usage, rev) = charge.share_totals()?;
+    //     let usage = self
+    //         .usage
+    //         .checked_add(usage)
+    //         .ok_or(AuthorityError::ArithmeticOverflow)?;
+    //     let rev = self
+    //         .rev
+    //         .checked_add(rev)
+    //         .ok_or(AuthorityError::ArithmeticOverflow)?;
+    //     let debits = self.debits.checked_add(&draws.main)?;
+    //     let remaining = self.remaining.checked_sub(&draws.total)?;
+    //     self.remaining = Arc::new(remaining);
+    //     self.debits = debits;
+    //     self.usage = usage;
+    //     self.rev = rev;
+    //     for ((identity, restoration), part) in charge.restorations.iter().zip(&draws.restorations) {
+    //         self.reserved
+    //             .entry(*identity)
+    //             .or_default()
+    //             .push_back(ReservedRestoration {
+    //                 charge: restoration.clone(),
+    //                 draws: part.clone(),
+    //             });
+    //     }
+    //     Ok(())
+    // }
     pub(crate) fn grant(
         &mut self,
         draws: &OwnerDraws,
         charge: &OwnerCharge,
     ) -> Result<(), AuthorityError> {
-        if draws.restorations.len() != charge.restorations.len() {
+        if draws.restorations.len() != charge.restorations.len()
+            || draws.restoration_totals.len() != charge.restorations.len()
+        {
             return Err(AuthorityError::AllocationMismatch);
         }
-        let (usage, rev) = charge.share_totals()?;
+        let (usage, _) = charge.share_totals()?;
         let usage = self
             .usage
             .checked_add(usage)
             .ok_or(AuthorityError::ArithmeticOverflow)?;
+        // Added by the ca-canary merge of 2026-12-01 (R-21; arbitration of 2026-11-30, section 3,
+        // R21-1).
+        let priced_usage = self
+            .priced_usage
+            .checked_add(charge.priced_usage()?)
+            .ok_or(AuthorityError::ArithmeticOverflow)?;
         let rev = self
             .rev
-            .checked_add(rev)
+            .checked_add(draw_sum(&draws.main)?)
             .ok_or(AuthorityError::ArithmeticOverflow)?;
         let debits = self.debits.checked_add(&draws.main)?;
         let remaining = self.remaining.checked_sub(&draws.total)?;
+        add_purse_totals(&mut self.per_purse, &draws.main_totals)
+            .ok_or(AuthorityError::ArithmeticOverflow)?;
         self.remaining = Arc::new(remaining);
         self.debits = debits;
         self.usage = usage;
+        // Added by the ca-canary merge of 2026-12-01 (R-21; arbitration of 2026-11-30, section 3,
+        // R21-1).
+        self.priced_usage = priced_usage;
         self.rev = rev;
-        for ((identity, restoration), part) in charge.restorations.iter().zip(&draws.restorations) {
+        // Added by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 G item 6): the
+        // signatures of the purses that the main part and the holds drew from.
+        note_signatures(
+            &mut self.signatures,
+            charge.shares.iter().chain(charge.holds.iter()),
+            &draws.total,
+        );
+        for (((identity, restoration), part), totals) in charge
+            .restorations
+            .iter()
+            .zip(&draws.restorations)
+            .zip(&draws.restoration_totals)
+        {
             self.reserved
                 .entry(*identity)
                 .or_default()
                 .push_back(ReservedRestoration {
                     charge: restoration.clone(),
                     draws: part.clone(),
+                    totals: totals.clone(),
                 });
         }
         Ok(())
@@ -378,16 +530,39 @@ impl OwnerReservation {
         else {
             return Ok(false);
         };
-        let (usage, rev) = charge.share_totals()?;
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 1 and 3; step 5): the
+        // owner REV gains the reserved draws, and each purse's COMM and byte sums gain the
+        // sums of the reservation (S3). It was:
+        // let (usage, rev) = charge.share_totals()?;
+        // let usage = self
+        //     .usage
+        //     .checked_add(usage)
+        //     .ok_or(AuthorityError::ArithmeticOverflow)?;
+        // let rev = self
+        //     .rev
+        //     .checked_add(rev)
+        //     .ok_or(AuthorityError::ArithmeticOverflow)?;
+        // let debits = self.debits.checked_add(&reserved.draws)?;
+        let (usage, _) = charge.share_totals()?;
         let usage = self
             .usage
             .checked_add(usage)
             .ok_or(AuthorityError::ArithmeticOverflow)?;
+        // Added by the ca-canary merge of 2026-12-01 (R-21; arbitration of 2026-11-30, section 3,
+        // R21-1).
+        let priced_usage = self
+            .priced_usage
+            .checked_add(charge.priced_usage()?)
+            .ok_or(AuthorityError::ArithmeticOverflow)?;
         let rev = self
             .rev
-            .checked_add(rev)
+            .checked_add(draw_sum(&reserved.draws)?)
             .ok_or(AuthorityError::ArithmeticOverflow)?;
         let debits = self.debits.checked_add(&reserved.draws)?;
+        // Added by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 G item 6).
+        let billed = reserved.draws.clone();
+        add_purse_totals(&mut self.per_purse, &reserved.totals)
+            .ok_or(AuthorityError::ArithmeticOverflow)?;
         let emptied = match self.reserved.get_mut(identity) {
             Some(queue) => {
                 queue.remove(position);
@@ -400,8 +575,53 @@ impl OwnerReservation {
         }
         self.debits = debits;
         self.usage = usage;
+        // Added by the ca-canary merge of 2026-12-01 (R-21; arbitration of 2026-11-30, section 3,
+        // R21-1).
+        self.priced_usage = priced_usage;
         self.rev = rev;
+        // Added by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 G item 6): the
+        // signatures of the purses that the billed reservation drew from.
+        note_signatures(&mut self.signatures, charge.shares.iter(), &billed);
         Ok(true)
+    }
+
+    /// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (b);
+    /// revision 1, Point 4): bills, at the finish of a firing, `draws`, the draws of `charge` over
+    /// the holds of the firing. The debits gain the main draws, the owner phlo the share usage of
+    /// the charge, the owner REV the main draws, and each purse its COMM and byte sums. The
+    /// remaining budgets do not change, because the grant of the COMM that opened the firing drew
+    /// the holds. On an error nothing changes.
+    pub(crate) fn bill_firing(
+        &mut self,
+        draws: &OwnerDraws,
+        charge: &OwnerCharge,
+    ) -> Result<(), AuthorityError> {
+        let (usage, _) = charge.share_totals()?;
+        let usage = self
+            .usage
+            .checked_add(usage)
+            .ok_or(AuthorityError::ArithmeticOverflow)?;
+        // Added by the ca-canary merge of 2026-12-01 (R-21; arbitration of 2026-11-30, section 3,
+        // R21-1).
+        let priced_usage = self
+            .priced_usage
+            .checked_add(charge.priced_usage()?)
+            .ok_or(AuthorityError::ArithmeticOverflow)?;
+        let rev = self
+            .rev
+            .checked_add(draw_sum(&draws.main)?)
+            .ok_or(AuthorityError::ArithmeticOverflow)?;
+        let debits = self.debits.checked_add(&draws.main)?;
+        add_purse_totals(&mut self.per_purse, &draws.main_totals)
+            .ok_or(AuthorityError::ArithmeticOverflow)?;
+        self.debits = debits;
+        self.usage = usage;
+        // Added by the ca-canary merge of 2026-12-01 (R-21; arbitration of 2026-11-30, section 3,
+        // R21-1).
+        self.priced_usage = priced_usage;
+        self.rev = rev;
+        note_signatures(&mut self.signatures, charge.shares.iter(), &draws.main);
+        Ok(())
     }
 
     /// Records that the owner of the introduction with `identity` could not
@@ -410,6 +630,10 @@ impl OwnerReservation {
 
     /// Whether the owner of the introduction with `identity` could not pay
     /// (SA5).
+    // Changed by the ca-canary merge of 2026-11-25 (ruling 2): the branch's
+    // stack evaluator, the one production reader, is commented out in
+    // `reduce.rs`. To restore, uncomment it and remove this `cfg`.
+    #[cfg(test)]
     pub(crate) fn is_refused(&self, identity: &[u8; 32]) -> bool { self.refused.contains(identity) }
 
     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a token multiset (D1).
@@ -417,8 +641,50 @@ impl OwnerReservation {
 
     pub(crate) fn usage(&self) -> u64 { self.usage }
 
+    /// Added by the ca-canary merge of 2026-12-01 (R-21; arbitration of 2026-11-30, section 3,
+    /// R21-1): the billed usage of the shares at a price of 1 or more, each leaf counted.
+    pub(crate) fn priced_usage(&self) -> u64 { self.priced_usage }
+
     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a U256 (D1). It was a `u128`.
     pub(crate) fn rev(&self) -> U256 { self.rev }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 3; step 5): the billed COMM
+    /// and byte sums of each purse.
+    pub(crate) fn per_purse(&self) -> &BTreeMap<[u8; 32], OwnerPurseTotals> { &self.per_purse }
+
+    /// Added by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 G item 6): the
+    /// smallest signature of each purse that the ledger drew from.
+    pub(crate) fn signatures(&self) -> &BTreeMap<[u8; 32], CostSignature> { &self.signatures }
+}
+
+/// Added by the ca-canary merge of 2026-11-28 (group C, option G; rev2 F10 G item 6; review3 R3-6
+/// (c)): keeps in `signatures` the smallest signature of each purse of `shares` that `drawn` names.
+fn note_signatures<'a>(
+    signatures: &mut BTreeMap<[u8; 32], CostSignature>,
+    shares: impl Iterator<Item = &'a OwnerRegionShare>,
+    drawn: &TokenMultiset<[u8; 32]>,
+) {
+    for share in shares {
+        let (single, atoms) = match share.purses.as_ref() {
+            Some(OwnerPurseSet::Single(purse)) => (Some(purse), &[][..]),
+            Some(OwnerPurseSet::Compound { vault, atoms }) => (Some(vault), &atoms[..]),
+            None => (None, &[][..]),
+        };
+        for purse in single.into_iter().chain(atoms.iter()) {
+            if drawn.0.contains_key(&purse.custody) {
+                keep_smallest_signature(signatures, purse);
+            }
+        }
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 3; step 5): the REV of `draws`.
+fn draw_sum(draws: &TokenMultiset<[u8; 32]>) -> Result<U256, AuthorityError> {
+    draws
+        .0
+        .values()
+        .try_fold(U256::ZERO, |sum, amount| sum.checked_add(*amount))
+        .ok_or(AuthorityError::ArithmeticOverflow)
 }
 
 #[derive(Clone, Debug)]
@@ -508,12 +774,23 @@ impl NativePhloExecutionPolicy {
         let measured = self.rules.measure(&snapshot, 1)?;
         let regions = measured.region_demands(limits)?;
         let mut usage = 0_u64;
+        // Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the usage
+        // with each region counted once.
+        let mut once_usage = 0_u64;
         // Added by G3 (DR-135): the usage of each region position (R4).
         let mut region_usages = Vec::new();
         region_usages
             .try_reserve_exact(observation.authority.regions.len())
             .map_err(|_| FundingSearchError::AllocationFailed)?;
         region_usages.resize(observation.authority.regions.len(), 0_u64);
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 items 3 and 6; step 5): the
+        // COMM part of each region usage, and the quantity of each dimension.
+        let mut region_comm_usages = Vec::new();
+        region_comm_usages
+            .try_reserve_exact(observation.authority.regions.len())
+            .map_err(|_| FundingSearchError::AllocationFailed)?;
+        region_comm_usages.resize(observation.authority.regions.len(), 0_u64);
+        let quantities = NativePhloDimension::ALL.map(|dimension| measured.total(dimension));
         // Changed by G3 (DR-135): the loop also keeps the position of each
         // region.
         // for demand in regions.occurrences() {
@@ -545,6 +822,18 @@ impl NativePhloExecutionPolicy {
             usage = usage
                 .checked_add(amount)
                 .ok_or(NativePhloExecutionError::Overflow)?;
+            // Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the
+            // amount of the region counted once, the weight times the quantity. A zero factor
+            // gives an exact zero, as for `amount`.
+            let once = match (weight, units, measurement.quantity()) {
+                (0, _, _) | (_, 0, _) | (_, _, 0) => 0,
+                (weight, _, quantity) => weight
+                    .checked_mul(quantity)
+                    .ok_or(NativePhloExecutionError::Overflow)?,
+            };
+            once_usage = once_usage
+                .checked_add(once)
+                .ok_or(NativePhloExecutionError::Overflow)?;
             // Added by G3 (DR-135): each region amount is at most `usage`,
             // which did not overflow, so the sum per region does not either.
             let slot = region_usages
@@ -553,12 +842,34 @@ impl NativePhloExecutionPolicy {
             *slot = slot
                 .checked_add(amount)
                 .ok_or(NativePhloExecutionError::Overflow)?;
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 3; step 5): the COMM
+            // part of a region is at most its usage, which did not overflow.
+            if measurement.dimension() == NativePhloDimension::Compute {
+                let comm_slot = region_comm_usages
+                    .get_mut(index)
+                    .ok_or(AuthorityError::MissingAuthority)?;
+                *comm_slot = comm_slot
+                    .checked_add(amount)
+                    .ok_or(NativePhloExecutionError::Overflow)?;
+            }
         }
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 3 and 6; step 5): the
+        // charge also keeps the COMM usages and the dimension quantities. It was:
+        // Ok(PreparedNativePhloCharge {
+        //     policy: Arc::clone(self),
+        //     observation,
+        //     usage,
+        //     region_usages: Arc::from(region_usages),
+        // })
         Ok(PreparedNativePhloCharge {
             policy: Arc::clone(self),
             observation,
             usage,
             region_usages: Arc::from(region_usages),
+            region_comm_usages: Arc::from(region_comm_usages),
+            quantities,
+            // Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B'').
+            once_usage,
         })
     }
 }
@@ -570,9 +881,131 @@ impl PreparedNativePhloCharge {
     /// Added by G3 (DR-135): the usage of each region of the observation's
     /// authority, by position (R4).
     pub fn region_usages(&self) -> &[u64] { &self.region_usages }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 3; step 5): the COMM part of
+    /// each region usage, by position.
+    pub fn region_comm_usages(&self) -> &[u64] { &self.region_comm_usages }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 6; step 5): the quantity of
+    /// each native dimension, in the order of `NativePhloDimension::ALL` (S7).
+    pub fn quantities(&self) -> [u64; 4] { self.quantities }
+
+    /// Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the usage with
+    /// each region counted once, without its units, which the run bound counts.
+    pub fn once_usage(&self) -> u64 { self.once_usage }
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 16; step 5): the client κ that
+/// record tags 16 and 20 carry (S5): the units-multiplied phlo of the Compute dimension
+/// (`comm_phlo`, tag 16) and of the introduction, transfer and trace dimensions (`byte_phlo`,
+/// tag 20).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativeKappa {
+    pub comm_phlo: u64,
+    pub byte_phlo: u64,
+}
+
+impl NativeKappa {
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 16; step 5): `comm_phlo +
+    /// byte_phlo`, or `None` when the sum overflows.
+    pub fn total(&self) -> Option<u64> { self.comm_phlo.checked_add(self.byte_phlo) }
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 16; step 5): the client κ of a run
+/// (S5, record tags 16 and 20): the phlo that the client wallets pay, summed over the wallets.
+/// The meter of `schedule` prepares each row of `observations` with the region limits
+/// `limits`, as play does, so each region usage is `weight * units * quantity`, with the units
+/// of `signature_leaf_units` under `NativeUnitsMeter`. With the owner binding `owners` of the
+/// run, the owner shares at a price of 1 or more leave each charge, as they leave the bound in
+/// `NativePhloReservation::reserve_with_owner_usage`; without a binding the whole charge
+/// counts. The COMM part goes to `comm_phlo` and the rest to `byte_phlo`. The run's bound counts
+/// each region once (`PreparedNativePhloCharge::once_usage`), and each wallet of a compound pays
+/// the full charge (F:296), so κ can exceed the commitment Δ for a lane of several leaves while
+/// each wallet stays within Δ (FirstComeGate `nc_per_leaf_count_refuses_a_run_within_every_wallet_commitment`).
+/// For the log of a run whose client regions each have one leaf, the total is the meter's
+/// `client_used`. A log with lost history is an error.
+// Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the bound counts
+// each region once, so κ is no longer the meter's count against the bound. The first sentence of
+// the doc comment ended: "(S5, record tags 16 and 20), as the native meter of play counts it
+// against the run's bound." The second-last sentence was: "For the log of a run, which holds its
+// granted rows, the total is the meter's `client_used`."
+pub fn native_kappa(
+    schedule: &PhloScheduleBinding<'_>,
+    observations: &ByteObservationSnapshot,
+    limits: NativePhloRegionLimits,
+    owners: Option<&OwnerFundingBinding>,
+) -> Result<NativeKappa, NativePhloExecutionError> {
+    observations
+        .checked_measurements(observations.rows.len())
+        .map_err(NativePhloMeasurementError::from)?;
+    let reservation = NativePhloReservation::owner_only(schedule)?;
+    let mut kappa = NativeKappa::default();
+    for row in &observations.rows {
+        let prepared = reservation.prepare(Arc::clone(row), limits)?;
+        let mut charge_comm_usage = 0_u64;
+        for region_comm_usage in prepared.region_comm_usages() {
+            charge_comm_usage = charge_comm_usage
+                .checked_add(*region_comm_usage)
+                .ok_or(NativePhloExecutionError::Overflow)?;
+        }
+        let (usage, comm_usage) = match owners {
+            Some(owners) => {
+                let owner = prepared_owner_charge(owners, row, Some(&prepared))?;
+                (
+                    prepared
+                        .usage()
+                        .checked_sub(owner.priced_usage()?)
+                        .ok_or(NativePhloExecutionError::Overflow)?,
+                    charge_comm_usage
+                        .checked_sub(owner.priced_comm_usage()?)
+                        .ok_or(NativePhloExecutionError::Overflow)?,
+                )
+            }
+            None => (prepared.usage(), charge_comm_usage),
+        };
+        let byte_usage = usage
+            .checked_sub(comm_usage)
+            .ok_or(NativePhloExecutionError::Overflow)?;
+        kappa = NativeKappa {
+            comm_phlo: kappa
+                .comm_phlo
+                .checked_add(comm_usage)
+                .ok_or(NativePhloExecutionError::Overflow)?,
+            byte_phlo: kappa
+                .byte_phlo
+                .checked_add(byte_usage)
+                .ok_or(NativePhloExecutionError::Overflow)?,
+        };
+    }
+    Ok(kappa)
 }
 
 impl NativePhloReservation {
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 1; step 5): the meter of the
+    /// close's owner-only mode (S7b). It has no client contract and no run limit, so its bound
+    /// is `u64::MAX`; it measures with the weights of `schedule`.
+    pub(crate) fn owner_only(
+        schedule: &PhloScheduleBinding<'_>,
+    ) -> Result<Self, NativePhloExecutionError> {
+        let rules = NativePhloRules::resolve(schedule.descriptor())?;
+        let mut weights = Vec::new();
+        weights
+            .try_reserve_exact(schedule.schedule().weights.len())
+            .map_err(|_| FundingSearchError::AllocationFailed)?;
+        weights.extend_from_slice(schedule.schedule().weights);
+        Ok(Self {
+            policy: Arc::new(NativePhloExecutionPolicy {
+                rules,
+                weights,
+                bound: u64::MAX,
+                bound_source: NativeBoundSource::SignedLimit,
+            }),
+            used: 0,
+            client_used: 0,
+            owners: None,
+        })
+    }
+
     pub fn used(&self) -> u64 { self.used }
 
     /// Added by G3 (DR-135, S11): the usage that the caller's bound counts
@@ -631,6 +1064,11 @@ impl NativePhloReservation {
     /// (item 13). The caller's bound counts only the client part,
     /// `charge.usage - owner_usage`, and `used` counts the whole charge. An
     /// error changes nothing.
+    ///
+    /// Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the bound
+    /// counts each region once. `owner_usage` is the usage of the priced owner shares, each
+    /// divided by its units (`OwnerCharge::priced_once_usage`), and the client part is
+    /// `charge.once_usage - owner_usage`. `used` still counts the whole charge.
     pub fn reserve_with_owner_usage(
         &mut self,
         charge: &PreparedNativePhloCharge,
@@ -643,8 +1081,14 @@ impl NativePhloReservation {
             .used
             .checked_add(charge.usage)
             .ok_or(NativePhloExecutionError::Overflow)?;
+        // Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the client
+        // part counts each region once. It was:
+        // let client = charge
+        //     .usage
+        //     .checked_sub(owner_usage)
+        //     .ok_or(NativePhloExecutionError::Overflow)?;
         let client = charge
-            .usage
+            .once_usage
             .checked_sub(owner_usage)
             .ok_or(NativePhloExecutionError::Overflow)?;
         let mut client_used = self.client_used;

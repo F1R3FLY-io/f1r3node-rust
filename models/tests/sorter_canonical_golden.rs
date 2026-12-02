@@ -25,7 +25,9 @@ use models::rust::rholang::sorter::sortable::Sortable;
 use models::rust::rholang::sorter::unforgeable_sort_matcher::UnforgeableSortMatcher;
 use models::rust::rholang::sorter::var_sort_matcher::VarSortMatcher;
 use prost::Message;
-use shared::rust::u256::U256;
+// Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no row builds a held price. It
+// was:
+// use shared::rust::u256::U256;
 
 const GOLDEN_PATH: &str = "tests/golden/sorter_canonical_forms.txt";
 
@@ -519,17 +521,24 @@ fn full_par() -> Par {
         ],
         conditionals: vec![if_node()],
         cost_signed_terms: vec![
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): the held twin of the
+            // term below goes, because a signed term has no held price. It was:
+            // models::rhoapi::CostSignedTerm {
+            //     body: Some(gint(9)),
+            //     signature: Some(cost_signatures()[3].clone()),
+            //     // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the widest price is dev's
+            //     // 32-byte token amount U256::MAX; it was `Some(u64::MAX)`.
+            //     held_price: Some(U256::MAX.to_be_bytes().to_vec()),
+            //     // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+            //     firing_limit: None,
+            // },
             models::rhoapi::CostSignedTerm {
                 body: Some(gint(9)),
                 signature: Some(cost_signatures()[3].clone()),
-                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the widest price is dev's
-                // 32-byte token amount U256::MAX; it was `Some(u64::MAX)`.
-                held_price: Some(U256::MAX.to_be_bytes().to_vec()),
-            },
-            models::rhoapi::CostSignedTerm {
-                body: Some(gint(9)),
-                signature: Some(cost_signatures()[3].clone()),
-                held_price: None,
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                // held_price: None,
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
             },
         ],
         cost_stacks: vec![models::rhoapi::CostStack {
@@ -604,20 +613,34 @@ fn actual_lines() -> Vec<String> {
         // 32-byte token amount, and the widest price is U256::MAX. The label keeps the decimal
         // value, so the zero rows keep their names. The prices were `[None, Some(0), Some(u64::MAX)]`
         // with the label `{price:?}`.
-        for price in [None, Some(U256::ZERO), Some(U256::MAX)] {
-            let label = match price {
-                None => "None".to_string(),
-                Some(price) => format!("Some({price})"),
-            };
-            out.push(line(
-                &format!("signed/{index}/{label}"),
-                sort_signed_term(&models::rhoapi::CostSignedTerm {
-                    body: Some(gint(7)),
-                    signature: Some(sig.clone()),
-                    held_price: price.map(|price| price.to_be_bytes().to_vec()),
-                }),
-            ));
-        }
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): a signed term has no held
+        // price, so each signature has one signed row, the row that was `signed/{index}/None`. It
+        // was:
+        // for price in [None, Some(U256::ZERO), Some(U256::MAX)] {
+        //     let label = match price {
+        //         None => "None".to_string(),
+        //         Some(price) => format!("Some({price})"),
+        //     };
+        //     out.push(line(
+        //         &format!("signed/{index}/{label}"),
+        //         sort_signed_term(&models::rhoapi::CostSignedTerm {
+        //             body: Some(gint(7)),
+        //             signature: Some(sig.clone()),
+        //             held_price: price.map(|price| price.to_be_bytes().to_vec()),
+        //             // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+        //             firing_limit: None,
+        //         }),
+        //     ));
+        // }
+        out.push(line(
+            &format!("signed/{index}/None"),
+            sort_signed_term(&models::rhoapi::CostSignedTerm {
+                body: Some(gint(7)),
+                signature: Some(sig.clone()),
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
+            }),
+        ));
     }
     out.push(line("signed/absent", sort_signed_term(&Default::default())));
     out.push(line(

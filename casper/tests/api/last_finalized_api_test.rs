@@ -229,7 +229,27 @@ async fn should_return_false_for_children_uncles_and_cousins_of_last_finalized_b
         .await
         .unwrap();
 
-    let last_finalized_block = nodes[0].casper.finalize().await.unwrap();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P13): on protocol 6
+    // a finalizer cycle commits the block that dev's rule finalizes as the order floor
+    // (finalization_runner.rs `adopt`, `commit_order`), and the last finalized block, the state
+    // floor, follows only after the engine executes the ordered blocks and validators attest the
+    // execution (`commit_state_floor`), as window fix F14 found. The API checks below read the state
+    // floor, which is at or below the order floor. It was:
+    // let last_finalized_block = nodes[0].casper.finalize().await.unwrap();
+    nodes[0]
+        .casper
+        .finalize()
+        .await
+        .expect("a finalizer cycle runs");
+    let order_floor = nodes[0]
+        .block_dag_storage
+        .order_floor()
+        .expect("the order floor reads");
+    let last_finalized_block = nodes[0]
+        .block_store
+        .get(&order_floor)
+        .expect("the block store reads")
+        .expect("the order floor block is stored");
 
     let b4_block_hash = proto_util::hash_string(&b4);
     assert_eq!(

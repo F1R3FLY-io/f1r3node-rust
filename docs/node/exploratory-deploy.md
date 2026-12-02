@@ -60,7 +60,9 @@ Reserved keywords in the Rholang grammar include: `contract`, `new`, `in`, `for`
 
 ## Error Propagation
 
-`play_exploratory_deploy` now propagates errors to the caller. Previously, all errors (including parse errors) were silently swallowed and empty results were returned. This made it impossible to distinguish "no data" from "invalid Rholang" at the client level.
+The exploratory dry run (`RuntimeManager::play_exploratory_dry_run`) now propagates errors to the caller. Previously, all errors (including parse errors) were silently swallowed and empty results were returned. This made it impossible to distinguish "no data" from "invalid Rholang" at the client level.
+
+**Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29).** `play_exploratory_deploy` retires; the exploratory route runs the native unfunded dry run. Restore the replaced paragraph: `git show 14b867d52:docs/node/exploratory-deploy.md | sed -n '63,63p'`.
 
 The gRPC `exploratoryDeploy` endpoint returns errors in the `ExploratoryDeployResponse.Error` message field, which pyf1r3fly surfaces as `F1r3flyClientException`.
 
@@ -81,7 +83,9 @@ The node accepts only `api-server.exploratory-deploy-max-concurrent` exploratory
 
 ## Implementation
 
-- `casper/src/rust/rholang/runtime.rs:858` -- `play_exploratory_deploy`
+- `casper/src/rust/util/rholang/costacc/dry_run.rs` -- `RuntimeManager::play_exploratory_dry_run` (the native unfunded dry run)
+
+  **Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29).** `play_exploratory_deploy` retires. Restore the replaced line: `git show 14b867d52:docs/node/exploratory-deploy.md | sed -n '84,84p'`.
 - `casper/src/rust/api/block_api.rs:1405` -- `exploratory_deploy` API handler
 - `casper/src/rust/rholang/runtime.rs:1035` -- `capture_results_with_errors` (reset, evaluate, read)
 

@@ -74,6 +74,11 @@ fn t_3_slashable_set_is_the_equivocation_class() {
     }
 }
 
+// Changed by the ca-canary merge of 2026-11-28 (D.4, approval A4 row G7): `InvalidDeployCost`
+// retires, so the non-slashable set is the 8 variants of 14b867d52 again, here and in the header
+// above. The lines were:
+// git show 3c5d4fe4c:casper/tests/slashing/prop_t_3_slashable_taxonomy.rs | sed -n '15,17p' and
+// git show 3c5d4fe4c:casper/tests/slashing/prop_t_3_slashable_taxonomy.rs | sed -n '77,90p'
 #[test]
 fn t_3_non_slashable_set_is_8_elements() {
     let non_slashable = vec![

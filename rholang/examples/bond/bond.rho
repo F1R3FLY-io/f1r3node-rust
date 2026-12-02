@@ -1,13 +1,26 @@
-new retCh, PoSCh, rl(`rho:registry:lookup`), stdout(`rho:io:stdout`) in {
-  stdout!("About to lookup pos contract...") |
-  rl!(`rho:system:pos`, *PoSCh) |
-  for(@(_, PoS) <- PoSCh) {
-    stdout!("About to bond...") |
-    new deployerId(`rho:system:deployerId`) in {
-      @PoS!("bond", *deployerId, 100n, *retCh) |
-      for ( @(true, message) <- retCh) {
-        stdout!("Successfully bonded!")
+new rb(`rho:rev:bond`), deployerId(`rho:system:deployerId`), PoSCh, bondedCh, registeredCh, handleCh,
+    rl(`rho:registry:lookup`), stdout(`rho:io:stdout`) in {
+  stdout!("About to bond 100 natively...") |
+  rb!("bond", (*deployerId, 100), *bondedCh) |
+  for (@(true, receipt) <- bondedCh) {
+    rl!(`rho:system:pos`, *PoSCh) |
+    for (@(_, PoS) <- PoSCh) {
+      // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6 port): a stake is a
+      // BigInt, as in dev's PoS, and PoSV6 refuses an Int stake. It was:
+      // @PoS!("bond", receipt, 100, *registeredCh, *handleCh) |
+      @PoS!("bond", receipt, 100n, *registeredCh, *handleCh) |
+      for (@(true, _) <- registeredCh) {
+        stdout!("The bond is pending until the block closes.")
       }
+    }
+  } |
+  for (@(false, message) <- bondedCh) {
+    stdout!(("The native bond failed:", message))
+  } |
+  for (@result <- handleCh) {
+    match result {
+      (true, _) => { stdout!("Bonded. The handle arrived on the handle channel.") }
+      (false, message) => { stdout!(("The bond was dropped:", message)) }
     }
   }
 }

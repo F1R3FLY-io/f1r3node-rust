@@ -42,6 +42,7 @@ pub struct BlockApproverProtocol<T: TransportLayer + Send + Sync + 'static> {
     pub max_parent_depth: i32,
     pub deploy_lifespan: i64,
     pub min_phlo_price: TokenAmount,
+    pub max_phlo_limit: i64,
     pub required_sigs: i32,
     pub pos_multi_sig_public_keys: Vec<String>,
     pub pos_multi_sig_quorum: u32,
@@ -88,6 +89,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         max_parent_depth: i32,
         deploy_lifespan: i64,
         min_phlo_price: TokenAmount,
+        max_phlo_limit: i64,
         required_sigs: i32,
         pos_multi_sig_public_keys: Vec<String>,
         pos_multi_sig_quorum: u32,
@@ -132,6 +134,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             max_parent_depth,
             deploy_lifespan,
             min_phlo_price,
+            max_phlo_limit,
             required_sigs,
             pos_multi_sig_public_keys,
             pos_multi_sig_quorum,
@@ -193,6 +196,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         max_parent_depth: i32,
         deploy_lifespan: i64,
         min_phlo_price: TokenAmount,
+        max_phlo_limit: i64,
         shard_id: &str,
         pos_multi_sig_public_keys: &[String],
         pos_multi_sig_quorum: u32,
@@ -218,6 +222,8 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             max_parent_depth,
             deploy_lifespan,
             min_phlo_price,
+            // Added by the ca-canary merge of 2026-11-25 (3c5d4fe4c).
+            max_phlo_limit,
             shard_id,
             pos_multi_sig_public_keys,
             pos_multi_sig_quorum,
@@ -254,6 +260,9 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         deploy_lifespan: i64,
         // min_phlo_price: i64,
         min_phlo_price: TokenAmount,
+        // Added by the ca-canary merge of 2026-11-25: the maximum phlo limit of the PoS
+        // parameters, which `validate_candidate` takes on `ca-canary` (3c5d4fe4c).
+        max_phlo_limit: i64,
         shard_id: &str,
         pos_multi_sig_public_keys: &[String],
         pos_multi_sig_quorum: u32,
@@ -322,6 +331,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             max_parent_depth,
             deploy_lifespan,
             min_phlo_price,
+            max_phlo_limit,
             pos_multi_sig_public_keys: pos_multi_sig_public_keys.to_vec(),
             pos_multi_sig_quorum,
         };
@@ -366,7 +376,14 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
                 native_token_decimals,
                 fs_bundle,
                 consensus_fs_snapshot_cadence,
-                resource_policy,
+                // Changed by the ca-canary merge of 2026-11-25 (row F2(a)): the candidate
+                // records the composite shard policy, ca-canary's default caps with
+                // the schedule. It was:
+                // resource_policy,
+                resource_policy
+                    .cloned()
+                    .map(crate::rust::v6::resource_policy::ShardGenesisPolicy::with_default_caps)
+                    .as_ref(),
             );
 
         let block_deploys = &block.body.deploys;
@@ -407,10 +424,22 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
 
         // State hash checks
         let empty_state_hash = RuntimeManager::empty_state_hash_fixed();
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // replay runs through `replay_compute_state`, as in 3c5d4fe4c. The check above refuses
+        // offered entries, so `proto_util::legacy_deploys` returns every deploy. It was:
+        // git show 14b867d52:casper/src/rust/engine/block_approver_protocol.rs | sed -n '410,420p'
+        let legacy_deploys = crate::rust::util::proto_util::legacy_deploys(block_deploys.clone())
+            .map_err(|e| format!("Failed status during replay: {:?}.", e))?;
+        // Added by the ca-canary merge of 2026-11-30 (DR-139 item 3, P2-03): the approver replays
+        // the candidate before casper exists, so it sets the protocol-6 flag from its own expected
+        // genesis, not from the candidate. The expected blessed terms above are protocol 6 when
+        // the node has a resource policy, and genesis play registers `rho:rev:wallet` for them
+        // (`Genesis::create_genesis_block_with_policy`).
+        runtime_manager.set_protocol_v6(resource_policy.is_some());
         let state_hash = runtime_manager
-            .replay_compute_state_envelopes(
+            .replay_compute_state(
                 &empty_state_hash,
-                block_deploys.clone(),
+                legacy_deploys,
                 Vec::<ProcessedSystemDeploy>::new(),
                 &rholang::rust::interpreter::system_processes::BlockData::from_block(block),
                 None,
@@ -466,6 +495,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             self.max_parent_depth,
             self.deploy_lifespan,
             self.min_phlo_price.clone(),
+            self.max_phlo_limit,
             shard_id,
             &self.pos_multi_sig_public_keys,
             self.pos_multi_sig_quorum,

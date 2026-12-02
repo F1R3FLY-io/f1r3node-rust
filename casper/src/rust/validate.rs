@@ -14,17 +14,19 @@
 //!    node's shard and chain.
 //! 2. `EquivocationDetector::equivocation_verdict` — a second block of the
 //!    sender at a held sequence number is an equivocation.
-//! 3. `block_summary` — wire-format + parent + justification structural
+//! 3. `phlo_limit` — no deploy declares a phlo limit above the chain's cap,
+//!    judged before any step that replays deploys.
+//! 4. `block_summary` — wire-format + parent + justification structural
 //!    checks (T-1, T-2).
-//! 4. `validate_block_checkpoint` — replay deploys against the pre-state
+//! 5. `validate_block_checkpoint` — replay deploys against the pre-state
 //!    hash and verify the resulting state matches the block's
 //!    `post_state_hash`.
-//! 5. `bonds_cache` — verify the block's bonds map matches the bonds
+//! 6. `bonds_cache` — verify the block's bonds map matches the bonds
 //!    computed from the parent post-state hash.
-//! 6. `check_neglected_equivocations` — reject the block if both blocks of
+//! 7. `check_neglected_equivocations` — reject the block if both blocks of
 //!    an equivocation are in its justifications and it leaves the
 //!    equivocator bonded.
-//! 7. `phlo_price` — minimum phlo-price check.
+//! 8. `phlo_price` — minimum phlo-price check.
 //!
 //! ## Slashing-protocol position
 //!
@@ -641,7 +643,7 @@ impl Validate {
         expiration_threshold: i32,
         floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
     ) -> ValidBlockProcessing {
-        if block.body.deploys.is_empty() {
+        if block.body.deploys.is_empty() || block.body.v6.is_some() {
             return Either::Right(ValidBlock::Valid);
         }
 
@@ -2104,7 +2106,33 @@ impl Validate {
             Either::Left(BlockError::Invalid(InvalidBlock::LowDeployCost))
         }
     }
+
+    /// No user deploy may declare a phlo limit above `max_phlo_limit`.
+    pub fn phlo_limit(b: &BlockMessage, max_phlo_limit: i64) -> ValidBlockProcessing {
+        // Changed by the ca-canary merge of 2026-11-25: a block's user deploys are
+        // `ProcessedUserDeploy`, whose `phlo_limit()` reads the signed limit of an
+        // offered deploy. It was:
+        // .all(|deploy| deploy.deploy.data.phlo_limit <= max_phlo_limit)
+        if b.body
+            .deploys
+            .iter()
+            .all(|deploy| deploy.phlo_limit() <= max_phlo_limit)
+        {
+            Either::Right(ValidBlock::Valid)
+        } else {
+            Either::Left(BlockError::Invalid(InvalidBlock::ExcessivePhloLimit))
+        }
+    }
+
+    // Retired by the ca-canary merge of 2026-11-28 (D.4, approval A4 row G7): the commented
+    // `deploy_costs`, #1041's check of the precharge of a body-only deploy, which is not adopted
+    // (DR-134 removed the precharge, and a block's deploys are ProcessedUserDeploy). Restore:
+    // sed -n '2127,2141p' ~/.claude/plans/ca-merge-d4-pre-apply/casper__src__rust__validate.rs
 }
+
+// Retired by the ca-canary merge of 2026-11-28 (D.4, approval A4 row G7): the commented tests of
+// #1041's `deploy_costs` (`mod deploy_cost_tests`), which retire with it. Restore:
+// sed -n '2144,2212p' ~/.claude/plans/ca-merge-d4-pre-apply/casper__src__rust__validate.rs
 
 #[cfg(test)]
 mod justification_order_tests {

@@ -15,6 +15,19 @@ pub struct NativePhloPurseLimits {
     pub encoded_binding_bytes: usize,
 }
 
+impl NativePhloPurseLimits {
+    /// Added by the ca-canary merge of 2026-11-28 (coordinator 12:45 UTC, item 1; step 5; S5a,
+    /// round 3 arbitration F1): the encoded bytes of the purse binding of `signature`, which
+    /// `locate_purses` counts against `encoded_binding_bytes`: the bytes of the signature and of
+    /// its signature channel. The S5a admission of play and replay shares it.
+    pub fn binding_bytes(signature: &CostSignature) -> Result<usize, NativePhloPurseError> {
+        signature
+            .encoded_len()
+            .checked_add(channel_bytes(signature)?)
+            .ok_or(NativePhloPurseError::BindingByteLimit)
+    }
+}
+
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum NativePhloPurseError {
     #[error(transparent)]

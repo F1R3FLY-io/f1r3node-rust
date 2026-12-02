@@ -157,3 +157,16 @@ must, with the status of each item recorded here:
    equality against unfixed peers is the end-to-end acceptance check.
    **Open** — rides the casper merge/validation suites now and the next
    soak preflight for the end-to-end run.
+
+## Cross-reference: the register on protocol 6
+
+The `ca-canary` merge of 2026-11-30 added this section (D2, DR-142).
+On protocol 6 the engine executes the closure of each main-chain block in the linear order.
+So the `merge_base` chain is not the state lineage there.
+On protocol 6 the deploy-lifecycle register does not walk that chain.
+It reads the first persisted status of each envelope from the engine.
+
+`SettledStateWalk.v` proves that rule against the linear order without axioms, and `scripts/check-finalized-floor-ALL.sh` checks it.
+This claim, its probe sites, the reference walk and the theorems of `SettledEffectProbe.v` do not change.
+`formal/tlaplus/deploy_recovery/FinalizedOccurrenceStatus.tla` checks the same principle: a status reads every causal record, also a record off the main chain.
+Its control `MC_FinalizedOccurrenceStatus_main_chain_unsafe.cfg` reads only the main-chain records and misses a rejection off the main chain.

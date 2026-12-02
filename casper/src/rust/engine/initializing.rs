@@ -61,7 +61,9 @@ use crate::rust::metrics_constants::{
     INIT_BLOCK_MESSAGE_QUEUE_PENDING_METRIC, INIT_TUPLE_SPACE_QUEUE_PENDING_METRIC,
 };
 use crate::rust::util::proto_util;
-use crate::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy;
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the import
+// of the adopted policy, which only the retired envelope replay read. Restore:
+// git show 14b867d52:casper/src/rust/engine/initializing.rs | sed -n '64,64p'
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validate::Validate;
 use crate::rust::validator_identity::ValidatorIdentity;
@@ -69,6 +71,31 @@ use crate::rust::validator_identity::ValidatorIdentity;
 /// Shared by `Initializing::new` and `reinstall_sync_channels`, so a retry gets
 /// the same channel as the first attempt.
 const FLOOR_CACHE_CHANNEL_CAPACITY: usize = 4;
+
+/// The minimum local height at which the startup horizon probe is still
+/// within peers' body-prune window. Matches the GC formula used in
+/// `mergeable_channels_gc::job::start_pass`: `floor - (max_parent_depth +
+/// depth_buffer + deploy_lifespan)` when block-body GC is on, `floor -
+/// (max_parent_depth + depth_buffer)` otherwise. Saturating math: when
+/// `max_parent_depth` is `i32::MAX` (unlimited), the result goes very
+/// negative and the probe becomes inert, as every real local height
+/// satisfies it. Verified in TLA+ (BelowHorizonRecovery) and in unit
+/// tests below (#1059).
+pub(crate) fn horizon_required_height(
+    peer_floor: i64,
+    max_parent_depth: i32,
+    depth_buffer: i32,
+    deploy_lifespan: i64,
+    enable_block_store_gc: bool,
+) -> i64 {
+    let citation_depth: i64 = i64::from(max_parent_depth).saturating_add(i64::from(depth_buffer));
+    let depth = if enable_block_store_gc {
+        citation_depth.saturating_add(deploy_lifespan)
+    } else {
+        citation_depth
+    };
+    peer_floor.saturating_sub(depth)
+}
 
 fn install_slot<V>(slot: &Arc<Mutex<Option<V>>>, value: V, name: &str) -> Result<(), CasperError> {
     let mut guard = slot
@@ -130,6 +157,15 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     /// internally; both halves live here like the other sync channels.
     floor_cache_tx: Arc<Mutex<Option<mpsc::Sender<FloorCacheResponse>>>>,
     floor_cache_rx: Arc<Mutex<Option<mpsc::Receiver<FloorCacheResponse>>>>,
+    /// Observer / validator's own stored approved block at launch. Present on
+    /// resume with on-disk data; `None` on a fresh join. When present, the
+    /// first ApprovedBlock response from peers triggers the startup horizon
+    /// probe (`on_approved_block` short-circuit): if local DAG height is
+    /// within the peer-reported window, this node skips LFS and transitions
+    /// directly to Running using the stored block as its anchor; if below,
+    /// it falls through to the usual `request_approved_state` LFS flow
+    /// (#1059).
+    stored_approved_block: Arc<Mutex<Option<ApprovedBlock>>>,
 }
 
 /// Write shipped floor-cache entries into the DAG's floor and frontier
@@ -324,6 +360,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         estimator: Estimator,
         heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
         state_items_tx: Option<mpsc::Sender<StoreItemsMessage>>,
+        stored_approved_block: Option<ApprovedBlock>,
     ) -> Self {
         let (floor_cache_tx, floor_cache_rx) =
             mpsc::channel::<FloorCacheResponse>(FLOOR_CACHE_CHANNEL_CAPACITY);
@@ -361,6 +398,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             state_items_tx,
             floor_cache_tx: Arc::new(Mutex::new(Some(floor_cache_tx))),
             floor_cache_rx: Arc::new(Mutex::new(Some(floor_cache_rx))),
+            stored_approved_block: Arc::new(Mutex::new(stored_approved_block)),
         };
         metrics::gauge!(
             INIT_BLOCK_MESSAGE_QUEUE_PENDING_METRIC,
@@ -691,6 +729,84 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                     elapsed_ms = elapsed.as_millis(),
                     "Approved block accepted during initialization"
                 );
+            }
+            // #1059 startup horizon probe. Before committing to LFS, check
+            // whether the on-disk approved block is within peers' current
+            // body-prune window. If so, resume from the stored block and
+            // skip the (expensive) state restore. Below the window, fall
+            // through to the LFS path. TLA+ contract:
+            // `formal/tlaplus/below_horizon_recovery`.
+            let maybe_stored = self
+                .stored_approved_block
+                .lock()
+                .map_err(|_| {
+                    CasperError::RuntimeError(
+                        "Failed to acquire stored_approved_block lock".to_string(),
+                    )
+                })?
+                .take();
+            if let Some(stored) = maybe_stored {
+                if let Some(seed) = approved_block.floor_seed.as_ref() {
+                    let peer_floor = seed.floor_number;
+                    if peer_floor > 0 {
+                        let dag = self.block_dag_storage.get_representation()?;
+                        let our_latest: i64 = dag
+                            .latest_message_hashes()
+                            .values()
+                            .filter_map(|h| dag.lookup(h).ok().flatten().map(|m| m.block_number))
+                            .max()
+                            .unwrap_or(0);
+                        let shard = &self.casper_shard_conf;
+                        let required = horizon_required_height(
+                            peer_floor,
+                            shard.max_parent_depth,
+                            shard.mergeable_channels_gc_depth_buffer,
+                            shard.deploy_lifespan,
+                            shard.enable_block_store_gc,
+                        );
+                        if our_latest >= required {
+                            tracing::info!(
+                                peer_floor,
+                                our_latest_height = our_latest,
+                                required_height = required,
+                                "Startup horizon probe: stored state is within window. \
+                                 Resuming from stored approved block; skipping LFS (#1059)."
+                            );
+                            let transport = self.transport_layer.clone();
+                            let connections = self.connections_cell.clone();
+                            let rp_conf = self.rp_conf_ask.clone();
+                            let the_init = Arc::new(move || {
+                                let transport = transport.clone();
+                                let connections = connections.clone();
+                                let rp_conf = rp_conf.clone();
+                                Box::pin(async move {
+                                    transport
+                                        .send_fork_choice_tip_request(&connections, &rp_conf)
+                                        .await?;
+                                    Ok(())
+                                })
+                                    as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+                            });
+                            // Changed by the ca-canary merge of 2026-11-25: the branch's
+                            // state floor argument; a resume replays no blocks. It was:
+                            // .create_casper_and_transition_to_running(&stored, the_init)
+                            if let Err(err) = self
+                                .create_casper_and_transition_to_running(&stored, None, the_init)
+                                .await
+                            {
+                                self.recover_from_restore_failure(err).await?;
+                            }
+                            return Ok(());
+                        }
+                        tracing::warn!(
+                            peer_floor,
+                            our_latest_height = our_latest,
+                            required_height = required,
+                            "Startup horizon probe: stored state is below peers' GC horizon. \
+                             Running last-finalized-state sync (#1059)."
+                        );
+                    }
+                }
             }
             // The caller is a task the transport spawned for this message, and it
             // logs an error and drops it. Anything left unhandled here is
@@ -1132,8 +1248,19 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
 
         // Transition to Running state
         tracing::info!("request_approved_state: transitioning to Running");
-        self.create_casper_and_transition_to_running(approved_block, min_state_block_number)
-            .await?;
+        // LFS path: state is synced from peers, no startup propose or
+        // fork-choice-tip re-ask needed. The empty init is the Scala
+        // `().pure[F]` equivalent.
+        let empty_init = Arc::new(|| {
+            Box::pin(async { Ok(()) })
+                as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+        });
+        self.create_casper_and_transition_to_running(
+            approved_block,
+            Some(min_state_block_number),
+            empty_init,
+        )
+        .await?;
         tracing::info!("request_approved_state: transition_to_running completed");
 
         Ok(())
@@ -1582,7 +1709,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
     /// work to genuinely missing entries instead of full chain depth.
     async fn replay_blocks_for_mergeable_channels(
         &self,
-        adopted: Option<&AdoptedResourcePolicy>,
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // parameter of 3c5d4fe4c; only the retired envelope replay read the adopted policy. It was:
+        // git show 14b867d52:casper/src/rust/engine/initializing.rs | sed -n '1725,1725p'
+        approved_block: &ApprovedBlock,
         min_block_number: i64,
     ) -> Result<(), CasperError> {
         // Bounds the replay so a stuck cold-start produces an explicit error
@@ -1593,7 +1723,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
 
         match tokio::time::timeout(
             MERGEABLE_CHANNEL_REPLAY_DEADLINE,
-            self.replay_blocks_for_mergeable_channels_inner(adopted, min_block_number),
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+            // the call of 3c5d4fe4c. It was:
+            // git show 14b867d52:casper/src/rust/engine/initializing.rs | sed -n '1596,1596p'
+            self.replay_blocks_for_mergeable_channels_inner(approved_block, min_block_number),
         )
         .await
         {
@@ -1607,7 +1740,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
 
     async fn replay_blocks_for_mergeable_channels_inner(
         &self,
-        adopted: Option<&AdoptedResourcePolicy>,
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // parameter of 3c5d4fe4c. It was:
+        // git show 14b867d52:casper/src/rust/engine/initializing.rs | sed -n '1725,1725p'
+        _approved_block: &ApprovedBlock,
         min_block_number: i64,
     ) -> Result<(), CasperError> {
         tracing::info!("Replaying blocks to populate mergeable channel cache...");
@@ -1649,7 +1785,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                 // Genesis block - replay from empty state
                 self.replay_genesis_block(&block).await?;
             } else {
-                self.replay_single_block(&block, adopted).await?;
+                // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of
+                // 2026-11-29): the call of 3c5d4fe4c. It was:
+                // git show 14b867d52:casper/src/rust/engine/initializing.rs | sed -n '1652,1652p'
+                self.replay_single_block(&block).await?;
             }
             replayed += 1;
         }
@@ -1684,17 +1823,26 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // Replay genesis - this will save mergeable channels to the store.
         // `Arc<RuntimeManager>` is interior-mutable post rspace++ rewrite, so no
         // outer Mutex / lock acquisition is required.
-        let result = self
-            .runtime_manager
-            .replay_compute_state_envelopes(
-                &pre_state_hash,
-                deploys,
-                system_deploys,
-                &block_data,
-                None, // No invalid blocks for genesis
-                true, // isGenesis = true
-            )
-            .await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // replay runs through `replay_compute_state`, as in 3c5d4fe4c. `proto_util::legacy_deploys`
+        // returns the refusal of the retired envelope replay for an offered entry, so the verdicts
+        // stay the same. It was:
+        // git show 14b867d52:casper/src/rust/engine/initializing.rs | sed -n '1687,1697p'
+        let result = match proto_util::legacy_deploys(deploys) {
+            Ok(legacy_deploys) => {
+                self.runtime_manager
+                    .replay_compute_state(
+                        &pre_state_hash,
+                        legacy_deploys,
+                        system_deploys,
+                        &block_data,
+                        None, // No invalid blocks for genesis
+                        true, // isGenesis = true
+                    )
+                    .await
+            }
+            Err(refusal) => Err(refusal),
+        };
 
         // A replay failure or state mismatch means the mergeable channel
         // store would be silently incomplete — a consensus hazard once the
@@ -1719,11 +1867,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
     }
 
     /// Replay a single block to populate its mergeable channel cache entry.
-    async fn replay_single_block(
-        &self,
-        block: &BlockMessage,
-        adopted: Option<&AdoptedResourcePolicy>,
-    ) -> Result<(), CasperError> {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // signature of 3c5d4fe4c; only the retired envelope replay read the adopted policy. It was:
+    // git show 14b867d52:casper/src/rust/engine/initializing.rs | sed -n '1722,1726p'
+    async fn replay_single_block(&self, block: &BlockMessage) -> Result<(), CasperError> {
         let block_hash = &block.block_hash;
         let block_number = proto_util::block_number(block);
         let parents = &block.header.parents_hash_list;
@@ -1764,19 +1911,26 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // Replay the block - this will save mergeable channels to the store.
         // `Arc<RuntimeManager>` is interior-mutable post rspace++ rewrite, so no
         // outer Mutex / lock acquisition is required.
-        let result = self
-            .runtime_manager
-            .replay_compute_state_envelopes_with_policy(
-                &pre_state_hash,
-                deploys,
-                system_deploys,
-                &block_data,
-                Some(invalid_blocks_map),
-                is_genesis,
-                adopted,
-                Some(&block.body.state.post_state_hash),
-            )
-            .await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // replay runs through `replay_compute_state`, as in 3c5d4fe4c. `proto_util::legacy_deploys`
+        // returns the refusal of the retired envelope replay for an offered entry, so the verdicts
+        // stay the same. It was:
+        // git show 14b867d52:casper/src/rust/engine/initializing.rs | sed -n '1767,1779p'
+        let result = match proto_util::legacy_deploys(deploys) {
+            Ok(legacy_deploys) => {
+                self.runtime_manager
+                    .replay_compute_state(
+                        &pre_state_hash,
+                        legacy_deploys,
+                        system_deploys,
+                        &block_data,
+                        Some(invalid_blocks_map),
+                        is_genesis,
+                    )
+                    .await
+            }
+            Err(refusal) => Err(refusal),
+        };
 
         // A replay failure or state mismatch means the mergeable channel
         // store would be silently incomplete — a consensus hazard once the
@@ -1802,10 +1956,19 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
     }
 
     /// **Scala equivalent**: `private def createCasperAndTransitionToRunning(approvedBlock: ApprovedBlock): F[Unit]`
+    ///
+    /// `the_init` is the init callback the transitioned Running engine
+    /// will invoke. The LFS path passes an empty init (state is already
+    /// synced from peers). The #1059 within-window short-circuit path
+    /// passes an init that does `send_fork_choice_tip_request` so the
+    /// peers' latest tips can be fetched on resume.
     async fn create_casper_and_transition_to_running(
         &self,
         approved_block: &ApprovedBlock,
-        min_state_block_number: i64,
+        min_state_block_number: Option<i64>,
+        the_init: Arc<
+            dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>> + Send + Sync,
+        >,
     ) -> Result<(), CasperError> {
         let ab = approved_block.candidate.block.clone();
         let genesis_post_state_hash = ab.body.state.post_state_hash.clone();
@@ -1870,21 +2033,26 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // Bounded by the state floor, not the block floor: the replay executes
         // blocks, so it must not walk below the history the horizon sync just
         // imported, and a block below the parent reach is never merged on.
-        self.replay_blocks_for_mergeable_channels(
-            casper.adopted_resource_policy.as_ref(),
-            min_state_block_number,
-        )
-        .await?;
+        // Changed by the ca-canary merge of 2026-11-25 (6aa4da470, #1059): a node
+        // that resumes from a stored approved block within the window passes no
+        // state floor and skips this replay, as on ca-canary. It was:
+        // self.replay_blocks_for_mergeable_channels(
+        //     casper.adopted_resource_policy.as_ref(),
+        //     min_state_block_number,
+        // )
+        // .await?;
+        if let Some(min_state_block_number) = min_state_block_number {
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+            // the call passes the approved block, as in 3c5d4fe4c; only the retired envelope replay
+            // read the adopted policy. It was:
+            // sed -n '2016,2020p' ~/.claude/plans/ca-merge-d123-pre-apply/casper__src__rust__engine__initializing.rs
+            self.replay_blocks_for_mergeable_channels(approved_block, min_state_block_number)
+                .await?;
+        }
         let _ = self.estimator.lock().unwrap().take();
 
         // **Scala equivalent**: `transitionToRunning[F](...)`
         tracing::info!("create_casper_and_transition_to_running: calling transition_to_running");
-
-        // Create empty async init (matches Scala ().pure[F])
-        let the_init = Arc::new(|| {
-            Box::pin(async { Ok(()) })
-                as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
-        });
 
         // The spawn_periodic_tick calls below need `Arc<T>`; the
         // `Initializing` struct stores `T` directly (same shape as
@@ -2203,6 +2371,52 @@ fn blocks_for_dag(height_map: &BTreeMap<i64, HashSet<BlockHash>>) -> Vec<BlockHa
         .rev()
         .flat_map(|(_, hashes)| hashes.iter().cloned())
         .collect()
+}
+
+#[cfg(test)]
+mod horizon_required_height_tests {
+    use super::horizon_required_height;
+
+    #[test]
+    fn with_body_gc_subtracts_full_citation_plus_lifespan() {
+        // floor=1000, max_parent_depth=10, buffer=25, lifespan=300 → 1000 - 335 = 665
+        assert_eq!(horizon_required_height(1000, 10, 25, 300, true), 665);
+    }
+
+    #[test]
+    fn without_body_gc_uses_only_citation_depth() {
+        // Same peer_floor, body GC off: lifespan drops out.
+        assert_eq!(horizon_required_height(1000, 10, 25, 300, false), 965);
+    }
+
+    #[test]
+    fn small_floor_is_handled_without_underflow() {
+        // Peer at a very early floor: the probe is permissive (required
+        // height may be negative, which any real latest-message satisfies).
+        assert_eq!(horizon_required_height(50, 10, 25, 300, true), -285);
+    }
+
+    #[test]
+    fn unlimited_max_parent_depth_makes_the_probe_inert() {
+        // When max_parent_depth is the "unlimited" sentinel, required_height
+        // becomes a very large negative number (peer_floor - i32::MAX - …),
+        // which any real latest-message satisfies. The probe does not fire.
+        let required = horizon_required_height(1000, i32::MAX, 25, 300, true);
+        assert!(
+            required < -i64::from(i32::MAX / 2),
+            "unlimited parent depth should push required_height very negative, got {}",
+            required
+        );
+        // And any real height satisfies it:
+        assert!(0i64 >= required);
+    }
+
+    #[test]
+    fn negative_peer_floor_is_handled_gracefully() {
+        // Caller filters peer_floor <= 0 before reaching here, but the
+        // function must not panic for a nonsensical input.
+        assert_eq!(horizon_required_height(-1, 10, 25, 300, true), -336);
+    }
 }
 
 #[cfg(test)]

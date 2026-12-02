@@ -81,6 +81,11 @@ pub(super) enum Generated {
     /// Added by the second G1-4a fix (re-review LOW 2): a bundle in process
     /// position.
     Bundle(Vec<Generated>),
+    /// Added by the ca-canary merge of 2026-11-25 (F:307): the quote `#P` of a
+    /// `SignedQuote` scope seals only its own process P, and the body of the
+    /// scope runs beside it. The quote keeps its static or dynamic lane. The
+    /// generator draws none; `self_sealed` makes them for the runtime tests.
+    QuoteSealed(QuoteSignature, Vec<Generated>),
 }
 
 /// Added by the second G1-4a fix (re-review LOW 2): the guard of a generated
@@ -174,6 +179,49 @@ fn arb_item(complete: bool) -> impl Strategy<Value = Generated> {
 
 pub(super) fn arb_program(complete: bool) -> impl Strategy<Value = Vec<Generated>> {
     prop::collection::vec(arb_item(complete), 1..4)
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (F:307): the program in which
+/// each `#P` scope seals only its own process P. The owner check admits `# P`
+/// only on the body P, so a run takes these programs. A self-seal on the whole
+/// body would fail twice: the normalizer folds a lone nested seal into its
+/// parent and signs a lone `for` body again, so the body no longer equals P,
+/// and a body that binds a variable makes the lane of the quote dynamic.
+pub(super) fn self_sealed(program: &[Generated]) -> Vec<Generated> {
+    program
+        .iter()
+        .map(|item| match item {
+            Generated::Receive {
+                binds,
+                body,
+                persistent,
+                peek,
+                guard,
+            } => Generated::Receive {
+                binds: binds.clone(),
+                body: self_sealed(body),
+                persistent: *persistent,
+                peek: *peek,
+                guard: guard.clone(),
+            },
+            Generated::Signed(signature, body) => Generated::Signed(*signature, self_sealed(body)),
+            Generated::Branch(left, right) => {
+                Generated::Branch(self_sealed(left), self_sealed(right))
+            }
+            Generated::Match(left, right) => {
+                Generated::Match(self_sealed(left), self_sealed(right))
+            }
+            Generated::New(body) => Generated::New(self_sealed(body)),
+            Generated::SignedByNew(body) => Generated::SignedByNew(self_sealed(body)),
+            Generated::SignedQuote(signature, body) | Generated::QuoteSealed(signature, body) => {
+                Generated::QuoteSealed(signature.clone(), self_sealed(body))
+            }
+            Generated::Bundle(body) => Generated::Bundle(self_sealed(body)),
+            Generated::Send(..) | Generated::Public(_) | Generated::Method | Generated::Urn => {
+                item.clone()
+            }
+        })
+        .collect()
 }
 
 /// Renders a program as Rholang. Channels are the names of the enclosing
@@ -376,6 +424,18 @@ fn render_item(
             out.push_str("{% ");
             render_list(body, names, received, counter, out);
             out.push_str(&format!(" %}}[ #{quoted} ]"));
+        }
+        Generated::QuoteSealed(signature, body) => {
+            let quoted = match signature {
+                QuoteSignature::Literal(value) => value.to_string(),
+                QuoteSignature::Received => match received.last() {
+                    Some(name) => name.clone(),
+                    None => "7".to_string(),
+                },
+                QuoteSignature::Channel(index) => format!("*{}", channel(names, *index)),
+            };
+            out.push_str(&format!("{{% {quoted} %}}[ #{quoted} ] | "));
+            render_list(body, names, received, counter, out);
         }
     }
 }
@@ -745,8 +805,29 @@ fn measured_height(par: &Par) -> u32 {
         .height
 }
 
+// Changed by the ca-canary merge of 2026-11-25 (F:307): the runtime tests
+// render the drawn programs with `self_sealed`, so the draw is its own
+// function. The function was:
+// /// Draws `count` programs of a profile from a deterministic runner.
+// pub(super) fn sample_programs(complete: bool, count: usize) -> Vec<String> {
+//     use proptest::strategy::ValueTree;
+//     use proptest::test_runner::TestRunner;
+//
+//     let mut runner = TestRunner::deterministic();
+//     let strategy = arb_program(complete);
+//     (0..count)
+//         .map(|_| {
+//             render(
+//                 &strategy
+//                     .new_tree(&mut runner)
+//                     .expect("a generated program")
+//                     .current(),
+//             )
+//         })
+//         .collect()
+// }
 /// Draws `count` programs of a profile from a deterministic runner.
-pub(super) fn sample_programs(complete: bool, count: usize) -> Vec<String> {
+pub(super) fn sample_program_trees(complete: bool, count: usize) -> Vec<Vec<Generated>> {
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
 
@@ -754,13 +835,19 @@ pub(super) fn sample_programs(complete: bool, count: usize) -> Vec<String> {
     let strategy = arb_program(complete);
     (0..count)
         .map(|_| {
-            render(
-                &strategy
-                    .new_tree(&mut runner)
-                    .expect("a generated program")
-                    .current(),
-            )
+            strategy
+                .new_tree(&mut runner)
+                .expect("a generated program")
+                .current()
         })
+        .collect()
+}
+
+/// Renders `count` programs of a profile from a deterministic runner.
+pub(super) fn sample_programs(complete: bool, count: usize) -> Vec<String> {
+    sample_program_trees(complete, count)
+        .iter()
+        .map(|program| render(program))
         .collect()
 }
 
@@ -975,9 +1062,12 @@ fn arb_scanned_signature() -> impl Strategy<Value = CostSignature> {
                 scanned_signature(CostSignatureValue::Quote(Par {
                     cost_signed_terms: vec![CostSignedTerm {
                         // Added by G3 (DR-135, S3b): a surface signed term.
-                        held_price: None,
+                        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                        // held_price: None,
                         body: Some(body),
                         signature: Some(signature),
+                        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                        firing_limit: None,
                     }],
                     ..Default::default()
                 }))
@@ -994,9 +1084,12 @@ fn arb_scanned_signature() -> impl Strategy<Value = CostSignature> {
                 let signed = Par {
                     cost_signed_terms: vec![CostSignedTerm {
                         // Added by G3 (DR-135, S3b): a surface signed term.
-                        held_price: None,
+                        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                        // held_price: None,
                         body: None,
                         signature: Some(signature),
+                        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                        firing_limit: None,
                     }],
                     ..Default::default()
                 };
@@ -1090,9 +1183,12 @@ fn deep_signature(depth: usize, bottom: CostSignature) -> CostSignature {
         signature = scanned_signature(CostSignatureValue::Quote(Par {
             cost_signed_terms: vec![CostSignedTerm {
                 // Added by G3 (DR-135, S3b): a surface signed term.
-                held_price: None,
+                // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                // held_price: None,
                 body: None,
                 signature: Some(signature),
+                // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                firing_limit: None,
             }],
             ..Default::default()
         }));
@@ -1117,9 +1213,12 @@ fn the_variable_scan_runs_a_signature_nested_one_hundred_thousand_deep_on_a_smal
                 dismantle_term(Par {
                     cost_signed_terms: vec![CostSignedTerm {
                         // Added by G3 (DR-135, S3b): a surface signed term.
-                        held_price: None,
+                        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+                        // held_price: None,
                         body: None,
                         signature: Some(signature),
+                        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+                        firing_limit: None,
                     }],
                     ..Default::default()
                 })

@@ -13,6 +13,52 @@ pub struct ByteObservation {
     pub authority: CostAuthority,
     pub measurement: Option<ByteCharge>,
     pub legacy_amount: Option<u64>,
+    /// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the data-only
+    /// mask of a COMM row, a bitmask over the positions of `authority.regions`, least significant
+    /// bit first. A set bit marks a data-seal region outside the continuation's seal that pays
+    /// only its cell (F:264, F:265). It is empty when the guard fails, when no such region exists
+    /// and in every row that is not a COMM.
+    pub data_only: Vec<u8>,
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): whether `mask` sets
+/// the bit of the region at `position`, least significant bit first.
+pub(crate) fn data_only_bit(mask: &[u8], position: usize) -> bool {
+    mask.get(position / 8)
+        .is_some_and(|byte| byte & (1 << (position % 8)) != 0)
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the data-only mask
+/// over `regions` regions with the bits of `positions` set.
+pub(crate) fn data_only_mask(
+    regions: usize,
+    positions: impl IntoIterator<Item = usize>,
+) -> Vec<u8> {
+    let mut mask = vec![0_u8; regions.div_ceil(8)];
+    for position in positions {
+        if let Some(byte) = mask.get_mut(position / 8) {
+            *byte |= 1 << (position % 8);
+        }
+    }
+    mask
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): whether `mask` is a
+/// canonical data-only mask over `regions` regions: empty, or `ceil(regions / 8)` bytes whose
+/// padding bits are zero, with at least one bit set and at least one bit clear.
+pub(crate) fn canonical_data_only(mask: &[u8], regions: usize) -> bool {
+    match mask.len() {
+        0 => true,
+        length if length == regions.div_ceil(8) => {
+            let set = mask
+                .iter()
+                .map(|byte| byte.count_ones() as usize)
+                .sum::<usize>();
+            let padding = (regions..length * 8).any(|position| data_only_bit(mask, position));
+            !padding && set > 0 && set < regions
+        }
+        _ => false,
+    }
 }
 
 impl ByteObservation {
@@ -138,6 +184,16 @@ impl ByteObservationLog {
     pub(super) fn reserve(&mut self, additional: usize) { self.rows.reserve(additional); }
 
     pub(super) fn push(&mut self, row: Arc<ByteObservation>) { self.rows.push(row); }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 6; step 5): the number of rows,
+    /// where a close observation window starts (S7).
+    pub(super) fn row_count(&self) -> usize { self.rows.len() }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 6; step 5): the rows from
+    /// `start` on, or `None` when the log holds fewer than `start` rows (S7).
+    pub(super) fn rows_from(&self, start: usize) -> Option<&[Arc<ByteObservation>]> {
+        self.rows.get(start..)
+    }
 
     pub(super) fn snapshot(&self, metered_context: bool) -> ByteObservationSnapshot {
         ByteObservationSnapshot {

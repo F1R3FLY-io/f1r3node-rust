@@ -12,14 +12,21 @@
 //! Run: cargo test -p casper --release --test merge_fold_bench -- --include-ignored --nocapture
 
 use std::hint::black_box;
+// Added by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5; plan
+// section 8.4): the executor holds the runtime manager in an Arc.
+use std::sync::Arc;
 use std::time::Instant;
 
-use block_storage::rust::deploy::key_value_deploy_storage::PendingDeployCandidate;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+// plan section 8.4): the pending candidates of the offered play, which retires. Restore:
+// git show 14b867d52:casper/tests/merge_fold_bench.rs | sed -n '17,17p'
 use casper::rust::merging::block_index;
 use casper::rust::merging::deploy_chain_index::DeployChainIndex;
 use casper::rust::util::construct_deploy;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
-use casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+// plan section 8.4): the system deploys of the offered play, which retires. Restore:
+// git show 14b867d52:casper/tests/merge_fold_bench.rs | sed -n '22,22p'
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use prost::bytes::Bytes;
 use rholang::rust::interpreter::system_processes::BlockData;
@@ -85,7 +92,10 @@ async fn index_real_blocks(
     let validator = genesis_context.validator_pks()[0].clone();
     let mut state = genesis_block.body.state.post_state_hash.clone();
     let mut chains = Vec::new();
-    let adopted = util::rholang::resources::adopted_policy(runtime_manager, genesis_block).await;
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the adopted policy, which only the offered play read. The executor reads
+    // the shard policy from the pre-state. Restore:
+    // git show 14b867d52:casper/tests/merge_fold_bench.rs | sed -n '88,88p'
 
     for block in 0..BLOCKS {
         let deploys: Vec<_> = (0..DEPLOYS_PER_BLOCK)
@@ -110,43 +120,92 @@ async fn index_real_blocks(
             sender: validator.clone(),
             seq_num,
         };
-        let (post_state, processed, system, _, _) = runtime_manager
-            .compute_state_with_bonds_envelopes(
-                &state,
-                deploys
-                    .into_iter()
-                    .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-                    .collect(),
-                Vec::<SystemDeployEnum>::new(),
-                block_data,
-                None,
-                None,
-                Some(&adopted),
-            )
-            .await
-            .expect("compute_state");
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the offered play of the runtime manager retires, so the offers of
+        // the block run as one protocol-6 block on the executor (plan section 8.4, the seam). The
+        // executor reads the shard policy from the pre-state. Each run must also merge, because the
+        // index reads the merged root of the runs. It was:
+        // git show 14b867d52:casper/tests/merge_fold_bench.rs | sed -n '113,131p'
+        let executed =
+            casper::rust::v6::executor::EnvelopeExecutor::new(Arc::new(runtime_manager.clone()), 2)
+                .execute(
+                    &state,
+                    deploys.into_iter().map(|deploy| deploy.envelope).collect(),
+                    block_data,
+                )
+                .await
+                .expect("the block of offers executes");
         assert!(
-            processed.iter().all(|pd| !pd.is_failed()),
-            "every deploy in block {block} must succeed"
+            executed
+                .processed
+                .iter()
+                .zip(&executed.merged)
+                .all(|(run, merged)| !run.is_failed && *merged),
+            "every deploy in block {block} must succeed and merge"
         );
-        let mergeable = runtime_manager
-            .load_mergeable_channels(&post_state, validator.bytes.clone(), seq_num)
-            .expect("mergeable channels saved by compute_state");
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the executor stores no mergeable channels of a protocol-6 block
+        // (executor.rs and meter.rs never call save_mergeable_channels), so the index of each run
+        // takes an empty diff of number channels. The index holds each run's user log over the
+        // pre-state and the merged root of the runs, as the retired play's index held each deploy's
+        // log over the pre-state and the post-state. The next block starts from the settled root of
+        // this block. It was:
+        // git show 14b867d52:casper/tests/merge_fold_bench.rs | sed -n '132,147p'
+        let runs: Vec<IndexedRun<'_>> = executed
+            .processed
+            .iter()
+            .zip(&executed.runs)
+            .map(|(processed, run)| IndexedRun {
+                processed,
+                cost: run
+                    .comm_phlo
+                    .checked_add(run.byte_phlo)
+                    .expect("a run's phlo fits a u64"),
+            })
+            .collect();
         let index = block_index::new(
             &Bytes::from(vec![block as u8; 32]),
             number,
-            &processed,
-            &system,
+            &runs,
+            &Vec::new(),
             &Blake2b256Hash::from_bytes_prost(&state),
-            &Blake2b256Hash::from_bytes_prost(&post_state),
+            &Blake2b256Hash::from_bytes_prost(&executed.mid_root),
             &runtime_manager.history_repo,
-            &mergeable,
+            &vec![
+                rspace_plus_plus::rspace::merger::merging_logic::NumberChannelsDiff::new();
+                runs.len()
+            ],
         )
         .expect("block index");
         chains.extend(index.deploy_chains);
-        state = post_state;
+        state = executed.settled_root;
     }
     chains
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5; plan
+// section 8.4): a played envelope as the block index reads a deploy, as in
+// rejected_sibling_chain_spec.rs. Its cost is the run's phlo (COMMs and stored bytes), and its log
+// is the run's user log.
+struct IndexedRun<'a> {
+    processed: &'a casper::rust::v6::run::ProcessedEnvelope,
+    cost: u64,
+}
+
+impl block_index::ProcessedIndexDeploy for IndexedRun<'_> {
+    fn identity_bytes(&self) -> &[u8] { self.processed.envelope.identity().as_bytes() }
+
+    fn valid_after_block_number(&self) -> i64 {
+        self.processed.envelope.body().valid_after_block_number
+    }
+
+    fn deploy_log(&self) -> &[models::rust::casper::protocol::casper_message::Event] {
+        &self.processed.deploy_log
+    }
+
+    fn cost(&self) -> u64 { self.cost }
+
+    fn is_failed(&self) -> bool { self.processed.is_failed }
 }
 
 fn index_size(index: &EventLogIndex) -> usize {

@@ -404,7 +404,9 @@ fn identical_comms_keep_separate_occurrence_slots_and_introduction_results() {
     row.footprint = footprint;
     row.predecessors = Arc::from([1]);
     row.comm = comm;
-    row.comm.as_mut().unwrap().observation = NativeObservationLink::Retry(1);
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+    // row.comm.as_mut().unwrap().observation = NativeObservationLink::Retry(1);
+    row.comm.as_mut().unwrap().observation = Some(NativeObservationLink::Retry(1));
     row.completion = RSpaceOperationCompletion::Matched;
     recording.retries = Arc::from([
         NativeBudgetRetry {
@@ -503,6 +505,9 @@ proptest! {
             let start = attempts.len();
             let intro = observation(index as u8, AuthorityByteEventKind::ProduceIntroduction, 0);
             attempts.push(NativeBudgetAttempt {
+                // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+                scope: None,
+                firing: None,
                 occurrence: NativeBudgetOccurrence { session: [0; 32], path, stage: NativeAttemptStage::ProduceIntroduction },
                 observation: intro,
                 granted: outcome != 2,
@@ -519,8 +524,13 @@ proptest! {
                     consume: NativeConsumeSource { channels: Arc::from([source.channel]), hash: source.hash, persistent: true },
                     produces: Arc::from([source.clone()]), peeks: Arc::from([]), repetitions: Arc::from([(source, 0)]),
                 };
-                row.comm = Some(NativeCommRecord { source: Arc::new(comm), observation: NativeObservationLink::Attempt(attempts.len()) });
+                // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the link is optional (F7). It was:
+                // row.comm = Some(NativeCommRecord { source: Arc::new(comm), observation: NativeObservationLink::Attempt(attempts.len()) });
+                row.comm = Some(NativeCommRecord { source: Arc::new(comm), observation: Some(NativeObservationLink::Attempt(attempts.len())) });
                 attempts.push(NativeBudgetAttempt {
+                    // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S2 (b), point 5).
+                    scope: None,
+                    firing: None,
                     occurrence: NativeBudgetOccurrence { session: [0; 32], path, stage: NativeAttemptStage::Comm },
                     observation: observation(index as u8, AuthorityByteEventKind::Comm, if outcome == 3 { 101 } else { 0 }), granted: outcome == 1,
                     // Added by G3 (DR-135, S4).
@@ -538,14 +548,23 @@ proptest! {
         }
         // Changed by G3 (DR-135, S4): the recording has an owner table.
         // let recording = NativeBudgetRecording { session: [0; 32], attempts: attempts.into(), retries: Arc::from([]), used: 0, paths: Arc::new(trie) };
-        let recording = NativeBudgetRecording { session: [0; 32], attempts: attempts.into(), retries: Arc::from([]), used: 0, paths: Arc::new(trie), owner_table: Arc::from([]) };
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the recording has
+        // no refused event, in the version 5 format. It was:
+        // let recording = NativeBudgetRecording { session: [0; 32], attempts: attempts.into(), retries: Arc::from([]), used: 0, paths: Arc::new(trie), owner_table: Arc::from([]) };
+        let recording = NativeBudgetRecording { session: [0; 32], attempts: attempts.into(), retries: Arc::from([]), used: 0, paths: Arc::new(trie), owner_table: Arc::from([]), limit: None, budget_v5: true };
         let log = events_in(&recording.paths, &rows);
         let trace = bind(&recording, rows.into(), log.clone()).unwrap();
         let projected: Vec<_> = (0..trace.operation_count()).flat_map(|slot| trace.events(slot).unwrap().iter().cloned()).collect();
         prop_assert_eq!(projected, log);
         for slot in 0..trace.operation_count() {
             let row = trace.operation(slot).unwrap();
-            let expected = match row.completion { RSpaceOperationCompletion::Stored => 1, RSpaceOperationCompletion::Matched => 2, RSpaceOperationCompletion::Rejected => 0 };
+            // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5; recording
+            // format F6): a native-store row logs no event. It was:
+            // let expected = match row.completion { RSpaceOperationCompletion::Stored => 1, RSpaceOperationCompletion::Matched => 2, RSpaceOperationCompletion::Rejected => 0 };
+            // Changed by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): a deferral row logs no
+            // event either. It was:
+            // let expected = match row.completion { RSpaceOperationCompletion::Stored => 1, RSpaceOperationCompletion::Matched => 2, RSpaceOperationCompletion::Rejected | RSpaceOperationCompletion::NativeStored => 0 };
+            let expected = match row.completion { RSpaceOperationCompletion::Stored => 1, RSpaceOperationCompletion::Matched => 2, RSpaceOperationCompletion::Rejected | RSpaceOperationCompletion::NativeStored | RSpaceOperationCompletion::Deferred { .. } => 0 };
             prop_assert_eq!(trace.events(slot).unwrap().len(), expected);
             if slot > 0 {
                 prop_assert!(

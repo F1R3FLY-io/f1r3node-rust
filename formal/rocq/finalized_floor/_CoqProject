@@ -27,6 +27,8 @@
 #   AdmissionEffectAlignment     (status-record to runtime-effect refinement)
 #   EffectCausalClosure           (least exact-effect rejection closure)
 #   SettledEffectProbe            (settled-effect walk algebra: batched ≡ per-sig, memo soundness)
+#   SettledStateWalk              (protocol-6 settle by persisted status ≡ linear-order execution; D2,
+#                                  added by the ca-canary merge of 2026-11-30)
 #   StateEffectProvenance         (exact accepted/rejected merge-effect recurrence)
 #   StateLineageFinality          (abstract certificate/admission separation)
 #   CertifiedFloorPromotion       (dual-certified all-parent floor discovery)
@@ -57,6 +59,7 @@ theories/BootstrapReplayContext.v
 theories/LocalFaultDeferral.v
 theories/EffectCausalClosure.v
 theories/SettledEffectProbe.v
+theories/SettledStateWalk.v
 theories/StateEffectProvenance.v
 theories/StateLineageFinality.v
 theories/CertifiedFloorPromotion.v

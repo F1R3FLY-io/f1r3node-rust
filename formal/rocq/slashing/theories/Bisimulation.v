@@ -39,7 +39,10 @@ Definition records_bisim (s1 s2 : EqStore) : Prop :=
 Definition slashed_bisim (s1 s2 : list Validator) : Prop :=
   incl s1 s2 /\ incl s2 s1.
 
-(* Coop-vault bisimulation: nat equality. *)
+(* Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6
+   port): the compute wallet. It was:
+   Coop-vault bisimulation: nat equality.
+   Compute-wallet bisimulation: nat equality. *)
 Definition vault_bisim (n1 n2 : nat) : Prop := n1 = n2.
 
 (* ═══════════════════════════════════════════════════════════════════════════
@@ -161,7 +164,10 @@ Proof.
   intros. simpl. apply H.
 Qed.
 
-(* The Coop vault increment is the same on both sides. *)
+(* Changed by the ca-canary merge of 2026-11-25 (DR-139 item 13; PoSV6
+   port): the slash moves the stake to the compute wallet. It was:
+   The Coop vault increment is the same on both sides.
+   The compute wallet increment is the same on both sides. *)
 Theorem t_15_vault_increment_consistent :
   forall b1 b2 v c,
     bonds_bisim b1 b2 ->

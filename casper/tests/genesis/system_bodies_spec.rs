@@ -107,10 +107,15 @@ fn only_either_runs_a_process_held_in_a_variable() {
             );
         }
     }
-    // `Either.map2` and `Either.map2Clean` run the caller's function `f`. The
-    // reducer runs such a process outside system mode, so it keeps its
-    // caller's seal (a_process_that_a_system_contract_runs_keeps_its_callers_seal).
-    // A new site needs the same review.
+    // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308): a system body
+    // runs the process that it receives in residue mode, with no owner and no caller. It was:
+    // // `Either.map2` and `Either.map2Clean` run the caller's function `f`. The
+    // // reducer runs such a process outside system mode, so it keeps its
+    // // caller's seal (a_process_that_a_system_contract_runs_keeps_its_callers_seal).
+    // // A new site needs the same review.
+    // `Either.map2` and `Either.map2Clean` run the caller's function `f`. A system body runs
+    // such a process in residue mode, with no owner and no caller
+    // (either_map2_runs_f_in_residue_mode). A new site needs the same review.
     assert_eq!(either_sites, 2);
     assert!(other_sites.is_empty(), "{other_sites:#?}");
 }
@@ -407,12 +412,26 @@ const MIXED_DATA_SITES: [(&str, usize); 9] = [
     // slash body makes itself (`@bonds <- bondsCh & @withdrawers <-
     // withdrawersCh`). The site is one more PoS state update of plain data.
     // ("PoS", 6),
-    ("PoS", 7),
+    // Changed by the ca-canary merge of 2026-11-30 (f65ee1bf0 to 8ec376c22, delegation): the
+    // delegation methods add six sites: the transfers of `claimDelegatorRewards` and
+    // `completeUndelegate`, the replies of `getCurrentEpochRewards`, `getDelegatorRewards` and
+    // `getEffectiveBonds`, and the reward share of `getRewards`. The slash state update splits
+    // in two. Each site mixes PoS state, values that PoS computes from it and system replies,
+    // which are plain data or names, with at most the caller's own datum, so Rule H records at
+    // most one holder (H5, H6). It was:
+    // ("PoS", 7),
+    ("PoS", 14),
     // Changed by the dev merge of 2026-11-18 (DR-138): Mike's page-confinement
     // fix (5be725254) reads the deployer key from `rho:deploy:data`, so the
     // signed-insert hash no longer mixes the reply of a second lookup.
     // ("Registry", 20),
-    ("Registry", 19),
+    // Changed by the ca-canary merge of 2026-11-30 (9488ac0b7): `TreeHashMap.getOrCreate` adds
+    // seven sites: its entry, which joins the depth cell as the `set` entry does, and six sites
+    // of its walker: the bitmask update and two leaf updates, as in `TreeHashMapSetter`, and
+    // three replies of a leaf value, as in `TreeHashMapDeleter`. A leaf can hold the code of
+    // several callers, so Rule H records no caller when the holders differ (H5, H6). It was:
+    // ("Registry", 19),
+    ("Registry", 26),
     ("Stack", 1),
     // Changed by the dev merge of 2026-11-18 (DR-138): dev's three-argument
     // `_deposit` (P-VAULT) asks the vault's own purse to take the amount from
@@ -422,6 +441,12 @@ const MIXED_DATA_SITES: [(&str, usize); 9] = [
     // "map2 <-" call of `_makeVault`, which the old shift invented: the
     // continuation of that call uses only names that the contract makes.
     // ("SystemVault", 12),
-    ("SystemVault", 10),
+    // Changed by the ca-canary merge of 2026-11-30 (0c299188c and 9488ac0b7; DR-139 item 29, the
+    // D.1-D.3 deletion): `findOrCreate` makes the vault in a factory of `TreeHashMap.getOrCreate`,
+    // so its `_makeVault` call no longer mixes the reply of `_create`, which removes one site.
+    // The non-v6 SystemVault is ca-canary's file without the branch's cost cursor, cost deposit
+    // and batch transfer, which removes six sites. No site is new. It was:
+    // ("SystemVault", 10),
+    ("SystemVault", 3),
     ("VersionedRegistry", 7),
 ];

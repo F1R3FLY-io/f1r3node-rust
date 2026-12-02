@@ -6,3 +6,6 @@
 # everyone who runs the test benefits from these saved cases.
 cc 9013122fb1726fbbcd89783e7b4adfa739b7268b61f8b7c5d51cb53edc91b86c # shrinks to program = [New([Send(0, Int(0)), Signed(0, [Send(2, Text(""))])]), Receive { binds: [(2, None)], body: [Branch([], [])], persistent: false, peek: false }], seed = [0, 0, 0, 0, 0, 0, 0, 0]
 cc 598c6619529362e078cbc7e7e9f6e05d194be398dea4c6de8fa24303b97ceac4 # shrinks to program = [Receive { binds: [(0, None)], body: [SignedQuote(Literal(0), [SignedQuote(Channel(0), [])])], persistent: false, peek: false }], seed = [0, 0, 0, 0, 0, 0, 0, 0]
+cc bc107b922bc4e009b21136ea18276e38a192f27f19b1dec12955767b8b3af63b # shrinks to program = [Signed(0, [])], seed = [0, 0, 0, 0, 0, 0, 0, 0]
+cc aa1c4e97eb88acceb78a9c2fe444c9cb38cc0f71ae6c283438411325a21aaa77 # shrinks to program = [Receive { binds: [(0, Some(0))], body: [], persistent: false, peek: false, guard: None }], seed = [0, 0, 0, 0, 0, 0, 0, 0], price = 0
+cc 2a580aa5f495346e770717c34c8e2ea29c1b26a7d03444a2c6fd12d7277a4009 # shrinks to program = [Signed(0, [Receive { binds: [(0, None)], body: [], persistent: false, peek: false, guard: None }])], seed = [0, 0, 0, 0, 0, 0, 0, 0], price = 0

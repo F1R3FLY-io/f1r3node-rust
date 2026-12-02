@@ -181,9 +181,20 @@ impl PartialEq for CostSignedTerm {
         // Changed by G3 (DR-135, S3b): the equality also sees the held price,
         // so a held term never equals a signed term of the surface syntax.
         // self.body == other.body && self.signature == other.signature
+        // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the equality
+        // also sees the firing limit (F:365-366). It was:
+        // self.body == other.body
+        //     && self.signature == other.signature
+        //     && self.held_price == other.held_price
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no term is held, so the
+        // equality reads no held price. It was:
+        // self.body == other.body
+        //     && self.signature == other.signature
+        //     && self.held_price == other.held_price
+        //     && self.firing_limit == other.firing_limit
         self.body == other.body
             && self.signature == other.signature
-            && self.held_price == other.held_price
+            && self.firing_limit == other.firing_limit
     }
 }
 
@@ -193,7 +204,11 @@ impl Hash for CostSignedTerm {
         self.signature.hash(state);
         // Added by G3 (DR-135, S3b): the hash reads the fields that the
         // equality reads.
-        self.held_price.hash(state);
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305): no term is held. It was:
+        // self.held_price.hash(state);
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the hash reads the
+        // fields that the equality reads.
+        self.firing_limit.hash(state);
     }
 }
 
@@ -203,10 +218,18 @@ impl PartialEq for CostRegion {
         // caller, so an observation with a forged price fails its
         // authentication (SA1).
         // self.instance_id == other.instance_id && self.signature == other.signature
+        // Changed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no region records a
+        // caller, so the equality reads no caller. It was:
+        // self.instance_id == other.instance_id
+        //     && self.signature == other.signature
+        //     && self.price == other.price
+        //     && self.caller == other.caller
         self.instance_id == other.instance_id
             && self.signature == other.signature
             && self.price == other.price
-            && self.caller == other.caller
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the equality
+            // also sees the firing limit (F:365-366).
+            && self.firing_limit == other.firing_limit
     }
 }
 
@@ -217,24 +240,18 @@ impl Hash for CostRegion {
         // Added by G3 (DR-135): the hash reads the fields that the equality
         // reads (SA1).
         self.price.hash(state);
-        self.caller.hash(state);
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): no region records a
+        // caller. It was:
+        // self.caller.hash(state);
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6): the hash reads the
+        // fields that the equality reads.
+        self.firing_limit.hash(state);
     }
 }
 
-// Added by G3 (DR-135): the build script removes the derived equality of
-// every rhoapi message, so the caller of a region needs its own (SA1).
-impl PartialEq for CostCaller {
-    fn eq(&self, other: &Self) -> bool {
-        self.signature == other.signature && self.price == other.price
-    }
-}
-
-impl Hash for CostCaller {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.signature.hash(state);
-        self.price.hash(state);
-    }
-}
+// Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308): the message `CostCaller` is
+// gone, and with it its equality and hash. It was:
+// git show 14b867d52:models/src/lib.rs | sed -n '224,237p'
 
 impl PartialEq for CostAuthority {
     fn eq(&self, other: &Self) -> bool { self.regions == other.regions }

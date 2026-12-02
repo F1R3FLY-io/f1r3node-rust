@@ -3,6 +3,9 @@ use std::hash::Hash;
 
 use rspace_plus_plus::rspace::errors::RSpaceError;
 use rspace_plus_plus::rspace::history::history_repository::HistoryRepository;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in native replay;
+// step 5).
+use rspace_plus_plus::rspace::hot_store_action::HotStoreAction;
 use rspace_plus_plus::rspace::internal::{Datum, Install, WaitingContinuation};
 // Added by DR-134 (DR-70): the logger of a reporting session.
 use rspace_plus_plus::rspace::logging::RSpaceLogger;
@@ -136,6 +139,21 @@ pub struct NativeRuntimeReplaySession<C, P: Clone + PartialEq, A: Clone, K: Clon
     /// Added by DR-132 (D2-B): the replay, so tests can read its progress.
     #[cfg(test)]
     replay: NativeOperationReplay,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    /// the replay, which checks a named `Start` after the evaluation drains.
+    limit_replay: NativeOperationReplay,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    /// the channels of a live operation with the source of a named `Start` that the limit
+    /// refused.
+    refused_start: Mutex<Option<RefusedStartChannels<C>>>,
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a): the
+/// channels of a refused start, and whether it is a produce, whose footprint also holds the joins
+/// of its channel.
+pub(crate) struct RefusedStartChannels<C> {
+    pub(crate) produce: bool,
+    pub(crate) channels: Vec<C>,
 }
 
 pub struct NativeRuntimeReplayCheckpoint<
@@ -436,6 +454,8 @@ impl CheckedNativeOperationTrace {
         let progress: Arc<dyn EvaluationProgress> = Arc::new(replay.clone());
         #[cfg(test)]
         let observed = replay.clone();
+        // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a).
+        let limit_replay = replay.clone();
         // Changed by DR-134 (DR-70): the session takes the optional logger.
         Ok(NativeRuntimeReplaySession {
             inner: NativeReplaySession::new_with_installs_and_logger(
@@ -448,6 +468,10 @@ impl CheckedNativeOperationTrace {
             progress,
             #[cfg(test)]
             replay: observed,
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step
+            // 5a).
+            limit_replay,
+            refused_start: Mutex::new(None),
         })
     }
 }
@@ -533,17 +557,78 @@ where
         self.inner.restore(checkpoint.inner).await
     }
 
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    // a named `Start` is checked after the drain. It was:
+    // pub async fn check_complete(&self) -> Result<(), RSpaceError> {
+    //     self.inner.check_complete().await
+    // }
     pub async fn check_complete(&self) -> Result<(), RSpaceError> {
-        self.inner.check_complete().await
+        self.inner.check_complete().await?;
+        self.check_limit_after_drain().await
     }
 
     pub async fn completed_usage(&self) -> Result<u64, RSpaceError> {
         self.inner.completed_usage().await
     }
 
+    // Changed by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    // a named `Start` is checked after the drain. It was:
+    // pub async fn completed_evidence(&self) -> Result<NativeReplayAccountingSnapshot, RSpaceError> {
+    //     self.inner.completed_evidence().await
+    // }
     pub async fn completed_evidence(&self) -> Result<NativeReplayAccountingSnapshot, RSpaceError> {
-        self.inner.completed_evidence().await
+        let evidence = self.inner.completed_evidence().await?;
+        self.check_limit_after_drain().await?;
+        Ok(evidence)
     }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    /// check 3 for a named `Start`, after the evaluation drains: a live operation with its source
+    /// was refused, and its start does not fit with its channels, the joins of a produce's channel
+    /// read now, and the last recorded row on each footprint channel (design :109-118). A
+    /// row-named event was met when its row completed, which `check_complete` requires.
+    async fn check_limit_after_drain(&self) -> Result<(), RSpaceError> {
+        if self.limit_replay.named_start().is_none() {
+            return Ok(());
+        }
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3): the start of a deferral row
+        // has no footprint and no predecessors.
+        if self.limit_replay.refused_deferral() {
+            return self.limit_replay.check_refused_start(&[]).map_err(error);
+        }
+        let refused = self
+            .refused_start
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|refused| (refused.produce, refused.channels.clone()));
+        let Some((produce, channels)) = refused else {
+            return Err(error(NativeReplayError::Limit));
+        };
+        let joins = match (produce, channels.first()) {
+            (true, Some(channel)) => self.inner.get_joins(channel).await?,
+            (true, None) | (false, _) => Vec::new(),
+        };
+        let footprint = locked_footprint(&channels, &joins).map_err(error)?;
+        self.limit_replay
+            .check_refused_start(&footprint)
+            .map_err(error)
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    /// keeps the channels of a live operation with the source of a named `Start` that failed with
+    /// `RecordingLimitExceeded`. Operations with one source have the same channels, so the first
+    /// is kept.
+    pub(crate) fn keep_refused_start(&self, produce: bool, channels: Vec<C>) {
+        self.refused_start
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(RefusedStartChannels { produce, channels });
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a; replay step 5a):
+    /// the source digest of a named `Start`, whose refused operations keep their channels.
+    pub(crate) fn named_start(&self) -> Option<[u8; 32]> { self.limit_replay.named_start() }
 
     pub async fn export(
         &self,
@@ -566,5 +651,12 @@ where
         channels: &[C],
     ) -> Result<Vec<WaitingContinuation<P, K>>, RSpaceError> {
         self.inner.get_continuations(channels).await
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 24, REV natives in native replay;
+    /// step 5): the session's changes for the merge of a replayed run, the entries that a write
+    /// changed since the session began.
+    pub async fn changes(&self) -> Result<Vec<HotStoreAction<C, P, A, K>>, RSpaceError> {
+        self.inner.changes().await
     }
 }

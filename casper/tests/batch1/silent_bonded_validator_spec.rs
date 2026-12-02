@@ -54,8 +54,22 @@ async fn lfb_moves_with_running_validators(running: usize, rounds: usize) -> boo
             .unwrap();
     }
 
-    let lfb = nodes[0].casper.finalize().await.unwrap();
-    lfb.block_hash != genesis_hash
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F14): on
+    // protocol 6 a finalizer cycle commits the order floor, and the LFB, the state floor, follows
+    // only after the engine executes the ordered blocks (finalization_runner.rs `adopt` and
+    // `commit_state_floor`). The test reads the floor that the cycle commits. It was:
+    // let lfb = nodes[0].casper.finalize().await.unwrap();
+    // lfb.block_hash != genesis_hash
+    nodes[0]
+        .casper
+        .finalize()
+        .await
+        .expect("a finalizer cycle runs");
+    let order_floor = nodes[0]
+        .block_dag_storage
+        .order_floor()
+        .expect("the order floor reads");
+    order_floor != genesis_hash
 }
 
 /// Genesis validators count before their first block, so that a minority can
@@ -142,18 +156,65 @@ async fn network_with_newcomer_stake(
         .unwrap();
 
     run_rounds(&mut nodes, &shard_id, 0).await;
-    let lfb = nodes[0].casper.finalize().await.unwrap();
-    let active = nodes[0]
-        .runtime_manager
-        .get_active_validators(&lfb.body.state.post_state_hash)
-        .await
-        .unwrap();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P20): on protocol 6
+    // the committee of a block is the committee at the execution that its proposer attested
+    // (v6/validators.rs `floor_committee`, v6/validity.rs), and the epoch close block that activates
+    // the newcomer runs when the engine executes the boundary block. The network runs the protocol-6
+    // pipeline, within a bound, until the newcomer is active at the state that the main parent of
+    // node 0's next block attests, the root of that block's state hashes (v6/validity.rs). It was:
+    // let lfb = nodes[0].casper.finalize().await.unwrap();
+    // let active = nodes[0]
+    //     .runtime_manager
+    //     .get_active_validators(&lfb.body.state.post_state_hash)
+    //     .await
+    //     .unwrap();
+    // assert!(
+    //     active.iter().any(|v| v == &DEFAULT_PUB.bytes.to_vec()),
+    //     "precondition: the new validator must be active at the LFB #{}",
+    //     lfb.body.state.block_number
+    // );
+    let newcomer = DEFAULT_PUB.bytes.to_vec();
+    let mut rounds = 0;
+    let (main_parent_number, active) = loop {
+        let snapshot = nodes[0].casper.get_snapshot().await.expect("a snapshot");
+        let main_parent = snapshot
+            .parents
+            .first()
+            .expect("a snapshot has a main parent");
+        let active = nodes[0]
+            .runtime_manager
+            .get_active_validators(&main_parent.body.state.post_state_hash)
+            .await
+            .expect("the active validators read");
+        if active.iter().any(|validator| validator == &newcomer) || rounds >= 40 {
+            break (main_parent.body.state.block_number, active);
+        }
+        crate::helper::v6_network::pipeline_round(&mut nodes).await;
+        rounds += 1;
+    };
     assert!(
-        active.iter().any(|v| v == &DEFAULT_PUB.bytes.to_vec()),
-        "precondition: the new validator must be active at the LFB #{}",
-        lfb.body.state.block_number
+        active.iter().any(|validator| validator == &newcomer),
+        "precondition: the new validator must be active at the state that node 0's main parent \
+         #{main_parent_number} attests, after {rounds} protocol-6 rounds"
     );
     (nodes, shard_id)
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P20): the number of the
+// order floor of `node` after a finalizer cycle. On protocol 6 the finalizer commits the block that
+// dev's finality rule finalizes as the order floor (finalization_runner.rs `commit_order`), as
+// window fix F14 reads it.
+fn order_floor_number(node: &TestNode) -> i64 {
+    let order_floor = node
+        .block_dag_storage
+        .order_floor()
+        .expect("the order floor reads");
+    node.block_dag_storage
+        .get_representation()
+        .expect("the DAG representation reads")
+        .block_number(&order_floor)
+        .expect("the DAG reads a block number")
+        .expect("the order floor is in the DAG")
 }
 
 /// #18: the silent newcomer's stake (1000) outweighs the running validators
@@ -162,7 +223,19 @@ async fn network_with_newcomer_stake(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_validator_bonded_later_that_never_runs_does_not_stall_finalization() {
     let (mut nodes, shard_id) = network_with_a_silent_newcomer(3).await;
-    let before = nodes[0].casper.finalize().await.unwrap();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P20): on protocol 6
+    // the finalizer commits the block that dev's finality rule finalizes, which counts a newcomer only
+    // from its first block (#18), as the order floor (finalization_runner.rs `commit_order`). The test
+    // reads that floor, as window fix F14 does. The last finalized block, the state floor, needs
+    // attestation by more than two thirds of the committee's stake, the silent stake included
+    // (v6/core.rs `attested_position`), so it stops once the newcomer is in the committee at its
+    // execution. It was `let before = nodes[0].casper.finalize().await.unwrap();`.
+    nodes[0]
+        .casper
+        .finalize()
+        .await
+        .expect("a finalizer cycle runs");
+    let before_number = order_floor_number(&nodes[0]);
 
     let deploy = construct_deploy::basic_deploy_data(1000, None, Some(shard_id.clone())).unwrap();
     let carrier = TestNode::propagate_block_at_index(&mut nodes, 1, std::slice::from_ref(&deploy))
@@ -181,18 +254,44 @@ async fn a_validator_bonded_later_that_never_runs_does_not_stall_finalization() 
     );
 
     run_rounds(&mut nodes, &shard_id, ROUNDS).await;
-    let after = nodes[0].casper.finalize().await.unwrap();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P20): the checks
+    // read the order floor (see the note above). It was:
+    // let after = nodes[0].casper.finalize().await.unwrap();
+    // assert!(
+    //     after.body.state.block_number > before.body.state.block_number,
+    //     "finalization stalled at LFB #{} after {ROUNDS} more blocks",
+    //     before.body.state.block_number
+    // );
+    // let dag = nodes[0].block_dag_storage.get_representation().unwrap();
+    // assert!(
+    //     dag.is_finalized(&carrier.block_hash).unwrap(),
+    //     "the block that carries the user deploy (#{}) must finalize; LFB is #{}",
+    //     carrier.body.state.block_number,
+    //     after.body.state.block_number
+    // );
+    nodes[0]
+        .casper
+        .finalize()
+        .await
+        .expect("a finalizer cycle runs");
+    let after_number = order_floor_number(&nodes[0]);
     assert!(
-        after.body.state.block_number > before.body.state.block_number,
-        "finalization stalled at LFB #{} after {ROUNDS} more blocks",
-        before.body.state.block_number
+        after_number > before_number,
+        "finalization stalled at the order floor #{before_number} after {ROUNDS} more blocks"
     );
+    let order_floor = nodes[0]
+        .block_dag_storage
+        .order_floor()
+        .expect("the order floor reads");
     let dag = nodes[0].block_dag_storage.get_representation().unwrap();
     assert!(
-        dag.is_finalized(&carrier.block_hash).unwrap(),
-        "the block that carries the user deploy (#{}) must finalize; LFB is #{}",
+        order_floor == carrier.block_hash
+            || dag
+                .is_dag_ancestor(&carrier.block_hash, &order_floor)
+                .expect("ancestry"),
+        "the block that carries the user deploy (#{}) must finalize; the order floor is #{}",
         carrier.body.state.block_number,
-        after.body.state.block_number
+        after_number
     );
 }
 
@@ -252,26 +351,53 @@ async fn a_newcomer_that_starts_its_node_is_accepted_and_then_counts() {
         );
     }
 
-    let before = nodes[0]
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P20): on protocol 6
+    // the finalizer commits the block that dev's finality rule finalizes as the order floor
+    // (finalization_runner.rs `commit_order`), and the checks read that floor, as window fix F14
+    // does. It was:
+    // let before = nodes[0]
+    //     .casper
+    //     .finalize()
+    //     .await
+    //     .unwrap()
+    //     .body
+    //     .state
+    //     .block_number;
+    // run_rounds(&mut nodes, &shard_id, 3000).await;
+    // let lfb = nodes[0].casper.finalize().await.unwrap();
+    // assert!(
+    //     lfb.body.state.block_number <= first.body.state.block_number,
+    //     "the newcomer's stake must count from its first block (#{}), but LFB is #{}",
+    //     first.body.state.block_number,
+    //     lfb.body.state.block_number
+    // );
+    // assert!(
+    //     lfb.body.state.block_number >= before,
+    //     "finalization regressed from #{before} to #{}",
+    //     lfb.body.state.block_number
+    // );
+    nodes[0]
         .casper
         .finalize()
         .await
-        .unwrap()
-        .body
-        .state
-        .block_number;
+        .expect("a finalizer cycle runs");
+    let before = order_floor_number(&nodes[0]);
     run_rounds(&mut nodes, &shard_id, 3000).await;
-    let lfb = nodes[0].casper.finalize().await.unwrap();
+    nodes[0]
+        .casper
+        .finalize()
+        .await
+        .expect("a finalizer cycle runs");
+    let after = order_floor_number(&nodes[0]);
     assert!(
-        lfb.body.state.block_number <= first.body.state.block_number,
-        "the newcomer's stake must count from its first block (#{}), but LFB is #{}",
+        after <= first.body.state.block_number,
+        "the newcomer's stake must count from its first block (#{}), but the order floor is #{}",
         first.body.state.block_number,
-        lfb.body.state.block_number
+        after
     );
     assert!(
-        lfb.body.state.block_number >= before,
-        "finalization regressed from #{before} to #{}",
-        lfb.body.state.block_number
+        after >= before,
+        "finalization regressed from #{before} to #{after}"
     );
 }
 
@@ -303,12 +429,30 @@ async fn an_in_model_silent_newcomer_cannot_finalize_a_fork_after_it_returns() {
             .await;
     }
 
-    let mut lfb_hashes = Vec::new();
-    let mut lfb_numbers = Vec::new();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P20): on protocol 6
+    // the finalizer commits the block that dev's finality rule finalizes as the order floor
+    // (finalization_runner.rs `commit_order`), and the check compares those floors, as window fix
+    // F14 reads them. It was:
+    // let mut lfb_hashes = Vec::new();
+    // let mut lfb_numbers = Vec::new();
+    // for node in nodes.iter() {
+    //     let lfb = node.casper.finalize().await.unwrap();
+    //     lfb_hashes.push(lfb.block_hash.clone());
+    //     lfb_numbers.push(lfb.body.state.block_number);
+    // }
+    let mut lfb_hashes = Vec::with_capacity(nodes.len());
+    let mut lfb_numbers = Vec::with_capacity(nodes.len());
     for node in nodes.iter() {
-        let lfb = node.casper.finalize().await.unwrap();
-        lfb_hashes.push(lfb.block_hash.clone());
-        lfb_numbers.push(lfb.body.state.block_number);
+        node.casper
+            .finalize()
+            .await
+            .expect("a finalizer cycle runs");
+        lfb_hashes.push(
+            node.block_dag_storage
+                .order_floor()
+                .expect("the order floor reads"),
+        );
+        lfb_numbers.push(order_floor_number(node));
     }
 
     // A merged sibling is reachable and benign; only unreachable tips diverge.

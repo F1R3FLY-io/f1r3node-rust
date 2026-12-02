@@ -1,0 +1,106 @@
+' The block pipeline of protocol 6 with the branch's meter inside Greg's
+' executor (DR-139 items 1 to 3, 11, 15, 16 and 22). The executor reads the
+' meter policy at the pre-state root, classifies each envelope with one
+' function, and gates the envelopes first-come in block order. Each admitted
+' envelope runs in parallel under the meter. The merge keeps the runs whose
+' footprints do not conflict and whose moves fit the outflow room of each
+' wallet. Settlement charges each envelope by its outcome. The close runs on
+' the settled root, and the block record keeps the gate, the entries, the
+' settlement, the close order and the firings of the close.
+'
+' Source of truth: docs/casper/theory/cost-accounting-impl/protocol-6-execution-meter.md
+' Palette: executor, gate and plan = control amber · runs = process lilac ·
+'   merge = gate teal · settlement = pool green · close and record = capability indigo ·
+'   void and refusal = reject red · no run = note grey
+' Render:  ./render.sh protocol-6-meter-pipeline.puml
+
+@startuml protocol-6-meter-pipeline
+!include palette.iuml
+$ca_base_skin()
+skinparam ActivityBorderColor #333333
+skinparam ActivityDiamondBorderColor #333333
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ArrowColor $ca_neutral
+skinparam SwimlaneBorderColor #666666
+skinparam maxMessageSize 320
+title The block pipeline of protocol 6 with the meter (DR-139 items 1 to 3, 11, 15, 16 and 22)
+
+|$ca_control|Executor: gate and plan|
+start
+:execute_prior(block, pre-state root <latex>R</latex>);
+if (void_before_runs: slash records (b)\nor unreadable terms (c)?) then (yes)
+  :BlockRecord::voided: no run,
+  the post root is <latex>R</latex>; <<$ca_rejectfill>>
+  stop
+else (no)
+endif
+:execute_held: the meter policy at <latex>R</latex>
+(the genesis schedule and the minimum price);
+:classify each envelope with one function (D8):
+fill the seals, estimate the lanes, name the payers;
+:gate_block in block order (first-come, F:325):
+the commitment <latex>\Delta</latex> and the share of each payer;
+:OwnerBudgets: <latex>\mathit{free}(W)/n</latex> at <latex>R</latex>.
+meter::plan for each admitted envelope;
+
+|$ca_process|Runs in parallel|
+if (the gate admitted the envelope?) then (yes)
+  :Runs::run: hold the reservations,
+  open the journal;
+  :meter::play: evaluate, relist the owner table,
+  fold the journal, measure the COMMs and the stored bytes;
+  :close the journal, release the reservations,
+  take the changes of the run;
+else (no)
+  :an empty effect: no run, no charge; <<$ca_note_grey>>
+endif
+
+|$ca_gate|Merge in block order|
+:skip a refused, failed or overdrawn run;
+:skip a run whose footprint conflicts with a kept run;
+:OutflowRoom admits the gross moves (Decision 49).
+A run whose moves do not fit is Overdrawn;
+:merge_runs: the kept changes give the mid root,
+and the room that stays is the close room;
+
+|$ca_pool|Settlement|
+:meter::outcome of each envelope;
+:charges: the used rows or the committed rows,
+and the owner draws;
+:apply: debit the wallets. Credit the proposer with
+the COMM REV and the compute wallet with the byte REV;
+
+|$ca_capability|Close and record|
+:close_gate: CloseBudgets, CloseMeter
+and the close order (play);
+:the close runs on the settled root;
+if (a close deploy failed?) then (yes)
+  :void for reason (d), CloseFailed:
+  the post root is <latex>R</latex>; <<$ca_rejectfill>>
+else (no)
+  :the post root of the close; <<$ca_capability>>
+endif
+:BlockRecord: gate, entries, settlement,
+close order (tag 23), close firings (tag 22), close phlo; <<$ca_pool>>
+stop
+
+legend bottom
+  |= colour |= meaning |
+  |<$ca_control>| the executor: the meter policy, the classification, the gate and the plan |
+  |<$ca_process>| the runs of the admitted envelopes, in parallel |
+  |<$ca_gate>| the merge in block order, with the outflow room of each wallet |
+  |<$ca_pool>| the settlement and the block record |
+  |<$ca_capability>| the close of the block |
+  |<$ca_rejectfill>| a void block |
+  |<$ca_note_grey>| a refused envelope, which does not run |
+
+  |= symbol |= meaning |
+  | <latex>R</latex> | the pre-state root of the block |
+  | <latex>\Delta</latex> | the commitment of an envelope, in phlo |
+  | <latex>\mathit{free}(W)</latex> | the free balance of the wallet <latex>W</latex> at <latex>R</latex>: its balance less the commitments of the block |
+  | <latex>n</latex> | the number of admitted envelopes of the block |
+  | F:325 | line 325 of the F1R3Lang cost-accounting paper |
+  | COMM | one RSpace communication event: a send that matches a receive |
+endlegend
+
+@enduml

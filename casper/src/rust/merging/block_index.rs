@@ -15,7 +15,9 @@ use crate::rust::errors::CasperError;
 use crate::rust::merging::deploy_chain_index::DeployChainIndex;
 use crate::rust::merging::deploy_index::DeployIndex;
 use crate::rust::util::event_converter;
-use crate::rust::util::rholang::costacc::offered_evidence::failed_offered_committed_suffix;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the import of
+// `failed_offered_committed_suffix`. Restore:
+// git show 14b867d52:casper/src/rust/merging/block_index.rs | sed -n '18,18p'
 
 #[derive(Clone)]
 pub struct BlockIndex {
@@ -58,20 +60,11 @@ impl ProcessedIndexDeploy for ProcessedUserDeploy {
     fn deploy_log(&self) -> &[Event] { ProcessedUserDeploy::deploy_log(self) }
     fn cost(&self) -> u64 { ProcessedUserDeploy::cost(self).cost }
     fn is_failed(&self) -> bool { ProcessedUserDeploy::is_failed(self) }
-    // Added by DR-115: a failed offered deploy commits its settlement suffix
-    // (the wallet settlement and the receipts after its rolled-back user
-    // events). A legacy deploy keeps the dev rule.
-    fn committed_log(&self) -> Result<Option<&[Event]>, CasperError> {
-        match self {
-            ProcessedUserDeploy::Legacy(deploy) => ProcessedIndexDeploy::committed_log(deploy),
-            ProcessedUserDeploy::Offered(deploy) if !deploy.is_failed() => {
-                Ok(Some(deploy.deploy_log()))
-            }
-            ProcessedUserDeploy::Offered(deploy) => {
-                failed_offered_committed_suffix(deploy).map(Some)
-            }
-        }
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; the
+    // branch's vault settlement): the DR-115 committed settlement suffix of a failed offered
+    // deploy. A protocol-6 body entry is ordered (cost 0, an empty log, never failed), so the
+    // trait's dev rule applies to every user deploy. Restore:
+    // git show 14b867d52:casper/src/rust/merging/block_index.rs | sed -n '61,74p'
 }
 
 pub fn create_event_log_index(
@@ -291,8 +284,9 @@ pub fn new<D: ProcessedIndexDeploy>(
 
 #[cfg(test)]
 mod tests {
-    // DR-115: the committed log keeps the dev rule for every deploy except a
-    // failed offered one. The offered API probes cover that case end to end.
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1): the
+    // committed log keeps the dev rule for every deploy. It was:
+    // git show 14b867d52:casper/src/rust/merging/block_index.rs | sed -n '294,295p'
     use models::rust::casper::protocol::casper_message::{
         Event, ProcessedDeploy, ProcessedUserDeploy, ProduceEvent,
     };

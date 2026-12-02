@@ -10,6 +10,7 @@ use super::checkpoint::Checkpoint;
 use super::errors::RSpaceError;
 use super::gc_roots::GcRootRegistry;
 use super::hashing::blake2b256_hash::Blake2b256Hash;
+use super::hot_store::HotStore;
 use super::internal::{Datum, ProduceCandidate, Row, WaitingContinuation};
 use super::operation_context::OperationOrder;
 use super::trace::Log;
@@ -45,11 +46,77 @@ pub enum RSpaceOperationSource<'a> {
     Consume(&'a Consume),
 }
 
+/// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2
+/// item 5; S3): an operation that the reducer defers inside a firing. Its
+/// deferral row charges its introduction at once; the operation itself runs
+/// after the firing ends.
+#[derive(Clone, Debug)]
+pub enum DeferredOperation<C, P, A, K> {
+    Produce {
+        channel: C,
+        data: A,
+        persistent: bool,
+    },
+    Consume {
+        channels: Vec<C>,
+        patterns: Vec<P>,
+        continuation: K,
+        persistent: bool,
+        peeks: BTreeSet<i32>,
+    },
+}
+
+/// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2
+/// item 5; S3): the deferral row of `source` in play. The row starts with no
+/// footprint, no predecessors and no channel lock; `introduction` runs under
+/// the row's name; the operation finishes as every observed operation does, and
+/// the row completes `Deferred { firing }` when the introduction is
+/// granted, else `Rejected`. `Ok(Some(d))`: `d` is the journal index of the
+/// row. `Ok(None)`: no journal is recorded. The error of a refused introduction
+/// is returned unchanged.
+pub fn observe_deferral<C, P, A, K>(
+    observer: &dyn RSpaceAccountingObserver<C, P, A, K>,
+    source: RSpaceOperationSource<'_>,
+    firing: Option<usize>,
+    introduction: impl FnOnce() -> Result<(), RSpaceError>,
+) -> Result<Option<usize>, RSpaceError> {
+    let (name, row) = match observer.observe_deferred_start(source)? {
+        Some((name, row)) => (Some(name), Some(row)),
+        None => (None, None),
+    };
+    crate::rspace::operation_context::named(name, || {
+        let result = introduction();
+        observer.observe_operation_finish(source, match (&result, firing) {
+            (Ok(()), Some(firing)) => RSpaceOperationCompletion::Deferred { firing },
+            _ => RSpaceOperationCompletion::Rejected,
+        });
+        match (result, row, firing) {
+            (Err(error), _, _) => Err(error),
+            (Ok(()), Some(_), None) => {
+                Err(RSpaceError::BugFoundError("a deferral row has no firing scope id".to_owned()))
+            }
+            (Ok(()), row, _) => Ok(row),
+        }
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RSpaceOperationCompletion {
     Stored,
     Matched,
     Rejected,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23;
+    /// step 5; recording format F6): a granted introduction of a native cell
+    /// datum. The row has no COMM, logs no event and stores nothing.
+    NativeStored,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3, S4): the
+    /// deferral row of an operation that a firing deferred. Its
+    /// introduction (the precharge) is granted, it has no COMM and stores
+    /// nothing, and `firing` is the index of the COMM attempt that
+    /// opened the firing (journal V4 completion 4).
+    Deferred {
+        firing: usize,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +165,19 @@ pub trait RSpaceAccountingObserver<C, P, A, K>: Send + Sync {
         _source: RSpaceOperationSource<'_>,
         _completion: RSpaceOperationCompletion,
     ) {
+    }
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3, S4):
+    /// starts the deferral row of `source`, an operation that the running
+    /// firing defers. The row has no footprint, no predecessors and no
+    /// channel lock. The result is the name of the row and its journal
+    /// index. The caller observes the introduction (the precharge) under the
+    /// name and finishes the row with `Deferred { firing }` when the
+    /// introduction is granted, or `Rejected`.
+    fn observe_deferred_start(
+        &self,
+        _source: RSpaceOperationSource<'_>,
+    ) -> Result<Option<(OperationOrder, usize)>, RSpaceError> {
+        Ok(None)
     }
 
     fn observe_produce(
@@ -211,6 +291,11 @@ pub trait ISpace<
     async fn create_checkpoint(&self) -> Result<Checkpoint, RSpaceError>;
 
     async fn get_data(&self, channel: &C) -> Vec<Datum<A>>;
+
+    fn hot_store(&self) -> Option<std::sync::Arc<Box<dyn HotStore<C, P, A, K>>>>
+    where C: Clone {
+        None
+    }
 
     /// Reads `channel` as it was at `checkpoint`, without reverting to it.
     async fn get_data_at(
@@ -372,6 +457,49 @@ pub trait ISpace<
         data: A,
         persist: bool,
     ) -> Result<MaybeProduceResult<C, P, A, K>, RSpaceError>;
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23;
+    /// step 5; recording format F6): observes the introduction of a native cell
+    /// datum `data` on `channel` under the channel's lock, with the hooks of a
+    /// produce: the start of an operation whose source is the non-persistent
+    /// produce of `source` on `channel`, the produce observation of `data`,
+    /// and the finish (`NativeStored`, or `Rejected` on an error). It stores
+    /// nothing, matches nothing and logs no event.
+    async fn observe_native_store(
+        &self,
+        _channel: C,
+        _source: A,
+        _data: A,
+    ) -> Result<(), RSpaceError>
+    where
+        C: 'async_trait,
+        A: 'async_trait,
+    {
+        Err(RSpaceError::BugFoundError(
+            "observe_native_store is unsupported on this space".to_owned(),
+        ))
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part
+    /// 2 item 5; S3): writes the deferral row of `operation`, which the
+    /// reducer defers inside the firing that the COMM attempt `firing`
+    /// opened (`observe_deferral`). It stores nothing, matches nothing and
+    /// logs no event.
+    async fn observe_deferred_operation(
+        &self,
+        _operation: DeferredOperation<C, P, A, K>,
+        _firing: Option<usize>,
+    ) -> Result<Option<usize>, RSpaceError>
+    where
+        C: 'async_trait,
+        P: 'async_trait,
+        A: 'async_trait,
+        K: 'async_trait,
+    {
+        Err(RSpaceError::BugFoundError(
+            "observe_deferred_operation is unsupported on this space".to_owned(),
+        ))
+    }
 
     async fn install(
         &self,

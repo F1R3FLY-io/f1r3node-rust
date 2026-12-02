@@ -4,13 +4,20 @@ use crypto::rust::hash::blake2b256::Blake2b256;
 use models::rust::block::state_hash::StateHash;
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use models::rust::phlo_schedule::{PhloGenesisPolicy, PhloScheduleV1};
+// Changed by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md correction 8): the
+// acquisition demand leaves with `check_measured_acquisition`. It was:
+// use rholang::rust::interpreter::accounting::native_phlo_rules::{
+//     NativePhloAcquisitionDemand, NativePhloExecutionContract, NativePhloRules,
+// };
 use rholang::rust::interpreter::accounting::native_phlo_rules::{
-    NativePhloAcquisitionDemand, NativePhloExecutionContract, NativePhloRules,
+    NativePhloExecutionContract, NativePhloRules,
 };
 use rholang::rust::interpreter::accounting::phlo_controls::{
     CheckedPhloControls, PhloScheduleBinding,
 };
-use rholang::rust::interpreter::accounting::phlo_execution::PhloFundingIntentView;
+// Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md correction 8): the
+// funding-intent view of `check_funding_intent`. Restore:
+// git show 14b867d52:casper/src/rust/util/rholang/costacc/genesis_resource_policy.rs | sed -n '13,13p'
 use shared::rust::u256::U256;
 
 use crate::rust::casper::CasperShardConf;
@@ -174,18 +181,9 @@ impl AdoptedResourcePolicy {
         Ok(())
     }
 
-    pub fn check_measured_acquisition(
-        &self,
-        controls: CheckedPhloControls<'_>,
-        demand: &NativePhloAcquisitionDemand<'_>,
-    ) -> Result<(), CasperError> {
-        self.check_controls(controls)?;
-        demand
-            .check_controls(controls)
-            .map_err(|error| CasperError::RuntimeError(error.to_string()))?;
-        self.check_acquisition_terms(demand.terms())?;
-        Ok(())
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md correction 8):
+    // `check_measured_acquisition`, whose only caller was the prepaid demand (retired). Restore:
+    // git show 14b867d52:casper/src/rust/util/rholang/costacc/genesis_resource_policy.rs | sed -n '177,188p'
 
     // Changed by DR-113: the caller names the source of the bound.
     // pub fn bind_execution_contract<'a>(
@@ -291,7 +289,13 @@ impl GenesisResourcePolicy {
             ));
         }
         let genesis_root = approved_genesis.body.state.post_state_hash.clone();
-        let record = manager.get_genesis_resource_policy(sealed_state).await?;
+        // Changed by the ca-canary merge of 2026-11-25 (row F2(a)): the slot holds the
+        // composite shard policy, and the adopted record is its schedule. It was:
+        // let record = manager.get_genesis_resource_policy(sealed_state).await?;
+        let record = manager
+            .get_genesis_resource_policy(sealed_state)
+            .await?
+            .schedule;
         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): dev's consensus parameters are a
         // struct, and the minimum price is dev's `TokenAmount`, held as a U256 token amount with no
         // conversion, so every minimum of dev's range is read (C6, CE-3). The pre-merge code was:
@@ -381,19 +385,10 @@ impl GenesisResourcePolicy {
         })
     }
 
-    pub fn check_funding_intent(
-        &self,
-        view: &PhloFundingIntentView<'_>,
-    ) -> Result<(), CasperError> {
-        let descriptor = self
-            .record
-            .schedule()
-            .map_err(|error| CasperError::RuntimeError(error.to_string()))?;
-        let binding = PhloScheduleBinding::new(&descriptor, PhloGenesisPolicy::LIMITS)
-            .map_err(|error| CasperError::RuntimeError(error.to_string()))?;
-        view.check_schedule_policy(binding.policy())
-            .map_err(|error| CasperError::RuntimeError(error.to_string()))
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.3, deletion-manifest.md correction 8):
+    // `check_funding_intent`, whose only caller was the policy snapshot of direct wallet funding
+    // (retired). Restore:
+    // git show 14b867d52:casper/src/rust/util/rholang/costacc/genesis_resource_policy.rs | sed -n '384,396p'
 }
 
 #[cfg(test)]

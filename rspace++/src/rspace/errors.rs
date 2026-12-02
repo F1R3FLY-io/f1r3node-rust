@@ -4,10 +4,17 @@ use shared::rust::store::key_value_store::KvStoreError;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RSpaceError {
-    OutOfPhlogistons,
+    // Changed by the ca-canary merge of 2026-11-25: dev 102a6555d adds
+    // `OutOfPhlogistons` below, so the branch variant of the same name is
+    // removed and the branch uses the one variant of dev.
+    // OutOfPhlogistons,
     /// Added by DR-113: a native charge exceeds the signed phlo limit.
     SignedLimitExhausted,
     InterpreterError(String),
+    OutOfPhlogistons,
+    NestingLimitExceeded {
+        limit: usize,
+    },
     HistoryError(HistoryError),
     RadixTreeError(RadixTreeError),
     KvStoreError(KvStoreError),
@@ -28,14 +35,24 @@ pub enum RSpaceError {
     /// Added by G3 (DR-135): an owner of a matched tuple cannot pay for the
     /// COMM (R5). The tuple stays stored.
     CommRefused,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5;
+    /// S5a): an event of the run does not fit the evidence limits, so the
+    /// run fails with the event named in its recording.
+    RecordingLimitExceeded,
 }
 
 impl std::fmt::Display for RSpaceError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            RSpaceError::OutOfPhlogistons => write!(f, "Out of phlogistons"),
+            // Changed by the ca-canary merge of 2026-11-25: dev 102a6555d
+            // displays the variant below.
+            // RSpaceError::OutOfPhlogistons => write!(f, "Out of phlogistons"),
             RSpaceError::SignedLimitExhausted => write!(f, "Signed phlo limit exhausted"),
             RSpaceError::InterpreterError(err) => write!(f, "Interpreter Error: {}", err),
+            RSpaceError::OutOfPhlogistons => write!(f, "Computation ran out of phlogistons."),
+            RSpaceError::NestingLimitExceeded { limit } => {
+                write!(f, "Nesting is deeper than the limit of {}.", limit)
+            }
             RSpaceError::HistoryError(err) => write!(f, "History Error: {}", err),
             RSpaceError::RadixTreeError(err) => write!(f, "Radix Tree Error: {}", err),
             RSpaceError::KvStoreError(err) => write!(f, "Key Value Store Error: {}", err),
@@ -55,6 +72,10 @@ impl std::fmt::Display for RSpaceError {
             }
             // Added by G3 (DR-135).
             RSpaceError::CommRefused => write!(f, "COMM refused: an owner cannot pay"),
+            // Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a).
+            RSpaceError::RecordingLimitExceeded => {
+                write!(f, "An event of the run exceeds its evidence limits")
+            }
         }
     }
 }

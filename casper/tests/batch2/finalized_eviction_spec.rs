@@ -1,9 +1,18 @@
-// The proposer's deploy-pool copy is released when the finalizer writes the
-// deploy's terminal verdict, which happens on the advance that puts the
-// carrier's effect on the state lineage of the adopted LFB's floor. Neither
-// inclusion nor the carrier's own finality releases it: a co-finalized
-// sibling can still win the merge above both.
+// Changed by the ca-canary merge of 2026-12-01 (DR-142, decision 1): the proposer's deploy-pool
+// copy is released when the finalizer writes the deploy's terminal verdict. On protocol 6 the
+// register writes Finalized on the cycle whose LFB reaches the position of the first Included
+// status of the envelope, because the engine executed every position up to the LFB and validators
+// attest it. So the carrier's own finality releases the copy, while the carrier can still be above
+// the floor of the LFB, and inclusion alone does not release it. The lines were:
+// // The proposer's deploy-pool copy is released when the finalizer writes the
+// // deploy's terminal verdict, which happens on the advance that puts the
+// // carrier's effect on the state lineage of the adopted LFB's floor. Neither
+// // inclusion nor the carrier's own finality releases it: a co-finalized
+// // sibling can still win the merge above both.
 
+// Added by the ca-canary merge of 2026-12-01 (DR-142, decision 1): the state of the verdict that
+// releases the pool copy.
+use block_storage::rust::dag::deploy_lifecycle_types::TerminalState;
 use casper::rust::finality::floor::floor_of_block;
 use casper::rust::safety::clique_oracle::FtThreshold;
 use prost::bytes::Bytes;
@@ -84,7 +93,15 @@ async fn finalize_until_carrier_is_finalized(
     until_covered: bool,
 ) -> bool {
     for _ in 0..16 {
-        for proposer in 0..nodes.len() {
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P14): validate.rs's
+        // progress rule refuses an empty block whose parents are all ancestors of its sender's
+        // previous block, and a protocol-6 block carries no heartbeat close-block deploy, so node 0
+        // could not follow its own carrier. The node that proposed least recently proposes each
+        // empty block (v6_network::least_recent_proposer), so its parents hold a block that its own
+        // previous block does not reach, also across calls. It was
+        // `for proposer in 0..nodes.len() {`.
+        for _ in 0..nodes.len() {
+            let proposer = crate::helper::v6_network::least_recent_proposer(nodes);
             let block = nodes[proposer]
                 .add_block_from_deploys(&[])
                 .await
@@ -126,9 +143,13 @@ async fn finalize_until_carrier_is_finalized(
     );
 }
 
+// Changed by the ca-canary merge of 2026-12-01 (DR-142, decision 1): on protocol 6 the cycle that
+// finalizes the carrier writes its Finalized verdict and releases the pool copy, while the carrier
+// is still above the floor of the LFB, so the new name says what the test checks. It was
+// `async fn a_finalized_carrier_keeps_its_pool_copy_until_the_floor_covers_it() {`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
-async fn a_finalized_carrier_keeps_its_pool_copy_until_the_floor_covers_it() {
+async fn a_finalized_carrier_releases_its_pool_copy_before_the_floor_covers_it() {
     let (mut nodes, deploy) = network_with_carrier("fe_cell").await;
     let sig: Bytes = deploy.sig.clone();
 
@@ -144,17 +165,44 @@ async fn a_finalized_carrier_keeps_its_pool_copy_until_the_floor_covers_it() {
         "fixture precondition: the carrier must still be ABOVE the floor when \
          it first finalizes — that is the window this test is about",
     );
+    // Changed by the ca-canary merge of 2026-12-01 (DR-142, decision 1): in this window the LFB
+    // covers the carrier, so its position is at or above the position of the first Included status
+    // of the envelope. The cycle wrote the Finalized verdict (deploy_lifecycle.rs `status_answer`),
+    // and `release_settled` removed the pool copy in the same cycle. It was:
+    // assert!(
+    //     pool_holds(&nodes[0], &sig),
+    //     "a finalized carrier above the floor has no verdict yet, so its pool \
+    //      copy stays",
+    // );
+    let verdict = nodes[0]
+        .block_dag_storage
+        .get_representation()
+        .expect("dag representation")
+        .deploy_terminal(&sig)
+        .expect("verdict read")
+        .map(|record| record.state);
+    assert_eq!(
+        verdict,
+        Some(TerminalState::Finalized),
+        "the cycle whose LFB first covers the carrier writes the Finalized \
+         verdict, although the floor is still below the carrier",
+    );
     assert!(
-        pool_holds(&nodes[0], &sig),
-        "a finalized carrier above the floor has no verdict yet, so its pool \
-         copy stays",
+        !pool_holds(&nodes[0], &sig),
+        "the Finalized verdict releases the pool copy of a carrier that is \
+         still above the floor",
     );
 
     finalize_until_carrier_is_finalized(&mut nodes, &sig, true).await;
+    // Changed by the ca-canary merge of 2026-12-01 (DR-142, decision 1): the copy was released when
+    // the LFB first covered the carrier, and it stays released after the floor covers the carrier.
+    // The message was:
+    // "the cycle whose LFB floor covers the carrier writes the verdict and \
+    //  releases the pool copy",
     assert!(
         !pool_holds(&nodes[0], &sig),
-        "the cycle whose LFB floor covers the carrier writes the verdict and \
-         releases the pool copy",
+        "the pool copy stays released after the floor of the LFB covers the \
+         carrier",
     );
 }
 

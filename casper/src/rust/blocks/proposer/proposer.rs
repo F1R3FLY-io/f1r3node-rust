@@ -105,22 +105,11 @@ pub trait BlockCreator {
         selection: DeploySelection,
     ) -> Result<BlockCreatorResult, CasperError>;
 
-    async fn create_block_with_casper(
-        &mut self,
-        _casper: &(dyn Casper + Send + Sync),
-        casper_snapshot: &CasperSnapshot,
-        validator_identity: &ValidatorIdentity,
-        dummy_deploy_opt: Option<(PrivateKey, String)>,
-        selection: DeploySelection,
-    ) -> Result<BlockCreatorResult, CasperError> {
-        self.create_block(
-            casper_snapshot,
-            validator_identity,
-            dummy_deploy_opt,
-            selection,
-        )
-        .await
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F3
+    // (a)): `create_block_with_casper`, which carried the adopted policy and the offered activation
+    // of the Casper instance to the creator. The creator takes neither, as in dev and 3c5d4fe4c.
+    // Restore:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/proposer.rs | sed -n '108,123p'
 }
 
 #[allow(async_fn_in_trait)]
@@ -270,16 +259,29 @@ where
         };
 
         let step_start = std::time::Instant::now();
-        let block_result = self
-            .block_creator
-            .create_block_with_casper(
-                casper.as_ref(),
-                casper_snapshot,
-                &self.validator,
-                self.dummy_deploy_opt.clone(),
-                selection,
-            )
-            .await?;
+        // Changed by the ca-canary merge of 2026-11-25 (ruling 1, A1): a v6
+        // shard builds its block with the order-then-execute engine; another
+        // shard keeps the branch's block creator.
+        let block_result = match casper.v6_engine() {
+            Some(engine) => {
+                engine
+                    .create_block(casper_snapshot, &self.validator, selection)
+                    .await?
+            }
+            None => {
+                // Changed by the ca-canary merge of 2026-11-28 (D.1; review F3 (a)): an engine-less
+                // shard calls the creator as dev and 3c5d4fe4c do. It was
+                // `.create_block_with_casper(` and `casper.as_ref(),`.
+                self.block_creator
+                    .create_block(
+                        casper_snapshot,
+                        &self.validator,
+                        self.dummy_deploy_opt.clone(),
+                        selection,
+                    )
+                    .await?
+            }
+        };
         let create_ms = step_start.elapsed().as_millis();
 
         match block_result {
@@ -809,32 +811,11 @@ impl BlockCreator for ProductionBlockCreator {
         .await
     }
 
-    async fn create_block_with_casper(
-        &mut self,
-        casper: &(dyn Casper + Send + Sync),
-        casper_snapshot: &CasperSnapshot,
-        validator_identity: &ValidatorIdentity,
-        dummy_deploy_opt: Option<(PrivateKey, String)>,
-        selection: DeploySelection,
-    ) -> Result<BlockCreatorResult, CasperError> {
-        // Changed by DR-99: a proposal takes the policy adopted at start.
-        // block_creator::create_with_approved_genesis(
-        //     casper.get_approved_block()?,
-        block_creator::create_with_adopted_policy_and_progress(
-            casper.adopted_resource_policy(),
-            casper.offered_funded_active(),
-            casper_snapshot,
-            validator_identity,
-            dummy_deploy_opt,
-            self.deploy_storage.clone(),
-            self.rejected_deploy_buffer.clone(),
-            &self.runtime_manager,
-            &mut self.block_store,
-            selection,
-            &mut self.finality_progress,
-        )
-        .await
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F3
+    // (a)): the production `create_block_with_casper`, which called
+    // `block_creator::create_with_adopted_policy_and_progress`. `create_block` calls
+    // `create_with_progress`. Restore:
+    // git show 14b867d52:casper/src/rust/blocks/proposer/proposer.rs | sed -n '812,837p'
 }
 
 pub struct ProductionBlockValidator;

@@ -1,0 +1,125 @@
+' Play and replay of one firing under the declared limit (DR-140 items 6 to 11,
+' with R3-8). In play, the COMM takes the holds of the firing, the recorder
+' writes the COMM attempt with its firing field, and dispatch opens the scope
+' with the index of that attempt. Each owner charge in the scope carries the
+' scope flag. Each produce or consume in the scope is charged at once by a
+' deferral row and runs later with the precharge link (introduction tag 3). In
+' replay, the fold of the recorded journal gives the verdict of each firing
+' before the evaluation. The live run then repeats play, and the session
+' rejects a scope flag or a verdict that differs.
+'
+' Source of truth: docs/casper/theory/cost-accounting-impl/firing-declared-limit.md
+' Palette: reducer = supply blue · owner funding and holds = gate teal ·
+'   dispatch and plan = control amber · firing scope = process lilac ·
+'   recorder and replay session = delta orange · fold of the record = capability indigo ·
+'   owner ledger = pool green · failures = reject red
+' Render:  ./render.sh firing-limit-play-replay.puml
+
+@startuml firing-limit-play-replay
+!include palette.iuml
+$ca_base_skin()
+skinparam sequence {
+  ArrowColor              $ca_neutral
+  LifeLineBorderColor     #666666
+  ParticipantBorderColor  #333333
+  DividerBackgroundColor  $ca_note_grey
+  GroupBorderColor        #666666
+  GroupBackgroundColor    #FAFAFA
+}
+skinparam maxMessageSize 360
+title Play and replay of one firing (DR-140 items 6 to 11, R3-8)
+
+autonumber
+
+participant "Reducer\n(COMM, produce, consume)"        as R $ca_supply
+participant "Owner funding\n(participants hook, holds)" as O $ca_gate
+participant "Dispatcher\n(firing_scope)"               as D $ca_control
+participant "Firing scope\n(run_in_firing)"            as S $ca_process
+participant "Recorder (play) or\nreplay session"        as T $ca_delta
+participant "Fold of the\nrecorded journal"            as F $ca_capability
+database    "Owner ledger\nof the run"                  as L $ca_pool
+
+== Play: the COMM and its holds ==
+R -> O : a COMM matches a stored continuation
+O -> O : firing_plan(continuation, binding):\nbound <latex>b</latex>, payer, holders <latex>H</latex>
+O -> O : one allocation: the COMM share and\n<latex>b \cdot p_w</latex> for each <latex>w \in H</latex> (hold_shares)
+alt a hold does not fit
+  O -[$ca_debit]> R : CommRefused: the receive and the data stay stored
+else every hold fits
+  O -> T : COMM attempt <latex>i</latex>, granted,\nwith the firing field (bound, payer, holders and prices)
+  R -[$ca_instantiate]> D : dispatch the continuation with the link Attempt(<latex>i</latex>)
+end
+
+== Play: the scope ==
+D -> D : firing_plan again (the same plan),\ncomm_scope(plan, Attempt(<latex>i</latex>)): scope id <latex>i</latex>
+D -[$ca_instantiate]> S : run_in_firing(scope, body)
+loop each owner charge of a task that inherited the scope
+  S -> S : firing_step: <latex>u \gets u + \mathit{usage}</latex>, <latex>r_w \gets r_w + \mathit{draw}_w</latex>
+  S -> T : the attempt carries the scope flag <latex>i</latex>
+end
+loop each produce or consume in the scope
+  R -> T : deferral row: the introduction is charged now,\ncompletion 4 = Deferred { firing: <latex>i</latex> }
+  R -> S : defer(operation)
+end
+S -> S : tasks_ended: wait for every inherited task
+S -> T : check_firing_verdict(<latex>i</latex>, exhausted): play holds no verdicts
+alt within the bound
+  S -[$ca_credit]> L : the pending draws move to the owner ledger
+  S -[$ca_instantiate]> R : spawn the deferred operations in parallel
+  R -> T : each runs once, with the link Precharged(row) (tag 3),\nso its introduction is not charged again
+else exhausted
+  S -[$ca_debit]> L : the payer pays <latex>b \cdot p_{\mathit{payer}}</latex>.\nNo deferred operation runs.
+  S -[$ca_debit]> R : FiringExhausted fails the run
+end
+
+== Replay: the fold first ==
+F -> F : fold_journal checks the recorded journal\nwith the owner binding of the run
+F -> T : the verdict of each firing by its attempt index\n(ReplayFiringVerdicts) and the firings of the run
+note over F, T $ca_note_indigo
+  The fold reads only the record and the binding,
+  so its verdicts are fixed before the evaluation.
+end note
+
+== Replay: the live run follows the record ==
+R -> O : the live COMM of the recorded attempt <latex>i</latex>
+O -> T : check_firing_plan: the live plan against\nthe recorded firing field of attempt <latex>i</latex>
+alt the plans differ
+  T -[$ca_debit]> T : NativeReplayError::FiringPlan
+end
+D -> S : the live scope opens with id <latex>i</latex>
+S -> T : each live attempt carries its scope flag
+alt a live flag differs from the recorded flag
+  T -[$ca_debit]> T : NativeReplayError::Scope
+end
+S -> T : check_firing_verdict(<latex>i</latex>, live verdict)
+alt the live verdict differs from the fold
+  T -[$ca_debit]> T : NativeReplayError::FiringVerdict
+else the verdicts agree
+  T -> F : replay reaches the recorded run
+end
+note over T, F $ca_note_red
+  A difference is evidence against the record.
+  The executor classifies it as ReplayFailureV6::Differs.
+end note
+
+legend bottom
+  |= colour |= meaning |
+  |<$ca_supply>| the reducer, which forms COMMs and runs produce and consume |
+  |<$ca_gate>| owner funding: the plan at the COMM and the holds |
+  |<$ca_control>| the dispatcher, which opens the scope of a fired body |
+  |<$ca_process>| the firing scope and its fold step |
+  |<$ca_delta>| the recorder in play, or the replay session |
+  |<$ca_capability>| the fold of the recorded journal in replay |
+  |<$ca_pool>| the owner ledger of the run |
+  |<$ca_note_red>| a replay failure |
+
+  |= name |= meaning |
+  | <latex>b</latex>, payer, <latex>H</latex> | the bound, the holder that pays an exhausted bound, and the holders of the firing |
+  | <latex>p_w</latex> | the highest price that the plan records for the holder <latex>w</latex> |
+  | <latex>i</latex> | the index of the COMM attempt that opened the firing: the scope id and the scope flag |
+  | <latex>u</latex>, <latex>r_w</latex> | the phlo that the firing used, and the REV that it drew from the purse <latex>w</latex> |
+  | tag 3, completion 4 | the precharge link of an introduction, and the completion of a deferral row |
+  | COMM | one RSpace communication event: a send that matches a receive |
+endlegend
+
+@enduml

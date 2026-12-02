@@ -87,7 +87,21 @@ async fn multi_parent_casper_should_accept_signed_blocks() {
 
 #[tokio::test]
 async fn multi_parent_casper_should_be_able_to_create_a_chain_of_blocks_from_different_deploys() {
-    let ctx = TestContext::new().await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P2): the result of
+    // deploy2 is at the post-state root of block 2's record (v6_network::record_post_root), and the
+    // node alone fixes a record only when the genesis bonds one validator (window fix F22). It was:
+    // let ctx = TestContext::new().await;
+    // let mut node = TestNode::standalone(ctx.genesis.clone()).await.unwrap();
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1)),
+        ))
+        .await
+        .expect("a genesis that bonds one validator");
+    let ctx = TestContext {
+        shard_id: genesis.genesis_block.shard_id.clone(),
+        genesis,
+    };
     let mut node = TestNode::standalone(ctx.genesis.clone()).await.unwrap();
 
     let deploy1 = construct_deploy::source_deploy_now(
@@ -126,9 +140,22 @@ async fn multi_parent_casper_should_be_able_to_create_a_chain_of_blocks_from_dif
     let unforgeable_id = Tools::user_envelope_rng(&deploy2.envelope).next();
     let unforgeable_id_u8: Vec<u8> = unforgeable_id.iter().map(|&b| b as u8).collect();
 
-    let data = rspace_util::get_data_at_private_channel(
-        &signed_block2,
-        &hex::encode(unforgeable_id_u8),
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P2): the read is at
+    // the post-state root of block 2's record. It was:
+    // let data = rspace_util::get_data_at_private_channel(
+    //     &signed_block2,
+    //     &hex::encode(unforgeable_id_u8),
+    //     &node.runtime_manager,
+    // )
+    // .await;
+    let block2_root = crate::helper::v6_network::record_post_root(
+        std::slice::from_mut(&mut node),
+        &signed_block2.block_hash,
+    )
+    .await;
+    let data = rspace_util::get_data_at(
+        &block2_root,
+        &crate::helper::v6_network::private_channel(&hex::encode(unforgeable_id_u8)),
         &node.runtime_manager,
     )
     .await;
@@ -707,7 +734,11 @@ async fn multi_parent_casper_should_persist_a_block_whose_pending_body_was_disca
 
     nodes[1]
         .block_store
-        .put_pending(&block, PendingClass::Unsolicited)
+        .put_pending(
+            &block,
+            prost::bytes::Bytes::from(prost::Message::encode_to_vec(&block.to_proto())),
+            PendingClass::Unsolicited,
+        )
         .unwrap();
     assert!(nodes[1].block_store.discard_pending(&block.block_hash));
     assert!(nodes[1]
@@ -891,8 +922,10 @@ async fn multi_parent_casper_should_reject_block_carrying_underpriced_deploy() {
         "Nil".to_string(),
         0,
     ));
-    let underpriced_id = models::rust::deploy_id::DeployIdV6::try_from(underpriced.sig.to_vec())
-        .expect("an offered deploy id has 32 bytes");
+    // Disabled by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F17): the id of
+    // the pool checks that the end of the test disables. The lines were:
+    // let underpriced_id = models::rust::deploy_id::DeployIdV6::try_from(underpriced.sig.to_vec())
+    //     .expect("an offered deploy id has 32 bytes");
 
     let result = nodes[0]
         .create_block(std::slice::from_ref(&underpriced))
@@ -903,17 +936,345 @@ async fn multi_parent_casper_should_reject_block_carrying_underpriced_deploy() {
         "no block may carry an underpriced offer, got: {:?}",
         result
     );
-    let storage = &nodes[0].deploy_storage;
-    assert!(
-        !storage
-            .contains_envelope_id(&underpriced_id)
-            .expect("pending envelope lookup succeeds"),
-        "the underpriced offer leaves the pool"
+    // Disabled by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F17): the node
+    // builds its block with the v6 engine, as proposer.rs does on protocol 6 since the merge of
+    // 2026-11-25 (ruling 1, A1). The engine's selection skips an offer below the minimum price
+    // (v6/propose.rs `select_envelopes`), so the offer stays pending without a rejection entry. The
+    // branch's creator, which quarantined it, retired with scope B. The test keeps its property: no
+    // block carries the offer. The lines were:
+    // let storage = &nodes[0].deploy_storage;
+    // assert!(
+    //     !storage
+    //         .contains_envelope_id(&underpriced_id)
+    //         .expect("pending envelope lookup succeeds"),
+    //     "the underpriced offer leaves the pool"
+    // );
+    // let rejection = storage
+    //     .envelope_rejection(&underpriced_id)
+    //     .expect("the underpriced offer has a rejection entry");
+    // assert!(!rejection.reason.is_empty());
+}
+
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 4; step 5, a build fix found by lane
+// S5-C): the test builds legacy deploys above the shard's phlo cap, but `construct_deploy` is now
+// the offered builder, which ignores the limit and returns an OfferedDeploy. The port to offered
+// envelopes is open for the coordinator, so the test is kept as a comment and the casper test
+// binary builds. It was:
+// /// A block carrying a deploy whose phlo limit exceeds the chain's
+// /// max-phlo-limit is invalid: the cap bounds how long every validator spends
+// /// replaying one deploy, so a proposer cannot buy more than it.
+// #[tokio::test]
+// async fn multi_parent_casper_should_reject_block_carrying_deploy_above_phlo_cap() {
+//     let ctx = TestContext::new().await;
+//
+//     let mut nodes = TestNode::create_network(ctx.genesis.clone(), 1, None, None, None, None)
+//         .await
+//         .unwrap();
+//     let cap = nodes[0].casper.casper_shard_conf().max_phlo_limit;
+//
+//     // One above the chain's cap; the deploy enters the pool directly, modeling
+//     // a proposer that skipped admission.
+//     let above_cap = construct_deploy::source_deploy_now_full(
+//         "Nil".to_string(),
+//         Some(cap + 1),
+//         None,
+//         None,
+//         None,
+//         Some(ctx.shard_id.clone()),
+//     )
+//     .unwrap();
+//     nodes[0].deploy_storage.add(vec![above_cap]).unwrap();
+//
+//     let result = nodes[0]
+//         .add_block_status(&[], |s| {
+//             matches!(
+//                 s,
+//                 Either::Left(BlockError::Invalid(InvalidBlock::ExcessivePhloLimit))
+//             )
+//         })
+//         .await;
+//
+//     assert!(
+//         result.is_ok(),
+//         "a block carrying a deploy above the phlo cap must validate as ExcessivePhloLimit, \
+//          got: {:?}",
+//         result.err()
+//     );
+// }
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 30; step 5, decision O-12): the test
+// above, ported to offered envelopes. The consensus cap applies to the phlo limit that the
+// envelope signs (dev 8ec376c22; `Validate::phlo_limit` reads it through
+// `ProcessedUserDeploy::phlo_limit`), and the test genesis cap is 100,000,000 (D4). Casper
+// admission refuses an offer above the cap, so the offer enters the pool directly.
+/// A block carrying a deploy whose phlo limit exceeds the chain's
+/// max-phlo-limit is invalid: the cap bounds how long every validator spends
+/// replaying one deploy, so a proposer cannot buy more than it.
+#[tokio::test]
+async fn multi_parent_casper_should_reject_block_carrying_deploy_above_phlo_cap() {
+    let ctx = TestContext::new().await;
+
+    let mut nodes = TestNode::create_network(ctx.genesis.clone(), 1, None, None, None, None)
+        .await
+        .expect("the network starts");
+    let cap = nodes[0].casper.casper_shard_conf().max_phlo_limit;
+
+    // One above the chain's cap; the deploy enters the pool directly, modeling
+    // a proposer that skipped admission.
+    let time_stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock is after the epoch")
+        .as_millis() as i64;
+    let above_cap = OfferedDeploy::from_proto(construct_deploy::owner_offer_limited(
+        &ctx.genesis.genesis_vaults[0],
+        time_stamp,
+        "Nil".to_string(),
+        0,
+        ctx.shard_id.clone(),
+        u64::try_from(cap + 1).expect("the limit is not negative"),
+    ));
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P3): the protocol-6
+    // proposer packages no offer whose signed limit passes the demand cap (v6/propose.rs
+    // `select_envelopes`; resource_policy.rs DEFAULT_DEMAND_CAP is below the test cap of
+    // 100,000,000), so the node made no block (NoNewDeploys). The proposer that skipped admission is
+    // modeled by the engine's empty block with the offer ordered in it and signed again
+    // (slashing/integration_helpers.rs `propose_with_block_mutation`). Dev's cap check runs first in
+    // `validate_contents` (validation_dispatcher.rs), also for a protocol-6 block. It was:
+    // nodes[0]
+    //     .deploy_storage
+    //     .add_envelopes(std::slice::from_ref(&above_cap.envelope))
+    //     .expect("the pool stores the offer");
+    //
+    // let result = nodes[0]
+    //     .add_block_status(&Vec::<OfferedDeploy>::new(), |s| {
+    //         matches!(
+    //             s,
+    //             Either::Left(BlockError::Invalid(InvalidBlock::ExcessivePhloLimit))
+    //         )
+    //     })
+    //     .await;
+    //
+    // assert!(
+    //     result.is_ok(),
+    //     "a block carrying a deploy above the phlo cap must validate as ExcessivePhloLimit, \
+    //      got: {:?}",
+    //     result.err()
+    // );
+    let above_cap_block = crate::slashing::integration_helpers::propose_with_block_mutation(
+        &mut nodes[0],
+        vec![above_cap],
+        |_| {},
+    )
+    .await
+    .expect("the engine creates the block that carries the offer above the cap");
+    let status = nodes[0]
+        .process_block(above_cap_block)
+        .await
+        .expect("the node processes the block above the cap");
+    assert_eq!(
+        status,
+        Either::Left(BlockError::Invalid(InvalidBlock::ExcessivePhloLimit)),
+        "a block carrying a deploy above the phlo cap must validate as ExcessivePhloLimit"
     );
-    let rejection = storage
-        .envelope_rejection(&underpriced_id)
-        .expect("the underpriced offer has a rejection entry");
-    assert!(!rejection.reason.is_empty());
+}
+
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 4; step 5, a build fix found by lane
+// S5-C): the test builds legacy deploys above the shard's phlo cap, but `construct_deploy` is now
+// the offered builder, which ignores the limit and returns an OfferedDeploy. The port to offered
+// envelopes is open for the coordinator, so the test is kept as a comment and the casper test
+// binary builds. It was:
+// /// A receiving node judges the phlo cap before it replays a block: a peer's
+// /// block that carries a deploy above the cap and also claims a wrong
+// /// post-state is refused as ExcessivePhloLimit. The control block, within the
+// /// cap and with the same wrong post-state, shows replay would reject it as
+// /// InvalidTransaction.
+// #[tokio::test]
+// async fn a_receiving_node_refuses_a_block_above_the_phlo_cap_before_replaying_it() {
+//     let ctx = TestContext::new().await;
+//     let mut nodes = TestNode::create_network(ctx.genesis.clone(), 3, None, None, None, None)
+//         .await
+//         .unwrap();
+//     let cap = nodes[0].casper.casper_shard_conf().max_phlo_limit;
+//     let key = nodes[0]
+//         .validator_id_opt
+//         .as_ref()
+//         .unwrap()
+//         .private_key
+//         .clone();
+//
+//     let block_with_wrong_post_state = |block: &BlockMessage| {
+//         let mut forged = block.clone();
+//         forged.body.state.post_state_hash = Bytes::from(vec![7u8; 32]);
+//         resign_block(&forged, &key)
+//     };
+//     let deploy_with_limit = |phlo_limit: i64| {
+//         construct_deploy::source_deploy_now_full(
+//             "Nil".to_string(),
+//             Some(phlo_limit),
+//             None,
+//             None,
+//             None,
+//             Some(ctx.shard_id.clone()),
+//         )
+//         .unwrap()
+//     };
+//
+//     let within_cap = nodes[0]
+//         .create_block_unsafe(&[deploy_with_limit(cap)])
+//         .await
+//         .unwrap();
+//     let status = nodes[1]
+//         .process_block(block_with_wrong_post_state(&within_cap))
+//         .await
+//         .unwrap();
+//     assert_eq!(
+//         status,
+//         Either::Left(BlockError::Invalid(InvalidBlock::InvalidTransaction)),
+//         "replay rejects the wrong post-state of a block within the cap"
+//     );
+//
+//     nodes[0]
+//         .deploy_storage
+//         .add(vec![deploy_with_limit(cap + 1)])
+//         .unwrap();
+//     let above_cap = nodes[0].create_block_unsafe(&[]).await.unwrap();
+//     assert!(
+//         above_cap
+//             .body
+//             .deploys
+//             .iter()
+//             .any(|deploy| deploy.deploy.data.phlo_limit > cap),
+//         "the forged block must carry the deploy above the cap"
+//     );
+//     let status = nodes[2]
+//         .process_block(block_with_wrong_post_state(&above_cap))
+//         .await
+//         .unwrap();
+//     assert_eq!(
+//         status,
+//         Either::Left(BlockError::Invalid(InvalidBlock::ExcessivePhloLimit)),
+//         "the cap is judged before replay"
+//     );
+// }
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 30; step 5, decision O-12): the test
+// above, ported to offered envelopes. The consensus cap applies to the phlo limit that the
+// envelope signs (dev 8ec376c22), and the test genesis cap is 100,000,000 (D4). The offer at the
+// cap goes through admission, and the offer above the cap enters the pool directly, because
+// Casper admission refuses it.
+/// A receiving node judges the phlo cap before it replays a block: a peer's
+/// block that carries a deploy above the cap and also claims a wrong
+/// post-state is refused as ExcessivePhloLimit. The control block, within the
+/// cap and with the same wrong post-state, shows replay would reject it as
+/// InvalidTransaction.
+#[tokio::test]
+async fn a_receiving_node_refuses_a_block_above_the_phlo_cap_before_replaying_it() {
+    let ctx = TestContext::new().await;
+    let mut nodes = TestNode::create_network(ctx.genesis.clone(), 3, None, None, None, None)
+        .await
+        .expect("the network starts");
+    let cap = nodes[0].casper.casper_shard_conf().max_phlo_limit;
+    let key = nodes[0]
+        .validator_id_opt
+        .as_ref()
+        .expect("the proposer is a validator")
+        .private_key
+        .clone();
+
+    let block_with_wrong_post_state = |block: &BlockMessage| {
+        let mut forged = block.clone();
+        forged.body.state.post_state_hash = Bytes::from(vec![7u8; 32]);
+        resign_block(&forged, &key)
+    };
+    let time_stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock is after the epoch")
+        .as_millis() as i64;
+    let offer_with_limit = |time_stamp: i64, phlo_limit: i64| {
+        OfferedDeploy::from_proto(construct_deploy::owner_offer_limited(
+            &ctx.genesis.genesis_vaults[0],
+            time_stamp,
+            "Nil".to_string(),
+            0,
+            ctx.shard_id.clone(),
+            u64::try_from(phlo_limit).expect("the limit is not negative"),
+        ))
+    };
+
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P3): the protocol-6
+    // proposer packages an offer only within the demand cap (v6/propose.rs `select_envelopes`;
+    // resource_policy.rs DEFAULT_DEMAND_CAP is below the test cap of 100,000,000), so the control
+    // offer signs the demand cap, which is also within the test cap. A protocol-6 node does not
+    // replay a block: the structural check refuses a block whose state hashes are not the attested
+    // root (v6/validity.rs) as InvalidFormat, and it runs after the cap check
+    // (validation_dispatcher.rs `validate_contents`). It was:
+    // let within_cap = nodes[0]
+    //     .create_block_unsafe(&[offer_with_limit(time_stamp, cap)])
+    //     .await
+    //     .expect("the proposer creates the block within the cap");
+    // let status = nodes[1]
+    //     .process_block(block_with_wrong_post_state(&within_cap))
+    //     .await
+    //     .expect("the peer processes the block within the cap");
+    // assert_eq!(
+    //     status,
+    //     Either::Left(BlockError::Invalid(InvalidBlock::InvalidTransaction)),
+    //     "replay rejects the wrong post-state of a block within the cap"
+    // );
+    let within_cap = nodes[0]
+        .create_block_unsafe(&[offer_with_limit(
+            time_stamp,
+            casper::rust::v6::resource_policy::DEFAULT_DEMAND_CAP,
+        )])
+        .await
+        .expect("the proposer creates the block within the cap");
+    let status = nodes[1]
+        .process_block(block_with_wrong_post_state(&within_cap))
+        .await
+        .expect("the peer processes the block within the cap");
+    assert_eq!(
+        status,
+        Either::Left(BlockError::Invalid(InvalidBlock::InvalidFormat)),
+        "the structural check refuses the wrong post-state of a block within the cap"
+    );
+
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P3): the proposer
+    // that skipped admission is modeled by the engine's empty block with the offer above the cap
+    // ordered in it and signed again (slashing/integration_helpers.rs `propose_with_block_mutation`),
+    // because the protocol-6 proposer does not package it. It was:
+    // nodes[0]
+    //     .deploy_storage
+    //     .add_envelopes(std::slice::from_ref(&above.envelope))
+    //     .expect("the pool stores the offer");
+    // let above_cap = nodes[0]
+    //     .create_block_unsafe(&Vec::<OfferedDeploy>::new())
+    //     .await
+    //     .expect("the proposer creates the block above the cap");
+    let above = offer_with_limit(time_stamp + 1, cap + 1);
+    let above_cap = crate::slashing::integration_helpers::propose_with_block_mutation(
+        &mut nodes[0],
+        vec![above],
+        |_| {},
+    )
+    .await
+    .expect("the proposer creates the block above the cap");
+    assert!(
+        above_cap
+            .body
+            .deploys
+            .iter()
+            .any(|deploy| deploy.phlo_limit() > cap),
+        "the forged block must carry the deploy above the cap"
+    );
+    let status = nodes[2]
+        .process_block(block_with_wrong_post_state(&above_cap))
+        .await
+        .expect("the peer processes the block above the cap");
+    assert_eq!(
+        status,
+        Either::Left(BlockError::Invalid(InvalidBlock::ExcessivePhloLimit)),
+        "the cap is judged before replay"
+    );
 }
 
 #[tokio::test]
@@ -1818,6 +2179,7 @@ async fn build_block_with_invalid_justification(
         extra_bytes: Bytes::new(),
         applied_from_scope: vec![],
         merge_base: Bytes::new(),
+        v6: None,
     };
 
     let serialized_justifications = vec![Justification {
@@ -1855,4 +2217,55 @@ async fn build_block_with_invalid_justification(
 
     let validator_id = nodes[1].validator_id_opt.as_ref().unwrap();
     validator_id.sign_block(&block_that_points_to_invalid_block)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proposal_and_peer_validation_run_off_the_async_workers() {
+    let ctx = TestContext::new().await;
+    let mut nodes = TestNode::create_network(ctx.genesis.clone(), 2, None, None, None, None)
+        .await
+        .unwrap();
+
+    let deploy_a =
+        construct_deploy::basic_deploy_data(1, None, Some(ctx.shard_id.clone())).unwrap();
+    let block_a = TestNode::publish_block_at_index(&mut nodes, 0, &[deploy_a])
+        .await
+        .unwrap();
+    let deploy_b =
+        construct_deploy::basic_deploy_data(2, None, Some(ctx.shard_id.clone())).unwrap();
+    let block_b = TestNode::publish_block_at_index(&mut nodes, 1, &[deploy_b])
+        .await
+        .unwrap();
+    {
+        let (left, right) = nodes.split_at_mut(1);
+        right[0].sync_with_one(&mut left[0]).await.unwrap();
+        left[0].sync_with_one(&mut right[0]).await.unwrap();
+    }
+
+    for node in &nodes {
+        let dag = node.casper.block_dag().await.unwrap();
+        assert!(dag.contains(&block_a.block_hash).unwrap());
+        assert!(dag.contains(&block_b.block_hash).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn a_legacy_shard_refuses_a_block_that_carries_a_v6_body() {
+    let ctx = TestContext::new().await;
+    let mut node = TestNode::standalone(ctx.genesis.clone()).await.unwrap();
+    let deploy = construct_deploy::basic_deploy_data(0, None, Some(ctx.shard_id.clone())).unwrap();
+    let block = node.create_block_unsafe(&[deploy]).await.unwrap();
+    let validator = node.validator_id_opt.clone().expect("a validator identity");
+
+    let mut carrying = block.clone();
+    carrying.body.v6 = Some(models::rust::casper::protocol::casper_message::V6Body::default());
+    let carrying = validator.sign_block(&carrying);
+    assert_ne!(carrying.block_hash, block.block_hash);
+    assert_eq!(
+        node.process_block(carrying).await.unwrap(),
+        Either::Left(BlockError::Invalid(InvalidBlock::InvalidFormat))
+    );
+
+    let status = node.process_block(block).await.unwrap();
+    assert!(matches!(status, Either::Right(_)), "{status:?}");
 }

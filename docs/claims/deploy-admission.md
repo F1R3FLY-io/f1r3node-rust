@@ -45,6 +45,13 @@ A deploy that no block carries settles `Expired` past its window end plus the ci
 Admission never reopens a row behind a terminal record.
 Rows persist across restart.
 
+An Expired verdict rests on premise P-late, which this claim records.
+Once the verdict basis is above the bound, no carrier outside the closure of the basis enters the closure of a later LFB.
+Equivalently, every carrier that this node does not yet hold has a height of at most `valid_after` plus the deploy lifespan.
+Validation bounds the floor of a carrier, not its height (`Validate::transaction_expiration`), so validation does not establish the premise.
+On protocol 6 the register reads the first persisted status of each envelope, and it never writes Expired for an envelope with an Included status.
+`formal/rocq/finalized_floor/theories/SettledStateWalk.v` proves both results without axioms (`status_never_expires_an_executed_deploy`, `expired_safe_under_p_late`), and `expired_unsafe_without_p_late` is the control without the premise (DR-142).
+
 The independent API submission limit is disabled by default and requires an explicit positive value.
 When enabled, HTTP and both gRPC services share this limit before decoding deploy bodies.
 Excess submissions receive the existing admission-busy response without waiting for a permit.

@@ -674,48 +674,55 @@
         "deprecated": false
       }
     },
-    "/deploy": {
+    "/deploy/offered": {
       "post": {
         "tags": ["rhovm"],
-        "description": "Request execution of a rholang term on the RhoVM.",
-        "externalDocs": {
-          "description": "DeployValidationSpec.scala",
-          "url": "https://github.com/rchain/rchain/blob/dev/casper/src/test/scala/coop/rchain/casper/util/DeployValidationSpec.scala"
-        },
-        "operationId": "postDeploy-body",
+        "description": "Submit an offered-funded deploy: the canonical base64 of its canonical DeployDataProto. This route and /v1/deploy/offered are the deploy routes of the node.",
+        "operationId": "postDeployOffered-body",
         "consumes": ["application/json"],
         "produces": ["application/json"],
         "parameters": [
           {
             "in": "body",
             "name": "request",
-            "description": "A DeployRequest consists of a DeployData plus a signature compouted over the protobuf serialization of the DeployData. The secp256k1 algorithm indicates DER format; secp256k1:eth indicates RS format.",
+            "description": "The offered-funded deploy as the HTTP API carries it.",
             "required": true,
             "schema": {
-              "$ref": "#/definitions/DeployRequest"
+              "$ref": "#/definitions/OfferedDeployRequest"
             }
           }
         ],
         "responses": {
-          "415": {"description": "Unsupported content type (invalid_request_body)", "schema": {"$ref": "#/definitions/ApiErrorResponse"}},
-          "422": {"description": "Invalid JSON field type or value, including deploy parameter names and values (invalid_request_body), or execution failure", "schema": {"$ref": "#/definitions/ApiErrorResponse"}},
-          "200": {
-            "description": "Success: request was correctly formatted and signed. Note that this does not indicate successful execution.\nUse the signature as deployId in /deploy/ to find the hash of the block in which this deploy was attempted and then GET /block/{hash} to find `DeployInfo` such as `systemDeployError`, `errored` and `cost`.\n",
-            "schema": {
-              "type": "string"
-            }
-          },
-          "400": {
-            "description": "Malformed JSON causes `invalid_request_body`. Invalid amounts after decoding, hexadecimal values, public keys, algorithms, and signatures cause `illegal_argument`. An invalid term causes `rholang_bad_term`. Admission failures cause `illegal_argument`: read-only node, shard ID mismatch, forbidden key, or phlo price below minimum. A closed validity window or a past expiration timestamp causes `deploy_expired`. A validity height beyond the admission horizon causes `invalid_deploy_window`.",
-            "schema": {"$ref": "#/definitions/ApiErrorResponse"},
-            "examples": {
-              "application/json": {"error": "illegal_argument", "message": "Invalid signature: the signature does not verify for this deployer and deploy data"}
-            }
-          },
-          "409": {"description": "Deploy is already known (duplicate_deploy)", "schema": {"$ref": "#/definitions/ApiErrorResponse"}},
-          "413": {"description": "Deploy record exceeds the configured pool byte limit (deploy_too_large)", "schema": {"$ref": "#/definitions/ApiErrorResponse"}},
-          "500": {"description": "Internal node failure, including unknown_error", "schema": {"$ref": "#/definitions/ApiErrorResponse"}},
-          "503": {"description": "Retry later: the deploy pool is at its record or byte limit (deploy_pool_busy), admission changed during its attempts or the submission limit is reached (deploy_admission_busy), or the node's validator is not bonded (validator_not_bonded)", "schema": {"$ref": "#/definitions/ApiErrorResponse"}}
+          "200": {"description": "Offered-funded deploy accepted", "schema": {"type": "string"}},
+          "400": {"description": "Malformed JSON causes `invalid_request_body`. An invalid offered-funded deploy, an inactive genesis policy, a read-only node, a phlo price below the minimum, or a phlo limit above `maxPhloLimit` causes `illegal_argument`. An invalid term causes `rholang_bad_term`. A closed validity window or a past expiration timestamp causes `deploy_expired`. A validity height beyond the admission horizon causes `invalid_deploy_window`.", "schema": {"$ref": "#/definitions/ApiErrorResponse"}},
+          "409": {"description": "Deploy is already known (`duplicate_deploy`)", "schema": {"$ref": "#/definitions/ApiErrorResponse"}},
+          "413": {"description": "Deploy record exceeds the configured pool byte limit (`deploy_too_large`)", "schema": {"$ref": "#/definitions/ApiErrorResponse"}},
+          "415": {"description": "Unsupported content type (`invalid_request_body`)", "schema": {"$ref": "#/definitions/ApiErrorResponse"}},
+          "422": {"description": "Invalid JSON field type or value (`invalid_request_body`)", "schema": {"$ref": "#/definitions/ApiErrorResponse"}},
+          "503": {"description": "Retry later: the deploy pool is at its record or byte limit (`deploy_pool_busy`), the submission limit is reached (`deploy_admission_busy`), or the node's validator is not bonded (`validator_not_bonded`)", "schema": {"$ref": "#/definitions/ApiErrorResponse"}}
+        },
+        "deprecated": false
+      }
+    },
+    "/deploy/offered/{deployId}/receipt": {
+      "get": {
+        "tags": ["rhovm"],
+        "description": "The status of an offered-funded deploy, with its receipt once a block executed it.",
+        "operationId": "getDeployOfferedReceipt-string",
+        "produces": ["application/json"],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployId",
+            "description": "Hex-encoded deploy ID (the deploy signature)",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {"description": "Offer status: `unknown`, `pending`, `rejected` (with the reason, pre-state root and block number), `ordered`, `notRetained`, or `executed` (with the receipt from the block record)", "schema": {"$ref": "#/definitions/OfferedReceiptResponse"}},
+          "400": {"description": "Deploy ID is empty or not hex (`invalid_hash`)", "schema": {"$ref": "#/definitions/ApiErrorResponse"}},
+          "500": {"description": "Node-side failure", "schema": {"$ref": "#/definitions/ApiErrorResponse"}}
         },
         "deprecated": false
       }
@@ -1276,42 +1283,6 @@
       },
       "description": "ExploreDeployRequest"
     },
-    "DeployData": {
-      "type": "object",
-      "required": [
-        "phloLimit",
-        "phloPrice",
-        "term",
-        "timestamp",
-        "validAfterBlockNumber"
-      ],
-      "properties": {
-        "timestamp": {
-          "type": "integer",
-          "description": "conventionally in milliseconds though not constrained by real time",
-          "format": "int64"
-        },
-        "term": {
-          "type": "string",
-          "format": "rholang"
-        },
-        "phloLimit": {
-          "type": "integer",
-          "description": "bound on computation to be paid for.",
-          "format": "int64"
-        },
-        "phloPrice": {
-          "type": "string",
-          "description": "Price in dust of each unit of computation, as a canonical decimal integer in [0, 2^256-1]. JSON numbers are rejected."
-        },
-        "validAfterBlockNumber": {
-          "type": "integer",
-          "description": "number of a recent block",
-          "format": "int64"
-        }
-      },
-      "description": "DeployData"
-    },
     "DeployInfo": {
       "type": "object",
       "properties": {
@@ -1411,39 +1382,83 @@
       },
       "description": "JustificationInfo"
     },
-    "DeployRequest": {
+    "OfferedDeployRequest": {
       "type": "object",
-      "required": ["data", "deployer", "sigAlgorithm", "signature"],
+      "required": ["deployDataProtoBase64"],
       "properties": {
-        "data": {
-          "$ref": "#/definitions/DeployData"
-        },
-        "deployer": {
+        "deployDataProtoBase64": {
           "type": "string",
-          "format": "public key"
-        },
-        "signature": {
-          "type": "string",
-          "format": "signature"
-        },
-        "sigAlgorithm": {
-          "type": "string",
-          "enum": ["secp256k1", "secp256k1:eth"]
+          "description": "The canonical base64 of the deploy's canonical DeployDataProto encoding"
         }
       },
-      "example": {
-        "data": {
-          "term": "new world in {\n  world!(\"Hello!\")\n}\n",
-          "timestamp": 1600740233668,
-          "phloPrice": "1",
-          "phloLimit": 250000,
-          "validAfterBlockNumber": 420299
+      "description": "OfferedDeployRequest"
+    },
+    "OfferedReceiptResponse": {
+      "type": "object",
+      "required": ["deployId", "status"],
+      "properties": {
+        "deployId": {
+          "type": "string"
         },
-        "sigAlgorithm": "secp256k1:eth",
-        "signature": "1f80ccdc2517d842e67b913f656357b3f7a54a3f7c993f6df98063417d0c680f72a666f2e8a6cb38d0591740adcbded9ad7449d26b6def78a0113e77124f96d41b",
-        "deployer": "043c9c39d032925384f25413d553e91c261555384589329595e9c6956055719b54839704948477e4f0d4743cfdf1635bd497fa44995cea1c5c75971cf779da11b0"
+        "status": {
+          "type": "string",
+          "enum": ["unknown", "pending", "rejected", "ordered", "notRetained", "executed"]
+        },
+        "blockHash": {
+          "type": "string",
+          "description": "null unless the status is ordered, notRetained or executed"
+        },
+        "rejection": {
+          "$ref": "#/definitions/OfferedRejectionJson"
+        },
+        "receipt": {
+          "$ref": "#/definitions/OfferedReceiptJson"
+        }
       },
-      "description": "DeployRequest"
+      "description": "OfferedReceiptResponse"
+    },
+    "OfferedRejectionJson": {
+      "type": "object",
+      "required": ["reason", "blockNumber"],
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "preStateRoot": {
+          "type": "string",
+          "description": "hex; null when the rejection names no pre-state root"
+        },
+        "blockNumber": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "description": "OfferedRejectionJson: present when the status is rejected"
+    },
+    "OfferedReceiptJson": {
+      "type": "object",
+      "required": ["outcome", "commPhlo", "computePhlo", "eventCount"],
+      "properties": {
+        "outcome": {
+          "type": "string"
+        },
+        "commPhlo": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "computePhlo": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "eventCount": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        }
+      },
+      "description": "OfferedReceiptJson: present when the status is executed"
     },
     "ExprBool": {
       "type": "object",

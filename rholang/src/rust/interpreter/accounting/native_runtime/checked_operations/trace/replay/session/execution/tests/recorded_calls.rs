@@ -11,12 +11,16 @@ use rspace_plus_plus::rspace::trace::event::{Event, IOEvent, Produce};
 use super::*;
 use crate::rust::interpreter::accounting::economic_failure::EvaluationFailureSummary;
 use crate::rust::interpreter::accounting::native_phlo_rules::NativeBoundSource;
+use crate::rust::interpreter::accounting::native_runtime::operation_sources::NativeOperationSource;
 use crate::rust::interpreter::accounting::native_runtime::tests::{
     priced_config_from, with_priced_contract_from,
 };
+use crate::rust::interpreter::accounting::native_runtime::{
+    NativeBudgetRecording, NativeOperationRecord,
+};
 // Added by G3 (DR-135, S3b H8): the forged replies of the plain-data tests.
 use crate::rust::interpreter::accounting::owner_funding::plain_data_tests::review_forgeries;
-use crate::rust::interpreter::grpc_client_service::{GrpcClientMockConfig, GrpcClientService};
+use crate::rust::interpreter::accounting::NativeReplayError;
 use crate::rust::interpreter::io::errors::FserrCode;
 use crate::rust::interpreter::io::response;
 use crate::rust::interpreter::openai_service::{OpenAIMockConfig, OpenAIService};
@@ -74,6 +78,9 @@ struct Run {
     used: u64,
     replay_used: Option<u64>,
     complete: bool,
+    /// Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended): the error of the
+    /// completion check of replay.
+    completion: Option<RSpaceError>,
     output: Vec<Par>,
     replay_output: Vec<Par>,
     /// The data of each channel of `Call::outs`, after play and after replay.
@@ -108,10 +115,9 @@ fn channel(name: &str) -> Par {
     models::rust::utils::new_gstring_par(name.to_owned(), Vec::new(), false)
 }
 
-fn services(openai: OpenAIService, grpc: GrpcClientService) -> ExternalServices {
+fn services(openai: OpenAIService) -> ExternalServices {
     let mut services = ExternalServices::noop();
     services.openai = Arc::new(tokio::sync::Mutex::new(openai));
-    services.grpc_client = grpc;
     services
 }
 
@@ -201,6 +207,13 @@ fn strip_records(log: &mut [Event]) {
 }
 
 async fn play_and_replay(call: Call<'_>, forge: impl FnOnce(&mut Vec<Event>)) -> Run {
+    play_and_replay_forged(call, |log, _, _| forge(log)).await
+}
+
+async fn play_and_replay_forged(
+    call: Call<'_>,
+    forge: impl FnOnce(&mut Vec<Event>, &mut NativeBudgetRecording, &mut Arc<[NativeOperationRecord]>),
+) -> Run {
     let funding = FundingFixture::default();
     let (weights, price, limit, source) = (funding.weights, funding.price, call.limit, call.source);
     let parsed = Compiler::source_to_adt(call.term).expect("the term parses");
@@ -235,11 +248,11 @@ async fn play_and_replay(call: Call<'_>, forge: impl FnOnce(&mut Vec<Event>)) ->
     let scope = budget.enter_comm_accounting_scope();
     let played = reducer.inj_with_observation(parsed.clone(), rand()).await;
     drop(scope);
-    let recording = budget
+    let mut recording = budget
         .native_budget_recording()
         .expect("a native recording")
         .expect("a native recording");
-    let operations = budget
+    let mut operations = budget
         .native_operation_recording()
         .expect("a native operation recording")
         .expect("a native operation recording");
@@ -249,7 +262,7 @@ async fn play_and_replay(call: Call<'_>, forge: impl FnOnce(&mut Vec<Event>)) ->
     }
     let mut log = play.create_soft_checkpoint().await.log;
     let records = records(&log);
-    forge(&mut log);
+    forge(&mut log, &mut recording, &mut operations);
     let trace = with_priced_contract_from(limit, limit, weights, price, source, |contract| {
         contract
             .expect("the limit is an admissible bound")
@@ -290,7 +303,11 @@ async fn play_and_replay(call: Call<'_>, forge: impl FnOnce(&mut Vec<Event>)) ->
     )
     .await
     .expect("native replay must complete");
-    let complete = environment.check_complete().await.is_ok();
+    // Changed by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended): the run keeps the
+    // error of the completion check. It was:
+    // let complete = environment.check_complete().await.is_ok();
+    let completion = environment.check_complete().await.err();
+    let complete = completion.is_none();
     let replay_used = environment.completed_usage().await.ok();
     let mut replay_outputs = Vec::with_capacity(call.outs.len());
     for name in &call.outs {
@@ -308,6 +325,8 @@ async fn play_and_replay(call: Call<'_>, forge: impl FnOnce(&mut Vec<Event>)) ->
         used: recording.used,
         replay_used,
         complete,
+        // Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended).
+        completion,
         output: outputs.concat(),
         replay_output: replay_outputs.concat(),
         outputs,
@@ -322,14 +341,12 @@ async fn play_and_replay(call: Call<'_>, forge: impl FnOnce(&mut Vec<Event>)) ->
 async fn native_replay_uses_the_recorded_reply_and_never_calls_the_service() {
     let run = play_and_replay(
         Call {
-            play: services(
-                OpenAIService::Mock(OpenAIMockConfig::single_completion("A")),
-                GrpcClientService::new_noop(),
-            ),
-            replay: services(
-                OpenAIService::Mock(OpenAIMockConfig::single_completion("B")),
-                GrpcClientService::new_noop(),
-            ),
+            play: services(OpenAIService::Mock(OpenAIMockConfig::single_completion(
+                "A",
+            ))),
+            replay: services(OpenAIService::Mock(OpenAIMockConfig::single_completion(
+                "B",
+            ))),
             ..Call::new(GPT4_TO_OUT)
         },
         |_| {},
@@ -341,35 +358,41 @@ async fn native_replay_uses_the_recorded_reply_and_never_calls_the_service() {
     run.assert_replay_agrees();
 }
 
-/// T1: a fire-and-forget call records its `Nil` reply. Only play reaches
-/// the gRPC client.
-#[tokio::test]
-async fn native_grpc_tell_reaches_the_client_in_play_only() {
-    let played_client = GrpcClientMockConfig::create("localhost", 50051);
-    let replayed_client = GrpcClientMockConfig::create("localhost", 50051);
-    let run = play_and_replay(
-        Call {
-            play: services(
-                OpenAIService::new_noop(),
-                GrpcClientService::new_mock(played_client.clone()),
-            ),
-            replay: services(
-                OpenAIService::new_noop(),
-                GrpcClientService::new_mock(replayed_client.clone()),
-            ),
-            ..Call::new(
-                r#"new tell(`rho:io:grpcTell`) in { tell!("localhost", 50051, "payload") }"#,
-            )
-        },
-        |_| {},
-    )
-    .await;
-    assert_eq!(run.played.0, Ok(()));
-    assert!(played_client.was_called());
-    assert!(!replayed_client.was_called());
-    assert_eq!(run.record(), vec![Par::default()]);
-    run.assert_replay_agrees();
-}
+// Changed by the ca-canary merge of 2026-11-25: dev 3eaa3df71 ("Remove
+// grpcTell so validators make no network calls for deploys") removed
+// `rho:io:grpcTell` and its client, so this test has no process to call. To
+// restore, restore the client with
+// `git show 3eaa3df71^:rholang/src/rust/interpreter/grpc_client_service.rs`
+// and the process with `git show 3eaa3df71^:rholang/src/rust/interpreter/system_processes.rs`.
+// /// T1: a fire-and-forget call records its `Nil` reply. Only play reaches
+// /// the gRPC client.
+// #[tokio::test]
+// async fn native_grpc_tell_reaches_the_client_in_play_only() {
+//     let played_client = GrpcClientMockConfig::create("localhost", 50051);
+//     let replayed_client = GrpcClientMockConfig::create("localhost", 50051);
+//     let run = play_and_replay(
+//         Call {
+//             play: services(
+//                 OpenAIService::new_noop(),
+//                 GrpcClientService::new_mock(played_client.clone()),
+//             ),
+//             replay: services(
+//                 OpenAIService::new_noop(),
+//                 GrpcClientService::new_mock(replayed_client.clone()),
+//             ),
+//             ..Call::new(
+//                 r#"new tell(`rho:io:grpcTell`) in { tell!("localhost", 50051, "payload") }"#,
+//             )
+//         },
+//         |_| {},
+//     )
+//     .await;
+//     assert_eq!(run.played.0, Ok(()));
+//     assert!(played_client.was_called());
+//     assert!(!replayed_client.was_called());
+//     assert_eq!(run.record(), vec![Par::default()]);
+//     run.assert_replay_agrees();
+// }
 
 /// T2: a service failure, a bad argument and an exhausted record room give
 /// paid `[false, code, message]` replies. They are recorded and replayed
@@ -378,10 +401,7 @@ async fn native_grpc_tell_reaches_the_client_in_play_only() {
 async fn native_failure_replies_are_recorded_and_replayed() {
     let failed = play_and_replay(
         Call {
-            play: services(
-                OpenAIService::Mock(OpenAIMockConfig::error_on_first_call()),
-                GrpcClientService::new_noop(),
-            ),
+            play: services(OpenAIService::Mock(OpenAIMockConfig::error_on_first_call())),
             ..Call::new(GPT4_TO_OUT)
         },
         |_| {},
@@ -389,10 +409,9 @@ async fn native_failure_replies_are_recorded_and_replayed() {
     .await;
     let bad_argument = play_and_replay(
         Call {
-            play: services(
-                OpenAIService::Mock(OpenAIMockConfig::single_completion("A")),
-                GrpcClientService::new_noop(),
-            ),
+            play: services(OpenAIService::Mock(OpenAIMockConfig::single_completion(
+                "A",
+            ))),
             ..Call::new(&GPT4_TO_OUT.replace(r#""hello""#, "42"))
         },
         |_| {},
@@ -401,10 +420,9 @@ async fn native_failure_replies_are_recorded_and_replayed() {
     let too_large = play_and_replay(
         Call {
             room: 0,
-            play: services(
-                OpenAIService::Mock(OpenAIMockConfig::single_completion("A")),
-                GrpcClientService::new_noop(),
-            ),
+            play: services(OpenAIService::Mock(OpenAIMockConfig::single_completion(
+                "A",
+            ))),
             ..Call::new(GPT4_TO_OUT)
         },
         |_| {},
@@ -460,10 +478,9 @@ async fn native_reply_past_the_signed_limit_keeps_its_record() {
         Call {
             limit: 5_000,
             source: NativeBoundSource::SignedLimit,
-            play: services(
-                OpenAIService::Mock(OpenAIMockConfig::single_completion(&reply)),
-                GrpcClientService::new_noop(),
-            ),
+            play: services(OpenAIService::Mock(OpenAIMockConfig::single_completion(
+                &reply,
+            ))),
             ..Call::new(GPT4_TO_OUT)
         },
         |_| {},
@@ -481,16 +498,12 @@ async fn native_reply_past_the_signed_limit_keeps_its_record() {
 /// failure, raised before the service is reached.
 #[tokio::test]
 async fn native_persistent_send_to_a_recorded_process_is_a_user_failure() {
-    let played_client = GrpcClientMockConfig::create("localhost", 50051);
     let run = play_and_replay(
         Call {
-            play: services(
-                OpenAIService::new_noop(),
-                GrpcClientService::new_mock(played_client.clone()),
-            ),
-            ..Call::new(
-                r#"new tell(`rho:io:grpcTell`) in { tell!!("localhost", 50051, "payload") }"#,
-            )
+            play: services(OpenAIService::Mock(OpenAIMockConfig::single_completion(
+                "A",
+            ))),
+            ..Call::new(r#"new gpt4(`rho:ai:gpt4`), ack in { gpt4!!("hello", *ack) }"#)
         },
         |_| {},
     )
@@ -505,7 +518,6 @@ async fn native_persistent_send_to_a_recorded_process_is_a_user_failure() {
     );
     assert!(run.played.1.contains(PhloFailure::User));
     assert!(run.played.1.permits_retained_charge());
-    assert!(!played_client.was_called());
     assert!(run.records.is_empty());
     run.assert_replay_agrees();
 }
@@ -559,10 +571,9 @@ async fn native_replay_rejects_a_record_on_an_unrecorded_call() {
 async fn native_replay_rejects_a_recorded_call_without_its_record() {
     let stripped = play_and_replay(
         Call {
-            play: services(
-                OpenAIService::Mock(OpenAIMockConfig::single_completion("A")),
-                GrpcClientService::new_noop(),
-            ),
+            play: services(OpenAIService::Mock(OpenAIMockConfig::single_completion(
+                "A",
+            ))),
             ..Call::new(GPT4_TO_OUT)
         },
         |log| strip_records(log),
@@ -590,10 +601,9 @@ async fn native_replay_rejects_a_recorded_call_without_its_record() {
 async fn native_replay_rejects_a_changed_recorded_reply() {
     let changed = play_and_replay(
         Call {
-            play: services(
-                OpenAIService::Mock(OpenAIMockConfig::single_completion("A")),
-                GrpcClientService::new_noop(),
-            ),
+            play: services(OpenAIService::Mock(OpenAIMockConfig::single_completion(
+                "A",
+            ))),
             ..Call::new(GPT4_TO_OUT)
         },
         |log| {
@@ -610,6 +620,83 @@ async fn native_replay_rejects_a_changed_recorded_reply() {
     let error = format!("{:?}", changed.replayed.0);
     assert!(error.contains("native replay stalled"), "{error}");
     assert!(!changed.complete, "a stalled replay is not complete");
+}
+
+/// Added by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended; a record that leaves out
+/// the last operation of a run, with its attempts and its event and with `used` re-totalled,
+/// replays to an incomplete session).
+#[tokio::test]
+async fn native_replay_of_a_record_that_leaves_out_an_operation_is_incomplete() {
+    let funding = FundingFixture::default();
+    let call = Call::new(r#"@"a"!(1) | @"b"!(2)"#);
+    let (limit, source) = (call.limit, call.source);
+    let run = play_and_replay_forged(call, |log, recording, operations| {
+        let (last, kept) = operations
+            .split_last()
+            .expect("the run journals its operations");
+        let (start, end) = (last.budget_start, last.budget_end);
+        let NativeOperationSource::Produce(left_out) = &last.source else {
+            panic!("the last row is a send: {:?}", last.source)
+        };
+        let left_out = left_out.hash;
+        assert_eq!(
+            end,
+            recording.attempts.len(),
+            "the last row holds the last attempts"
+        );
+        assert!(
+            kept.iter().all(|row| row.budget_end <= start),
+            "the kept rows hold none of the attempts of the last row"
+        );
+        let kept: Arc<[NativeOperationRecord]> = Arc::from(kept);
+        *operations = kept;
+        recording.attempts = Arc::from(&recording.attempts[..start]);
+        log.retain(|event| {
+            !matches!(
+                event,
+                Event::IoEvent(IOEvent::Produce(produce)) if produce.hash.0 == left_out
+            )
+        });
+        recording.used = with_priced_contract_from(
+            limit,
+            limit,
+            funding.weights,
+            funding.price,
+            source,
+            |contract| {
+                contract
+                    .expect("the limit is an admissible bound")
+                    .check_budget_trace(
+                        recording.session,
+                        Arc::clone(&recording.attempts),
+                        journal_limits().budget,
+                    )
+                    .expect("the kept attempts fold")
+                    .total()
+            },
+        );
+    })
+    .await;
+    assert_eq!(run.played.0, Ok(()));
+    let error = format!("{:?}", run.replayed.0);
+    assert!(
+        error.contains(&NativeReplayError::Source.to_string()),
+        "the replay meets the operation without a row: {error}"
+    );
+    // Changed by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended): the completion check
+    // fails with `Unrecorded`. It was:
+    // assert!(
+    //     !run.complete,
+    //     "a replay that meets an operation without a row is not complete: the replay gave {error}"
+    // );
+    assert_eq!(
+        run.completion,
+        Some(RSpaceError::InterpreterError(
+            NativeReplayError::Unrecorded.to_string()
+        )),
+        "a replay that meets an operation without a row fails its completion check with \
+         `Unrecorded`: the replay gave {error}"
+    );
 }
 
 proptest! {
@@ -651,7 +738,6 @@ proptest! {
                     outs: (0..calls).map(|index| format!("out{index}")).collect(),
                     play: services(
                         OpenAIService::Mock(OpenAIMockConfig::single_completion(&text)),
-                        GrpcClientService::new_noop(),
                     ),
                     ..Call::new(&term)
                 },
@@ -734,10 +820,9 @@ fn native_recorded_set_extends_dev_set() {
 async fn replay_with_forged_record(forged: &Par) -> Run {
     play_and_replay(
         Call {
-            play: services(
-                OpenAIService::Mock(OpenAIMockConfig::single_completion("A")),
-                GrpcClientService::new_noop(),
-            ),
+            play: services(OpenAIService::Mock(OpenAIMockConfig::single_completion(
+                "A",
+            ))),
             ..Call::new(GPT4_TO_OUT)
         },
         |log| forge_record(log, vec![forged.encode_to_vec()]),

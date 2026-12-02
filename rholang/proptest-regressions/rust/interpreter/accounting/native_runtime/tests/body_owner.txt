@@ -1,0 +1,15 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7b66d700d48febd0434631985b353fa723a19dd51aa2408db162e7a0be4c573a # shrinks to named_sender = false, price = 1
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 04cd2b493ce8d10342a2d2f0be87fc13f224e9afb86362e992abb619fc3ef07f # shrinks to named_sender = false, price = 1
+cc 46ca7f8e4a75c765d10c035c88f8c1ea546972c4007f4401ceb11c8330685a38 # shrinks to named_sender = false, price = 1

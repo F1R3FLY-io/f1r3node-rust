@@ -109,6 +109,43 @@ impl FundingFixture {
             .sum::<u64>()
     }
 
+    /// Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the charge of
+    /// `observation` with each region counted once, which the run bound counts: each region with
+    /// a leaf counts the weighted measurement once, and a Unit region counts nothing.
+    pub(super) fn once_charge(self, observation: &ByteObservation) -> u64 {
+        use models::rhoapi::cost_signature::Value;
+        let counted = observation
+            .authority
+            .regions
+            .iter()
+            .filter(|region| {
+                let mut pending = vec![region.signature.as_ref().unwrap()];
+                let mut leaves = 0_u64;
+                while let Some(signature) = pending.pop() {
+                    match signature.value.as_ref().unwrap() {
+                        Value::Unit(true) => {}
+                        Value::Ground(_) | Value::Quote(_) | Value::Name(_) => leaves += 1,
+                        Value::Compound(compound) => pending.extend(&compound.elements),
+                        other => panic!("unsupported test funding authority: {other:?}"),
+                    }
+                }
+                leaves > 0
+            })
+            .count() as u64;
+        let raw = observation.measurement.unwrap();
+        counted
+            * [
+                u64::from(observation.kind == AuthorityByteEventKind::Comm),
+                raw.introduction_bytes,
+                raw.transfer_bytes,
+                raw.trace_bytes,
+            ]
+            .into_iter()
+            .zip(self.weights)
+            .map(|(quantity, weight)| quantity * weight)
+            .sum::<u64>()
+    }
+
     pub(super) fn project(
         self,
         observations: &ByteObservationSnapshot,
@@ -159,6 +196,14 @@ impl FundingFixture {
         // (D1); the fixture keeps its u64 price and widens it. It was: `let ceilings =
         // vec![self.price; self.owners];`
         let ceilings = vec![U256::from_u64(self.price); self.owners];
+        // Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the run limit
+        // bounds the usage counted once, so the whole usage of the `owners`-leaf lane reaches at
+        // most `owners` times the limit (LocatedAuthoritySettlement.caller_run_total_work_bounded).
+        // The counted certificate compares the whole usage with its signed limit, so its limit is
+        // that bound; with one owner it is the run limit.
+        let limit = limit
+            .checked_mul(self.owners as u64)
+            .expect("the certificate limit of the fixture fits u64");
         let controls = check_phlo_controls(
             schedules[0].environment,
             // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the

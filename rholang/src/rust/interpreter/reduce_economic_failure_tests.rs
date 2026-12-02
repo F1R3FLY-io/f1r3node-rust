@@ -6,6 +6,7 @@ use super::*;
 use crate::rust::interpreter::accounting::costs::Cost;
 use crate::rust::interpreter::accounting::economic_failure::EvaluationFailureSummary;
 use crate::rust::interpreter::accounting::phlo_execution::PhloFailure;
+use crate::rust::interpreter::accounting::Sig;
 use crate::rust::interpreter::rho_runtime::RhoRuntime;
 use crate::rust::interpreter::test_utils::persistent_store_tester::create_test_space;
 use crate::rust::interpreter::test_utils::resources::with_runtime;
@@ -17,13 +18,24 @@ async fn native_signed_term_preserves_nil_execution() {
     let (_, reducer) =
         create_test_space::<RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>>()
             .await;
+    // Added by the ca-canary merge of 2026-11-25 (F:307): a seal may name only
+    // a signer of the running deployment, so the deployment signs with the
+    // ground of the term.
+    reducer
+        .metering
+        .budget()
+        .set_deploy_id_funded([1; 32], Sig::Ground(vec![1, 2, 3]))
+        .expect("a signed deployment");
     let term = CostSignedTerm {
         // Added by G3 (DR-135, S3b): a surface signed term.
-        held_price: None,
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:305). It was:
+        // held_price: None,
         body: Some(Par::default()),
         signature: Some(CostSignature {
             value: Some(CostSignatureValue::Ground(vec![1, 2, 3])),
         }),
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+        firing_limit: None,
     };
     // Changed by DR-132 (T6): the term runs in a per-call scope, as `inj` runs
     // it. The scheduler root is gone (D3-A).

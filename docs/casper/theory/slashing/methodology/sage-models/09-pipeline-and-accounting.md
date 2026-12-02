@@ -69,7 +69,9 @@ order is observationally independent in this configuration.
 | Record uniqueness                | T-4                                | `EquivocationDetector.tla` `Inv_RecordUniqueness` | `prop_t_4_record_uniqueness.rs`                                   |
 | Slash order independence         | (informal; covered by composition) | (model-checked)                                   | `prop_t_5_record_monotonicity.rs`                                 |
 | Parent-bond authorization        | T-9.13′                            | `AuthorizedSlashFlow.tla`                         | `slash_authorization_regressions`                                 |
-| Rejected-slash reissue           | T-9.13″                            | `AuthorizedSlashFlow.tla`, `SlashFlow.tla`        | `slash_recovery_spec`, `rejected_slash`                           |
+| Rejected-slash reissue           | T-9.13″                            | `AuthorizedSlashFlow.tla`, `SlashFlow.tla`        | `rejected_slash`                                                  |
+
+**Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-30).** The merge deletes `slash_recovery_spec` (`casper/tests/batch2/slash_recovery_spec.rs`): protocol 6 issues no slash deploy until B6 (`casper/src/rust/v6/slash.rs`). Restore the replaced row: `git show 14b867d52:docs/casper/theory/slashing/methodology/sage-models/09-pipeline-and-accounting.md | sed -n '72,72p'`.
 
 ## 5 · Related findings
 

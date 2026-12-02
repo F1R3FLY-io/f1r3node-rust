@@ -43,11 +43,9 @@ fn shard_conf(minimum: u64, version: i64, shard: &str) -> CasperShardConf {
     }
 }
 
-pub(in crate::rust::util::rholang::costacc) fn retained_record_context() -> AdoptedResourcePolicy {
-    policy(0, 6, "root")
-        .adopt(&shard_conf(0, 6, "root"))
-        .unwrap()
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1; window gate 4.1): `retained_record_context`,
+// whose only caller, prepaid_receipts/births/tests.rs, the change deletes. Restore:
+// git show 14b867d52:casper/src/rust/util/rholang/costacc/genesis_resource_policy/tests.rs | sed -n '46,50p'
 
 #[test]
 fn adoption_requires_the_authenticated_genesis_context() {
@@ -185,9 +183,21 @@ fn token_metadata_policy_getter_is_opt_in() {
     assert_eq!(historic.data.term, absent.data.term);
     assert!(!historic.data.term.contains("resourcePolicy"));
 
+    // Changed by the ca-canary merge of 2026-11-25 (row F2(a)): the getter
+    // returns the composite genesis policy, the default caps with the
+    // schedule. It was:
+    // let present =
+    //     standard_deploys::token_metadata_with_policy("F1R3", "REV", 8, "root", Some(&record));
+    // let encoded = hex::encode(record.encode().unwrap());
+    let shard_policy =
+        crate::rust::v6::resource_policy::ShardGenesisPolicy::with_default_caps(record);
     let present =
-        standard_deploys::token_metadata_with_policy("F1R3", "REV", 8, "root", Some(&record));
-    let encoded = hex::encode(record.encode().unwrap());
+        standard_deploys::token_metadata_with_policy("F1R3", "REV", 8, "root", Some(&shard_policy));
+    let encoded = hex::encode(
+        shard_policy
+            .encode()
+            .expect("the shard genesis policy encodes"),
+    );
     assert!(present.data.term.contains("resourcePolicy"));
     assert!(present
         .data

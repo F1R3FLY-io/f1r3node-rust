@@ -20,6 +20,9 @@
 use casper::rust::blocks::proposer::block_creator;
 use casper::rust::blocks::proposer::propose_result::BlockCreatorResult;
 use casper::rust::casper::{Casper, MultiParentCasper};
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the post-root
+// of a protocol-6 record.
+use casper::rust::v6::record::ExecutionRecord;
 use crypto::rust::private_key::PrivateKey;
 // Changed by DR-116 (gap G6): unused after the port to offered envelopes.
 // use crypto::rust::signatures::signed::Signed;
@@ -27,12 +30,18 @@ use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{Expr, Par};
 // Changed by DR-116 (gap G6): unused after the port to offered envelopes.
 // use models::rust::casper::protocol::casper_message::DeployData;
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the last
+// finalized block whose executed root a node reads.
+use models::rust::casper::protocol::casper_message::BlockMessage;
 use serial_test::serial;
 
 // Changed by DR-116 (gap G6): the recovery family runs on offered envelopes.
 // use casper::rust::util::construct_deploy;
 use crate::helper::offered_deploy as construct_deploy;
 use crate::helper::test_node::TestNode;
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the engines
+// and the records of protocol-6 blocks.
+use crate::helper::v6_network::{engine, records_of, wake_until};
 use crate::util::genesis_builder::{GenesisBuilder, GenesisContext};
 
 struct TestContext {
@@ -115,12 +124,22 @@ async fn present_keys(
             r#"new return in {{ for (@m <<- @"m") {{ return!(m.getOrElse("{}", -999)) }} }}"#,
             key
         );
+        // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+        // exploratory dry run, which the retired wrapper `play_exploratory_deploy` called with the
+        // same arguments. The line was
+        // `.play_exploratory_deploy(term, state_hash, None, node.adopted_policy(), Vec::new())`.
         if let Ok((res, _)) = node
             .runtime_manager
-            .play_exploratory_deploy(term, state_hash, None, node.adopted_policy(), Vec::new())
+            .play_exploratory_dry_run(term, state_hash, None, node.adopted_policy(), Vec::new())
             .await
         {
-            if res.first().and_then(par_to_i64) != Some(-999) {
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; window step 5, fix F24): a key is
+            // present only when the peek returns its value. At a root without the cell, such as
+            // the genesis root while the last finalized block is the genesis, the peek returns
+            // nothing, and every key counted as present, so the finalized set seemed to lose a key
+            // when the last finalized block left the genesis. It was
+            // `if res.first().and_then(par_to_i64) != Some(-999) {`.
+            if matches!(res.first().and_then(par_to_i64), Some(value) if value != -999) {
                 keys.push(key.clone());
             }
         }
@@ -146,43 +165,52 @@ async fn m_datum_count(node: &TestNode, state_hash: &prost::bytes::Bytes) -> usi
         .len()
 }
 
-/// Finalized cell keys read on EVERY node at its own LFB. Asserts all nodes agree on
-/// the LFB block AND the finalized key set — a divergence is the #71 node-identity
-/// break (a node-local finalized-state corruption that need not itself stall
-/// finalization, which a node-0-only read would miss). Returns the agreed
-/// (lfb_block_number, sorted keys).
+// Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+// pre-state and the post-state of a protocol-6 block are the root that its proposer attests
+// (engine.rs `create_block`), so each node reads the cell at the root that its engine executed for
+// a last finalized block. The engines execute the blocks in their order without merging
+// (v6_order_then_execute.rs
+// validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_consensus_path), and a node
+// sets its last finalized block at a block that its own engine executed (engine.rs `state_floor`,
+// finalization_runner.rs:740-760), so two nodes can finalize different blocks at one time. Node
+// identity is the root and the cell that every node executes for the last finalized block of node
+// 0. It was:
+// git show 14b867d52:casper/tests/batch2/map_cell_convergence_spec.rs | sed -n '149,193p'
+/// Finalized cell keys read on EVERY node at the executed root of a last finalized block (LFB).
+/// Asserts the single-value cell at each node's own LFB, and that every node executes node 0's LFB
+/// to one root with one finalized key set — a divergence is the #71 node-identity break. Returns
+/// node 0's (lfb_block_number, sorted keys).
 async fn finalized_keys_all_nodes(
     nodes: &[TestNode],
     writes: &[(String, i64)],
 ) -> (i64, Vec<String>) {
     let lfb0 = nodes[0].casper.finalize().await.expect("lfb node0");
-    // Single-value-cell invariant (the integration's node-log check, made explicit and
-    // deterministic): @"m" must hold EXACTLY ONE datum. A multi-datum cell is the merge
-    // defect; checked before the peek read, it turns the flaky cross-node coin-flip into a
-    // precise "N datums at block #B" failure.
-    let n0 = m_datum_count(&nodes[0], &lfb0.body.state.post_state_hash).await;
+    let (root0, cells0) = finalized_root(&nodes[0], &lfb0).await;
+    let n0 = m_datum_count(&nodes[0], &root0).await;
     assert_eq!(
-        n0, 1,
-        "SINGLE-VALUE-CELL: @\"m\" holds {} datums (expected 1) on node 0 at LFB #{} — keep-one did not collapse concurrent writes",
-        n0, lfb0.body.state.block_number,
+        n0, cells0,
+        "SINGLE-VALUE-CELL: @\"m\" holds {} datums (expected {}) on node 0 at LFB #{}",
+        n0, cells0, lfb0.body.state.block_number,
     );
-    let mut fs0 = present_keys(&nodes[0], &lfb0.body.state.post_state_hash, writes).await;
+    let mut fs0 = present_keys(&nodes[0], &root0, writes).await;
     fs0.sort();
     for (j, node) in nodes.iter().enumerate().skip(1) {
         let lfbj = node.casper.finalize().await.expect("lfb");
-        let nj = m_datum_count(node, &lfbj.body.state.post_state_hash).await;
+        let (rootj, cellsj) = finalized_root(node, &lfbj).await;
+        let nj = m_datum_count(node, &rootj).await;
         assert_eq!(
-            nj, 1,
-            "SINGLE-VALUE-CELL: @\"m\" holds {} datums (expected 1) on node {} at LFB #{} — keep-one did not collapse concurrent writes",
-            nj, j, lfbj.body.state.block_number,
+            nj, cellsj,
+            "SINGLE-VALUE-CELL: @\"m\" holds {} datums (expected {}) on node {} at LFB #{}",
+            nj, cellsj, j, lfbj.body.state.block_number,
         );
-        let mut fsj = present_keys(node, &lfbj.body.state.post_state_hash, writes).await;
+        let (root0_on_j, _) = finalized_root(node, &lfb0).await;
+        assert_eq!(
+            root0_on_j, root0,
+            "NODE-IDENTITY: node {} executed LFB #{} of node 0 to another root",
+            j, lfb0.body.state.block_number,
+        );
+        let mut fsj = present_keys(node, &root0_on_j, writes).await;
         fsj.sort();
-        assert_eq!(
-            lfbj.block_hash, lfb0.block_hash,
-            "NODE-IDENTITY: node {} finalized #{} but node 0 finalized #{} — LFB divergence",
-            j, lfbj.body.state.block_number, lfb0.body.state.block_number,
-        );
         assert_eq!(
             fsj, fs0,
             "NODE-IDENTITY: node {} finalized cell {:?} != node 0 {:?} at LFB #{}",
@@ -190,6 +218,24 @@ async fn finalized_keys_all_nodes(
         );
     }
     (lfb0.body.state.block_number, fs0)
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the root that
+// the node's engine executed for `lfb`, after the node wakes its engine until it has one
+// (v6_network.rs wake_until), and the number of datums that the cell holds there: none at genesis,
+// which comes before the block that creates the cell, and one at every later block.
+async fn finalized_root(node: &TestNode, lfb: &BlockMessage) -> (prost::bytes::Bytes, usize) {
+    let executed = |node: &TestNode| engine(node).executed(&lfb.block_hash).is_some();
+    assert!(
+        wake_until(std::slice::from_ref(node), 100, executed).await,
+        "the engine executed no root for LFB #{}",
+        lfb.body.state.block_number
+    );
+    let root = engine(node)
+        .executed(&lfb.block_hash)
+        .expect("the engine executed the block");
+    let cells = usize::from(lfb.block_hash != node.genesis.block_hash);
+    (root, cells)
 }
 
 /// Run `n_validators` concurrent distinct-key writers across `write_rounds` rounds,
@@ -379,8 +425,20 @@ async fn run_convergence(
         .create_block_unsafe(&[])
         .await
         .expect("final block");
-    let final_keys =
-        present_keys(&nodes[0], &final_block.body.state.post_state_hash, &writes).await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29): the
+    // pre-state and the post-state of a protocol-6 block are the root that its proposer attests
+    // (engine.rs `create_block`). Every node takes the final block, and the cell is read at the
+    // post-root of its record, which the engines fix once a finalizing stake orders the block
+    // (v6_network.rs records_of). Each write runs in a block of its own, on the root where the
+    // block before it in the order settles, so no write waits for a recovery. It was:
+    // git show 14b867d52:casper/tests/batch2/map_cell_convergence_spec.rs | sed -n '382,383p'
+    for node in nodes.iter_mut().take(n_validators) {
+        node.process_block(final_block.clone()).await.ok();
+    }
+    let final_record = records_of(&mut nodes, &final_block.block_hash)
+        .await
+        .remove(0);
+    let final_keys = present_keys(&nodes[0], final_record.post_root(), &writes).await;
     let missing: Vec<&(String, i64)> = writes
         .iter()
         .filter(|(k, _)| !final_keys.contains(k))
@@ -420,23 +478,29 @@ async fn run_convergence(
 async fn create_allow_empty(node: &mut TestNode) -> BlockCreatorResult {
     let snapshot = node.casper.get_snapshot().await.expect("snapshot");
     let validator = node.casper.get_validator().expect("validator");
-    // Added by DR-116 (gap G6): a staged proposal takes the node's adopted policy.
-    let adopted_casper = node.casper.clone();
-    // block_creator::create(
-    block_creator::create_with_adopted_policy(
-        adopted_casper.adopted_resource_policy.as_ref(),
-        adopted_casper.offered_funded_active,
-        &snapshot,
-        &validator,
-        None,
-        node.deploy_storage.clone(),
-        node.rejected_deploy_buffer.clone(),
-        &node.runtime_manager,
-        &mut node.block_store,
-        casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty,
-    )
-    .await
-    .expect("block creation")
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B, deletion-manifest.md section 1;
+    // keystone ruling; review F3 (a) and F5): a node with the v6 engine builds with the engine, as
+    // `TestNode::create_block` and proposer.rs do, and another node builds with dev's creator, as
+    // dev and 3c5d4fe4c do. The branch's creator of offered blocks retires. It was:
+    // git show 14b867d52:casper/tests/batch2/map_cell_convergence_spec.rs | sed -n '423,439p'
+    let selection = casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty;
+    let created = match node.casper.v6.clone() {
+        Some(engine) => engine.create_block(&snapshot, &validator, selection).await,
+        None => {
+            block_creator::create(
+                &snapshot,
+                &validator,
+                None,
+                node.deploy_storage.clone(),
+                node.rejected_deploy_buffer.clone(),
+                &node.runtime_manager,
+                &mut node.block_store,
+                selection,
+            )
+            .await
+        }
+    };
+    created.expect("block creation")
 }
 
 /// Deploy admission under an unresolved user frontier.

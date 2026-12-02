@@ -1,0 +1,97 @@
+' Where the bound of a firing comes from, and how `firing_plan` builds the plan
+' (DR-140 items 2 to 6). The normalizer keeps a declared limit. The writer's
+' run fills each seal that declares none with its signed phloLimit. The reducer
+' copies the limit of a signed term into its region, and an implicit seal takes
+' the limit of the owner's innermost region or the signed phloLimit. At a COMM,
+' `firing_plan` decides whether a firing exists, and gives its bound, its payer
+' and its holders.
+'
+' Source of truth: docs/casper/theory/cost-accounting-impl/firing-declared-limit.md
+' Palette: the writer's deployment = supply blue · the reducer and its regions =
+'   process lilac · firing_plan at the COMM = control amber · the plan = pool green ·
+'   no firing = note grey
+' Render:  ./render.sh firing-limit-plan.puml
+
+@startuml firing-limit-plan
+!include palette.iuml
+$ca_base_skin()
+skinparam ActivityBorderColor #333333
+skinparam ActivityDiamondBorderColor #333333
+skinparam ArrowColor $ca_neutral
+skinparam SwimlaneBorderColor #666666
+skinparam maxMessageSize 300
+title Where the bound of a firing comes from (DR-140 items 2 to 6)
+
+|$ca_supply|The writer's deployment|
+start
+:the normalizer reads a seal <latex>\{P\}[s \,;\, n]</latex>
+or a seal <latex>\{P\}[s]</latex> with no limit (item 2);
+if (the seal declares a limit <latex>n</latex>?) then (yes)
+  :keep it: CostSignedTerm.firing_limit = <latex>n</latex>; <<$ca_supply>>
+else (no)
+  :fill_firing_limits(term, writer's signed phloLimit)
+  play: inj_attempt_inner · replay: NativeReplayEnvironment::evaluate
+  (the estimate fills u64::MAX, the gate fills the signed limit); <<$ca_supply>>
+endif
+
+|$ca_process|The reducer and its regions|
+:eval_cost_signed_term copies the limit of the term
+into the region that it opens (item 4);
+:an implicit seal takes implicit_firing_limit():
+the limit of the owner's innermost region,
+or the signed phloLimit at top level (decision 51);
+note right $ca_note_grey
+  Bind regions and token stacks take no limit (FX-21).
+  A system body opens its payer region with the
+  signed limit (R-1). A restored residue keeps it
+  (ResidueContext::with_firing_limit).
+end note
+:the stored continuation keeps its seal
+(TaggedContinuation.cost_authority);
+
+|$ca_control|firing_plan at the COMM|
+:a COMM matches the continuation;
+if (a ParBody whose seal has a signer\nthat is not a client and resolves to a purse set?) then (no)
+  :no firing: the body runs with no scope; <<$ca_note_grey>>
+  stop
+else (yes: the seal is gated)
+endif
+if (the body is solely one signed term,\nnot a stack body, whose signature\nresolves to a gated purse set?) then (yes: own seal)
+  :bound <latex>b</latex> = the limit of the own seal
+  payer = the purse set of the own seal; <<$ca_control>>
+else (no)
+  :bound <latex>b</latex> = the limit of the seal of the continuation
+  (the lowest limit of its non-Unit regions, rule B1)
+  payer = the purse set of that seal; <<$ca_control>>
+endif
+if (<latex>b</latex> is missing?) then (yes)
+  :no firing: only trusted code
+  that no deployment filled has such a seal; <<$ca_note_grey>>
+  stop
+else (no)
+endif
+:holders <latex>H</latex> = the owner of the continuation, the payer,
+and each gated owner that resolved_signatures finds in the body
+(a holder that appears twice keeps its highest price);
+:the FiringPlan: bound <latex>b</latex>, payer,
+and holders <latex>H</latex> in ascending custody order; <<$ca_pool>>
+stop
+
+legend bottom
+  |= colour |= meaning |
+  |<$ca_supply>| the deployment that writes the seal, and the fill of its limit |
+  |<$ca_process>| the reducer: the regions of signed terms and implicit seals |
+  |<$ca_control>| firing_plan, which the hold at the COMM and the scope at dispatch both call |
+  |<$ca_pool>| the plan of the firing |
+  |<$ca_note_grey>| a COMM that opens no firing |
+
+  |= name |= meaning |
+  | <latex>\{P\}[s \,;\, n]</latex> | the process <latex>P</latex> sealed by the signature <latex>s</latex> with the declared limit <latex>n</latex> phlo |
+  | writer's signed phloLimit | the phlo limit that the deployment that wrote the seal signed (F:365) |
+  | gated seal | a seal whose signer is not a client of the running envelope and resolves to a purse set |
+  | own seal | a body that is solely one signed term: the term seals itself |
+  | rule B1 | the limit of a seal over several regions is the lowest limit of its non-Unit regions |
+  | <latex>b</latex>, <latex>H</latex> | the bound of the firing in phlo, and its holders |
+endlegend
+
+@enduml

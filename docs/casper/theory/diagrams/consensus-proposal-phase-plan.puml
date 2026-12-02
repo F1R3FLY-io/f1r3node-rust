@@ -27,7 +27,9 @@ skinparam ActivityDiamondBorderColor #333333
 skinparam ActivityBarColor #555555
 ' Changed on 2026-10-20: the Phase 1 box now gives the status of 2026-10-20 (DR-134, DR-135).
 ' title Phased plan: Phase 0 to Phase 3 (status at HEAD e38ff0de8)
-title Phased plan: Phase 0 to Phase 3 (status on 2026-10-20)
+' Changed by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6): the labels mark the models that retired with their code, the title says so, and a legend row defines "retired". Restore: git show 14b867d52:docs/casper/theory/diagrams/consensus-proposal-phase-plan.puml. It was:
+' title Phased plan: Phase 0 to Phase 3 (status on 2026-10-20)
+title Phased plan: Phase 0 to Phase 3 (status on 2026-10-20; retirements of 2026-11-30 marked)
 
 start
 fork
@@ -47,12 +49,12 @@ fork again
   G2 several offers per block as an ordered batch executor,
   G3 installer funding (DR-68)
   ----
-  verify: SameBlockFundingGroups.tla with negative controls,
-  Rocq group lemmas, EndToEndAuthority.v extensions,
-  HeldCapacityGuard.v (committed),
+  verify: SameBlockFundingGroups.tla (retired) with negative controls,
+  Rocq group lemmas (retired), EndToEndAuthority.v extensions,
+  HeldCapacityGuard.v (committed, retired),
   G3: NativeOwnerRefusal.tla, HeldProvenance.tla, owner extensions
   of FundingSlotBootstrap, LocatedAuthoritySettlement and
-  SameBlockFundingGroups (TLA+ and Rocq)
+  SameBlockFundingGroups (TLA+ and Rocq, retired)
   meets, inside one block: (i) transaction boundaries,
   the P1 gate, E2 user alternatives, (iv) merge via signatures; <<$ca_gate>>
 fork again
@@ -62,8 +64,8 @@ fork again
   arbiter changes C1-C10), then the cost-cursor
   lock fix (pgmcp bug 11004, DR-119)
   ----
-  verify: V6MergeOrderedPass.v, V6MergeSerialization.tla,
-  FeeCursorBranchMerge.tla, each with negative controls
+  verify: V6MergeOrderedPass.v, V6MergeSerialization.tla (retired),
+  FeeCursorBranchMerge.tla (retired), each with negative controls
   meets: E1 merge logic in part, bounded merges on v6; <<$ca_surface>>
 end fork
 :**Prerequisite fix:** settlement log-channel continuations
@@ -123,6 +125,7 @@ legend bottom
   | D-1 option A, option B | A: order-then-execute with the parallel executor. B: the v6 merge rule with the parallel executor. |
   | S, M, L, XL | relative sizes: small, medium, large, extra large |
   | 2026-10-20 | the date of this status. The code citations of the proposal stay at HEAD e38ff0de8, its code basis. |
+  | retired | deleted with the code that it checked, by the ca-canary merge of 2026-11-30 (DR-139) |
   | v6 | protocol version 6, with cost accounting |
   | soak | a long load test of a network of validators |
   | A/A calibration | two runs of the same build that measure the noise |

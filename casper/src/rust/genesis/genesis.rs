@@ -20,6 +20,9 @@ use super::contracts::vault::Vault;
 use crate::rust::errors::CasperError;
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
+use crate::rust::v6::genesis_wallets::{genesis_lines, genesis_supply_of};
+use crate::rust::v6::hooks::{authority_addresses, genesis_authority};
+use crate::rust::v6::resource_policy::{ShardGenesisPolicy, PROTOCOL_V6};
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Genesis {
@@ -116,14 +119,37 @@ impl Genesis {
         native_token_decimals: u32,
         fs_bundle: &[super::contracts::fs_genesis::BundleEntry],
         consensus_fs_snapshot_cadence: Option<u64>,
-        resource_policy: Option<&models::rust::phlo_schedule::PhloGenesisPolicy>,
+        resource_policy: Option<&ShardGenesisPolicy>,
     ) -> Vec<Signed<DeployData>> {
         // Splits initial vaults creation in multiple deploys (batches)
         const BATCH_SIZE: usize = 100;
 
         // Create vault deploys only if vaults are not empty
         let mut vault_deploys = Vec::new();
-        if !vaults.is_empty() {
+        if resource_policy.is_some() {
+            let lines = genesis_lines(vaults).expect("wallets.txt is checked before genesis");
+            let batches: Vec<_> = lines.chunks(BATCH_SIZE).collect();
+            for (idx, batch) in batches.iter().enumerate() {
+                vault_deploys.push(standard_deploys::rev_stacks_generator(
+                    batch,
+                    timestamp + idx as i64,
+                    shard_id,
+                ));
+            }
+            let authority = genesis_authority(pos_params)
+                .expect("the hook authority is checked before genesis");
+            vault_deploys.push(standard_deploys::rev_hooks_generator(
+                authority.threshold(),
+                &authority_addresses(&authority),
+                timestamp + batches.len() as i64,
+                shard_id,
+            ));
+            vault_deploys.push(standard_deploys::rev_bonds_generator(
+                &pos_params.validators,
+                timestamp + batches.len() as i64 + 1,
+                shard_id,
+            ));
+        } else if !vaults.is_empty() {
             let batch_count = (vaults.len() + BATCH_SIZE - 1) / BATCH_SIZE;
             vault_deploys.reserve(batch_count);
 
@@ -154,8 +180,14 @@ impl Genesis {
         let non_negative_number = standard_deploys::non_negative_number(shard_id);
         let make_mint = standard_deploys::make_mint(shard_id);
         let auth_key = standard_deploys::auth_key(shard_id);
-        let system_vault = standard_deploys::system_vault(shard_id);
-        let multi_sig_system_vault = standard_deploys::multi_sig_system_vault(shard_id);
+        let v6 = resource_policy.is_some();
+        let system_vault = if v6 {
+            standard_deploys::system_vault_v6(shard_id)
+        } else {
+            standard_deploys::system_vault(shard_id)
+        };
+        let multi_sig_system_vault =
+            (!v6).then(|| standard_deploys::multi_sig_system_vault(shard_id));
         let stack = standard_deploys::stack(shard_id);
         let token_metadata = standard_deploys::token_metadata_with_policy(
             native_token_name,
@@ -164,7 +196,11 @@ impl Genesis {
             shard_id,
             resource_policy,
         );
-        let pos_generator = standard_deploys::pos_generator(pos_params, shard_id);
+        let pos_generator = if v6 {
+            standard_deploys::pos_v6_generator(pos_params, shard_id)
+        } else {
+            standard_deploys::pos_generator(pos_params, shard_id)
+        };
         // File I/O FIP MVP: shared-Fs model with empty static bundle +
         // no snapshot cadence.  Config-driven bundle / cadence
         // threading (fs_bundle / consensus_fs_snapshot_cadence on
@@ -191,7 +227,7 @@ impl Genesis {
         all_deploys.push(make_mint);
         all_deploys.push(auth_key);
         all_deploys.push(system_vault);
-        all_deploys.push(multi_sig_system_vault);
+        all_deploys.extend(multi_sig_system_vault);
         all_deploys.push(stack);
         all_deploys.push(token_metadata);
         all_deploys.extend(vault_deploys);
@@ -239,7 +275,7 @@ impl Genesis {
         native_token_decimals: u32,
         fs_bundle: &[super::contracts::fs_genesis::BundleEntry],
         consensus_fs_snapshot_cadence: Option<u64>,
-        resource_policy: Option<&models::rust::phlo_schedule::PhloGenesisPolicy>,
+        resource_policy: Option<&ShardGenesisPolicy>,
     ) -> Vec<Signed<DeployData>> {
         // Use hardcoded timestamp for backwards compatibility
         const BASE_TIMESTAMP: i64 = 1565818101792;
@@ -289,7 +325,7 @@ impl Genesis {
     pub async fn create_genesis_block_with_policy(
         runtime_manager: &RuntimeManager,
         genesis: &Genesis,
-        resource_policy: Option<&models::rust::phlo_schedule::PhloGenesisPolicy>,
+        resource_policy: Option<&ShardGenesisPolicy>,
     ) -> Result<BlockMessage, CasperError> {
         // Changed by DR-134 (DR-66 item 5): a genesis requires the active
         // offered-funded protocol-6 resource policy, checked before execution.
@@ -302,18 +338,33 @@ impl Genesis {
         //         )
         //         .map_err(|error| CasperError::RuntimeError(error.to_string()))?;
         // }
+        // Changed by the ca-canary merge of 2026-11-25 (row F2(a)): the policy is the
+        // composite shard policy. Its schedule passes the branch's checks above, and
+        // ca-canary's checks follow: protocol 6 (P1-03 D3), the caps, the genesis
+        // wallets, the hook authority and the supply.
         let policy = resource_policy
-            .filter(|policy| policy.offered_funded_v6_active())
+            .filter(|policy| policy.schedule.offered_funded_v6_active())
             .ok_or_else(
                 crate::rust::util::rholang::costacc::offered_only::protocol_6_genesis_required,
             )?;
+        if genesis.version != PROTOCOL_V6 {
+            return Err(CasperError::RuntimeError(format!(
+                "a shard resource policy needs a protocol {PROTOCOL_V6} genesis, not version {}",
+                genesis.version
+            )));
+        }
+        policy.caps.check().map_err(CasperError::RuntimeError)?;
         policy
+            .schedule
             .validate_context(
                 genesis.version,
                 &genesis.shard_id,
                 genesis.native_token_decimals,
             )
             .map_err(|error| CasperError::RuntimeError(error.to_string()))?;
+        genesis_lines(&genesis.vaults)?;
+        genesis_authority(&genesis.proof_of_stake)?;
+        genesis_supply_of(&genesis.vaults, &genesis.proof_of_stake)?;
         // Added by the dev merge of 2026-11-18 (DR-138): dev's cap on the
         // genesis wallets and bonds in total (class a, a fix), checked after
         // the branch's protocol-6 policy gate.
@@ -331,8 +382,11 @@ impl Genesis {
             resource_policy,
         );
 
+        // Changed by the ca-canary merge of 2026-11-25 (DR-139 items 3 and 7, P2-03): the genesis
+        // is protocol 6, so its runtime registers `rho:rev:wallet` for `SystemVaultV6.rho`. The
+        // line was `.compute_genesis(blessed_terms, genesis.timestamp, genesis.block_number)`.
         let (start_hash, state_hash, processed_deploys) = runtime_manager
-            .compute_genesis(blessed_terms, genesis.timestamp, genesis.block_number)
+            .compute_v6_genesis(blessed_terms, genesis.timestamp, genesis.block_number)
             .await?;
 
         let block_message =
@@ -383,6 +437,7 @@ impl Genesis {
             extra_bytes: Bytes::new(),
             applied_from_scope: Vec::new(),
             merge_base: Bytes::new(),
+            v6: None,
         };
 
         let header = proto_util::block_header(Vec::new(), genesis.version, genesis.timestamp);
@@ -460,6 +515,7 @@ mod tests {
             max_parent_depth: 1,
             deploy_lifespan: 1,
             min_phlo_price: (1).into(),
+            max_phlo_limit: 20_000_000,
             pos_multi_sig_public_keys: vec![hex::encode(
                 &*standard_deploys::POS_GENERATOR_PUB_KEY.bytes,
             )],

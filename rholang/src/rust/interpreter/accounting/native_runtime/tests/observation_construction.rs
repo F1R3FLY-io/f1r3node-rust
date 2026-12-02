@@ -551,7 +551,12 @@ async fn native_typed_replay_preserves_denied_comm_and_accepted_introduction_usa
                 .prepare_completion(NativeReplayOutcome::DeniedComm)
                 .unwrap()
                 .publish();
-            assert!(replay.reserve_current(source).is_err());
+            // Changed by the ca-canary merge of 2026-12-01 (DR-139 item 15, amended; the check of a
+            // completed slot): the test reads the slot state. A probe reservation of the completed
+            // slot is a live operation without a row, which marks the replay and fails the
+            // completion checks. It was:
+            // assert!(replay.reserve_current(source).is_err());
+            assert!(replay.slot_completed(0), "the only slot is completed");
         })
         .await;
         replay.check_complete().unwrap();
@@ -838,4 +843,196 @@ fn unmeasured_or_mismatched_introductions_fall_back_to_the_walk() {
     assert_eq!(recorded.event_id, walked.event_id);
     assert_eq!(recorded.authority, walked.authority);
     assert_eq!(recorded.measurement, walked.measurement);
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, identity (i)): the
+/// COMM of a datum and a continuation that each carry the one region `region`.
+fn sealed_comm(
+    region: &models::rhoapi::CostRegion,
+) -> (Par, ListParWithRandom, TaggedContinuation, COMM) {
+    let seal = CostAuthority {
+        regions: vec![region.clone()],
+    };
+    let (channel, mut data, mut continuation, _) = inputs(33);
+    data.cost_authority = Some(seal.clone());
+    continuation.cost_authority = Some(seal);
+    let producer = Produce::create(&channel, &data, false);
+    let comm = COMM {
+        consume: Consume::create(
+            &vec![channel.clone()],
+            &vec![BindPattern::default()],
+            &continuation,
+            false,
+        ),
+        produces: vec![producer.clone()],
+        peeks: Default::default(),
+        times_repeated: [(producer, 1)].into_iter().collect(),
+    };
+    (channel, data, continuation, comm)
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, identity (i)): identity
+/// (i) leaves the byte measurements equal (C2-3; the premise of the attribution models that the
+/// byte measures do not depend on the identity rule). A region of identity (i) and the entropy
+/// region of the same signature, price and firing limit have encodings of one length, so the
+/// produce introduction, the consume introduction and the COMM of a datum and a continuation that
+/// carry the region measure the same bytes under either identity. Each seal holds one region: two
+/// stacked regions of one signer merge under identity (i) and store one region (decision 5), so
+/// the test has no nested seal.
+#[test]
+fn origin_identity_leaves_the_byte_measurements_equal() {
+    let origin = [7_u8; 32];
+    let signatures = [
+        authority::sig_to_cost_signature(&Sig::Unit).expect("the Unit signature"),
+        authority(1).regions[0]
+            .signature
+            .clone()
+            .expect("a ground signature"),
+        authority(3).regions[0]
+            .signature
+            .clone()
+            .expect("a compound signature"),
+    ];
+    let measure = |region: &models::rhoapi::CostRegion| {
+        let (channel, data, continuation, comm) = sealed_comm(region);
+        let seal = data.cost_authority.clone().expect("the datum seal");
+        let channels = [channel.clone()];
+        let patterns = [BindPattern::default()];
+        let produce = build::produce_introduction(&comm.produces[0], &channel, &data, &seal)
+            .expect("the produce introduction is measured")
+            .measurement;
+        let consume =
+            build::consume_introduction(&comm.consume, &channels, &patterns, &continuation, &seal)
+                .expect("the consume introduction is measured")
+                .measurement;
+        let comm = build::comm(
+            &comm,
+            &continuation,
+            false,
+            &[(&data, false)],
+            &system_residue(),
+        )
+        .expect("the COMM is measured")
+        .measurement;
+        (produce, consume, comm)
+    };
+    for signature in &signatures {
+        for price in [U256::ZERO, U256::from_u64(11), U256::MAX] {
+            for firing_limit in [None, Some(0), Some(1_000_000), Some(u64::MAX)] {
+                let origin_region =
+                    authority::origin_cost_region(signature, &origin, price, firing_limit)
+                        .expect("an origin region");
+                let entropy_region = models::rhoapi::CostRegion {
+                    firing_limit,
+                    ..authority::priced_cost_region(signature, &[3; 64], 0, price)
+                        .expect("an entropy region")
+                };
+                assert_ne!(origin_region.instance_id, entropy_region.instance_id);
+                assert_eq!(origin_region.encoded_len(), entropy_region.encoded_len());
+                assert_eq!(
+                    measure(&origin_region),
+                    measure(&entropy_region),
+                    "{signature:?} {price:?} {firing_limit:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution, collapse (iii);
+/// decision 5): the own-origin regions of one owner in a COMM collapse to one region, the region of
+/// the continuation's seal when the owner has one there and else the region with the lowest
+/// identity. A Unit region, a compound region, an entropy region and a region of another origin
+/// stay, and the mask marks each region of the data seals that stays.
+#[test]
+fn collapse_iii_keeps_one_region_for_each_own_origin_owner() {
+    let origin = [7_u8; 32];
+    let price = U256::from_u64(11);
+    let key_ground = |byte: u8| {
+        Sig::Ground(crate::rust::interpreter::accounting::principal_ground_v61(
+            &[byte; 65],
+        ))
+    };
+    let signature = |sig: &Sig| authority::sig_to_cost_signature(sig).expect("a signature");
+    let owner = signature(&key_ground(4));
+    let other_owner = signature(&key_ground(5));
+    let compound = signature(&Sig::And(Box::new(key_ground(4)), Box::new(key_ground(5))));
+    let unit = signature(&Sig::Unit);
+    let at = |signature: &CostSignature, from: &[u8; 32], limit: Option<u64>| {
+        authority::origin_cost_region(signature, from, price, limit).expect("an origin region")
+    };
+    let continuation_region = at(&owner, &origin, None);
+    let entropy = models::rhoapi::CostRegion {
+        firing_limit: None,
+        ..authority::priced_cost_region(&owner, b"entropy", 0, price).expect("an entropy region")
+    };
+    let other_low = at(&other_owner, &origin, Some(9));
+    let other_high = at(&other_owner, &origin, None);
+    let (other_low, other_high) = match other_low.instance_id < other_high.instance_id {
+        true => (other_low, other_high),
+        false => (other_high, other_low),
+    };
+    let staying_data = [
+        at(&unit, &origin, None),
+        at(&compound, &origin, None),
+        entropy,
+        at(&owner, &[8; 32], None),
+        other_low.clone(),
+    ];
+    let collapsed_data = [
+        at(&owner, &origin, Some(1_000_000)),
+        at(&owner, &origin, Some(5)),
+        other_high.clone(),
+    ];
+    let mut continuation = continuation_with(4, 0);
+    continuation.cost_authority = Some(CostAuthority {
+        regions: vec![continuation_region.clone()],
+    });
+    let data: Vec<ListParWithRandom> = staying_data
+        .iter()
+        .chain(collapsed_data.iter())
+        .map(|region| ListParWithRandom {
+            random_state: vec![1; 8],
+            cost_authority: Some(CostAuthority {
+                regions: vec![region.clone()],
+            }),
+            ..Default::default()
+        })
+        .collect();
+    let pairs: Vec<(&ListParWithRandom, bool)> = data.iter().map(|datum| (datum, false)).collect();
+    let residue = authority::ResidueContext::new(&Sig::Unit, origin).expect("a context");
+    let (collapsed, mask) = build::comm_authority(&continuation, false, &pairs, [6; 32], &residue)
+        .expect("the COMM authority");
+    let mut expected: Vec<Vec<u8>> = staying_data
+        .iter()
+        .chain(std::iter::once(&continuation_region))
+        .map(|region| region.instance_id.clone())
+        .collect();
+    expected.sort();
+    let identities: Vec<Vec<u8>> = collapsed
+        .regions()
+        .iter()
+        .map(|region| region.instance_id.clone())
+        .collect();
+    assert_eq!(identities, expected);
+    for (position, region) in collapsed.regions().iter().enumerate() {
+        assert_eq!(
+            crate::rust::interpreter::accounting::byte_receipts::data_only_bit(&mask, position),
+            region.instance_id != continuation_region.instance_id,
+            "position {position}"
+        );
+    }
+    let (merged_without_collapse, _) = build::comm_authority(
+        &continuation,
+        false,
+        &pairs,
+        [6; 32],
+        &authority::ResidueContext::new(&Sig::Unit, [8; 32]).expect("a context"),
+    )
+    .expect("the COMM authority");
+    assert_eq!(
+        merged_without_collapse.regions().len(),
+        staying_data.len() + collapsed_data.len() + 1,
+        "under another deploy id no region is own-origin, so none collapses"
+    );
 }

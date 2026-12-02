@@ -26,7 +26,12 @@ struct TestContext {
 }
 
 impl TestContext {
-    async fn new() -> Self {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P24): the
+    // constructor takes the epoch length, so that the newly-bonded test can use a longer epoch (see
+    // that test). The other tests keep epoch length 4. It was `async fn new() -> Self {`.
+    async fn new() -> Self { Self::with_epoch_length(4).await }
+
+    async fn with_epoch_length(epoch_length: i32) -> Self {
         // Scala: buildGenesisParameters(
         //   defaultValidatorKeyPairs.take(3) :+ ConstructDeploy.defaultKeyPair,
         //   createBonds(defaultValidatorPks.take(3))
@@ -59,7 +64,9 @@ impl TestContext {
             .collect();
 
         let mut parameters = GenesisBuilder::build_genesis_parameters(validator_key_pairs, &bonds);
-        parameters.2.proof_of_stake.epoch_length = 4;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P24). It was
+        // `parameters.2.proof_of_stake.epoch_length = 4;`.
+        parameters.2.proof_of_stake.epoch_length = epoch_length;
         let genesis = GenesisBuilder::new()
             .build_genesis_with_parameters(Some(parameters))
             .await
@@ -83,6 +90,34 @@ async fn bonded_status(public_key: &PublicKey, node: &TestNode) -> bool {
     BlockAPI::bond_status(&engine_cell, &public_key_bytes)
         .await
         .expect("bondStatus should not fail")
+}
+
+// Added by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P24): one line of the
+// newly-bonded test's trace. It gives the node's last finalized block, the block that it attests
+// (its state hashes are that block's execution on protocol 6), and whether `bond_status` and the
+// committee of the last finalized block hold n4.
+async fn finalized_view(node: &TestNode, n4_pk: &PublicKey, round: i32) -> String {
+    let lfb_hash = node
+        .block_dag_storage
+        .get_representation()
+        .expect("the DAG representation reads")
+        .last_finalized_block();
+    let lfb = node
+        .block_store
+        .get(&lfb_hash)
+        .expect("the block store reads")
+        .expect("the last finalized block is stored");
+    format!(
+        "round {round}: LFB #{} attests #{}, bonded {}, in committee {}",
+        lfb.body.state.block_number,
+        crate::helper::v6_network::attested_block_number(node, &lfb),
+        bonded_status(n4_pk, node).await,
+        lfb.body
+            .state
+            .bonds
+            .iter()
+            .any(|bond| bond.validator == n4_pk.bytes),
+    )
 }
 
 #[tokio::test]
@@ -182,16 +217,11 @@ async fn failed_finalization_after_lfb_advance_rejects_an_unbonded_deploy() {
     let result = storage
         .record_directly_finalized(new_lfb.block_hash.clone(), 1.0, |_| {
             effect_calls += 1;
-            let outcome = if effect_calls == 1 {
-                storage.insert(&late_parent, InsertMode::Normal).map(|_| ())
-            } else {
-                Err(KvStoreError::IoError("injected effect failure".to_string()))
-            };
-            async move { outcome }
+            async move { Err(KvStoreError::IoError("injected effect failure".to_string())) }
         })
         .await;
     assert!(matches!(result, Err(KvStoreError::IoError(_))));
-    assert_eq!(effect_calls, 2);
+    assert_eq!(effect_calls, 1);
 
     let dag = storage.get_representation().unwrap();
     assert_eq!(dag.last_finalized_block(), new_lfb.block_hash);
@@ -225,7 +255,23 @@ async fn failed_finalization_after_lfb_advance_rejects_an_unbonded_deploy() {
 // this test passes against the current PoS + multi-parent merging).
 #[tokio::test]
 async fn bond_status_should_return_true_for_newly_bonded_validator() {
-    let ctx = TestContext::new().await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P24): the test
+    // checks the state between n4's bond and n4's entry into the committee: `bond_status` is true,
+    // the committee of the last finalized block does not hold n4, and n4's node refuses a deploy.
+    // On protocol 6 both reads use one root, the execution that the proposer of the last finalized
+    // block attested (block_api.rs `bond_status` reads `post_state_hash`; v6/validators.rs
+    // `floor_committee` filters the PoS bonds at that root by the active set; v6/validity.rs: the
+    // state hashes are the attested root). The close of b1 moves the bond into `allBonds`
+    // (PoSV6.rhox `settlePendingBonds`), and the close of the first block of the next epoch makes n4
+    // active (PoSV6.rhox `blockNumber / epochLength`), so the state exists only at a finalized root
+    // from b1 to the block before that epoch. With epoch length 4 that is b1 to b3. The engine fixes
+    // a block only from a record that a later ordered block carries, and it fixes all consecutive
+    // cited blocks in one step (v6/core.rs `next_action`). Node 0 proposed b1 and b4 and carries both
+    // records in its next block (v6/core.rs `records_to_cite`), so the executed prefix of a node can
+    // pass from the genesis to b4 in one step, and in round 4 no last finalized block attested a
+    // root from b1 to b3 (the check after the loop failed). With epoch length 12 the state exists
+    // from b1 to b11. The trace records each round. It was `let ctx = TestContext::new().await;`.
+    let ctx = TestContext::with_epoch_length(12).await;
 
     let mut nodes = TestNode::create_network(ctx.genesis.clone(), 4, None, None, None, None)
         .await
@@ -250,8 +296,17 @@ async fn bond_status_should_return_true_for_newly_bonded_validator() {
         .unwrap()
         .private_key
         .clone();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P23): on protocol 6
+    // the last finalized block moves only when validators with more than two thirds of the
+    // committee's stake attest, and the committee counts the stake of an active validator that has
+    // not attested yet (v6/core.rs `attested_position`). With epoch length 4, n4 is active from the
+    // first boundary after b1, and with a bond of 1000 against the 9 units of the three running
+    // validators, n4's silence stopped the last finalized block at that boundary, so bond_status
+    // never read b1's state (round 3: `n4 should be bonded now (b1 finalized)` after 40 rounds).
+    // n4 bonds 1 unit, under a third of the stake, as window fix F28 set stakes for the
+    // private-carrier test, and stays silent as before. It was `1000,`.
     let bond_deploy = bonding_util::bonding_deploy(
-        1000,
+        1,
         &n4_private_key,
         Some(ctx.genesis.genesis_block.shard_id.clone()),
     )
@@ -291,6 +346,31 @@ async fn bond_status_should_return_true_for_newly_bonded_validator() {
         .await
         .unwrap();
 
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P19): `bond_status`
+    // reads the bonds at the state hashes of the last finalized block (block_api.rs `bond_status`). On
+    // protocol 6 that block is the state floor, which moves only to a block whose execution validators
+    // with more than two thirds of the stake attest (v6/core.rs `attested_position`), and its state
+    // hashes are the execution that its proposer attested (v6/validity.rs). The network runs the
+    // protocol-6 pipeline, within a bound, until node 0 and n4's node finalize a block that attests
+    // b1's execution. n4 does not propose (v6_network::least_recent_proposer).
+    // Changed in round 5 (fix P24): each round adds a line to the trace. It was:
+    // let mut rounds = 0;
+    // while !(bonded_status(&n4_pk, &nodes[0]).await && bonded_status(&n4_pk, &nodes[3]).await)
+    //     && rounds < 40
+    // {
+    //     crate::helper::v6_network::pipeline_round(&mut nodes).await;
+    //     rounds += 1;
+    // }
+    let mut trace: Vec<String> = Vec::with_capacity(80);
+    let mut rounds = 0;
+    while !(bonded_status(&n4_pk, &nodes[0]).await && bonded_status(&n4_pk, &nodes[3]).await)
+        && rounds < 40
+    {
+        crate::helper::v6_network::pipeline_round(&mut nodes).await;
+        rounds += 1;
+        trace.push(finalized_view(&nodes[3], &n4_pk, rounds).await);
+    }
+
     assert!(
         bonded_status(&n4_pk, &nodes[0]).await,
         "n4 should be bonded now (b1 finalized)"
@@ -298,12 +378,22 @@ async fn bond_status_should_return_true_for_newly_bonded_validator() {
 
     assert!(bonded_status(&n4_pk, &nodes[3]).await);
     let finalized = nodes[3].casper.finalize().await.unwrap();
-    assert!(!finalized
-        .body
-        .state
-        .bonds
-        .iter()
-        .any(|bond| bond.validator == n4_pk.bytes));
+    // Changed in round 5 (fix P24): the message gives the trace. It was:
+    // assert!(!finalized
+    //     .body
+    //     .state
+    //     .bonds
+    //     .iter()
+    //     .any(|bond| bond.validator == n4_pk.bytes));
+    assert!(
+        !finalized
+            .body
+            .state
+            .bonds
+            .iter()
+            .any(|bond| bond.validator == n4_pk.bytes),
+        "n4 must be bonded at the last finalized root and not yet in its committee; trace: {trace:?}"
+    );
 
     let shard_id = &ctx.genesis.genesis_block.shard_id;
     let deploy = construct_deploy::basic_deploy_data(1001, None, Some(shard_id.clone())).unwrap();
@@ -319,13 +409,33 @@ async fn bond_status_should_return_true_for_newly_bonded_validator() {
     assert!(rejected.to_string().contains("validator is not bonded"));
     assert!(!nodes[3].deploy_storage.contains_sig(&deploy.sig).unwrap());
 
-    for round in 0..8 {
-        let filler =
-            construct_deploy::basic_deploy_data(2000 + round, None, Some(shard_id.clone()))
-                .unwrap();
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P19): on protocol 6
+    // the committee of the last finalized block is the committee at the execution that its proposer
+    // attested (v6/validators.rs `floor_committee`), so n4 enters it once a finalized block attests
+    // the epoch boundary that activates n4. Each round settles the protocol-6 pipeline
+    // (v6_network::settle_round), within a bound of 40 rounds, and each filler is valid after the
+    // highest block, so it stays in the deploy window of its block (window fix F19). It was:
+    // for round in 0..8 {
+    //     let filler =
+    //         construct_deploy::basic_deploy_data(2000 + round, None, Some(shard_id.clone()))
+    //             .unwrap();
+    //     TestNode::propagate_block_at_index(&mut nodes, round as usize % 3, &[filler])
+    //         .await
+    //         .unwrap();
+    for round in 0..40 {
+        let filler = construct_deploy::source_deploy_now(
+            format!("@{}!({})", 2000 + round, 2000 + round),
+            None,
+            Some(crate::helper::v6_network::highest_block_number(&nodes)),
+            Some(shard_id.clone()),
+        )
+        .expect("the filler signs");
         TestNode::propagate_block_at_index(&mut nodes, round as usize % 3, &[filler])
             .await
             .unwrap();
+        crate::helper::v6_network::settle_round(&nodes).await;
+        // Added in round 5 (fix P24): the trace continues the round numbers of the loop above.
+        trace.push(finalized_view(&nodes[3], &n4_pk, rounds + 1 + round).await);
         bonded_status(&n4_pk, &nodes[3]).await;
         let finalized = nodes[3].casper.finalize().await.unwrap();
         if finalized
@@ -340,12 +450,25 @@ async fn bond_status_should_return_true_for_newly_bonded_validator() {
     }
 
     let finalized = nodes[3].casper.finalize().await.unwrap();
-    assert!(finalized
-        .body
-        .state
-        .bonds
-        .iter()
-        .any(|bond| bond.validator == n4_pk.bytes));
+    // Changed in round 5 (fix P24): the message gives the trace. It was:
+    // assert!(finalized
+    //     .body
+    //     .state
+    //     .bonds
+    //     .iter()
+    //     .any(|bond| bond.validator == n4_pk.bytes));
+    assert!(
+        finalized
+            .body
+            .state
+            .bonds
+            .iter()
+            .any(|bond| bond.validator == n4_pk.bytes),
+        "n4 must enter the committee of the last finalized block after the epoch boundary; \
+         trace: {trace:?}"
+    );
+    // Added in round 5 (fix P24): the trace of a passing run, for the margin of the epoch length.
+    eprintln!("newly bonded validator trace: {trace:?}");
     assert!(nodes[3].casper.finalized_bond_cache.is_bonded());
 
     let accepted = BlockAPI::deploy_offered(

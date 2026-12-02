@@ -52,183 +52,86 @@ fn offered_rev_ceiling_includes_the_separate_fee() {
     assert!(offered(1, U256::MAX).rev_ceiling(U256::ONE).is_err());
 }
 
-// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the receipt amounts, the
-// funding-case amounts, the price and the REV amounts of the evidence are U256 token amounts made
-// from the same literals, and the retired version 0x0006_0003 is refused with its explicit
-// message (decision 4).
+// Retired by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections 1 and
+// 3.3; settled points; review F5): the test
+// `offered_processed_wire_preserves_signed_envelope_and_rejects_changed_cost` of the
+// evidence-bearing body, with its wallet receipt and evidence sections, which give way.
+// `an_ordered_body_entry_round_trips_without_evidence` (below) keeps its checks that survive: an
+// entry with a changed cost or with evidence does not decode, and the body path refuses the retired
+// authorization 0x0006_0003 with its message. Restore:
+// git show 14b867d52:models/src/rust/signed_phlo_deploy/offered_tests.rs | sed -n '55,245p'
+
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 4, note 30695 item 3): an ordered
+// protocol-6 body entry has one encoding, and an entry with a result needs evidence.
+// Changed by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections 1 and
+// 3.3; settled points; review F5 and F11): the evidence-bearing body gives way, so an entry with a
+// result, with evidence or with a log does not decode.
 #[test]
-fn offered_processed_wire_preserves_signed_envelope_and_rejects_changed_cost() {
+fn an_ordered_body_entry_round_trips_without_evidence() {
     use std::num::NonZeroUsize;
 
     use crate::rhoapi::PCost;
     use crate::rust::casper::protocol::casper_message::ProcessedUserDeploy;
     use crate::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy;
-    use crate::rust::cost_protocol_limits::offered_funded_v6_limits;
     use crate::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeLimits};
-    use crate::rust::native_cost_evidence::{
-        NativeCostEvidenceV1, NativeCostFailureClass, NativeFundingCaseSource, NativeFundingCaseV1,
-        NativeFundingObligation, NativePrepaidDeltaV1,
-    };
-    use crate::rust::native_wallet_receipt::{
-        NativeWalletReceiptLimits, NativeWalletReceiptRow, NativeWalletReceiptV1,
-    };
-    use crate::rust::phlo_wire::PhloWireLimits;
 
     let envelope_limits = DeployEnvelopeLimits {
         payload: limits(),
-        members: NonZeroUsize::new(4).unwrap(),
-    };
-    let evidence_limits = PhloWireLimits {
-        total_bytes: 4096,
-        field_bytes: 1024,
+        members: NonZeroUsize::new(4).expect("four members"),
     };
     let envelope = DeployEnvelope::from_proto(
-        OfferedFundedDeploy::to_proto(&signed_offer(10, amount(2))).unwrap(),
+        OfferedFundedDeploy::to_proto(&signed_offer(10, amount(2))).expect("an offered proto"),
         envelope_limits,
     )
-    .unwrap();
-    let commitment: [u8; 32] = envelope.identity().as_bytes().try_into().unwrap();
-    let wallet_receipt = NativeWalletReceiptV1 {
-        rows: vec![NativeWalletReceiptRow {
-            address: b"purse",
-            resource_rev: amount(14),
-            fee_rev: U256::ONE,
-            post_balance: amount(100),
-        }],
-        resource_rev: amount(14),
-        fee_rev: U256::ONE,
-    }
-    .encode(NativeWalletReceiptLimits {
-        wire: evidence_limits,
-        payers: 4,
-    })
-    .unwrap();
-    let section_limits = offered_funded_v6_limits();
-    let funding_case = NativeFundingCaseV1 {
-        sources: vec![NativeFundingCaseSource {
-            custody: b"purse",
-            capacity: amount(100),
-            exposure_limit: amount(100),
-            debit_limit: amount(100),
-            hold: amount(15),
-            debit: amount(15),
-            fee: U256::ONE,
-            refund: U256::ZERO,
-        }],
-        obligations: vec![NativeFundingObligation {
-            key: b"cost",
-            quantity: 1,
-            amount: amount(15),
-        }],
-        eligible: vec![vec![true]],
-        assignment: vec![vec![amount(15)]],
-        resource_next_cursor: Some(0),
-        fee_next_cursor: Some(0),
-        resource_unrestricted: true,
-        resource_restriction_witness: None,
-        possible_fee_payers: vec![true],
-    }
-    .encode(section_limits.funding_case)
-    .unwrap();
-    let prepaid_delta = NativePrepaidDeltaV1 {
-        draws: Vec::new(),
-        births: Vec::new(),
-        replacements: Vec::new(),
-    }
-    .encode(section_limits.prepaid_delta)
-    .unwrap();
-    let evidence_record = NativeCostEvidenceV1 {
-        wallet_settlement_log_events: 0,
-        envelope_commitment: commitment,
-        genesis_policy_commitment: [1; 32],
-        schedule_commitment: [2; 32],
-        original_funding_root: [3; 32],
-        settlement_runtime_root: [4; 32],
-        post_state_root: [5; 32],
-        phlo_used: 7,
-        fresh_phlo: 7,
-        retained_phlo: 0,
-        phlo_limit: 10,
-        phlo_price: amount(2),
-        fee_rev: U256::ONE,
-        // Added by G3 (DR-135, S7): no owner funding.
-        owner_phlo: 0,
-        owner_rev: U256::ZERO,
-        failure_class: NativeCostFailureClass::Success,
-        budget_recording: b"budget",
-        operation_journal: b"journal",
-        funding_case: &funding_case,
-        prepaid_delta: &prepaid_delta,
-        wallet_settlement: &wallet_receipt,
-    };
-    let evidence = evidence_record.encode(evidence_limits).unwrap();
-    let processed = OfferedProcessedDeploy::new(
-        envelope,
-        PCost { cost: 7 },
-        Vec::new(),
-        false,
-        evidence,
-        evidence_limits,
-    )
-    .unwrap();
-    let proto = processed.to_proto(evidence_limits).unwrap();
-    assert_eq!(
-        OfferedProcessedDeploy::from_proto(proto.clone(), envelope_limits, evidence_limits)
-            .unwrap(),
-        processed
-    );
-    let decoded = ProcessedUserDeploy::from_proto(proto.clone()).unwrap();
-    assert!(decoded.as_offered().is_some());
-    assert_eq!(decoded.identity_bytes(), processed.identity_bytes());
+    .expect("an offered envelope");
+    let ordered = OfferedProcessedDeploy::ordered(envelope).expect("an ordered entry");
+    assert!(ordered.is_ordered());
+    let proto = ordered.to_proto_verified();
+    assert_eq!(proto.native_cost_evidence, None);
+    assert_eq!(proto.cost, Some(PCost { cost: 0 }));
+    let decoded = ProcessedUserDeploy::from_proto(proto.clone()).expect("an ordered body entry");
+    assert_eq!(decoded.as_offered(), Some(&ordered));
     assert_eq!(decoded.to_proto(), proto);
-    let mut oversized = proto.clone();
-    oversized.native_cost_evidence =
-        Some(vec![0; offered_funded_v6_limits().evidence.total_bytes + 1].into());
-    assert!(ProcessedUserDeploy::from_proto(oversized).is_err());
-    let mut malformed_wallet = evidence_record.clone();
-    malformed_wallet.wallet_settlement = b"malformed";
-    let mut malformed = proto.clone();
-    malformed.native_cost_evidence = Some(malformed_wallet.encode(evidence_limits).unwrap().into());
-    assert!(ProcessedUserDeploy::from_proto(malformed).is_err());
-    let mut malformed_case = evidence_record.clone();
-    malformed_case.funding_case = b"malformed";
-    let mut malformed = proto.clone();
-    malformed.native_cost_evidence = Some(malformed_case.encode(evidence_limits).unwrap().into());
-    assert!(ProcessedUserDeploy::from_proto(malformed).is_err());
-    let mut malformed_delta = evidence_record.clone();
-    malformed_delta.prepaid_delta = b"malformed";
-    let mut malformed = proto.clone();
-    malformed.native_cost_evidence = Some(malformed_delta.encode(evidence_limits).unwrap().into());
-    assert!(ProcessedUserDeploy::from_proto(malformed).is_err());
-    let mismatched_wallet = NativeWalletReceiptV1 {
-        rows: vec![NativeWalletReceiptRow {
-            address: b"purse",
-            resource_rev: amount(13),
-            fee_rev: U256::ONE,
-            post_balance: amount(100),
-        }],
-        resource_rev: amount(13),
-        fee_rev: U256::ONE,
-    }
-    .encode(NativeWalletReceiptLimits {
-        wire: evidence_limits,
-        payers: 4,
-    })
-    .unwrap();
-    let mut mismatched_evidence = evidence_record;
-    mismatched_evidence.wallet_settlement = &mismatched_wallet;
-    let mut mismatched = proto.clone();
-    mismatched.native_cost_evidence =
-        Some(mismatched_evidence.encode(evidence_limits).unwrap().into());
-    assert!(ProcessedUserDeploy::from_proto(mismatched).is_err());
+    let mut empty_evidence = proto.clone();
+    empty_evidence.native_cost_evidence = Some(Vec::<u8>::new().into());
+    assert!(ProcessedUserDeploy::from_proto(empty_evidence).is_err());
+    let mut charged = proto.clone();
+    charged.cost = Some(PCost { cost: 7 });
+    assert!(ProcessedUserDeploy::from_proto(charged).is_err());
+    // Added by the ca-canary merge of 2026-11-28 (D.1 and D.3, deletion-manifest.md sections 1 and
+    // 3.3; settled points; review F5 and F11): ported from the retired test
+    // `offered_processed_wire_preserves_signed_envelope_and_rejects_changed_cost`. An entry with
+    // evidence or with a log does not decode, and the body path refuses the retired authorization
+    // 0x0006_0003 with its message.
+    let mut evidence_bearing = proto.clone();
+    evidence_bearing.native_cost_evidence = Some(vec![7; 64].into());
+    assert_eq!(
+        ProcessedUserDeploy::from_proto(evidence_bearing).map(|_| ()),
+        Err("a processed funded deploy with native cost evidence is not decodable".to_string())
+    );
+    let mut logged = proto.clone();
+    logged.deploy_log = vec![
+        crate::rust::casper::protocol::casper_message::Event::Consume(
+            crate::rust::casper::protocol::casper_message::ConsumeEvent {
+                channels_hashes: Vec::new(),
+                hash: prost::bytes::Bytes::new(),
+                persistent: false,
+            },
+        )
+        .to_proto(),
+    ];
+    assert_eq!(
+        ProcessedUserDeploy::from_proto(logged).map(|_| ()),
+        Err("an ordered body entry has cost 0, an empty log and no failure".to_string())
+    );
     let mut retired = proto.clone();
     retired
         .deploy
         .as_mut()
-        .unwrap()
+        .expect("an ordered entry has a deploy")
         .authorization_v61
         .as_mut()
-        .unwrap()
+        .expect("an offered deploy has a v6.1 authorization")
         .format_version = RETIRED_OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION;
     assert_eq!(
         ProcessedUserDeploy::from_proto(retired).map(|_| ()),
@@ -238,9 +141,9 @@ fn offered_processed_wire_preserves_signed_envelope_and_rejects_changed_cost() {
                 .to_string()
         )
     );
-    let mut changed = proto;
-    changed.cost = Some(PCost { cost: 8 });
-    assert!(OfferedProcessedDeploy::from_proto(changed, envelope_limits, evidence_limits).is_err());
+    let mut failed = proto;
+    failed.errored = true;
+    assert!(ProcessedUserDeploy::from_proto(failed).is_err());
 }
 
 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price was `price: i64`.

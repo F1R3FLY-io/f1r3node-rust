@@ -648,51 +648,13 @@ async fn multi_parent_casper_should_reject_a_deploy_already_in_the_dag() {
     // ));
 }
 
-#[tokio::test]
-async fn multi_parent_casper_should_reject_a_deploy_in_the_rejected_buffer() {
-    let genesis = GenesisBuilder::new()
-        .build_genesis_with_parameters(None)
-        .await
-        .expect("Failed to build genesis");
-    let node = TestNode::standalone(genesis.clone()).await.unwrap();
-    let deploy =
-        construct_deploy::basic_deploy_data(0, None, Some(genesis.genesis_block.shard_id.clone()))
-            .unwrap();
-    let expected_id = deploy.sig.to_vec();
-
-    // Changed by DR-134 (DR-66 item 1): the rejected buffer holds offered
-    // envelopes.
-    // node.rejected_deploy_buffer
-    //     .lock()
-    //     .unwrap()
-    //     .add(vec![deploy.clone()])
-    //     .unwrap();
-    node.rejected_deploy_buffer
-        .lock()
-        .unwrap()
-        .add_envelopes(std::slice::from_ref(&deploy.envelope))
-        .unwrap();
-
-    // Changed by DR-134 (DR-66 item 1): TestNode::deploy submits an offered
-    // envelope.
-    // assert!(matches!(
-    //     node.casper.deploy(deploy).unwrap(),
-    //     Either::Left(DeployError::DuplicateDeploy(id)) if id == expected_id
-    // ));
-    // Unchanged by the dev merge of 2026-11-18 (DR-138, P-SEED): dev also submits
-    // a body-only deploy with this deploy's name seed and expects `SeedReuse`.
-    // An offer's seed is its identity, so the only deploy with this seed is the
-    // offer itself, which the duplicate assertion below covers.
-    // let twin = seed_twin(&deploy);
-    assert!(matches!(
-        node.deploy(deploy).unwrap(),
-        Either::Left(DeployError::DuplicateDeploy(id)) if id == expected_id
-    ));
-    // assert!(matches!(
-    //     node.casper.deploy(twin).unwrap(),
-    //     Either::Left(DeployError::SeedReuse(holder)) if holder == expected_id
-    // ));
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1; the user's ruling of 2026-11-29):
+// `multi_parent_casper_should_reject_a_deploy_in_the_rejected_buffer`, which writes an offered
+// envelope into the envelope table of the rejected-deploy buffer and expects its resubmission to be
+// a duplicate. That table retires with offered recovery, its only production writer, so no offered
+// deploy can be in the buffer; dev's form of the test submits a body-only deploy, which DR-134
+// refuses before any duplicate check (block_admission.rs `admit_deploy`). Restore:
+// git show 14b867d52:casper/tests/batch1/multi_parent_casper_deploy_spec.rs | sed -n '651,696p'
 
 #[tokio::test]
 async fn multi_parent_casper_should_not_create_a_block_with_a_repeated_deploy() {
@@ -738,8 +700,14 @@ async fn multi_parent_casper_should_not_create_a_block_with_a_repeated_deploy() 
 
 #[tokio::test]
 async fn multi_parent_casper_should_fail_when_deploying_with_insufficient_phlos() {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P5): the outcome and
+    // the charge of the offer are in the record of its block, and the node alone fixes a record only
+    // when the genesis bonds one validator (window fix F22). It was
+    // `.build_genesis_with_parameters(None)`.
     let genesis = GenesisBuilder::new()
-        .build_genesis_with_parameters(None)
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1)),
+        ))
         .await
         .expect("Failed to build genesis");
 
@@ -775,6 +743,9 @@ async fn multi_parent_casper_should_fail_when_deploying_with_insufficient_phlos(
         genesis.genesis_block.shard_id.clone(),
         phlo_limit,
     ));
+    // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P5): the lookup
+    // identity of the offer finds its record entry.
+    let deploy_sig = deploy_data.sig.clone();
 
     let result = node.create_block(&[deploy_data]).await.unwrap();
 
@@ -787,8 +758,33 @@ async fn multi_parent_casper_should_fail_when_deploying_with_insufficient_phlos(
         !block.body.deploys.is_empty(),
         "Block should have at least one deploy"
     );
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P5): the body entry
+    // of an offer is always ordered, with cost 0 and no failure (OfferedProcessedDeploy::ordered). The
+    // node adds the block, and the record of the block holds the outcome and the COMM and stored-byte
+    // phlo of the run (v6_network::executed_entry). The signed limit runs out, which is the outcome
+    // Exhausted (offered_funded_api_test.rs
+    // `signed_limit_exhaustion_is_published_as_a_charged_user_failure`). It was:
+    // assert!(
+    //     block.body.deploys[0].is_failed(),
+    //     "Deploy should be marked as failed due to insufficient phlos"
+    // );
+    let added = node
+        .process_block(block.clone())
+        .await
+        .expect("the node processes its block");
     assert!(
-        block.body.deploys[0].is_failed(),
+        matches!(added, Either::Right(_)),
+        "the node adds its block: {added:?}"
+    );
+    let executed = crate::helper::v6_network::executed_entry(
+        std::slice::from_mut(&mut node),
+        &block.block_hash,
+        deploy_sig.as_ref(),
+    )
+    .await;
+    assert_eq!(
+        executed.outcome,
+        casper::rust::v6::block_record::EnvelopeOutcome::Exhausted,
         "Deploy should be marked as failed due to insufficient phlos"
     );
     // Changed by DR-134 (DR-66 item 1): the native meter denies the first
@@ -796,7 +792,10 @@ async fn multi_parent_casper_should_fail_when_deploying_with_insufficient_phlos(
     // rholang/src/rust/interpreter/accounting/native_phlo_rules/execution.rs),
     // so the failed deploy pays the work granted up to the limit.
     // assert_eq!(block.body.deploys[0].cost().cost, 1);
-    let cost = block.body.deploys[0].cost().cost;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P5): the charge is
+    // the COMM and stored-byte phlo of the record entry. It was
+    // `let cost = block.body.deploys[0].cost().cost;`.
+    let cost = executed.comm_phlo + executed.byte_phlo;
     assert!(
         cost > 0 && cost <= phlo_limit,
         "Deploy should pay the work granted up to its signed limit ({phlo_limit}), got {cost}"
@@ -969,6 +968,130 @@ async fn multi_parent_casper_should_reject_deploy_with_phlo_price_lower_than_min
         expected_message,
         error_message
     );
+}
+
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 30; step 5, decision O-12): the test
+// built legacy deploys above the shard's phlo cap, but `construct_deploy` is now the offered
+// builder, which ignores the limit and returns an OfferedDeploy. The test is ported to offered
+// envelopes: the consensus cap applies to the phlo limit that the envelope signs (dev 8ec376c22;
+// block_admission.rs), and the test genesis cap is 100,000,000 (D4). As in dev's test, an offer
+// one above the cap is refused and an offer at the cap is admitted. It was:
+// #[tokio::test]
+// async fn multi_parent_casper_should_refuse_deploy_with_phlo_limit_above_the_cap() {
+//     let genesis = GenesisBuilder::new()
+//         .build_genesis_with_parameters(None)
+//         .await
+//         .expect("Failed to build genesis");
+//
+//     let node = TestNode::standalone(genesis.clone()).await.unwrap();
+//     let cap = node.casper.casper_shard_conf().max_phlo_limit;
+//     let shard_id = genesis.genesis_block.shard_id.clone();
+//
+//     let deploy_with_limit = |phlo_limit: i64| {
+//         construct_deploy::source_deploy_now_full(
+//             "Nil".to_string(),
+//             Some(phlo_limit),
+//             None,
+//             None,
+//             None,
+//             Some(shard_id.clone()),
+//         )
+//         .unwrap()
+//     };
+//
+//     let refused = BlockAPI::deploy(
+//         &node.engine_cell,
+//         deploy_with_limit(cap + 1),
+//         &None,
+//         false,
+//         &shard_id,
+//     )
+//     .await;
+//     let error_message = format!(
+//         "{:?}",
+//         refused.expect_err("a deploy above the cap is refused")
+//     );
+//     let expected_message = format!(
+//         "Phlo limit {} is greater than maximum limit {}",
+//         cap + 1,
+//         cap
+//     );
+//     assert!(
+//         error_message.contains(&expected_message),
+//         "Error message should contain: '{}'\nGot: {}",
+//         expected_message,
+//         error_message
+//     );
+//
+//     BlockAPI::deploy(
+//         &node.engine_cell,
+//         deploy_with_limit(cap),
+//         &None,
+//         false,
+//         &shard_id,
+//     )
+//     .await
+//     .expect("a deploy at the cap is admitted");
+// }
+#[tokio::test]
+async fn multi_parent_casper_should_refuse_deploy_with_phlo_limit_above_the_cap() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .expect("Failed to build genesis");
+
+    let node = TestNode::standalone(genesis.clone())
+        .await
+        .expect("the standalone node starts");
+    let cap = node.casper.casper_shard_conf().max_phlo_limit;
+    assert_eq!(cap, 100_000_000, "the test genesis cap (D4)");
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let owner = (construct_deploy::DEFAULT_SEC.clone(), DEFAULT_PUB.clone());
+    let offer_with_limit = |time_stamp: i64, phlo_limit: i64| {
+        owner_offer_limited(
+            &owner,
+            time_stamp,
+            "Nil".to_string(),
+            0,
+            shard_id.clone(),
+            u64::try_from(phlo_limit).expect("the limit is not negative"),
+        )
+    };
+
+    let time_stamp = now_millis();
+    let refused = BlockAPI::deploy_offered(
+        &node.engine_cell,
+        offer_with_limit(time_stamp, cap + 1),
+        &None,
+        false,
+        &shard_id,
+    )
+    .await;
+    let error_message = format!(
+        "{:?}",
+        refused.expect_err("an offer above the cap is refused")
+    );
+    let expected_message = format!(
+        "Phlo limit {} is greater than maximum limit {}",
+        cap + 1,
+        cap
+    );
+    assert!(
+        error_message.contains(&expected_message),
+        "Error message should contain: '{}'\nGot: {}",
+        expected_message,
+        error_message
+    );
+
+    BlockAPI::deploy_offered(
+        &node.engine_cell,
+        offer_with_limit(time_stamp + 1, cap),
+        &None,
+        false,
+        &shard_id,
+    )
+    .await
+    .expect("an offer at the cap is admitted");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1734,9 +1857,16 @@ mod deploy_pool_limits {
         ));
     }
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F18): the node
+    // builds each block with its v6 engine, as proposer.rs does on protocol 6. Dev's creator builds
+    // a block without the v6 body, which a protocol-6 node refuses (InvalidFormat). The engine takes
+    // its envelope cap from its own limits, so the first block keeps the offer out with a minimum
+    // price above the offer's price in its snapshot; the offer's window then closes, as the cap of
+    // 0 did. The node is alone, so its empty blocks pass the progress rule (test_node.rs, fix F11).
+    // The import of dev's creator retires. It was:
+    // use casper::rust::blocks::proposer::block_creator;
     #[tokio::test]
     async fn a_never_included_deploy_settles_expired_and_frees_its_slot() {
-        use casper::rust::blocks::proposer::block_creator;
         use casper::rust::blocks::proposer::proposer::DeploySelection;
 
         let mut node = node(ShardOverrides {
@@ -1762,26 +1892,45 @@ mod deploy_pool_limits {
                 .get_snapshot()
                 .await
                 .expect("the snapshot is taken");
+            // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F18). It
+            // was:
+            // if block_index == 0 {
+            //     snapshot
+            //         .on_chain_state
+            //         .shard_conf
+            //         .max_user_deploys_per_block = 0;
+            // }
+            // let validator = node.casper.get_validator().expect("the node validates");
+            // let mut store = node.block_store.clone();
+            // let BlockCreatorResult::Created(block, ..) = block_creator::create(
+            //     &snapshot,
+            //     &validator,
+            //     None,
+            //     node.deploy_storage.clone(),
+            //     node.rejected_deploy_buffer.clone(),
+            //     &node.runtime_manager,
+            //     &mut store,
+            //     DeploySelection::StandardAllowEmpty,
+            // )
+            // .await
+            // .expect("block creation runs") else {
+            //     panic!("expected an empty block");
+            // };
             if block_index == 0 {
-                snapshot
-                    .on_chain_state
-                    .shard_conf
-                    .max_user_deploys_per_block = 0;
+                snapshot.on_chain_state.shard_conf.min_phlo_price =
+                    shared::rust::token_amount::TokenAmount::from(u64::MAX);
             }
             let validator = node.casper.get_validator().expect("the node validates");
-            let mut store = node.block_store.clone();
-            let BlockCreatorResult::Created(block, ..) = block_creator::create(
-                &snapshot,
-                &validator,
-                None,
-                node.deploy_storage.clone(),
-                node.rejected_deploy_buffer.clone(),
-                &node.runtime_manager,
-                &mut store,
-                DeploySelection::StandardAllowEmpty,
-            )
-            .await
-            .expect("block creation runs") else {
+            let engine = node
+                .casper
+                .v6
+                .clone()
+                .expect("a protocol-6 node has the v6 engine");
+            let BlockCreatorResult::Created(block, ..) = engine
+                .create_block(&snapshot, &validator, DeploySelection::StandardAllowEmpty)
+                .await
+                .expect("block creation runs")
+            else {
                 panic!("expected an empty block");
             };
             assert!(block.body.deploys.is_empty());
@@ -1792,6 +1941,15 @@ mod deploy_pool_limits {
                 Either::Right(_)
             ));
             node.casper.finalize().await.expect("finalization runs");
+            // Added by the ca-canary merge of 2026-11-28 (D.1 scope B; window step 5, fix F18): the
+            // engine runs the block that the finalizer cycle has just ordered. The test runs on the
+            // current-thread runtime, so the engine's own task runs only when the test yields, and
+            // without this step no block cites the record of an earlier one: the engine fixes no
+            // record, its attestation stays at genesis, and the state floor, which is the last
+            // finalized block of a protocol-6 node and the basis of the deploy-lifecycle settle,
+            // never moves. With it, the next block cites the record, the engine fixes it, and the
+            // state floor moves.
+            crate::helper::v6_network::tick_until_idle(&node, 64).await;
         }
         let dag = node
             .block_dag_storage

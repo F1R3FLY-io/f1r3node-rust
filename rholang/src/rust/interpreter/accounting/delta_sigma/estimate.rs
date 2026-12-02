@@ -54,6 +54,8 @@ use crate::rust::interpreter::accounting::byte_accounting::{
     message_field_bytes, par_with_random_bytes, produce_introduction_bytes, ByteAccountingError,
 };
 use crate::rust::interpreter::accounting::costs::Cost;
+// Added by the ca-canary merge of 2026-11-25 (DR-140 item 3; step 6).
+use crate::rust::interpreter::accounting::firing::fill_firing_limits;
 use crate::rust::interpreter::accounting::lexical::resolve_lexical_names_for_funding;
 // Added by dedup (task 11415, D8): the leaf walk of the native meter.
 use crate::rust::interpreter::accounting::native_phlo_rules::{
@@ -223,6 +225,32 @@ impl CostEstimate {
             completeness,
         })
     }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 2; step 5): the layer bound
+    /// of each lane, which the gate's share reads (S2). It is `bound_over` with the units of
+    /// every lane at 1, over the quantities of that lane. Every lane with a static signature
+    /// has a bound, `Some(0)` when the estimate counted nothing on it, and an overflow gives
+    /// `None`. The quantities are checked first with the rules of `bound_over`, so a counted
+    /// lane without a static signature and a class that the schedule lacks are errors.
+    pub fn layer_bounds(
+        &self,
+        schedule: &PhloScheduleV1<'_>,
+    ) -> Result<BTreeMap<SigKey, Option<u64>>, InterpreterError> {
+        let missing_class = "the schedule has no class for a counted quantity";
+        let units: BTreeMap<SigKey, u64> = self.signatures.keys().map(|lane| (*lane, 1)).collect();
+        bound_over(&self.quantities, &units, schedule, missing_class)?;
+        let mut bounds = BTreeMap::new();
+        for lane in self.signatures.keys() {
+            let lane_quantities: BTreeMap<(SigKey, usize), u64> = self
+                .quantities
+                .range((*lane, 0)..=(*lane, usize::MAX))
+                .map(|(key, count)| (*key, *count))
+                .collect();
+            let bound = bound_over(&lane_quantities, &units, schedule, missing_class)?;
+            bounds.insert(*lane, bound);
+        }
+        Ok(bounds)
+    }
 }
 
 /// Added by the G1-6 fix (DR-124): the lane key of a supply location. A lane
@@ -338,7 +366,12 @@ pub fn estimate_offered_term(
     schedule: &PhloScheduleV1<'_>,
     evaluator: &ReducerCore,
 ) -> Result<CostEstimate, InterpreterError> {
-    let parsed = InterpreterImpl::parse_source(term, normalizer_env)?;
+    // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 3; step 6): the run fills each
+    // seal that declares no limit with the signed phloLimit of the deployment (F:365), so the
+    // estimate fills it with the longest limit, and its sizes stay an upper bound. It was:
+    // let parsed = InterpreterImpl::parse_source(term, normalizer_env)?;
+    let mut parsed = InterpreterImpl::parse_source(term, normalizer_env)?;
+    fill_firing_limits(&mut parsed, u64::MAX);
     let resolved = match resolve_lexical_names_for_funding(&parsed, rand, &evaluator.urn_map) {
         Ok(resolved) => resolved,
         Err(error) => {
@@ -363,9 +396,10 @@ fn isolated_evaluator(core: &ReducerCore) -> ReducerCore {
         // Added by G3 (DR-135): the estimate sizes the term of the deployment
         // itself, outside any fired body.
         owner: None,
-        caller: None,
-        // Added by G3 (DR-135, S3b): nor held values.
-        held: crate::rust::interpreter::accounting::owner_funding::HeldMap::default(),
+        // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:305, F:308). It was:
+        // caller: None,
+        // // Added by G3 (DR-135, S3b): nor held values.
+        // held: crate::rust::interpreter::accounting::owner_funding::HeldMap::default(),
         ..core.clone()
     }
 }
@@ -2780,10 +2814,21 @@ impl SignatureUnitsMeter for EstimateUnits {
 //         .ok()
 //         .and_then(|region| message_field_bytes(1, byte_count(region.encoded_len())).ok())
 // }
+// Changed by the ca-canary merge of 2026-11-25 (DR-140 item 3; step 6): a region may carry a
+// firing limit (CostRegion 6), so the length counts the longest limit, and the estimate stays
+// an upper bound. It was:
+// fn region_field_bytes(signature: &CostSignature, discriminator: u32, price: U256) -> Option<u64> {
+//     priced_cost_region(signature, &[0; 32], discriminator, price)
+//         .ok()
+//         .and_then(|region| message_field_bytes(1, byte_count(region.encoded_len())).ok())
+// }
 fn region_field_bytes(signature: &CostSignature, discriminator: u32, price: U256) -> Option<u64> {
     priced_cost_region(signature, &[0; 32], discriminator, price)
         .ok()
-        .and_then(|region| message_field_bytes(1, byte_count(region.encoded_len())).ok())
+        .and_then(|mut region| {
+            region.firing_limit = Some(u64::MAX);
+            message_field_bytes(1, byte_count(region.encoded_len())).ok()
+        })
 }
 
 /// The fresh name of a fresh serial: a private name with a 32-byte identity.

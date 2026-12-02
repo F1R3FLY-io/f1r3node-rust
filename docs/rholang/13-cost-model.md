@@ -27,6 +27,19 @@ schedule.
 
 ![End-to-end byte and authority lifecycle: a top-up changes only unreserved custody, admission freezes authority, byte, and fee allocations, RSpace charges before mutation, settlement burns exact cost and transfers the fee, and replay recomputes the same evidence.](../casper/theory/diagrams/vault-backed-byte-accounting.svg)
 
+**Merge note (ca-canary merge of 2026-11-25).** ca-canary added a
+`max-phlo-limit` sentence to an earlier introduction that charges phlogiston for
+every operation. F1R3node meters only COMMs and stored bytes (DR-131), so the
+introduction above stays. [Failure semantics](#failure-semantics) gives the
+`max-phlo-limit` rule.
+
+<details>
+<summary>ca-canary text that the merge of 2026-11-25 replaced</summary>
+
+Every Rholang operation consumes phlogiston (gas). Deploys specify a `phlo_limit` and `phlo_price`. The runtime charges costs as it executes. If the limit is exhausted, execution halts with `OutOfPhlogistonsError`. The shard caps `phlo_limit` at `max-phlo-limit`, a genesis parameter: admission refuses a deploy above it, and a block carrying one is invalid.
+
+</details>
+
 ## Terms, units, and ledgers
 
 | Term | Meaning |
@@ -237,6 +250,9 @@ reservation is insufficient.
 
 - Parser or signature failure occurs before user execution and publishes no
   cost certificate or witness.
+- A deploy whose signed phlo limit is above `max-phlo-limit` fails admission.
+  `max-phlo-limit` is a genesis parameter of the shard. A block that carries
+  such a deploy is invalid.
 - Insufficient authenticated supply rejects admission without committed user
   state or vault debit.
 - Introduction, payload, trace, or arithmetic failure rejects before the
@@ -253,7 +269,7 @@ reservation is insufficient.
 | --- | --- | --- |
 | One compute event per successful atomic match | `rspace_interface::CommObserver`; locked RSpace match path | `AtomicCommAccounting.v`; `AtomicCommAccounting.tla`; trigger-order and join tests |
 | Canonical introduction, delivery, and trace bytes | `accounting/byte_accounting.rs`; proposal and replay RSpace observers | `VaultBackedByteAccounting.v`; `VaultBackedByteAccounting.tla`; RSpace unit/property tests |
-| One hard REV ceiling across compute, bytes, and fee | `FundingCertificate`; `RuntimeBudget`; `SystemVault.applyCost` | `EndToEndAuthority.v`; `AtomicVaultSettlementRefinement.v`; admission and settlement tests |
+| One hard REV ceiling across compute, bytes, and fee | `FundingCertificate`; `RuntimeBudget`; `SystemVault.applyCost` | `EndToEndAuthority.v`; `AtomicVaultSettlementRefinement.v`; admission and settlement tests **Retired by the ca-canary merge of 2026-11-30 (DR-139, deletion group A6):** `AtomicVaultSettlementRefinement` (TLA+ and Rocq) retired with its code. Restore the replaced line: line 256 of `git show 14b867d52:docs/rholang/13-cost-model.md`. |
 | Located purse and lollipop isolation | authority regions, funding slots, stack reservations, canonical physical allocator | `WalletFundedLollipop.v`; `WalletFundedLollipop.tla`; cross-deploy wallet-funded tests |
 | Failure-atomic stack introduction | pending stack reservation plus node checkpoint | `StackIntroductionAtomicity.v`; TLA+ unsafe controls; Loom and rollback tests |
 | Independent proposal/replay equality | certificate and witness validation in Casper runtime and replay runtime | `StateBoundValidatorConvergence.tla`; replay and independent-runtime regressions |

@@ -129,6 +129,8 @@ fn row(owners: usize, regions: usize, comm: bool, raw: [u64; 3]) -> Arc<ByteObse
             trace_bytes: raw[2],
         }),
         legacy_amount: None,
+        // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+        data_only: Vec::new(),
     })
 }
 
@@ -278,26 +280,57 @@ proptest! {
         owners in 0_usize..80, regions in 1_usize..5, comm in any::<bool>(),
         limit in 0_u64..100_000, repeats in 0_usize..12,
     ) {
+        // Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the bound
+        // counts each region once, and `used` still counts the whole charge, so the oracle keeps
+        // both totals. It was:
+        // with_contract(weights, limit, limit, 0, |contract| {
+        //     let charge = contract.prepare(row(owners, regions, comm, raw), limits()).unwrap();
+        //     let expected = (u128::from(comm) * u128::from(weights[0]) +
+        //         raw.into_iter().zip(weights[1..].iter()).map(|(n,w)| u128::from(n) * u128::from(*w)).sum::<u128>()) * owners as u128 * regions as u128;
+        //     assert_eq!(u128::from(charge.usage()), expected);
+        //     let mut meter = contract.reservation();
+        //     let mut used = 0_u128;
+        //     for _ in 0..repeats {
+        //         let fits = used + expected <= u128::from(limit);
+        //         assert_eq!(meter.reserve(&charge).is_ok(), fits);
+        //         if fits { used += expected; }
+        //         assert_eq!(u128::from(meter.used()), used);
+        //     }
+        // });
         with_contract(weights, limit, limit, 0, |contract| {
             let charge = contract.prepare(row(owners, regions, comm, raw), limits()).unwrap();
-            let expected = (u128::from(comm) * u128::from(weights[0]) +
-                raw.into_iter().zip(weights[1..].iter()).map(|(n,w)| u128::from(n) * u128::from(*w)).sum::<u128>()) * owners as u128 * regions as u128;
+            let per_region = u128::from(comm) * u128::from(weights[0]) +
+                raw.into_iter().zip(weights[1..].iter()).map(|(n,w)| u128::from(n) * u128::from(*w)).sum::<u128>();
+            let expected = per_region * owners as u128 * regions as u128;
+            let once = per_region * u128::from(owners > 0) * regions as u128;
             assert_eq!(u128::from(charge.usage()), expected);
+            assert_eq!(u128::from(charge.once_usage()), once);
             let mut meter = contract.reservation();
             let mut used = 0_u128;
+            let mut client_used = 0_u128;
             for _ in 0..repeats {
-                let fits = used + expected <= u128::from(limit);
+                let fits = client_used + once <= u128::from(limit);
                 assert_eq!(meter.reserve(&charge).is_ok(), fits);
-                if fits { used += expected; }
+                if fits {
+                    used += expected;
+                    client_used += once;
+                }
                 assert_eq!(u128::from(meter.used()), used);
+                assert_eq!(u128::from(meter.client_used()), client_used);
             }
         });
     }
 }
 
+// Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): the bound counts
+// each region of the three-leaf row once, so the bound 4 is the bound 12 of the per-leaf count
+// divided by the three leaves, and the same interleavings are refused. `used` keeps the whole
+// charges and can exceed the bound; the client part stays within it. The first line of the body
+// was:
+//     let (policy, charges) = with_contract([2, 0, 1, 0], 12, 12, 0, |contract| {
 #[test]
 fn loom_reservation_and_receipt_publication_share_one_critical_section() {
-    let (policy, charges) = with_contract([2, 0, 1, 0], 12, 12, 0, |contract| {
+    let (policy, charges) = with_contract([2, 0, 1, 0], 4, 4, 0, |contract| {
         let charges: Vec<_> = [(0, true, 1), (0, true, 2), (1, false, 1)]
             .into_iter()
             .map(|(identity, comm, transfer)| {
@@ -340,7 +373,20 @@ fn loom_reservation_and_receipt_publication_share_one_critical_section() {
                         .map(PreparedNativePhloCharge::usage)
                         .sum::<u64>()
                 );
-                assert!(state.0.used() <= 12);
+                // Changed by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''):
+                // the client part counts each published charge once and stays within the bound.
+                // It was:
+                // assert!(state.0.used() <= 12);
+                assert_eq!(
+                    state.0.client_used(),
+                    state
+                        .1
+                        .iter()
+                        .flatten()
+                        .map(PreparedNativePhloCharge::once_usage)
+                        .sum::<u64>()
+                );
+                assert!(state.0.client_used() <= 4);
             }));
         }
         for handle in handles {
@@ -398,7 +444,10 @@ fn mixed_row(owners: &[usize], comm: bool, raw: [u64; 3]) -> Arc<ByteObservation
             // as 32 bytes (D4); it was the u64 index.
             // price: index as u64,
             price: stored_price_bytes(U256::from_u64(index as u64)),
-            caller: None,
+            // Removed by the ca-canary merge of 2026-12-01 (DR-146; F:267, F:308). It was:
+            // caller: None,
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 1; step 6).
+            firing_limit: None,
         });
     }
     Arc::new(ByteObservation {
@@ -415,6 +464,8 @@ fn mixed_row(owners: &[usize], comm: bool, raw: [u64; 3]) -> Arc<ByteObservation
             trace_bytes: raw[2],
         }),
         legacy_amount: None,
+        // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+        data_only: Vec::new(),
     })
 }
 
@@ -503,4 +554,179 @@ fn reserve_with_owner_usage_counts_only_the_client_part() {
         ));
         assert_eq!((meter.used(), meter.client_used()), (40, 10));
     });
+}
+
+/// Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): a row whose region
+/// is sealed by the two-leaf compound of two distinct grounds, a (x) b.
+fn two_leaf_row(raw: [u64; 3]) -> Arc<ByteObservation> {
+    let mut observation = (*row(1, 1, false, raw)).clone();
+    observation.authority.regions[0].signature = Some(
+        sort_signature(&CostSignature {
+            value: Some(Value::Compound(CostSignatureCompound {
+                elements: vec![
+                    CostSignature {
+                        value: Some(Value::Ground(vec![7])),
+                    },
+                    CostSignature {
+                        value: Some(Value::Ground(vec![8])),
+                    },
+                ],
+            })),
+        })
+        .term,
+    );
+    Arc::new(observation)
+}
+
+/// Added by the ca-canary merge of 2026-11-30 (R-17, arbitration verdict B''): every paying wallet
+/// commits the bound, and the bound bounds the work of the run (F:329, F:334, F:343; r28:643,
+/// r28:651). A two-leaf client lane whose work is the bound 30 fits it, each of its two wallets
+/// does the work 30, and the whole usage 60 is recorded; the work 31 exceeds the bound. Before
+/// R-17 the meter counted the lane once per leaf and refused the work 30 (lane S5-R, run 6 A1).
+#[test]
+fn a_two_leaf_client_lane_counts_its_work_once_against_the_bound() {
+    with_contract([0, 0, 1, 0], 30, 30, 0, |contract| {
+        let one_leaf = contract
+            .prepare(row(1, 1, false, [0, 30, 0]), limits())
+            .expect("a one-leaf charge");
+        assert_eq!((one_leaf.usage(), one_leaf.once_usage()), (30, 30));
+        let mut meter = contract.reservation();
+        meter
+            .reserve(&one_leaf)
+            .expect("the one-leaf work 30 fits the bound 30");
+        assert_eq!((meter.used(), meter.client_used()), (30, 30));
+    });
+    with_contract([0, 0, 1, 0], 30, 30, 0, |contract| {
+        let two_leaf = contract
+            .prepare(two_leaf_row([0, 30, 0]), limits())
+            .expect("a two-leaf charge");
+        let later = contract
+            .prepare(two_leaf_row([0, 1, 0]), limits())
+            .expect("a later two-leaf charge");
+        assert_eq!((two_leaf.usage(), two_leaf.once_usage()), (60, 30));
+        assert_eq!(two_leaf.region_usages(), [60_u64].as_slice());
+        let mut meter = contract.reservation();
+        meter
+            .reserve(&two_leaf)
+            .expect("the two-leaf work 30 fits the bound 30");
+        assert_eq!((meter.used(), meter.client_used()), (60, 30));
+        assert!(matches!(
+            meter.reserve(&later),
+            Err(NativePhloExecutionError::BoundExceeded)
+        ));
+        assert_eq!(
+            (meter.used(), meter.client_used()),
+            (60, 30),
+            "a denial changes nothing"
+        );
+    });
+    with_contract([0, 0, 1, 0], 30, 30, 0, |contract| {
+        let over = contract
+            .prepare(two_leaf_row([0, 31, 0]), limits())
+            .expect("a two-leaf charge above the bound");
+        assert_eq!((over.usage(), over.once_usage()), (62, 31));
+        let mut meter = contract.reservation();
+        assert!(matches!(
+            meter.reserve(&over),
+            Err(NativePhloExecutionError::BoundExceeded)
+        ));
+        assert_eq!(
+            (meter.used(), meter.client_used()),
+            (0, 0),
+            "a denial changes nothing"
+        );
+    });
+}
+
+// Added by the ca-canary merge of 2026-11-30 (R-21; arbitration of 2026-11-30, section 3).
+#[test]
+fn a_price_zero_share_counts_in_the_owner_phlo_and_not_in_the_priced_owner_usage() {
+    use crate::rust::interpreter::accounting::owner_funding::OwnerTableEntry;
+    let purse = |byte: u8| OwnerPurse {
+        custody: [byte; 32],
+        signature: CostSignature {
+            value: Some(Value::Ground(vec![byte; 4])),
+        },
+    };
+    let share = |purses: OwnerPurseSet, units: u64, usage: u64, price: u64| OwnerRegionShare {
+        purses: Some(purses),
+        units,
+        usage,
+        amount: Some(U256::from_u64(usage * price)),
+        comm_usage: 0,
+        comm_amount: Some(U256::ZERO),
+        vault_funded: false,
+    };
+    let charge =
+        |shares: Vec<OwnerRegionShare>, restorations: Vec<([u8; 32], OwnerCharge)>| OwnerCharge {
+            shares,
+            transferee: None,
+            restorations,
+            transferee_vault_funded: false,
+            holds: Vec::new(),
+        };
+    let vault = OwnerPurse {
+        custody: [9; 32],
+        signature: sort_signature(&CostSignature {
+            value: Some(Value::Compound(CostSignatureCompound {
+                elements: vec![purse(2).signature, purse(3).signature],
+            })),
+        })
+        .term,
+    };
+    let mut entries: Vec<([u8; 32], OwnerTableEntry)> = Vec::with_capacity(4);
+    entries.extend([1_u8, 2, 3, 9].map(|byte| {
+        ([byte; 32], OwnerTableEntry {
+            budget: U256::from_u64(1_000),
+            funded: false,
+        })
+    }));
+    let mut ledger =
+        OwnerReservation::new(OwnerTable::new(entries, 4).expect("distinct custody keys"));
+    let price_zero = |usage: u64| share(OwnerPurseSet::Single(purse(1)), 1, usage, 0);
+    let compound = share(
+        OwnerPurseSet::Compound {
+            vault,
+            atoms: vec![purse(2), purse(3)].into(),
+        },
+        2,
+        6,
+        2,
+    );
+    let restoration = charge(vec![price_zero(4)], Vec::new());
+    let identity = [7; 32];
+    let granted = charge(vec![price_zero(5), compound], vec![(
+        identity,
+        restoration.clone(),
+    )]);
+    let draws = ledger
+        .allocate_parts(&granted, UnlistedRule::Play, None)
+        .expect("the budgets cover the charge");
+    ledger.grant(&draws, &granted).expect("the grant applies");
+    assert_eq!(
+        (ledger.usage(), ledger.priced_usage()),
+        (11, 6),
+        "a grant adds the price-0 share to the owner phlo only, and the compound share with \
+         its 2 units to both (DR-135 item 13, DR-141 item 1)"
+    );
+    assert!(ledger
+        .bill_reservation(&identity, &restoration)
+        .expect("the reservation bills"));
+    assert_eq!(
+        (ledger.usage(), ledger.priced_usage()),
+        (15, 6),
+        "a billed reservation adds its price-0 share to the owner phlo only"
+    );
+    let fired = charge(vec![price_zero(7)], Vec::new());
+    let fired_draws = ledger
+        .allocate_parts(&fired, UnlistedRule::Play, None)
+        .expect("a price-0 share draws nothing");
+    ledger
+        .bill_firing(&fired_draws, &fired)
+        .expect("the firing bills");
+    assert_eq!(
+        (ledger.usage(), ledger.priced_usage()),
+        (22, 6),
+        "a billed firing adds its price-0 share to the owner phlo only"
+    );
 }

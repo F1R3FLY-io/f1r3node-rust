@@ -14,8 +14,12 @@
 // enters a block's `body.deploys` and thus the merge base), `canonical_won_sigs` reports
 // it, so the next recovery pass drops it — it is applied AT MOST ONCE.
 //
-// Previously this was covered only INDIRECTLY (batch2/recovery_cycle_spec.rs,
-// batch2/slash_recovery_spec.rs dedup) and via a TRANSCRIBED copy of the record
+// Changed by the ca-canary merge of 2026-11-28 (D.1; keystone ruling; the user's ruling of
+// 2026-11-30): the merge deletes the two batch2 specs that the paragraph named. It was:
+// // Previously this was covered only INDIRECTLY (batch2/recovery_cycle_spec.rs,
+// // batch2/slash_recovery_spec.rs dedup) and via a TRANSCRIBED copy of the record
+// Previously this was covered only INDIRECTLY (by two batch2 specs, of offered recovery and of
+// slash recovery, which the ca-canary merge deletes) and via a TRANSCRIBED copy of the record
 // (repeat_deploy/prop_repeat_deploy_agreement.rs, which re-implements `canonical_won_sigs`
 // locally). This test drives the REAL production function over a real `KeyValueBlockStore`
 // and asserts `apply(apply(s)) == apply(s)` directly.

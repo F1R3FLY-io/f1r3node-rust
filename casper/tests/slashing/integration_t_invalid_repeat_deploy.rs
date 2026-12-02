@@ -99,8 +99,19 @@ async fn integration_t_invalid_repeat_deploy() {
         .find(|deploy| deploy.identity_bytes() == d1.sig.as_ref())
         .cloned()
         .expect("b1 carries d1");
+    // Changed by the ca-canary merge of 2026-11-28 (D.1 scope B; post-window, fix P4; disposition (a),
+    // dev's non-v6 arm): dev's repeat-deploy rule stays on the non-v6 arm, and Greg's protocol-6 skip
+    // stays (validate.rs `repeat_deploy`: a block that carries a v6 body extension is Valid). The skip
+    // reads the shape of the block, so b2 leaves out the v6 extension, and dev's rule judges it in
+    // `block_summary`, which runs before the protocol-6 structural check
+    // (validation_dispatcher.rs). No genesis of this branch is non-v6 (genesis.rs requires the
+    // protocol-6 policy), so b2 is the non-v6 case of the rule. It was:
+    // let mutated = propose_with_block_mutation(&mut nodes[0], vec![d2], move |b| {
+    //     b.body.deploys = vec![d1_processed];
+    // })
     let mutated = propose_with_block_mutation(&mut nodes[0], vec![d2], move |b| {
         b.body.deploys = vec![d1_processed];
+        b.body.v6 = None;
     })
     .await
     .expect("propose_with_block_mutation");

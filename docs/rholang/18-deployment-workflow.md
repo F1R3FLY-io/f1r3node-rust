@@ -31,7 +31,7 @@ node deploy \
 Parameters:
 - positional: path to the `.rho` file
 - `--private-key` (or `--private-key-path`): deployer's key
-- `--phlo-limit`: maximum phlogiston to spend
+- `--phlo-limit`: maximum phlogiston to spend, at most the shard's `maxPhloLimit` (see `GET /api/status`)
 - `--phlo-price`: price per phlogiston unit (typically 1)
 - `--valid-after-block`: the deploy is valid for `deploy-lifespan` blocks after this height
 - `--shard-id`: target shard
@@ -77,30 +77,21 @@ The node exposes an HTTP API (default port 40403).
 
 ### Deploy
 
-The deploy must be signed, and the deploy fields are nested under `data`:
+The node takes offered-funded deploys (protocol 6) on `POST /api/deploy/offered`. The body holds the canonical
+base64 of the signed `DeployDataProto`:
 
 ```bash
-curl -X POST http://localhost:40413/api/deploy \
+curl -X POST http://localhost:40413/api/deploy/offered \
   -H 'Content-Type: application/json' \
-  -d '{
-    "data": {
-      "term": "new stdout(`rho:io:stdout`) in { stdout!(\"hello\") }",
-      "timestamp": 1700000000000,
-      "phloPrice": "1",
-      "phloLimit": 100000,
-      "validAfterBlockNumber": 0,
-      "shardId": "root"
-    },
-    "deployer": "04abc...",
-    "signature": "3044...",
-    "sigAlgorithm": "secp256k1"
-  }'
+  -d '{ "deployDataProtoBase64": "CgRuZXcg…" }'
 ```
 
 Signing by hand is awkward; `node deploy` or a client library is the usual
-route. See [the API reference](../node/api-reference.md) for the full schema
+route. See [the API reference](../node/api-reference.md#post-apideployoffered) for the full schema
 and status codes. Post to a bonded validator's HTTP port, not to a bootstrap or
 read-only node.
+
+**Changed by the ca-canary merge of 2026-11-28 (D.1-D.3, API sweep; the user's ruling of 2026-11-29).** The body-only route `POST /api/deploy` is retired: a node that runs Casper refused every deploy on it. Restore the replaced lines: `git show 14b867d52:docs/rholang/18-deployment-workflow.md | sed -n '80,103p'`.
 
 ### Get Deploy Status
 

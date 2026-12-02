@@ -19,12 +19,14 @@ use crate::rspace::checkpoint::{Checkpoint, SoftCheckpoint};
 use crate::rspace::errors::RSpaceError;
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::history::instances::radix_history::RadixHistory;
-use crate::rspace::hot_store::HotStoreInstances;
+use crate::rspace::hot_store::{HotStore, HotStoreInstances};
 use crate::rspace::internal::*;
 use crate::rspace::metrics_constants::{
     CHANGES_SPAN, CREATE_CHECKPOINT_SPAN, HISTORY_CHECKPOINT_SPAN, RESET_SPAN,
     REVERT_SOFT_CHECKPOINT_SPAN, RSPACE_METRICS_SOURCE,
 };
+// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part 2 item 5).
+use crate::rspace::rspace_interface::{DeferredOperation, RSpaceOperationSource, observe_deferral};
 use crate::rspace::rspace_interface::{
     ISpace, MaybeConsumeResult, MaybeProduceResult, RSpaceAccountingObserver,
 };
@@ -36,9 +38,9 @@ use crate::rspace::trace::event::{Consume, Event, IOEvent, Produce, recorded_rem
 impl<C, P, A, K> ISpace<C, P, A, K> for RSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     fn set_accounting_observer(
         &self,
@@ -125,6 +127,8 @@ where
     }
 
     async fn get_data(&self, channel: &C) -> Vec<Datum<A>> { self.get_store().get_data(channel) }
+
+    fn hot_store(&self) -> Option<Arc<Box<dyn HotStore<C, P, A, K>>>> { Some(self.get_store()) }
 
     async fn get_data_at(
         &self,
@@ -310,6 +314,104 @@ where
         metrics::histogram!("comm_produce_time_seconds", "source" => RSPACE_METRICS_SOURCE)
             .record(duration.as_secs_f64());
         result
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 items 18 and 23;
+    /// step 5; recording format F6): the hooks of `locked_produce` for a native
+    /// cell datum, under the channel's lock, with no store, match, counter or
+    /// log.
+    async fn observe_native_store(&self, channel: C, source: A, data: A) -> Result<(), RSpaceError>
+    where
+        C: 'async_trait,
+        A: 'async_trait,
+    {
+        let produce_ref = Produce::create(&channel, &source, false);
+        let _lock_guard = self.produce_lock(&channel).await;
+        let grouped_channels = self.get_store().get_joins(&channel);
+        let operation =
+            crate::rspace::rspace_interface::RSpaceOperationSource::Produce(&produce_ref);
+        let (observer, name) = self.start_accounting_operation(
+            operation,
+            std::slice::from_ref(&channel),
+            &grouped_channels,
+        )?;
+        crate::rspace::operation_context::named(name, || {
+            let result =
+                Self::observe_produce(observer.as_deref(), &produce_ref, &channel, &data, false);
+            if let Some(observer) = &observer {
+                observer.observe_operation_finish(operation, match &result {
+                    Ok(()) => {
+                        crate::rspace::rspace_interface::RSpaceOperationCompletion::NativeStored
+                    }
+                    Err(_) => crate::rspace::rspace_interface::RSpaceOperationCompletion::Rejected,
+                });
+            }
+            result
+        })
+    }
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140 item 9; step 6, part
+    /// 2 item 5; S3): the deferral row of an operation that the reducer
+    /// defers inside a firing. The row has no footprint, so it takes no
+    /// channel lock; it stores nothing, matches nothing and logs no event.
+    async fn observe_deferred_operation(
+        &self,
+        operation: DeferredOperation<C, P, A, K>,
+        firing: Option<usize>,
+    ) -> Result<Option<usize>, RSpaceError>
+    where
+        C: 'async_trait,
+        P: 'async_trait,
+        A: 'async_trait,
+        K: 'async_trait,
+    {
+        let observer = self
+            .accounting_observer
+            .read()
+            .expect("accounting observer read lock")
+            .clone();
+        let Some(observer) = observer else {
+            return Ok(None);
+        };
+        match operation {
+            DeferredOperation::Produce {
+                channel,
+                data,
+                persistent,
+            } => {
+                let produce_ref = Produce::create(&channel, &data, persistent);
+                observe_deferral(
+                    observer.as_ref(),
+                    RSpaceOperationSource::Produce(&produce_ref),
+                    firing,
+                    || observer.observe_produce(&produce_ref, &channel, &data, persistent),
+                )
+            }
+            DeferredOperation::Consume {
+                channels,
+                patterns,
+                continuation,
+                persistent,
+                peeks,
+            } => {
+                let consume_ref = Consume::create(&channels, &patterns, &continuation, persistent);
+                observe_deferral(
+                    observer.as_ref(),
+                    RSpaceOperationSource::Consume(&consume_ref),
+                    firing,
+                    || {
+                        observer.observe_consume(
+                            &consume_ref,
+                            &channels,
+                            &patterns,
+                            &continuation,
+                            persistent,
+                            &peeks,
+                        )
+                    },
+                )
+            }
+        }
     }
 
     async fn install(

@@ -3,22 +3,28 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-// Changed by DR-134 (DR-66 item 1): the offered block step inserts its block.
-// use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
-use block_storage::rust::dag::block_dag_key_value_storage::{
-    InsertMode, KeyValueDagRepresentation,
-};
-// Added by DR-134 (DR-66 item 1): offered checkpoints take pending candidates.
-use block_storage::rust::deploy::key_value_deploy_storage::PendingDeployCandidate;
-use block_storage::rust::key_value_block_store::KeyValueBlockStore;
-// Added by DR-134 (DR-66 item 1): the offered block step takes the indexed DAG.
-use block_storage::rust::test::indexed_block_dag_storage::IndexedBlockDagStorage;
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5 and
+// Q5; plan section 8.4): the offered block step retires, so the tests insert no block. It was:
+// git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '6,10p'
+use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5 and
+// Q5; plan section 8.4): the pending candidates, the block store and the indexed DAG of the offered
+// block step, which retires. Restore:
+// git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '11,15p'
 use casper::rust::casper::{CasperShardConf, CasperSnapshot, OnChainCasperState};
 use casper::rust::errors::CasperError;
 use casper::rust::util::rholang::interpreter_util;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
-use casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5 and
+// Q5; plan section 8.4): the system deploys of the offered block step, which retires. Restore:
+// git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '20,20p'
 use casper::rust::util::{construct_deploy, proto_util, rspace_util};
+// Added by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5; plan
+// section 8.4): the tests play and replay offers on the protocol-6 executor and read the records of
+// protocol-6 blocks.
+use casper::rust::v6::block_record::{BlockRecord, EnvelopeOutcome};
+use casper::rust::v6::executor::{EnvelopeExecutor, ExecutedBlock};
+use casper::rust::v6::record::ExecutionRecord;
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::signed::Signed;
 use dashmap::{DashMap, DashSet};
@@ -39,6 +45,9 @@ use crate::helper::block_generator;
 use crate::helper::offered_deploy;
 use crate::helper::offered_deploy::OfferedDeploy;
 use crate::helper::test_node::TestNode;
+// Added by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5; plan
+// section 8.4): the records of protocol-6 blocks.
+use crate::helper::v6_network;
 use crate::util::genesis_builder::{GenesisBuilder, GenesisContext};
 use crate::util::rholang::resources;
 
@@ -274,58 +283,11 @@ impl TestContext {
             .collect()
     }
 
-    // Added by DR-134 (DR-66 item 1): `mk_casper_snapshot` with the shard
-    // configuration under which an offered checkpoint adopts the genesis
-    // policy again.
-    fn mk_offered_casper_snapshot(&self, dag: KeyValueDagRepresentation) -> CasperSnapshot {
-        let mut snapshot = Self::mk_casper_snapshot(dag);
-        snapshot.on_chain_state.shard_conf =
-            resources::offered_shard_conf(&self.genesis_context.genesis_block);
-        snapshot
-    }
-
-    // Added by DR-134 (DR-66 item 1): `block_generator::step` for a block with
-    // one offered deploy. It computes the offered checkpoint of `block` on its
-    // parents and stores `block` with the post-state and the processed deploy,
-    // as `block_generator::step` does for a legacy block.
-    async fn step_offered(
-        &self,
-        block_dag_storage: &mut IndexedBlockDagStorage,
-        block_store: &mut KeyValueBlockStore,
-        runtime_manager: &RuntimeManager,
-        block: &BlockMessage,
-        deploy: OfferedDeploy,
-    ) -> Result<(), CasperError> {
-        let adopted =
-            resources::adopted_policy(runtime_manager, &self.genesis_context.genesis_block).await;
-        let dag = block_dag_storage
-            .get_representation()
-            .expect("dag representation");
-        let casper_snapshot = self.mk_offered_casper_snapshot(dag);
-        let parents = proto_util::get_parents(block_store, block);
-        let checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-            block_store,
-            parents,
-            vec![PendingDeployCandidate::Envelope(deploy.envelope)],
-            Vec::<SystemDeployEnum>::new(),
-            &casper_snapshot,
-            runtime_manager,
-            Some(&adopted),
-            BlockData::from_block(block),
-            HashMap::new(),
-            None,
-            None,
-            None,
-        )
-        .await?;
-
-        let mut updated_block = block.clone();
-        updated_block.body.state.post_state_hash = checkpoint.post_state_hash;
-        updated_block.body.deploys = checkpoint.deploys;
-        block_store.put(block.block_hash.clone(), &updated_block)?;
-        block_dag_storage.insert(&updated_block, InsertMode::Normal)?;
-        Ok(())
-    }
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5
+    // and Q5; plan section 8.4): `mk_offered_casper_snapshot` and `step_offered`, the offered
+    // checkpoint of a block on its parents and its insert into the DAG. The multi-parent tests run
+    // on a protocol-6 network. Restore:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '277,328p'
 
     // Scala: def computeDeployCosts(...): Task[Seq[PCost]] =
     //   for {
@@ -342,113 +304,142 @@ impl TestContext {
     //     block_store: &mut KeyValueBlockStore,
     //     deploys: Vec<Signed<DeployData>>,
     // ) -> Result<Vec<PCost>, CasperError> {
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the offered checkpoint retires. One protocol-6 block on the executor runs
+    // the offers on the genesis post-state (the seam), and the cost of an offer is the phlo of its
+    // run, its COMMs and its stored bytes. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '345,371p'
     async fn compute_deploy_costs(
         &self,
-        runtime_manager: &mut RuntimeManager,
-        dag: KeyValueDagRepresentation,
-        block_store: &mut KeyValueBlockStore,
+        runtime_manager: &RuntimeManager,
         deploys: Vec<OfferedDeploy>,
     ) -> Result<Vec<PCost>, CasperError> {
-        let genesis = self.genesis_context.genesis_block.clone();
-        let result = self
-            .compute_deploys_checkpoint(
-                block_store,
-                vec![genesis],
-                deploys,
-                dag,
-                runtime_manager,
-                0,
-                0,
-            )
+        let played = self
+            .execute_offers(runtime_manager, deploys, self.block_data(0, 0))
             .await?;
-
-        // Scala: yield processedDeploys.map(_.cost)
-        // Changed by DR-134 (DR-65, gap G2): the cost of a processed offer.
-        // let costs = result.deploys.iter().map(|pd| pd.cost).collect();
-        let costs = result.deploys.iter().map(|pd| *pd.cost()).collect();
-
+        let mut costs = Vec::with_capacity(played.runs.len());
+        for run in &played.runs {
+            costs.push(PCost {
+                cost: run.phlo_used(),
+            });
+        }
         Ok(costs)
     }
 
-    // Changed by DR-134 (DR-65, gap G2): the offered checkpoint of a batch of
-    // offers, under the adopted policy of the test genesis and the shard
-    // configuration under which the checkpoint adopts that policy again.
-    // #[allow(clippy::too_many_arguments)]
-    // async fn compute_deploys_checkpoint(
-    //     &self,
-    //     block_store: &mut KeyValueBlockStore,
-    //     parents: Vec<BlockMessage>,
-    //     deploys: Vec<Signed<DeployData>>,
-    //     dag: KeyValueDagRepresentation,
-    //     runtime_manager: &mut RuntimeManager,
-    //     block_number: i64,
-    //     seq_num: i32,
-    // ) -> Result<interpreter_util::DeploysCheckpoint, CasperError> {
-    #[allow(clippy::too_many_arguments)]
-    async fn compute_deploys_checkpoint(
-        &self,
-        block_store: &mut KeyValueBlockStore,
-        parents: Vec<BlockMessage>,
-        deploys: Vec<OfferedDeploy>,
-        dag: KeyValueDagRepresentation,
-        runtime_manager: &mut RuntimeManager,
-        block_number: i64,
-        seq_num: i32,
-    ) -> Result<interpreter_util::DeploysEnvelopeCheckpoint, CasperError> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
+    // Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the offered checkpoint of a batch of offers under the adopted policy of
+    // the test genesis. The tests run their offers on the protocol-6 executor below. Restore:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '373,452p'
 
-        // Changed by DR-134 (DR-65, gap G2).
-        // let casper_snapshot = Self::mk_casper_snapshot(dag);
-        let casper_snapshot = self.mk_offered_casper_snapshot(dag);
-        // Added by DR-134 (DR-65, gap G2).
-        let adopted =
-            resources::adopted_policy(runtime_manager, &self.genesis_context.genesis_block).await;
-
-        let block_data = BlockData {
-            time_stamp: now,
+    // Added by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4; the user's ruling of 2026-11-29): the block data of a block of the first
+    // validator; the play of offers as one protocol-6 block on a pre-state (the genesis post-state
+    // unless one is named), which reads its meter policy at that state; the replay of a played
+    // block from its recorded runs and gate entries; a chain of blocks, each played on the root
+    // that the block before it settles at and replayed to the root of its play; and the record of a
+    // protocol-6 block of a standalone node, which the node fixes after a finalizing stake orders
+    // the block.
+    fn block_data(&self, block_number: i64, seq_num: i32) -> BlockData {
+        BlockData {
+            time_stamp: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("the clock is after the epoch")
+                .as_millis() as i64,
             block_number,
             sender: self.genesis_context.validator_pks()[0].clone(),
             seq_num,
-        };
+        }
+    }
 
-        // Note: In Scala .attempt wraps result in Either[Throwable, T]
-        // In Rust, we return Result which is equivalent
-        // Changed by DR-134 (DR-65, gap G2): the offered checkpoint.
-        // interpreter_util::compute_deploys_checkpoint(
-        //     block_store,
-        //     parents,
-        //     deploys,
-        //     Vec::<SystemDeployEnum>::new(),
-        //     &casper_snapshot,
-        //     runtime_manager,
-        //     block_data,
-        //     HashMap::new(),
-        //     None,
-        //     None,
-        //     None,
-        // )
-        // .await
-        interpreter_util::compute_deploys_checkpoint_envelopes(
-            block_store,
-            parents,
-            deploys
-                .into_iter()
-                .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-                .collect(),
-            Vec::<SystemDeployEnum>::new(),
-            &casper_snapshot,
-            runtime_manager,
-            Some(&adopted),
-            block_data,
-            HashMap::new(),
-            None,
-            None,
-            None,
-        )
-        .await
+    async fn execute_offers(
+        &self,
+        runtime_manager: &RuntimeManager,
+        deploys: Vec<OfferedDeploy>,
+        block_data: BlockData,
+    ) -> Result<ExecutedBlock, CasperError> {
+        let pre_state = proto_util::post_state_hash(&self.genesis_context.genesis_block);
+        self.execute_offers_on(runtime_manager, &pre_state, deploys, block_data)
+            .await
+    }
+
+    async fn execute_offers_on(
+        &self,
+        runtime_manager: &RuntimeManager,
+        pre_state: &StateHash,
+        deploys: Vec<OfferedDeploy>,
+        block_data: BlockData,
+    ) -> Result<ExecutedBlock, CasperError> {
+        let mut envelopes = Vec::with_capacity(deploys.len());
+        envelopes.extend(deploys.into_iter().map(|deploy| deploy.envelope));
+        EnvelopeExecutor::new(Arc::new(runtime_manager.clone()), 2)
+            .execute(pre_state, envelopes, block_data)
+            .await
+    }
+
+    async fn replay_offers(
+        &self,
+        runtime_manager: &RuntimeManager,
+        played: &ExecutedBlock,
+        block_data: BlockData,
+    ) -> Result<ExecutedBlock, CasperError> {
+        let pre_state = proto_util::post_state_hash(&self.genesis_context.genesis_block);
+        self.replay_offers_on(runtime_manager, &pre_state, played, block_data)
+            .await
+    }
+
+    async fn replay_offers_on(
+        &self,
+        runtime_manager: &RuntimeManager,
+        pre_state: &StateHash,
+        played: &ExecutedBlock,
+        block_data: BlockData,
+    ) -> Result<ExecutedBlock, CasperError> {
+        EnvelopeExecutor::new(Arc::new(runtime_manager.clone()), 2)
+            .replay(
+                pre_state,
+                played.processed.clone(),
+                &played.gate.entries,
+                block_data,
+            )
+            .await
+    }
+
+    async fn execute_chain(
+        &self,
+        runtime_manager: &RuntimeManager,
+        blocks: Vec<Vec<OfferedDeploy>>,
+        first_block_number: i64,
+    ) -> Vec<ExecutedBlock> {
+        let mut pre_state = proto_util::post_state_hash(&self.genesis_context.genesis_block);
+        let mut played_blocks = Vec::with_capacity(blocks.len());
+        for (block_number, deploys) in (first_block_number..).zip(blocks) {
+            let seq_num = i32::try_from(block_number).expect("a test block number fits in i32");
+            let block_data = self.block_data(block_number, seq_num);
+            let played = self
+                .execute_offers_on(runtime_manager, &pre_state, deploys, block_data.clone())
+                .await
+                .expect("the protocol-6 block executes");
+            let replayed = self
+                .replay_offers_on(runtime_manager, &pre_state, &played, block_data)
+                .await
+                .expect("the played block replays");
+            assert_eq!(
+                replayed.settled_root, played.settled_root,
+                "State hash should match computed hash for block {}",
+                block_number
+            );
+            pre_state = played.settled_root.clone();
+            played_blocks.push(played);
+        }
+        played_blocks
+    }
+
+    async fn record_of(node: &mut TestNode, block: &BlockMessage) -> BlockRecord {
+        v6_network::records_of(std::slice::from_mut(node), &block.block_hash)
+            .await
+            .into_iter()
+            .next()
+            .expect("a standalone node holds the record")
     }
 }
 
@@ -456,7 +447,12 @@ impl TestContext {
 async fn compute_block_checkpoint_should_compute_the_final_post_state_of_a_chain_properly() {
     let time = 0i64;
 
-    let ctx = TestContext::new().await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the standalone node builds protocol-6 blocks, and the record of a block,
+    // which holds its post-state, exists only after a finalizing stake orders the block. So the
+    // genesis bonds one validator, the node. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '459,459p'
+    let ctx = TestContext::new_with_validators(1).await;
     let shard_id = ctx.genesis_context.genesis_block.shard_id.clone();
 
     let mut node = TestNode::standalone(ctx.genesis_context)
@@ -487,8 +483,17 @@ async fn compute_block_checkpoint_should_compute_the_final_post_state_of_a_chain
     // );
     //
     // let b3_deploys = TestContext::create_deploys(vec!["@7!(7)"], time + 4, shard_id.clone());
-    let b0_deploys = TestContext::create_offered_deploys(
-        vec!["@1!(1)", "@2!(2)", "for(@a <- @1){ @123!(5 * a) }"],
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): each run of a protocol-6 block runs on the pre-state of the block, so a
+    // receive does not find a send of its own block, and the two clash. b0's receive moves to the
+    // next block, b0_receive, with b0's timestamp, so each receive of the chain finds its send at
+    // the pre-state of its block. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '490,494p'
+    let b0_deploys =
+        TestContext::create_offered_deploys(vec!["@1!(1)", "@2!(2)"], time + 1, shard_id.clone());
+
+    let b0_receive_deploys = TestContext::create_offered_deploys(
+        vec!["for(@a <- @1){ @123!(5 * a) }"],
         time + 1,
         shard_id.clone(),
     );
@@ -508,6 +513,9 @@ async fn compute_block_checkpoint_should_compute_the_final_post_state_of_a_chain
     let b3_deploys =
         TestContext::create_offered_deploys(vec!["@7!(7)"], time + 4, shard_id.clone());
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): b0's receive is in the block b0_receive. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '511,523p'
     /*
      * DAG Looks like this:
      *
@@ -517,22 +525,32 @@ async fn compute_block_checkpoint_should_compute_the_final_post_state_of_a_chain
      *           |
      *          b1
      *           |
+     *      b0_receive
+     *           |
      *          b0
      *           |
      *          genesis
      */
 
-    let b0 = node
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the body of a protocol-6 block holds no post-state of its offers. The
+    // post-state of a block is the post-root of its record, and b0's post-state is the one after
+    // b0_receive, which holds b0's receive. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '525,546p'
+    let _b0 = node
         .add_block_from_deploys(&b0_deploys)
         .await
         .expect("Failed to add b0");
-    let b0_hash = proto_util::post_state_hash(&b0);
+
+    let b0_receive = node
+        .add_block_from_deploys(&b0_receive_deploys)
+        .await
+        .expect("Failed to add b0_receive");
 
     let b1 = node
         .add_block_from_deploys(&b1_deploys)
         .await
         .expect("Failed to add b1");
-    let b1_hash = proto_util::post_state_hash(&b1);
 
     let _b2 = node
         .add_block_from_deploys(&b2_deploys)
@@ -543,7 +561,19 @@ async fn compute_block_checkpoint_should_compute_the_final_post_state_of_a_chain
         .add_block_from_deploys(&b3_deploys)
         .await
         .expect("Failed to add b3");
-    let b3_hash = proto_util::post_state_hash(&b3);
+
+    let b3_hash = TestContext::record_of(&mut node, &b3)
+        .await
+        .post_root()
+        .clone();
+    let b0_hash = TestContext::record_of(&mut node, &b0_receive)
+        .await
+        .post_root()
+        .clone();
+    let b1_hash = TestContext::record_of(&mut node, &b1)
+        .await
+        .post_root()
+        .clone();
 
     // Verify data at public channels
     let b0_ch2 = rspace_util::get_data_at_public_channel(&b0_hash, 2, &node.runtime_manager).await;
@@ -574,10 +604,12 @@ async fn compute_block_checkpoint_should_compute_the_final_post_state_of_a_chain
     assert_eq!(b3_ch7, vec!["7"]);
 }
 
-// Ported from the Scala `InterpreterUtilTest`, where it was `ignore`d pending
-// token-balance merging. It now runs against the Rust multi-parent-merging
-// design: b3 merges the histories of its two parents b1 and b2, and the join
-// `for(@a <- @123 & @b <- @456)` fires across the merged state.
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5 and
+// Q5; plan section 8.4): no protocol-6 block merges the states of its parents. The test runs on a
+// protocol-6 network, where the engine executes the envelopes of both parents before those of the
+// child, and the join `for(@a <- @123 & @b <- @456)` of b3 fires across the effects of its two
+// parents b1 and b2. It was:
+// git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '577,580p'
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_parents() {
     // A full 2-validator network: both validators propose (b1, b2) before b3,
@@ -616,14 +648,32 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
     //     None, // uses default key
     //     shard_id.clone(),
     // );
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5
+    // and Q5; plan section 8.4): each run of a protocol-6 block runs on the pre-state of the block,
+    // so a receive does not find a send of its own block. The sends of b1 and b2 move to their
+    // common parent b0, with their signers. The receive of b1 makes the datum on @456, the receive
+    // of b2 makes the datum on @123, and the join of b3 receives both. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '619,629p'
+    let mut b0_deploys = TestContext::create_offered_deploys_now_with_shard(
+        vec!["@2!(2)"],
+        Some(offered_deploy::DEFAULT_SEC2.clone()),
+        shard_id.clone(),
+    );
+    let b0_default_key_deploys = TestContext::create_offered_deploys_now_with_shard(
+        vec!["@1!(1)"],
+        None, // uses default key
+        shard_id.clone(),
+    );
+    b0_deploys.extend(b0_default_key_deploys);
+
     let b1_deploys = TestContext::create_offered_deploys_now_with_shard(
-        vec!["@5!(5)", "@2!(2)", "for(@a <- @2){ @456!(5 * a) }"],
+        vec!["@5!(5)", "for(@a <- @2){ @456!(5 * a) }"],
         Some(offered_deploy::DEFAULT_SEC2.clone()),
         shard_id.clone(),
     );
 
     let b2_deploys = TestContext::create_offered_deploys_now_with_shard(
-        vec!["@1!(1)", "for(@a <- @1){ @123!(5 * a) }"],
+        vec!["for(@a <- @1){ @123!(5 * a) }"],
         None, // uses default key
         shard_id.clone(),
     );
@@ -634,6 +684,11 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
         shard_id.clone(),
     );
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5
+    // and Q5; plan section 8.4): the nodes run the protocol-6 engine. Node 0 proposes b0 to both
+    // nodes. Node 0 proposes b1 and node 1 proposes b2 before either node holds the block of the
+    // other, so b1 and b2 are siblings, and node 0 proposes b3 after every node holds both. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '637,657p'
     /*
      * DAG Looks like this:
      *
@@ -641,20 +696,21 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
      *        |   \
      *        b1    b2
      *         \    /
+     *          b0
+     *           |
      *         genesis
      */
 
     let mut nodes = TestNode::create_network(ctx.genesis_context, 2, None, None, None, None)
         .await
-        .unwrap();
+        .expect("a two-node network starts");
 
-    let b1 = nodes[0].add_block_from_deploys(&b1_deploys).await.unwrap();
-
-    let b2 = TestNode::propagate_block_to_one(&mut nodes, 1, 0, &b2_deploys)
-        .await
-        .unwrap();
-
-    let b3 = nodes[0].add_block_from_deploys(&b3_deploys).await.unwrap();
+    v6_network::propose_and_broadcast(&mut nodes, 0, &b0_deploys).await;
+    let b1 = v6_network::propose(&nodes[0], &b1_deploys).await;
+    let b2 = v6_network::propose(&nodes[1], &b2_deploys).await;
+    v6_network::broadcast(&mut nodes, &b1).await;
+    v6_network::broadcast(&mut nodes, &b2).await;
+    let b3 = v6_network::propose_and_broadcast(&mut nodes, 0, &b3_deploys).await;
 
     let b3_parents: HashSet<_> = b3.header.parents_hash_list.iter().cloned().collect();
     let expected_parents: HashSet<_> = vec![b1.block_hash.clone(), b2.block_hash.clone()]
@@ -662,7 +718,13 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
         .collect();
     assert_eq!(b3_parents, expected_parents);
 
-    let b3_hash = proto_util::post_state_hash(&b3);
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5
+    // and Q5; plan section 8.4): the body of a protocol-6 block holds no post-state of its
+    // envelopes. The post-state of b3 is the post-root of its record, which every node fixes after
+    // a finalizing stake orders b3. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '665,665p'
+    let records = v6_network::records_of(&mut nodes, &b3.block_hash).await;
+    let b3_hash = records[0].post_root().clone();
     let b3_ch5 =
         rspace_util::get_data_at_public_channel(&b3_hash, 5, &nodes[0].runtime_manager).await;
     assert_eq!(b3_ch5, vec!["5"]);
@@ -672,39 +734,51 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
     assert_eq!(b3_ch1, vec!["15"]);
 }
 
-const REGISTRY: &str = r#"
-new ri(`rho:registry:insertArbitrary`) in {
-  new X, Y in {
-    ri!(*X, *Y)
-  }
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5 and
+// Q5; plan section 8.4): the registry insert sends its URI on the public channel `uri_channel`, so
+// the join of a child of two inserting blocks receives the effects of both parents. It was:
+// git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '675,681p'
+fn registry_insert(uri_channel: i64) -> String {
+    format!(
+        r#"
+new ri(`rho:registry:insertArbitrary`) in {{
+  new X, Y in {{
+    ri!(*X, *Y) |
+    for (@uri <- Y) {{ @{uri_channel}!(uri) }}
+  }}
+}}
+"#
+    )
 }
-"#;
 
-// Ported from the Scala `InterpreterUtilTest`, where it was `ignore`d pending
-// token-balance merging. It now runs: validating b3, which merges the complex
-// registry-insert histories of b1 and b2, yields Right(None) (no post-state
-// mismatch).
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5 and
+// Q5; plan section 8.4): no protocol-6 block merges the states of its parents, and no node
+// validates a child by a merge of the histories of its parents. The test runs on a protocol-6
+// network of the two validators. Node 0 proposes b1 and node 1 proposes b2 before either node holds
+// the block of the other, so b1 and b2 are siblings, and node 0 proposes b3 after every node holds
+// both. Each parent runs a registry insert that sends its URI on a public channel, and the join of
+// b3 receives both URIs, because the engine executes the envelopes of both parents before those of
+// the child. Every node fixes the same post-state of b3. It was:
+// git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '683,834p'
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_parents_with_complex_contract(
 ) {
-    let contract = REGISTRY;
-
-    // Changed by DR-134 (DR-66 item 1): b1 and b2 run offered deploys, which the
-    // offered step computes. The sibling blocks b1 and b2 use different keys,
-    // because two offers of one signer share a cost cursor. The deploys of b3
-    // stay a synthetic fixture: the pre-state check returns before b3 runs.
-    // let b1_deploys_with_cost = TestContext::prepare_deploys(vec![contract], PCost { cost: 2 });
-    // let b2_deploys_with_cost = TestContext::prepare_deploys(vec![contract], PCost { cost: 1 });
-    let b1_deploy =
-        offered_deploy::source_deploy_now(contract.to_string(), None, None, None).unwrap();
+    let b1_deploy = offered_deploy::source_deploy_now(registry_insert(1), None, None, None)
+        .expect("offer b1 builds");
     let b2_deploy = offered_deploy::source_deploy_now(
-        contract.to_string(),
+        registry_insert(2),
         Some(offered_deploy::DEFAULT_SEC2.clone()),
         None,
         None,
     )
-    .unwrap();
-    let b3_deploys_with_cost = TestContext::prepare_deploys(vec![], PCost { cost: 5 });
+    .expect("offer b2 builds");
+    let b3_deploy = offered_deploy::source_deploy_now(
+        "for(@left <- @1 & @right <- @2){ @3!(left != right) }".to_string(),
+        None,
+        None,
+        None,
+    )
+    .expect("offer b3 builds");
 
     /*
      * DAG Looks like this:
@@ -716,164 +790,68 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
      *         genesis
      */
 
-    let ctx = TestContext::new().await;
+    let ctx = TestContext::new_with_validators(2).await;
+    let mut nodes = TestNode::create_network(ctx.genesis_context, 2, None, None, None, None)
+        .await
+        .expect("a two-node network starts");
 
-    with_genesis(
-        ctx.genesis_context.clone(),
-        // Changed by DR-134 (DR-66 item 1): the offered step borrows the
-        // runtime manager.
-        // |mut block_store, mut block_dag_storage, mut runtime_manager| async move {
-        |mut block_store, mut block_dag_storage, runtime_manager| async move {
-            let genesis = ctx.genesis_context.genesis_block.clone();
-            let creator = ctx.genesis_context.validator_pks()[0].bytes.clone();
+    let b1 = v6_network::propose(&nodes[0], &[b1_deploy]).await;
+    let b2 = v6_network::propose(&nodes[1], &[b2_deploy]).await;
+    v6_network::broadcast(&mut nodes, &b1).await;
+    v6_network::broadcast(&mut nodes, &b2).await;
+    let b3 = v6_network::propose_and_broadcast(&mut nodes, 0, &[b3_deploy]).await;
 
-            let b1 = block_generator::build_block(
-                vec![genesis.block_hash.clone()],
-                Some(creator.clone()),
-                100,
-                None,
-                None,
-                // Changed by DR-134 (DR-66 item 1): the offered step adds the
-                // processed deploy.
-                // Some(b1_deploys_with_cost),
-                None,
-                None,
-                None,
-                None,
-                None,
-            );
+    let b3_parents: HashSet<_> = b3.header.parents_hash_list.iter().cloned().collect();
+    let expected_parents: HashSet<_> = vec![b1.block_hash.clone(), b2.block_hash.clone()]
+        .into_iter()
+        .collect();
+    assert_eq!(b3_parents, expected_parents);
 
-            let b2 = block_generator::build_block(
-                vec![genesis.block_hash.clone()],
-                Some(creator.clone()),
-                200,
-                None,
-                None,
-                // Changed by DR-134 (DR-66 item 1): the offered step adds the
-                // processed deploy.
-                // Some(b2_deploys_with_cost),
-                None,
-                None,
-                None,
-                None,
-                None,
-            );
-
-            let b3 = block_generator::build_block(
-                vec![b1.block_hash.clone(), b2.block_hash.clone()],
-                Some(creator),
-                300,
-                None,
-                None,
-                Some(b3_deploys_with_cost),
-                None,
-                None,
-                None,
-                None,
-            );
-
-            // Changed by DR-134 (DR-66 item 1): the offered step.
-            // block_generator::step(
-            //     &mut block_dag_storage,
-            //     &mut block_store,
-            //     &mut runtime_manager,
-            //     &b1,
-            // )
-            ctx.step_offered(
-                &mut block_dag_storage,
-                &mut block_store,
-                &runtime_manager,
-                &b1,
-                b1_deploy,
-            )
-            .await
-            .expect("Failed to step b1");
-
-            // Changed by DR-134 (DR-66 item 1): the offered step.
-            // block_generator::step(
-            //     &mut block_dag_storage,
-            //     &mut block_store,
-            //     &mut runtime_manager,
-            //     &b2,
-            // )
-            ctx.step_offered(
-                &mut block_dag_storage,
-                &mut block_store,
-                &runtime_manager,
-                &b2,
-                b2_deploy,
-            )
-            .await
-            .expect("Failed to step b2");
-
-            let dag = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            let mut casper_snapshot = TestContext::mk_casper_snapshot(dag);
-
-            let post_state = interpreter_util::validate_block_checkpoint(
-                &b3,
-                &block_store,
-                &mut casper_snapshot,
-                &runtime_manager,
-                None,
-                None,
-                None,
-            )
-            .await
-            .expect("Failed to validate block checkpoint");
-
-            assert_eq!(
-                post_state,
-                rspace_plus_plus::rspace::history::Either::Right(None),
-                "Block validation should return Right(None) for blocks with complex contract merges"
-            );
-        },
-    )
-    .await;
+    let records = v6_network::records_of(&mut nodes, &b3.block_hash).await;
+    let b3_hash = records[0].post_root().clone();
+    assert!(
+        records.iter().all(|record| record.post_root() == &b3_hash),
+        "every node fixes the same post-state of b3"
+    );
+    let b3_ch3 =
+        rspace_util::get_data_at_public_channel(&b3_hash, 3, &nodes[0].runtime_manager).await;
+    assert_eq!(b3_ch3, vec!["true"]);
 }
 
-// Ported from the Scala `InterpreterUtilTest`, where it was `ignore`d pending
-// token-balance merging. It now runs against the Rust multi-parent-merging
-// design: validating b5, which merges the uneven-length branches b2 and b4,
-// yields Right(None). Each block carries a distinct deploy (see the per-block
-// source suffixes below): the same deploy may not appear in both a block and
-// its descendant, or re-executing it on the descendant's post-state trips the
-// per-deploy phlogiston number-channel's single-value invariant.
+// Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5 and
+// Q5; plan section 8.4): no protocol-6 block merges the states of its parents, and no node
+// validates a child by a merge of the histories of its parents. The test runs on a protocol-6
+// network of the two validators. Node 0 proposes b1 to both nodes. Then node 1 proposes b2, and
+// node 0 proposes b3 and b4 before either node holds the blocks of the other, so the branches b2
+// and b3-b4 have uneven lengths. After every node holds every block, node 0 proposes b5, the child
+// of b2 and b4. Each of b1 to b4 runs a registry insert that sends its URI on a public channel, and
+// the join of b5 receives the URIs of both parents, because the engine executes the envelopes of
+// both branches before those of the child. The terms of the blocks differ, so no two blocks hold
+// one envelope. Every node fixes the same post-state of b5. It was:
+// git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '836,1076p'
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_parents_uneven_histories(
 ) {
-    let b1_src = format!("{}\n//b1", REGISTRY);
-    let b2_src = format!("{}\n//b2", REGISTRY);
-    let b3_src = format!("{}\n//b3", REGISTRY);
-    let b4_src = format!("{}\n//b4", REGISTRY);
-    let b5_src = format!("{}\n//b5", REGISTRY);
-
-    // Changed by DR-134 (DR-66 item 1): b1 to b4 run offered deploys, which the
-    // offered step computes. b2 is a sibling of the branch b3-b4, so b2 uses
-    // another key, because two offers of one signer share a cost cursor. The
-    // deploys of b5 stay a synthetic fixture: the pre-state check returns
-    // before b5 runs.
-    // let b1_deploys_with_cost =
-    //     TestContext::prepare_deploys(vec![b1_src.as_str()], PCost { cost: 2 });
-    // let b2_deploys_with_cost =
-    //     TestContext::prepare_deploys(vec![b2_src.as_str()], PCost { cost: 1 });
-    // let b3_deploys_with_cost =
-    //     TestContext::prepare_deploys(vec![b3_src.as_str()], PCost { cost: 5 });
-    // let b4_deploys_with_cost =
-    //     TestContext::prepare_deploys(vec![b4_src.as_str()], PCost { cost: 5 });
-    let b1_deploy = offered_deploy::source_deploy_now(b1_src, None, None, None).unwrap();
+    let b1_deploy = offered_deploy::source_deploy_now(registry_insert(1), None, None, None)
+        .expect("offer b1 builds");
     let b2_deploy = offered_deploy::source_deploy_now(
-        b2_src,
+        registry_insert(2),
         Some(offered_deploy::DEFAULT_SEC2.clone()),
         None,
         None,
     )
-    .unwrap();
-    let b3_deploy = offered_deploy::source_deploy_now(b3_src, None, None, None).unwrap();
-    let b4_deploy = offered_deploy::source_deploy_now(b4_src, None, None, None).unwrap();
-    let b5_deploys_with_cost =
-        TestContext::prepare_deploys(vec![b5_src.as_str()], PCost { cost: 5 });
+    .expect("offer b2 builds");
+    let b3_deploy = offered_deploy::source_deploy_now(registry_insert(3), None, None, None)
+        .expect("offer b3 builds");
+    let b4_deploy = offered_deploy::source_deploy_now(registry_insert(4), None, None, None)
+        .expect("offer b4 builds");
+    let b5_deploy = offered_deploy::source_deploy_now(
+        "for(@left <- @2 & @right <- @4){ @5!(left != right) }".to_string(),
+        None,
+        None,
+        None,
+    )
+    .expect("offer b5 builds");
 
     /*
      * DAG Looks like this:
@@ -892,187 +870,38 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
      *         genesis
      */
 
-    let ctx = TestContext::new().await;
+    let ctx = TestContext::new_with_validators(2).await;
+    let mut nodes = TestNode::create_network(ctx.genesis_context, 2, None, None, None, None)
+        .await
+        .expect("a two-node network starts");
 
-    with_genesis(
-        ctx.genesis_context.clone(),
-        // Changed by DR-134 (DR-66 item 1): the offered step borrows the
-        // runtime manager.
-        // |mut block_store, mut block_dag_storage, mut runtime_manager| async move {
-        |mut block_store, mut block_dag_storage, runtime_manager| async move {
-            let genesis = ctx.genesis_context.genesis_block.clone();
-            let creator = ctx.genesis_context.validator_pks()[0].bytes.clone();
+    v6_network::propose_and_broadcast(&mut nodes, 0, &[b1_deploy]).await;
+    let b2 = v6_network::propose(&nodes[1], &[b2_deploy]).await;
+    v6_network::broadcast(&mut nodes[1..], &b2).await;
+    let b3 = v6_network::propose(&nodes[0], &[b3_deploy]).await;
+    v6_network::broadcast(&mut nodes[..1], &b3).await;
+    let b4 = v6_network::propose(&nodes[0], &[b4_deploy]).await;
+    v6_network::broadcast(&mut nodes[..1], &b4).await;
+    v6_network::broadcast(&mut nodes[..1], &b2).await;
+    v6_network::broadcast(&mut nodes[1..], &b3).await;
+    v6_network::broadcast(&mut nodes[1..], &b4).await;
+    let b5 = v6_network::propose_and_broadcast(&mut nodes, 0, &[b5_deploy]).await;
 
-            let b1 = block_generator::build_block(
-                vec![genesis.block_hash.clone()],
-                Some(creator.clone()),
-                100,
-                None,
-                None,
-                // Changed by DR-134 (DR-66 item 1): the offered step adds the
-                // processed deploy.
-                // Some(b1_deploys_with_cost),
-                None,
-                None,
-                None,
-                None,
-                None,
-            );
+    let b5_parents: HashSet<_> = b5.header.parents_hash_list.iter().cloned().collect();
+    let expected_parents: HashSet<_> = vec![b2.block_hash.clone(), b4.block_hash.clone()]
+        .into_iter()
+        .collect();
+    assert_eq!(b5_parents, expected_parents);
 
-            let b2 = block_generator::build_block(
-                vec![b1.block_hash.clone()],
-                Some(creator.clone()),
-                200,
-                None,
-                None,
-                // Changed by DR-134 (DR-66 item 1): the offered step adds the
-                // processed deploy.
-                // Some(b2_deploys_with_cost),
-                None,
-                None,
-                None,
-                None,
-                None,
-            );
-
-            let b3 = block_generator::build_block(
-                vec![b1.block_hash.clone()],
-                Some(creator.clone()),
-                200,
-                None,
-                None,
-                // Changed by DR-134 (DR-66 item 1): the offered step adds the
-                // processed deploy.
-                // Some(b3_deploys_with_cost),
-                None,
-                None,
-                None,
-                None,
-                None,
-            );
-
-            let b4 = block_generator::build_block(
-                vec![b3.block_hash.clone()],
-                Some(creator.clone()),
-                300,
-                None,
-                None,
-                // Changed by DR-134 (DR-66 item 1): the offered step adds the
-                // processed deploy.
-                // Some(b4_deploys_with_cost),
-                None,
-                None,
-                None,
-                None,
-                None,
-            );
-
-            let b5 = block_generator::build_block(
-                vec![b2.block_hash.clone(), b4.block_hash.clone()],
-                Some(creator),
-                500,
-                None,
-                None,
-                Some(b5_deploys_with_cost),
-                None,
-                None,
-                None,
-                None,
-            );
-
-            // Changed by DR-134 (DR-66 item 1): the offered step.
-            // block_generator::step(
-            //     &mut block_dag_storage,
-            //     &mut block_store,
-            //     &mut runtime_manager,
-            //     &b1,
-            // )
-            ctx.step_offered(
-                &mut block_dag_storage,
-                &mut block_store,
-                &runtime_manager,
-                &b1,
-                b1_deploy,
-            )
-            .await
-            .expect("Failed to step b1");
-
-            // Changed by DR-134 (DR-66 item 1): the offered step.
-            // block_generator::step(
-            //     &mut block_dag_storage,
-            //     &mut block_store,
-            //     &mut runtime_manager,
-            //     &b2,
-            // )
-            ctx.step_offered(
-                &mut block_dag_storage,
-                &mut block_store,
-                &runtime_manager,
-                &b2,
-                b2_deploy,
-            )
-            .await
-            .expect("Failed to step b2");
-
-            // Changed by DR-134 (DR-66 item 1): the offered step.
-            // block_generator::step(
-            //     &mut block_dag_storage,
-            //     &mut block_store,
-            //     &mut runtime_manager,
-            //     &b3,
-            // )
-            ctx.step_offered(
-                &mut block_dag_storage,
-                &mut block_store,
-                &runtime_manager,
-                &b3,
-                b3_deploy,
-            )
-            .await
-            .expect("Failed to step b3");
-
-            // Changed by DR-134 (DR-66 item 1): the offered step.
-            // block_generator::step(
-            //     &mut block_dag_storage,
-            //     &mut block_store,
-            //     &mut runtime_manager,
-            //     &b4,
-            // )
-            ctx.step_offered(
-                &mut block_dag_storage,
-                &mut block_store,
-                &runtime_manager,
-                &b4,
-                b4_deploy,
-            )
-            .await
-            .expect("Failed to step b4");
-
-            let dag = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            let mut casper_snapshot = TestContext::mk_casper_snapshot(dag);
-
-            let post_state = interpreter_util::validate_block_checkpoint(
-                &b5,
-                &block_store,
-                &mut casper_snapshot,
-                &runtime_manager,
-                None,
-                None,
-                None,
-            )
-            .await
-            .expect("Failed to validate block checkpoint");
-
-            assert_eq!(
-                post_state,
-                rspace_plus_plus::rspace::history::Either::Right(None),
-                "Block validation should return Right(None) for blocks with uneven history merges"
-            );
-        },
-    )
-    .await;
+    let records = v6_network::records_of(&mut nodes, &b5.block_hash).await;
+    let b5_hash = records[0].post_root().clone();
+    assert!(
+        records.iter().all(|record| record.post_root() == &b5_hash),
+        "every node fixes the same post-state of b5"
+    );
+    let b5_ch5 =
+        rspace_util::get_data_at_public_channel(&b5_hash, 5, &nodes[0].runtime_manager).await;
+    assert_eq!(b5_ch5, vec!["true"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1130,44 +959,28 @@ async fn compute_deploys_checkpoint_should_aggregate_cost_of_deploying_rholang_p
     .expect("offer 3 builds");
 
     let ctx = TestContext::new().await;
-    let mut node = TestNode::standalone(ctx.genesis_context.clone())
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the costs come from the protocol-6 executor on the genesis post-state,
+    // which reads no DAG and no block store; the node gives its runtime manager. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1133,1182p'
+    let node = TestNode::standalone(ctx.genesis_context.clone())
         .await
         .expect("Failed to create standalone node");
 
-    let dag = node
-        .block_dag_storage
-        .get_representation()
-        .expect("dag representation");
-
     let cost1 = ctx
-        .compute_deploy_costs(
-            &mut node.runtime_manager,
-            dag.clone(),
-            &mut node.block_store,
-            vec![deploy1.clone()],
-        )
+        .compute_deploy_costs(&node.runtime_manager, vec![deploy1.clone()])
         .await
-        .unwrap();
+        .expect("the cost of offer 1");
 
     let cost2 = ctx
-        .compute_deploy_costs(
-            &mut node.runtime_manager,
-            dag.clone(),
-            &mut node.block_store,
-            vec![deploy2.clone()],
-        )
+        .compute_deploy_costs(&node.runtime_manager, vec![deploy2.clone()])
         .await
-        .unwrap();
+        .expect("the cost of offer 2");
 
     let cost3 = ctx
-        .compute_deploy_costs(
-            &mut node.runtime_manager,
-            dag.clone(),
-            &mut node.block_store,
-            vec![deploy3.clone()],
-        )
+        .compute_deploy_costs(&node.runtime_manager, vec![deploy3.clone()])
         .await
-        .unwrap();
+        .expect("the cost of offer 3");
 
     let mut acc_costs_sep = Vec::new();
     acc_costs_sep.extend(cost1);
@@ -1175,11 +988,9 @@ async fn compute_deploys_checkpoint_should_aggregate_cost_of_deploying_rholang_p
     acc_costs_sep.extend(cost3);
 
     let acc_cost_batch = ctx
-        .compute_deploy_costs(&mut node.runtime_manager, dag, &mut node.block_store, vec![
-            deploy1, deploy2, deploy3,
-        ])
+        .compute_deploy_costs(&node.runtime_manager, vec![deploy1, deploy2, deploy3])
         .await
-        .unwrap();
+        .expect("the costs of the batch");
 
     assert_eq!(
         acc_cost_batch.len(),
@@ -1224,34 +1035,23 @@ async fn compute_deploys_checkpoint_should_return_cost_of_deploying_even_if_one_
         .expect("offer 2 builds");
 
     let ctx = TestContext::new().await;
-    let mut node = TestNode::standalone(ctx.genesis_context.clone())
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the costs come from the protocol-6 executor on the genesis post-state,
+    // which reads no DAG and no block store; the node gives its runtime manager. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1227,1254p'
+    let node = TestNode::standalone(ctx.genesis_context.clone())
         .await
         .expect("Failed to create standalone node");
 
-    let dag = node
-        .block_dag_storage
-        .get_representation()
-        .expect("dag representation");
-
     let cost1 = ctx
-        .compute_deploy_costs(
-            &mut node.runtime_manager,
-            dag.clone(),
-            &mut node.block_store,
-            vec![deploy1.clone()],
-        )
+        .compute_deploy_costs(&node.runtime_manager, vec![deploy1.clone()])
         .await
-        .unwrap();
+        .expect("the cost of offer 1");
 
     let cost2 = ctx
-        .compute_deploy_costs(
-            &mut node.runtime_manager,
-            dag.clone(),
-            &mut node.block_store,
-            vec![deploy2.clone()],
-        )
+        .compute_deploy_costs(&node.runtime_manager, vec![deploy2.clone()])
         .await
-        .unwrap();
+        .expect("the cost of offer 2");
 
     // A deploy whose program throws is still processed: it yields a
     // `ProcessedDeploy` with `is_failed = true` and a recorded cost (the
@@ -1270,13 +1070,11 @@ async fn compute_deploys_checkpoint_should_return_cost_of_deploying_even_if_one_
         offered_deploy::source_deploy_now(r#"@3!("a" + 3)"#.to_string(), None, None, None)
             .expect("failed to create erroring deploy");
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the cost from the protocol-6 executor. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1273,1281p'
     let cost_err = ctx
-        .compute_deploy_costs(
-            &mut node.runtime_manager,
-            dag.clone(),
-            &mut node.block_store,
-            vec![deploy_err.clone()],
-        )
+        .compute_deploy_costs(&node.runtime_manager, vec![deploy_err.clone()])
         .await
         .expect("failed to compute standalone cost of erroring deploy");
 
@@ -1285,10 +1083,11 @@ async fn compute_deploys_checkpoint_should_return_cost_of_deploying_even_if_one_
     acc_costs_sep.extend(cost2);
     acc_costs_sep.extend(cost_err);
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the costs from the protocol-6 executor. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1288,1293p'
     let acc_cost_batch = ctx
-        .compute_deploy_costs(&mut node.runtime_manager, dag, &mut node.block_store, vec![
-            deploy1, deploy2, deploy_err,
-        ])
+        .compute_deploy_costs(&node.runtime_manager, vec![deploy1, deploy2, deploy_err])
         .await
         .expect("failed to compute batch cost");
 
@@ -1373,12 +1172,12 @@ async fn validate_block_checkpoint_should_return_a_checkpoint_with_the_right_has
 
     with_genesis(
         ctx.genesis_context.clone(),
-        |mut block_store, mut block_dag_storage, runtime_manager| async move {
-            // Added by DR-134 (DR-65, gap G2): the offered checkpoint and the
-            // offered replay take the adopted policy of the test genesis.
-            let adopted =
-                resources::adopted_policy(&runtime_manager, &ctx.genesis_context.genesis_block)
-                    .await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the test plays and replays the offers on the protocol-6 executor,
+        // which reads its meter policy at the pre-state, so the test borrows only the runtime
+        // manager and adopts no policy. It was:
+        // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1376,1381p'
+        |_block_store, _block_dag_storage, runtime_manager| async move {
             // Changed by DR-134 (DR-65, gap G2): a batch of eight offers of one
             // signer (DEFAULT_SEC), so every COMM of the block is between
             // deploys of that signer.
@@ -1397,131 +1196,51 @@ async fn validate_block_checkpoint_should_return_a_checkpoint_with_the_right_has
                 None,
             );
 
-            let dag1 = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            // Changed by DR-134 (DR-65, gap G2): an offered checkpoint adopts the
-            // genesis policy again under the snapshot's shard configuration.
-            // let casper_snapshot = TestContext::mk_casper_snapshot(dag1);
-            let casper_snapshot = ctx.mk_offered_casper_snapshot(dag1);
-
-            let genesis = ctx.genesis_context.genesis_block.clone();
-
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as i64;
-
-            let block_data = BlockData {
-                time_stamp: now,
-                block_number: 0,
-                sender: ctx.genesis_context.validator_pks()[0].clone(),
-                seq_num: 0,
-            };
-
-            // Changed by DR-134 (DR-65, gap G2): the offered checkpoint of the
-            // batch.
-            // let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
-            //     &mut block_store,
-            //     vec![genesis.clone()],
-            //     deploys,
-            //     Vec::<SystemDeployEnum>::new(),
-            //     &casper_snapshot,
-            //     &runtime_manager,
-            //     block_data,
-            let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-                &mut block_store,
-                vec![genesis.clone()],
-                deploys
-                    .into_iter()
-                    .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-                    .collect(),
-                Vec::<SystemDeployEnum>::new(),
-                &casper_snapshot,
-                &runtime_manager,
-                Some(&adopted),
-                block_data,
-                HashMap::new(),
-                None,
-                None,
-                None,
-            )
-            .await
-            .expect("Failed to compute deploys checkpoint");
-
-            // Changed by DR-134 (DR-65, gap G2).
-            // let interpreter_util::DeploysCheckpoint {
-            let interpreter_util::DeploysEnvelopeCheckpoint {
-                pre_state_hash,
-                post_state_hash: computed_ts_hash,
-                deploys: processed_deploys,
-                ..
-            } = deploys_checkpoint;
-            // Added by DR-134 (DR-65, gap G2): the block carries the whole batch.
+            // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1;
+            // review F5; plan section 8.4; the user's ruling of 2026-11-29): protocol 6 has no
+            // offered checkpoint and no offered replay of a block. Each run of a protocol-6 block
+            // runs on the block's pre-state, and the merge keeps a run only when its footprint
+            // clashes with no run kept before it (executor.rs merge, footprint.rs), so a receive
+            // that meets a send of its own block is conflicted. The sends go in one block, and each
+            // receive goes in a later block of its own, so every run of the chain completes. Each
+            // block replays to the root of its play. It was:
+            // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1400,1525p'
+            let mut sends = deploys;
+            let second_receive = sends.pop().expect("the batch has eight offers");
+            let first_receive = sends.pop().expect("the batch has eight offers");
+            // Changed by the ca-canary merge of 2026-11-28 (D.1; window step 5, fix F26): each send
+            // goes in a block of its own too. The merge of a protocol-6 block conflicts two sends
+            // on one channel (four of the five sends on @2 were Conflicted), so only a chain of
+            // one-offer blocks completes every run. It was:
+            // let played = ctx
+            //     .execute_chain(
+            //         &runtime_manager,
+            //         vec![sends, vec![first_receive], vec![second_receive]],
+            //         0,
+            //     )
+            //     .await;
+            let mut blocks = Vec::with_capacity(sends.len() + 2);
+            blocks.extend(sends.into_iter().map(|send| vec![send]));
+            blocks.push(vec![first_receive]);
+            blocks.push(vec![second_receive]);
+            let played = ctx.execute_chain(&runtime_manager, blocks, 0).await;
             assert_eq!(
-                processed_deploys.len(),
+                played
+                    .iter()
+                    .map(|block| block.processed.len())
+                    .sum::<usize>(),
                 8,
-                "the checkpoint keeps all eight offers"
+                "the chain keeps all eight offers"
             );
-
-            let creator = ctx.genesis_context.validator_pks()[0].bytes.clone();
-            // Changed by DR-134 (DR-65, gap G2): the block takes the processed
-            // offers after `create_block` builds it, and the block store keeps
-            // that body.
-            // let block = block_generator::create_block(
-            let mut block = block_generator::create_block(
-                &mut block_store,
-                &mut block_dag_storage,
-                vec![genesis.block_hash.clone()],
-                &genesis,
-                Some(creator),
-                None,
-                None,
-                // Some(processed_deploys),
-                None,
-                Some(computed_ts_hash.clone()),
-                None,
-                Some(pre_state_hash),
-                None,
-                None,
-                None,
-            );
-            // Added by DR-134 (DR-65, gap G2).
-            block.body.deploys = processed_deploys;
-            block_store
-                .put(block.block_hash.clone(), &block)
-                .expect("store the offered block");
-
-            let dag2 = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            let mut casper_snapshot = TestContext::mk_casper_snapshot(dag2);
-
-            // Changed by DR-134 (DR-65, gap G2): the offered replay takes the
-            // adopted policy.
-            // let validate_result = interpreter_util::validate_block_checkpoint(
-            let validate_result = interpreter_util::validate_block_checkpoint_with_policy(
-                &block,
-                &block_store,
-                &mut casper_snapshot,
-                &runtime_manager,
-                None,
-                None,
-                None,
-                // Added by DR-134 (DR-65, gap G2).
-                Some(&adopted),
-            )
-            .await
-            .expect("Failed to validate block checkpoint");
-
-            if let Either::Right(ts_hash) = validate_result {
-                assert_eq!(
-                    ts_hash,
-                    Some(computed_ts_hash),
-                    "State hash should match computed hash"
+            for block in &played {
+                assert!(
+                    block
+                        .outcomes
+                        .iter()
+                        .all(|outcome| *outcome == EnvelopeOutcome::Completed),
+                    "every run of the chain completes: {:?}",
+                    block.outcomes
                 );
-            } else {
-                panic!("Expected Right(Some(hash)) but got Left");
             }
         },
     )
@@ -1534,12 +1253,12 @@ async fn validate_block_checkpoint_should_pass_linked_list_test() {
 
     with_genesis(
         ctx.genesis_context.clone(),
-        |mut block_store, mut block_dag_storage, runtime_manager| async move {
-            // Added by DR-134 (DR-66 item 1): the offered checkpoint and the
-            // offered replay take the adopted policy of the test genesis.
-            let adopted =
-                resources::adopted_policy(&runtime_manager, &ctx.genesis_context.genesis_block)
-                    .await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the test plays and replays the offer on the protocol-6 executor,
+        // which reads its meter policy at the pre-state, so the test borrows only the runtime
+        // manager and adopts no policy. It was:
+        // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1537,1542p'
+        |_block_store, _block_dag_storage, runtime_manager| async move {
             // Changed by DR-134 (DR-66 item 1): an offered deploy.
             // let deploys = TestContext::create_deploys_now(
             let deploys = TestContext::create_offered_deploys_now(
@@ -1571,125 +1290,25 @@ contract @"recursionTest"(@list) = {
                 None,
             );
 
-            let dag1 = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            // Changed by DR-134 (DR-66 item 1): an offered checkpoint adopts the
-            // genesis policy again under the snapshot's shard configuration.
-            // let casper_snapshot = TestContext::mk_casper_snapshot(dag1);
-            let casper_snapshot = ctx.mk_offered_casper_snapshot(dag1);
-
-            let genesis = ctx.genesis_context.genesis_block.clone();
-
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as i64;
-
-            let block_data = BlockData {
-                time_stamp: now,
-                block_number: 0,
-                sender: ctx.genesis_context.validator_pks()[0].clone(),
-                seq_num: 0,
-            };
-
-            // Changed by DR-134 (DR-66 item 1): the offered checkpoint.
-            // let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
-            //     &mut block_store,
-            //     vec![genesis.clone()],
-            //     deploys,
-            //     Vec::<SystemDeployEnum>::new(),
-            //     &casper_snapshot,
-            //     &runtime_manager,
-            //     block_data,
-            let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-                &mut block_store,
-                vec![genesis.clone()],
-                deploys
-                    .into_iter()
-                    .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-                    .collect(),
-                Vec::<SystemDeployEnum>::new(),
-                &casper_snapshot,
-                &runtime_manager,
-                Some(&adopted),
-                block_data,
-                HashMap::new(),
-                None,
-                None,
-                None,
-            )
-            .await
-            .expect("Failed to compute deploys checkpoint");
-
-            // Changed by DR-134 (DR-66 item 1).
-            // let interpreter_util::DeploysCheckpoint {
-            let interpreter_util::DeploysEnvelopeCheckpoint {
-                pre_state_hash,
-                post_state_hash: computed_ts_hash,
-                deploys: processed_deploys,
-                ..
-            } = deploys_checkpoint;
-
-            let creator = ctx.genesis_context.validator_pks()[0].bytes.clone();
-            // Changed by DR-134 (DR-66 item 1): the block takes the processed
-            // offered deploy after `create_block` builds it, and the block store
-            // keeps that body.
-            // let block = block_generator::create_block(
-            let mut block = block_generator::create_block(
-                &mut block_store,
-                &mut block_dag_storage,
-                vec![genesis.block_hash.clone()],
-                &genesis,
-                Some(creator),
-                None,
-                None,
-                // Some(processed_deploys),
-                None,
-                Some(computed_ts_hash.clone()),
-                None,
-                Some(pre_state_hash),
-                None,
-                None,
-                None,
+            // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1;
+            // review F5; plan section 8.4): protocol 6 has no offered checkpoint and no offered
+            // replay of a block. The test plays the offer as one protocol-6 block on the genesis
+            // post-state and replays the played block from its recorded run and gate entry, and the
+            // replay settles at the root of play. It was:
+            // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1574,1692p'
+            let block_data = ctx.block_data(0, 0);
+            let played = ctx
+                .execute_offers(&runtime_manager, deploys, block_data.clone())
+                .await
+                .expect("the protocol-6 block executes");
+            let replayed = ctx
+                .replay_offers(&runtime_manager, &played, block_data)
+                .await
+                .expect("the played block replays");
+            assert_eq!(
+                replayed.settled_root, played.settled_root,
+                "State hash should match computed hash"
             );
-            // Added by DR-134 (DR-66 item 1).
-            block.body.deploys = processed_deploys;
-            block_store
-                .put(block.block_hash.clone(), &block)
-                .expect("store the offered block");
-
-            let dag2 = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            let mut casper_snapshot = TestContext::mk_casper_snapshot(dag2);
-
-            // Changed by DR-134 (DR-66 item 1): the offered replay takes the
-            // adopted policy.
-            // let validate_result = interpreter_util::validate_block_checkpoint(
-            let validate_result = interpreter_util::validate_block_checkpoint_with_policy(
-                &block,
-                &block_store,
-                &mut casper_snapshot,
-                &runtime_manager,
-                None,
-                None,
-                None,
-                // Added by DR-134 (DR-66 item 1).
-                Some(&adopted),
-            )
-            .await
-            .expect("Failed to validate block checkpoint");
-
-            if let Either::Right(ts_hash) = validate_result {
-                assert_eq!(
-                    ts_hash,
-                    Some(computed_ts_hash),
-                    "State hash should match computed hash"
-                );
-            } else {
-                panic!("Expected Right(Some(hash)) but got Left");
-            }
         },
     )
     .await;
@@ -1701,12 +1320,12 @@ async fn validate_block_checkpoint_should_pass_persistent_produce_test_with_caus
 
     with_genesis(
         ctx.genesis_context.clone(),
-        |mut block_store, mut block_dag_storage, runtime_manager| async move {
-            // Added by DR-134 (DR-66 item 1): the offered checkpoint and the
-            // offered replay take the adopted policy of the test genesis.
-            let adopted =
-                resources::adopted_policy(&runtime_manager, &ctx.genesis_context.genesis_block)
-                    .await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the test plays and replays the offer on the protocol-6 executor,
+        // which reads its meter policy at the pre-state, so the test borrows only the runtime
+        // manager and adopts no policy. It was:
+        // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1704,1709p'
+        |_block_store, _block_dag_storage, runtime_manager| async move {
             // Changed by DR-134 (DR-66 item 1): an offered deploy.
             // let deploys = TestContext::create_deploys_now(
             let deploys = TestContext::create_offered_deploys_now(
@@ -1742,125 +1361,25 @@ async fn validate_block_checkpoint_should_pass_persistent_produce_test_with_caus
                 None, // uses default key
             );
 
-            let dag1 = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            // Changed by DR-134 (DR-66 item 1): an offered checkpoint adopts the
-            // genesis policy again under the snapshot's shard configuration.
-            // let casper_snapshot = TestContext::mk_casper_snapshot(dag1);
-            let casper_snapshot = ctx.mk_offered_casper_snapshot(dag1);
-
-            let genesis = ctx.genesis_context.genesis_block.clone();
-
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as i64;
-
-            let block_data = BlockData {
-                time_stamp: now,
-                block_number: 0,
-                sender: ctx.genesis_context.validator_pks()[0].clone(),
-                seq_num: 0,
-            };
-
-            // Changed by DR-134 (DR-66 item 1): the offered checkpoint.
-            // let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
-            //     &mut block_store,
-            //     vec![genesis.clone()],
-            //     deploys,
-            //     Vec::<SystemDeployEnum>::new(),
-            //     &casper_snapshot,
-            //     &runtime_manager,
-            //     block_data,
-            let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-                &mut block_store,
-                vec![genesis.clone()],
-                deploys
-                    .into_iter()
-                    .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-                    .collect(),
-                Vec::<SystemDeployEnum>::new(),
-                &casper_snapshot,
-                &runtime_manager,
-                Some(&adopted),
-                block_data,
-                HashMap::new(),
-                None,
-                None,
-                None,
-            )
-            .await
-            .expect("Failed to compute deploys checkpoint");
-
-            // Changed by DR-134 (DR-66 item 1).
-            // let interpreter_util::DeploysCheckpoint {
-            let interpreter_util::DeploysEnvelopeCheckpoint {
-                pre_state_hash,
-                post_state_hash: computed_ts_hash,
-                deploys: processed_deploys,
-                ..
-            } = deploys_checkpoint;
-
-            let creator = ctx.genesis_context.validator_pks()[0].bytes.clone();
-            // Changed by DR-134 (DR-66 item 1): the block takes the processed
-            // offered deploy after `create_block` builds it, and the block store
-            // keeps that body.
-            // let block = block_generator::create_block(
-            let mut block = block_generator::create_block(
-                &mut block_store,
-                &mut block_dag_storage,
-                vec![genesis.block_hash.clone()],
-                &genesis,
-                Some(creator),
-                None,
-                None,
-                // Some(processed_deploys),
-                None,
-                Some(computed_ts_hash.clone()),
-                None,
-                Some(pre_state_hash),
-                None,
-                None,
-                None,
+            // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1;
+            // review F5; plan section 8.4): protocol 6 has no offered checkpoint and no offered
+            // replay of a block. The test plays the offer as one protocol-6 block on the genesis
+            // post-state and replays the played block from its recorded run and gate entry, and the
+            // replay settles at the root of play. It was:
+            // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1745,1863p'
+            let block_data = ctx.block_data(0, 0);
+            let played = ctx
+                .execute_offers(&runtime_manager, deploys, block_data.clone())
+                .await
+                .expect("the protocol-6 block executes");
+            let replayed = ctx
+                .replay_offers(&runtime_manager, &played, block_data)
+                .await
+                .expect("the played block replays");
+            assert_eq!(
+                replayed.settled_root, played.settled_root,
+                "State hash should match computed hash"
             );
-            // Added by DR-134 (DR-66 item 1).
-            block.body.deploys = processed_deploys;
-            block_store
-                .put(block.block_hash.clone(), &block)
-                .expect("store the offered block");
-
-            let dag2 = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            let mut casper_snapshot = TestContext::mk_casper_snapshot(dag2);
-
-            // Changed by DR-134 (DR-66 item 1): the offered replay takes the
-            // adopted policy.
-            // let validate_result = interpreter_util::validate_block_checkpoint(
-            let validate_result = interpreter_util::validate_block_checkpoint_with_policy(
-                &block,
-                &block_store,
-                &mut casper_snapshot,
-                &runtime_manager,
-                None,
-                None,
-                None,
-                // Added by DR-134 (DR-66 item 1).
-                Some(&adopted),
-            )
-            .await
-            .expect("Failed to validate block checkpoint");
-
-            if let Either::Right(ts_hash) = validate_result {
-                assert_eq!(
-                    ts_hash,
-                    Some(computed_ts_hash),
-                    "State hash should match computed hash"
-                );
-            } else {
-                panic!("Expected Right(Some(hash)) but got Left");
-            }
         },
     )
     .await;
@@ -1872,12 +1391,12 @@ async fn validate_block_checkpoint_should_pass_tests_involving_primitives() {
 
     with_genesis(
         ctx.genesis_context.clone(),
-        |mut block_store, mut block_dag_storage, runtime_manager| async move {
-            // Added by DR-134 (DR-66 item 1): the offered checkpoint and the
-            // offered replay take the adopted policy of the test genesis.
-            let adopted =
-                resources::adopted_policy(&runtime_manager, &ctx.genesis_context.genesis_block)
-                    .await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the test plays and replays the offer on the protocol-6 executor,
+        // which reads its meter policy at the pre-state, so the test borrows only the runtime
+        // manager and adopts no policy. It was:
+        // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1875,1880p'
+        |_block_store, _block_dag_storage, runtime_manager| async move {
             // Changed by DR-134 (DR-66 item 1): an offered deploy.
             // let deploys = TestContext::create_deploys_now(
             let deploys = TestContext::create_offered_deploys_now(
@@ -1909,125 +1428,25 @@ new loop, primeCheck, stdoutAck(`rho:io:stdoutAck`) in {
                 None,
             );
 
-            let dag1 = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            // Changed by DR-134 (DR-66 item 1): an offered checkpoint adopts the
-            // genesis policy again under the snapshot's shard configuration.
-            // let casper_snapshot = TestContext::mk_casper_snapshot(dag1);
-            let casper_snapshot = ctx.mk_offered_casper_snapshot(dag1);
-
-            let genesis = ctx.genesis_context.genesis_block.clone();
-
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as i64;
-
-            let block_data = BlockData {
-                time_stamp: now,
-                block_number: 0,
-                sender: ctx.genesis_context.validator_pks()[0].clone(),
-                seq_num: 0,
-            };
-
-            // Changed by DR-134 (DR-66 item 1): the offered checkpoint.
-            // let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
-            //     &mut block_store,
-            //     vec![genesis.clone()],
-            //     deploys,
-            //     Vec::<SystemDeployEnum>::new(),
-            //     &casper_snapshot,
-            //     &runtime_manager,
-            //     block_data,
-            let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-                &mut block_store,
-                vec![genesis.clone()],
-                deploys
-                    .into_iter()
-                    .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-                    .collect(),
-                Vec::<SystemDeployEnum>::new(),
-                &casper_snapshot,
-                &runtime_manager,
-                Some(&adopted),
-                block_data,
-                HashMap::new(),
-                None,
-                None,
-                None,
-            )
-            .await
-            .expect("Failed to compute deploys checkpoint");
-
-            // Changed by DR-134 (DR-66 item 1).
-            // let interpreter_util::DeploysCheckpoint {
-            let interpreter_util::DeploysEnvelopeCheckpoint {
-                pre_state_hash,
-                post_state_hash: computed_ts_hash,
-                deploys: processed_deploys,
-                ..
-            } = deploys_checkpoint;
-
-            let creator = ctx.genesis_context.validator_pks()[0].bytes.clone();
-            // Changed by DR-134 (DR-66 item 1): the block takes the processed
-            // offered deploy after `create_block` builds it, and the block store
-            // keeps that body.
-            // let block = block_generator::create_block(
-            let mut block = block_generator::create_block(
-                &mut block_store,
-                &mut block_dag_storage,
-                vec![genesis.block_hash.clone()],
-                &genesis,
-                Some(creator),
-                None,
-                None,
-                // Some(processed_deploys),
-                None,
-                Some(computed_ts_hash.clone()),
-                None,
-                Some(pre_state_hash),
-                None,
-                None,
-                None,
+            // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1;
+            // review F5; plan section 8.4): protocol 6 has no offered checkpoint and no offered
+            // replay of a block. The test plays the offer as one protocol-6 block on the genesis
+            // post-state and replays the played block from its recorded run and gate entry, and the
+            // replay settles at the root of play. It was:
+            // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '1912,2030p'
+            let block_data = ctx.block_data(0, 0);
+            let played = ctx
+                .execute_offers(&runtime_manager, deploys, block_data.clone())
+                .await
+                .expect("the protocol-6 block executes");
+            let replayed = ctx
+                .replay_offers(&runtime_manager, &played, block_data)
+                .await
+                .expect("the played block replays");
+            assert_eq!(
+                replayed.settled_root, played.settled_root,
+                "State hash should match computed hash"
             );
-            // Added by DR-134 (DR-66 item 1).
-            block.body.deploys = processed_deploys;
-            block_store
-                .put(block.block_hash.clone(), &block)
-                .expect("store the offered block");
-
-            let dag2 = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            let mut casper_snapshot = TestContext::mk_casper_snapshot(dag2);
-
-            // Changed by DR-134 (DR-66 item 1): the offered replay takes the
-            // adopted policy.
-            // let validate_result = interpreter_util::validate_block_checkpoint(
-            let validate_result = interpreter_util::validate_block_checkpoint_with_policy(
-                &block,
-                &block_store,
-                &mut casper_snapshot,
-                &runtime_manager,
-                None,
-                None,
-                None,
-                // Added by DR-134 (DR-66 item 1).
-                Some(&adopted),
-            )
-            .await
-            .expect("Failed to validate block checkpoint");
-
-            if let Either::Right(ts_hash) = validate_result {
-                assert_eq!(
-                    ts_hash,
-                    Some(computed_ts_hash),
-                    "State hash should match computed hash"
-                );
-            } else {
-                panic!("Expected Right(Some(hash)) but got Left");
-            }
         },
     )
     .await;
@@ -2039,12 +1458,12 @@ async fn validate_block_checkpoint_should_pass_tests_involving_races() {
 
     with_genesis(
         ctx.genesis_context.clone(),
-        |mut block_store, mut block_dag_storage, runtime_manager| async move {
-            // Added by DR-134 (DR-66 item 1): the offered checkpoint and the
-            // offered replay take the adopted policy of the test genesis.
-            let adopted =
-                resources::adopted_policy(&runtime_manager, &ctx.genesis_context.genesis_block)
-                    .await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the test plays and replays the offers on the protocol-6 executor,
+        // which reads its meter policy at the pre-state, so the test borrows only the runtime
+        // manager and adopts no policy. It was:
+        // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '2042,2047p'
+        |_block_store, _block_dag_storage, runtime_manager| async move {
             for i in 0..=10 {
                 // Changed by DR-134 (DR-66 item 1): an offered deploy. Each
                 // iteration validates its own child of genesis, and no block
@@ -2070,135 +1489,38 @@ async fn validate_block_checkpoint_should_pass_tests_involving_races() {
                     None,
                 );
 
-                let dag1 = block_dag_storage
-                    .get_representation()
-                    .expect("dag representation");
-                // Changed by DR-134 (DR-66 item 1): an offered checkpoint adopts
-                // the genesis policy again under the snapshot's shard
-                // configuration.
-                // let casper_snapshot = TestContext::mk_casper_snapshot(dag1);
-                let casper_snapshot = ctx.mk_offered_casper_snapshot(dag1);
-
-                let genesis = ctx.genesis_context.genesis_block.clone();
-
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_millis() as i64;
-
-                let block_data = BlockData {
-                    time_stamp: now,
-                    block_number: (i + 1) as i64,
-                    sender: ctx.genesis_context.validator_pks()[0].clone(),
-                    seq_num: (i + 1),
-                };
-
-                // Changed by DR-134 (DR-66 item 1): the offered checkpoint.
-                // let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
-                //     &mut block_store,
-                //     vec![genesis.clone()],
-                //     deploys,
-                //     Vec::<SystemDeployEnum>::new(),
-                //     &casper_snapshot,
-                //     &runtime_manager,
-                //     block_data,
-                let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-                    &mut block_store,
-                    vec![genesis.clone()],
-                    deploys
-                        .into_iter()
-                        .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-                        .collect(),
-                    Vec::<SystemDeployEnum>::new(),
-                    &casper_snapshot,
-                    &runtime_manager,
-                    Some(&adopted),
-                    block_data,
-                    HashMap::new(),
-                    None,
-                    None,
-                    None,
-                )
-                .await
-                .expect("Failed to compute deploys checkpoint");
-
-                // Changed by DR-134 (DR-66 item 1).
-                // let interpreter_util::DeploysCheckpoint {
-                let interpreter_util::DeploysEnvelopeCheckpoint {
-                    pre_state_hash,
-                    post_state_hash: computed_ts_hash,
-                    deploys: processed_deploys,
-                    ..
-                } = deploys_checkpoint;
-
-                let creator = ctx.genesis_context.validator_pks()[0].bytes.clone();
-                // Changed by DR-134 (DR-66 item 1): the block takes the
-                // processed offered deploy after `create_block` builds it, and
-                // the block store keeps that body.
-                // let block = block_generator::create_block(
-                let mut block = block_generator::create_block(
-                    &mut block_store,
-                    &mut block_dag_storage,
-                    vec![genesis.block_hash.clone()],
-                    &genesis,
-                    Some(creator),
-                    None,
-                    None,
-                    // Some(processed_deploys),
-                    None,
-                    Some(computed_ts_hash.clone()),
-                    None,
-                    Some(pre_state_hash),
-                    Some(i + 1),
-                    None,
-                    None,
+                // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section
+                // 1; review F5; plan section 8.4): protocol 6 has no offered checkpoint and no
+                // offered replay of a block. Each iteration plays its offer as one protocol-6 block
+                // on the genesis post-state and replays the played block from its recorded run and
+                // gate entry, and the replay settles at the root of play, whichever send the race
+                // gave to the receive. It was:
+                // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '2073,2196p'
+                let block_data = ctx.block_data(i64::from(i + 1), i + 1);
+                let played = ctx
+                    .execute_offers(&runtime_manager, deploys, block_data.clone())
+                    .await
+                    .expect("the protocol-6 block executes");
+                let replayed = ctx
+                    .replay_offers(&runtime_manager, &played, block_data)
+                    .await
+                    .expect("the played block replays");
+                assert_eq!(
+                    replayed.settled_root, played.settled_root,
+                    "State hash should match computed hash for iteration {}",
+                    i
                 );
-                // Added by DR-134 (DR-66 item 1).
-                block.body.deploys = processed_deploys;
-                block_store
-                    .put(block.block_hash.clone(), &block)
-                    .expect("store the offered block");
-
-                let dag2 = block_dag_storage
-                    .get_representation()
-                    .expect("dag representation");
-                let mut casper_snapshot = TestContext::mk_casper_snapshot(dag2);
-
-                // Changed by DR-134 (DR-66 item 1): the offered replay takes the
-                // adopted policy.
-                // let validate_result = interpreter_util::validate_block_checkpoint(
-                let validate_result = interpreter_util::validate_block_checkpoint_with_policy(
-                    &block,
-                    &block_store,
-                    &mut casper_snapshot,
-                    &runtime_manager,
-                    None,
-                    None,
-                    None,
-                    // Added by DR-134 (DR-66 item 1).
-                    Some(&adopted),
-                )
-                .await
-                .expect("Failed to validate block checkpoint");
-
-                if let Either::Right(ts_hash) = validate_result {
-                    assert_eq!(
-                        ts_hash,
-                        Some(computed_ts_hash),
-                        "State hash should match computed hash for iteration {}",
-                        i
-                    );
-                } else {
-                    panic!(
-                        "Expected Right(Some(hash)) but got Left for iteration {}",
-                        i
-                    );
-                }
             }
         },
     )
     .await;
 }
+
+// Added by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5; plan
+// section 8.4): the replay error of a recorded user log whose events differ from the journal of its
+// run.
+const RECORDED_LOG_DISCREPANCY: &str =
+    "the recorded user log differs from the events of its journal";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn validate_block_checkpoint_should_return_none_for_logs_containing_extra_comm_events() {
@@ -2206,12 +1528,12 @@ async fn validate_block_checkpoint_should_return_none_for_logs_containing_extra_
 
     with_genesis(
         ctx.genesis_context.clone(),
-        |mut block_store, mut block_dag_storage, runtime_manager| async move {
-            // Added by DR-134 (DR-65, gap G2): the offered checkpoint and the
-            // offered replay take the adopted policy of the test genesis.
-            let adopted =
-                resources::adopted_policy(&runtime_manager, &ctx.genesis_context.genesis_block)
-                    .await;
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the test plays and replays the offers on the protocol-6 executor,
+        // which reads its meter policy at the pre-state, so the test borrows only the runtime
+        // manager and adopts no policy. It was:
+        // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '2209,2214p'
+        |_block_store, _block_dag_storage, runtime_manager| async move {
             // Changed by DR-134 (DR-65, gap G2): two offers in place of one. Dev's
             // block carries one deploy twice, the second copy with the extra
             // events. Replay rejects a batch that repeats a member (O-9) before
@@ -2233,176 +1555,48 @@ async fn validate_block_checkpoint_should_return_none_for_logs_containing_extra_
                 None,
             );
 
-            let dag1 = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            // Changed by DR-134 (DR-65, gap G2): an offered checkpoint adopts the
-            // genesis policy again under the snapshot's shard configuration.
-            // let casper_snapshot = TestContext::mk_casper_snapshot(dag1);
-            let casper_snapshot = ctx.mk_offered_casper_snapshot(dag1);
-
-            let genesis = ctx.genesis_context.genesis_block.clone();
-
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as i64;
-
-            let block_data = BlockData {
-                time_stamp: now,
-                block_number: 0,
-                sender: ctx.genesis_context.validator_pks()[0].clone(),
-                seq_num: 0,
-            };
-
-            // Changed by DR-134 (DR-65, gap G2): the offered checkpoint of the
-            // batch.
-            // let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
-            //     &mut block_store,
-            //     vec![genesis.clone()],
-            //     deploys,
-            //     Vec::<SystemDeployEnum>::new(),
-            //     &casper_snapshot,
-            //     &runtime_manager,
-            //     block_data,
-            let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-                &mut block_store,
-                vec![genesis.clone()],
-                deploys
-                    .into_iter()
-                    .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-                    .collect(),
-                Vec::<SystemDeployEnum>::new(),
-                &casper_snapshot,
-                &runtime_manager,
-                Some(&adopted),
-                block_data,
-                HashMap::new(),
-                None,
-                None,
-                None,
-            )
-            .await
-            .expect("Failed to compute deploys checkpoint");
-
-            // Changed by DR-134 (DR-65, gap G2).
-            // let interpreter_util::DeploysCheckpoint {
-            let interpreter_util::DeploysEnvelopeCheckpoint {
-                pre_state_hash,
-                post_state_hash: computed_ts_hash,
-                deploys: processed_deploys,
-                ..
-            } = deploys_checkpoint;
+            // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1;
+            // review F5; plan section 8.4): protocol 6 has no offered checkpoint and no offered
+            // replay of a block. The test plays the two offers as one protocol-6 block on the
+            // genesis post-state, copies up to five events of the log of the last run into the
+            // recorded log of the first run, and replays the block from its recorded runs and gate
+            // entries. The replay compares each recorded log with the events of the journal of its
+            // run, and it fails. It was:
+            // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '2236,2406p'
+            let block_data = ctx.block_data(0, 0);
+            let played = ctx
+                .execute_offers(&runtime_manager, deploys, block_data.clone())
+                .await
+                .expect("the protocol-6 block executes");
             // Added by DR-134 (DR-65, gap G2).
-            assert_eq!(
-                processed_deploys.len(),
-                2,
-                "the checkpoint keeps both offers"
-            );
+            assert_eq!(played.processed.len(), 2, "the block keeps both offers");
 
             // create single deploy with log that includes excess comm events
-            // Changed by DR-134 (DR-65, gap G2): a processed offer exposes its
-            // log only through its proto form, so the extra events join the
-            // proto log, and the extended form decodes again.
-            // let mut bad_processed_deploy = processed_deploys[0].clone();
-            // let extra_events = processed_deploys
-            //     .last()
-            //     .unwrap()
-            //     .deploy_log
-            //     .iter()
-            //     .take(5)
-            //     .cloned()
-            //     .collect::<Vec<_>>();
-            // bad_processed_deploy.deploy_log.extend(extra_events);
-            let mut bad_processed_proto = processed_deploys[0].to_proto();
-            let extra_events = processed_deploys
+            let mut tampered = played.clone();
+            let extra_events = played
+                .processed
                 .last()
-                .expect("the checkpoint has a last offer")
-                .deploy_log()
+                .expect("the block has a last offer")
+                .deploy_log
                 .iter()
                 .take(5)
-                .map(|event| event.to_proto())
+                .cloned()
                 .collect::<Vec<_>>();
             assert!(
                 !extra_events.is_empty(),
                 "the last offer has events to copy"
             );
-            bad_processed_proto.deploy_log.extend(extra_events);
-            let bad_processed_deploy =
-                models::rust::casper::protocol::casper_message::ProcessedUserDeploy::from_proto(
-                    bad_processed_proto,
-                )
-                .expect("the offer with the extra events decodes");
+            tampered.processed[0].deploy_log.extend(extra_events);
 
-            let creator = ctx.genesis_context.validator_pks()[0].bytes.clone();
-            let deploys_for_block = vec![
-                bad_processed_deploy,
-                processed_deploys
-                    .last()
-                    .expect("the checkpoint has a last offer")
-                    .clone(),
-            ];
-            // Changed by DR-134 (DR-65, gap G2): the block takes the processed
-            // offers after `create_block` builds it, and the block store keeps
-            // that body.
-            // let block = block_generator::create_block(
-            let mut block = block_generator::create_block(
-                &mut block_store,
-                &mut block_dag_storage,
-                vec![genesis.block_hash.clone()],
-                &genesis,
-                Some(creator),
-                None,
-                None,
-                // Some(deploys_for_block),
-                None,
-                Some(computed_ts_hash.clone()),
-                None,
-                Some(pre_state_hash),
-                None,
-                None,
-                None,
-            );
-            // Added by DR-134 (DR-65, gap G2).
-            block.body.deploys = deploys_for_block;
-            block_store
-                .put(block.block_hash.clone(), &block)
-                .expect("store the offered block");
-
-            let dag2 = block_dag_storage
-                .get_representation()
-                .expect("dag representation");
-            let mut casper_snapshot = TestContext::mk_casper_snapshot(dag2);
-
-            // Changed by DR-134 (DR-65, gap G2): the offered replay takes the
-            // adopted policy.
-            // let validate_result = interpreter_util::validate_block_checkpoint(
-            let validate_result = interpreter_util::validate_block_checkpoint_with_policy(
-                &block,
-                &block_store,
-                &mut casper_snapshot,
-                &runtime_manager,
-                None,
-                None,
-                None,
-                // Added by DR-134 (DR-65, gap G2).
-                Some(&adopted),
-            )
-            .await
-            .expect("Failed to validate block checkpoint");
-
-            match validate_result {
-                Either::Right(ts_hash) => {
-                    assert_eq!(
-                        ts_hash, None,
-                        "State hash should be None for block with extra comm events"
-                    );
-                }
-                Either::Left(status) => {
-                    // In Rust implementation, invalid blocks may return Left with InvalidBlock status
-                    // which is also acceptable for this test (block is invalid due to extra comm events)
-                    println!("Block validation returned Left with status: {:?}", status);
-                }
+            let replayed = ctx
+                .replay_offers(&runtime_manager, &tampered, block_data)
+                .await;
+            match replayed {
+                Err(error) => assert!(
+                    error.to_string().contains(RECORDED_LOG_DISCREPANCY),
+                    "the replay fails for the extra events, got: {error}"
+                ),
+                Ok(_) => panic!("the replay of a log with extra COMM events must fail"),
             }
         },
     )
@@ -2415,14 +1609,12 @@ async fn validate_block_checkpoint_should_pass_map_update_test() {
 
     with_genesis(
         ctx.genesis_context.clone(),
-        |mut block_store, mut block_dag_storage, runtime_manager| async move {
-            let genesis = ctx.genesis_context.genesis_block.clone();
-            // Added by DR-134 (DR-65, gap G2): the offered checkpoint and the
-            // offered replay take the adopted policy of the test genesis.
-            let adopted =
-                resources::adopted_policy(&runtime_manager, &ctx.genesis_context.genesis_block)
-                    .await;
-
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review
+        // F5; plan section 8.4): the test plays and replays the offers on the protocol-6 executor
+        // at the genesis post-state, which reads its meter policy at that state, so the test
+        // borrows only the runtime manager, names no genesis block and adopts no policy. It was:
+        // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '2418,2425p'
+        |_block_store, _block_dag_storage, runtime_manager| async move {
             for i in 0..=10 {
                 // Changed by DR-134 (DR-65, gap G2): a batch of three offers of
                 // one signer (DEFAULT_SEC), so the store contract, its map cell
@@ -2450,135 +1642,39 @@ async fn validate_block_checkpoint_should_pass_map_update_test() {
                     None,
                 );
 
-                let dag1 = block_dag_storage
-                    .get_representation()
-                    .expect("dag representation");
-                // Changed by DR-134 (DR-65, gap G2): an offered checkpoint adopts
-                // the genesis policy again under the snapshot's shard
-                // configuration.
-                // let casper_snapshot = TestContext::mk_casper_snapshot(dag1);
-                let casper_snapshot = ctx.mk_offered_casper_snapshot(dag1);
-
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_millis() as i64;
-
-                let block_data = BlockData {
-                    time_stamp: now,
-                    block_number: (i + 1) as i64,
-                    sender: ctx.genesis_context.validator_pks()[0].clone(),
-                    seq_num: (i + 1),
-                };
-
-                // Changed by DR-134 (DR-65, gap G2): the offered checkpoint of
-                // the batch.
-                // let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
-                //     &mut block_store,
-                //     vec![genesis.clone()],
-                //     deploys,
-                //     Vec::<SystemDeployEnum>::new(),
-                //     &casper_snapshot,
-                //     &runtime_manager,
-                //     block_data,
-                let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint_envelopes(
-                    &mut block_store,
-                    vec![genesis.clone()],
-                    deploys
-                        .into_iter()
-                        .map(|deploy| PendingDeployCandidate::Envelope(deploy.envelope))
-                        .collect(),
-                    Vec::<SystemDeployEnum>::new(),
-                    &casper_snapshot,
-                    &runtime_manager,
-                    Some(&adopted),
-                    block_data,
-                    HashMap::new(),
-                    None,
-                    None,
-                    None,
-                )
-                .await
-                .expect("Failed to compute deploys checkpoint");
-
-                // Changed by DR-134 (DR-65, gap G2).
-                // let interpreter_util::DeploysCheckpoint {
-                let interpreter_util::DeploysEnvelopeCheckpoint {
-                    pre_state_hash,
-                    post_state_hash: computed_ts_hash,
-                    deploys: processed_deploys,
-                    ..
-                } = deploys_checkpoint;
-                // Added by DR-134 (DR-65, gap G2): the block carries the whole
-                // batch.
+                // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section
+                // 1; review F5; plan section 8.4; the user's ruling of 2026-11-29): protocol 6 has
+                // no offered checkpoint and no offered replay of a block. Each run of a protocol-6
+                // block runs on the block's pre-state, and the merge keeps a run only when its
+                // footprint clashes with no run kept before it (executor.rs merge, footprint.rs),
+                // so a store call that meets the store contract of its own block, or the map that
+                // the other store call writes, is conflicted. Each offer of an iteration goes in a
+                // block of its own, in order from the genesis post-state, so each store call meets
+                // the contract and the map that the block before it left, and every run completes.
+                // Each block replays to the root of its play. It was:
+                // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '2453,2583p'
+                let blocks = deploys.into_iter().map(|deploy| vec![deploy]).collect();
+                let played = ctx
+                    .execute_chain(&runtime_manager, blocks, i64::from(3 * i + 1))
+                    .await;
                 assert_eq!(
-                    processed_deploys.len(),
+                    played
+                        .iter()
+                        .map(|block| block.processed.len())
+                        .sum::<usize>(),
                     3,
-                    "the checkpoint keeps all three offers for iteration {}",
+                    "the chain keeps all three offers for iteration {}",
                     i
                 );
-
-                let creator = ctx.genesis_context.validator_pks()[0].bytes.clone();
-                // Changed by DR-134 (DR-65, gap G2): the block takes the
-                // processed offers after `create_block` builds it, and the block
-                // store keeps that body.
-                // let block = block_generator::create_block(
-                let mut block = block_generator::create_block(
-                    &mut block_store,
-                    &mut block_dag_storage,
-                    vec![genesis.block_hash.clone()],
-                    &genesis,
-                    Some(creator),
-                    None,
-                    None,
-                    // Some(processed_deploys),
-                    None,
-                    Some(computed_ts_hash.clone()),
-                    None,
-                    Some(pre_state_hash),
-                    Some(i + 1),
-                    None,
-                    None,
-                );
-                // Added by DR-134 (DR-65, gap G2).
-                block.body.deploys = processed_deploys;
-                block_store
-                    .put(block.block_hash.clone(), &block)
-                    .expect("store the offered block");
-
-                let dag2 = block_dag_storage
-                    .get_representation()
-                    .expect("dag representation");
-                let mut casper_snapshot = TestContext::mk_casper_snapshot(dag2);
-
-                // Changed by DR-134 (DR-65, gap G2): the offered replay takes the
-                // adopted policy.
-                // let validate_result = interpreter_util::validate_block_checkpoint(
-                let validate_result = interpreter_util::validate_block_checkpoint_with_policy(
-                    &block,
-                    &block_store,
-                    &mut casper_snapshot,
-                    &runtime_manager,
-                    None,
-                    None,
-                    None,
-                    // Added by DR-134 (DR-65, gap G2).
-                    Some(&adopted),
-                )
-                .await
-                .expect("Failed to validate block checkpoint");
-
-                if let Either::Right(ts_hash) = validate_result {
-                    assert_eq!(
-                        ts_hash,
-                        Some(computed_ts_hash),
-                        "State hash should match computed hash for iteration {}",
-                        i
-                    );
-                } else {
-                    panic!(
-                        "Expected Right(Some(hash)) but got Left for iteration {}",
-                        i
+                for block in &played {
+                    assert!(
+                        block
+                            .outcomes
+                            .iter()
+                            .all(|outcome| *outcome == EnvelopeOutcome::Completed),
+                        "every run of iteration {} completes: {:?}",
+                        i,
+                        block.outcomes
                     );
                 }
 
@@ -2593,7 +1689,12 @@ async fn validate_block_checkpoint_should_pass_map_update_test() {
 // Test for cost mismatch between play and replay in case of out of phlo error
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn used_deploy_with_insufficient_phlos_should_be_added_to_a_block_with_all_phlos_consumed() {
-    let ctx = TestContext::new().await;
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the record of the block holds the run of the offer, and the record exists
+    // only after a finalizing stake orders the block. So the genesis bonds one validator, the
+    // standalone node. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '2596,2596p'
+    let ctx = TestContext::new_with_validators(1).await;
 
     let sample_term = r#"
   new
@@ -2665,13 +1766,20 @@ async fn used_deploy_with_insufficient_phlos_should_be_added_to_a_block_with_all
         .await
         .expect("Failed to add block");
 
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the body of a protocol-6 block holds no result. The record of the block
+    // holds the run of its one offer, and the cost of the offer is the COMM and stored-byte phlo of
+    // the record's entry. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '2668,2674p'
+    let record = TestContext::record_of(&mut node, &b).await;
     assert_eq!(
-        b.body.deploys.len(),
+        record.entries().len(),
         1,
         "Block should have exactly 1 deploy"
     );
 
-    let deploy_cost = b.body.deploys[0].cost().cost;
+    let entry = &record.entries()[0].executed;
+    let deploy_cost = entry.comm_phlo + entry.byte_phlo;
     // Changed by DR-134 (DR-66 item 1): the native meter grants each charge
     // that fits the signed limit and denies the first charge that does not
     // (`reserve_native_usage` in
@@ -2681,8 +1789,12 @@ async fn used_deploy_with_insufficient_phlos_should_be_added_to_a_block_with_all
     // `signed_limit_exhaustion_is_published_as_a_charged_user_failure`
     // (casper/tests/api/offered_funded_api_test.rs) shows.
     // assert_eq!(deploy_cost, 3000, "Deploy should consume all phlos (3000)");
-    assert!(
-        b.body.deploys[0].is_failed(),
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the outcome of the record's entry. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '2684,2687p'
+    assert_eq!(
+        entry.outcome,
+        EnvelopeOutcome::Exhausted,
         "Deploy should exhaust its signed phlo limit"
     );
     assert!(
@@ -2746,22 +1858,38 @@ async fn replay_should_match_in_case_of_out_of_phlo_error() {
         phlo_limit,
     ));
 
-    let mut node = TestNode::standalone(ctx.genesis_context)
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): a protocol-6 node does not replay a block on the consensus path, and the
+    // body of a protocol-6 block holds no result. So the test plays the offer as one protocol-6
+    // block on the executor at the genesis post-state and replays the played block from its
+    // recorded run and gate entry; the node gives its runtime manager. The replay settles at the
+    // root of play with the run of play, and the cost of the offer is the phlo of its run. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '2749,2764p'
+    let node = TestNode::standalone(ctx.genesis_context.clone())
         .await
         .expect("Failed to create standalone node");
 
-    let b = node
-        .add_block_from_deploys(&[deploy])
+    let block_data = ctx.block_data(1, 1);
+    let played = ctx
+        .execute_offers(&node.runtime_manager, vec![deploy], block_data.clone())
         .await
-        .expect("Failed to add block");
-
+        .expect("the protocol-6 block executes");
+    let replayed = ctx
+        .replay_offers(&node.runtime_manager, &played, block_data)
+        .await
+        .expect("the played block replays");
     assert_eq!(
-        b.body.deploys.len(),
-        1,
-        "Block should have exactly 1 deploy"
+        replayed.settled_root, played.settled_root,
+        "the replay settles at the root of play"
+    );
+    assert_eq!(played.runs.len(), 1, "Block should have exactly 1 deploy");
+    assert_eq!(
+        played.runs[0].recorded().mismatch(&replayed.runs[0]),
+        None,
+        "the replay measures the run of play"
     );
 
-    let deploy_cost = b.body.deploys[0].cost().cost;
+    let deploy_cost = played.runs[0].phlo_used();
     // Changed by DR-134 (DR-66 item 1): the native meter denies the first
     // charge that does not fit the signed limit, so the failed deploy pays
     // the work granted up to the limit, as in
@@ -2771,8 +1899,12 @@ async fn replay_should_match_in_case_of_out_of_phlo_error() {
     //     deploy_cost, 20000,
     //     "Deploy should consume all phlos (20000)"
     // );
-    assert!(
-        b.body.deploys[0].is_failed(),
+    // Changed by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; review F5;
+    // plan section 8.4): the outcome of the played run. It was:
+    // git show 14b867d52:casper/tests/util/rholang/interpreter_util_test.rs | sed -n '2774,2777p'
+    assert_eq!(
+        played.outcomes[0],
+        EnvelopeOutcome::Exhausted,
         "Deploy should exhaust its signed phlo limit"
     );
     assert!(

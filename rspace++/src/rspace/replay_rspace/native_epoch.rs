@@ -14,6 +14,20 @@ pub enum NativeReplayOutcome {
     /// and returns `RSpaceError::IntroductionRefused`, which the backend maps
     /// to "nothing stored", as play does.
     SkippedIntroduction,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 23; step 5;
+    /// recording format F6): a `NativeStored` row. Replay publishes the row
+    /// and stores nothing; the native writes its cells through the cell view.
+    NativeStored,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5;
+    /// S5a, replay step 5a): a row that the recorded evidence limit truncated.
+    /// Replay publishes the row at its refused stage, stores nothing and
+    /// returns `RSpaceError::RecordingLimitExceeded`, as play does.
+    LimitRefused,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3, S4): a
+    /// `Deferred` row, the deferral row of an operation that a firing
+    /// deferred. Replay publishes the row after its granted introduction
+    /// and stores nothing; the operation runs later as its run row.
+    Deferred,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +37,10 @@ pub enum NativeReplayDecision {
     /// Added by G3 (DR-135, S6): the owner of the introduction could not pay
     /// (R8).
     OwnerRefused,
+    /// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5;
+    /// S5a, replay step 5a): the stage has no recorded counterpart, because
+    /// the recorded evidence limit refused it.
+    LimitRefused,
 }
 
 /// Added by G3 (DR-135, S6): the owner checks of the replay matcher for an
@@ -49,6 +67,16 @@ pub trait NativeOwnerFilter<C, P, A, K> {
     /// Whether a produce keeps its own datum (R6). It holds under owner
     /// funding.
     fn requires_own_datum(&self) -> bool;
+
+    /// Added by the ca-canary merge of 2026-11-28 (group C, option G;
+    /// recording-format revision 2, F10 common part item 3; rule RC of the
+    /// arbitration): ends the walk of one channel of a match. `commit` holds
+    /// when no datum of the channel passes, or when the join names the channel
+    /// more than once (rule RC: both roles walk such a channel in the order of
+    /// E1, `order_repeated_channels`, up to and including each pick). The owner
+    /// checks commit the buffered consultations of the channel when `commit`
+    /// holds and drop them otherwise.
+    fn settle_channel(&self, _commit: bool) {}
 }
 
 pub trait NativeOperationPublication: Send {
@@ -92,6 +120,19 @@ pub trait NativeOperationTicket<C, P, A: Clone, K>: Send {
     fn returned_produce(&self, source: &Produce) -> Result<Produce, RSpaceError>;
     fn prepare(self, outcome: NativeReplayOutcome) -> Result<Self::Publication, RSpaceError>;
 
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): the
+    /// journal index of the row of the ticket. The run of a deferred
+    /// operation names its deferral row by it.
+    fn journal_row(&self) -> Option<usize> { None }
+
+    /// Added by the ca-canary merge of 2026-11-28 (CommSource guard ruling,
+    /// amended 12:12 UTC): whether the walk of this operation with no
+    /// recorded identity is the COMM-stage candidate search of a row that
+    /// the recorded limit truncated after a granted introduction and before
+    /// a COMM source. The search then counts a continuation whose commit can
+    /// veto (`CandidateReader::counts_guarded`).
+    fn counts_guarded_candidates(&self) -> bool { false }
+
     /// Added by G3 (DR-135, S6): the owner checks of the operation, when the
     /// replayed member has owner funding.
     fn owner_filter(&self) -> Option<&dyn NativeOwnerFilter<C, P, A, K>> { None }
@@ -134,6 +175,19 @@ pub trait NativeOperationEpoch<C, P, A: Clone, K>: NativeReplayEpoch {
         &self,
         source: RSpaceOperationSource<'_>,
     ) -> Result<Option<Self::Ticket>, RSpaceError>;
+
+    /// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S3, S4): the
+    /// ticket of the deferral row of `source` in the firing that the COMM
+    /// attempt `firing` opened. A deferral row has no footprint and no
+    /// predecessors, so it needs no wait. An epoch without deferral
+    /// rows has none.
+    fn begin_deferred_operation(
+        &self,
+        _source: RSpaceOperationSource<'_>,
+        _firing: usize,
+    ) -> Result<Option<Self::Ticket>, RSpaceError> {
+        Ok(None)
+    }
 }
 
 pub trait NativeCandidateIdentity {

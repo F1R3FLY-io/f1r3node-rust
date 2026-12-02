@@ -41,16 +41,25 @@ fn rebuild_for<'ast>(
 /// whose continuation is not yet a signed term, wrap that continuation in
 /// `{·}_sig`; otherwise return `inner` unchanged (idempotent, and a no-op once
 /// lollipop has already re-signed the continuation).
+// Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the signed continuation
+// declares the limit of the signed term (3c5d4fe4c desugar.rs:47-60). The signature was
+// `uniform_sign(inner, sig, parser)`.
 pub fn uniform_sign<'ast>(
     inner: AnnProc<'ast>,
     sig: &Signature<'ast>,
+    limit: Option<u64>,
     parser: &'ast RholangParser<'ast>,
 ) -> AnnProc<'ast> {
     if let Proc::ForComprehension { receipts, proc } = inner.proc {
         if !matches!(proc.proc, Proc::SignedTerm { .. }) {
+            // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6). It was:
+            // let signed_body = parser
+            //     .ast_builder()
+            //     .alloc_signed_term(*proc, sig.clone())
+            //     .ann(proc.span);
             let signed_body = parser
                 .ast_builder()
-                .alloc_signed_term(*proc, sig.clone())
+                .alloc_signed_term_with_limit(*proc, sig.clone(), limit)
                 .ann(proc.span);
             return rebuild_for(receipts, signed_body, inner.span, parser);
         }
@@ -63,16 +72,25 @@ pub fn uniform_sign<'ast>(
 /// with the outer `s1` (so `s1` funds the rendezvous, `s2` the continuation). The
 /// lollipop requires a comm (`for`); anything else is a type error (a transfer
 /// capability has nothing to transfer through).
+// Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6): the re-signed continuation
+// declares the limit of the signed term (3c5d4fe4c desugar.rs:66-77). The signature was
+// `lollipop(inner, continuation_sig, parser)`.
 pub fn lollipop<'ast>(
     inner: AnnProc<'ast>,
     continuation_sig: &Signature<'ast>,
+    limit: Option<u64>,
     parser: &'ast RholangParser<'ast>,
 ) -> Result<AnnProc<'ast>, InterpreterError> {
     match inner.proc {
         Proc::ForComprehension { receipts, proc } => {
+            // Changed by the ca-canary merge of 2026-11-25 (DR-140 item 2; step 6). It was:
+            // let signed_body = parser
+            //     .ast_builder()
+            //     .alloc_signed_term(*proc, continuation_sig.clone())
+            //     .ann(proc.span);
             let signed_body = parser
                 .ast_builder()
-                .alloc_signed_term(*proc, continuation_sig.clone())
+                .alloc_signed_term_with_limit(*proc, continuation_sig.clone(), limit)
                 .ann(proc.span);
             Ok(rebuild_for(receipts, signed_body, inner.span, parser))
         }

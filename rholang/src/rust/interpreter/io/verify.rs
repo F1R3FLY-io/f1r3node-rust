@@ -563,9 +563,22 @@ mod tests {
         // both `stat_record`-in-Consensus and `error_record` output,
         // so `error_record` is a faithful proxy.
         let emap_hash = par_stable_hash(&ok_par(error_record("target", "example error")));
+        // Changed by the ca-canary merge of 2026-11-25: the merge takes dev's
+        // canonical collections (5c35eea2d, through ca-canary), which moved
+        // dev's pin from [119, 174, ...] to [131, 176, ...]. The branch's pin
+        // has differed from dev's since 1d325b996. Every file on the EMap
+        // encoding path (models par_map, par_set, their type mappers,
+        // sorted_par_map, sorted_par_hash_set, sorter ordering, and io/stat.rs)
+        // differs from 14b867d52 by exactly the ca-canary delta, so the new
+        // value is the branch encoding with dev's change. The merge takes none
+        // of the commit's collection charges. The pin was:
+        // const EXPECTED_ERR_EMAP: [u8; 32] = [
+        //     230, 153, 196, 238, 244, 219, 255, 88, 230, 152, 182, 167, 24, 235, 206, 201, 13, 18,
+        //     45, 86, 65, 63, 20, 219, 250, 23, 249, 96, 18, 162, 132, 180,
+        // ];
         const EXPECTED_ERR_EMAP: [u8; 32] = [
-            230, 153, 196, 238, 244, 219, 255, 88, 230, 152, 182, 167, 24, 235, 206, 201, 13, 18,
-            45, 86, 65, 63, 20, 219, 250, 23, 249, 96, 18, 162, 132, 180,
+            195, 41, 204, 57, 191, 108, 197, 188, 74, 169, 25, 159, 105, 95, 94, 246, 187, 54, 54,
+            29, 161, 20, 249, 188, 194, 76, 66, 218, 172, 208, 174, 57,
         ];
         assert_eq!(
             emap_hash, EXPECTED_ERR_EMAP,

@@ -5,6 +5,14 @@ use prost::bytes::Bytes;
 use tempfile::TempDir;
 
 #[tokio::test]
+async fn commit_lfb_stores_share_one_lmdb_env_in_the_node_mapping() {
+    let dir = TempDir::new().unwrap();
+    let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None);
+    let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
+    assert!(dag_storage.commit_lfb_is_transactional());
+}
+
+#[tokio::test]
 async fn rnode_store_manager_initializes_block_dag_storage_on_fresh_lmdb_dir() {
     let dir = TempDir::new().unwrap();
     let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None);
@@ -57,65 +65,12 @@ async fn rnode_store_manager_frontier_index_round_trips() {
     assert_eq!(stored, Some(BlockHashSerde(frontier_hash)));
 }
 
-/// DR-116 (gap G6): the rejected-deploy buffer opens its envelope table through
-/// the registered LMDB database, and the table survives a restart.
-#[tokio::test]
-async fn rnode_store_manager_keeps_the_rejected_envelope_buffer_across_restart() {
-    use block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer;
-    use crypto::rust::private_key::PrivateKey;
-    use crypto::rust::signatures::secp256k1::Secp256k1;
-    use crypto::rust::signatures::signed::Cosigned;
-    use models::rust::cost_deploy_data::DeployData;
-    use models::rust::cost_protocol_limits::offered_funded_v6_limits;
-    use models::rust::deploy_envelope::DeployEnvelope;
-    use models::rust::deploy_id::DeployLookupId;
-
-    let signed = Cosigned::create_single_envelope(
-        DeployData {
-            parameters: Vec::new(),
-            term: "Nil".to_string(),
-            language: "rholang".to_string(),
-            time_stamp: 1,
-            valid_after_block_number: 0,
-            shard_id: "root".to_string(),
-            expiration_timestamp: None,
-            authority_presentations: Vec::new(),
-        },
-        Box::new(Secp256k1),
-        PrivateKey::from_bytes(&[2; 32]),
-    )
-    .expect("a body envelope signs");
-    let envelope = DeployEnvelope::from_body_envelope(signed).expect("a body envelope encodes");
-    let DeployLookupId::V6(id) = envelope.identity() else {
-        panic!("a body envelope has a v6 identity")
-    };
-    let id = *id;
-    let limits = offered_funded_v6_limits().envelope;
-
-    let dir = TempDir::new().unwrap();
-    {
-        let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None);
-        let buffer = KeyValueRejectedDeployBuffer::new(&mut kvm)
-            .await
-            .expect("the envelope table is registered");
-        buffer
-            .add_envelopes(std::slice::from_ref(&envelope))
-            .expect("the envelope is buffered");
-    }
-    let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None);
-    let buffer = KeyValueRejectedDeployBuffer::new(&mut kvm)
-        .await
-        .expect("the envelope table reopens");
-    assert_eq!(
-        buffer
-            .read_all_envelopes(limits)
-            .expect("the table decodes"),
-        vec![envelope]
-    );
-    assert!(buffer
-        .remove_envelope_by_id(&id)
-        .expect("the entry removes"));
-}
+// Retired by the ca-canary merge of 2026-11-28 (D.1, deletion-manifest.md section 1; decision Q8;
+// review F3 (c) and F5): `rnode_store_manager_keeps_the_rejected_envelope_buffer_across_restart`,
+// which reads the envelope table of the rejected-deploy buffer back after a restart. Offered
+// recovery was the only writer and reader of that table, and the table retires with it (the user's
+// ruling of 2026-11-29). Restore:
+// git show 14b867d52:casper/tests/batch2/rnode_key_value_store_manager_spec.rs | sed -n '60,118p'
 
 #[tokio::test]
 async fn rnode_store_manager_quarantines_undecodable_deploy_records_across_reopen() {

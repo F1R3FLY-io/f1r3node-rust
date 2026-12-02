@@ -12,6 +12,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{BlockMessage, SystemDeployData};
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::reporting_transformer::ReportingTransformer;
 use shared::rust::store::key_value_store::KvStoreError;
 use shared::rust::store::key_value_typed_store::KeyValueTypedStore;
@@ -27,6 +28,11 @@ use crate::rust::reporting_casper::{ReportContext, ReportingCasper};
 use crate::rust::reporting_proto_transformer::{to_proto_phase, ReportingProtoTransformer};
 use crate::rust::safety_oracle::CliqueOracleImpl;
 use crate::rust::util::proto_util;
+// Added by the ca-canary merge of 2026-11-28 (D.1, scope D; d1-reporting-design.md sections 4 and
+// 6): the record of a protocol-6 block and the outcome of its entries.
+use crate::rust::v6::block_record::EnvelopeOutcome;
+use crate::rust::v6::record::ExecutionRecord;
+use crate::rust::validate::Validate;
 
 struct ReportQueueMetricGuard;
 
@@ -44,6 +50,18 @@ impl Drop for ReportQueueMetricGuard {
 }
 
 fn report_cache_key(block_hash: &BlockHash) -> ByteString { block_hash.to_vec() }
+
+/// Whether `block` is the shard's genesis, by its hash. A node that has not
+/// learned the genesis hash treats no block as genesis.
+fn is_genesis(
+    casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
+    block: &BlockMessage,
+) -> ApiErr<bool> {
+    let genesis = casper
+        .genesis_block_hash()
+        .map_err(|e| BlockReportError::StoreError(e.to_string()))?;
+    Ok(genesis.as_ref() == Some(&block.block_hash))
+}
 
 /// Upper bound on the heights holding reports that one prune step deletes,
 /// so a step holds only a few reports in memory.
@@ -87,6 +105,8 @@ pub enum BlockReportError {
     BlockNotFound(BlockHash),
     #[error("Block report pre-state is unavailable for block {0:?}")]
     StateUnavailable(BlockHash),
+    #[error("Block {block:?} carries a deploy whose phlo limit exceeds the shard cap of {cap}")]
+    ExcessivePhloLimit { block: BlockHash, cap: i64 },
     #[error("Block reporter is busy; retry later")]
     Busy,
     #[error("Failed to trace block: {0}")]
@@ -178,16 +198,38 @@ impl BlockReportAPI {
         //     .await
         //     .map_err(|e| BlockReportError::ReplayFailed(e))?;
         let runtime_manager = casper.runtime_manager();
+        // Added by the ca-canary merge of 2026-11-28 (D.1, scope D; d1-reporting-design.md section
+        // 3): the v6 engine of a protocol-6 shard, whose records a protocol-6 block reports.
+        let v6_engine = casper.v6_engine();
         let report_result = self
             .reporting_casper
             .trace_in(block, ReportContext {
                 runtime_manager: runtime_manager.as_ref(),
-                adopted: casper.adopted_resource_policy(),
+                // Changed by the ca-canary merge of 2026-11-28 (D.1, scope D): the adopted policy
+                // served only the retired offered report. It was
+                // `adopted: casper.adopted_resource_policy(),`.
+                v6: v6_engine.as_deref(),
+                is_genesis: is_genesis(casper, block)?,
             })
             .await
             .map_err(|e| BlockReportError::ReplayFailed(e))?;
 
-        let expected_post_state = proto_util::post_state_hash(block);
+        // Changed by the ca-canary merge of 2026-11-28 (D.1, scope D; d1-reporting-design.md
+        // section 4): the header of a protocol-6 block holds its pre-state, and its post-state is
+        // the root of its record. It was
+        // `let expected_post_state = proto_util::post_state_hash(block);`.
+        let expected_post_state = match (block.body.v6.is_some(), &v6_engine) {
+            (true, Some(engine)) => engine
+                .record(&block.block_hash)
+                .map(|record| record.post_root().clone())
+                .ok_or_else(|| {
+                    BlockReportError::ReplayFailed(format!(
+                        "block {} is not executed on this node, or its record is not retained",
+                        hex::encode(&block.block_hash)
+                    ))
+                })?,
+            (true, None) | (false, _) => proto_util::post_state_hash(block),
+        };
         if report_result.post_state_hash.as_slice() != expected_post_state.as_ref() {
             // A replay that succeeded yet produced divergent state is a state-integrity signal, not
             // routine reporting noise. Counted and logged here because callers of this API vary in
@@ -427,6 +469,19 @@ impl BlockReportAPI {
 
         let block = block_opt.ok_or_else(|| BlockReportError::BlockNotFound(hash))?;
 
+        // A block can be stored before validation judges it, so the cap is
+        // checked here before anything replays it. Genesis is exempt: its
+        // blessed deploys run without cost accounting.
+        if !is_genesis(&casper, &block)? {
+            let cap = casper.casper_shard_conf().max_phlo_limit;
+            if let Either::Left(_) = Validate::phlo_limit(&block, cap) {
+                return Err(BlockReportError::ExcessivePhloLimit {
+                    block: block.block_hash.clone(),
+                    cap,
+                });
+            }
+        }
+
         // Answered before the permit is involved: serving a report that already
         // exists costs a store read, so a cached block stays readable while a
         // replay holds the permit. Only generating one has to queue.
@@ -498,7 +553,26 @@ impl BlockReportAPI {
         result
             .iter()
             .map(|p| {
-                let deploy_info = p.processed_deploy.clone().to_deploy_info();
+                // Changed by the ca-canary merge of 2026-11-28 (D.1, scope D;
+                // d1-reporting-design.md section 6): an offered deploy of a protocol-6 block
+                // reports the phlo of its record entry, for COMMs and stored bytes, and it fails
+                // when the executor fails its run. It was
+                // `let deploy_info = p.processed_deploy.clone().to_deploy_info();`.
+                let mut deploy_info = p.processed_deploy.clone().to_deploy_info();
+                let receipt = p
+                    .offered
+                    .as_ref()
+                    .and_then(|offered| offered.receipt.as_ref());
+                if let Some(receipt) = receipt {
+                    deploy_info.cost = receipt.comm_phlo.saturating_add(receipt.compute_phlo);
+                    deploy_info.errored = matches!(
+                        receipt.outcome,
+                        EnvelopeOutcome::UserFailure
+                            | EnvelopeOutcome::Exhausted
+                            | EnvelopeOutcome::CertificateOverrun
+                            | EnvelopeOutcome::FiringExhausted
+                    );
+                }
 
                 let report: Vec<SingleReport> = p
                     .events

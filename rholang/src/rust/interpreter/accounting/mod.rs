@@ -52,17 +52,38 @@ pub mod phlo_execution;
 pub mod economic_failure;
 // Added by G3 (DR-135): owners fund their stored processes.
 pub mod owner_funding;
+// Added by the ca-canary merge of 2026-11-25 (DR-140 items 3, 6 and 8; step 6): the declared
+// per-firing limit (F:365-369).
+pub mod firing;
 mod native_runtime;
 #[cfg(test)]
 pub(crate) mod test_support;
+// Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): the mark of the run of a
+// deferred operation.
+pub use native_runtime::precharged;
+// Added by the ca-canary merge of 2026-11-28 (B2; recording-format revision 2, Point 1 (a);
+// revision 1, Point 3): the verdict of the firing scope on the charges of an operation.
+pub(crate) use native_runtime::scope_verdict;
 pub(crate) use native_runtime::NativeAuthorityCheckpoint;
+// Added by the ca-canary merge of 2026-11-25 (DR-139 item 21; step 5; S5a): the evidence limits
+// as recorded outcomes.
+pub use native_runtime::{
+    comm_source_bound, comm_source_use, EvidenceUse, RefusedEvent, REFUSAL_OVERHEAD_BOUND,
+};
+// Changed by the ca-canary merge of 2026-11-25 (DR-139 item 6; step 5): the list also exports the
+// close observation window (S7), which a separate `pub use native_runtime::CloseObservation;`
+// exported. Its lines from `CheckedNativeOperationTrace` to `NativeOperationTraceError` were:
+//     CheckedNativeOperationTrace, NativeBudgetRecording, NativeBudgetRetry, NativeCommRecord,
+//     NativeCommSource, NativeConsumeSource, NativeObservationLink, NativeOperationJournalError,
+//     NativeOperationJournalLimits, NativeOperationOccurrence, NativeOperationRecord,
+//     NativeOperationReplay, NativeOperationSource, NativeOperationTraceError,
 pub use native_runtime::{
     decode_native_budget_recording, decode_native_operation_journal,
     encode_native_budget_recording, encode_native_operation_journal, CheckedNativeOperationJournal,
-    CheckedNativeOperationTrace, NativeBudgetRecording, NativeBudgetRetry, NativeCommRecord,
-    NativeCommSource, NativeConsumeSource, NativeObservationLink, NativeOperationJournalError,
-    NativeOperationJournalLimits, NativeOperationOccurrence, NativeOperationRecord,
-    NativeOperationReplay, NativeOperationSource, NativeOperationTraceError,
+    CheckedNativeOperationTrace, CloseObservation, NativeBudgetRecording, NativeBudgetRetry,
+    NativeCommRecord, NativeCommSource, NativeConsumeSource, NativeObservationLink,
+    NativeOperationJournalError, NativeOperationJournalLimits, NativeOperationOccurrence,
+    NativeOperationRecord, NativeOperationReplay, NativeOperationSource, NativeOperationTraceError,
     NativeOperationTraceLimits, NativeProduceSource, NativeRecordingWireLimits,
     NativeReplayAccountingSnapshot, NativeReplayBoundary, NativeReplayCheckpoint,
     NativeReplayError, NativeReplayOutcome, NativeReplayPublication, NativeReplayReservation,
@@ -75,6 +96,7 @@ pub(crate) use test_support::measured as measured_allocations;
 /// D-D1b (DR-103): the random term strategy for tests outside this module.
 #[cfg(test)]
 pub(crate) use test_support::term as random_par_term;
+pub mod rev_stack;
 
 const DEPLOY_SIGNATURE_DOMAIN: &[u8] = b"f1r3node:cost-accounted-rho:deploy-signature:v1";
 #[cfg(test)]
@@ -190,6 +212,14 @@ pub struct RuntimeBudget {
     // (R11). Each fired body loads it without a lock. Without it every G3
     // hook keeps the behavior of dev. The accessor is in `owner_funding.rs`.
     owner_binding: Arc<arc_swap::ArcSwapOption<owner_funding::OwnerFundingBinding>>,
+    // Added by the ca-canary merge of 2026-11-25 (DR-140 items 3 and 4; step 6): the signed
+    // phloLimit of the running deployment, the limit of its implicit top-level seal (F:365,
+    // Decision 51). None outside a user run. The accessors are in `owner_funding.rs`.
+    signed_firing_limit: Arc<arc_swap::ArcSwapOption<u64>>,
+    // Added by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2, request R-10;
+    // rev1 Point 6): the firings that finished during the running owner-only (close) native
+    // execution, for block tag 22. A reset empties it. The accessors are in `firing.rs`.
+    close_firings: Arc<SegQueue<native_runtime::NativeFiringUsage>>,
 }
 
 #[derive(Default)]
@@ -524,6 +554,11 @@ impl RuntimeBudget {
             region_price: Arc::new(arc_swap::ArcSwap::from_pointee(U256::ZERO)),
             // Added by G3 (DR-135).
             owner_binding: Arc::new(arc_swap::ArcSwapOption::empty()),
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 items 3 and 4; step 6).
+            signed_firing_limit: Arc::new(arc_swap::ArcSwapOption::empty()),
+            // Added by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2, request
+            // R-10).
+            close_firings: Arc::new(SegQueue::new()),
         }
     }
 
@@ -920,6 +955,11 @@ impl RuntimeBudget {
         if !self.has_comm_accounting_scope() || self.unmetered.load(Ordering::Acquire) != 0 {
             return Ok(());
         }
+        // Added by the ca-canary merge of 2026-11-25 (DR-140; step 6; S4): the run of a deferred
+        // operation names its deferral row, whose granted introduction holds the charge.
+        if let Some(deferral) = native_runtime::take_precharged() {
+            return self.record_native_precharged(deferral);
+        }
         let canonical_authority = canonical_observation_authority(cost_authority)?;
         let observation = Arc::new(byte_receipts::ByteObservation {
             event_id: identity,
@@ -927,6 +967,9 @@ impl RuntimeBudget {
             authority: canonical_authority,
             measurement,
             legacy_amount: (byte_cost > 0).then_some(byte_cost),
+            // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): an
+            // introduction has no mask.
+            data_only: Vec::new(),
         });
         let prepared = self.prepare_native_observation(&observation)?;
         if !persistent {
@@ -1025,11 +1068,20 @@ impl RuntimeBudget {
     /// Added by D-F1 (DR-117): `reserve_comm_authority_measured` for the
     /// canonical witness of a COMM observation. The witness is moved, and no
     /// region is validated again.
+    // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the reservation
+    // takes the data-only mask of the COMM. The signature was:
+    // pub(crate) fn reserve_comm_authority_canonical(
+    //     &self,
+    //     identity: [u8; 32],
+    //     witness: authority::CanonicalAuthority,
+    //     measurement: byte_accounting::ByteCharge,
+    // ) -> Result<(), InterpreterError> {
     pub(crate) fn reserve_comm_authority_canonical(
         &self,
         identity: [u8; 32],
         witness: authority::CanonicalAuthority,
         measurement: byte_accounting::ByteCharge,
+        data_only: Vec<u8>,
     ) -> Result<(), InterpreterError> {
         let cost = self.measured_legacy_cost(measurement)?;
         if !self.has_comm_accounting_scope() || self.unmetered.load(Ordering::Acquire) != 0 {
@@ -1037,7 +1089,17 @@ impl RuntimeBudget {
         }
         // Changed by G3 (DR-135, S4): the core takes the owner terms of a COMM.
         // self.reserve_canonical_authority_identity(identity, witness, cost, Some(measurement))
-        self.reserve_canonical_authority_identity(identity, witness, cost, Some(measurement), None)
+        // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the core
+        // takes the mask. It was:
+        // self.reserve_canonical_authority_identity(identity, witness, cost, Some(measurement), None)
+        self.reserve_canonical_authority_identity(
+            identity,
+            witness,
+            cost,
+            Some(measurement),
+            None,
+            data_only,
+        )
     }
 
     pub fn prepare_authority_stack_transfer(
@@ -1262,12 +1324,22 @@ impl RuntimeBudget {
         let witness = canonical_native_witness(cost_authority)?;
         // Changed by G3 (DR-135, S4): the core takes the owner terms of a COMM.
         // self.reserve_canonical_authority_identity(identity, witness, comm_byte_cost, measurement)
+        // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): an
+        // observation of this path has no mask. It was:
+        // self.reserve_canonical_authority_identity(
+        //     identity,
+        //     witness,
+        //     comm_byte_cost,
+        //     measurement,
+        //     None,
+        // )
         self.reserve_canonical_authority_identity(
             identity,
             witness,
             comm_byte_cost,
             measurement,
             None,
+            Vec::new(),
         )
     }
 
@@ -1283,6 +1355,18 @@ impl RuntimeBudget {
     //     comm_byte_cost: u64,
     //     measurement: Option<byte_accounting::ByteCharge>,
     // ) -> Result<(), InterpreterError> {
+    // Changed by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution): the core takes
+    // the data-only mask of a COMM, which its observation carries. The existing-event comparison
+    // below compares the observation with its derived equality, so it compares the mask too
+    // (decision 6). The signature was:
+    // fn reserve_canonical_authority_identity(
+    //     &self,
+    //     identity: [u8; 32],
+    //     witness: authority::CanonicalAuthority,
+    //     comm_byte_cost: u64,
+    //     measurement: Option<byte_accounting::ByteCharge>,
+    //     extras: Option<owner_funding::OwnerCommExtras>,
+    // ) -> Result<(), InterpreterError> {
     fn reserve_canonical_authority_identity(
         &self,
         identity: [u8; 32],
@@ -1290,6 +1374,7 @@ impl RuntimeBudget {
         comm_byte_cost: u64,
         measurement: Option<byte_accounting::ByteCharge>,
         extras: Option<owner_funding::OwnerCommExtras>,
+        data_only: Vec<u8>,
     ) -> Result<(), InterpreterError> {
         if witness.is_empty() {
             return Err(InterpreterError::ReduceError(
@@ -1305,6 +1390,8 @@ impl RuntimeBudget {
             authority: canonical_authority.clone(),
             measurement,
             legacy_amount,
+            // Added by the ca-canary merge of 2026-11-29 (DR-139 item 14; attribution).
+            data_only,
         });
         // Changed by G3 (DR-135, S4): the preparation also takes the owner
         // terms of the COMM.
@@ -1974,6 +2061,12 @@ impl RuntimeBudget {
         self.region_price.store(Arc::new(U256::ZERO));
         // Added by G3 (DR-135): nor an owner binding (R11).
         self.owner_binding.store(None);
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 items 3 and 4; step 6): nor a signed
+        // firing limit.
+        self.signed_firing_limit.store(None);
+        // Added by the ca-canary merge of 2026-11-25 (DR-140 item 8; step 6, part 2, request R-10):
+        // nor the firings of an earlier close.
+        while self.close_firings.pop().is_some() {}
         *cache = None;
     }
 
