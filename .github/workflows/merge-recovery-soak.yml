@@ -173,301 +173,11 @@ env:
   # minimum with margin for the final upload. See
   # docs/plans/soak-reserve-argument-2026-09-12.md.
   SOAK_EMERGENCY_DEADLINE_SECONDS: "10"
-  # Third pin site; keep identical to the other two — bump via scripts/repin-system-integration.sh.
-  #
-  # What this literal binds: the trusted runner launcher (a job that holds OCI
-  # secrets and runs before any target checkout) and the CI pin-drift check.
-  # It does NOT bind the integration test suite the soak runs. The workflow
-  # file always executes from the default branch, but the target is usually
-  # dev, so the suite follows the pin in the TARGET tree's
-  # .github/oci-validation.env (the same file the release evidence reads).
-  # Until 2026-09-10 the suite used this literal, and every nightly after a
-  # dev-only repin (2026-09-08) failed the observer-overload preflight until
-  # dev was promoted. Runs 34303543830 and 34450109213.
-  # Pin history:
-  # 2026-08-20: 56884ab -> 3757cab (system-integration PR #124 branch, NOT yet
-  # main): validator-lifecycle payout bounds made race-proof (pre-withdraw
-  # baselines, fee-aware phase-8 owed). Verified by three consecutive local
-  # full passes (lifecycle runs 19/21/22) and a green local mirror of the
-  # arm64-subprocess integration leg (92 passed).
-  # 2026-08-21: 3757cab -> 147da81 (system-integration PR #126 branch, NOT yet
-  # main): finality-stall-recovery cadence spec, two forbidden-log patterns,
-  # seven deselect audits with fixes, docs current. Verified by a combined
-  # local mirror — full suite + bonding + lifecycle + ucc in one invocation,
-  # 118 passed / 0 failed / 1h48m on the folded node branch. Re-pin to the
-  # merged main SHA once #126 lands.
-  # 2026-08-23 (dev): 56884ab -> 3e5b5eb (system-integration main, PR #128).
-  #   Carries SI PR #127: _deploy_and_wait in test_web_api.py deploys onto a
-  #   fresh string channel per call. Closes the shared-shard finalization
-  #   timeouts (rejection_count 15-24) caused by a second bare-integer
-  #   produce onto a reused @2000-@2002 cell; see docs/work-logs/shared-
-  #   shard-single-number-cell-starvation-2026-08-22.md. Also carries SI PR
-  #   #129 shard-port reservation. Verified: SI PR #127 CI green;
-  #   f1r3node-rust run 32615164762 attempt 1 reproduced the timeout on the
-  #   old pin.
-  # 2026-09-07: 3e5b5eb -> 5909b17 (system-integration PR #136 branch, NOT
-  #   yet main): test_observer_overload pins its own exploratory cap
-  #   (--api-exploratory-deploy-max-concurrent=1) instead of relying on the
-  #   shipped default, which node PR #384 makes core-derived. Verified by a
-  #   local docker-provider run of the test against the #384 image (1 passed,
-  #   63s). Re-pin to the merged main SHA once #136 lands.
-  # 2026-08-24: 147da81 -> 5943837 (PR #126 branch, NOT yet main; supersedes
-  # dev's 3e5b5eb on this branch until #126 folds main in):
-  # per-shard docker isolation (the CI run 32588262605 pollution root),
-  # joiner-boundary bonds guard polls out the header-lag window, ucc scalar
-  # rounds batched under the 1200s budget. Verified by two full CI
-  # simulations on CI-shaped OCI VMs against the node fix branch: main leg
-  # 107/107 + ucc 11/11 on both, plus a failure-free near-complete second
-  # iteration each. Re-pin to the merged main SHA once #126 lands.
-  # 2026-08-24: 5943837 -> d94fffd (PR #126 branch with system-integration
-  # main merged in): folds SI PR #127 (fresh web-api deploy channels — the
-  # single-value-cell starvation fix dev pinned as 3e5b5eb) and SI PR #129
-  # (CI shard-port reservation + monitoring readiness). Verified: clean
-  # auto-merge, 229 unit tests + ruff green. Re-pin to the merged main SHA
-  # once #126 lands.
-  # 2026-08-24: d94fffd -> 8b4da0f (system-integration MAIN — the #126 merge
-  # commit; the branch pin's content, now immutable on main). Verified: CI
-  # full green x3 on the d94fffd content (run 32691266446 attempts 1+2, run
-  # 32759382579), and 8b4da0f is d94fffd merged to main with no further
-  # changes.
-  # 2026-08-28: 8b4da0f -> b5cbb63 (SI branch chore/soak-preflight-20260828):
-  # soak runner hardening — runner oom_score_adj -1000 shield, durable
-  # post_mortem via freeform tags, launch-parameterized idle timeout
-  # (RUNNER_IDLE_TIMEOUT_SECS; the pipeline's arm64 launches now pass 7200
-  # so the sequential subprocess leg's runner survives — run 33208755550
-  # hang), and the parents-post-state metrics.py refresh incl. the
-  # COUNTERS_TO_SCRAPE path for counter-rendered metrics. Cross-repo
-  # request/result: SI docs/discoveries/2026-08-28-soak-runner-hardening-*.
-  # Verified: 265 SI unit tests + ruff green on the pushed tree; cloud-init
-  # dry render clean. Incidents: f1r3node-rust#365, run 33136185540.
-  # Re-pin to the merged main SHA once the SI PR lands.
-  # 2026-08-29: b5cbb63 -> 8b4da0f (ROLLBACK). b5cbb63's branch forked from
-  # SI dev at ffcf4c1d — 21 commits BEHIND SI main — so the pin silently
-  # rolled back three weeks of integration-harness fixes and all six
-  # integration legs failed deterministically (run 33222681493:
-  # finality_stall_recovery, joiner_self_proposes_at_epoch_boundary,
-  # observer_lfs_sync — old test expectations vs current node). Lesson for
-  # every future bump: verify the candidate DESCENDS from the current pin
-  # (git merge-base --is-ancestor) before repinning. Re-bump once SI
-  # rebases the hardening commit onto main and pushes a descendant SHA.
-  # 2026-08-29: 8b4da0f -> 5858f2a (system-integration MAIN — the #131
-  # dev->main merge). Carries both hardening commits (b5cbb63 + 56ebc9e
-  # review remediations) WITH the dev-merge that cured the stale base, on
-  # top of main's current harness. Verified: descends from 8b4da0f
-  # (merge-base --is-ancestor), per the rule above.
-  # 2026-08-31: 5858f2a -> ce5a825 (SI PR #132 branch, cut from main
-  # 5858f2a — descends per the rule above): retires ftt=-1 from the
-  # joiner-boundary/trim_state/synchrony shards (a negative FTT legally
-  # permits divergent floors that the suite's forbidden-log check treats as
-  # fatal — run 33220782199's arm64-docker failure), makes the joiner test
-  # round-driven, and routes hardcoded timeouts through the hierarchy.
-  # Verified: the three migrated tests green locally at the production FTT;
-  # SI CI full green on ce5a825. Re-pin to the merged main SHA once #132
-  # lands.
-  # 2026-08-31: ce5a825 -> e4a26eb (system-integration MAIN — the #132 merge
-  # commit; the branch pin's content, now immutable on main). Verified:
-  # descends from ce5a825 (merge-base --is-ancestor), and full node CI green
-  # on the ce5a825 content (this PR's heavy pipeline, all six legs).
-  # 2026-09-02: e4a26eb -> af0ab83 (SI PR #134 branch, cut from main —
-  # descends per the rule above): the bridge-lock test gates starvation
-  # exactly and tolerates bounded merge contention (floor 10 of 12,
-  # accounting reconciled to the locks that landed) — run 33548073107's
-  # 1-of-12 contention expiry, budget exonerated. Verified: SI CI green
-  # on af0ab83; test green locally on this branch's image. Re-pin to the
-  # merged main SHA once #134 lands.
-  # 2026-09-02: af0ab83 -> 0fb6337 (system-integration MAIN — the #134 merge
-  # commit; the branch pin's content, now immutable on main). Verified:
-  # descends from af0ab83 (merge-base --is-ancestor), and this PR's CI ran
-  # full green on the af0ab83 content.
-  # 2026-09-08: 5909b17 -> 962effd (system-integration MAIN — #136 landed;
-  #   the owed re-pin from 2026-09-07. Also carries #139 finalization-
-  #   evidence fail-closed test fixes). Verified: descends from 5909b17
-  #   (merge-base --is-ancestor).
-  # 2026-09-10: 962effd -> cffb055 (SI PR #142 branch, cut from main):
-  #   stale-recovery-min-interval 3s -> 6s in conf/rust.conf and
-  #   test_load.py — this branch makes the at-or-below-tick geometry a
-  #   hard config error, so the old conf refuses to boot (run
-  #   34494283638, every leg). Re-pin to the merged main SHA once #142
-  #   lands.
-  # 2026-09-13: cffb055 -> 7018213 (SI PR #142 branch head): the harness
-  #   and test_load drop their stale-recovery-min-interval overrides and
-  #   inherit the node's derived interval (1.5 x check-interval); the
-  #   epoch_transition budget is 90s. Verified: descends from cffb055
-  #   (merge-base --is-ancestor).
-  # 2026-09-15: 7018213 -> b3d14b2 (system-integration MAIN — the #142 merge
-  #   commit; the branch pin's content, now immutable on main). Verified:
-  #   descends from 7018213 (merge-base --is-ancestor).
-  # 2026-10-08: e3c4e14 -> f106a34 (system-integration MAIN — the #148 merge
-  #   commit): raises OBSERVER_MEMORY_CEILING_MB 1500 -> 1800 to accommodate
-  #   the FsGenesis blessed-term addition (f1r3node-rust slice 5.36, PR #660)
-  #   that bumped observer steady-state RSS during exploratory-overload
-  #   bursts. Backed by 12 failing CI-run samples: min 1508 / max 1646 /
-  #   mean 1576 / stdev 46 MB; new ceiling sits 3.3σ above observed max.
-  #   Verified: descends from e3c4e14 (merge-base --is-ancestor).
-  # 2026-10-10: f106a34 -> 37e8c84 (system-integration MAIN — the #151 merge
-  #   commit, dev -> main): carries #150 (P6, issue #24), which logs each
-  #   unfinalized test_load deploy with its inclusion block, time, and
-  #   terminal state ("Unfinalized (<phase>):" and "Unfinalized summary
-  #   (<phase>):" lines). The bump also brings the main commits since
-  #   f106a34 that can change soak behavior: 39e77252 (one node log sink
-  #   per deployment, #146) and 15b6ada3 (pyf1r3fly pinned to the BigInt
-  #   decode fix). Attribute soak deltas to all three, not to #150 alone.
-  #   extend-issue24-metrics.sh applies cleanly to this metrics.py.
-  #   Verified: descends from f106a34 (merge-base --is-ancestor).
-  # 2026-10-11: 37e8c84 -> 942de7b (system-integration MAIN — the #156 merge
-  #   commit): test_web_api polls the read-only node for `transfers`
-  #   instead of reading once. The only other changes since 37e8c84 are
-  #   .mergify.yml and docs/ToDos.md, neither of which the suite runs.
-  #   Verified: descends from 37e8c84 (merge-base --is-ancestor).
-  # 2026-10-15: 942de7b -> 2087398 (system-integration MAIN — the #159 merge
-  #   commit): the pre-bond and post-withdrawal tests expect a deploy to an
-  #   unbonded validator to be rejected, and the joiner's activation wait
-  #   requires its own LFB to list it as bonded. Companion to f1r3node-rust
-  #   #718. No other changes since 942de7b. Verified: descends from 942de7b
-  #   (merge-base --is-ancestor).
-  # 2026-10-24: 2087398 -> 1a35dd9 (system-integration MAIN — the #163 merge
-  #   commit). #162 + #163 move the test shard's heartbeat check-interval and
-  #   max-lfb-age from 5s to 3s (cooldown stays 3s), so blocks and finality
-  #   come faster under every soak and integration leg. #163 also changes
-  #   test_load, which the soak runs: a deploy counts as finalized only when
-  #   all six nodes report it (the phase line keeps its shape, with
-  #   last-node latency), deploys go to all four validators, and the test
-  #   sets no node flags of its own. Expect soak finalization latencies a
-  #   little above the pre-bump baseline from the stricter rule. Also brings
-  #   #161 (dev -> main), which carries #160: an opt-in heartbeat-timing
-  #   harness. Verified: descends from 2087398 (merge-base --is-ancestor).
-  # 2026-10-24: 1a35dd9 -> 2d3a8d4 (system-integration MAIN — the #164 merge
-  #   commit). #164 removes the two duplicate genesis wallets (V4's, added by
-  #   #163, and 111125xD9x…) and makes the genesis writer reject a repeated
-  #   address: the node loses credits to a duplicated vault (f1r3node-rust
-  #   #851), which failed test_validator_lifecycle on 1a35dd9. Verified:
-  #   descends from 1a35dd9; test_validator_lifecycle passes locally without
-  #   the duplicate.
-  # 2026-10-24: 2d3a8d4 -> e1e00ee (system-integration MAIN — the #165 merge
-  #   commit). #165 raises the test shard's max-parent-depth from 15 to 25,
-  #   so the 3s tick keeps a 75s citability window above the node's 58s
-  #   block re-request span, and sets protocol-client.network-timeout to 3s.
-  #   Clears three startup warnings on every shard. Verified: descends from
-  #   2d3a8d4; test_concurrent_bridge_locks passes locally with none of the
-  #   warnings on any node.
-  # 2026-11-04: e1e00ee -> 61ae9d1 (system-integration MAIN — the #167 merge
-  #   commit). #167 lets test_observer_missing_block_retry accept the two
-  #   floor-cache retry lines the restore loop logs, so the test no longer
-  #   times out when the source pause lands after block download. It also
-  #   moves compose/monitoring.yml to cadvisor 0.60.6, which mounts /var/run
-  #   read-only for Docker 29's containerd store, and adds runtime logs to
-  #   system-integration's own smoke test. No other changes since e1e00ee.
-  #   Verified: descends from e1e00ee (merge-base --is-ancestor).
-  # 2026-11-06: 61ae9d1 -> f617787 (system-integration PR #173 head, which
-  #   lands with this change). It pins pyf1r3fly to the uint256 client
-  #   (32-byte phloPrice and stake on the wire), reads every API amount as a
-  #   canonical decimal string, bonds with a BigInt literal, and merges #169
-  #   and #171. Verified: descends from 61ae9d1; shared, custom, standalone
-  #   and UCC pass locally against this branch's node (121 passed, 1 opt-in
-  #   skip).
-  # 2026-11-07: f617787 -> 012bfda (system-integration main, the merge of PR
-  #   #173). Its only change since f617787 repins pyf1r3fly to 014d105, the
-  #   merge of pyf1r3fly #11, whose tree equals the 9fd70f0 tested above.
-  #   Verified: descends from f617787; diff is pyproject.toml and poetry.lock.
-  # 2026-11-11: 012bfda -> 4373258 (system-integration main, the merge of PR
-  #   #176). test_successful_genesis_ceremony reads genesis with
-  #   get_blocks_by_heights(0, 0) instead of scanning get_blocks(100), which
-  #   missed #0 once the shared shard passed height 100. No other changes
-  #   since 012bfda. Verified: descends from 012bfda; the test passes locally
-  #   against the dev image.
-  # 2026-11-13: 4373258 -> ba59ca5 (system-integration main, the merge of PR
-  #   #186). Raises the deploy finalization timeout from 45 s to 105 s for the
-  #   floor-based verdict (#184, node #1026), keys the per-test log scan
-  #   window on record timestamps (#177), retries log reads across rotation
-  #   (#178) and repairs standalone recreation log ownership (#182). Verified:
-  #   descends from 4373258; unit tests, test_deployment and test_token_metadata
-  #   pass locally against the dev image on docker.
-  # 2026-11-12: 4373258 -> 03f3fe8 (system-integration PR #175 head, which
-  #   lands with this change). ShardConfig(deploy_queue=True) runs a deploy
-  #   queue in front of each validator; test_load loads a queued shard and
-  #   takes test_shard_degradation's checks (that test is removed);
-  #   test_capacity ramps load until the shard stops keeping up; rust.conf
-  #   drops the overrides #918 makes node defaults and the parameter #917
-  #   removed. 03f3fe8 descends from 012bfda, not from 4373258: it lacks the
-  #   test_successful_genesis_ceremony fix, so it is replaced by #175's merge
-  #   once #175 takes system-integration main. Verified: 516 unit tests pass;
-  #   test_load passed on both ucc legs of two CI runs of this branch (runs
-  #   43085072701 and 43111212784, before the rebase onto dev a8058fbc1).
-  # 2026-11-14: 03f3fe8 -> 7673d5e (system-integration PR #175 head). Runs the
-  #   soak's stock load through the queues, gives each deployer key strictly
-  #   increasing deploy timestamps, waits out queue refusals in workload setup,
-  #   reads the tip once for all submitters, and merges system-integration dev
-  #   (105 s finalization timeout). Verified: descends from 03f3fe8; 610 unit
-  #   tests pass; test_capacity passed twice on a soak-shaped VM against this
-  #   branch's node. 7673d5e contains both parents of ba59ca5.
-  # 2026-11-16: 7673d5e -> 6afe9a0 (system-integration PR #175 head). Merges
-  #   system-integration PR #166 (session-scoped Docker names, so session
-  #   cleanup also removes deploy queue containers) and reads each deploy's
-  #   outcome when the read-only node finalizes it, so the capacity check no
-  #   longer reads blocks the block-store GC pruned. Verified: descends from
-  #   7673d5e; 616 unit tests pass.
-  # 2026-11-17: 6afe9a0 -> 5717054 (system-integration main, PR #175 merged
-  #   through promotion #188). Keeps pytest from capturing the client's DEBUG
-  #   gRPC responses (the load driver's memory growth), runs a deploy queue in
-  #   front of every validator in the compose shards, and trims the unit
-  #   tests. Verified: descends from 6afe9a0 and contains #175's head 6df28f3;
-  #   588 unit tests pass; system-integration CI passed except the two compose
-  #   smoke jobs, which need a node image that ships the deploy-queue binary.
-  # 2026-11-17: 5717054 -> 3867a22 (system-integration main, PR #187 merged
-  #   through promotion #189). test_prepare_deploy and
-  #   test_preview_private_names send the valid-after block number, and
-  #   pyf1r3fly is pinned to 9ec3da8 (#13: distinct per-key deploy timestamps,
-  #   valid-after block in previewPrivateNames; #14: responses log on the
-  #   client's own logger). Verified: descends from 5717054, and differs from
-  #   it only in those tests, node.py, the test catalog, pyproject.toml and
-  #   poetry.lock; unit tests pass.
-  # 2026-11-18: 3867a22 -> 907f8a5 (system-integration main, PRs #190, #191
-  #   and #192 merged through promotion #193). The load driver reads every
-  #   validator's tip concurrently under a 3 s deadline, deploy timestamps
-  #   come from pyf1r3fly's per-key clock, and test_expired_deploy_admission
-  #   retries when a block already being built misses the deploy at the
-  #   expiry boundary. Verified: descends from 3867a22; differs from it only
-  #   in integration-tests/test and unit-tests (10 files); unit tests pass.
-  # 2026-11-18: 907f8a5 -> 646efd0 (system-integration main, PR #194 merged
-  #   through promotion #196). conftest.py deselects opt-in tests such as
-  #   test_capacity_ramp when their environment variable is not set, so
-  #   pytest no longer reports them as skipped and the soak preflight
-  #   (which requires skipped=0) passes again. Verified: descends from
-  #   907f8a5 (4 commits ahead, 0 behind); differs from it only in
-  #   conftest.py, WRITING_TESTS.md, two custom tests and one unit test.
-  # 2026-11-19: 646efd0 -> fba951b (system-integration main, PR #198 merged
-  #   through promotion #199). test_observer_missing_block_retry accepts the
-  #   tuple-space and forward-horizon requesters' retry logs as evidence and
-  #   waits 40 s for them, covering the horizon's 30 s resend (node #1088).
-  #   Verified: descends from 646efd0 (3 commits ahead, 0 behind); differs
-  #   from it only in log_events.py and that test; 586 unit tests pass.
-  # 2026-11-20: fba951b -> a0d8686 (system-integration main, PR #200 merged
-  #   through promotion #201). test_fault_tolerance_asymmetric_bonds re-reads
-  #   each validator's blocks until one get_blocks response holds the
-  #   main-parent FT check (30 s), since a response that straddles a
-  #   finalization can briefly show an ancestor's old FT under a
-  #   descendant's new one (node #1070). Verified: descends from fba951b (1
-  #   commit ahead, 0 behind); differs from it only in that test; the test
-  #   passes on a local subprocess shard; 586 unit tests pass.
-  # 2026-11-20: a0d8686 -> 9243d3b (system-integration main, PRs #197 and
-  #   #202 merged through promotion #203). Test deploys declare phlo limits
-  #   within the node's 20,000,000 max-phlo-limit, pyf1r3fly is pinned to the
-  #   merge of pyf1r3fly #15, which lowers the PosAPI default limit, and
-  #   test_storage declares a limit that covers store-data.rho's registry
-  #   insert. Verified: descends from a0d8686 (7 commits ahead, 0 behind);
-  #   differs from it only in node.py, 14 tests, pyproject.toml and
-  #   poetry.lock; 586 unit tests pass.
-  # 2026-11-24: 9243d3b -> 54f89b6 (system-integration dev, PR #207 merged
-  #   as 20788c3 with the same tree; promotion PR #208 to main is open).
-  #   The suite's nodes start protocol 1 genesis blocks
-  #   (system-integration PR #204). Test deploys, bonds and withdrawals
-  #   declare at most the protocol 7 block demand cap of 5,845,811 phlo,
-  #   and conf/standalone-dev.conf sets fault-tolerance-threshold = 0.1.
-  #   Verified: descends from 9243d3b (8 commits ahead, 0 behind); contains
-  #   every change of system-integration main 074bd62; differs from 9243d3b only in
-  #   rust.conf, standalone-dev.conf, consensus-configuration.md, node.py,
-  #   subprocess.py, 3 tests and 1 unit test.
-  SYSTEM_INTEGRATION_REF: 54f89b684fb64aa0357e23d266d734782f17cb62
+  # The trusted runner launcher pin is read from .github/oci-validation.env in
+  # the control checkout (github.workflow_sha), not from a literal here, so a
+  # system-integration repin does not change this soak cleanup artifact. The
+  # integration suite follows the pin in the TARGET tree's copy of that file.
+  # Pin history: .github/oci-validation.env.
   # Pinned OCI CLI installer (release tag + sha256). The checksum fails closed
   # if the tag is ever moved. Bump both together when upgrading.
   OCI_CLI_INSTALLER_URL: "https://raw.githubusercontent.com/oracle/oci-cli/v3.89.1/scripts/install/install.sh"
@@ -1754,11 +1464,33 @@ jobs:
         shell: bash -euo pipefail {0}
         run: echo "runner_label=$SOAK_LABEL" >> "$GITHUB_OUTPUT"
 
+      - name: Checkout the launcher pin
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: ci-control
+          sparse-checkout: |
+            .github/oci-validation.env
+            .github/scripts/read-system-integration-pin.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Read the trusted launcher pin
+        id: launcher
+        shell: bash -euo pipefail {0}
+        run: |
+          pin="$(bash ci-control/.github/scripts/read-system-integration-pin.sh ci-control/.github/oci-validation.env)"
+          if [[ ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The trusted launcher pin must be a full commit SHA; got '$pin'"
+            exit 1
+          fi
+          echo "ref=$pin" >> "$GITHUB_OUTPUT"
+
       - name: Clone trusted runner launcher
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: F1R3FLY-io/system-integration
-          ref: ${{ env.SYSTEM_INTEGRATION_REF }}
+          ref: ${{ steps.launcher.outputs.ref }}
           path: system-integration
           persist-credentials: false
 
@@ -2357,10 +2089,9 @@ jobs:
       - name: Read the target's system-integration pin
         id: pin
         working-directory: node-under-test
-        env:
-          WORKFLOW_PIN: ${{ env.SYSTEM_INTEGRATION_REF }}
         shell: bash -euo pipefail {0}
         run: |
+          WORKFLOW_PIN="$(bash ../ci-control/.github/scripts/read-system-integration-pin.sh ../ci-control/.github/oci-validation.env)"
           env_file=.github/oci-validation.env
           if [ ! -f "$env_file" ]; then
             echo "::error::$env_file is missing from the target tree; cannot pin the integration suite"
