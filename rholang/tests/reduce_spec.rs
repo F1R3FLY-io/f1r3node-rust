@@ -5386,191 +5386,123 @@ fn gint_send(channel: &Par, value: i64) -> Par {
     }])
 }
 
-fn surviving_gint(row: &Row<BindPattern, ListParWithRandom, TaggedContinuation>) -> Option<i64> {
-    let datum = row.data.first()?;
-    let par = datum.a.pars.first()?;
-    match par.exprs.first()?.expr_instance.as_ref()? {
-        ExprInstance::GInt(n) => Some(*n),
-        _ => None,
+/// A Par that, when reduced, fires `out!("FIRED")` — our positive
+/// observable signal that a `where`-guarded receive committed.
+fn fire_signal_body(out: &Par) -> Par {
+    Par::default().with_sends(vec![Send {
+        chan: Some(out.clone()),
+        data: vec![new_gstring_par("FIRED".to_string(), Vec::new(), false)],
+        persistent: false,
+        locally_free: Vec::new(),
+        connective_used: false,
+    }])
+}
+
+/// Number of trials to drive down the probability that a first-match
+/// regression accidentally passes under random shuffle. With `k = 10`
+/// positives + 1 negative per trial, the worst-case per-trial chance
+/// of accidental pass is 1/11; across `TRIALS = 5` the chance of a
+/// regression passing all trials is `(1/11)^5 ≈ 6e-6`, below the
+/// level we would tolerate in CI.
+const WHERE_GUARD_TRIALS: u8 = 5;
+const WHERE_GUARD_POSITIVES: i64 = 10;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn where_guard_retries_past_rejected_first_match_consume_side() {
+    // Issue #1049 reproduction, strengthened against random-shuffle
+    // false positives: k positive datums + 1 negative sit in the tuple
+    // space before the receive runs. The consume-path DFS must
+    // backtrack past every positive to reach the negative. We assert
+    // the receive fired by a positive signal on an `out` channel,
+    // independent of which datum shuffle surfaces first, and repeat
+    // the scenario across fresh spaces so a first-match regression
+    // has only `(1/(k+1))^TRIALS` chance of slipping through.
+    let chan = new_gstring_par("c".to_string(), Vec::new(), false);
+    let out = new_gstring_par("out".to_string(), Vec::new(), false);
+    let receive = Par::default().with_receives(vec![Receive {
+        binds: vec![ReceiveBind {
+            patterns: vec![new_freevar_par(0, Vec::new())],
+            source: Some(chan.clone()),
+            remainder: None,
+            free_count: 1,
+        }],
+        body: Some(fire_signal_body(&out)),
+        persistent: false,
+        peek: false,
+        bind_count: 1,
+        locally_free: Vec::new(),
+        connective_used: false,
+        condition: Some(guard_first_bound_lt_zero()),
+    }]);
+
+    for trial in 0..WHERE_GUARD_TRIALS {
+        let (space, reducer) =
+            create_test_space::<RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>>()
+                .await;
+        let env: Env<Par> = Env::new();
+        // k positives, then one negative — order of installation is
+        // irrelevant because the store shuffles before the search.
+        for i in 0..WHERE_GUARD_POSITIVES {
+            reducer
+                .eval(
+                    gint_send(&chan, i + 1),
+                    &env,
+                    rand().split_byte(trial).split_byte(i as u8),
+                )
+                .await
+                .unwrap();
+        }
+        reducer
+            .eval(
+                gint_send(&chan, -5),
+                &env,
+                rand().split_byte(trial).split_byte(255),
+            )
+            .await
+            .unwrap();
+        reducer
+            .eval(
+                receive.clone(),
+                &env,
+                rand().split_byte(trial).split_byte(254),
+            )
+            .await
+            .unwrap();
+
+        let result = space.to_map().await;
+        let fired = result
+            .get(&vec![out.clone()])
+            .map(|r| r.data.len())
+            .unwrap_or(0);
+        assert_eq!(
+            fired, 1,
+            "trial {trial}: out channel should have exactly one FIRED signal"
+        );
+        let c_data = result
+            .get(&vec![chan.clone()])
+            .map(|r| r.data.len())
+            .unwrap_or(0);
+        assert_eq!(
+            c_data, WHERE_GUARD_POSITIVES as usize,
+            "trial {trial}: the k positives should remain, the negative consumed"
+        );
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn where_guard_retries_past_rejected_first_match_consume_side() {
-    // Issue #1049 reproduction: both c!(1) and c!(-5) sit in the tuple
-    // space before the receive runs. The consume-path DFS must try
-    // -5 after 1 fails `x < 0`, rather than installing the
-    // continuation and leaving both data untouched.
-    let (space, reducer) =
-        create_test_space::<RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>>()
-            .await;
-
-    let chan = new_gstring_par("c".to_string(), Vec::new(), false);
-    let receive = Par::default().with_receives(vec![Receive {
-        binds: vec![ReceiveBind {
-            patterns: vec![new_freevar_par(0, Vec::new())],
-            source: Some(chan.clone()),
-            remainder: None,
-            free_count: 1,
-        }],
-        body: Some(Par::default()),
-        persistent: false,
-        peek: false,
-        bind_count: 1,
-        locally_free: Vec::new(),
-        connective_used: false,
-        condition: Some(guard_first_bound_lt_zero()),
-    }]);
-
-    let env: Env<Par> = Env::new();
-    reducer
-        .eval(gint_send(&chan, 1), &env, rand().split_byte(0))
-        .await
-        .unwrap();
-    reducer
-        .eval(gint_send(&chan, -5), &env, rand().split_byte(1))
-        .await
-        .unwrap();
-    reducer
-        .eval(receive, &env, rand().split_byte(2))
-        .await
-        .unwrap();
-
-    let result = space.to_map().await;
-    let row = result.get(&vec![chan]).expect("c state present");
-    assert_eq!(row.data.len(), 1, "the rejected 1 stays on c");
-    assert_eq!(row.wks.len(), 0, "the continuation fired and was removed");
-    assert_eq!(
-        surviving_gint(row),
-        Some(1),
-        "the 1 is what stays, not the -5"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn where_guard_retries_past_rejected_first_match_consume_side_reversed() {
-    // Mirror of the test above with the sends reversed: -5 arrives
-    // first, 1 second. The matcher must still consume -5 and leave 1.
-    let (space, reducer) =
-        create_test_space::<RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>>()
-            .await;
-
-    let chan = new_gstring_par("c".to_string(), Vec::new(), false);
-    let receive = Par::default().with_receives(vec![Receive {
-        binds: vec![ReceiveBind {
-            patterns: vec![new_freevar_par(0, Vec::new())],
-            source: Some(chan.clone()),
-            remainder: None,
-            free_count: 1,
-        }],
-        body: Some(Par::default()),
-        persistent: false,
-        peek: false,
-        bind_count: 1,
-        locally_free: Vec::new(),
-        connective_used: false,
-        condition: Some(guard_first_bound_lt_zero()),
-    }]);
-
-    let env: Env<Par> = Env::new();
-    reducer
-        .eval(gint_send(&chan, -5), &env, rand().split_byte(0))
-        .await
-        .unwrap();
-    reducer
-        .eval(gint_send(&chan, 1), &env, rand().split_byte(1))
-        .await
-        .unwrap();
-    reducer
-        .eval(receive, &env, rand().split_byte(2))
-        .await
-        .unwrap();
-
-    let result = space.to_map().await;
-    let row = result.get(&vec![chan]).expect("c state present");
-    assert_eq!(row.data.len(), 1, "the rejected 1 stays on c");
-    assert_eq!(row.wks.len(), 0, "the continuation fired and was removed");
-    assert_eq!(
-        surviving_gint(row),
-        Some(1),
-        "the 1 is what stays, not the -5"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn where_guard_retries_past_rejected_first_match_produce_side() {
-    // Produce-path variant: install the receive first (stored because
-    // the channel is empty). c!(1) arrives — guard fails, 1 stays and
-    // the continuation stays. c!(-5) arrives — extract_first_match's
-    // DFS now re-examines both datums and commits (c=-5), leaving 1.
-    let (space, reducer) =
-        create_test_space::<RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>>()
-            .await;
-
-    let chan = new_gstring_par("c".to_string(), Vec::new(), false);
-    let receive = Par::default().with_receives(vec![Receive {
-        binds: vec![ReceiveBind {
-            patterns: vec![new_freevar_par(0, Vec::new())],
-            source: Some(chan.clone()),
-            remainder: None,
-            free_count: 1,
-        }],
-        body: Some(Par::default()),
-        persistent: false,
-        peek: false,
-        bind_count: 1,
-        locally_free: Vec::new(),
-        connective_used: false,
-        condition: Some(guard_first_bound_lt_zero()),
-    }]);
-
-    let env: Env<Par> = Env::new();
-    reducer
-        .eval(receive, &env, rand().split_byte(0))
-        .await
-        .unwrap();
-    reducer
-        .eval(gint_send(&chan, 1), &env, rand().split_byte(1))
-        .await
-        .unwrap();
-
-    let mid = space.to_map().await;
-    let mid_row = mid.get(&vec![chan.clone()]).expect("c state present");
-    assert_eq!(mid_row.data.len(), 1, "1 stays after its guard-fail");
-    assert_eq!(
-        mid_row.wks.len(),
-        1,
-        "continuation stays after its guard-fail"
-    );
-
-    reducer
-        .eval(gint_send(&chan, -5), &env, rand().split_byte(2))
-        .await
-        .unwrap();
-
-    let result = space.to_map().await;
-    let row = result.get(&vec![chan]).expect("c state present");
-    assert_eq!(row.data.len(), 1, "the rejected 1 still stays");
-    assert_eq!(
-        row.wks.len(),
-        0,
-        "the continuation fired on the second send"
-    );
-    assert_eq!(surviving_gint(row), Some(1), "the 1 is what remains");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn where_guard_retries_past_rejected_first_match_join() {
-    // Issue #1049 join variant: `for (@x <- c & @y <- d where x < 0)`
-    // after c!(1) | c!(-5) | d!(0). Without DFS retry, the join picks
-    // (c=1, d=0), fails `x < 0`, and installs waiting. With the fix,
-    // the DFS backtracks on channel c and commits (c=-5, d=0).
-    let (space, reducer) =
-        create_test_space::<RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>>()
-            .await;
-
+async fn where_guard_retries_past_rejected_first_match_produce_side_join() {
+    // Produce-path exercise for the DFS backtracking. A join receive
+    // `for (@x <- c & @y <- d where x < 0)` waits with k positive
+    // datums already on c (each stored because the receive couldn't
+    // commit without any d data). When d!(0) arrives, the DFS must
+    // backtrack past every positive on c to find the negative in the
+    // already-stored data — a scenario the old first-match code never
+    // completed. (The single-channel produce variant was deleted: the
+    // incoming datum is prepended to the search list and always
+    // tried first, so it never exercises backtracking regardless.)
     let chan_c = new_gstring_par("c".to_string(), Vec::new(), false);
     let chan_d = new_gstring_par("d".to_string(), Vec::new(), false);
+    let out = new_gstring_par("out".to_string(), Vec::new(), false);
 
     let receive = Par::default().with_receives(vec![Receive {
         binds: vec![
@@ -5587,7 +5519,7 @@ async fn where_guard_retries_past_rejected_first_match_join() {
                 free_count: 1,
             },
         ],
-        body: Some(Par::default()),
+        body: Some(fire_signal_body(&out)),
         persistent: false,
         peek: false,
         bind_count: 2,
@@ -5596,34 +5528,176 @@ async fn where_guard_retries_past_rejected_first_match_join() {
         condition: Some(guard_cross_bind_first_lt_zero()),
     }]);
 
-    let env: Env<Par> = Env::new();
-    reducer
-        .eval(gint_send(&chan_c, 1), &env, rand().split_byte(0))
-        .await
-        .unwrap();
-    reducer
-        .eval(gint_send(&chan_c, -5), &env, rand().split_byte(1))
-        .await
-        .unwrap();
-    reducer
-        .eval(gint_send(&chan_d, 0), &env, rand().split_byte(2))
-        .await
-        .unwrap();
-    reducer
-        .eval(receive, &env, rand().split_byte(3))
-        .await
-        .unwrap();
+    for trial in 0..WHERE_GUARD_TRIALS {
+        let (space, reducer) =
+            create_test_space::<RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>>()
+                .await;
+        let env: Env<Par> = Env::new();
+        reducer
+            .eval(
+                receive.clone(),
+                &env,
+                rand().split_byte(trial).split_byte(0),
+            )
+            .await
+            .unwrap();
+        // k positives then the negative all land on c. None fire the
+        // receive yet because d is still empty.
+        for i in 0..WHERE_GUARD_POSITIVES {
+            reducer
+                .eval(
+                    gint_send(&chan_c, i + 1),
+                    &env,
+                    rand().split_byte(trial).split_byte(i as u8 + 1),
+                )
+                .await
+                .unwrap();
+        }
+        reducer
+            .eval(
+                gint_send(&chan_c, -5),
+                &env,
+                rand().split_byte(trial).split_byte(254),
+            )
+            .await
+            .unwrap();
+        // d!(0) arrives — the produce-side DFS now sees c with k+1
+        // data and must find the negative to commit.
+        reducer
+            .eval(
+                gint_send(&chan_d, 0),
+                &env,
+                rand().split_byte(trial).split_byte(255),
+            )
+            .await
+            .unwrap();
 
-    let result = space.to_map().await;
-    let row_c = result.get(&vec![chan_c]).expect("c state present");
-    assert_eq!(row_c.data.len(), 1, "the rejected 1 stays on c");
-    assert_eq!(
-        surviving_gint(row_c),
-        Some(1),
-        "the 1 is what stays, not the -5"
-    );
-    let d_count = result.get(&vec![chan_d]).map(|r| r.data.len()).unwrap_or(0);
-    assert_eq!(d_count, 0, "d=0 was consumed by the passing combination");
+        let result = space.to_map().await;
+        let fired = result
+            .get(&vec![out.clone()])
+            .map(|r| r.data.len())
+            .unwrap_or(0);
+        assert_eq!(
+            fired, 1,
+            "trial {trial}: out channel should have exactly one FIRED signal"
+        );
+        let c_data = result
+            .get(&vec![chan_c.clone()])
+            .map(|r| r.data.len())
+            .unwrap_or(0);
+        assert_eq!(
+            c_data, WHERE_GUARD_POSITIVES as usize,
+            "trial {trial}: the k positives remain, the negative consumed"
+        );
+        let d_data = result
+            .get(&vec![chan_d.clone()])
+            .map(|r| r.data.len())
+            .unwrap_or(0);
+        assert_eq!(
+            d_data, 0,
+            "trial {trial}: d=0 was consumed by the passing combination"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn where_guard_retries_past_rejected_first_match_join() {
+    // Issue #1049 join variant, strengthened the same way. After k
+    // positive sends on c, one negative on c, and a d!(0), the join
+    // receive `for (@x <- c & @y <- d where x < 0)` must commit on
+    // (c = -5, d = 0). Signal via an `out` channel; repeat across
+    // trials so random shuffle can't mask a first-match regression.
+    let chan_c = new_gstring_par("c".to_string(), Vec::new(), false);
+    let chan_d = new_gstring_par("d".to_string(), Vec::new(), false);
+    let out = new_gstring_par("out".to_string(), Vec::new(), false);
+
+    let receive = Par::default().with_receives(vec![Receive {
+        binds: vec![
+            ReceiveBind {
+                patterns: vec![new_freevar_par(0, Vec::new())],
+                source: Some(chan_c.clone()),
+                remainder: None,
+                free_count: 1,
+            },
+            ReceiveBind {
+                patterns: vec![new_freevar_par(0, Vec::new())],
+                source: Some(chan_d.clone()),
+                remainder: None,
+                free_count: 1,
+            },
+        ],
+        body: Some(fire_signal_body(&out)),
+        persistent: false,
+        peek: false,
+        bind_count: 2,
+        locally_free: Vec::new(),
+        connective_used: false,
+        condition: Some(guard_cross_bind_first_lt_zero()),
+    }]);
+
+    for trial in 0..WHERE_GUARD_TRIALS {
+        let (space, reducer) =
+            create_test_space::<RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>>()
+                .await;
+        let env: Env<Par> = Env::new();
+        for i in 0..WHERE_GUARD_POSITIVES {
+            reducer
+                .eval(
+                    gint_send(&chan_c, i + 1),
+                    &env,
+                    rand().split_byte(trial).split_byte(i as u8),
+                )
+                .await
+                .unwrap();
+        }
+        reducer
+            .eval(
+                gint_send(&chan_c, -5),
+                &env,
+                rand().split_byte(trial).split_byte(253),
+            )
+            .await
+            .unwrap();
+        reducer
+            .eval(
+                gint_send(&chan_d, 0),
+                &env,
+                rand().split_byte(trial).split_byte(254),
+            )
+            .await
+            .unwrap();
+        reducer
+            .eval(
+                receive.clone(),
+                &env,
+                rand().split_byte(trial).split_byte(255),
+            )
+            .await
+            .unwrap();
+
+        let result = space.to_map().await;
+        let fired = result
+            .get(&vec![out.clone()])
+            .map(|r| r.data.len())
+            .unwrap_or(0);
+        assert_eq!(
+            fired, 1,
+            "trial {trial}: out channel should have exactly one FIRED signal"
+        );
+        let c_data = result
+            .get(&vec![chan_c.clone()])
+            .map(|r| r.data.len())
+            .unwrap_or(0);
+        assert_eq!(
+            c_data, WHERE_GUARD_POSITIVES as usize,
+            "trial {trial}: the k positives on c remain"
+        );
+        let d_data = result
+            .get(&vec![chan_d.clone()])
+            .map(|r| r.data.len())
+            .unwrap_or(0);
+        assert_eq!(d_data, 0, "trial {trial}: d=0 consumed");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

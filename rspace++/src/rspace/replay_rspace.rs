@@ -891,7 +891,7 @@ where
         channel_patterns: &[(C, P)],
         comm: &COMM,
     ) -> Option<Vec<ConsumeCandidate<C, A>>> {
-        let mut channel_to_indexed_data_map: HashMap<C, IndexedData<A>> = channel_patterns
+        let channel_to_indexed_data_map: HashMap<C, IndexedData<A>> = channel_patterns
             .iter()
             .map(|(c, _)| {
                 let filtered_data = self
@@ -912,7 +912,7 @@ where
         self.extract_data_candidates(
             &self.matcher,
             channel_patterns,
-            &mut channel_to_indexed_data_map,
+            &channel_to_indexed_data_map,
             |_| true,
         )
     }
@@ -1270,7 +1270,7 @@ where
             ))
         } else {
             let consume_ref = Consume::create(&channels, &patterns, &continuation, true);
-            let mut channel_to_indexed_data = self.fetch_channel_to_index_data(&channels);
+            let channel_to_indexed_data = self.fetch_channel_to_index_data(&channels);
             let zipped: Vec<(C, P)> = channels
                 .iter()
                 .cloned()
@@ -1281,7 +1281,7 @@ where
             let options: Option<Vec<ConsumeCandidate<C, A>>> = self.extract_data_candidates(
                 &self.matcher,
                 &zipped,
-                &mut channel_to_indexed_data,
+                &channel_to_indexed_data,
                 |_| true,
             );
 

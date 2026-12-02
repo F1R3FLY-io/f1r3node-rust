@@ -1,6 +1,6 @@
 // See rspace/src/main/scala/coop/rchain/rspace/SpaceMatcher.scala
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::r#match::Match;
 use super::rspace_interface::ISpace;
@@ -14,6 +14,17 @@ use crate::rspace::metrics_constants::{
     RSPACE_MATCHER_EXTRACT_FIRST_MATCH_SUCCESS_METRIC, RSPACE_METRICS_SOURCE,
 };
 
+/// One datum that spatially matched a channel's pattern, as produced by a
+/// single `Match::get` call at the start of the search.
+struct MatchEntry<A: Clone> {
+    /// Position of the matched datum in the caller's `IndexedData` slice.
+    /// Used by the DFS to skip duplicate consumption on same-channel joins.
+    data_idx: usize,
+    datum: Datum<A>,
+    removed_datum: A,
+    datum_index: i32,
+}
+
 pub trait SpaceMatcher<C, P, A, K>: ISpace<C, P, A, K>
 where
     C: Clone + std::hash::Hash + Eq + Send + Sync,
@@ -22,192 +33,108 @@ where
     K: Clone + Send + Sync,
 {
     /// Searches for a combination of per-channel spatial matches whose
-    /// `check_commit` predicate succeeds. Enumeration is DFS across
-    /// channels: each channel tries its datums in order, and on commit-fail
-    /// the search backtracks to the next datum for the latest channel. The
-    /// first-match fast path falls out naturally for unguarded receives, as
-    /// `check_commit` is always true there (see `Match::check_commit`).
+    /// `check_commit` predicate succeeds.
     ///
-    /// On success, `channel_to_indexed_data` is left with the matched data
-    /// removed and `rollback` records the pre-call state for each mutated
-    /// channel so the caller can undo. On failure, the map is restored to
-    /// its pre-call state and `rollback` is left empty.
-    fn extract_data_candidates_rollback<F>(
-        &self,
-        matcher: &Box<dyn Match<P, A, K>>,
-        channel_pattern_pairs: &[(C, P)],
-        channel_to_indexed_data: &mut HashMap<C, IndexedData<A>>,
-        rollback: &mut Vec<(C, IndexedData<A>)>,
-        check_commit: F,
-    ) -> Option<Vec<ConsumeCandidate<C, A>>>
-    where
-        F: Fn(&[A]) -> bool,
-    {
-        // Short-circuit: if any channel in isolation has no datum matching
-        // its pattern, no combination can succeed. Keeps failing receives
-        // at O(sum(count_i)) work instead of degenerating to O(product) as
-        // the DFS enumerates combinations only to discover there was never
-        // going to be a match on one of the channels.
-        for (channel, pattern) in channel_pattern_pairs {
-            let data = channel_to_indexed_data.get(channel)?;
-            if !data
-                .iter()
-                .any(|(datum, _)| matcher.get(pattern, &datum.a).is_some())
-            {
-                return None;
-            }
-        }
-
-        let mut acc: Vec<ConsumeCandidate<C, A>> = Vec::with_capacity(channel_pattern_pairs.len());
-        if self.dfs_candidate_combination(
-            matcher,
-            channel_pattern_pairs,
-            channel_to_indexed_data,
-            rollback,
-            &check_commit,
-            0,
-            &mut acc,
-        ) {
-            Some(acc)
-        } else {
-            debug_assert!(rollback.is_empty(), "failed DFS must leave rollback empty");
-            None
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn dfs_candidate_combination<F>(
-        &self,
-        matcher: &Box<dyn Match<P, A, K>>,
-        channel_pattern_pairs: &[(C, P)],
-        channel_to_indexed_data: &mut HashMap<C, IndexedData<A>>,
-        rollback: &mut Vec<(C, IndexedData<A>)>,
-        check_commit: &F,
-        idx: usize,
-        acc: &mut Vec<ConsumeCandidate<C, A>>,
-    ) -> bool
-    where
-        F: Fn(&[A]) -> bool,
-    {
-        if idx == channel_pattern_pairs.len() {
-            let matched: Vec<A> = acc.iter().map(|c| c.datum.a.clone()).collect();
-            return check_commit(&matched);
-        }
-        let (channel, pattern) = &channel_pattern_pairs[idx];
-
-        // Snapshot this channel's current data (which already reflects any
-        // consumption by earlier channels in `channel_pattern_pairs`). We
-        // iterate it and never mutate the snapshot itself; mutations go
-        // into `channel_to_indexed_data`, and are undone before we return
-        // false.
-        let data: IndexedData<A> = match channel_to_indexed_data.get(channel) {
-            Some(d) => d.clone(),
-            None => return false,
-        };
-
-        let rollback_mark = rollback.len();
-        // Original pre-call state for THIS channel at THIS DFS level. Saved
-        // once, on the first mutation we push through this channel at this
-        // level, and used to restore before returning false.
-        let mut saved_original: Option<IndexedData<A>> = None;
-        let match_start = std::time::Instant::now();
-        let mut attempts: u64 = 0;
-
-        for (data_idx, (datum, data_index)) in data.iter().enumerate() {
-            attempts += 1;
-            // Probe by reference — no whole-pattern/whole-datum clone per attempt.
-            let Some(mat) = matcher.get(pattern, &datum.a) else {
-                continue;
-            };
-
-            let remaining: IndexedData<A> = if datum.persist {
-                data.clone()
-            } else {
-                let mut r = Vec::with_capacity(data.len().saturating_sub(1));
-                r.extend_from_slice(&data[..data_idx]);
-                r.extend_from_slice(&data[data_idx + 1..]);
-                r
-            };
-
-            let candidate = ConsumeCandidate {
-                channel: channel.clone(),
-                datum: Datum {
-                    a: mat,
-                    persist: datum.persist,
-                    source: datum.source.clone(),
-                    size: datum.size,
-                },
-                removed_datum: datum.a.clone(),
-                datum_index: *data_index,
-            };
-
-            if saved_original.is_none() {
-                // First mutation at this DFS level for this channel: capture
-                // the original for both our local restore-on-fail and the
-                // caller's rollback.
-                if let Some(original) = channel_to_indexed_data.insert(channel.clone(), remaining) {
-                    saved_original = Some(original.clone());
-                    rollback.push((channel.clone(), original));
-                }
-            } else {
-                // Subsequent try at this level: overwrite in place without
-                // appending to rollback (the first entry already names the
-                // pre-call state).
-                channel_to_indexed_data.insert(channel.clone(), remaining);
-            }
-
-            acc.push(candidate);
-            if self.dfs_candidate_combination(
-                matcher,
-                channel_pattern_pairs,
-                channel_to_indexed_data,
-                rollback,
-                check_commit,
-                idx + 1,
-                acc,
-            ) {
-                metrics::counter!("rspace.matcher.get_calls", "source" => "rspace")
-                    .increment(attempts);
-                metrics::counter!("rspace.matcher.fold_match_ns", "source" => "rspace")
-                    .increment(match_start.elapsed().as_nanos() as u64);
-                return true;
-            }
-            acc.pop();
-        }
-
-        metrics::counter!("rspace.matcher.get_calls", "source" => "rspace").increment(attempts);
-        metrics::counter!("rspace.matcher.fold_match_ns", "source" => "rspace")
-            .increment(match_start.elapsed().as_nanos() as u64);
-
-        // All datum choices for this channel failed. Restore this channel
-        // to its pre-call state and drop the single rollback entry we added
-        // at this level (if any).
-        if let Some(original) = saved_original {
-            channel_to_indexed_data.insert(channel.clone(), original);
-            rollback.truncate(rollback_mark);
-        }
-        false
-    }
-
-    /// Non-rollback version for consume path (no speculative matching).
+    /// Each `(channel, datum, pattern)` is probed by `Match::get` exactly
+    /// once, up front, into a per-channel match list. The DFS then
+    /// enumerates combinations of indices into those lists — pure index
+    /// arithmetic + one `check_commit` call per full combination — so the
+    /// matcher work the search actually performs is O(sum(count_i)),
+    /// matching what `SearchWork::of` charges for the patterns, and the
+    /// guard work scales with the product of per-channel match lists,
+    /// matching what `SearchWork::of_guard` charges for the guard. The
+    /// first-match fast path falls out naturally for unguarded receives:
+    /// the default-true `check_commit` accepts the first full combination.
+    ///
+    /// `channel_to_indexed_data` is read but never mutated. On success the
+    /// returned candidates carry the `datum_index` the caller needs to
+    /// remove from the store.
     fn extract_data_candidates<F>(
         &self,
         matcher: &Box<dyn Match<P, A, K>>,
         channel_pattern_pairs: &[(C, P)],
-        channel_to_indexed_data: &mut HashMap<C, IndexedData<A>>,
+        channel_to_indexed_data: &HashMap<C, IndexedData<A>>,
         check_commit: F,
     ) -> Option<Vec<ConsumeCandidate<C, A>>>
     where
         F: Fn(&[A]) -> bool,
     {
-        let mut rollback = Vec::new();
-        self.extract_data_candidates_rollback(
-            matcher,
+        // Precompute per-channel match lists. Any channel whose list is
+        // empty short-circuits the whole search — no combination can
+        // succeed. One `matcher.get` call per `(channel, datum, pattern)`,
+        // metrics counter below reports exactly that count.
+        let match_start = std::time::Instant::now();
+        let mut probes: u64 = 0;
+        let mut per_channel: Vec<Vec<MatchEntry<A>>> =
+            Vec::with_capacity(channel_pattern_pairs.len());
+        for (channel, pattern) in channel_pattern_pairs {
+            let data = channel_to_indexed_data.get(channel)?;
+            let mut matches: Vec<MatchEntry<A>> = Vec::new();
+            for (data_idx, (datum, data_index)) in data.iter().enumerate() {
+                probes += 1;
+                // Probe by reference — no whole-pattern/whole-datum clone per attempt.
+                if let Some(mat) = matcher.get(pattern, &datum.a) {
+                    matches.push(MatchEntry {
+                        data_idx,
+                        datum: Datum {
+                            a: mat,
+                            persist: datum.persist,
+                            source: datum.source.clone(),
+                            size: datum.size,
+                        },
+                        removed_datum: datum.a.clone(),
+                        datum_index: *data_index,
+                    });
+                }
+            }
+            if matches.is_empty() {
+                metrics::counter!("rspace.matcher.get_calls", "source" => "rspace")
+                    .increment(probes);
+                metrics::counter!("rspace.matcher.fold_match_ns", "source" => "rspace")
+                    .increment(match_start.elapsed().as_nanos() as u64);
+                return None;
+            }
+            per_channel.push(matches);
+        }
+        metrics::counter!("rspace.matcher.get_calls", "source" => "rspace").increment(probes);
+        metrics::counter!("rspace.matcher.fold_match_ns", "source" => "rspace")
+            .increment(match_start.elapsed().as_nanos() as u64);
+
+        // DFS over match-list indices. The matcher is not invoked here.
+        let mut acc: Vec<usize> = Vec::with_capacity(channel_pattern_pairs.len());
+        // Used-index tracking makes same-channel joins correct without
+        // mutating `channel_to_indexed_data`. Entry is `(channel, datum_idx)`
+        // where `datum_idx` is the position in the caller's original data
+        // vector (same as `MatchEntry::data_idx`). A persistent datum can
+        // be reused across binds of the same channel, so it is never
+        // inserted into `used`.
+        let mut used: HashSet<(C, usize)> = HashSet::new();
+        if dfs_over_matches(
             channel_pattern_pairs,
-            channel_to_indexed_data,
-            &mut rollback,
-            check_commit,
-        )
+            &per_channel,
+            &check_commit,
+            0,
+            &mut used,
+            &mut acc,
+        ) {
+            let candidates: Vec<ConsumeCandidate<C, A>> = acc
+                .iter()
+                .enumerate()
+                .map(|(idx, &match_idx)| {
+                    let entry = &per_channel[idx][match_idx];
+                    let (channel, _) = &channel_pattern_pairs[idx];
+                    ConsumeCandidate {
+                        channel: channel.clone(),
+                        datum: entry.datum.clone(),
+                        removed_datum: entry.removed_datum.clone(),
+                        datum_index: entry.datum_index,
+                    }
+                })
+                .collect();
+            Some(candidates)
+        } else {
+            None
+        }
     }
 
     fn extract_first_match(
@@ -215,7 +142,7 @@ where
         matcher: &Box<dyn Match<P, A, K>>,
         channels: Vec<C>,
         match_candidates: Vec<(std::sync::Arc<WaitingContinuation<P, K>>, i32)>,
-        mut channel_to_index_data: HashMap<C, IndexedData<A>>,
+        channel_to_index_data: HashMap<C, IndexedData<A>>,
     ) -> Option<ProduceCandidate<C, P, A, K>> {
         metrics::counter!(RSPACE_MATCHER_EXTRACT_FIRST_MATCH_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
             .increment(1);
@@ -231,16 +158,14 @@ where
             metrics::counter!(RSPACE_MATCHER_EXTRACT_FIRST_MATCH_PAIR_CONSTRUCTION_NS_METRIC, "source" => RSPACE_METRICS_SOURCE)
                 .increment(__pair_start.elapsed().as_nanos() as u64);
 
-            let mut rollback = Vec::new();
             // The commit predicate fires AFTER every channel has produced a
             // spatial match. It gates `where`-clause guards and participates
             // in the DFS so a guard-fail backtracks to the next datum
             // combination rather than silently blocking (fix for #1049).
-            let data_candidates = self.extract_data_candidates_rollback(
+            let data_candidates = self.extract_data_candidates(
                 matcher,
                 &channel_pattern_pairs,
-                &mut channel_to_index_data,
-                &mut rollback,
+                &channel_to_index_data,
                 |matched| matcher.check_commit(&cont.continuation, matched),
             );
 
@@ -256,26 +181,61 @@ where
                     data_candidates,
                 });
             }
-
-            // DFS already restored the map to pre-call state on failure, so
-            // `rollback` is empty here — but call `restore` anyway for
-            // forward compatibility with callers that may want to inspect
-            // partial progress in the future.
-            restore(&mut channel_to_index_data, rollback);
         }
         None
     }
 }
 
-/// Undoes speculative matches newest first, so a channel matched more than
-/// once ends at the state it had before the first match.
-fn restore<C: std::hash::Hash + Eq, D>(
-    channel_to_index_data: &mut HashMap<C, Vec<D>>,
-    rollback: Vec<(C, Vec<D>)>,
-) {
-    for (channel, original) in rollback.into_iter().rev() {
-        channel_to_index_data.insert(channel, original);
+/// DFS over the Cartesian product of precomputed per-channel match lists.
+/// Does not invoke the matcher — just iterates indices and evaluates
+/// `check_commit` at the leaf. Same-channel joins are handled by the
+/// `used` set, which blocks the same non-persistent datum from being
+/// consumed by two binds of the same channel.
+fn dfs_over_matches<C, A, F>(
+    channel_pattern_pairs: &[(C, impl Sized)],
+    per_channel: &[Vec<MatchEntry<A>>],
+    check_commit: &F,
+    idx: usize,
+    used: &mut HashSet<(C, usize)>,
+    acc: &mut Vec<usize>,
+) -> bool
+where
+    C: Clone + std::hash::Hash + Eq,
+    A: Clone,
+    F: Fn(&[A]) -> bool,
+{
+    if idx == channel_pattern_pairs.len() {
+        let matched: Vec<A> = acc
+            .iter()
+            .enumerate()
+            .map(|(i, &match_idx)| per_channel[i][match_idx].datum.a.clone())
+            .collect();
+        return check_commit(&matched);
     }
+    let (channel, _) = &channel_pattern_pairs[idx];
+    for (match_idx, entry) in per_channel[idx].iter().enumerate() {
+        // A non-persistent datum already consumed by an earlier bind on
+        // the same channel cannot be consumed again. Persistent datums
+        // are not tracked — they can appear in multiple binds.
+        if !entry.datum.persist && used.contains(&(channel.clone(), entry.data_idx)) {
+            continue;
+        }
+        let mark = if !entry.datum.persist {
+            used.insert((channel.clone(), entry.data_idx));
+            true
+        } else {
+            false
+        };
+        acc.push(match_idx);
+        if dfs_over_matches(channel_pattern_pairs, per_channel, check_commit, idx + 1, used, acc) {
+            return true;
+        }
+        acc.pop();
+        if mark {
+            used.remove(&(channel.clone(), entry.data_idx));
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -362,6 +322,128 @@ mod tests {
         assert_eq!(
             matched.map(|candidate| candidate.continuation.continuation),
             Some("second".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn dfs_backtracks_through_multiple_datums_on_same_channel_for_guarded_receive() {
+        // DFS has to reach the second matching datum on channel `c` even
+        // though the first one spatially matches. Covers the #1049 fix
+        // at the `extract_data_candidates` level without going through
+        // the full RSpace produce/consume path.
+        let mut kvm = InMemoryStoreManager::new();
+        let space: RSpace<String, Pattern, String, String> =
+            RSpace::create(kvm.r_space_stores().await.unwrap(), Arc::new(Box::new(PatternMatch)))
+                .unwrap();
+        let matcher: Box<dyn Match<Pattern, String, String>> = Box::new(PatternMatch);
+
+        let pairs = vec![("c".to_string(), Pattern::Any)];
+        let data = HashMap::from([("c".to_string(), vec![
+            (datum("c", "reject"), 0),
+            (datum("c", "reject"), 1),
+            (datum("c", "accept"), 2),
+        ])]);
+
+        let result = space.extract_data_candidates(&matcher, &pairs, &data, |matched| {
+            matched.first().map(|v| v == "accept").unwrap_or(false)
+        });
+
+        assert!(result.is_some(), "DFS reached the accepting datum");
+        let candidates = result.unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].datum.a, "accept");
+        assert_eq!(candidates[0].datum_index, 2);
+    }
+
+    #[tokio::test]
+    async fn dfs_returns_none_when_no_datum_on_a_channel_matches() {
+        // Any channel with no matching datum short-circuits the search —
+        // this is the fast path that keeps unguarded joins with a dead
+        // channel at O(sum(count_i)) rather than O(product).
+        let mut kvm = InMemoryStoreManager::new();
+        let space: RSpace<String, Pattern, String, String> =
+            RSpace::create(kvm.r_space_stores().await.unwrap(), Arc::new(Box::new(PatternMatch)))
+                .unwrap();
+        let matcher: Box<dyn Match<Pattern, String, String>> = Box::new(PatternMatch);
+
+        let pairs = vec![
+            ("a".to_string(), Pattern::Any),
+            ("b".to_string(), Pattern::Exactly("will-never-match".to_string())),
+        ];
+        let data = HashMap::from([
+            ("a".to_string(), vec![(datum("a", "x"), 0)]),
+            ("b".to_string(), vec![(datum("b", "y"), 0)]),
+        ]);
+
+        let result: Option<Vec<_>> =
+            space.extract_data_candidates(&matcher, &pairs, &data, |_| true);
+        assert!(result.is_none());
+    }
+
+    #[tokio::test]
+    async fn matcher_get_is_called_once_per_channel_datum_pattern() {
+        // Pattern work is priced per channel once by `SearchWork::of`, so
+        // the DFS must not re-probe the matcher as it enumerates
+        // combinations. We instrument the matcher to count calls, run a
+        // 2-channel join that forces full backtracking (guard always
+        // false), and assert the matcher was called exactly
+        // sum(data_len per channel) times — not sum * product.
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        struct CountingMatch(Arc<AtomicU64>);
+
+        impl Match<Pattern, String, String> for CountingMatch {
+            fn pattern_size(&self, _: &Pattern) -> usize { 1 }
+
+            fn data_size(&self, a: &String) -> usize { a.len() }
+
+            fn get(&self, pattern: &Pattern, a: &String) -> Option<String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                match pattern {
+                    Pattern::Any => Some(a.clone()),
+                    Pattern::Exactly(expected) => (expected == a).then(|| a.clone()),
+                }
+            }
+        }
+
+        let calls = Arc::new(AtomicU64::new(0));
+        let mut kvm = InMemoryStoreManager::new();
+        let space: RSpace<String, Pattern, String, String> = RSpace::create(
+            kvm.r_space_stores().await.unwrap(),
+            Arc::new(Box::new(CountingMatch(calls.clone()))),
+        )
+        .unwrap();
+        let matcher: Box<dyn Match<Pattern, String, String>> =
+            Box::new(CountingMatch(calls.clone()));
+
+        let data_per_channel = 10usize;
+        let pairs = vec![("a".to_string(), Pattern::Any), ("b".to_string(), Pattern::Any)];
+        let data = HashMap::from([
+            (
+                "a".to_string(),
+                (0..data_per_channel)
+                    .map(|i| (datum("a", &format!("a-{i}")), i as i32))
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                "b".to_string(),
+                (0..data_per_channel)
+                    .map(|i| (datum("b", &format!("b-{i}")), i as i32))
+                    .collect::<Vec<_>>(),
+            ),
+        ]);
+
+        let _ = space.extract_data_candidates(&matcher, &pairs, &data, |_| false);
+
+        // Expected: `data_per_channel` matcher calls per channel, twice
+        // for the two channels — not 2 * data_per_channel^2 as the
+        // old DFS would have incurred.
+        let expected = (2 * data_per_channel) as u64;
+        let actual = calls.load(Ordering::SeqCst);
+        assert_eq!(
+            actual, expected,
+            "matcher was called {actual} times for a 2x{data_per_channel} join; should be \
+             {expected} (one probe per channel-datum pair)"
         );
     }
 }

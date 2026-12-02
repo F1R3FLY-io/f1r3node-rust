@@ -45,7 +45,7 @@ where
             .increment(t0.elapsed().as_nanos() as u64);
 
         let t1 = Instant::now();
-        let mut channel_to_indexed_data = self.fetch_channel_to_index_data(channels);
+        let channel_to_indexed_data = self.fetch_channel_to_index_data(channels);
         metrics::counter!("rspace.consume.fetch_data_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t1.elapsed().as_nanos() as u64);
         let pattern_sizes: Vec<usize> = patterns
@@ -93,7 +93,7 @@ where
         let options: Option<Vec<ConsumeCandidate<C, A>>> = self.extract_data_candidates(
             &self.matcher,
             &zipped,
-            &mut channel_to_indexed_data,
+            &channel_to_indexed_data,
             |matched| self.matcher.check_commit(continuation, matched),
         );
         metrics::counter!("rspace.consume.match_ns", "source" => RSPACE_METRICS_SOURCE)

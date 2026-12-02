@@ -40,7 +40,7 @@ where
             panic!("RUST ERROR: channels.length must equal patterns.length");
         }
         let consume_ref = Consume::create(&channels, &patterns, &continuation, true);
-        let mut channel_to_indexed_data = self.fetch_channel_to_index_data(&channels);
+        let channel_to_indexed_data = self.fetch_channel_to_index_data(&channels);
         let zipped: Vec<(C, P)> = channels
             .iter()
             .cloned()
@@ -48,12 +48,10 @@ where
             .collect();
         // Installs run at startup against an empty store, so there is no
         // guard to evaluate; the predicate is the default-true no-op.
-        let options: Option<Vec<ConsumeCandidate<C, A>>> = self.extract_data_candidates(
-            &self.matcher,
-            &zipped,
-            &mut channel_to_indexed_data,
-            |_| true,
-        );
+        let options: Option<Vec<ConsumeCandidate<C, A>>> =
+            self.extract_data_candidates(&self.matcher, &zipped, &channel_to_indexed_data, |_| {
+                true
+            });
 
         match options {
             None => {
