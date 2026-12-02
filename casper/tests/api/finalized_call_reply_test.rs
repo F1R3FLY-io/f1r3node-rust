@@ -181,6 +181,35 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
         );
     }
 
+    let mut uris = vec![uri.clone()];
+    for (index, fork) in forks.iter().enumerate() {
+        let reply = deploy_reply(&engine, &fork_deploys[index][0].sig, &fork.block_hash).await;
+        let Some(ExprInstance::GUri(fork_uri)) = reply
+            .first()
+            .and_then(|par| par.exprs.first())
+            .and_then(|expr| expr.expr_instance.as_ref())
+        else {
+            panic!("the install in parallel block {index} must return a registry URI: {reply:?}");
+        };
+        uris.push(fork_uri.clone());
+    }
+    let after_merge: Vec<_> = uris
+        .iter()
+        .zip(500..)
+        .map(|(uri, input)| {
+            let call = signed_deploy(call_term(uri, input), input + 100, &left_key, &shard);
+            calls.push((call.sig.clone(), input + 1));
+            call
+        })
+        .collect();
+    let child = TestNode::propagate_block_at_index(&mut nodes, 2, &after_merge)
+        .await
+        .expect("call every contract after the merge");
+    assert_eq!(
+        child.header.parents_hash_list,
+        std::slice::from_ref(&merge.block_hash)
+    );
+
     for node in &mut nodes[..3] {
         node.allow_empty_blocks = true;
     }
@@ -197,10 +226,10 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
             .await
             .expect("reader finalization cycle");
         let dag = reader.casper.block_dag().await.expect("reader DAG");
-        if finalized.block_hash == merge.block_hash
+        if finalized.block_hash == child.block_hash
             || dag
-                .is_dag_ancestor(&merge.block_hash, &finalized.block_hash)
-                .expect("merge ancestry")
+                .is_dag_ancestor(&child.block_hash, &finalized.block_hash)
+                .expect("child ancestry")
         {
             break;
         }
@@ -208,11 +237,11 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
     let dag = reader.casper.block_dag().await.expect("reader DAG");
     let finalized = dag.last_finalized_block();
     assert!(
-        finalized == merge.block_hash
+        finalized == child.block_hash
             || dag
-                .is_dag_ancestor(&merge.block_hash, &finalized)
+                .is_dag_ancestor(&child.block_hash, &finalized)
                 .expect("finalized ancestry"),
-        "the read-only node must finalize the merge"
+        "the read-only node must finalize the calls after the merge"
     );
 
     for (sig, expected) in calls {
@@ -235,13 +264,6 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
             "call {} reply at canonical block {}",
             hex::encode(&sig),
             hex::encode(canonical)
-        );
-        assert_eq!(
-            deploy_reply(&engine, &sig, &merge.block_hash).await,
-            expected,
-            "call {} reply at merge block {}",
-            hex::encode(&sig),
-            hex::encode(&merge.block_hash)
         );
     }
 }
