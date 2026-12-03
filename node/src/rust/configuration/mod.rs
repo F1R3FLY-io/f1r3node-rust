@@ -342,6 +342,21 @@ pub mod builder {
             node_conf.casper.genesis_block_data.protocol_version,
         )
         .map_err(|e| eyre::eyre!("casper.genesis-block-data.protocol-version: {e}"))?;
+        let ceremony = &node_conf.casper.genesis_ceremony;
+        if node_conf.casper.genesis_block_data.protocol_version
+            == casper::rust::v6::resource_policy::PROTOCOL_V7
+            && (ceremony.ceremony_master_mode || ceremony.genesis_validator_mode)
+            && casper::rust::genesis::contracts::proof_of_stake::ProofOfStake::fault_tolerance_threshold_to_ppm(
+                node_conf.casper.fault_tolerance_threshold,
+            ) <= 0
+        {
+            return Err(eyre::eyre!(
+                "casper.fault-tolerance-threshold ({}) must be positive for a protocol 7 \
+                genesis: the genesis records it on chain, and at zero or below a protocol 7 \
+                shard never advances its finalized state",
+                node_conf.casper.fault_tolerance_threshold
+            ));
+        }
         if node_conf.casper.genesis_block_data.epoch_length <= 0 {
             return Err(eyre::eyre!(
                 "casper.genesis-block-data.epoch-length ({}) must be positive: epoch \
@@ -1200,6 +1215,39 @@ mod embedded_defaults_tests {
         assert!(
             builder::validate_config(&cfg).is_err(),
             "protocol-version 2 must fail startup"
+        );
+
+        for (master, validator) in [(true, false), (false, true)] {
+            for threshold in [0.0, -0.5] {
+                let mut cfg = base.clone();
+                cfg.casper.genesis_block_data.protocol_version = 7;
+                cfg.casper.genesis_ceremony.ceremony_master_mode = master;
+                cfg.casper.genesis_ceremony.genesis_validator_mode = validator;
+                cfg.casper.fault_tolerance_threshold = threshold;
+                let err = builder::validate_config(&cfg)
+                    .expect_err("a protocol 7 genesis with a nonpositive threshold must fail");
+                assert!(
+                    err.to_string().contains("fault-tolerance-threshold"),
+                    "{err}"
+                );
+            }
+        }
+        let mut cfg = base.clone();
+        cfg.casper.genesis_block_data.protocol_version = 7;
+        cfg.casper.genesis_ceremony.ceremony_master_mode = false;
+        cfg.casper.genesis_ceremony.genesis_validator_mode = false;
+        cfg.casper.fault_tolerance_threshold = 0.0;
+        assert!(
+            builder::validate_config(&cfg).is_ok(),
+            "a joining node takes the threshold from chain state"
+        );
+        let mut cfg = base.clone();
+        cfg.casper.genesis_block_data.protocol_version = 1;
+        cfg.casper.genesis_ceremony.ceremony_master_mode = true;
+        cfg.casper.fault_tolerance_threshold = 0.0;
+        assert!(
+            builder::validate_config(&cfg).is_ok(),
+            "a protocol 1 genesis keeps a zero threshold"
         );
 
         let mut cfg = base.clone();

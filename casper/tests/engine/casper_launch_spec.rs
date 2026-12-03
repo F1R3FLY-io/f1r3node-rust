@@ -178,8 +178,10 @@ async fn a_node_that_is_its_own_bootstrap_resumes_without_probing_itself() {
 }
 
 #[tokio::test]
-async fn a_protocol_7_node_caps_deploy_phlo_at_the_block_demand_cap() {
-    use casper::rust::v6::resource_policy::{DEFAULT_DEMAND_CAP, PROTOCOL_V7};
+async fn a_protocol_7_node_takes_its_deploy_limits_from_the_resource_policy() {
+    use casper::rust::v6::resource_policy::{
+        DEFAULT_DEMAND_CAP, DEFAULT_MAX_ENVELOPES, PROTOCOL_V7,
+    };
 
     let fixture = TestFixture::at_protocol(Some(PROTOCOL_V7)).await;
     stored_approved_block(&fixture);
@@ -208,6 +210,14 @@ async fn a_protocol_7_node_caps_deploy_phlo_at_the_block_demand_cap() {
     assert_eq!(
         casper.casper_shard_conf().max_phlo_limit,
         DEFAULT_DEMAND_CAP
+    );
+    assert_ne!(
+        fixture.casper_shard_conf.max_user_deploys_per_block as usize,
+        DEFAULT_MAX_ENVELOPES
+    );
+    assert_eq!(
+        casper.casper_shard_conf().max_user_deploys_per_block as usize,
+        DEFAULT_MAX_ENVELOPES
     );
 }
 

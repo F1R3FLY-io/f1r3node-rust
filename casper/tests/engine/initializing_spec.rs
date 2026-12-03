@@ -1479,3 +1479,65 @@ async fn init_keeps_requesting_while_the_bootstrap_cannot_be_reached() {
     );
     InitializingSpec::after_each(&fixture);
 }
+
+#[tokio::test]
+async fn an_approved_block_with_an_unsupported_protocol_is_refused_before_restore() {
+    use casper::rust::engine::engine::Engine;
+    use shared::rust::tracing_init::EventCapture;
+
+    let capture = EventCapture::new();
+    let _guard = capture.install();
+
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    let the_init = Arc::new(|| {
+        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+    });
+    let engine_cell = Arc::new(EngineCell::init());
+    let initializing_engine = create_initializing_engine(&fixture, the_init, engine_cell)
+        .await
+        .expect("Failed to create Initializing engine");
+
+    let mut candidate = fixture.approved_block_candidate.clone();
+    candidate.block.header.version = 6;
+    candidate.block.block_hash = vec![0x66; 32].into();
+    let unsupported_hash = candidate.block.block_hash.clone();
+    let candidate_hash = {
+        let mut buf = Vec::new();
+        Message::encode(&candidate.clone().to_proto(), &mut buf).expect("encode candidate");
+        Blake2b256::hash(buf)
+    };
+    let approved_block = ApprovedBlock {
+        sigs: vec![Signature {
+            public_key: fixture.validator_pk.bytes.clone(),
+            algorithm: "secp256k1".to_string(),
+            sig: Secp256k1
+                .sign(&candidate_hash, &fixture.validator_sk.bytes)
+                .into(),
+        }],
+        candidate,
+        floor_seed: None,
+    };
+
+    tokio::time::timeout(
+        tokio::time::Duration::from_secs(30),
+        initializing_engine.handle(
+            fixture.local.clone(),
+            CasperMessage::ApprovedBlock(approved_block),
+        ),
+    )
+    .await
+    .expect("the refusal returns without waiting for a state restore")
+    .expect("the refusal is not an engine error");
+
+    assert!(!capture
+        .with_message("unsupported protocol version")
+        .is_empty());
+    assert!(!fixture
+        .block_dag_storage
+        .get_representation()
+        .unwrap()
+        .contains(&unsupported_hash)
+        .unwrap());
+    assert!(fixture.block_store.get_approved_block().unwrap().is_none());
+}

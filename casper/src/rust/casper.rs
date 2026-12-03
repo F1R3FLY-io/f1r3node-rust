@@ -524,6 +524,16 @@ pub async fn hash_set_casper(
             );
             casper_shard_conf.max_phlo_limit = max_phlo_limit;
         }
+        let max_envelopes = u32::try_from(policy.max_envelopes).unwrap_or(u32::MAX);
+        if max_envelopes != casper_shard_conf.max_user_deploys_per_block {
+            tracing::info!(
+                target: "f1r3fly.v6",
+                max_user_deploys_per_block = casper_shard_conf.max_user_deploys_per_block,
+                max_envelopes,
+                "the proposer selects up to the shard's envelope limit: the per-block deploy limit is that limit"
+            );
+            casper_shard_conf.max_user_deploys_per_block = max_envelopes;
+        }
         let engine = crate::rust::v6::V6Engine::new(
             &approved_block,
             runtime_manager.clone(),
