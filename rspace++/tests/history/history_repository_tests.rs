@@ -542,41 +542,48 @@ fn failed_checkpoint_write_leaves_the_store_at_the_previous_root() {
     assert_eq!(history_store.to_map().unwrap(), history_before);
 }
 
-fn repository_over_in_memory_stores() -> (
-    HistoryRepositoryImpl<String, String, String, String>,
-    Arc<dyn KeyValueStore>,
-    Arc<dyn KeyValueStore>,
-) {
+struct InMemoryRepository {
+    repo: HistoryRepositoryImpl<String, String, String, String>,
+    history_store: Arc<dyn KeyValueStore>,
+    roots_store: Arc<dyn KeyValueStore>,
+}
+
+fn repository_over_in_memory_stores() -> InMemoryRepository {
     let history_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
     let roots_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
     let writer = Arc::new(KvCheckpointWriter {
         history: history_store.clone(),
         roots: roots_store.clone(),
     });
-    let repo = empty_repository_over(history_store.clone(), roots_store.clone(), writer);
-    (repo, history_store, roots_store)
+    InMemoryRepository {
+        repo: empty_repository_over(history_store.clone(), roots_store.clone(), writer),
+        history_store,
+        roots_store,
+    }
 }
 
 #[test]
 fn checkpoint_rejects_a_stored_node_with_a_different_value_and_accepts_an_equal_one() {
-    let (reference, reference_store, _) = repository_over_in_memory_stores();
+    let reference = repository_over_in_memory_stores();
     let (insert, _) = insert_datum(1);
-    let new_root = reference.checkpoint(vec![insert.clone()]).root();
+    let new_root = reference.repo.checkpoint(vec![insert.clone()]).root();
     let root_key = new_root.bytes().to_vec();
-    let root_node = reference_store.get_one(&root_key).unwrap().unwrap();
+    let root_node = reference.history_store.get_one(&root_key).unwrap().unwrap();
 
-    let (equal, equal_store, _) = repository_over_in_memory_stores();
-    equal_store
+    let equal = repository_over_in_memory_stores();
+    equal
+        .history_store
         .put(vec![(root_key.clone(), root_node.clone())])
         .unwrap();
-    assert_eq!(equal.checkpoint(vec![insert.clone()]).root(), new_root);
+    assert_eq!(equal.repo.checkpoint(vec![insert.clone()]).root(), new_root);
 
-    let (conflicting, conflicting_store, _) = repository_over_in_memory_stores();
-    conflicting_store
+    let conflicting = repository_over_in_memory_stores();
+    conflicting
+        .history_store
         .put(vec![(root_key, b"a different node".to_vec())])
         .unwrap();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        conflicting.checkpoint(vec![insert]).root()
+        conflicting.repo.checkpoint(vec![insert]).root()
     }));
     let message = outcome
         .err()
@@ -787,11 +794,16 @@ async fn exporting_a_checkpointed_state_costs_one_leaf_store_lookup_per_data_ite
         inner: InMemoryKeyValueStore::new(),
         lookups: AtomicUsize::new(0),
     });
-    let (mut repo, history_store, roots_store) = repository_over_in_memory_stores();
-    repo.leaf_store = leaf_store.clone();
-    let next = repo.checkpoint((0..50).map(|i| insert_datum(i).0).collect());
-    let exporter: Arc<dyn RSpaceExporter> =
-        Arc::new(RSpaceExporterStore::create(history_store, leaf_store.clone(), roots_store));
+    let mut stores = repository_over_in_memory_stores();
+    stores.repo.leaf_store = leaf_store.clone();
+    let next = stores
+        .repo
+        .checkpoint((0..50).map(|i| insert_datum(i).0).collect());
+    let exporter: Arc<dyn RSpaceExporter> = Arc::new(RSpaceExporterStore::create(
+        stores.history_store,
+        leaf_store.clone(),
+        stores.roots_store,
+    ));
     leaf_store.lookups.store(0, Ordering::Relaxed);
 
     let (_, data) =
