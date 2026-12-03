@@ -6,10 +6,12 @@ RUNNER=$ROOT/scripts/run-integration-preflight.sh
 REAL_DATE=$(command -v date)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+unset F1R3FLY_PROTOCOL_VERSION
 mkdir -p \
 	"$TMP/bin" \
 	"$TMP/node/.github" \
 	"$TMP/harness/integration-tests/test/tests/custom" \
+	"$TMP/harness/integration-tests/test/tests/protocol7" \
 	"$TMP/harness/integration-tests/test/tests/shared" \
 	"$TMP/harness/integration-tests/test/tests/standalone"
 printf '%s\n' test-capability >"$TMP/node/.github/system-integration-node-capabilities.txt"
@@ -22,6 +24,7 @@ printf '%s\n' \
 	integration-tests/test/tests/shared/ \
 	integration-tests/test/tests/custom/ \
 	integration-tests/test/tests/standalone/ >"$TMP/profile"
+printf '%s\n' integration-tests/test/tests/protocol7/ >"$TMP/protocol-7-suite.txt"
 
 cat >"$TMP/bin/poetry" <<'EOF'
 #!/usr/bin/env bash
@@ -43,6 +46,11 @@ if [ "$collect" = true ]; then
 		collection-fail) exit 1 ;;
 		collection-empty) exit 0 ;;
 		*)
+			if [ "${selectors[*]}" = integration-tests/test/tests/protocol7/ ]; then
+				[ "${F1R3FLY_PROTOCOL_VERSION:-}" = 7 ]
+				printf '%s\n' 'integration-tests/test/tests/protocol7/test_deploy.py::test_finalizes'
+				exit 0
+			fi
 			printf '%s\n' \
 				'integration-tests/test/tests/shared/test_beta.py::test_one' \
 				'integration-tests/test/tests/custom/test_alpha.py::test_two' \
@@ -58,6 +66,9 @@ fi
 [ "${#selectors[@]}" -eq 1 ]
 suite=${selectors[0]%/}
 suite=${suite##*/}
+if [ "$suite" = protocol7 ]; then
+	[ "${F1R3FLY_PROTOCOL_VERSION:-}" = 7 ]
+fi
 printf '%s\n' "$suite" >>"${FAKE_CALLS:?}"
 body="<testcase name=\"$suite\"/>"
 if [ "$suite" = custom ] && [ "$ignore_timing" = false ]; then
@@ -126,6 +137,23 @@ test -f "$TMP/pass/junit-custom.xml"
 test -f "$TMP/pass/junit-standalone.xml"
 grep -Fxq integration-tests/test/tests/custom/test_heartbeat_timing.py "$TMP/pass/excluded-tests.txt"
 test "$(grep -o '<testcase ' "$TMP/pass/junit.xml" | wc -l)" -eq 3
+
+F1R3FLY_PROTOCOL_VERSION=7 run_preflight "$TMP/protocol-7-suite.txt" "$TMP/protocol-7"
+test "$(cat "$TMP/protocol-7/result")" = passed
+test "$(cat "$TMP/protocol-7/calls")" = protocol7
+grep -Fq 'tests=1 collected=1 failures=0 errors=0 skipped=0' "$TMP/protocol-7/report.txt"
+
+if F1R3FLY_PROTOCOL_VERSION=7 run_preflight "$TMP/profile" "$TMP/wrong-protocol-7-profile"; then
+	printf 'protocol 7 preflight accepted the protocol 1 suite\n' >&2
+	exit 1
+fi
+test ! -e "$TMP/wrong-protocol-7-profile/collection.log"
+
+if F1R3FLY_PROTOCOL_VERSION='' run_preflight "$TMP/protocol-7-suite.txt" "$TMP/wrong-protocol-1-profile"; then
+	printf 'protocol 1 preflight accepted the protocol 7 suite\n' >&2
+	exit 1
+fi
+test ! -e "$TMP/wrong-protocol-1-profile/collection.log"
 
 HEARTBEAT_TIMING=1 run_preflight "$TMP/profile" "$TMP/timing-enabled"
 test "$(cat "$TMP/timing-enabled/result")" = passed

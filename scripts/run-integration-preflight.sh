@@ -4,7 +4,19 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SYSTEM_INTEGRATION_DIR=${SYSTEM_INTEGRATION_DIR:?SYSTEM_INTEGRATION_DIR is required}
 NODE_REPO_DIR=${NODE_REPO_DIR:?NODE_REPO_DIR is required}
-PROFILE_FILE=${PREFLIGHT_PROFILE_FILE:-$SYSTEM_INTEGRATION_DIR/integration-tests/test/full-suite.txt}
+DEFAULT_PROFILE=full-suite.txt
+SUITE_ROOTS='shared|custom|standalone'
+EXPECTED_TESTS=(
+	integration-tests/test/tests/shared/
+	integration-tests/test/tests/custom/
+	integration-tests/test/tests/standalone/
+)
+if [ "${F1R3FLY_PROTOCOL_VERSION:-}" = 7 ]; then
+	DEFAULT_PROFILE=protocol-7-suite.txt
+	SUITE_ROOTS=protocol7
+	EXPECTED_TESTS=(integration-tests/test/tests/protocol7/)
+fi
+PROFILE_FILE=${PREFLIGHT_PROFILE_FILE:-$SYSTEM_INTEGRATION_DIR/integration-tests/test/$DEFAULT_PROFILE}
 OUTPUT_DIR=${PREFLIGHT_OUTPUT_DIR:-/tmp/merge-recovery-soak/preflight}
 PROVIDER=${PREFLIGHT_PROVIDER:-docker}
 TIMEOUT_SECONDS=${PREFLIGHT_TIMEOUT_SECONDS:-10800}
@@ -30,29 +42,24 @@ done
 [ -x "$CAPABILITY_READER" ] || { printf 'capability reader is not executable: %s\n' "$CAPABILITY_READER" >&2; exit 2; }
 
 mkdir -p "$OUTPUT_DIR"
-EXPECTED_TESTS=(
-	integration-tests/test/tests/shared/
-	integration-tests/test/tests/custom/
-	integration-tests/test/tests/standalone/
-)
 TESTS=()
 seen='|'
 while IFS= read -r selector || [ -n "$selector" ]; do
 	selector=${selector%$'\r'}
 	[ -n "$selector" ] || continue
-	if [[ ! "$selector" =~ ^integration-tests/test/tests/(shared|custom|standalone)/$ ]]; then
-		printf 'invalid full-suite selector: %s\n' "$selector" >&2
+	if [[ ! "$selector" =~ ^integration-tests/test/tests/($SUITE_ROOTS)/$ ]]; then
+		printf 'invalid preflight selector: %s\n' "$selector" >&2
 		exit 2
 	fi
 	case "$seen" in
-	*"|$selector|"*) printf 'duplicate full-suite selector: %s\n' "$selector" >&2; exit 2 ;;
+	*"|$selector|"*) printf 'duplicate preflight selector: %s\n' "$selector" >&2; exit 2 ;;
 	esac
-	[ -d "$SYSTEM_INTEGRATION_DIR/$selector" ] || { printf 'full-suite target not found: %s\n' "$selector" >&2; exit 2; }
+	[ -d "$SYSTEM_INTEGRATION_DIR/$selector" ] || { printf 'preflight target not found: %s\n' "$selector" >&2; exit 2; }
 	seen="${seen}${selector}|"
 	TESTS+=("$selector")
 done <"$PROFILE_FILE"
 if [ "${TESTS[*]}" != "${EXPECTED_TESTS[*]}" ]; then
-	printf 'preflight profile must select the complete shared, custom, and standalone suites\n' >&2
+	printf 'preflight profile must select these suite roots in order: %s\n' "${EXPECTED_TESTS[*]}" >&2
 	exit 2
 fi
 printf '%s\n' "${TESTS[@]}" >"$OUTPUT_DIR/selection.txt"
@@ -82,7 +89,7 @@ set +e
 ) 2>&1 | tee "$COLLECTION_LOG"
 collection_status=${PIPESTATUS[0]}
 set -e
-collected_tests=$(grep -Ec '^integration-tests/test/tests/(shared|custom|standalone)/.+::' "$COLLECTION_LOG" || true)
+collected_tests=$(grep -Ec "^integration-tests/test/tests/($SUITE_ROOTS)/.+::" "$COLLECTION_LOG" || true)
 if [ "$collection_status" -ne 0 ] || [ "$collected_tests" -eq 0 ]; then
 	printf 'tests=0 collected=%s failures=0 errors=1 skipped=0\n' "$collected_tests" >"$REPORT"
 	printf 'collection_status=%s\n' "$collection_status" >>"$REPORT"
