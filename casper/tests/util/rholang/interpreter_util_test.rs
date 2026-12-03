@@ -2096,7 +2096,7 @@ async fn a_block_revalidates_after_importing_a_pruned_pre_state_from_a_peer() {
     let donor = &donors[0];
     let node = &receivers[0];
 
-    match checkpoint_outcome(&node, &target).await {
+    match checkpoint_outcome(node, &target).await {
         Either::Right(Some(post_state)) => {
             assert_eq!(post_state, target.body.state.post_state_hash)
         }
@@ -2147,7 +2147,7 @@ async fn a_block_revalidates_after_importing_a_pruned_pre_state_from_a_peer() {
         "the donor retains the target pre-state"
     );
 
-    match checkpoint_outcome(&node, &target).await {
+    match checkpoint_outcome(node, &target).await {
         Either::Left(BlockError::AwaitingState(root)) => {
             assert_eq!(root.bytes(), target.body.state.pre_state_hash.to_vec());
         }
@@ -2197,7 +2197,7 @@ async fn a_block_revalidates_after_importing_a_pruned_pre_state_from_a_peer() {
         "the receiver stores the imported pre-state root"
     );
 
-    match checkpoint_outcome(&node, &target).await {
+    match checkpoint_outcome(node, &target).await {
         Either::Right(Some(post_state)) => {
             assert_eq!(post_state, target.body.state.post_state_hash)
         }
