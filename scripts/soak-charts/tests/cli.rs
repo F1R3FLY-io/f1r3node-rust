@@ -88,7 +88,7 @@ fn zero_failure_cells_are_neutral_and_missing_providers_stay_absent() {
     assert!(dark.contains("#33322f"));
     assert!(light.contains("0&#x2F;10"));
     assert!(light.contains("0&#x2F;5"));
-    assert!(light.contains(">08-10</text>"));
+    assert!(light.contains(">2026-08-10</text>"));
     assert!(!light.contains(">date</text>"));
     assert!(!light.contains("subprocess"));
     assert_eq!(manifest(&test_dir, "weekend"), vec![
@@ -386,4 +386,235 @@ fn cluster_grid_folds_shard_hash_prefixes_into_one_node_column() {
     assert!(!light.contains("f6f7eb46"));
     assert!(!light.contains("d8b74132"));
     assert!(light.contains(">122</text>"));
+}
+
+fn daily_history(days: usize) -> String {
+    let month_days = [(8, 31), (9, 30), (10, 31), (11, 30), (12, 31)];
+    let dates: Vec<String> = month_days
+        .iter()
+        .flat_map(|&(month, len)| (1..=len).map(move |day| format!("2026-{month:02}-{day:02}")))
+        .take(days)
+        .collect();
+    assert_eq!(dates.len(), days, "fixture supports up to 153 days");
+    let entries: Vec<String> = dates
+        .iter()
+        .enumerate()
+        .map(|(i, date)| {
+            format!(
+                r#"{{ "run": {{ "date": "{date}T00:00:00Z", "run_id": "{}" }},
+                     "passive": {{ "iterations": 26, "failures": {} }} }}"#,
+                46_000_000_000u64 + i as u64,
+                i % 9
+            )
+        })
+        .collect();
+    format!("[{}]", entries.join(","))
+}
+
+struct SvgText {
+    x: f64,
+    font_size: f64,
+    angle: f64,
+    content: String,
+}
+
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    let end = tag[start..].find('"')? + start;
+    Some(tag[start..end].to_string())
+}
+
+fn svg_texts(svg: &str) -> Vec<SvgText> {
+    svg.split("<text")
+        .skip(1)
+        .filter_map(|rest| {
+            let (tag, after) = rest.split_once('>')?;
+            let content = after.split("</text>").next()?.to_string();
+            let angle = attr(tag, "transform")
+                .and_then(|t| t.strip_prefix("rotate(").map(str::to_string))
+                .and_then(|t| t.split_whitespace().next()?.parse().ok())
+                .unwrap_or(0.0);
+            Some(SvgText {
+                x: attr(tag, "x")?.parse().ok()?,
+                font_size: attr(tag, "font-size")?.parse().ok()?,
+                angle,
+                content,
+            })
+        })
+        .collect()
+}
+
+fn is_date_label(s: &str) -> bool {
+    let digits = |p: &str, n: usize| p.len() == n && p.bytes().all(|b| b.is_ascii_digit());
+    let parts: Vec<&str> = s.split('-').collect();
+    match parts.as_slice() {
+        [m, d] => digits(m, 2) && digits(d, 2),
+        [y, m, d] => digits(y, 4) && digits(m, 2) && digits(d, 2),
+        _ => false,
+    }
+}
+
+fn heatmap_svg(test_dir: &TestDir, days: usize) -> String {
+    let output = run_renderer(test_dir, &daily_history(days), "weekend");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::read_to_string(
+        test_dir
+            .path()
+            .join("output")
+            .join("failure-heatmap-weekend-light.svg"),
+    )
+    .expect("light heatmap should exist")
+}
+
+#[test]
+fn heatmap_date_labels_of_sixty_dates_do_not_overlap() {
+    let test_dir = TestDir::new("heatmap-label-spacing");
+    let svg = heatmap_svg(&test_dir, 60);
+
+    let mut labels: Vec<SvgText> = svg_texts(&svg)
+        .into_iter()
+        .filter(|t| is_date_label(&t.content))
+        .collect();
+    assert!(labels.len() >= 2, "the heatmap should label its dates");
+    labels.sort_by(|a, b| a.x.total_cmp(&b.x));
+
+    for pair in labels.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        let gap = b.x - a.x;
+        let needed = if a.angle == 0.0 {
+            a.content.len() as f64 * a.font_size * 0.6
+        } else {
+            a.font_size / a.angle.to_radians().sin().abs()
+        };
+        assert!(
+            gap >= needed,
+            "labels {} and {} are {gap:.1} px apart; they need {needed:.1} px",
+            a.content,
+            b.content
+        );
+    }
+}
+
+#[test]
+fn heatmap_date_labels_show_the_full_date() {
+    let test_dir = TestDir::new("heatmap-full-date");
+    let svg = heatmap_svg(&test_dir, 3);
+
+    let labels: Vec<String> = svg_texts(&svg)
+        .into_iter()
+        .map(|t| t.content)
+        .filter(|c| is_date_label(c))
+        .collect();
+    assert_eq!(labels, vec!["2026-08-01", "2026-08-02", "2026-08-03"]);
+}
+
+#[test]
+fn heatmap_columns_are_at_least_as_wide_as_their_cell_text() {
+    let test_dir = TestDir::new("heatmap-column-width");
+    let svg = heatmap_svg(&test_dir, 90);
+
+    let mut cells: Vec<(f64, f64)> = svg_texts(&svg)
+        .into_iter()
+        .filter(|t| t.content.contains("&#x2F;"))
+        .map(|t| {
+            let chars = t.content.replace("&#x2F;", "/").chars().count();
+            (t.x, chars as f64 * t.font_size * 0.6)
+        })
+        .collect();
+    assert!(cells.len() >= 2, "the heatmap should show cell text");
+    cells.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    for pair in cells.windows(2) {
+        let column = pair[1].0 - pair[0].0;
+        let text = pair[0].1.max(pair[1].1);
+        assert!(
+            column >= text,
+            "columns are {column:.1} px wide; the cell text needs {text:.1} px"
+        );
+    }
+}
+
+#[test]
+fn heatmap_cells_give_their_full_date_and_run_id_on_hover() {
+    let test_dir = TestDir::new("heatmap-hover");
+    let svg = heatmap_svg(&test_dir, 3);
+
+    let mut titled: Vec<(f64, String)> = svg
+        .split("<rect")
+        .skip(1)
+        .filter_map(|rest| {
+            let (tag, after) = rest.split_once('>')?;
+            let title = after
+                .strip_prefix("<title>")?
+                .split("</title>")
+                .next()?
+                .to_string();
+            Some((attr(tag, "x")?.parse().ok()?, title))
+        })
+        .collect();
+    titled.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let titles: Vec<String> = titled.into_iter().map(|(_, title)| title).collect();
+    assert_eq!(titles, vec![
+        "2026-08-01, run 46000000000, 0 of 26 iterations failed",
+        "2026-08-02, run 46000000001, 1 of 26 iterations failed",
+        "2026-08-03, run 46000000002, 2 of 26 iterations failed",
+    ]);
+}
+
+#[test]
+fn heatmap_keeps_two_runs_on_one_date_apart() {
+    let test_dir = TestDir::new("heatmap-shared-date");
+    let output = run_renderer(
+        &test_dir,
+        r#"[
+          { "run": { "date": "2026-08-01T01:00:00Z", "run_id": "101" },
+            "passive": { "iterations": 26, "failures": 1 } },
+          { "run": { "date": "2026-08-01T13:00:00Z", "run_id": "102" },
+            "passive": { "iterations": 26, "failures": 2 } },
+          { "run": { "date": "2026-08-02T01:00:00Z", "run_id": "103" },
+            "passive": { "iterations": 26, "failures": 3 } }
+        ]"#,
+        "daily",
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let svg = fs::read_to_string(
+        test_dir
+            .path()
+            .join("output")
+            .join("failure-heatmap-daily-light.svg"),
+    )
+    .expect("light heatmap should exist");
+
+    let mut titled: Vec<(f64, String)> = svg
+        .split("<rect")
+        .skip(1)
+        .filter_map(|rest| {
+            let (tag, after) = rest.split_once('>')?;
+            let title = after.strip_prefix("<title>")?.split("</title>").next()?;
+            Some((attr(tag, "x")?.parse().ok()?, title.to_string()))
+        })
+        .collect();
+    titled.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let titles: Vec<String> = titled.into_iter().map(|(_, t)| t).collect();
+    assert_eq!(titles, vec![
+        "2026-08-01, run 101, 1 of 26 iterations failed",
+        "2026-08-01, run 102, 2 of 26 iterations failed",
+        "2026-08-02, run 103, 3 of 26 iterations failed",
+    ]);
+
+    let labels: Vec<String> = svg_texts(&svg)
+        .into_iter()
+        .map(|t| t.content)
+        .filter(|c| is_date_label(c))
+        .collect();
+    assert_eq!(labels, vec!["2026-08-01", "2026-08-01", "2026-08-02"]);
 }
