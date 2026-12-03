@@ -113,7 +113,9 @@ async fn monitor_imports_and_evicts_only_the_selected_source() {
     let bin = |name| fs::canonicalize(std::env::var(name).unwrap()).unwrap();
     let node = bin("NODE_BINARY");
     let monitor = bin("DEPLOY_MONITOR_BINARY");
-    let queue = PathBuf::from(env!("CARGO_BIN_EXE_deploy-queue"));
+    let queue = std::env::var_os("DEPLOY_QUEUE_BINARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_deploy-queue")));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let work = tempfile::Builder::new()
         .prefix("queue-monitor-")
@@ -262,7 +264,6 @@ async fn monitor_imports_and_evicts_only_the_selected_source() {
         reached_node,
         "the candidate must reach the validator mempool"
     );
-    fs::create_dir(dir.join("monitor")).unwrap();
     fs::write(
         dir.join("monitor.json"),
         serde_json::to_vec(&json!({
