@@ -70,7 +70,8 @@ root, temporary = ARGV
   "resolve" => ["_integration-pipeline.yml", "resolve_harness", "pin"],
   "pr" => ["oci-validation.yml", "validate_pr", "pr"],
   "launcher" => ["oci-validation.yml", "validate_pr", "launcher"],
-  "soak" => ["merge-recovery-soak.yml", "soak", "pin"]
+  "soak" => ["merge-recovery-soak.yml", "soak", "pin"],
+  "soak_launcher" => ["merge-recovery-soak.yml", "launch_runner", "launcher"]
 }.each do |name, (file, job, id)|
   workflow = YAML.load_file(File.join(root, ".github/workflows", file))
   step = workflow.fetch("jobs").fetch(job).fetch("steps").find { |item| item["id"] == id }
@@ -102,8 +103,22 @@ workflow_case() {
 }
 workflow_case launcher
 grep -Fxq "ref=$control" "$TMP/resolved"
+mkdir -p "$TMP/ci-control/.github/scripts"
+cp "$READER" "$TMP/ci-control/.github/scripts/"
+cp "$TMP/control.env" "$TMP/ci-control/.github/oci-validation.env"
+(cd "$TMP" && GITHUB_OUTPUT="$TMP/soak-launcher-output" bash -euo pipefail "$TMP/soak_launcher.sh")
+grep -Fxq "ref=$control" "$TMP/soak-launcher-output"
+cp "$TMP/tag.env" "$TMP/ci-control/.github/oci-validation.env"
+: >"$TMP/soak-launcher-output"
+if (cd "$TMP" && GITHUB_OUTPUT="$TMP/soak-launcher-output" bash -euo pipefail "$TMP/soak_launcher.sh") >/dev/null 2>&1; then
+	printf 'FAIL: the soak launcher accepted a tag pin\n' >&2
+	exit 1
+fi
+[ ! -s "$TMP/soak-launcher-output" ]
+cp "$TMP/control.env" "$TMP/ci-control/.github/oci-validation.env"
 cp "$TMP/data.env" "$TMP/work/.github/oci-validation.env"
-(cd "$TMP/work" && WORKFLOW_PIN="$control" GITHUB_OUTPUT="$TMP/soak-output" bash -euo pipefail "$TMP/soak.sh")
+(cd "$TMP/work" && GITHUB_OUTPUT="$TMP/soak-output" bash -euo pipefail "$TMP/soak.sh" >"$TMP/soak-log")
+grep -Fq "this workflow file's own pin is $control" "$TMP/soak-log"
 grep -Fxq "system_integration_ref=$candidate" "$TMP/soak-output"
 [ ! -e "$TMP/EXECUTED" ]
 cp "$TMP/control.env" "$TMP/work/.github/oci-validation.env"

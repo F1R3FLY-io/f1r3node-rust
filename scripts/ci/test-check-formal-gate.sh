@@ -8,6 +8,8 @@ mkdir -p "$WORK/bin" "$WORK/repo/.github/workflows" "$WORK/repo/scripts/ci"
 cp "$ROOT/.github/workflows/slashing-tests.yml" "$WORK/repo/.github/workflows/"
 cp "$GATE" "$ROOT/scripts/ci/test-check-formal-gate.sh" "$WORK/repo/scripts/ci/"
 printf 'fixture\n' > "$WORK/repo/Cargo.toml"
+mkdir -p "$WORK/repo/formal/rocq/chain_quarantine/theories"
+printf 'proof fixture\n' > "$WORK/repo/formal/rocq/chain_quarantine/theories/MainTheorem.v"
 cp "$WORK/repo/.github/workflows/slashing-tests.yml" "$WORK/workflow.yml"
 cat > "$WORK/bin/git" <<'SH'
 #!/usr/bin/env bash
@@ -22,7 +24,12 @@ case "$1" in
             --error-unmatch) test -f scripts/ci/check-formal-gate.sh && test -f scripts/ci/test-check-formal-gate.sh ;;
             *)
                 if [[ "${TEST_GIT_FAILURE:-}" == inventory ]]; then printf '%s\n' Cargo.toml; exit 2; fi
-                printf '%s\n' .github/workflows/slashing-tests.yml scripts/ci/check-formal-gate.sh scripts/ci/test-check-formal-gate.sh Cargo.toml ;;
+                printf '%s\n' .github/workflows/slashing-tests.yml scripts/ci/check-formal-gate.sh scripts/ci/test-check-formal-gate.sh Cargo.toml
+                for path in "$@"; do
+                    if [[ "$path" == formal/rocq/chain_quarantine ]]; then
+                        printf '%s\n' formal/rocq/chain_quarantine/theories/MainTheorem.v
+                    fi
+                done ;;
         esac ;;
     *) exit 2 ;;
 esac
@@ -55,6 +62,12 @@ for job in tla-model-check rocq-build; do
     bash "$GATE" record "$job" "receipts/$job"
     bash "$GATE" complete "$job" "receipts/$job"
 done
+bash "$GATE" verify receipts
+bash "$GATE" record rocq-build proof-drift
+printf 'changed proof\n' >> formal/rocq/chain_quarantine/theories/MainTheorem.v
+reject bash "$GATE" complete rocq-build proof-drift
+reject bash "$GATE" verify receipts
+printf 'proof fixture\n' > formal/rocq/chain_quarantine/theories/MainTheorem.v
 bash "$GATE" verify receipts
 reject env GITHUB_RUN_ATTEMPT=2 bash "$GATE" verify receipts
 reject env GITHUB_RUN_ID=124 bash "$GATE" verify receipts

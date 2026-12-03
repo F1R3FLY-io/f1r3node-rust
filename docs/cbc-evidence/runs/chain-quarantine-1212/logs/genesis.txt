@@ -1,0 +1,13 @@
+   Compiling casper v0.1.0 (REPO/casper)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 34s
+     Running tests/mod.rs (TARGET/debug/deps/mod-15c2cff73153d116)
+
+running 5 tests
+test util::rholang::runtime_manager_test::consensus_parameters_read_rejects_a_non_positive_phlo_cap ... ok
+test util::rholang::runtime_manager_test::consensus_parameters_read_rejects_out_of_range_values ... ok
+test util::rholang::runtime_manager_test::consensus_parameters_preserve_a_zero_quarantine_length ... ok
+test util::rholang::runtime_manager_test::consensus_parameters_round_trip_through_genesis ... ok
+test util::rholang::runtime_manager_test::consensus_parameters_are_adopted_from_chain_over_local_config ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 1255 filtered out; finished in 58.90s
+
