@@ -359,6 +359,19 @@ Finalization determines when a block is **mathematically irreversible**. Once fi
 
 Finalization runs asynchronously after each valid block is added to the DAG. Every cycle runs on the casper instance's one finalizer task, one cycle at a time, so the LFB has one writer; reading the LFB never advances it. After every cycle, the same task writes the deploy verdicts the floor of the persisted LFB decides and releases the pool copy of every deploy with a verdict. The floor, not the LFB, is the verdict basis: two blocks at one height can both be finalized, and the merge above them can reject the deploys of the one it does not base on, so only the floor's state is settled. Snapshot creation does not wait for a cycle.
 
+#### Settlement without a new block
+
+The finalizer must write every deploy verdict that the current basis and available facts decide, even when the shard produces no new blocks. The same finalizer task must also run settlement when any of these conditions occurs.
+
+- At startup, when the node has loaded the persisted state for its adopted last finalized block (LFB).
+- When missing basis data becomes available.
+- When the protocol 7 executor persists facts that can decide a verdict at the current basis.
+- After a retryable failure to settle verdicts or release settled deploys from the pool. The finalizer must schedule its own retry with backoff.
+
+Settlement uses the floor of the current persisted LFB. It leaves an undecided deploy `Pending` until the rules for a terminal verdict are met. A retry preserves any verdict already written and releases any remaining pool copy.
+
+The current runtime runs settlement at the end of each finalization cycle, including cycles that leave the LFB at the same height. The independent settlement triggers and retries above are pending implementation.
+
 ### Algorithm (`floor.rs::floor_of_view` + `finalization_runner.rs`)
 
 There is ONE finality clock: the LFB is the floor of the live view — the same

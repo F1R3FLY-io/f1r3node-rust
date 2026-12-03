@@ -507,8 +507,9 @@ holds the rejection record.
 
 The deploy lifespan is the validity window of a deploy, measured in
 blocks. A deploy is eligible from its `valid_after_block_number` until
-the window closes, and it terminates `Expired` if it never lands. The
-same window bounds the repeat-deploy ancestor scan
+the window closes. An `Expired` verdict also requires the verdict basis
+to pass the [contestability bound](../rev-stacks/decisions/FX-17.md#contestability-bounds).
+The same window bounds the repeat-deploy ancestor scan
 (`expiration_threshold`) and the record view of the
 [prior-rejection count](#prior-rejection-count): records older than
 `deploy_lifespan` do not count. The scan goes below the tip window only

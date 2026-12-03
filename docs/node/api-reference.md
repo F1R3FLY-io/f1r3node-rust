@@ -509,7 +509,15 @@ The block that carries the deploy can be at any position in the DAG, a side pare
 | `Expired` | The basis is past the contestability bound, and no canonical record ran the deploy. |
 | `Pending` | Every other case. This includes a basis that the executor has not fixed, and a run in a record above the basis. |
 
-After the carrier block finalizes, `Finalized` follows when the executor fixes the record and the basis reaches that record.
+The [contestability bounds](../rev-stacks/decisions/FX-17.md#contestability-bounds) use the height of the floor of the node's adopted last finalized block (LFB).
+
+#### Waiting for a verdict when progress stops
+
+A deploy can stay `Pending` indefinitely if the verdict basis stops before the deploy meets a terminal rule. A client can set a deadline for its poll or watch. The deadline ends the client's wait and leaves the deploy status unchanged. The client can query the same signature later.
+
+Clients can compare `latestBlockNumber` and `lastFinalizedBlockNumber` across [node status responses](#get-apistatus) to report the progress that node observes. These fields give the next block number and the LFB height, respectively. The verdict basis can be below the LFB. Unchanged values show that this node observed no progress in those heights.
+
+`expirationTimestamp` controls admission and block validation. The verdict rules use finalized heights and deploy facts.
 
 #### `POST /api/deploy-finalization-status`
 
@@ -519,8 +527,9 @@ If the lifecycle register has a record for the signature, the node returns that 
 Otherwise, the node uses the floor of its adopted last finalized block as the verdict basis.
 
 An unknown deploy can return `Expired` when the floor height exceeds
-`validAfterBlockNumber + deployLifespan + maxParentDepth + 256`. The additional 256 blocks
-allow for floor lag on the merge path. The carrier index must also cover the first possible carrier height.
+`validAfterBlockNumber + deployLifespan + maxParentDepth + 256`, with signed 64-bit saturating addition.
+The additional 256 blocks allow for floor lag on the merge path.
+The carrier index must also cover the first possible carrier height.
 It must show that the signature is absent at every indexed height. An indexed carrier awaiting validation keeps the status `Pending`.
 
 The status stays `Pending` at or below the bound and when contestability is unlimited.
