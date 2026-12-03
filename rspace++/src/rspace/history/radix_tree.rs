@@ -12,7 +12,7 @@ use shared::rust::{Byte, ByteVector};
 
 use super::history_action::{DeleteAction, HistoryAction, InsertAction};
 use crate::rspace::errors::RadixTreeError;
-use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use crate::rspace::hashing::blake2b256_hash::{Blake2b256Hash, LENGTH as HASH_LENGTH};
 use crate::rspace::history::history_action::HistoryActionTrait;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -398,6 +398,13 @@ pub(crate) fn sequential_export_with_lookup(
 
     if (skip_size, take_size) == (0, 0) {
         panic!("Export error: invalid initial conditions (skipSize, takeSize)==(0,0).")
+    }
+
+    if root_hash.len() != HASH_LENGTH as usize {
+        return Err(RadixTreeError::PrefixError(format!(
+            "RSpace export root must be {HASH_LENGTH} bytes, got {}",
+            root_hash.len()
+        )));
     }
 
     let mut exp_data = ExportData::new(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
