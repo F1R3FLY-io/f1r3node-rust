@@ -259,11 +259,13 @@ impl InterpreterImpl {
     ) -> Result<EvaluateResult, InterpreterError> {
         match error {
             // Parsing error consumes only parsing cost
-            InterpreterError::ParserError(_) => Ok(EvaluateResult {
-                cost: parsing_cost,
-                errors: vec![error],
-                mergeable: HashMap::new(),
-            }),
+            InterpreterError::ParserError(_) | InterpreterError::MixedJoinBindKinds { .. } => {
+                Ok(EvaluateResult {
+                    cost: parsing_cost,
+                    errors: vec![error],
+                    mergeable: HashMap::new(),
+                })
+            }
 
             // For Out Of Phlogistons error initial cost is used because evaluated cost can be higher
             // all phlos are consumed

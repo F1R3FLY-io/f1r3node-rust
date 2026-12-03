@@ -697,7 +697,7 @@ in {
               // local configuration. Immutable until an on-chain
               // parameter-upgrade mechanism exists.
               contract PoS(@"getConsensusParameters", returnCh) = {
-                returnCh!(($$maxParentDepth$$, $$deployLifespan$$, $$minPhloPrice$$n, $$epochLength$$, $$maxPhloLimit$$))
+                returnCh!(($$maxParentDepth$$, $$deployLifespan$$, $$minPhloPrice$$n, $$epochLength$$, $$maxPhloLimit$$, $$quarantineLength$$))
               } |
               contract PoS(@"getMinimumBond", returnCh) = {
                 returnCh!($$minimumBond$$n)
