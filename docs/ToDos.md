@@ -26,6 +26,7 @@ The migration epics, EPIC-003 through EPIC-008, used a local coordination file, 
 
 ## Active Coordination
 
+- **Protocol 7 system-integration pin (2026-12-03).** EPIC-033 tracks the work. The system-integration agent works on `feat/protocol-7-activation-states`. The node side works on `pin/protocol-7-activation`, which merges directly into `master`. Local coordination uses `docs/handoffs/channel-protocol-7-activation-states-2026-12-03.md`.
 - **Heartbeat H1 coordination (2026-10-19).** `pi-session-heartbeat-h1-cbc` owns H1 implementation and TASK-021-28 after the runtime handoff. `claude-session-f1r3node-rust-71` runs the outside-sandbox checks. F1/F2 are the baseline at `ed9b3c996`. The [design](designs/deploy-heartbeat-wake.md) records the H1 prototype. Local coordination uses `docs/handoffs/channel-deploy-heartbeat-wake-2026-10-18.md`, not a published reference.
 - **Maintainer identity ratification (2026-11-13).** Status: implemented locally on `ci/maintainer-identity-ratificatio`, claimed by Codex. The maintainer selected active `ci-maintainers` membership as an additional authority for commit authors. Focused policy, workflow, queue, and release checks passed. The registry proposal was removed. Review, commit, App configuration, and rollout through `master` and `ca-canary` remain pending.
 - **Consensus boundary track (2026-10-12).** EPIC-025 tracks the design PR #627 and the implementation by Nama21yo: issue #624 with PR #651, and issue #625. Decision D7 layers the PR #651 lifecycle runtime under the ReplicationMedium contract. Our role on PR #651 and issue #625 is reviewer feedback only.
@@ -132,6 +133,55 @@ mr_status:
 ## Active Epics
 
 <!-- Epics are ordered by priority. Work on the highest priority epic first. -->
+
+---
+
+### EPIC-033: Protocol 7 on the ca-* Train System-Integration Pin
+
+```yaml
+epic_id: EPIC-033
+title: "Protocol 7 on the ca-* Train System-Integration Pin"
+status: in_progress
+priority: p1
+branch: pin/protocol-7-activation
+notes: "The ca-* branches use the protocol 7 activation state Testing (PR #1118). The dev to master train tests protocol 1. This branch merges directly into master, because merge-recovery-soak.yml runs from master for the ca-item and ca-release gate soaks. The maintainer back-merges master into dev and runs ca-sync after the merge. Coordination with the system-integration agent uses docs/handoffs/channel-protocol-7-activation-states-2026-12-03.md."
+tasks:
+  - id: TASK-033-1
+    title: "Build a protocol 7 node binary from PR #1118 for the system-integration protocol 7 suite"
+    status: complete
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-03T05:55:00Z
+    progress: "Built 2026-12-03 from 8470e4cb1d. The channel file gives the path and SHA-256."
+    acceptance:
+      - "A release node binary built from ca/shard-parameter-gov-casper-v7 at 8470e4cb1d or later contains the activation row."
+      - "The channel file names the binary path and the commit."
+  - id: TASK-033-2
+    title: "system-integration: protocol 7 activation states and protocol 7 soak workloads"
+    status: in_progress
+    claimed_by: system-integration agent (feat/protocol-7-activation-states)
+    notes: "Work in the system-integration repository. The opt-in rewrite, the warning report, and the docs are in its working tree. The node side asked for a protocol 7 preflight profile and a protocol 7 capacity run."
+    acceptance:
+      - "With --protocol-version 7, the session config copies set allow-pending-protocol = true. Protocol 1 sessions are unchanged."
+      - "A protocol 7 preflight profile and a protocol 7 capacity run exist and pass against the TASK-033-1 binary."
+      - "The change merges into system-integration main, and the channel file gives the full main SHA."
+  - id: TASK-033-3
+    title: "Repin system-integration and run the ca-* gate soaks at protocol 7"
+    status: blocked
+    blocked_by: [TASK-033-2]
+    acceptance:
+      - "`just repin-system-integration <sha>` pins the TASK-033-2 main SHA at every pin site."
+      - "merge-recovery-soak.yml sets F1R3FLY_PROTOCOL_VERSION=7 and reads the protocol 7 preflight and capacity files for the ca-item and ca-release gates only. Daily and weekend soaks of dev and master stay on protocol 1."
+      - "The soak cleanup set is verified again, and the maintainer signs the new acceptance."
+      - "The pull request into master carries ci-heavy-waived, and Mergify merges it."
+  - id: TASK-033-4
+    title: "Run the system-integration protocol 7 suite in ca-* CI"
+    status: blocked
+    blocked_by: [TASK-033-3]
+    notes: "After the master to dev back-merge and ca-sync carry the new pin to ca-canary. A ca/ pull request into ca-canary."
+    acceptance:
+      - "_integration-pipeline.yml sets F1R3FLY_PROTOCOL_VERSION=7 and runs test/protocol-7-suite.txt on ca-* targets."
+      - "The PR #1201 replay-pressure candidate (EPIC-032) uses the same pin and the protocol 7 capacity workload."
+```
 
 ---
 
