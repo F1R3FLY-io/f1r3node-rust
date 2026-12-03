@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use casper::rust::api::block_api::BlockAPI;
+use casper::rust::api::deploy_finalization_status::DeployFinalizationState;
 use casper::rust::util::construct_deploy;
 use casper::rust::v6::receipt::OfferedStatus;
 use casper::rust::v6::record::ExecutionRecord;
@@ -365,4 +366,75 @@ async fn the_lfb_follows_the_attested_canonical_roots_below_the_order_floor() {
         );
         node.block_dag_storage.check_floor_order().unwrap();
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn protocol_7_exposes_attested_data_continuations_and_a_completed_verdict() {
+    let genesis = crate::helper::v6_network::v6_genesis_with(Some(3)).await;
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_v6_network(genesis, 3).await.unwrap();
+    let deploy = deploys.deploy(r#"@71!(42) | for (_ <- @72) { @73!(1) }"#, 0);
+    let sig = deploy.sig.clone();
+    propose_and_broadcast(&mut nodes, 0, &[deploy]).await;
+
+    let mut attesting_block = None;
+    for round in 1..=40 {
+        let block = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            propose_and_broadcast(&mut nodes, round % 3, &[]),
+        )
+        .await
+        .expect("the next block was proposed and accepted");
+        let attestation = block
+            .body
+            .v6
+            .as_ref()
+            .unwrap()
+            .attestation
+            .as_ref()
+            .unwrap();
+        let data = engine(&nodes[0]).execution_fact(&sig, &attestation.block_hash);
+        if data == casper::rust::finality::deploy_lifecycle::ExecutionFact::Completed {
+            attesting_block = Some(block);
+        }
+        let status = BlockAPI::deploy_finalization_status(&nodes[0].engine_cell, &sig)
+            .await
+            .unwrap();
+        if status.state == DeployFinalizationState::Finalized && attesting_block.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    let node = &nodes[0];
+    let block =
+        attesting_block.expect("a block attests a canonical state with the completed deploy");
+    assert!(block.body.deploys.iter().all(|d| d.deploy_log.is_empty()));
+    let int = |n| models::rust::utils::new_gint_par(n, Vec::new(), false);
+    let hash = hex::encode(&block.block_hash);
+    for use_pre_state in [false, true] {
+        let (data, _) =
+            BlockAPI::get_data_at_par(&node.engine_cell, &int(71), hash.clone(), use_pre_state)
+                .await
+                .unwrap();
+        assert_eq!(data, vec![int(42)]);
+    }
+    let (results, _) =
+        BlockAPI::get_listening_name_continuation_response(&node.engine_cell, 64, &[int(72)], 64)
+            .await
+            .unwrap();
+    let at_block = results
+        .iter()
+        .find(|result| {
+            result
+                .block
+                .as_ref()
+                .is_some_and(|info| info.block_hash == hash)
+        })
+        .expect("the query includes the attesting block");
+    assert_eq!(at_block.post_block_continuations.len(), 1);
+    let status = BlockAPI::deploy_finalization_status(&node.engine_cell, &sig)
+        .await
+        .unwrap();
+    assert_eq!(status.state, DeployFinalizationState::Finalized);
 }

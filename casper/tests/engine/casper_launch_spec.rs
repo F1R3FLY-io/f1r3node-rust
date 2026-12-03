@@ -144,7 +144,9 @@ fn approved_block_requests(fixture: &TestFixture) -> Vec<PeerNode> {
 
 #[tokio::test]
 async fn a_node_that_is_its_own_bootstrap_resumes_without_probing_itself() {
-    let fixture = TestFixture::new().await;
+    use casper::rust::v6::resource_policy::PROTOCOL_V1;
+
+    let fixture = TestFixture::at_protocol(Some(PROTOCOL_V1)).await;
     stored_approved_block(&fixture);
     let mut rp_conf = fixture.rp_conf_ask.clone();
     rp_conf.bootstrap = Some(PeerNode {
@@ -167,10 +169,13 @@ async fn a_node_that_is_its_own_bootstrap_resumes_without_probing_itself() {
         matches!(outcome, Ok(Ok(()))),
         "launch did not resume within 60 s: {outcome:?}"
     );
-    assert!(
-        engine_cell.get().await.with_casper().is_some(),
-        "the resumed node is Running"
-    );
+    let casper = engine_cell
+        .get()
+        .await
+        .with_casper()
+        .expect("the resumed node is Running");
+    assert_eq!(casper.casper_shard_conf().casper_version, PROTOCOL_V1);
+    assert!(casper.v6_engine().is_none());
     assert!(
         approved_block_requests(&fixture).is_empty(),
         "the node sent an ApprovedBlockRequest to itself"
@@ -207,6 +212,8 @@ async fn a_protocol_7_node_takes_its_deploy_limits_from_the_resource_policy() {
     );
     let engine = engine_cell.get().await;
     let casper = engine.with_casper().expect("the resumed node is Running");
+    assert_eq!(casper.casper_shard_conf().casper_version, PROTOCOL_V7);
+    assert!(casper.v6_engine().is_some());
     assert_eq!(
         casper.casper_shard_conf().max_phlo_limit,
         DEFAULT_DEMAND_CAP

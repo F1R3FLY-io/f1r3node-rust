@@ -507,7 +507,7 @@ The block that carries the deploy can be at any position in the DAG, a side pare
 | `Finalized` | A canonical record at or below the verdict basis ran the deploy and the deploy completed. The node does not wait for the contestability bound. |
 | `Failed` | A canonical record at or below the verdict basis ran the deploy, the deploy did not complete, and the basis is past the contestability bound. The outcomes are `UserFailure`, `Exhausted`, `Conflicted` and `Overdrawn`. The signature cannot run again. |
 | `Expired` | The basis is past the contestability bound, and no canonical record ran the deploy. |
-| `Pending` | Every other case. This includes a basis that the executor has not fixed, and a run in a record above the basis. |
+| `Pending` | Every other case. This includes a basis that the executor has not fixed and a run in a record above the basis. It also includes an executor outcome that the node cannot read. |
 
 The [contestability bounds](../rev-stacks/decisions/FX-17.md#contestability-bounds) use the height of the floor of the node's adopted last finalized block (LFB).
 
