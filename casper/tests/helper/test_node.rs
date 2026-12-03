@@ -1101,7 +1101,7 @@ impl TestNode {
             bond_minimum: 0.into(),
             bond_maximum: (i64::MAX as u64).into(),
             epoch_length,
-            quarantine_length: 20000,
+            quarantine_length: consensus_parameters.quarantine_length,
             min_phlo_price: (1).into(),
             max_phlo_limit: consensus_parameters.max_phlo_limit,
             deploy_heartbeat_wake_enabled: false, // Disabled to prevent deploy loss

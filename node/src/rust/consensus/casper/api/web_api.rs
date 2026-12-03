@@ -1057,11 +1057,15 @@ impl WebApi for WebApiImpl {
     async fn get_epoch(&self, block_hash: Option<String>) -> Result<EpochResponse> {
         let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
 
-        let epoch_length = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => casper.casper_shard_conf().epoch_length,
-            None => self.epoch_length,
-        } as i64;
-        let quarantine_length = self.quarantine_length as i64;
+        let (epoch_length, quarantine_length) = match self.engine_cell.get().await.with_casper() {
+            Some(casper) => {
+                let conf = casper.casper_shard_conf();
+                (conf.epoch_length, conf.quarantine_length)
+            }
+            None => (self.epoch_length, self.quarantine_length),
+        };
+        let epoch_length = i64::from(epoch_length);
+        let quarantine_length = i64::from(quarantine_length);
 
         let current_epoch = if epoch_length > 0 {
             block_number / epoch_length
