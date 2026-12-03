@@ -135,6 +135,130 @@ mr_status:
 
 ---
 
+### EPIC-028: Cost-Accounting Direction and Reference Authority
+
+```yaml
+---
+epic_id: EPIC-028
+title: "Cost-Accounting Direction and Reference Authority"
+status: pending
+priority: p1
+user_story: US-017
+blocked_by: []
+created_at: 2026-10-14
+updated_at: 2026-12-02
+claimed_by: null
+claimed_at: null
+branch: docs/canonical-cost-accounting-resource-auth
+plan: docs/plans/cost-accounting-direction.md
+related_epics: [EPIC-017, EPIC-018, EPIC-025, EPIC-027, EPIC-032]
+source_prs: [216, 1032, 1041, 1114, 1118, 1201, 1227, 54, 1013]
+related_decisions: [D-01, D-05, D-09, D-12]
+origin: "The user requested a provisional conclusion and a documentation plan after a Zoom discussion. No meeting transcript or new decision accompanies this request."
+provisional_conclusion: "f1r3lang Cost Accounting 1.0 is the current design reference. Active runs end within one block. Stored code can fire in a later run, paid by its seal owner. The ledger mappings of these design decisions are not yet ratified."
+execution_contract:
+  scope: "Document direction, reference ownership, funding authority, signature scope, execution boundaries, and physical work bounds. Do not change runtime behavior."
+  authority: "Preserve the 2026-09-16 D-12 decision. New rules require the applicable maintainer and FIP approvals."
+  source_policy: "Compare the f1r3lang 1.0 design reference, the ledger decisions, the implemented release-train state, and a pinned PR #216 head. Record the protocol 7 FIP state and any approval."
+  meeting_policy: "Treat the Zoom recollection as a question until a shareable record or approved summary establishes its meaning."
+  completion_policy: "Complete only with source-bound documentation and recorded dispositions. Missing evidence and deferred decisions remain explicit."
+  git_policy: "Do not commit, push, merge, or create a PR without separate user authorization."
+  execution_policy: "Do not dispatch cloud runs or implement accounting changes under this documentation epic."
+files:
+  - docs/plans/cost-accounting-direction.md
+  - docs/execution-and-resource-authorization.md
+  - docs/casper/execution-and-resource-authorization.md
+  - docs/Glossary.md
+  - docs/casper/GLOSSARY.md
+  - docs/rholang/13-cost-model.md
+  - docs/casper/design/decision-ledger/12-deploy-cost-limits.md
+  - docs/casper/design/decision-ledger/README.md
+tasks:
+  - id: TASK-028-1
+    title: "Establish the reference registry and document owners"
+    status: pending
+    claimed_by: null
+    blocked_by: []
+    notes:
+      - "2026-10-16: the user identified the stall-loop design (publications cost-accounting/stall-loop-design.pdf, draft of 2026-10-16) as the outcome of the Zoom discussion. Its three recorded decisions name no approvers, so they are provisional evidence. The registry must record its revision and authority scope."
+      - "2026-10-18: the stall-loop design is at revision 2 (publications 0b3255fc83be09c6210e9902dbfc495366b72115, 2026-10-17). It names the reviewed PR #216 head as ccbee928, which matches the pin ccbee9287. A finalizer response to its section 5.10.1 (same commit) is evidence for the finalization boundary only. Branch feature/cost-accounted-ote (e7469fd47c7ec87bd1c957d202e1d28ac5218d0d) is a new candidate implementation of the v6 consensus core, based on dev, not on PR #216 (cost-accounting-direction.md)."
+      - "2026-12-02: the source record in the plan pins f1r3lang Cost Accounting 1.0 (publications 003fd75d) as the design reference, keeps stall-loop revision 2 as historical evidence, and records the protocol 7 FIP as under review (FIPS PR #23). Owners of the canonical accounting locations are still unassigned."
+    acceptance:
+      - "The registry locates the original paper, historical proposal, current candidate documents, applicable approved FIPs, and any shareable Zoom record."
+      - "Each source records its repository or publisher, full revision or version, path, authority scope, owner, and review status."
+      - "Each applicable FIP records its identifier, approval evidence, scope, and activation conditions. Unavailable sources remain explicit blockers."
+      - "Maintainers assign canonical locations for shared accounting specifications and Casper-specific rules. External documents remain referenced sources, not duplicate normative copies."
+  - id: TASK-028-2
+    title: "Compare the three accounting positions without inferring implementation"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-1]
+    notes:
+      - "2026-10-16: the stall-loop design reviews the PR #216 head branch feature/cost-accounted-rho, but it pins only the merge base 93e38575. The head was ccbee9287 on 2026-10-16. The plan maps its provisional answers to questions 1 to 7 (cost-accounting-direction.md, Provisional answers from the stall-loop design)."
+      - "2026-12-02: PR #216 head is 1b5a92f13 (2026-10-27). DR-133 to DR-135 postdate the earlier pin. PR #1032 integrated the cost-accounted executor into ca-canary on 2026-11-14. The comparison must pin f1r3lang 1.0, the ca-canary state, and this PR #216 head."
+    acceptance:
+      - "The comparison distinguishes the original proposal, the recorded D-12 requirements, and a pinned current PR #216 head."
+      - "The comparison covers cost fields, authenticated supply, admission reservations, COMM charges, settlement, and shared funding."
+      - "Each conclusion cites exact source sections and separates intended design, implementation evidence, and approval status."
+      - "The provisional conclusion is confirmed, revised, or left unresolved with an explicit reason."
+  - id: TASK-028-3
+    title: "Specify funding units and signature authority"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-2]
+    notes:
+      - "2026-12-02: f1r3lang 1.0 gives design answers for questions 3 to 6 (D14 to D16, D24, D25, D41, D47, D52, D120, D127). PR #1032 implements seals, payer attribution, and settlement on ca-canary. Delegation (PR #1041 on ca-canary, PR #54 draft on dev) needs its own authority record. The plan question table records the per-question state."
+    acceptance:
+      - "The contract distinguishes deploy, COMM, execution-fragment, and block funding without assuming one is the accepted payment unit."
+      - "The signature matrix distinguishes deployer, payer, cosigner, contract owner, proposer, and validator roles, including parties with several roles."
+      - "Each signature names its signed object, authorized action, domain, replay protection, and relationship to expenditure or consensus support."
+      - "The contract states whether funding and signatures are alternatives, combined conditions, or separate obligations."
+      - "The contract identifies payer attribution for stored continuations, shared-wallet reservations, failed bodies, exhaustion, refunds, and repeated settlement."
+  - id: TASK-028-4
+    title: "Specify completion boundaries and physical work bounds"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-2]
+    notes:
+      - "2026-10-18: issue #541 gives current-shard evidence. The play budget cannot stop one long deploy, and a carrier past the parent-depth horizon makes the deploy play again without a charge. Its option A (a recorded effective limit for each deploy) is a candidate truncation boundary (cost-accounting-direction.md, section Evidence from current-shard issues)."
+      - "2026-12-02: issues #541, #1050, and #1090 are closed. PR #1081, #1091, #1092, #1094, and #1173 add a phlo cap, nesting and match budgets, size-dependent charges, and search charges on dev. PR #1174 bounds the merge rejection search as validator work. Protocol 7 envelopes and the close do not pay for searches (FX-20 D5 and D6, interim, open until step B6)."
+    acceptance:
+      - "The contract distinguishes completed evaluation, application completion, block validation, finalization, and stored continuations."
+      - "Any proposed partial execution states its stopping point, persisted state, resume authority, deterministic replay, and settlement boundary."
+      - "Economic authorization and physical bounds are separate. The analysis covers work within each COMM, native calls, storage, replay, and concurrency."
+      - "The evidence plan names passing and failing scenarios for exhaustion, cancellation, continuation activation, repeated replay, and repeated settlement."
+      - "The analysis does not infer termination, execution correctness, or finality from payment or multiple signatures."
+  - id: TASK-028-5
+    title: "Obtain a recorded disposition for the D-12 extension"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-3, TASK-028-4]
+    notes:
+      - "2026-12-02: open approvals: ledger mappings of D132 (nested failure), D120 and D127 (stored-code bounds), D24 and D25 (compound seals), D99 and D101 (void blocks, proposer-visible slashability), the multi-wallet mapping that D-12 requires, and the delegation authority of PR #1041. The protocol 7 FIP is under review (FIPS PR #23), not approved."
+    acceptance:
+      - "Maintainers choose a D-12 extension or a separate decision for each rule that needs approval."
+      - "Each proposed change has an approval, rejection, or deferral with linked proof under the applicable decision process."
+      - "Any applicable approved FIP maps explicitly to affected accounting and Casper rules. Later amendments do not silently replace earlier decisions."
+      - "The record preserves D-12's cost-field decision unless an explicit accepted amendment changes it. Deferred items retain owners and blockers."
+  - id: TASK-028-6
+    title: "Publish consistent canonical documentation and acceptance evidence"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-5]
+    acceptance:
+      - "The platform reference, Casper binding, cost model, glossaries, and D-12 follow-up reflect the recorded dispositions."
+      - "Canonical links identify where detailed accounting specifications live and distinguish historical evidence from current authority."
+      - "Reference checks pass. The change receives a technical review and an English prose review."
+      - "The epic and US-017 link the accepted documentation and remaining obligations. Documentation completion does not imply implementation or activation."
+---
+```
+
+**Plan:** [Cost-Accounting Direction and Reference Plan](plans/cost-accounting-direction.md).
+**User story:** [US-017](UserStories.md#us-017-traceable-cost-accounting-direction).
+**Decision follow-up:** [D-12 section 10](casper/design/decision-ledger/12-deploy-cost-limits.md#10-provisional-direction-follow-up).
+
+All six tasks remain pending. This record schedules the source reviews instead of performing them now.
+
 ### EPIC-030: Verified Soak Segment Cleanup
 
 ```yaml
