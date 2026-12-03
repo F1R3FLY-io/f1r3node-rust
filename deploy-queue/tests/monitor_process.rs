@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -63,7 +63,7 @@ async fn wait_json(client: &Client, url: &str, check: impl Fn(&Value) -> bool) -
 fn client_from(octet: u8) -> Client {
     Client::builder()
         .no_proxy()
-        .local_address(Ipv4Addr::new(127, 0, 0, octet))
+        .local_address(IpAddr::V4(Ipv4Addr::new(127, 0, 0, octet)))
         .timeout(Duration::from_secs(4))
         .build()
         .unwrap()

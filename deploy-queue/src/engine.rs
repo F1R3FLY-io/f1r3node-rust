@@ -117,6 +117,10 @@ impl FinalityHold {
 
 pub enum Command {
     Intake {
+        deploy: Signed<DeployData>,
+        reply: oneshot::Sender<Result<Sig, IntakeError>>,
+    },
+    PeerIntake {
         peer: Option<IpAddr>,
         deploy: Signed<DeployData>,
         reply: oneshot::Sender<Result<Sig, IntakeError>>,
@@ -138,6 +142,11 @@ pub enum Command {
         reply: oneshot::Sender<Vec<OperatorDeploy>>,
     },
     Evict {
+        sig: Sig,
+        reason: String,
+        reply: oneshot::Sender<EvictionOutcome>,
+    },
+    EvictWithReceipt {
         sig: Sig,
         reason: String,
         reply: oneshot::Sender<(EvictionOutcome, Option<[u8; 32]>)>,
@@ -180,7 +189,9 @@ impl EngineHandle {
     }
 
     pub async fn intake(&self, deploy: Signed<DeployData>) -> Result<Sig, IntakeError> {
-        self.intake_from(deploy, None).await
+        self.ask(|reply| Command::Intake { deploy, reply })
+            .await
+            .map_err(|_| IntakeError::Stopped)?
     }
 
     pub async fn intake_from(
@@ -188,7 +199,7 @@ impl EngineHandle {
         deploy: Signed<DeployData>,
         peer: Option<IpAddr>,
     ) -> Result<Sig, IntakeError> {
-        self.ask(|reply| Command::Intake {
+        self.ask(|reply| Command::PeerIntake {
             deploy,
             peer,
             reply,
@@ -223,9 +234,8 @@ impl EngineHandle {
     }
 
     pub async fn evict(&self, sig: Sig, reason: String) -> Result<EvictionOutcome, EngineStopped> {
-        self.evict_with_receipt(sig, reason)
+        self.ask(|reply| Command::Evict { sig, reason, reply })
             .await
-            .map(|result| result.0)
     }
 
     pub async fn evict_with_receipt(
@@ -233,7 +243,7 @@ impl EngineHandle {
         sig: Sig,
         reason: String,
     ) -> Result<(EvictionOutcome, Option<[u8; 32]>), EngineStopped> {
-        self.ask(|reply| Command::Evict { sig, reason, reply })
+        self.ask(|reply| Command::EvictWithReceipt { sig, reason, reply })
             .await
     }
 }
@@ -565,17 +575,26 @@ impl Engine {
         self.effects.push(Box::new(move |_| effect()));
     }
 
+    fn handle_intake(
+        &mut self,
+        deploy: Signed<DeployData>,
+        peer: Option<IpAddr>,
+        reply: oneshot::Sender<IntakeResult>,
+    ) -> Result<(), StoreError> {
+        let result = self.intake(deploy, peer.filter(|_| self.monitor_activity))?;
+        count_intake(&result);
+        self.intake_replies.push((reply, result));
+        Ok(())
+    }
+
     fn handle(&mut self, command: Command) -> Result<(), StoreError> {
         match command {
-            Command::Intake {
+            Command::Intake { deploy, reply } => self.handle_intake(deploy, None, reply)?,
+            Command::PeerIntake {
                 deploy,
                 peer,
                 reply,
-            } => {
-                let result = self.intake(deploy, peer.filter(|_| self.monitor_activity))?;
-                count_intake(&result);
-                self.intake_replies.push((reply, result));
-            }
+            } => self.handle_intake(deploy, peer, reply)?,
             Command::Status { sig, reply } => {
                 let view = self.records.get(&sig).map(|record| {
                     let mut view = record.view();
@@ -619,6 +638,13 @@ impl Engine {
                 });
             }
             Command::Evict { sig, reason, reply } => {
+                let outcome = self.evict(&sig, reason);
+                self.after_commit(move || {
+                    let _ = reply.send(outcome);
+                });
+                self.release()?;
+            }
+            Command::EvictWithReceipt { sig, reason, reply } => {
                 let outcome = self.evict(&sig, reason);
                 let proof = self
                     .admissions
