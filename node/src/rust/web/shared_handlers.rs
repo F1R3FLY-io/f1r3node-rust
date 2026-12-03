@@ -376,6 +376,12 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
             Some(DeployError::DuplicateDeploy(_)) => {
                 return (StatusCode::CONFLICT, "duplicate_deploy", cause.to_string());
             }
+            Some(DeployError::Evicted) => {
+                return (StatusCode::GONE, "deploy_evicted", cause.to_string());
+            }
+            Some(DeployError::Expired) => {
+                return (StatusCode::BAD_REQUEST, "deploy_expired", cause.to_string());
+            }
             Some(DeployError::SeedReuse(_)) => {
                 return (StatusCode::CONFLICT, "seed_reuse", cause.to_string());
             }

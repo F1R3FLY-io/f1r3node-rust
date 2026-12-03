@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction;
 use casper::rust::api::block_api::{BlockAPI, ProposeReadOnlyError};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::state::instances::proposer_state::ProposerState;
@@ -18,6 +19,10 @@ pub trait AdminWebApi {
 
     /// Get the result of the latest proposal
     async fn propose_result(&self) -> Result<String>;
+
+    async fn evict_pending_deploy(&self, _sig: Vec<u8>) -> Result<Option<MempoolEviction>> {
+        Ok(None)
+    }
 }
 
 /// Admin Web API implementation
@@ -43,6 +48,17 @@ impl AdminWebApiImpl {
 
 #[async_trait::async_trait]
 impl AdminWebApi for AdminWebApiImpl {
+    async fn evict_pending_deploy(&self, sig: Vec<u8>) -> Result<Option<MempoolEviction>> {
+        let engine = self.engine_cell.get().await;
+        let Some(casper) = engine.with_casper() else {
+            return Ok(None);
+        };
+        tokio::task::spawn_blocking(move || casper.evict_pending_deploy(&sig))
+            .await?
+            .map(Some)
+            .map_err(Into::into)
+    }
+
     async fn propose(&self) -> Result<String> {
         match &self.trigger_propose_f_opt {
             Some(trigger_propose_f) => {

@@ -337,6 +337,7 @@ curl -X POST http://localhost:40413/api/deploy \
 | `200` | Deploy accepted; body is the deploy ID (hex string) |
 | `400` | Malformed JSON causes `invalid_request_body`. Invalid amounts after decoding, hexadecimal values, public keys, algorithms, and signatures cause `illegal_argument`. An invalid term causes `rholang_bad_term`. Admission failures cause `illegal_argument`: read-only node, shard ID mismatch, forbidden key, phlo price below minimum, or phlo limit above `maxPhloLimit`. A closed validity window or a past expiration timestamp causes `deploy_expired`. A `validAfterBlockNumber` above `latestBlockNumber + maxParentDepth` causes `invalid_deploy_window`. |
 | `409` | The node already holds the signature (`duplicate_deploy`) |
+| `410` | A local operator evicted this signed deploy (`deploy_evicted`) |
 | `413` | The deploy record is larger than `casper.deploy-admission.max-bytes` (`deploy_too_large`); do not retry |
 | `415` | Unsupported content type (`invalid_request_body`) |
 | `422` | Invalid JSON field type or value, including deploy parameter names and values, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`, `user_abort`) |
@@ -1062,6 +1063,24 @@ curl -X POST http://localhost:40405/api/propose
 | `409` | Propose refused in the current state (`validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized`) |
 | `500` | Node-side propose failure (`unknown_error`, `replay_failure`) |
 | `503` | Propose refused until the node catches up (`history_incomplete`, `missing_block`) |
+
+### Local mempool operator API
+
+Set `api-server.mempool-admin-socket` in the HOCON configuration to an absolute Unix socket path in a private directory. The `run --api-mempool-admin-socket <path>` flag overrides that setting.
+The socket is disabled by default. If the configured socket cannot bind, node startup fails. When enabled, the node creates the socket with mode `0600` and keeps a sibling `.lock` file to coordinate restarts. It reclaims a stale socket after an unclean exit. The endpoint is available only on that socket.
+
+`POST /admin/deploys/{id}/evict` accepts a hex-encoded deploy ID and a JSON body with a non-empty `reason`.
+The operation removes a fresh local mempool entry. The local node refuses the same signed deploy until its
+block-height validity window closes. A proposal already in progress can still include it, and a peer block that
+includes it still goes through normal validation.
+
+| Status | Outcome |
+|--------|---------|
+| `200` | `removed` or `already_evicted` |
+| `400` | Invalid deploy ID or reason |
+| `404` | `not_found` |
+| `409` | `already_included` |
+| `503` | Casper is not ready |
 
 ---
 

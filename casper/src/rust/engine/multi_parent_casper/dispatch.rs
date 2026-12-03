@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use block_storage::rust::dag::block_dag_key_value_storage::{DeployId, KeyValueDagRepresentation};
+use block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
@@ -216,5 +217,9 @@ impl MultiParentCasper for MultiParentCasperImpl {
 
     async fn list_pending_deploys(&self) -> Result<Vec<(Signed<DeployData>, bool)>, CasperError> {
         super::block_admission::admit_list_pending_deploys(self).await
+    }
+
+    fn evict_pending_deploy(&self, sig: &[u8]) -> Result<MempoolEviction, CasperError> {
+        super::block_admission::evict_pending_deploy(self, sig)
     }
 }

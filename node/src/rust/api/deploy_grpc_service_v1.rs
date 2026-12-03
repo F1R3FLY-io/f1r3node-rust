@@ -267,6 +267,8 @@ impl DeployGrpcServiceV1Impl {
                         cause.downcast_ref::<DeployError>(),
                         Some(
                             DeployError::DuplicateDeploy(_)
+                                | DeployError::Evicted
+                                | DeployError::Expired
                                 | DeployError::SeedReuse(_)
                                 | DeployError::PoolBusy { .. }
                                 | DeployError::AdmissionBusy
