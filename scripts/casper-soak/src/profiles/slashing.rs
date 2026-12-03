@@ -592,6 +592,10 @@ fn committee(
     };
     let members = array(members)?;
     ensure!(members.len() <= 32, "The committee bound is exceeded.");
+    if members.is_empty() {
+        missing.push("committee".to_owned());
+        return Ok(());
+    }
     let mut stakes = BTreeMap::new();
     for member in members {
         let validator = id(&member["validator"])?;
@@ -881,8 +885,27 @@ pub fn classify(r: &Value, c: &Value, acknowledgments: &[Value]) -> Result<Value
                 missing.push("evidence_inventory".to_owned());
             }
             out["measurements"]["entries"] = p["entries"].clone();
-            if steps.iter().any(|s| s["action"] == "close_epoch") {
-                committee(p, &expected, v, &mut failures, &mut missing)?;
+            let closes: Vec<_> = steps
+                .iter()
+                .filter(|s| s["action"] == "close_epoch")
+                .collect();
+            if !closes.is_empty() {
+                let mut ordered = true;
+                for step in closes {
+                    let Some(close) = receipts.get(id(&step["step_id"])?) else {
+                        ordered = false;
+                        continue;
+                    };
+                    for delivery in &deliveries {
+                        ordered &= before(delivery, close)?;
+                    }
+                    ordered &= before(close, v)?;
+                }
+                if ordered {
+                    committee(p, &expected, v, &mut failures, &mut missing)?;
+                } else {
+                    missing.push("committee_after_epoch_close".to_owned());
+                }
                 out["measurements"]["committee"] = p["committee"].clone();
             }
             Ok(())

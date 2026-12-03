@@ -472,6 +472,46 @@ fn epoch_committee_exclusion() {
         .as_array()
         .unwrap()
         .contains(&json!("step:close-epoch-1")));
+    let mut f = Fixture::new("epoch-close-unobserved-offender");
+    f.close_epoch();
+    f.observations[2]["payload"]["epoch_close_observed"] = false.into();
+    f.payload()["committee"]["value"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"validator":"offender-1","stake":"0"}));
+    let v = f.invoke(1, "incomplete");
+    assert!(v["product_failures"].as_array().unwrap().is_empty());
+    assert!(v["missing_observations"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("committee_after_epoch_close")));
+    let mut f = Fixture::new("epoch-close-before-delivery");
+    f.close_epoch();
+    f.request["schedule"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["depends_on"] = json!([]);
+    f.configure();
+    let close = f.observations.remove(2);
+    f.observations.insert(0, close);
+    for (i, v) in f.observations.iter_mut().enumerate() {
+        v["producer_sequence"] = (i + 1).to_string().into();
+        v["time"]["monotonic_ns"] = ((i + 1) * 10).to_string().into();
+    }
+    let v = f.invoke(1, "incomplete");
+    assert!(v["missing_observations"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("committee_after_epoch_close")));
+    let mut f = Fixture::new("committee-empty");
+    f.close_epoch();
+    f.payload()["committee"] = observed(json!([]));
+    let v = f.invoke(1, "incomplete");
+    assert!(v["missing_observations"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("committee")));
     let mut f = Fixture::new("missing-epoch-close-capability");
     f.close_epoch();
     f.manifest["capabilities"]
