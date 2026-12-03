@@ -135,6 +135,23 @@ I want an expiry outcome for an accepted deploy that no block includes.
 
 ## Planned Stories
 
+#### US-017: Traceable cost-accounting direction
+
+> As a **protocol reviewer**, I want **traceable accounting rules** so that **I can distinguish resource authorization from execution, validation, and finality**.
+
+**Implemented in:** [EPIC-028](ToDos.md#epic-028-cost-accounting-direction-and-reference-authority).
+
+**Status:** Planned
+
+**Reference plan:** [Cost-Accounting Direction and Reference Plan](plans/cost-accounting-direction.md).
+
+**Acceptance Criteria:**
+
+- [ ] The reference registry identifies exact source versions, document owners, authority scope, and unresolved evidence.
+- [ ] The comparison separates the original proposal, recorded requirements, and the pinned current candidate.
+- [ ] The contract distinguishes funding units, signature roles, evaluation completion, and physical work bounds.
+- [ ] D-12's extension or successor has recorded dispositions without silently replacing the existing decision.
+- [ ] Canonical documentation and glossary links reflect accepted rules and explicit deferred questions.
 #### US-011: Pluggable state machine replication per shard
 
 > As a **platform architect**, I want **each shard to select its state machine replication mechanism (CBC Casper, Cordial Miners, Casanova, or the RGB peer-clique sidecar with Bitcoin anchoring) behind one replication boundary** so that **a new mechanism plugs in without changes to node wiring, APIs, transport, or Rholang execution**.
