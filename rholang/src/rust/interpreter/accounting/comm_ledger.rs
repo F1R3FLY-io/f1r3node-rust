@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
+use shared::rust::lock_probe::{timed_lock, Site};
+
 use super::rev_stack::seal::SealRecord;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -117,9 +119,7 @@ impl CommLedger {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, LedgerState> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        timed_lock(Site::CommLedger, &self.state).unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 

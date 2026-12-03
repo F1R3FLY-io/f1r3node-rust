@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use costs::Cost;
+use shared::rust::lock_probe::{timed_lock, Site};
 
 use super::errors::InterpreterError;
 
@@ -79,9 +80,7 @@ impl CostManager {
     }
 
     pub fn charge(&self, amount: Cost) -> Result<(), InterpreterError> {
-        let mut current_cost = self
-            .state
-            .lock()
+        let mut current_cost = timed_lock(Site::CostState, &self.state)
             .map_err(|_| InterpreterError::SetupError("Failed to lock cost state".to_string()))?;
 
         if current_cost.value < 0 {
@@ -138,7 +137,7 @@ impl CostManager {
 
     fn push_log(&self, amount: Cost) {
         if self.max_log_entries > 0 {
-            let mut log = self.log.lock().unwrap();
+            let mut log = timed_lock(Site::CostLog, &self.log).unwrap();
             if log.len() >= self.max_log_entries {
                 let _ = log.pop_front();
             }
