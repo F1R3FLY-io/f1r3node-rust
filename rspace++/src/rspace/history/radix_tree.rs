@@ -427,10 +427,9 @@ pub(crate) fn sequential_export_with_lookup(
             return Err(prefix_not_found());
         };
         let Some(child_ser) = get_node_data_from_store(ptr)? else {
-            return Err(RadixTreeError::KeyNotFound(format!(
-                "Radix Tree - Export error: node with key {} not found.",
-                hex::encode(ptr)
-            )));
+            return Err(RadixTreeError::MissingNode {
+                ptr: Blake2b256Hash::from_bytes(ptr.clone()),
+            });
         };
         let child_decoded = try_decode(&child_ser)?;
         let mut child_prefix = node_prefix.clone();
@@ -510,10 +509,9 @@ pub(crate) fn sequential_export_with_lookup(
             }
             Item::NodePtr { prefix, ptr } => {
                 let Some(child_ser) = get_node_data_from_store(ptr)? else {
-                    return Err(RadixTreeError::KeyNotFound(format!(
-                        "Radix Tree - Export error: node with key {} not found. here",
-                        hex::encode(ptr)
-                    )));
+                    return Err(RadixTreeError::MissingNode {
+                        ptr: Blake2b256Hash::from_bytes(ptr.clone()),
+                    });
                 };
                 let child_decoded = try_decode(&child_ser)?;
                 let child_prefix = item_prefix(prefix);
