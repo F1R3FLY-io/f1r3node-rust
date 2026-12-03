@@ -39,6 +39,9 @@ use rspace_plus_plus::rspace::history::Either;
 use crate::util::genesis_builder::GenesisContext;
 use crate::util::rholang::resources::with_runtime_manager;
 
+/// Covers bridge.rho's charges before its refunds settle (about 1.4M).
+const BRIDGE_PHLO_LIMIT: i64 = 2_000_000;
+
 enum SystemDeployReplayResult<A> {
     ReplaySucceeded {
         state_hash: StateHash,
@@ -2234,8 +2237,15 @@ async fn cross_deploy_bridge_full_admin_flow() {
     // Step 1: Deploy bridge.rho
     tracing::info!("Step 1: Deploying bridge.rho");
     block_number += 1;
-    let deploy1 =
-        construct_deploy::source_deploy_now_full(bridge_rho, None, None, None, None, None).unwrap();
+    let deploy1 = construct_deploy::source_deploy_now_full(
+        bridge_rho,
+        Some(BRIDGE_PHLO_LIMIT),
+        None,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
 
     let (post_state_1, pd1_vec, _) = rm
         .compute_state(
@@ -2610,8 +2620,15 @@ async fn bridge_query_survives_multi_parent_merge() {
     .expect("Failed to read bridge.rho");
 
     // --- Block A: bridge deploy from genesis ---
-    let bridge_deploy =
-        construct_deploy::source_deploy_now_full(bridge_rho, None, None, None, None, None).unwrap();
+    let bridge_deploy = construct_deploy::source_deploy_now_full(
+        bridge_rho,
+        Some(BRIDGE_PHLO_LIMIT),
+        None,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
 
     let block_a_raw = block_implicits::get_random_block(
         Some(1),
@@ -2981,7 +2998,7 @@ async fn concurrent_registry_inserts_should_not_conflict() {
     // --- Block A: bridge deploy from genesis (funded deployer A) ---
     let deploy_a = construct_deploy::source_deploy_now_full(
         bridge_rho.clone(),
-        None,
+        Some(BRIDGE_PHLO_LIMIT),
         None,
         Some(key_a),
         None,
@@ -3050,9 +3067,15 @@ async fn concurrent_registry_inserts_should_not_conflict() {
         .expect("dag A");
 
     // --- Block B: second bridge deploy from genesis (sibling branch, funded deployer B) ---
-    let deploy_b =
-        construct_deploy::source_deploy_now_full(bridge_rho, None, None, Some(key_b), None, None)
-            .unwrap();
+    let deploy_b = construct_deploy::source_deploy_now_full(
+        bridge_rho,
+        Some(BRIDGE_PHLO_LIMIT),
+        None,
+        Some(key_b),
+        None,
+        None,
+    )
+    .unwrap();
 
     let block_b_raw = block_implicits::get_random_block(
         Some(1),
@@ -3763,7 +3786,7 @@ new deployId(`rho:system:deployId`) in {
     // ── Block A: bridge deployed by key_a, parent = genesis ──
     let deploy_a = construct_deploy::source_deploy_now_full(
         bridge_rho.clone(),
-        None,
+        Some(BRIDGE_PHLO_LIMIT),
         None,
         Some(key_a.clone()),
         None,
@@ -3822,7 +3845,7 @@ new deployId(`rho:system:deployId`) in {
     // ── Block B: bridge deployed by key_b, parent = genesis (sibling of A) ──
     let deploy_b = construct_deploy::source_deploy_now_full(
         bridge_rho,
-        None,
+        Some(BRIDGE_PHLO_LIMIT),
         None,
         Some(key_b.clone()),
         None,

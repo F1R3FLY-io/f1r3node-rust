@@ -12,6 +12,7 @@ use models::rust::casper::protocol::casper_message::{
 };
 use models::rust::validator::Validator;
 use rholang::rust::interpreter::accounting::costs::searches_cost;
+use rholang::rust::interpreter::accounting::has_cost::HasCost;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -498,6 +499,7 @@ impl ReplayRuntimeOps {
             user_eval_result.charge_search(
                 searches_cost(&work),
                 processed_deploy.deploy.data.phlo_limit,
+                self.runtime_ops.runtime.cost().credits(),
             );
         }
 
