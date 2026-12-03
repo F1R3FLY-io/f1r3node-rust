@@ -284,6 +284,8 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         let attested = self.store.position_of(attested)? as u64;
         self.store
             .prior(envelope)
+            .ok()
+            .flatten()
             .filter(|entry| entry.position <= attested)
             .map(|entry| entry.status)
     }
@@ -292,7 +294,19 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         let Some(basis) = self.store.position_of(basis) else {
             return ExecutionFact::Unsettled;
         };
-        match self.store.prior(envelope) {
+        let entry = match self.store.prior(envelope) {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(
+                    target: "f1r3fly.casper.lifecycle",
+                    sig = %hex::encode(&envelope[..8.min(envelope.len())]),
+                    %error,
+                    "the executor outcome of a deploy could not be read; its verdict waits"
+                );
+                return ExecutionFact::Unsettled;
+            }
+        };
+        match entry {
             Some(entry) if entry.status == PriorStatus::Included => {
                 if entry.position > basis as u64 {
                     ExecutionFact::Unsettled
@@ -321,7 +335,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         };
         let mut prior = Prior::new();
         for id in &ids {
-            if let Some(entry) = self.store.prior(id).filter(in_window) {
+            if let Some(entry) = self.store.prior(id).ok().flatten().filter(in_window) {
                 prior.insert(id.clone(), entry.status);
             }
         }
@@ -1661,6 +1675,67 @@ mod tests {
             c.execution_fact(b"d1", &h("nowhere")),
             ExecutionFact::Unsettled
         );
+    }
+
+    struct UnreadableOutcomes(MemoryRecordStore<BlockRecord>);
+
+    impl RecordStore<BlockRecord> for UnreadableOutcomes {
+        fn canonical_len(&self) -> usize { self.0.canonical_len() }
+
+        fn canonical_root(&self) -> StateHash { self.0.canonical_root() }
+
+        fn canonical_at(&self, index: usize) -> Option<BlockHash> { self.0.canonical_at(index) }
+
+        fn executed(&self, block: &BlockHash) -> Option<StateHash> { self.0.executed(block) }
+
+        fn record(&self, block: &BlockHash) -> Option<BlockRecord> { self.0.record(block) }
+
+        fn fix(
+            &mut self,
+            target: BlockHash,
+            citer: BlockHash,
+            record: BlockRecord,
+        ) -> Result<(), shared::rust::store::key_value_store::KvStoreError> {
+            self.0.fix(target, citer, record)
+        }
+
+        fn prior(
+            &self,
+            _envelope: &[u8],
+        ) -> Result<Option<PriorEntry>, shared::rust::store::key_value_store::KvStoreError>
+        {
+            Err(shared::rust::store::key_value_store::KvStoreError::IoError(
+                "injected read failure".to_string(),
+            ))
+        }
+
+        fn position_of(&self, block: &BlockHash) -> Option<usize> { self.0.position_of(block) }
+
+        fn reset(&mut self) -> Result<(), shared::rust::store::key_value_store::KvStoreError> {
+            self.0.reset()
+        }
+
+        fn resident(&self) -> usize { self.0.resident() }
+    }
+
+    #[test]
+    fn an_unreadable_outcome_leaves_the_execution_fact_unsettled() {
+        let c = ExecutorCore::with_store(
+            CoreParams {
+                max_speculation: 4,
+                fallback_distance: 2,
+                retained_records: 2,
+                deploy_lifespan: 50,
+                max_unattested: DEFAULT_MAX_UNATTESTED,
+            },
+            Box::new(UnreadableOutcomes(MemoryRecordStore::new(
+                h("g"),
+                h("r0"),
+                Retention::LastBlocks(2),
+            ))),
+        );
+        assert_eq!(c.execution_fact(b"d1", &h("g")), ExecutionFact::Unsettled);
+        assert_eq!(core().execution_fact(b"d1", &h("g")), ExecutionFact::NotRun);
     }
 
     #[test]
