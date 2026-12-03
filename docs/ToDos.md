@@ -170,7 +170,7 @@ tasks:
     status: in_progress
     claimed_by: claude-session-d376e13c
     claimed_at: 2026-12-03T17:40:00Z
-    progress: "Pinned SI main d822d7c2f7b37964dac38b3c37029e3bcf3b6623 at both pin sites. The protocol 7 soak gate change and the cleanup re-verification remain."
+    progress: "Pinned SI main d822d7c2f7b37964dac38b3c37029e3bcf3b6623 at both pin sites. merge-recovery-soak.yml runs the ca-item and ca-release preflight and capacity at protocol 7, and a workflow invariant keeps daily and weekend soaks on protocol 1. The cleanup re-verification and the maintainer signature remain."
     acceptance:
       - "`just repin-system-integration <sha>` pins the TASK-033-2 main SHA at every pin site."
       - "merge-recovery-soak.yml sets F1R3FLY_PROTOCOL_VERSION=7 and reads the protocol 7 preflight and capacity files for the ca-item and ca-release gates only. Daily and weekend soaks of dev and master stay on protocol 1."

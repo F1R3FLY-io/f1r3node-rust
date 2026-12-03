@@ -462,7 +462,12 @@ finalizer_body = finalizer.dig("steps", 0, "run").to_s
 puts "full integration preflight is missing" unless preflight
 puts "full integration preflight must skip canaries" unless preflight&.dig("if").to_s.include?("canary != 'true'")
 puts "full integration preflight must use the bounded driver" unless preflight&.dig("run").to_s.include?("run-integration-preflight.sh")
-puts "full integration preflight must use the harness-owned suite profile" unless preflight&.dig("env", "PREFLIGHT_PROFILE_FILE").to_s.end_with?("/system-integration/integration-tests/test/full-suite.txt")
+protocol_7_gate = "(needs.schedule_gate.outputs.gate == 'ca-item' || needs.schedule_gate.outputs.gate == 'ca-release')"
+gate_profile = "${{ github.workspace }}/system-integration/integration-tests/test/${{ #{protocol_7_gate} && 'protocol-7-suite.txt' || 'full-suite.txt' }}"
+gate_protocol = "${{ #{protocol_7_gate} && '7' || '' }}"
+puts "full integration preflight must use the harness-owned suite profile" unless preflight&.dig("env", "PREFLIGHT_PROFILE_FILE").to_s == gate_profile
+puts "only the ca-item and ca-release gate preflights run at protocol 7" unless preflight&.dig("env", "F1R3FLY_PROTOCOL_VERSION").to_s == gate_protocol
+puts "only the ca-item and ca-release gate capacity runs use protocol 7" unless steps.find { |step| step["id"] == "capacity" }&.dig("env", "F1R3FLY_PROTOCOL_VERSION").to_s == gate_protocol
 puts "full integration preflight must subtract its elapsed time from the soak" unless preflight&.dig("run").to_s.include?("DURATION_SECONDS - elapsed")
 puts "preflight-only runs still enforce a soak reserve" unless preflight&.dig("run").to_s.include?('[ "$PREFLIGHT_ONLY" != "true" ] && [ "$remaining" -lt 3600 ]')
 puts "preflight-only pytest does not use the absolute window" unless preflight&.dig("run").to_s.include?("PREFLIGHT_END_EPOCH - started - 600")

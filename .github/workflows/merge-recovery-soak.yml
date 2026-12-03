@@ -2266,7 +2266,8 @@ jobs:
           F1R3FLY_NODE_DEFAULTS_CONF: ${{ github.workspace }}/node-under-test/node/src/main/resources/defaults.conf
           SYSTEM_INTEGRATION_DIR: ${{ github.workspace }}/system-integration
           NODE_REPO_DIR: ${{ github.workspace }}/node-under-test
-          PREFLIGHT_PROFILE_FILE: ${{ github.workspace }}/system-integration/integration-tests/test/full-suite.txt
+          PREFLIGHT_PROFILE_FILE: ${{ github.workspace }}/system-integration/integration-tests/test/${{ (needs.schedule_gate.outputs.gate == 'ca-item' || needs.schedule_gate.outputs.gate == 'ca-release') && 'protocol-7-suite.txt' || 'full-suite.txt' }}
+          F1R3FLY_PROTOCOL_VERSION: ${{ (needs.schedule_gate.outputs.gate == 'ca-item' || needs.schedule_gate.outputs.gate == 'ca-release') && '7' || '' }}
           PREFLIGHT_OUTPUT_DIR: /tmp/merge-recovery-soak/preflight
           PREFLIGHT_PROVIDER: docker
           PREFLIGHT_TIMEOUT_SECONDS: "10800"
@@ -2373,6 +2374,7 @@ jobs:
         env:
           F1R3FLY_NODE_IMAGE: ${{ env.DOCKER_IMAGE_NAME }}:latest
           F1R3FLY_NODE_DEFAULTS_CONF: ${{ github.workspace }}/node-under-test/node/src/main/resources/defaults.conf
+          F1R3FLY_PROTOCOL_VERSION: ${{ (needs.schedule_gate.outputs.gate == 'ca-item' || needs.schedule_gate.outputs.gate == 'ca-release') && '7' || '' }}
           CAPACITY_WORKLOAD: mix
           CAPACITY_RESUBMIT: "1"
           CAPACITY_RATES: "2,4,8,16,32"
