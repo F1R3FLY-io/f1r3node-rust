@@ -78,7 +78,7 @@ Genesis creates the first block containing:
 - Initial validator bonds (from `bonds.txt`)
 - Initial wallet balances (from `wallets.txt`)
 - Shard parameters in the proof-of-stake contract (section 10 lists them)
-- The protocol version (`protocol-version`). A new genesis uses protocol 7 by default. Section 10 lists the versions.
+- The protocol version (`protocol-version`). A new genesis uses protocol 1 by default until the FIP approval of protocol 7. Section 10 lists the versions.
 - System contracts (PoS, vault, registry)
 
 **Why this matters**: These shard parameters are on-chain values. Every node adopts them at startup, whatever its local configuration says. No method changes them on a running shard, so a change requires a new genesis (new network).
@@ -592,8 +592,8 @@ A genesis contract that returns the earlier five-field tuple is incompatible wit
 
 | Version | Meaning | Activation | Status |
 |---|---|---|---|
-| 7 | Cost-accounted protocol: order then execute, the shard resource policy, and the D-04, D-08, and D-10 positions. The default for a new genesis | Fresh genesis after FIP approval | Ratified 2026-09-16 ([D-01](./design/decision-ledger/01-protocol-version-authority.md)). Before 2026-11-20, `ca-canary` named this protocol 6 (`PROTOCOL_V6`) |
-| 1 | The protocol before cost accounting | Existing shards only | Supported for shards that started with it |
+| 7 | Cost-accounted protocol: order then execute, the shard resource policy, and the D-04, D-08, and D-10 positions | Fresh genesis after FIP approval | Ratified 2026-09-16 ([D-01](./design/decision-ledger/01-protocol-version-authority.md)). FIP approval pending in the activation row `PROTOCOL_V7_ACTIVATION`: until then, a genesis needs `allow-pending-protocol = true` and makes a test shard. Before 2026-11-20, `ca-canary` named this protocol 6 (`PROTOCOL_V6`) |
+| 1 | The protocol before cost accounting | Existing shards, and a new genesis by default until the FIP approval of protocol 7 | Supported |
 
 The **accounting authority version** is 8. It versions the node accounting module, not the Casper protocol. The constant `ACCOUNTING_AUTHORITY_VERSION` holds it, and the status API reports it as `accountingAuthorityVersion` beside the protocol version of the shard (`casperProtocolVersion`). The two numbers change independently.
 

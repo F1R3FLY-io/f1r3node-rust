@@ -682,9 +682,10 @@ impl OnChainCasperState {
 }
 
 /// Protocol version of a new genesis. A running node stamps and judges
-/// blocks with the version of its approved block. Changes only with a
-/// coordinated protocol upgrade.
-pub const CASPER_PROTOCOL_VERSION: i64 = crate::rust::v6::resource_policy::PROTOCOL_V7;
+/// blocks with the version of its approved block. Protocol 7 becomes the
+/// default when its activation row records the FIP approval.
+pub const CASPER_PROTOCOL_VERSION: i64 =
+    crate::rust::v6::resource_policy::default_genesis_protocol();
 
 #[derive(Debug, Clone)]
 pub struct CasperShardConf {

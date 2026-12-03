@@ -16,6 +16,41 @@ pub const DEFAULT_DEMAND_CAP: i64 = ((DEFAULT_BLOCK_RECORD_BYTES as u64
 pub const PROTOCOL_V1: i64 = 1;
 pub const PROTOCOL_V7: i64 = 7;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivationApproval {
+    Pending,
+    Approved {
+        date: &'static str,
+        record: &'static str,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProtocolActivation {
+    pub version: i64,
+    pub mode: &'static str,
+    pub approval: ActivationApproval,
+}
+
+pub const PROTOCOL_V7_ACTIVATION: ProtocolActivation = ProtocolActivation {
+    version: PROTOCOL_V7,
+    mode: "fresh genesis after FIP approval",
+    approval: ActivationApproval::Pending,
+};
+
+pub const fn activation_pending(version: i64) -> bool {
+    version == PROTOCOL_V7_ACTIVATION.version
+        && matches!(PROTOCOL_V7_ACTIVATION.approval, ActivationApproval::Pending)
+}
+
+pub const fn default_genesis_protocol() -> i64 {
+    if activation_pending(PROTOCOL_V7) {
+        PROTOCOL_V1
+    } else {
+        PROTOCOL_V7
+    }
+}
+
 pub fn check_protocol_version(version: i64) -> Result<(), String> {
     match version {
         PROTOCOL_V1 | PROTOCOL_V7 => Ok(()),
@@ -185,6 +220,16 @@ mod tests {
         assert_eq!(limits.demand_cap, 11);
         assert_eq!(limits.max_record_bytes, 1024);
         assert_eq!(Limits::default().max_records, DEFAULT_BLOCK_RECORDS);
+    }
+
+    #[test]
+    fn protocol_7_awaits_fip_approval_and_protocol_1_stays_the_default() {
+        assert_eq!(PROTOCOL_V7_ACTIVATION.version, PROTOCOL_V7);
+        assert_eq!(PROTOCOL_V7_ACTIVATION.approval, ActivationApproval::Pending);
+        assert!(activation_pending(PROTOCOL_V7));
+        assert!(!activation_pending(PROTOCOL_V1));
+        assert_eq!(default_genesis_protocol(), PROTOCOL_V1);
+        assert_eq!(crate::rust::casper::CASPER_PROTOCOL_VERSION, PROTOCOL_V1);
     }
 
     #[test]

@@ -594,6 +594,7 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
             native_token_symbol: "F1R3".to_string(),
             native_token_decimals: 8,
             protocol_version: casper::rust::casper_conf::default_protocol_version(),
+            allow_pending_protocol: false,
         },
         genesis_ceremony: GenesisCeremony {
             required_signatures: 0,

@@ -264,7 +264,8 @@ Activation from state (section 8) gives V1 to V3 directly. Activation at a final
 This branch applies D-01 on `ca-canary`. It changes no ratified rule.
 
 - **Protocol 7 is the cost-accounted protocol.** On `ca-canary`, the cost-accounting code named this protocol 6 (`PROTOCOL_V6 = 6`). The branch renames the constant to `PROTOCOL_V7 = 7`. The finality check (`ALinPolicy`) then halts on protocol 7 and raises an alarm on other versions.
-- **A new genesis uses protocol 7 by default.** `CASPER_PROTOCOL_VERSION` and the `protocol-version` default change from 1 to 7. A shard that started with protocol 1 keeps protocol 1.
+- **Protocol 7 activates after FIP approval.** The activation row `PROTOCOL_V7_ACTIVATION` in `resource_policy.rs` records the approval as pending. Until the approval, `CASPER_PROTOCOL_VERSION` and the `protocol-version` default stay 1. A node that creates or approves a protocol 7 genesis must set `allow-pending-protocol = true`, and its startup logs a warning. A joining node is not gated.
+- **The activation PR.** After the FIP approval, one PR records the date and the FIP in the row, sets the default to 7, and removes the opt-in. A shard that started with protocol 1 keeps protocol 1.
 - **The fresh-genesis rule stays.** Protocol 7 starts only through a fresh genesis, so the D-01 rule and this design agree. A parameter change replaces a value inside one protocol version, so it needs no fresh genesis. But the change path itself is a validity rule. If the production genesis does not include the selected path, the path needs a later protocol version and one more fresh genesis.
 - **Accounting authority version 8.** The constant `ACCOUNTING_AUTHORITY_VERSION = 8` belongs to the accounting module. It is independent of the protocol version. The status API reports it as `accountingAuthorityVersion` beside `casperProtocolVersion`.
 - **`ca-release`.** The change reaches `ca-release` through the normal promotion from `ca-canary`.

@@ -21,7 +21,7 @@ mkdir -p "$data/genesis"
 echo "$validator_pk 1000" > "$data/genesis/bonds.txt"
 echo "$payer_address,$supply" > "$data/genesis/wallets.txt"
 sed -e "s#run-local/data/standalone#$data#g" "$root/run-local/conf/standalone.conf" |
-    awk '{ print } /pos-multi-sig-quorum = 1/ { print "    protocol-version = 7" }' > "$work/standalone-v6.conf"
+    awk '{ print } /pos-multi-sig-quorum = 1/ { print "    protocol-version = 7"; print "    allow-pending-protocol = true" }' > "$work/standalone-v6.conf"
 
 "$node" run -s --config-file="$work/standalone-v6.conf" \
     --validator-private-key="$validator_sk" --host=localhost --no-upnp > "$work/node.log" 2>&1 &
