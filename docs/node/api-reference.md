@@ -149,7 +149,9 @@ curl http://localhost:40403/api/status
   "deployLifespan": 300,
   "maxUserDeploysPerBlock": 128,
   "maxParentDepth": 25,
-  "maxPhloLimit": 20000000
+  "maxPhloLimit": 20000000,
+  "casperProtocolVersion": 7,
+  "accountingAuthorityVersion": 8
 }
 ```
 
@@ -176,7 +178,9 @@ curl http://localhost:40403/api/status
 | `deployLifespan` | int/null | Blocks a deploy stays includable after its `validAfterBlockNumber`. `null` until casper is up |
 | `maxUserDeploysPerBlock` | int/null | Most user deploys one block carries. `null` until casper is up |
 | `maxParentDepth` | int/null | How far below the tip a block may cite, in blocks. `null` until casper is up |
-| `maxPhloLimit` | int/null | Largest `phloLimit` a deploy may declare, the chain-adopted cap. `null` until casper is up |
+| `maxPhloLimit` | int/null | Largest `phloLimit` a deploy may declare, the chain-adopted cap. On protocol 7, the value is the smaller of that cap and the block demand cap of the shard resource policy. `null` until casper is up |
+| `casperProtocolVersion` | int/null | Casper protocol version of the shard, from its approved block. 7 is the cost-accounted protocol. `null` until casper is up |
+| `accountingAuthorityVersion` | int | Version of the node accounting module (8). It is independent of the protocol version |
 
 The values from `latestBlockNumber` to `maxParentDepth` let a deploy client, such as a
 [deploy queue](deploy-queue.md), choose `validAfterBlockNumber` and pace its deploys.
@@ -495,6 +499,26 @@ answers `Rejected`.
 | `400` | Signature is not valid hex (`invalid_hash`) |
 | `500` | Node-side failure |
 
+**Protocol 7.** The v6 executor runs each deploy in the canonical order, and the node gives each status from that execution.
+The block that carries the deploy can be at any position in the DAG, a side parent of a merge included.
+
+| `state` | Condition at protocol 7 |
+|---------|-------------------------|
+| `Finalized` | A canonical record at or below the verdict basis ran the deploy and the deploy completed. The node does not wait for the contestability bound. |
+| `Failed` | A canonical record at or below the verdict basis ran the deploy, the deploy did not complete, and the basis is past the contestability bound. The outcomes are `UserFailure`, `Exhausted`, `Conflicted` and `Overdrawn`. The signature cannot run again. |
+| `Expired` | The basis is past the contestability bound, and no canonical record ran the deploy. |
+| `Pending` | Every other case. This includes a basis that the executor has not fixed and a run in a record above the basis. It also includes an executor outcome that the node cannot read. |
+
+The [contestability bounds](../rev-stacks/decisions/FX-17.md#contestability-bounds) use the height of the floor of the node's adopted last finalized block (LFB).
+
+#### Waiting for a verdict when progress stops
+
+A deploy can stay `Pending` indefinitely if the verdict basis stops before the deploy meets a terminal rule. A client can set a deadline for its poll or watch. The deadline ends the client's wait and leaves the deploy status unchanged. The client can query the same signature later.
+
+Clients can compare `latestBlockNumber` and `lastFinalizedBlockNumber` across [node status responses](#get-apistatus) to report the progress that node observes. These fields give the next block number and the LFB height, respectively. The verdict basis can be below the LFB. Unchanged values show that this node observed no progress in those heights.
+
+`expirationTimestamp` controls admission and block validation. The verdict rules use finalized heights and deploy facts.
+
 #### `POST /api/deploy-finalization-status`
 
 Send the saved signed JSON used for [deploy submission](#post-apideploy).
@@ -503,8 +527,9 @@ If the lifecycle register has a record for the signature, the node returns that 
 Otherwise, the node uses the floor of its adopted last finalized block as the verdict basis.
 
 An unknown deploy can return `Expired` when the floor height exceeds
-`validAfterBlockNumber + deployLifespan + maxParentDepth + 256`. The additional 256 blocks
-allow for floor lag on the merge path. The carrier index must also cover the first possible carrier height.
+`validAfterBlockNumber + deployLifespan + maxParentDepth + 256`, with signed 64-bit saturating addition.
+The additional 256 blocks allow for floor lag on the merge path.
+The carrier index must also cover the first possible carrier height.
 It must show that the signature is absent at every indexed height. An indexed carrier awaiting validation keeps the status `Pending`.
 
 The status stays `Pending` at or below the bound and when contestability is unlimited.
@@ -728,6 +753,12 @@ curl -X POST http://localhost:40453/api/explore-deploy-by-block-hash \
 
 Query data at a Rholang name in a specific block's post-state.
 
+At protocol 1, the node reads the state only when a deploy log in the block touches the name. Otherwise it returns no data.
+
+At protocol 7, the node reads the block's state for every name. A protocol 7 block's pre-state and post-state are both its proposer's attested root.
+That root has the effects of deploys at or below the attested canonical position, and not the effects of the block's own deploys.
+To read a deploy's result, wait for `Finalized` from the [deploy finalization status](#get-apideploy-finalization-statusdeploy_sig_hex). Then read at the last finalized block, and read again while the answer is empty.
+
 **Request body:**
 
 | Field | Type | Required | Description |
@@ -787,6 +818,7 @@ curl "http://localhost:40453/reporting/trace?blockHash=3bfdf56f...&forceReplay=f
 | `404` | Specified block not found (`block_not_found`) |
 | `422` | The block carries a deploy whose phlo limit is above `maxPhloLimit`, so it is not replayed. Genesis is exempt |
 | `500` | Node-side failure (`replay_failure`, `kv_store_error`, `lock_error`, `unknown_error`) |
+| `501` | The block is a protocol 7 block other than genesis. A protocol 7 block does not execute its own deploys: a later block applies them, so the node has no replay report for the block. The node does not retry the report |
 
 ---
 
@@ -1085,7 +1117,7 @@ curl -X POST http://localhost:40405/api/propose
 | `exploratoryDeploy` | `ExploratoryDeployQuery` | `ExploratoryDeployResponse` | Execute Rholang read-only. No block created, no phlo consumed. Returns result `Par`s, block context, and cost. Readonly only |
 | `bondStatus` | `BondStatusQuery` | `BondStatusResponse` | Check if a public key is bonded. Validates that the key is a 65-byte uncompressed secp256k1 point; returns error on invalid input. HTTP: `GET /api/bond-status/{pubkey}` |
 | `previewPrivateNames` | `PrivateNamePreviewQuery` | `PrivateNamePreviewResponse` | Generate unforgeable names from deployer key + timestamp + validAfterBlockNumber. Allows clients to compute signatures over names before deploying. Max 1024 names |
-| `getEventByHash` | `ReportQuery` | `EventInfoResponse` | Get full block execution trace — every COMM/produce/consume event per deploy and system deploy. Takes block hash + `forceReplay` flag. Used for debugging and auditing |
+| `getEventByHash` | `ReportQuery` | `EventInfoResponse` | Get full block execution trace — every COMM/produce/consume event per deploy and system deploy, from block hash + `forceReplay` flag. Used for debugging and auditing. A protocol 7 block other than genesis has no report, so the reply is the `error` arm (HTTP `501`) |
 | `visualizeDag` | `VisualizeDagQuery` | `stream VisualizeBlocksResponse` | DAG visualization in DOT format. Takes depth + startBlockNumber + showJustificationLines |
 | `machineVerifiableDag` | `MachineVerifyQuery` | `MachineVerifyResponse` | Machine-parseable DAG representation |
 | `status` | `google.protobuf.Empty` | `StatusResponse` | Node status — version, address, peers, network, native token metadata, LFB number, isValidator, isReadOnly, isReady, epoch |

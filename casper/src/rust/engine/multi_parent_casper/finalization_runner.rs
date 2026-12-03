@@ -510,6 +510,9 @@ fn settle_blocking(
             ctx.shard_conf.deploy_lifespan,
             ctx.citability_horizon(),
             memo,
+            ctx.v6.as_deref().map(|engine| {
+                engine as &dyn crate::rust::finality::deploy_lifecycle::ExecutionFacts
+            }),
         ),
         Err(CasperError::BlockNotHeld(missing, _)) => {
             tracing::warn!(
@@ -987,7 +990,7 @@ pub enum ALinPolicy {
 
 impl ALinPolicy {
     pub fn for_protocol(casper_version: i64) -> Self {
-        if casper_version == crate::rust::v6::resource_policy::PROTOCOL_V6 {
+        if casper_version == crate::rust::v6::resource_policy::PROTOCOL_V7 {
             ALinPolicy::Halt
         } else {
             ALinPolicy::Alarm

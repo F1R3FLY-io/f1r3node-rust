@@ -1368,7 +1368,7 @@ impl BlockAPI {
         use_pre_state_hash: bool,
     ) -> ApiErr<Option<DataWithBlockInfo>> {
         // TODO: Scala For Produce it doesn't make sense to have multiple names
-        if BlockAPI::is_listening_name_reduced(block, &[sorted_listening_name.clone()]) {
+        if BlockAPI::reads_state_at(block, &[sorted_listening_name.clone()]) {
             let state_hash = if use_pre_state_hash {
                 proto_util::pre_state_hash(block)
             } else {
@@ -1393,7 +1393,7 @@ impl BlockAPI {
         sorted_listening_names: &[Par],
         block: &BlockMessage,
     ) -> ApiErr<Option<ContinuationsWithBlockInfo>> {
-        if Self::is_listening_name_reduced(block, sorted_listening_names) {
+        if Self::reads_state_at(block, sorted_listening_names) {
             let state_hash = proto_util::post_state_hash(block);
 
             let continuations = runtime_manager
@@ -1418,6 +1418,10 @@ impl BlockAPI {
         } else {
             Ok(None)
         }
+    }
+
+    fn reads_state_at(block: &BlockMessage, sorted_listening_names: &[Par]) -> bool {
+        block.body.v6.is_some() || Self::is_listening_name_reduced(block, sorted_listening_names)
     }
 
     fn is_listening_name_reduced(block: &BlockMessage, sorted_listening_name: &[Par]) -> bool {
@@ -3053,5 +3057,36 @@ mod tests {
 
         let bare = eyre::eyre!("bare prose error without a typed root cause");
         assert!(!eyre_chain_has_missing_node(&bare));
+    }
+
+    #[test]
+    fn a_protocol_7_block_reads_state_for_any_name_and_a_protocol_1_block_needs_its_log() {
+        use models::rust::casper::protocol::casper_message::V6Body;
+        let name = models::rust::utils::new_gint_par(7, Vec::new(), false);
+        let mut block = models::rust::block_implicits::get_random_block(
+            Some(9),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(Vec::new()),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(
+            !super::BlockAPI::reads_state_at(&block, &[name.clone()]),
+            "a protocol 1 block whose log does not touch the name gives no data"
+        );
+        block.body.v6 = Some(V6Body::default());
+        assert!(
+            super::BlockAPI::reads_state_at(&block, &[name]),
+            "a protocol 7 block carries no deploy log, so its attested root is read"
+        );
     }
 }

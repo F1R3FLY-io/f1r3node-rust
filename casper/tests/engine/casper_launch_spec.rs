@@ -144,7 +144,9 @@ fn approved_block_requests(fixture: &TestFixture) -> Vec<PeerNode> {
 
 #[tokio::test]
 async fn a_node_that_is_its_own_bootstrap_resumes_without_probing_itself() {
-    let fixture = TestFixture::new().await;
+    use casper::rust::v6::resource_policy::PROTOCOL_V1;
+
+    let fixture = TestFixture::at_protocol(Some(PROTOCOL_V1)).await;
     stored_approved_block(&fixture);
     let mut rp_conf = fixture.rp_conf_ask.clone();
     rp_conf.bootstrap = Some(PeerNode {
@@ -167,14 +169,92 @@ async fn a_node_that_is_its_own_bootstrap_resumes_without_probing_itself() {
         matches!(outcome, Ok(Ok(()))),
         "launch did not resume within 60 s: {outcome:?}"
     );
-    assert!(
-        engine_cell.get().await.with_casper().is_some(),
-        "the resumed node is Running"
-    );
+    let casper = engine_cell
+        .get()
+        .await
+        .with_casper()
+        .expect("the resumed node is Running");
+    assert_eq!(casper.casper_shard_conf().casper_version, PROTOCOL_V1);
+    assert!(casper.v6_engine().is_none());
     assert!(
         approved_block_requests(&fixture).is_empty(),
         "the node sent an ApprovedBlockRequest to itself"
     );
+}
+
+#[tokio::test]
+async fn a_protocol_7_node_takes_its_deploy_limits_from_the_resource_policy() {
+    use casper::rust::v6::resource_policy::{
+        DEFAULT_DEMAND_CAP, DEFAULT_MAX_ENVELOPES, PROTOCOL_V7,
+    };
+
+    let fixture = TestFixture::at_protocol(Some(PROTOCOL_V7)).await;
+    stored_approved_block(&fixture);
+    let mut rp_conf = fixture.rp_conf_ask.clone();
+    rp_conf.bootstrap = Some(PeerNode {
+        id: rp_conf.local.id.clone(),
+        endpoint: Endpoint::new("rnode.bootstrap".to_string(), 40400, 40404),
+    });
+    fixture.transport_layer.reset();
+    fixture.transport_layer.set_responses(|_peer, _protocol| {
+        Err(CommError::PeerUnavailable(
+            "TCP connection failed".to_string(),
+        ))
+    });
+    let engine_cell = Arc::new(EngineCell::init());
+    let launch = launcher(&fixture, rp_conf, engine_cell.clone());
+
+    tokio::time::pause();
+    let outcome = tokio::time::timeout(Duration::from_secs(60), launch.launch()).await;
+    assert!(
+        matches!(outcome, Ok(Ok(()))),
+        "launch did not resume within 60 s: {outcome:?}"
+    );
+    let engine = engine_cell.get().await;
+    let casper = engine.with_casper().expect("the resumed node is Running");
+    assert_eq!(casper.casper_shard_conf().casper_version, PROTOCOL_V7);
+    assert!(casper.v6_engine().is_some());
+    assert_eq!(
+        casper.casper_shard_conf().max_phlo_limit,
+        DEFAULT_DEMAND_CAP
+    );
+    assert_ne!(
+        fixture.casper_shard_conf.max_user_deploys_per_block as usize,
+        DEFAULT_MAX_ENVELOPES
+    );
+    assert_eq!(
+        casper.casper_shard_conf().max_user_deploys_per_block as usize,
+        DEFAULT_MAX_ENVELOPES
+    );
+}
+
+#[tokio::test]
+async fn a_node_refuses_a_protocol_6_approved_block() {
+    let fixture = TestFixture::at_protocol(Some(6)).await;
+    stored_approved_block(&fixture);
+    let mut rp_conf = fixture.rp_conf_ask.clone();
+    rp_conf.bootstrap = Some(PeerNode {
+        id: rp_conf.local.id.clone(),
+        endpoint: Endpoint::new("rnode.bootstrap".to_string(), 40400, 40404),
+    });
+    fixture.transport_layer.reset();
+    fixture.transport_layer.set_responses(|_peer, _protocol| {
+        Err(CommError::PeerUnavailable(
+            "TCP connection failed".to_string(),
+        ))
+    });
+    let engine_cell = Arc::new(EngineCell::init());
+    let launch = launcher(&fixture, rp_conf, engine_cell.clone());
+
+    tokio::time::pause();
+    let outcome = tokio::time::timeout(Duration::from_secs(60), launch.launch()).await;
+    let err = match outcome {
+        Ok(Err(err)) => err.to_string(),
+        other => panic!("launch must refuse a protocol 6 approved block, got {other:?}"),
+    };
+    assert!(err.contains("protocol 6 is not supported"), "{err}");
+    assert!(err.contains("fresh genesis"), "{err}");
+    assert!(engine_cell.get().await.with_casper().is_none());
 }
 
 #[tokio::test]

@@ -487,6 +487,9 @@ pub struct GenesisBlockData {
 
     #[serde(rename = "protocol-version", default = "default_protocol_version")]
     pub protocol_version: i64,
+
+    #[serde(rename = "allow-pending-protocol", default)]
+    pub allow_pending_protocol: bool,
 }
 
 pub fn default_protocol_version() -> i64 { crate::rust::casper::CASPER_PROTOCOL_VERSION }
@@ -774,6 +777,7 @@ mod native_token_validation_tests {
             native_token_symbol: "F1R3".into(),
             native_token_decimals: 8,
             protocol_version: default_protocol_version(),
+            allow_pending_protocol: false,
         }
     }
 

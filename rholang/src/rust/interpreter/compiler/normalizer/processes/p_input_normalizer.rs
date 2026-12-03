@@ -50,12 +50,13 @@ pub fn normalize_p_input<'ast>(
         let Some(first_bind) = receipt.first() else {
             continue;
         };
-        let first_kind = std::mem::discriminant(first_bind);
-        if receipt
-            .iter()
-            .skip(1)
-            .any(|bind| std::mem::discriminant(bind) != first_kind)
-        {
+        let kind = |bind: &Bind| match bind {
+            Bind::Linear { .. } | Bind::Signed { .. } => 0u8,
+            Bind::Repeated { .. } => 1,
+            Bind::Peek { .. } => 2,
+        };
+        let first_kind = kind(first_bind);
+        if receipt.iter().skip(1).any(|bind| kind(bind) != first_kind) {
             return Err(InterpreterError::MixedJoinBindKinds { source_span });
         }
     }

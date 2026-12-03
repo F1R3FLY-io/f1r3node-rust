@@ -83,6 +83,14 @@ impl ReportingCasper for RhoReporterCasper {
         use crate::rust::genesis::genesis::Genesis;
         use crate::rust::util::proto_util;
 
+        if let Some(version) =
+            crate::rust::api::block_report_api::unreportable_protocol(block, is_genesis)
+        {
+            return Err(format!(
+                "a protocol {version} block does not execute its own deploys, so it has no replay report"
+            ));
+        }
+
         let _replay_permit = self
             .replay_lock
             .acquire_reporting()
