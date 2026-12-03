@@ -11,6 +11,8 @@ mkdir -p "$WORK/repo/formal/rocq/cold_store_compression/theories"
 printf 'proof fixture\n' > "$WORK/repo/formal/rocq/cold_store_compression/theories/MainTheorem.v"
 printf 'project fixture\n' > "$WORK/repo/formal/rocq/cold_store_compression/_CoqProject"
 printf 'fixture\n' > "$WORK/repo/Cargo.toml"
+mkdir -p "$WORK/repo/formal/rocq/chain_quarantine/theories"
+printf 'proof fixture\n' > "$WORK/repo/formal/rocq/chain_quarantine/theories/MainTheorem.v"
 cp "$WORK/repo/.github/workflows/slashing-tests.yml" "$WORK/workflow.yml"
 cat > "$WORK/bin/git" <<'SH'
 #!/usr/bin/env bash
@@ -28,7 +30,12 @@ case "$1" in
                 printf '%s\n' .github/workflows/slashing-tests.yml scripts/ci/check-formal-gate.sh scripts/ci/test-check-formal-gate.sh Cargo.toml
                 if [[ " $* " == *' formal/rocq/cold_store_compression '* ]]; then
                     printf '%s\n' formal/rocq/cold_store_compression/_CoqProject formal/rocq/cold_store_compression/theories/MainTheorem.v
-                fi ;;
+                fi
+                for path in "$@"; do
+                    if [[ "$path" == formal/rocq/chain_quarantine ]]; then
+                        printf '%s\n' formal/rocq/chain_quarantine/theories/MainTheorem.v
+                    fi
+                done ;;
         esac ;;
     *) exit 2 ;;
 esac
@@ -72,6 +79,12 @@ for file in formal/rocq/cold_store_compression/_CoqProject formal/rocq/cold_stor
     reject bash "$GATE" verify receipts
     cp "$WORK/original-proof" "$file"
 done
+bash "$GATE" record rocq-build proof-drift
+printf 'changed proof\n' >> formal/rocq/chain_quarantine/theories/MainTheorem.v
+reject bash "$GATE" complete rocq-build proof-drift
+reject bash "$GATE" verify receipts
+printf 'proof fixture\n' > formal/rocq/chain_quarantine/theories/MainTheorem.v
+bash "$GATE" verify receipts
 reject env GITHUB_RUN_ATTEMPT=2 bash "$GATE" verify receipts
 reject env GITHUB_RUN_ID=124 bash "$GATE" verify receipts
 reject env GITHUB_EVENT_NAME=push bash "$GATE" verify receipts

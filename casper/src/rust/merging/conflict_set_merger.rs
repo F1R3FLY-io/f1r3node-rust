@@ -102,6 +102,23 @@ pub struct ResolvedConflicts<R: Clone + Eq + std::hash::Hash> {
     pub rejection_options_time: Duration,
 }
 
+pub fn split_late_dependents<R: Clone + Eq + std::hash::Hash>(
+    actual_set: &HashSet<R>,
+    late_set: &HashSet<R>,
+    depends: &impl Fn(&R, &R) -> bool,
+) -> (HashableSet<R>, HashableSet<R>) {
+    let mut rejected = HashableSet(HashSet::new());
+    let mut to_merge = HashableSet(HashSet::new());
+    for item in actual_set {
+        if late_set.iter().any(|late_item| depends(item, late_item)) {
+            rejected.0.insert(item.clone());
+        } else {
+            to_merge.0.insert(item.clone());
+        }
+    }
+    (rejected, to_merge)
+}
+
 /// Conflict detection and optimal rejection selection. Returns the set of
 /// chains to merge along with those rejected. Callers can adjust the result
 /// before calling `compute_merged_state`.
@@ -148,20 +165,8 @@ pub fn resolve_conflicts<R: Clone + Eq + std::hash::Hash + PartialOrd + Ord>(
     let late_set: HashSet<R> = late_seq.iter().cloned().collect();
 
     // Split the actual_set into branches without cross dependencies
-    let (rejected_as_dependents, merge_set): (HashableSet<R>, HashableSet<R>) = {
-        let mut rejected = HashableSet(HashSet::new());
-        let mut to_merge = HashableSet(HashSet::new());
-
-        for item in &actual_set {
-            if late_set.iter().any(|late_item| depends(item, late_item)) {
-                rejected.0.insert(item.clone());
-            } else {
-                to_merge.0.insert(item.clone());
-            }
-        }
-
-        (rejected, to_merge)
-    };
+    let (rejected_as_dependents, merge_set) =
+        split_late_dependents(&actual_set, &late_set, depends);
 
     // Group items in merge_set into branches whose elements are mutually
     // dependent.

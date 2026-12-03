@@ -9,7 +9,7 @@ F1r3fly uses **CBC Casper** (Correct-by-Construction Casper), a proof-of-stake c
 **Properties:**
 - **Multi-parent DAG** — each block can reference multiple parents (one per validator). Forks are merged, not discarded.
 - **Mathematical finality** — blocks are finalized when the clique oracle proves >2/3 of stake agrees and will never disagree. Deterministic, not probabilistic.
-- **Concurrent execution** — RSpace tuple space enables parallel deploy processing within blocks.
+- **Execution concurrency** — Rholang branches can run concurrently within one execution attempt. The current play and replay paths evaluate separate user deploys sequentially.
 
 **Pipeline:**
 1. Deploy arrives → pool
@@ -37,6 +37,8 @@ F1r3fly uses **CBC Casper** (Correct-by-Construction Casper), a proof-of-stake c
 ---
 
 ## Contents
+
+See [Execution and Resource Authorization](./execution-and-resource-authorization.md) for completion boundaries, validator workloads, concurrency levels, and PR #216 accounting conditions.
 
 - [1. Node Startup & Genesis](#1-node-startup--genesis)
 - [2. Block Proposal](#2-block-proposal)
@@ -143,6 +145,14 @@ Before building a block, the proposer verifies:
 **Why deterministic ordering?** All validators must select identical deploys for identical parent sets, or state hashes diverge and blocks get rejected.
 
 ### Step 4: Execute Deploys
+
+The current play path awaits each user deploy before it starts the next deploy. Parallel Rholang branches can overlap within that execution attempt.
+
+Evaluation completion can leave unmatched receives in RSpace. It does not establish application completion or finalization.
+
+The proposal budget can defer unexecuted deploys after an executed prefix. Replay checks the sequence that the block carries.
+
+See the [completion boundaries](./execution-and-resource-authorization.md#completion-boundaries) and [concurrency levels](./execution-and-resource-authorization.md#concurrency-levels).
 
 For each selected deploy:
 1. Execute Rholang via `RhoRuntime` (play runtime)
@@ -580,9 +590,12 @@ Operator config files are minimal overrides — HOCON's fallback semantics merge
 - `max-parent-depth`, `deploy-lifespan`, `min-phlo-price`, `epoch-length`, `max-phlo-limit` — baked into the PoS contract and exposed via its `getConsensusParameters` getter. Validity rules fork on these: parent spread, expiry, repeat-deploy, phlo floor, phlo cap, and the slash authorization and neglect epochs. Every node reads them back at casper construction and always adopts the on-chain values. If a value is absent or out of range, startup fails. No method changes them on a running shard.
 - `native-token-name`, `native-token-symbol`, `native-token-decimals` — baked into the `TokenMetadata` Rholang contract at `rho:system:tokenMetadata` with nonce `i64::MAX`, making them immutable via the registry's `insertSigned` protocol
 
-- `quarantine-length`, `bond-minimum`, `bond-maximum`, `number-of-active-validators` — macro parameters of the PoS contract. The contract enforces them in state.
+- `quarantine-length` — enforced by the PoS contract and returned as the sixth field of `getConsensusParameters`. Every node adopts it at Casper construction and reports it through `/api/epoch`. The standalone `getQuarantineLength` getter remains available.
+- `bond-minimum`, `bond-maximum`, `number-of-active-validators` — macro parameters of the PoS contract. The contract enforces them in state.
 
 Changing any of these requires a new genesis (new network).
+The six-field `getConsensusParameters` contract also requires regenerated genesis.
+A genesis contract that returns the earlier five-field tuple is incompatible with this decoder and fails startup.
 
 **Node-local settings that validity reads.** Two settings are local but change block validity, so every validator must set the same value:
 - `max-number-of-parents` — `Validate::parents` returns `InvalidParents` for a block with more parents.
