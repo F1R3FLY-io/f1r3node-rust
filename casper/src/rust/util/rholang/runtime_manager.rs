@@ -18,6 +18,7 @@ use models::rust::casper::protocol::casper_message::{
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
+use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::merging::rholang_merging_logic::{
@@ -643,12 +644,15 @@ impl RuntimeManager {
         Ok(runtime)
     }
 
-    pub async fn spawn_replay_runtime(&self) -> Result<RhoRuntimeImpl, CasperError> {
+    pub async fn spawn_replay_runtime(
+        &self,
+        root: &StateHash,
+    ) -> Result<RhoRuntimeImpl, CasperError> {
         let start = std::time::Instant::now();
         let new_replay_space = self
             .replay_space
-            .spawn()
-            .expect("Failed to spawn ReplayRSpace");
+            .spawn_at(&Blake2b256Hash::from_bytes_prost(root))
+            .map_err(InterpreterError::from)?;
 
         let runtime = rho_runtime::create_replay_rho_runtime(
             new_replay_space,
@@ -1036,7 +1040,7 @@ impl RuntimeManager {
                     tracing::info!("[CACHE] ReplayCache hit for sender seq={}", seq_num);
 
                     // Rig the replay runtime with cached event log
-                    let replay_runtime = self.spawn_replay_runtime().await?;
+                    let replay_runtime = self.spawn_replay_runtime(start_hash).await?;
                     let rspace_events: Vec<_> = entry
                         .event_log
                         .iter()
@@ -1062,7 +1066,7 @@ impl RuntimeManager {
         let _replay_permit = replay_permit
             .map_err(|error| CasperError::Other(format!("Replay semaphore closed: {}", error)))?;
         let invalid_blocks = invalid_blocks.unwrap_or_default();
-        let replay_runtime = self.spawn_replay_runtime().await?;
+        let replay_runtime = self.spawn_replay_runtime(start_hash).await?;
         let runtime_ops = RuntimeOps::new(replay_runtime);
         let mut replay_runtime_ops = ReplayRuntimeOps::new(runtime_ops);
 

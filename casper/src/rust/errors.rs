@@ -105,13 +105,23 @@ impl CasperError {
     /// verdict against whoever proposed the block being judged.
     pub fn is_availability(&self) -> bool {
         use rholang::rust::interpreter::errors::InterpreterError;
-        use rspace_plus_plus::rspace::errors::{HistoryError, RSpaceError, RootError};
+        use rspace_plus_plus::rspace::errors::{
+            HistoryError, RSpaceError, RadixTreeError, RootError,
+        };
 
         matches!(
             self,
             CasperError::BlockNotHeld(..)
                 | CasperError::InterpreterError(InterpreterError::RSpaceError(
                     RSpaceError::HistoryError(HistoryError::RootError(RootError::RootNotFound(_))),
+                ))
+                | CasperError::InterpreterError(InterpreterError::RSpaceError(
+                    RSpaceError::HistoryError(HistoryError::RadixTreeError(
+                        RadixTreeError::MissingNode { .. },
+                    )),
+                ))
+                | CasperError::InterpreterError(InterpreterError::RSpaceError(
+                    RSpaceError::RadixTreeError(RadixTreeError::MissingNode { .. }),
                 ))
         )
     }

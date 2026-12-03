@@ -820,7 +820,10 @@ where
         } => {
             result_assertion(&play_result);
 
-            let replay_runtime = runtime_manager.spawn_replay_runtime().await.unwrap();
+            let replay_runtime = runtime_manager
+                .spawn_replay_runtime(start_state)
+                .await
+                .unwrap();
             {
                 replay_runtime
                     .set_block_data(BlockData {
