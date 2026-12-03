@@ -7,7 +7,7 @@ use std::sync::Arc;
 use shared::rust::ByteVector;
 use shared::rust::store::key_value_store::KeyValueStore;
 
-use crate::rspace::errors::HistoryError;
+use crate::rspace::errors::{HistoryError, RadixTreeError};
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::history::history::{History, StagedHistory};
 use crate::rspace::history::history_action::{HistoryAction, HistoryActionTrait};
@@ -108,7 +108,12 @@ impl History for RadixHistory {
 
     fn reset(&self, root: &Blake2b256Hash) -> Result<Box<dyn History>, HistoryError> {
         let imple = RadixTreeImpl::new(self.store.clone());
-        let node = imple.load_node(root.bytes(), Some(true))?;
+        let node = match imple.load_node(root.bytes(), None) {
+            Err(RadixTreeError::MissingNode { .. }) if root == &Self::empty_root_node_hash() => {
+                empty_node()
+            }
+            result => result?,
+        };
 
         Ok(Box::new(RadixHistory {
             root_hash: root.clone(),
