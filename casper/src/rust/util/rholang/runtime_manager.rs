@@ -647,12 +647,16 @@ impl RuntimeManager {
     pub async fn spawn_replay_runtime(
         &self,
         root: &StateHash,
+        is_genesis: bool,
     ) -> Result<RhoRuntimeImpl, CasperError> {
         let start = std::time::Instant::now();
-        let new_replay_space = self
-            .replay_space
-            .spawn_at(&Blake2b256Hash::from_bytes_prost(root))
-            .map_err(InterpreterError::from)?;
+        let new_replay_space = if is_genesis {
+            self.replay_space.spawn()
+        } else {
+            self.replay_space
+                .spawn_at(&Blake2b256Hash::from_bytes_prost(root))
+        }
+        .map_err(InterpreterError::from)?;
 
         let runtime = rho_runtime::create_replay_rho_runtime(
             new_replay_space,
@@ -1040,7 +1044,7 @@ impl RuntimeManager {
                     tracing::info!("[CACHE] ReplayCache hit for sender seq={}", seq_num);
 
                     // Rig the replay runtime with cached event log
-                    let replay_runtime = self.spawn_replay_runtime(start_hash).await?;
+                    let replay_runtime = self.spawn_replay_runtime(start_hash, is_genesis).await?;
                     let rspace_events: Vec<_> = entry
                         .event_log
                         .iter()
@@ -1066,7 +1070,7 @@ impl RuntimeManager {
         let _replay_permit = replay_permit
             .map_err(|error| CasperError::Other(format!("Replay semaphore closed: {}", error)))?;
         let invalid_blocks = invalid_blocks.unwrap_or_default();
-        let replay_runtime = self.spawn_replay_runtime(start_hash).await?;
+        let replay_runtime = self.spawn_replay_runtime(start_hash, is_genesis).await?;
         let runtime_ops = RuntimeOps::new(replay_runtime);
         let mut replay_runtime_ops = ReplayRuntimeOps::new(runtime_ops);
 

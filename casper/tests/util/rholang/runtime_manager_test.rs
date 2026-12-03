@@ -821,7 +821,7 @@ where
             result_assertion(&play_result);
 
             let replay_runtime = runtime_manager
-                .spawn_replay_runtime(start_state)
+                .spawn_replay_runtime(start_state, false)
                 .await
                 .unwrap();
             {
