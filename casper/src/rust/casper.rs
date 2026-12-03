@@ -175,6 +175,19 @@ pub trait Casper {
         deploy: Signed<DeployData>,
     ) -> Result<Either<DeployError, DeployId>, CasperError>;
 
+    fn deploy_with_owner(
+        &self,
+        deploy: Signed<DeployData>,
+        owner: Option<[u8; 32]>,
+    ) -> Result<Either<DeployError, DeployId>, CasperError> {
+        if owner.is_some() {
+            return Err(CasperError::Other(
+                "Admission ownership is unavailable".into(),
+            ));
+        }
+        self.deploy(deploy)
+    }
+
     async fn estimator(
         &self,
         dag: &mut KeyValueDagRepresentation,
@@ -254,6 +267,16 @@ pub trait MultiParentCasper: Casper + Send + Sync {
 
     fn rejected_deploy_buffer_contains_sig(&self, _sig: &[u8]) -> Result<bool, CasperError> {
         Ok(false)
+    }
+
+    fn evict_owned_deploy(
+        &self,
+        _sig: &[u8],
+        _owner: [u8; 32],
+    ) -> Result<MempoolEviction, CasperError> {
+        Err(CasperError::Other(
+            "Admission ownership is unavailable".into(),
+        ))
     }
 
     fn evict_pending_deploy(&self, _sig: &[u8]) -> Result<MempoolEviction, CasperError> {

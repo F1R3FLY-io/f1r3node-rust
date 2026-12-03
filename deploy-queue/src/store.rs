@@ -1,7 +1,11 @@
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 
+use heed::byteorder::BigEndian;
+use heed::types::{SerdeBincode, U64};
 use heed::EnvOpenOptions;
+use serde::{Deserialize, Serialize};
 use shared::rust::blocking::in_blocking;
 use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
 use shared::rust::store::lmdb_key_value_store::LmdbKeyValueStore;
@@ -49,6 +53,33 @@ pub struct QueueStore {
     kv: LmdbKeyValueStore,
     payloads: LmdbKeyValueStore,
     evictions: LmdbKeyValueStore,
+    journal: Journal,
+    admissions: heed::Database<heed::types::Bytes, SerdeBincode<MonitorAdmission>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    Accepted,
+    PhloLimitRejected,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeployEvent {
+    pub sequence: u64,
+    pub ip: IpAddr,
+    pub deploy_id: String,
+    pub accepted_at_ms: i64,
+    pub kind: EventKind,
+}
+
+const JOURNAL_CAPACITY: u64 = 65_536;
+type Journal = heed::Database<U64<BigEndian>, SerdeBincode<DeployEvent>>;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct MonitorAdmission {
+    pub proof: [u8; 32],
+    pub phlo_refused_at_ms: Option<i64>,
 }
 
 /// One batch of changes, written in one transaction.
@@ -60,6 +91,8 @@ pub struct Batch<'a> {
     pub removed_payloads: &'a [Sig],
     pub(crate) evictions: Vec<(&'a Sig, &'a Eviction)>,
     pub(crate) removed_evictions: &'a [Sig],
+    pub(crate) events: &'a [DeployEvent],
+    pub(crate) admission_updates: Vec<(&'a Sig, Option<&'a MonitorAdmission>)>,
 }
 
 impl QueueStore {
@@ -67,7 +100,7 @@ impl QueueStore {
         std::fs::create_dir_all(dir)?;
         let mut options = EnvOpenOptions::new();
         options.map_size(MAP_SIZE);
-        options.max_dbs(4);
+        options.max_dbs(6);
         // SAFETY: the queue is the only process that opens this directory,
         // and it opens it once.
         let env = Arc::new(unsafe { options.open(dir)? });
@@ -96,8 +129,12 @@ impl QueueStore {
                 })
             }
         }
+        let journal = env.create_database(&mut wtxn, Some("activity_journal"))?;
+        let admissions = env.create_database(&mut wtxn, Some("monitor_admissions"))?;
         wtxn.commit()?;
         Ok(Self {
+            journal,
+            admissions,
             kv: LmdbKeyValueStore::new(env.clone(), records),
             payloads: LmdbKeyValueStore::new(env.clone(), payloads),
             evictions: LmdbKeyValueStore::new(env, evictions),
@@ -138,9 +175,54 @@ impl QueueStore {
             for (sig, bytes) in &evictions {
                 self.evictions.db.put(&mut writer, sig, bytes)?;
             }
+            if !batch.events.is_empty() {
+                let mut last = self.journal.last(&writer)?.map_or(0, |(seq, _)| seq);
+                for event in batch.events {
+                    last = last
+                        .checked_add(1)
+                        .ok_or_else(|| std::io::Error::other("journal sequence exhausted"))?;
+                    let row = DeployEvent {
+                        sequence: last,
+                        ..event.clone()
+                    };
+                    self.journal.put(&mut writer, &last, &row)?;
+                    if last > JOURNAL_CAPACITY {
+                        self.journal
+                            .delete(&mut writer, &(last - JOURNAL_CAPACITY))?;
+                    }
+                }
+            }
+            for &(sig, entry) in &batch.admission_updates {
+                if let Some(entry) = entry {
+                    self.admissions.put(&mut writer, sig, entry)?;
+                } else {
+                    self.admissions.delete(&mut writer, sig)?;
+                }
+            }
             writer.commit()?;
             Ok(())
         })
+    }
+
+    pub fn events_after(&self, after: u64) -> Result<Vec<DeployEvent>, StoreError> {
+        let txn = self.kv.env.read_txn()?;
+        let bounds = (std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded);
+        let rows = self.journal.range(&txn, &bounds)?;
+        rows.take(512)
+            .map(|r| r.map(|(_, event)| event).map_err(Into::into))
+            .collect()
+    }
+
+    pub(crate) fn load_admissions(
+        &self,
+    ) -> Result<std::collections::HashMap<Sig, MonitorAdmission>, StoreError> {
+        let txn = self.kv.env.read_txn()?;
+        let rows = self.admissions.iter(&txn)?;
+        rows.map(|row| {
+            row.map(|(sig, entry)| (sig.to_vec(), entry))
+                .map_err(Into::into)
+        })
+        .collect()
     }
 
     /// The signed deploy stored for `sig`, if it is still held.
@@ -202,6 +284,44 @@ mod tests {
             decided_at_height: None,
             detail: None,
         }
+    }
+
+    #[test]
+    fn journal_pages_resume_after_restart_without_reusing_a_sequence() {
+        let dir = tempfile::tempdir().unwrap();
+        let event = DeployEvent {
+            sequence: 0,
+            ip: "127.0.0.2".parse().unwrap(),
+            deploy_id: "01".into(),
+            accepted_at_ms: 10,
+            kind: EventKind::Accepted,
+        };
+        {
+            let store = QueueStore::open(dir.path()).unwrap();
+            let events = vec![event.clone(); 513];
+            store
+                .commit(&Batch {
+                    events: &events,
+                    ..Batch::default()
+                })
+                .unwrap();
+            let first = store.events_after(0).unwrap();
+            assert_eq!(first.len(), 512);
+            assert_eq!(first[0].sequence, 1);
+            assert_eq!(first[511].sequence, 512);
+        }
+        let store = QueueStore::open(dir.path()).unwrap();
+        store
+            .commit(&Batch {
+                events: &[event],
+                ..Batch::default()
+            })
+            .unwrap();
+        let rows = store.events_after(512).unwrap();
+        assert_eq!(rows.iter().map(|row| row.sequence).collect::<Vec<_>>(), [
+            513, 514
+        ]);
+        assert!(store.events_after(u64::MAX).unwrap().is_empty());
     }
 
     #[test]

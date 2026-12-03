@@ -20,6 +20,7 @@ fn manager(dir: &Path) -> impl KeyValueStoreManager {
     let names = [
         DEPLOY_STORAGE_DB,
         DEPLOY_STORAGE_EVICTIONS_DB,
+        block_storage::rust::deploy::key_value_deploy_storage::DEPLOY_STORAGE_OWNERS_DB,
         DEPLOY_STORAGE_QUARANTINE_DB,
         DEPLOY_STORAGE_SEEDS_DB,
         REJECTED_DEPLOY_BUFFER_DB,
@@ -156,4 +157,72 @@ async fn pruning_visits_one_page_and_wraps_to_earlier_markers() {
     assert_eq!(pool.prune_local_evictions(10).unwrap(), 255); // The cutoff occupies one row.
     assert_eq!(pool.prune_local_evictions(10).unwrap(), 44);
     assert!(!pool.is_locally_evicted(&0u16.to_be_bytes()).unwrap());
+}
+
+#[tokio::test]
+async fn an_owned_eviction_matches_only_the_live_admission_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let candidate = deploy(7, 42);
+    let sig = candidate.sig.to_vec();
+    let owner = [1; 32];
+    let other = [2; 32];
+    {
+        let mut manager = manager(dir.path());
+        let pool = KeyValueDeployStorage::new_with_evictions(&mut manager)
+            .await
+            .unwrap();
+        let prepared = pool.prepare_checked(&candidate).unwrap();
+        let before = pool.inspect_sig(&sig).unwrap();
+        assert_eq!(
+            pool.add_prepared_with_owner(
+                &prepared,
+                &before,
+                DeployPoolLimits::default(),
+                Some(owner)
+            )
+            .unwrap(),
+            PreparedInsertResult::Inserted
+        );
+        let duplicate = pool.inspect_sig(&sig).unwrap();
+        assert_eq!(
+            pool.add_prepared_with_owner(
+                &prepared,
+                &duplicate,
+                DeployPoolLimits::default(),
+                Some(other)
+            )
+            .unwrap(),
+            PreparedInsertResult::AlreadyPresent
+        );
+        assert_eq!(
+            pool.evict_with_owner(&sig, Some(other)).unwrap(),
+            MempoolEviction::OwnershipMismatch
+        );
+        assert!(pool.contains_sig(&sig).unwrap());
+    }
+    let mut manager = manager(dir.path());
+    let pool = KeyValueDeployStorage::new_with_evictions(&mut manager)
+        .await
+        .unwrap();
+    assert_eq!(
+        pool.evict_with_owner(&sig, Some(owner)).unwrap(),
+        MempoolEviction::Removed
+    );
+    assert_eq!(
+        pool.evict_with_owner(&sig, Some(other)).unwrap(),
+        MempoolEviction::OwnershipMismatch
+    );
+    assert_eq!(
+        pool.evict_with_owner(&sig, Some(owner)).unwrap(),
+        MempoolEviction::AlreadyEvicted
+    );
+
+    let independent = deploy(8, 42);
+    pool.add(vec![independent.clone()]).unwrap();
+    assert_eq!(
+        pool.evict_with_owner(&independent.sig, Some(owner))
+            .unwrap(),
+        MempoolEviction::OwnershipMismatch
+    );
+    assert!(pool.contains_sig(&independent.sig).unwrap());
 }

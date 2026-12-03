@@ -109,11 +109,12 @@ impl DeployService for QueueGrpc {
         &self,
         request: Request<DeployDataProto>,
     ) -> Result<Response<DeployResponse>, Status> {
+        let peer = request.remote_addr().map(|addr| addr.ip());
         let deploy = match DeployData::from_proto(request.into_inner()) {
             Ok(deploy) => deploy,
             Err(message) => return deploy_error(message),
         };
-        match self.engine.intake(deploy).await {
+        match self.engine.intake_from(deploy, peer).await {
             Ok(sig) => Ok(Response::new(DeployResponse {
                 message: Some(deploy_response::Message::Result(format!(
                     "Success!\nDeployId is: {}",

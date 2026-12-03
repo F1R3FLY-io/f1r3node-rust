@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crypto::rust::signatures::signed::Signed;
@@ -19,7 +20,9 @@ use crate::node::{
 use crate::record::{
     decode_deploy, encode_deploy, DeployView, Eviction, QueueRecord, QueueState, Sig,
 };
-use crate::store::{Batch, QueueStore, StoreError, PAYLOAD_BUDGET};
+use crate::store::{
+    Batch, DeployEvent, EventKind, MonitorAdmission, QueueStore, StoreError, PAYLOAD_BUDGET,
+};
 
 const RETRY_FLOOR: Duration = Duration::from_secs(1);
 const RETRY_CEILING: Duration = Duration::from_secs(30);
@@ -114,6 +117,7 @@ impl FinalityHold {
 
 pub enum Command {
     Intake {
+        peer: Option<IpAddr>,
         deploy: Signed<DeployData>,
         reply: oneshot::Sender<Result<Sig, IntakeError>>,
     },
@@ -136,7 +140,7 @@ pub enum Command {
     Evict {
         sig: Sig,
         reason: String,
-        reply: oneshot::Sender<EvictionOutcome>,
+        reply: oneshot::Sender<(EvictionOutcome, Option<[u8; 32]>)>,
     },
     Connected(ChainSnapshot),
     Disconnected,
@@ -176,9 +180,21 @@ impl EngineHandle {
     }
 
     pub async fn intake(&self, deploy: Signed<DeployData>) -> Result<Sig, IntakeError> {
-        self.ask(|reply| Command::Intake { deploy, reply })
-            .await
-            .map_err(|_| IntakeError::Stopped)?
+        self.intake_from(deploy, None).await
+    }
+
+    pub async fn intake_from(
+        &self,
+        deploy: Signed<DeployData>,
+        peer: Option<IpAddr>,
+    ) -> Result<Sig, IntakeError> {
+        self.ask(|reply| Command::Intake {
+            deploy,
+            peer,
+            reply,
+        })
+        .await
+        .map_err(|_| IntakeError::Stopped)?
     }
 
     pub async fn status(&self, sig: Sig) -> Result<Option<DeployView>, EngineStopped> {
@@ -207,6 +223,16 @@ impl EngineHandle {
     }
 
     pub async fn evict(&self, sig: Sig, reason: String) -> Result<EvictionOutcome, EngineStopped> {
+        self.evict_with_receipt(sig, reason)
+            .await
+            .map(|result| result.0)
+    }
+
+    pub async fn evict_with_receipt(
+        &self,
+        sig: Sig,
+        reason: String,
+    ) -> Result<(EvictionOutcome, Option<[u8; 32]>), EngineStopped> {
         self.ask(|reply| Command::Evict { sig, reason, reply })
             .await
     }
@@ -275,6 +301,10 @@ struct CreatedSample {
 /// before the change behind it is committed.
 pub struct Engine {
     store: QueueStore,
+    monitor_activity: bool,
+    admissions: HashMap<Sig, MonitorAdmission>,
+    admission_updates: HashSet<Sig>,
+    journal_events: Vec<DeployEvent>,
     node: NodeHttp,
     commands: mpsc::Sender<Command>,
     records: HashMap<Sig, QueueRecord>,
@@ -378,6 +408,10 @@ impl Engine {
             "deploy queue loaded its store"
         );
         let mut engine = Self {
+            admissions: store.load_admissions()?,
+            monitor_activity: false,
+            admission_updates: HashSet::new(),
+            journal_events: Vec::new(),
             store,
             node,
             commands,
@@ -458,12 +492,16 @@ impl Engine {
         }
     }
 
+    pub fn enable_monitor_activity(&mut self) { self.monitor_activity = true; }
+
     /// Commits every change since the last commit, then answers, broadcasts
     /// and sends what waited for it.
     fn commit(&mut self) -> Result<(), StoreError> {
         if !self.dirty.is_empty()
             || !self.removed.is_empty()
             || !self.dropped_payloads.is_empty()
+            || !self.journal_events.is_empty()
+            || !self.admission_updates.is_empty()
             || !self.dirty_evictions.is_empty()
             || !self.removed_evictions.is_empty()
         {
@@ -490,6 +528,12 @@ impl Engine {
                     .map(|sig| (sig, &self.evictions[sig]))
                     .collect(),
                 removed_evictions: &self.removed_evictions,
+                events: &self.journal_events,
+                admission_updates: self
+                    .admission_updates
+                    .iter()
+                    .map(|sig| (sig, self.admissions.get(sig)))
+                    .collect(),
             };
             if let Err(e) = self.store.commit(&batch) {
                 for (reply, _) in self.intake_replies.drain(..) {
@@ -497,6 +541,8 @@ impl Engine {
                 }
                 return Err(e);
             }
+            self.journal_events.clear();
+            self.admission_updates.clear();
             self.dirty.clear();
             self.removed.clear();
             self.new_payloads.clear();
@@ -521,13 +567,24 @@ impl Engine {
 
     fn handle(&mut self, command: Command) -> Result<(), StoreError> {
         match command {
-            Command::Intake { deploy, reply } => {
-                let result = self.intake(deploy)?;
+            Command::Intake {
+                deploy,
+                peer,
+                reply,
+            } => {
+                let result = self.intake(deploy, peer.filter(|_| self.monitor_activity))?;
                 count_intake(&result);
                 self.intake_replies.push((reply, result));
             }
             Command::Status { sig, reply } => {
-                let view = self.records.get(&sig).map(QueueRecord::view);
+                let view = self.records.get(&sig).map(|record| {
+                    let mut view = record.view();
+                    view.phlo_refused_at_ms = self
+                        .admissions
+                        .get(&sig)
+                        .and_then(|entry| entry.phlo_refused_at_ms);
+                    view
+                });
                 self.after_commit(move || {
                     let _ = reply.send(view);
                 });
@@ -563,8 +620,13 @@ impl Engine {
             }
             Command::Evict { sig, reason, reply } => {
                 let outcome = self.evict(&sig, reason);
+                let proof = self
+                    .admissions
+                    .get(&sig)
+                    .filter(|_| outcome == EvictionOutcome::RetriesStopped)
+                    .map(|entry| entry.proof);
                 self.after_commit(move || {
-                    let _ = reply.send(outcome);
+                    let _ = reply.send((outcome, proof));
                 });
                 self.release()?;
             }
@@ -669,6 +731,7 @@ impl Engine {
     fn intake(
         &mut self,
         deploy: Signed<DeployData>,
+        peer: Option<IpAddr>,
     ) -> Result<Result<Sig, IntakeError>, StoreError> {
         let chain = match (&self.chain, self.connected) {
             (Some(chain), true) => chain.clone(),
@@ -699,6 +762,15 @@ impl Engine {
             ))));
         }
         if deploy.data.phlo_limit > shard.max_phlo_limit {
+            if let Some(ip) = peer {
+                self.journal_events.push(DeployEvent {
+                    sequence: 0,
+                    ip,
+                    deploy_id: hex::encode(&sig),
+                    accepted_at_ms: now_millis(),
+                    kind: EventKind::PhloLimitRejected,
+                });
+            }
             return Ok(Err(IntakeError::IllegalArgument(format!(
                 "Phlo limit {} is greater than maximum limit {}.",
                 deploy.data.phlo_limit, shard.max_phlo_limit
@@ -813,6 +885,20 @@ impl Engine {
         }
 
         let record = QueueRecord::new(&deploy, payload.len() as u64, self.next_sequence, now_ms);
+        if let Some(ip) = peer {
+            self.journal_events.push(DeployEvent {
+                sequence: 0,
+                ip,
+                deploy_id: hex::encode(&sig),
+                accepted_at_ms: now_ms,
+                kind: EventKind::Accepted,
+            });
+            self.admissions.insert(sig.clone(), MonitorAdmission {
+                proof: rand::random(),
+                phlo_refused_at_ms: None,
+            });
+            self.admission_updates.insert(sig.clone());
+        }
         self.payload_bytes += record.payload_bytes;
         self.new_payloads.insert(sig.clone(), payload);
         self.next_sequence += 1;
@@ -1013,6 +1099,12 @@ impl Engine {
                 self.decide(&sig, QueueState::Expired, None, Some(message));
             }
             SubmitOutcome::Rejected { kind, message } => {
+                if kind == "phlo_limit_above_cap" {
+                    if let Some(entry) = self.admissions.get_mut(&sig) {
+                        entry.phlo_refused_at_ms = Some(now_millis());
+                        self.admission_updates.insert(sig.clone());
+                    }
+                }
                 tracing::warn!(
                     target: "deploy_queue::engine",
                     sig = %hex::encode(&sig),
@@ -1264,12 +1356,13 @@ impl Engine {
     fn spawn_submit(&mut self, sig: Sig, request: DeployRequest) {
         let node = self.node.clone();
         let commands = self.commands.clone();
+        let proof = self.admissions.get(&sig).map(|entry| entry.proof);
         self.effects.push(Box::new(move |records| {
             if !records.contains_key(&sig) {
                 return;
             }
             tokio::spawn(async move {
-                let outcome = node.submit(&request).await;
+                let outcome = node.submit_with_receipt(&request, proof).await;
                 // The engine stopping ends the process; the outcome has no reader.
                 let _ = commands.send(Command::Submitted { sig, outcome }).await;
             });
@@ -1403,6 +1496,8 @@ impl Engine {
             self.reindex(&sig, Some(IndexKeys::of(&record)), None);
             self.discount(record.state);
             self.dirty.remove(&sig);
+            self.admissions.remove(&sig);
+            self.admission_updates.insert(sig.clone());
             self.removed.push(sig);
         }
         Ok(())
@@ -1422,6 +1517,8 @@ impl Engine {
                 self.evictions.remove(&sig);
                 self.evicted_slots.remove(&sig);
                 self.dirty_evictions.remove(&sig);
+                self.admissions.remove(&sig);
+                self.admission_updates.insert(sig.clone());
                 self.removed_evictions.push(sig);
             }
         }

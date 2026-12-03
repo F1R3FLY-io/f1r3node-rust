@@ -37,6 +37,7 @@ pub(crate) async fn serve(
 fn router(api: Arc<dyn AdminWebApi + Send + Sync>) -> Router {
     Router::new()
         .route("/admin/deploys/{id}/evict", post(evict))
+        .route("/admin/deploys/{id}/evict-owned", post(evict_owned))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .with_state(api)
 }
@@ -61,8 +62,35 @@ async fn evict(
     Path(id): Path<String>,
     Json(request): Json<EvictRequest>,
 ) -> Result<(StatusCode, Json<EvictResponse>), StatusCode> {
+    apply_eviction(api, id, request.reason, None).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnedEvictRequest {
+    reason: String,
+    ownership_proof: String,
+}
+
+async fn evict_owned(
+    State(api): State<Arc<dyn AdminWebApi + Send + Sync>>,
+    Path(id): Path<String>,
+    Json(request): Json<OwnedEvictRequest>,
+) -> Result<(StatusCode, Json<EvictResponse>), StatusCode> {
+    let mut proof = [0; 32];
+    hex::decode_to_slice(request.ownership_proof, &mut proof)
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    apply_eviction(api, id, request.reason, Some(proof)).await
+}
+
+async fn apply_eviction(
+    api: Arc<dyn AdminWebApi + Send + Sync>,
+    id: String,
+    reason: String,
+    owner: Option<[u8; 32]>,
+) -> Result<(StatusCode, Json<EvictResponse>), StatusCode> {
     let id = id.strip_prefix("0x").unwrap_or(&id);
-    let reason = request.reason.trim();
+    let reason = reason.trim();
     if id.is_empty()
         || id.len() > MAX_SIGNATURE_HEX_BYTES
         || reason.is_empty()
@@ -71,17 +99,20 @@ async fn evict(
         return Err(StatusCode::BAD_REQUEST);
     }
     let sig = hex::decode(id).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let outcome = api
-        .evict_pending_deploy(sig)
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, "Mempool eviction failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let outcome = match owner {
+        Some(proof) => api.evict_owned_deploy(sig, proof).await,
+        None => api.evict_pending_deploy(sig).await,
+    }
+    .map_err(|error| {
+        tracing::error!(%error, "Mempool eviction failed");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?
+    .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let status = match outcome {
         MempoolEviction::Removed | MempoolEviction::AlreadyEvicted => StatusCode::OK,
-        MempoolEviction::AlreadyIncluded => StatusCode::CONFLICT,
+        MempoolEviction::AlreadyIncluded | MempoolEviction::OwnershipMismatch => {
+            StatusCode::CONFLICT
+        }
         MempoolEviction::NotFound => StatusCode::NOT_FOUND,
     };
     let may_already_be_in_flight = matches!(

@@ -43,6 +43,12 @@ struct Args {
         help = "Optional Unix socket for operator commands, in a private directory"
     )]
     admin_socket: Option<PathBuf>,
+    #[arg(
+        long,
+        requires = "admin_socket",
+        help = "Record transport peer IPs and enable monitor admission receipts"
+    )]
+    monitor_activity: bool,
 }
 
 #[tokio::main]
@@ -69,7 +75,10 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     let store = QueueStore::open(&args.data_dir)?;
 
     let (commands, command_receiver) = mpsc::channel(COMMAND_BUFFER);
-    let engine = Engine::new(store, node_http.clone(), commands.clone())?;
+    let mut engine = Engine::new(store.clone(), node_http.clone(), commands.clone())?;
+    if args.monitor_activity {
+        engine.enable_monitor_activity();
+    }
     let handle = EngineHandle::new(commands.clone());
     let admin = match args.admin_socket.as_deref() {
         Some(path) => Some(shared::rust::admin_socket::bind(path).await?),
@@ -79,7 +88,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     let admin_server = async move {
         match admin {
             Some((listener, _path)) => {
-                axum::serve(listener, admin::router(admin_handle))
+                axum::serve(listener, admin::router(admin_handle, store))
                     .with_graceful_shutdown(shutdown_signal())
                     .await
             }
@@ -108,7 +117,8 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
             engine: handle,
             node: node_http.clone(),
             metrics,
-        }),
+        })
+        .into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown_signal());
 

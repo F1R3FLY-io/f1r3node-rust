@@ -21,10 +21,12 @@ pub const REJECTED_DEPLOY_BUFFER_DB: &str = "rejected_deploy_buffer";
 pub const REJECTED_DEPLOY_BUFFER_QUARANTINE_DB: &str = "rejected_deploy_buffer_quarantine";
 pub const DEPLOY_STORAGE_SEEDS_DB: &str = "deploy_storage_seeds";
 pub const DEPLOY_STORAGE_EVICTIONS_DB: &str = "deploy_storage_evictions";
+pub const DEPLOY_STORAGE_OWNERS_DB: &str = "deploy_storage_admission_owners";
 const EVICTION_CUTOFF_KEY: &[u8] = b"";
 const EVICTION_PRUNE_BATCH: usize = 256;
 
 struct LocalEvictions {
+    owners: Arc<dyn KeyValueStore>,
     store: Arc<dyn KeyValueStore>,
     prune_after: parking_lot::Mutex<Option<Vec<u8>>>,
 }
@@ -172,6 +174,7 @@ pub enum PreparedInsertResult {
 pub enum MempoolEviction {
     Removed,
     AlreadyEvicted,
+    OwnershipMismatch,
     AlreadyIncluded,
     NotFound,
 }
@@ -213,12 +216,21 @@ impl KeyValueDeployStorage {
         let mut pool = Self::new(kvm).await?;
         pool.evictions = Some(Arc::new(LocalEvictions {
             store: kvm.store(DEPLOY_STORAGE_EVICTIONS_DB.to_owned()).await?,
+            owners: kvm.store(DEPLOY_STORAGE_OWNERS_DB.to_owned()).await?,
             prune_after: Default::default(),
         }));
         Ok(pool)
     }
 
     pub fn evict_local(&self, sig: &[u8]) -> Result<MempoolEviction, KvStoreError> {
+        self.evict_with_owner(sig, None)
+    }
+
+    pub fn evict_with_owner(
+        &self,
+        sig: &[u8],
+        owner: Option<[u8; 32]>,
+    ) -> Result<MempoolEviction, KvStoreError> {
         if sig.is_empty() {
             return Ok(MempoolEviction::NotFound);
         }
@@ -232,14 +244,23 @@ impl KeyValueDeployStorage {
             self.store.raw_store().clone(),
             evictions.store.clone(),
             self.seeds.clone(),
+            evictions.owners.clone(),
         ])?;
         let mut live_sizes = self.sizes()?;
         let sig = sig.to_vec();
         let key = self.store.encode_key(&sig)?;
         let outcome = tables.transaction(|txn| {
             let already_evicted = txn.get(MARKERS, &sig)?.is_some();
+            let live = txn.get(LIVE, &key)?;
+            if already_evicted || live.is_some() {
+                if let Some(owner) = owner {
+                    if txn.get(3, &key)?.as_deref() != Some(owner.as_slice()) {
+                        return Ok(MempoolEviction::OwnershipMismatch);
+                    }
+                }
+            }
             if !already_evicted {
-                let Some(bytes) = txn.get(LIVE, &key)? else {
+                let Some(bytes) = live else {
                     return Ok(MempoolEviction::NotFound);
                 };
                 let deploy = super::deploy_codec::decode(&bytes)?;
@@ -257,7 +278,10 @@ impl KeyValueDeployStorage {
                 MempoolEviction::Removed
             })
         })?;
-        if outcome != MempoolEviction::NotFound {
+        if matches!(
+            outcome,
+            MempoolEviction::Removed | MempoolEviction::AlreadyEvicted
+        ) {
             live_sizes.remove(&key);
             Self::publish(&live_sizes);
         }
@@ -287,13 +311,14 @@ impl KeyValueDeployStorage {
         // Serialize cutoff updates with checked inserts, without loading pool sizes.
         let _sizes = self.quarantine.sizes().lock();
         let mut after = evictions.prune_after.lock();
-        let group = AtomicStoreGroup::new(vec![evictions.store.clone()])?;
+        let group = AtomicStoreGroup::new(vec![evictions.store.clone(), evictions.owners.clone()])?;
         let (removed, next) = group.transaction(|txn| {
             let page = txn.scan_page(0, None, None, after.as_deref(), EVICTION_PRUNE_BATCH)?;
             let mut removed = 0;
             for (sig, height) in page.rows {
                 if !sig.is_empty() && decode_eviction_height(&height)? <= expired_through {
                     txn.delete(0, &sig)?;
+                    txn.delete(1, &self.store.encode_key(&sig)?)?;
                     removed += 1;
                 }
             }
@@ -488,7 +513,21 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
             .map(|(key, value)| (key.clone(), value.len() as u64))
             .collect();
         let mut sizes = self.sizes()?;
-        self.store.raw_store().put(records)?;
+        if let Some(evictions) = &self.evictions {
+            let group = AtomicStoreGroup::new(vec![
+                self.store.raw_store().clone(),
+                evictions.owners.clone(),
+            ])?;
+            group.transaction(|txn| {
+                for (key, value) in records {
+                    txn.delete(1, &key)?;
+                    txn.put(0, key, value)?;
+                }
+                Ok(())
+            })?;
+        } else {
+            self.store.raw_store().put(records)?;
+        }
         for (key, len) in sized {
             sizes.insert(key, len);
         }
@@ -504,10 +543,7 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         let inserted = {
             let mut sizes = self.sizes()?;
             let len = deploy.value.len() as u64;
-            let inserted = self
-                .store
-                .raw_store()
-                .put_one_if_absent(deploy.key.clone(), deploy.value)?;
+            let inserted = self.insert_with_owner(deploy.key.clone(), deploy.value, None)?;
             if inserted {
                 sizes.insert(deploy.key.clone(), len);
                 Self::publish(&sizes);
@@ -562,6 +598,48 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         snapshot: &DeployRecordSnapshot,
         limits: DeployPoolLimits,
     ) -> Result<PreparedInsertResult, KvStoreError> {
+        self.add_prepared_with_owner(deploy, snapshot, limits, None)
+    }
+
+    fn insert_with_owner(
+        &self,
+        key: Vec<u8>,
+        value: Vec<u8>,
+        owner: Option<[u8; 32]>,
+    ) -> Result<bool, KvStoreError> {
+        let Some(evictions) = &self.evictions else {
+            if owner.is_some() {
+                return Err(KvStoreError::InvalidArgument(
+                    "Admission ownership storage is unavailable".into(),
+                ));
+            }
+            return self.store.raw_store().put_one_if_absent(key, value);
+        };
+        let group = AtomicStoreGroup::new(vec![
+            self.store.raw_store().clone(),
+            evictions.owners.clone(),
+        ])?;
+        group.transaction(|txn| {
+            if txn.get(0, &key)?.is_some() {
+                return Ok(false);
+            }
+            if let Some(owner) = owner {
+                txn.put(1, key.clone(), owner.to_vec())?;
+            } else {
+                txn.delete(1, &key)?;
+            }
+            txn.put(0, key, value)?;
+            Ok(true)
+        })
+    }
+
+    pub fn add_prepared_with_owner(
+        &self,
+        deploy: &PreparedDeploy,
+        snapshot: &DeployRecordSnapshot,
+        limits: DeployPoolLimits,
+        owner: Option<[u8; 32]>,
+    ) -> Result<PreparedInsertResult, KvStoreError> {
         if deploy.key != snapshot.key {
             return Err(KvStoreError::InvalidArgument(
                 "Deploy snapshot belongs to a different signature".to_string(),
@@ -604,10 +682,7 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         if let Some(holder) = self.claim_seed(&deploy.seed, &deploy.sig)? {
             return Ok(PreparedInsertResult::SeedHeld(holder));
         }
-        let inserted = self
-            .store
-            .raw_store()
-            .put_one_if_absent(deploy.key.clone(), deploy.value.clone())?;
+        let inserted = self.insert_with_owner(deploy.key.clone(), deploy.value.clone(), owner)?;
         if !inserted {
             return Ok(PreparedInsertResult::Changed);
         }
@@ -644,7 +719,24 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
 
     fn delete_keys(&self, keys: Vec<BitVector>) -> Result<usize, KvStoreError> {
         let mut sizes = self.sizes()?;
-        let removed = self.store.raw_store().delete(keys.clone())?;
+        let removed = if let Some(evictions) = &self.evictions {
+            let group = AtomicStoreGroup::new(vec![
+                self.store.raw_store().clone(),
+                evictions.owners.clone(),
+            ])?;
+            group.transaction(|txn| {
+                let mut removed = 0;
+                for key in &keys {
+                    if txn.delete(0, key)? {
+                        txn.delete(1, key)?;
+                        removed += 1;
+                    }
+                }
+                Ok(removed)
+            })?
+        } else {
+            self.store.raw_store().delete(keys.clone())?
+        };
         for key in &keys {
             sizes.remove(key);
         }

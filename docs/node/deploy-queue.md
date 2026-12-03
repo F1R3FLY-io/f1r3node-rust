@@ -147,3 +147,11 @@ Eviction releases the queue's payload and stops it from scheduling new sends for
 in flight can still complete. The queue refuses the same signed ID with `deploy_evicted` during its validity
 window. Queue watchers receive an empty status on eviction. The validator remains the source for the deploy's
 chain status. A submitted deploy can keep a validator pool slot until inclusion, a definitive refusal, or expiry.
+
+### Monitor activity
+
+Add `--monitor-activity` alongside `--admin-socket` to record signed HTTP and gRPC submissions. The queue uses the transport peer IP. A shared gateway, NAT or Faucet can represent multiple users. Protect its address from bans until independent test submissions establish the attribution on each ingress route.
+
+The queue commits accepted deploy events together with their payloads. Its private `GET /admin/deploy-events?after=N` returns up to 512 rows in strictly increasing sequence order. Each row contains `sequence`, `ip`, `deploy_id`, `accepted_at_ms` and `kind`. The two event kinds are `accepted` and `phlo_limit_rejected`. The latter records an intake refusal after signature verification. The journal retains the latest 65,536 events. Consumers must detect a gap after downtime and select a new source identity when replacing the queue database.
+
+A monitored admission has a random 32-byte receipt. The queue sends it to the configured validator and returns it as `ownership_proof` on a private `retries_stopped` response, including retries. Use a private or TLS-protected upstream for submissions. The queue follows the same signed-deploy protocol. If the validator rejects a previously accepted deploy above its phlo cap, the queue status includes the decision time in `phlo_refused_at_ms` and a detail beginning with `phlo_limit_above_cap: `.

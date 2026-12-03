@@ -1082,6 +1082,9 @@ includes it still goes through normal validation.
 | `409` | `already_included` |
 | `503` | Casper is not ready |
 
+The same private socket accepts `POST /admin/deploys/{id}/evict-owned` with `reason` and `ownership_proof` (64 hexadecimal digits). The validator compares the receipt with the one persisted when the live deploy first entered its local pool. A duplicate submission preserves the original receipt. An unrelated receipt or an existing unowned admission returns HTTP 409 with `ownership_mismatch`. The operator can retry a successful removal with its original receipt. [Queue monitor contract](deploy-queue.md#monitor-activity)
+
+
 ---
 
 ## gRPC API
