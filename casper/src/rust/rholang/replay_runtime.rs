@@ -799,13 +799,22 @@ impl ReplayRuntimeOps {
             // A deploy whose evaluation failed is allowed to leave recorded COMM events
             // unconsumed: the rollback restores the hot store, event log and produce counter, but
             // not the replay-data multimap, so leftover entries are expected rather than a
-            // divergence. Matched on the variant — an earlier form compared rendered text and
-            // never fired, because the message renders "Unused COMM event" while the guard tested
-            // for a lowercase "unused".
+            // divergence. They belong to the rolled-back deploy, so they are discarded here rather
+            // than left for the block's checkpoint to find. Matched on the variant — an earlier
+            // form compared rendered text and never fired, because the message renders "Unused
+            // COMM event" while the guard tested for a lowercase "unused".
             Err(InterpreterError::RSpaceError(RSpaceError::UnusedCommEvent { .. }))
                 if !eval_successful =>
             {
-                Ok(())
+                self.runtime_ops
+                    .runtime
+                    .rig(Vec::new())
+                    .await
+                    .map_err(|err| {
+                        ReplayFailure::internal_error(format!(
+                            "Discarding a failed deploy's unused COMM events failed: {err}"
+                        ))
+                    })
             }
             Err(err @ InterpreterError::RSpaceError(RSpaceError::UnusedCommEvent { .. })) => {
                 Err(ReplayFailure::unused_comm_event(err.to_string()))

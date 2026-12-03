@@ -2098,6 +2098,49 @@ async fn joins_should_be_replayed_correctly() {
     .unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_deploys_unused_comm_events_do_not_reach_the_block_checkpoint() {
+    with_runtime_manager(
+        |runtime_manager, _genesis_context, genesis_block| async move {
+            let genesis_state =
+                Blake2b256Hash::from_bytes_prost(&genesis_block.body.state.post_state_hash);
+
+            let mut play = runtime_manager.spawn_runtime().await.unwrap();
+            play.reset(&genesis_state).await.unwrap();
+            let played = play
+                .evaluate(
+                    "new c in { c!(1) | for (_ <- c) { Nil } }",
+                    Cost::create(1_000_000, "play"),
+                    HashMap::new(),
+                    Blake2b512Random::create_from_bytes(&[0]),
+                )
+                .await
+                .unwrap();
+            assert!(played.errors.is_empty(), "{:?}", played.errors);
+            let log = play.take_event_log().await;
+
+            let mut replay = ReplayRuntimeOps::new_from_runtime(
+                runtime_manager.spawn_replay_runtime().await.unwrap(),
+            );
+            replay
+                .runtime_ops
+                .runtime
+                .reset(&genesis_state)
+                .await
+                .unwrap();
+            replay.runtime_ops.runtime.rig(log).await.unwrap();
+
+            replay
+                .check_replay_data_with_fix(false)
+                .await
+                .expect("a failed deploy may leave its recorded COMM events unconsumed");
+            replay.runtime_ops.runtime.create_checkpoint().await;
+        },
+    )
+    .await
+    .unwrap();
+}
+
 /// Reproduce ReplayCostMismatch with duplicate channel sends (bridge.rho pattern).
 ///
 /// Uses two independent RuntimeManagers sharing the same genesis RSpace scope.
@@ -2129,7 +2172,7 @@ async fn replay_on_independent_runtime_should_match_play_cost_for_duplicate_send
 
         let deploy = construct_deploy::source_deploy_now_full(
             bridge_rho.clone(),
-            None,
+            Some(BRIDGE_PHLO_LIMIT),
             None,
             None,
             None,
