@@ -126,7 +126,8 @@ pub const FILE_DESCRIPTOR_SET: &[u8] =
 // value) is one past the frame cap, and h2 asserts on out-of-range values,
 // resetting every connection. The shipped default escapes only because
 // defaults.conf's "16M" parses as SI 16,000,000. Clamp the frame size only;
-// the message size itself is enforced unclamped by the per-service codecs.
+// the message size is enforced by each service's decoder in
+// `acquire_internal_server` and `acquire_external_server`.
 const HTTP2_FRAME_SIZE_MIN: u32 = 1 << 14;
 const HTTP2_FRAME_SIZE_MAX: u32 = (1 << 24) - 1;
 
@@ -196,16 +197,21 @@ pub async fn acquire_internal_server(
     // Create adapter wrappers that implement the proto-generated server traits
     // Note: These adapters need to be implemented separately to bridge between
     // the trait-based service implementations and the proto-generated server traits
-    let repl_server = ReplServer::new(repl_grpc_service);
-    let lsp_server = LspServer::new(lsp_grpc_service);
-    let propose_server = ProposeServiceServer::new(propose_grpc_service);
+    let repl_server =
+        ReplServer::new(repl_grpc_service).max_decoding_message_size(max_message_size);
+    let lsp_server = LspServer::new(lsp_grpc_service).max_decoding_message_size(max_message_size);
+    let propose_server =
+        ProposeServiceServer::new(propose_grpc_service).max_decoding_message_size(max_message_size);
     let limiter = deploy_grpc_service.deploy_limiter().clone();
-    let deploy_server =
-        DeployIngressService::new(DeployServiceServer::new(deploy_grpc_service), limiter);
+    let deploy_server = DeployIngressService::new(
+        DeployServiceServer::new(deploy_grpc_service).max_decoding_message_size(max_message_size),
+        limiter,
+    );
 
     let reflection_service = tonic_reflection::server::Builder::configure()
         .register_encoded_file_descriptor_set(FILE_DESCRIPTOR_SET)
-        .build_v1()?;
+        .build_v1()?
+        .max_decoding_message_size(max_message_size);
 
     // Build the server router with all services
     let router = configure_server(
@@ -256,12 +262,15 @@ pub fn acquire_external_server(
     // Note: These adapters need to be implemented separately to bridge between
     // the trait-based service implementations and the proto-generated server traits
     let limiter = deploy_grpc_service.deploy_limiter().clone();
-    let deploy_server =
-        DeployIngressService::new(DeployServiceServer::new(deploy_grpc_service), limiter);
+    let deploy_server = DeployIngressService::new(
+        DeployServiceServer::new(deploy_grpc_service).max_decoding_message_size(max_message_size),
+        limiter,
+    );
 
     let reflection_service = tonic_reflection::server::Builder::configure()
         .register_encoded_file_descriptor_set(FILE_DESCRIPTOR_SET)
-        .build_v1()?;
+        .build_v1()?
+        .max_decoding_message_size(max_message_size);
 
     // Build the server router with all services
     let router = configure_server(
@@ -450,5 +459,157 @@ mod tests {
              ({} panic(s) across {CONNECTIONS} connections): {panics:#?}",
             panics.len(),
         );
+    }
+}
+
+#[cfg(test)]
+mod decoder_limits {
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use futures_util::Stream;
+    use models::casper::v1::deploy_service_client::DeployServiceClient;
+    use models::casper::v1::deploy_service_server::{DeployService, DeployServiceServer};
+    use models::casper::v1::{
+        BlockInfoResponse, BlockResponse, BondStatusResponse, ContinuationAtNameResponse,
+        DeployFinalizationStatusResponse, DeployResponse, EventInfoResponse,
+        ExploratoryDeployResponse, FindDeployResponse, IsFinalizedResponse,
+        LastFinalizedBlockResponse, MachineVerifyResponse, PendingDeploysResponse,
+        PrivateNamePreviewResponse, RhoDataResponse, StatusResponse, VisualizeBlocksResponse,
+    };
+    use models::casper::{
+        BlockQuery, BlocksQuery, BlocksQueryByHeight, BondStatusQuery, ContinuationAtNameQuery,
+        DataAtNameByBlockQuery, DeployDataProto, DeployFinalizationStatusQuery,
+        ExploratoryDeployQuery, FindDeployQuery, IsFinalizedQuery, LastFinalizedBlockQuery,
+        MachineVerifyQuery, PendingDeploysQuery, PrivateNamePreviewQuery, ReportQuery,
+        VisualizeDagQuery,
+    };
+    use tonic::transport::server::TcpIncoming;
+    use tonic::transport::Server;
+    use tonic::{Code, Request, Response, Status};
+
+    use super::{DeployIngressService, DeployRequestLimiter};
+
+    type TestStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
+
+    #[derive(Clone)]
+    struct DeployProbe {
+        calls: Arc<AtomicUsize>,
+    }
+
+    macro_rules! impl_deploy_probe {
+        (
+            unary { $( $unary_name:ident : $unary_request:ty => $unary_response:ty ),* $(,)? }
+            stream { $( $stream_name:ident : $stream_request:ty => $stream_type:ident ),* $(,)? }
+        ) => {
+            #[async_trait::async_trait]
+            impl DeployService for DeployProbe {
+                type visualizeDagStream = TestStream<VisualizeBlocksResponse>;
+                type showMainChainStream = TestStream<BlockInfoResponse>;
+                type getBlocksStream = TestStream<BlockInfoResponse>;
+                type getBlocksByHeightsStream = TestStream<BlockInfoResponse>;
+
+                async fn do_deploy(
+                    &self,
+                    _: Request<DeployDataProto>,
+                ) -> Result<Response<DeployResponse>, Status> {
+                    self.calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(Response::new(DeployResponse::default()))
+                }
+
+                $(
+                    async fn $unary_name(
+                        &self,
+                        _: Request<$unary_request>,
+                    ) -> Result<Response<$unary_response>, Status> {
+                        Err(Status::unimplemented(stringify!($unary_name)))
+                    }
+                )*
+
+                $(
+                    async fn $stream_name(
+                        &self,
+                        _: Request<$stream_request>,
+                    ) -> Result<Response<Self::$stream_type>, Status> {
+                        Err(Status::unimplemented(stringify!($stream_name)))
+                    }
+                )*
+            }
+        };
+    }
+
+    impl_deploy_probe! {
+        unary {
+            get_block: BlockQuery => BlockResponse,
+            machine_verifiable_dag: MachineVerifyQuery => MachineVerifyResponse,
+            get_data_at_name: DataAtNameByBlockQuery => RhoDataResponse,
+            listen_for_continuation_at_name: ContinuationAtNameQuery => ContinuationAtNameResponse,
+            find_deploy: FindDeployQuery => FindDeployResponse,
+            preview_private_names: PrivateNamePreviewQuery => PrivateNamePreviewResponse,
+            last_finalized_block: LastFinalizedBlockQuery => LastFinalizedBlockResponse,
+            is_finalized: IsFinalizedQuery => IsFinalizedResponse,
+            deploy_finalization_status: DeployFinalizationStatusQuery => DeployFinalizationStatusResponse,
+            get_pending_deploys: PendingDeploysQuery => PendingDeploysResponse,
+            bond_status: BondStatusQuery => BondStatusResponse,
+            exploratory_deploy: ExploratoryDeployQuery => ExploratoryDeployResponse,
+            get_event_by_hash: ReportQuery => EventInfoResponse,
+            status: () => StatusResponse,
+        }
+        stream {
+            visualize_dag: VisualizeDagQuery => visualizeDagStream,
+            show_main_chain: BlocksQuery => showMainChainStream,
+            get_blocks: BlocksQuery => getBlocksStream,
+            get_blocks_by_heights: BlocksQueryByHeight => getBlocksByHeightsStream,
+        }
+    }
+
+    #[tokio::test]
+    async fn deploy_decoder_rejects_oversized_protobuf_before_dispatch() {
+        const MAX_MESSAGE_SIZE: usize = 256;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let server = DeployIngressService::new(
+            DeployServiceServer::new(DeployProbe {
+                calls: Arc::clone(&calls),
+            })
+            .max_decoding_message_size(MAX_MESSAGE_SIZE),
+            DeployRequestLimiter::default(),
+        );
+
+        let incoming =
+            TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).expect("bind ephemeral port");
+        let addr = incoming.local_addr().expect("resolve bound address");
+        let server = tokio::spawn(
+            Server::builder()
+                .add_service(server)
+                .serve_with_incoming(incoming),
+        );
+
+        let mut client = DeployServiceClient::connect(format!("http://{addr}"))
+            .await
+            .expect("connect test client");
+
+        client
+            .do_deploy(DeployDataProto {
+                term: "@0!(0)".to_owned(),
+                ..DeployDataProto::default()
+            })
+            .await
+            .expect("under-limit request reaches handler");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let error = client
+            .do_deploy(DeployDataProto {
+                term: "x".repeat(MAX_MESSAGE_SIZE * 4),
+                ..DeployDataProto::default()
+            })
+            .await
+            .expect_err("over-limit request must be rejected by tonic");
+        assert_eq!(error.code(), Code::OutOfRange);
+        assert!(error.message().contains("decoded message length too large"));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        server.abort();
     }
 }
