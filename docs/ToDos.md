@@ -157,8 +157,9 @@ tasks:
       - "The channel file names the binary path and the commit."
   - id: TASK-033-2
     title: "system-integration: protocol 7 activation states and protocol 7 soak workloads"
-    status: in_progress
+    status: complete
     claimed_by: system-integration agent (feat/protocol-7-activation-states)
+    progress: "SI PR #221 merged into SI dev on 2026-12-03 and reached SI main through promotion PR #222 at d822d7c2f7b37964dac38b3c37029e3bcf3b6623."
     notes: "Work in the system-integration repository. The opt-in rewrite, the warning report, and the docs are in its working tree. The node side asked for a protocol 7 preflight profile and a protocol 7 capacity run."
     acceptance:
       - "With --protocol-version 7, the session config copies set allow-pending-protocol = true. Protocol 1 sessions are unchanged."
@@ -166,8 +167,10 @@ tasks:
       - "The change merges into system-integration main, and the channel file gives the full main SHA."
   - id: TASK-033-3
     title: "Repin system-integration and run the ca-* gate soaks at protocol 7"
-    status: blocked
-    blocked_by: [TASK-033-2]
+    status: in_progress
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-03T17:40:00Z
+    progress: "Pinned SI main d822d7c2f7b37964dac38b3c37029e3bcf3b6623 at both pin sites. The protocol 7 soak gate change and the cleanup re-verification remain."
     acceptance:
       - "`just repin-system-integration <sha>` pins the TASK-033-2 main SHA at every pin site."
       - "merge-recovery-soak.yml sets F1R3FLY_PROTOCOL_VERSION=7 and reads the protocol 7 preflight and capacity files for the ca-item and ca-release gates only. Daily and weekend soaks of dev and master stay on protocol 1."
