@@ -499,6 +499,18 @@ answers `Rejected`.
 | `400` | Signature is not valid hex (`invalid_hash`) |
 | `500` | Node-side failure |
 
+**Protocol 7.** The v6 executor runs each deploy in the canonical order, and the node gives each status from that execution.
+The block that carries the deploy can be at any position in the DAG, a side parent of a merge included.
+
+| `state` | Condition at protocol 7 |
+|---------|-------------------------|
+| `Finalized` | A canonical record at or below the verdict basis ran the deploy and the deploy completed. The node does not wait for the contestability bound. |
+| `Failed` | A canonical record at or below the verdict basis ran the deploy, the deploy did not complete, and the basis is past the contestability bound. The outcomes are `UserFailure`, `Exhausted`, `Conflicted` and `Overdrawn`. The signature cannot run again. |
+| `Expired` | The basis is past the contestability bound, and no canonical record ran the deploy. |
+| `Pending` | Every other case. This includes a basis that the executor has not fixed, and a run in a record above the basis. |
+
+After the carrier block finalizes, `Finalized` follows when the executor fixes the record and the basis reaches that record.
+
 #### `POST /api/deploy-finalization-status`
 
 Send the saved signed JSON used for [deploy submission](#post-apideploy).
