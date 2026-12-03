@@ -285,19 +285,6 @@ fn missing_data_of_leaves_of_several_kinds_in_a_root_is_requested() {
     assert_holds(&client, &state);
 }
 
-#[test]
-fn data_stored_by_a_checkpoint_counts_as_held() {
-    let (root, mut state) = state_of(&leaves(0..100));
-    state.data = state
-        .data
-        .into_iter()
-        .map(|(hash, data)| (bincode::serialize(&Blake2b256Hash::from_bytes(hash)).unwrap(), data))
-        .collect();
-    let client = stores(&state);
-    let traffic = sync(&stores(&state), &client, &[root]);
-    assert_eq!(traffic.requests, 0);
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 

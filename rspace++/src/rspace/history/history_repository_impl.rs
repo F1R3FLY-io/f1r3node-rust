@@ -505,14 +505,13 @@ where
         let serialized_cold_actions: Vec<(Vec<u8>, Vec<u8>)> = cold_actions
             .into_iter()
             .map(|(key, value)| {
-                let serialized_key = bincode::serialize(&key)
-                    .expect("History Respository Impl: Failed to serialize");
+                let key_bytes = key.bytes();
                 let serialized_value = bincode::serialize(&value)
                     .expect("History Respository Impl: Failed to serialize");
                 serialized_bytes = serialized_bytes
-                    .saturating_add(serialized_key.len() as u64)
+                    .saturating_add(key_bytes.len() as u64)
                     .saturating_add(serialized_value.len() as u64);
-                (serialized_key, serialized_value)
+                (key_bytes, serialized_value)
             })
             .collect();
         metrics::histogram!(HISTORY_CHECKPOINT_SERIALIZE_TIME_METRIC, "source" => HISTORY_RSPACE_METRICS_SOURCE)
