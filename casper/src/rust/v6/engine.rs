@@ -40,6 +40,7 @@ use crate::rust::blocks::proposer::propose_result::BlockCreatorResult;
 use crate::rust::blocks::proposer::proposer::DeploySelection;
 use crate::rust::casper::CasperSnapshot;
 use crate::rust::errors::CasperError;
+use crate::rust::finality::deploy_lifecycle::{ExecutionFact, ExecutionFacts};
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validator_identity::ValidatorIdentity;
@@ -232,6 +233,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         let engine = self.clone();
         tokio::spawn(async move {
             loop {
+                engine.retry_deferred_inclusion_checks();
                 loop {
                     match engine.tick().await {
                         Ok(true) => continue,
@@ -245,6 +247,18 @@ impl<R: ExecutionRecord> V6Engine<R> {
                 engine.wake.notified().await;
             }
         });
+    }
+
+    pub fn retry_deferred_inclusion_checks(&self) {
+        let dropped = self.core.lock().retry_deferred_inclusion_checks();
+        for check in dropped {
+            tracing::debug!(
+                target: "f1r3fly.v6",
+                block = %hex::encode(&check.block),
+                deferrals = check.deferrals,
+                "v6 inclusion check dropped: the block never reached the block store"
+            );
+        }
     }
 
     pub fn set_price_hook(&self, hook: Arc<dyn PriceHook>) { *self.price_hook.write() = hook; }
@@ -285,6 +299,10 @@ impl<R: ExecutionRecord> V6Engine<R> {
     }
 
     pub fn canonical_len(&self) -> usize { self.core.lock().canonical_len() }
+
+    pub fn execution_fact(&self, envelope: &[u8], basis: &BlockHash) -> ExecutionFact {
+        self.core.lock().execution_fact(envelope, basis)
+    }
 
     pub fn resident(&self) -> usize { self.core.lock().resident() }
 
@@ -403,8 +421,11 @@ impl<R: ExecutionRecord> V6Engine<R> {
         self.report_evidence();
     }
 
-    async fn check_inclusion(&self, check: InclusionCheck) -> Result<(), CasperError> {
-        let block = self.load(&check.block)?;
+    async fn check_inclusion(
+        &self,
+        check: InclusionCheck,
+        block: BlockMessage,
+    ) -> Result<(), CasperError> {
         let started = std::time::Instant::now();
         let screened = self
             .inclusion
@@ -693,8 +714,13 @@ impl<R: ExecutionRecord> V6Engine<R> {
         }
         let check = self.core.lock().next_inclusion_check();
         if let Some(check) = check {
-            self.check_inclusion(check).await?;
-            progressed = true;
+            match self.block_store.get(&check.block)? {
+                Some(block) => {
+                    self.check_inclusion(check, block).await?;
+                    progressed = true;
+                }
+                None => self.core.lock().defer_inclusion_check(check),
+            }
         }
         self.report_evidence();
         if let Some(error) = self.core.lock().take_store_error() {
@@ -873,5 +899,11 @@ impl<R: ExecutionRecord> V6Engine<R> {
             attestation.root,
             admission,
         ))
+    }
+}
+
+impl<R: ExecutionRecord> ExecutionFacts for V6Engine<R> {
+    fn fact(&self, sig: &[u8], basis: &BlockHash) -> ExecutionFact {
+        self.execution_fact(sig, basis)
     }
 }

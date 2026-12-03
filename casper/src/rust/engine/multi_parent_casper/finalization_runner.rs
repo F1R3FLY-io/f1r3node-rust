@@ -510,6 +510,9 @@ fn settle_blocking(
             ctx.shard_conf.deploy_lifespan,
             ctx.citability_horizon(),
             memo,
+            ctx.v6.as_deref().map(|engine| {
+                engine as &dyn crate::rust::finality::deploy_lifecycle::ExecutionFacts
+            }),
         ),
         Err(CasperError::BlockNotHeld(missing, _)) => {
             tracing::warn!(
