@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use casper::rust::metrics_constants::register_zero_series;
 use eyre::Result;
 use metrics_exporter_prometheus::PrometheusHandle;
 use parking_lot::Mutex;
@@ -88,8 +89,9 @@ impl NewPrometheusReporter {
         let handle = recorder.handle();
 
         let reporter = GLOBAL_REPORTER.get_or_init(|| {
-            if let Err(e) = metrics::set_global_recorder(recorder) {
-                warn!("Failed to set global metrics recorder: {}", e);
+            match metrics::set_global_recorder(recorder) {
+                Ok(()) => register_zero_series(),
+                Err(e) => warn!("Failed to set global metrics recorder: {}", e),
             }
 
             info!("Prometheus metrics exporter initialized");
@@ -211,5 +213,19 @@ mod upkeep_tests {
         assert_eq!(reporter.upkeep.lock().as_ref().unwrap().users, 1);
         drop(restarted);
         assert!(reporter.upkeep.lock().is_none());
+    }
+
+    #[test]
+    fn a_clean_scrape_exports_both_alin_counters_at_zero() {
+        let (reporter, recorder) = reporter();
+        metrics::with_local_recorder(&recorder, register_zero_series);
+
+        let output = reporter.scrape_data();
+        for expected in [
+            "v6_linearizer_alin_holds{source=\"f1r3fly.casper\"} 0",
+            "finalizer_commit_alin_violations{source=\"f1r3fly.casper\"} 0",
+        ] {
+            assert!(output.lines().any(|line| line == expected), "{output}");
+        }
     }
 }
