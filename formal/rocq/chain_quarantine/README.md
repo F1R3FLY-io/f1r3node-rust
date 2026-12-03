@@ -39,7 +39,7 @@ This package does not discharge `CLAIM-CASPER-BUFFER-001` or other existing clai
 | Adopt the chain value regardless of local configuration | `adoption_ignores_local`, `response_is_chain_value` | [`hash_set_casper`](../../../casper/src/rust/casper.rs) and the real-genesis adoption regression |
 | Use the approved state | `approved_state_source` | The post-state argument in `hash_set_casper` and the real-genesis parameter read |
 | Preserve the supplied snapshot | `read_preserves_state` | `play_exploratory_par_with_mode` resets the runtime before and after the query |
-| Return one value for both request modes | `request_modes_agree` | [`WebApiImpl::get_epoch`](../../../node/src/rust/api/web_api.rs) and [`epoch_spec`](../../../node/tests/epoch_spec.rs) |
+| Return one value for both request modes | `request_modes_agree` | [`WebApiImpl::get_epoch`](../../../node/src/rust/consensus/casper/api/web_api.rs) and [`epoch_spec`](../../../node/tests/epoch_spec.rs) |
 | Preserve zero | `zero_preserved` | Runtime, real-genesis, and HTTP zero regressions |
 
 ## Refutation model
