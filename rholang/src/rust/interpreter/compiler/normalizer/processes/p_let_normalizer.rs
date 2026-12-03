@@ -89,7 +89,7 @@ pub fn normalize_p_let<'ast>(
         }
 
         // Create input process binds for each binding
-        let mut input_binds: Vec<smallvec::SmallVec<[Bind<'ast>; 1]>> = Vec::new();
+        let mut input_binds: smallvec::SmallVec<[Bind<'ast>; 1]> = smallvec::SmallVec::new();
 
         for (i, binding) in bindings.iter().enumerate() {
             let variable_name = &variable_names[i];
@@ -120,7 +120,7 @@ pub fn normalize_p_let<'ast>(
                         })),
                     },
                 };
-                input_binds.push(smallvec::SmallVec::from_vec(vec![bind]));
+                input_binds.push(bind);
             } else {
                 // Multiple binding
                 // RHOLANG-RS IMPROVEMENT: For Multiple bindings, lhs is Var<'ast>, not AnnName<'ast>
@@ -151,14 +151,14 @@ pub fn normalize_p_let<'ast>(
                         })),
                     },
                 };
-                input_binds.push(smallvec::SmallVec::from_vec(vec![bind]));
+                input_binds.push(bind);
             }
         }
 
         // Create the for-comprehension (input process)
         // Use body span as this is the primary process being executed
         let for_comprehension = AnnProc {
-            proc: parser.ast_builder().alloc_for(input_binds, *body),
+            proc: parser.ast_builder().alloc_for(vec![input_binds], *body),
             span: body.span, // Use actual body span for accurate debugging
         };
 
