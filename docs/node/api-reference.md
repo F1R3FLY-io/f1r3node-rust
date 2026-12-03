@@ -744,6 +744,12 @@ curl -X POST http://localhost:40453/api/explore-deploy-by-block-hash \
 
 Query data at a Rholang name in a specific block's post-state.
 
+At protocol 1, the node reads the state only when a deploy log in the block touches the name. Otherwise it returns no data.
+
+At protocol 7, the node reads the block's state for every name. A protocol 7 block's pre-state and post-state are both its proposer's attested root.
+That root has the effects of deploys at or below the attested canonical position, and not the effects of the block's own deploys.
+To read a deploy's result, wait for `Finalized` from the [deploy finalization status](#get-apideploy-finalization-statusdeploy_sig_hex). Then read at the last finalized block, and read again while the answer is empty.
+
 **Request body:**
 
 | Field | Type | Required | Description |
