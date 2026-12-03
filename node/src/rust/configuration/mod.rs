@@ -345,22 +345,18 @@ pub mod builder {
         let ceremony = &node_conf.casper.genesis_ceremony;
         let genesis_data = &node_conf.casper.genesis_block_data;
         let creates_genesis = ceremony.ceremony_master_mode || ceremony.genesis_validator_mode;
-        if creates_genesis
-            && casper::rust::v6::resource_policy::activation_pending(genesis_data.protocol_version)
-        {
-            if !genesis_data.allow_pending_protocol {
-                return Err(eyre::eyre!(
-                    "casper.genesis-block-data.protocol-version ({}) awaits FIP approval: \
-                    a genesis of this protocol needs \
-                    casper.genesis-block-data.allow-pending-protocol = true",
-                    genesis_data.protocol_version
+        if creates_genesis {
+            let warning = casper::rust::v6::resource_policy::check_genesis_activation(
+                &casper::rust::v6::resource_policy::PROTOCOL_V7_ACTIVATION,
+                genesis_data.protocol_version,
+                genesis_data.allow_pending_protocol,
+            )
+            .map_err(|e| eyre::eyre!("casper.genesis-block-data.protocol-version: {e}"))?;
+            if let Some(warning) = warning {
+                warnings.push(format!(
+                    "casper.genesis-block-data.protocol-version: {warning}"
                 ));
             }
-            warnings.push(format!(
-                "casper.genesis-block-data.protocol-version ({}) awaits FIP approval: \
-                this genesis is for test shards only",
-                genesis_data.protocol_version
-            ));
         }
         if node_conf.casper.genesis_block_data.protocol_version
             == casper::rust::v6::resource_policy::PROTOCOL_V7
@@ -1270,7 +1266,7 @@ mod embedded_defaults_tests {
             "a protocol 1 genesis keeps a zero threshold"
         );
 
-        assert_eq!(base.casper.genesis_block_data.protocol_version, 1);
+        assert_eq!(base.casper.genesis_block_data.protocol_version, 7);
         assert_eq!(
             base.casper.genesis_block_data.protocol_version,
             casper::rust::casper::CASPER_PROTOCOL_VERSION
@@ -1281,12 +1277,8 @@ mod embedded_defaults_tests {
             cfg.casper.genesis_block_data.protocol_version = 7;
             cfg.casper.genesis_ceremony.ceremony_master_mode = master;
             cfg.casper.genesis_ceremony.genesis_validator_mode = validator;
-            let err = builder::validate_config(&cfg)
-                .expect_err("a protocol 7 genesis awaits FIP approval");
-            assert!(err.to_string().contains("allow-pending-protocol"), "{err}");
-
-            cfg.casper.genesis_block_data.allow_pending_protocol = true;
-            let warnings = builder::validate_config(&cfg).expect("the opt-in admits it");
+            let warnings = builder::validate_config(&cfg)
+                .expect("the ca build admits a protocol 7 genesis without the opt-in");
             assert!(
                 warnings.iter().any(|w| w.contains("awaits FIP approval")),
                 "{warnings:?}"

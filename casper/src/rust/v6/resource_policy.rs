@@ -19,6 +19,7 @@ pub const PROTOCOL_V7: i64 = 7;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivationApproval {
     Pending,
+    Testing,
     Approved {
         date: &'static str,
         record: &'static str,
@@ -35,7 +36,7 @@ pub struct ProtocolActivation {
 pub const PROTOCOL_V7_ACTIVATION: ProtocolActivation = ProtocolActivation {
     version: PROTOCOL_V7,
     mode: "fresh genesis after FIP approval",
-    approval: ActivationApproval::Pending,
+    approval: ActivationApproval::Testing,
 };
 
 pub const fn activation_pending(version: i64) -> bool {
@@ -48,6 +49,31 @@ pub const fn default_genesis_protocol() -> i64 {
         PROTOCOL_V1
     } else {
         PROTOCOL_V7
+    }
+}
+
+pub fn check_genesis_activation(
+    activation: &ProtocolActivation,
+    protocol_version: i64,
+    allow_pending_protocol: bool,
+) -> Result<Option<String>, String> {
+    if protocol_version != activation.version {
+        return Ok(None);
+    }
+    match activation.approval {
+        ActivationApproval::Approved { .. } => Ok(None),
+        ActivationApproval::Testing => Ok(Some(format!(
+            "protocol {protocol_version} awaits FIP approval: this build exercises it, so \
+            the genesis is for test shards only"
+        ))),
+        ActivationApproval::Pending if allow_pending_protocol => Ok(Some(format!(
+            "protocol {protocol_version} awaits FIP approval: this genesis is for test \
+            shards only"
+        ))),
+        ActivationApproval::Pending => Err(format!(
+            "protocol {protocol_version} awaits FIP approval: a genesis of this protocol \
+            needs casper.genesis-block-data.allow-pending-protocol = true"
+        )),
     }
 }
 
@@ -223,13 +249,48 @@ mod tests {
     }
 
     #[test]
-    fn protocol_7_awaits_fip_approval_and_protocol_1_stays_the_default() {
+    fn the_ca_build_exercises_protocol_7_as_the_default() {
         assert_eq!(PROTOCOL_V7_ACTIVATION.version, PROTOCOL_V7);
-        assert_eq!(PROTOCOL_V7_ACTIVATION.approval, ActivationApproval::Pending);
-        assert!(activation_pending(PROTOCOL_V7));
-        assert!(!activation_pending(PROTOCOL_V1));
-        assert_eq!(default_genesis_protocol(), PROTOCOL_V1);
-        assert_eq!(crate::rust::casper::CASPER_PROTOCOL_VERSION, PROTOCOL_V1);
+        assert_eq!(PROTOCOL_V7_ACTIVATION.approval, ActivationApproval::Testing);
+        assert!(!activation_pending(PROTOCOL_V7));
+        assert_eq!(default_genesis_protocol(), PROTOCOL_V7);
+        assert_eq!(crate::rust::casper::CASPER_PROTOCOL_VERSION, PROTOCOL_V7);
+    }
+
+    #[test]
+    fn each_activation_state_decides_a_protocol_7_genesis() {
+        let row = |approval| ProtocolActivation {
+            version: PROTOCOL_V7,
+            mode: "fresh genesis after FIP approval",
+            approval,
+        };
+        let pending = row(ActivationApproval::Pending);
+        let err = check_genesis_activation(&pending, PROTOCOL_V7, false).unwrap_err();
+        assert!(err.contains("allow-pending-protocol"), "{err}");
+        let warning = check_genesis_activation(&pending, PROTOCOL_V7, true).unwrap();
+        assert!(warning.unwrap().contains("awaits FIP approval"));
+
+        let testing = row(ActivationApproval::Testing);
+        for allow in [false, true] {
+            let warning = check_genesis_activation(&testing, PROTOCOL_V7, allow).unwrap();
+            assert!(warning.unwrap().contains("test shards only"));
+        }
+
+        let approved = row(ActivationApproval::Approved {
+            date: "2027-01-01",
+            record: "FIP record",
+        });
+        assert_eq!(
+            check_genesis_activation(&approved, PROTOCOL_V7, false),
+            Ok(None)
+        );
+
+        for state in [pending, testing, approved] {
+            assert_eq!(
+                check_genesis_activation(&state, PROTOCOL_V1, false),
+                Ok(None)
+            );
+        }
     }
 
     #[test]

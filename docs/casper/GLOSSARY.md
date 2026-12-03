@@ -720,9 +720,9 @@ identity (D-04). The ledger entries name protocol 6, which was the PR #216
 value at comparison time. The
 [ratification meeting record](https://github.com/F1R3FLY-io/f1r3node-rust/pull/390#pullrequestreview-5227717933) of 2026-09-16 superseded it.
 
-Protocol 7 is the cost-accounted protocol. It becomes the default for a new
-genesis when its activation row records the FIP approval. Until then, a
-protocol 7 genesis needs `allow-pending-protocol = true`. On `ca-canary`, the code named it protocol 6 (`PROTOCOL_V6`) until
+Protocol 7 is the cost-accounted protocol. Its activation row records the FIP
+approval. The ca-* branches exercise protocol 7 as the default for a new
+genesis before that approval, and each such genesis makes a test shard. On `ca-canary`, the code named it protocol 6 (`PROTOCOL_V6`) until
 2026-11-20. The status API reports the protocol of the shard as
 `casperProtocolVersion`.
 
