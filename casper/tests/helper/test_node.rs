@@ -1200,7 +1200,7 @@ impl TestNode {
             bond_minimum: 0.into(),
             bond_maximum: (i64::MAX as u64).into(),
             epoch_length,
-            quarantine_length: 20000,
+            quarantine_length: consensus_parameters.quarantine_length,
             min_phlo_price: (1).into(),
             max_phlo_limit: if v6_config.is_some() {
                 casper::rust::v6::resource_policy::ShardResourcePolicy::default()

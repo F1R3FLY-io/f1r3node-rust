@@ -937,7 +937,7 @@ curl http://localhost:40403/api/bond-status/04837a4cff...
 
 #### `GET /api/epoch`
 
-Current epoch info. Uses cached genesis config — no exploratory deploy required. **Available on all node types.**
+Current epoch info. Uses the epoch length and quarantine length adopted from the PoS contract at startup. No exploratory deploy runs per request. **Available on all node types.**
 
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
