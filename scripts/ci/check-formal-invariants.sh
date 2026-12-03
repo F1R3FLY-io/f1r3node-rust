@@ -155,7 +155,28 @@ run_rocq_checks() {
     reject_rocq_declarations node_observation
     reject_rocq_declarations node_authority
     reject_rocq_declarations heartbeat_wake
+    reject_rocq_declarations chain_quarantine
     reject_rocq_declarations node_observation/b11
+    reject_rocq_declarations dag_insert
+
+    build_rocq_project dag_insert DagInsert
+    check_assumptions dag_insert DagInsert 8 \
+        dag_insert_batch_rows_equivalent \
+        dag_insert_one_write_per_table \
+        dag_insert_one_commit_or_no_change \
+        dag_insert_history_equivalent \
+        dag_insert_separate_publication_order \
+        dag_insert_history_carriers_complete \
+        dag_insert_history_carriers_unique \
+        dag_insert_history_no_orphans
+
+    build_rocq_project chain_quarantine ChainQuarantine
+    check_assumptions chain_quarantine ChainQuarantine 14 \
+        in_range_exact decode_valid decode_sound decode_overflow \
+        decode_bad_count decode_non_integer decode_execution_failure \
+        adoption_ignores_local response_is_chain_value request_modes_agree \
+        failed_query_has_no_response approved_state_source read_preserves_state \
+        zero_preserved
 
     build_rocq_project heartbeat_wake HeartbeatWake
     check_assumptions heartbeat_wake HeartbeatWake 7 \

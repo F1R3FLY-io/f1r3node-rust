@@ -160,6 +160,7 @@ fn error_or_bug(err: &InterpreterError) -> ErrorKind {
     match err {
         InterpreterError::LexerError(_) => ErrorKind::UserError,
         InterpreterError::SyntaxError(_) => ErrorKind::UserError,
+        InterpreterError::MixedJoinBindKinds { .. } => ErrorKind::UserError,
         InterpreterError::NormalizerError(_) => ErrorKind::UserError,
         InterpreterError::TopLevelFreeVariablesNotAllowedError(_) => ErrorKind::UserError,
         InterpreterError::TopLevelLogicalConnectivesNotAllowedError(_) => ErrorKind::UserError,
@@ -238,6 +239,7 @@ async fn evaluate(runtime: &mut impl RhoRuntime, source: &str) -> Result<(), Int
             match error {
                 InterpreterError::LexerError(_)
                 | InterpreterError::SyntaxError(_)
+                | InterpreterError::MixedJoinBindKinds { .. }
                 | InterpreterError::NormalizerError(_)
                 | InterpreterError::TopLevelFreeVariablesNotAllowedError(_)
                 | InterpreterError::TopLevelLogicalConnectivesNotAllowedError(_)
