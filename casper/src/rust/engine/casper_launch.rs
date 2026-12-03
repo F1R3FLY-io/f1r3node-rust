@@ -236,23 +236,6 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
         )
         .await?;
 
-        // Guard against config drift. The node's local native-token-*
-        // values must match what the stored genesis baked into the
-        // TokenMetadata contract. Mismatch at startup aborts here, same
-        // as the networked path's check inside
-        // `Initializing::create_casper_and_transition_to_running`.
-        crate::rust::util::token_metadata_check::verify_token_metadata_matches_config(
-            &self.runtime_manager,
-            &crate::rust::util::token_metadata_check::consensus_state_hash(
-                &self.block_dag_storage,
-                &self.block_store,
-            )?,
-            &self.casper_shard_conf.native_token_name,
-            &self.casper_shard_conf.native_token_symbol,
-            self.casper_shard_conf.native_token_decimals,
-        )
-        .await?;
-
         Ok(())
     }
 

@@ -246,6 +246,15 @@ async fn a_node_resumes_from_its_stored_approved_block_after_history_pruning_pas
         prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf)
             .expect("history pruning pass");
     }
+    assert!(
+        read_on_chain_fault_tolerance_threshold_ppm(
+            &runtime_manager,
+            &approved_block.body.state.post_state_hash,
+        )
+        .await
+        .is_err(),
+        "the pruner swept the approved block's state"
+    );
 
     let ingest = node.ingest.lock().await.handle();
     let resumed = hash_set_casper(
