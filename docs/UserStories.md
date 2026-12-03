@@ -322,6 +322,28 @@ Use this template when adding new user stories:
 
 ---
 
+#### US-016: Protocol 7 replay-pressure comparison
+
+> As a **release engineer**, I want **a soak profile that compares the Protocol 7 candidate with the regular release train under replay pressure** so that **issue #24 closes on measured scaling evidence**.
+
+**Implemented in:** EPIC-032
+
+**Value Stream:** Release Assurance
+
+**Status:** Planned
+
+**Acceptance Criteria:**
+
+- [ ] The run pins the candidate and the baseline by commit and binary digest.
+- [ ] A clean candidate reports explicit zero A-LIN counters.
+- [ ] Both roles run a rate ramp, and the paired runs use the lower sustained rate.
+- [ ] The scaling verdict fits log(time) against the measured log(n) for each provider.
+- [ ] The verdict is posted on issue #1213.
+
+**Design:** [Protocol 7 replay-pressure soak](designs/replay-pressure-soak.md).
+
+---
+
 #### US-015: Exact token amounts
 
 > As a node operator, I want all token amount paths to support unsigned 256-bit values so that large balances, bonds, and fees remain exact.
