@@ -12,7 +12,7 @@ use shared::rust::{Byte, ByteVector};
 
 use super::history_action::{DeleteAction, HistoryAction, InsertAction};
 use crate::rspace::errors::RadixTreeError;
-use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use crate::rspace::hashing::blake2b256_hash::{Blake2b256Hash, LENGTH as HASH_LENGTH};
 use crate::rspace::history::history_action::HistoryActionTrait;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -372,6 +372,24 @@ pub fn sequential_export(
     get_node_data_from_store: Arc<dyn Fn(&ByteVector) -> Option<ByteVector>>,
     settings: ExportDataSettings,
 ) -> Result<(ExportData, Option<ByteVector>), RadixTreeError> {
+    sequential_export_with_lookup(
+        root_hash,
+        last_prefix,
+        skip_size,
+        take_size,
+        |key| Ok(get_node_data_from_store(key)),
+        settings,
+    )
+}
+
+pub(crate) fn sequential_export_with_lookup(
+    root_hash: ByteVector,
+    last_prefix: Option<ByteVector>,
+    skip_size: i32,
+    take_size: i32,
+    get_node_data_from_store: impl Fn(&ByteVector) -> Result<Option<ByteVector>, RadixTreeError>,
+    settings: ExportDataSettings,
+) -> Result<(ExportData, Option<ByteVector>), RadixTreeError> {
     struct NodeData {
         prefix: ByteVector,
         decoded: Node,
@@ -382,10 +400,19 @@ pub fn sequential_export(
         panic!("Export error: invalid initial conditions (skipSize, takeSize)==(0,0).")
     }
 
+    if root_hash.len() != HASH_LENGTH as usize {
+        return Err(RadixTreeError::PrefixError(format!(
+            "RSpace export root must be {HASH_LENGTH} bytes, got {}",
+            root_hash.len()
+        )));
+    }
+
     let mut exp_data = ExportData::new(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
 
-    let Some(root_node_ser) = get_node_data_from_store(&root_hash) else {
-        return Ok((exp_data, None));
+    let Some(root_node_ser) = get_node_data_from_store(&root_hash)? else {
+        return Err(RadixTreeError::MissingNode {
+            ptr: Blake2b256Hash::from_bytes(root_hash),
+        });
     };
 
     let mut path: Vec<NodeData> = Vec::new();
@@ -406,11 +433,10 @@ pub fn sequential_export(
         let Some(next_rest_prefix) = rest_tail.strip_prefix(prefix.as_slice()) else {
             return Err(prefix_not_found());
         };
-        let Some(child_ser) = get_node_data_from_store(ptr) else {
-            return Err(RadixTreeError::KeyNotFound(format!(
-                "Radix Tree - Export error: node with key {} not found.",
-                hex::encode(ptr)
-            )));
+        let Some(child_ser) = get_node_data_from_store(ptr)? else {
+            return Err(RadixTreeError::MissingNode {
+                ptr: Blake2b256Hash::from_bytes(ptr.clone()),
+            });
         };
         let child_decoded = try_decode(&child_ser)?;
         let mut child_prefix = node_prefix.clone();
@@ -489,11 +515,10 @@ pub fn sequential_export(
                 }
             }
             Item::NodePtr { prefix, ptr } => {
-                let Some(child_ser) = get_node_data_from_store(ptr) else {
-                    return Err(RadixTreeError::KeyNotFound(format!(
-                        "Radix Tree - Export error: node with key {} not found. here",
-                        hex::encode(ptr)
-                    )));
+                let Some(child_ser) = get_node_data_from_store(ptr)? else {
+                    return Err(RadixTreeError::MissingNode {
+                        ptr: Blake2b256Hash::from_bytes(ptr.clone()),
+                    });
                 };
                 let child_decoded = try_decode(&child_ser)?;
                 let child_prefix = item_prefix(prefix);

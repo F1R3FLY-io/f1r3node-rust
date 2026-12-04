@@ -56,12 +56,9 @@ impl TrieExporter for RSpaceExporterImpl {
     ) -> Result<Vec<TrieNode<KeyHash>>, RadixTreeError> {
         let source_trie_store = RadixHistory::create_store(self.source_history_store.clone());
 
-        RSpaceExporterInstance::try_traverse_history(
-            start_path,
-            skip,
-            take,
-            Arc::new(move |key| source_trie_store.get_one(key).ok().flatten()),
-        )
+        RSpaceExporterInstance::try_traverse_history_with_lookup(start_path, skip, take, |key| {
+            source_trie_store.get_one(key).map_err(RadixTreeError::from)
+        })
     }
 
     fn get_history_items(
