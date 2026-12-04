@@ -70,6 +70,8 @@ pub struct ShardOverrides {
     pub with_read_only_size: Option<usize>,
     pub deploy_lifespan: Option<i64>,
     pub finalization_rate: Option<i32>,
+    pub enable_history_pruning: bool,
+    pub mergeable_channels_gc_depth_buffer: Option<i32>,
     pub deploy_admission:
         Option<block_storage::rust::deploy::key_value_deploy_storage::DeployPoolLimits>,
     /// Each node keeps its own RSpace, seeded with the genesis state, so it
@@ -830,20 +832,20 @@ impl TestNode {
     pub async fn standalone_with_state_exporter(
         genesis: GenesisContext,
     ) -> Result<TestNode, CasperError> {
+        Self::standalone_with_state_exporter_and_overrides(genesis, ShardOverrides::default()).await
+    }
+
+    pub async fn standalone_with_state_exporter_and_overrides(
+        genesis: GenesisContext,
+        overrides: ShardOverrides,
+    ) -> Result<TestNode, CasperError> {
         crate::init_logger();
 
         let test_network = TestNetwork::empty();
         let sks_to_use: Vec<PrivateKey> = genesis.validator_sks().into_iter().take(1).collect();
 
-        let nodes = Self::network(
-            sks_to_use,
-            genesis,
-            None,
-            test_network,
-            ShardOverrides::default(),
-            false,
-        )
-        .await?;
+        let nodes =
+            Self::network(sks_to_use, genesis, None, test_network, overrides, false).await?;
 
         Ok(nodes.into_iter().next().unwrap())
     }
@@ -1107,7 +1109,10 @@ impl TestNode {
             deploy_heartbeat_wake_enabled: false, // Disabled to prevent deploy loss
             disable_validator_progress_check: false,
             enable_mergeable_channel_gc: false, // Keep mergeable data unless GC is explicitly enabled
-            mergeable_channels_gc_depth_buffer: 10,
+            enable_history_pruning: overrides.enable_history_pruning,
+            mergeable_channels_gc_depth_buffer: overrides
+                .mergeable_channels_gc_depth_buffer
+                .unwrap_or(10),
             ..CasperShardConf::new()
         };
 
