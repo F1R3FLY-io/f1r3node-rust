@@ -75,6 +75,13 @@ pub struct HistoryRepositoryImpl<C, P, A, K> {
     /// `NoopColdGc`; a real refcount-tracking implementation is wired
     /// via `HistoryRepositoryImpl::with_cold_gc`.
     pub cold_gc: Arc<dyn ColdGc>,
+    /// Issue #1225: when true, readers constructed from this
+    /// repository error on a missing cold-store leaf instead of
+    /// silently returning empty data. Flag-gated because joiner /
+    /// LFS-bootstrap paths may legitimately have trie entries ahead
+    /// of their cold-store sync. Wired from
+    /// `casper.enable-strict-missing-leaf`.
+    pub strict_missing_leaf: bool,
     pub _marker: PhantomData<(C, P, A, K)>,
 }
 
@@ -184,6 +191,7 @@ where
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
             cold_gc: self.cold_gc.clone(),
+            strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         })
     }
@@ -567,11 +575,6 @@ where
             .record(process_time.as_secs_f64());
 
         let new_root = new_history.root();
-        let prev_root = self
-            .current_history
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .root();
         // Pin the new root before writing so the next sweep retains it even
         // if the DAG has not yet caught up to the block that will reference
         // it as a pre/post state.
@@ -589,15 +592,14 @@ where
         // tree walk does not race the history pruner's delete batches.
         // Default `NoopColdGc` is a cheap call; a refcount-tracking
         // implementation can walk `new_root`'s tree here.
-        if let Err(e) =
-            self.cold_gc
-                .on_checkpoint(&new_root, &prev_root, self.history_kv_store.as_ref())
+        if let Err(e) = self
+            .cold_gc
+            .on_checkpoint(&new_root, self.history_kv_store.as_ref())
         {
             tracing::warn!(
                 target: "f1r3.trace.cold_gc",
                 error = %e,
                 new_root = %new_root,
-                prev_root = %prev_root,
                 "cold_gc.on_checkpoint failed — refcount bookkeeping may drift"
             );
         }
@@ -612,6 +614,7 @@ where
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
             cold_gc: self.cold_gc.clone(),
+            strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         });
         metrics::histogram!(HISTORY_CHECKPOINT_TIME_METRIC, "source" => HISTORY_RSPACE_METRICS_SOURCE)
@@ -658,6 +661,7 @@ where
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
             cold_gc: self.cold_gc.clone(),
+            strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         }))
     }
@@ -674,7 +678,11 @@ where
     ) -> Result<Box<dyn HistoryReader<Blake2b256Hash, C, P, A, K>>, HistoryError> {
         let history_lock = lock_current_history(&self.current_history, &HISTORY_LOCK_READER_SITE);
         let history_repo = history_lock.reset(state_hash)?;
-        Ok(Box::new(RSpaceHistoryReaderImpl::new(history_repo, self.leaf_store.clone())))
+        Ok(Box::new(RSpaceHistoryReaderImpl::new(
+            history_repo,
+            self.leaf_store.clone(),
+            self.strict_missing_leaf,
+        )))
     }
 
     fn get_history_reader_struct(
@@ -683,7 +691,11 @@ where
     ) -> Result<RSpaceHistoryReaderImpl<C, P, A, K>, HistoryError> {
         let history_lock = lock_current_history(&self.current_history, &HISTORY_LOCK_READER_SITE);
         let history_repo = history_lock.reset(state_hash)?;
-        Ok(RSpaceHistoryReaderImpl::new(history_repo, self.leaf_store.clone()))
+        Ok(RSpaceHistoryReaderImpl::new(
+            history_repo,
+            self.leaf_store.clone(),
+            self.strict_missing_leaf,
+        ))
     }
 
     fn root(&self) -> Blake2b256Hash {
@@ -720,8 +732,16 @@ where
         &self,
         new_retention_set: &[Blake2b256Hash],
     ) -> Result<Vec<Blake2b256Hash>, HistoryError> {
+        // Issue #1225: snapshot the PruneGuard's pinned roots and
+        // pass them to the cold-GC hook. The history-side sweep
+        // already honours these (`prune_history_atomic` unions them
+        // with its caller-supplied set); the cold-GC side must do
+        // the same, or a pinned-but-not-yet-DAG-visible root gets
+        // retired and its leaves deleted while the trie still points
+        // at them.
+        let pinned = self.prune_guard.pinned_snapshot();
         self.cold_gc
-            .advance_retention(new_retention_set, self.history_kv_store.as_ref())
+            .advance_retention(new_retention_set, &pinned, self.history_kv_store.as_ref())
     }
 
     fn cold_gc_audit(&self) -> Result<crate::rspace::history::cold_gc::AuditReport, HistoryError> {

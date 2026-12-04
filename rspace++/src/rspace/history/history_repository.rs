@@ -112,6 +112,17 @@ pub trait HistoryRepository<C: Clone, P: Clone, A: Clone, K: Clone>: Send + Sync
     /// record of the previous pass's retention set, invokes `on_expire`
     /// for each retiring root, and persists the new set atomically.
     ///
+    /// The implementation unions `new_retention_set` with its own
+    /// `PruneGuard` pinned-roots snapshot before calling the cold-GC
+    /// hook (issue #1225): a root that `do_checkpoint` committed but
+    /// the DAG walk has not yet reached is pinned, and must not be
+    /// retired by the cold-GC pass — doing so would decrement
+    /// refcounts on leaves the trie still references, and the
+    /// subsequent sweep would delete them. Pin age-out happens via
+    /// `PruneGuard::begin_pass` on the history-prune side; once a pin
+    /// is evicted, the next advance_retention retires its root
+    /// normally.
+    ///
     /// Returns the retiring root hashes for driver-side observability.
     /// A `NoopColdGc` implementation returns an empty Vec and performs
     /// no side effects.
@@ -208,6 +219,7 @@ where
             roots_key_value_store,
             cold_key_value_store,
             Arc::new(NoopColdGc),
+            false,
         )
     }
 
@@ -216,11 +228,17 @@ where
     /// pass an `LmdbColdGc` wired to dedicated sub-DBs; everyone else
     /// uses [`lmdb_repository`][Self::lmdb_repository] which delegates
     /// here with a `NoopColdGc`.
+    ///
+    /// `strict_missing_leaf` (issue #1225): when true, readers
+    /// constructed from this repository error on a missing cold-store
+    /// leaf instead of silently returning empty data. Wired from
+    /// `casper.enable-strict-missing-leaf`.
     pub fn lmdb_repository_with_cold_gc(
         history_key_value_store: Arc<dyn KeyValueStore>,
         roots_key_value_store: Arc<dyn KeyValueStore>,
         cold_key_value_store: Arc<dyn KeyValueStore>,
         cold_gc: Arc<dyn ColdGc>,
+        strict_missing_leaf: bool,
     ) -> Result<
         Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>,
         HistoryRepositoryError,
@@ -277,6 +295,7 @@ where
             rspace_importer: Arc::new(importer),
             prune_guard,
             cold_gc,
+            strict_missing_leaf,
             _marker: PhantomData,
         }))
     }
