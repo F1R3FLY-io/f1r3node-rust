@@ -1283,7 +1283,26 @@ impl RuntimeManager {
         deployer: Option<PublicKey>,
         parameters: Vec<DeployParameter>,
     ) -> Result<(Vec<Par>, u64), CasperError> {
+        self.play_exploratory_deploy_for_protocol(
+            term,
+            hash,
+            deployer,
+            parameters,
+            crate::rust::v6::resource_policy::PROTOCOL_V1,
+        )
+        .await
+    }
+
+    pub async fn play_exploratory_deploy_for_protocol(
+        &self,
+        term: String,
+        hash: &StateHash,
+        deployer: Option<PublicKey>,
+        parameters: Vec<DeployParameter>,
+        protocol_version: i64,
+    ) -> Result<(Vec<Par>, u64), CasperError> {
         let runtime = self.spawn_runtime().await?;
+        runtime.set_seal_records(protocol_version == crate::rust::v6::resource_policy::PROTOCOL_V7);
         let mut runtime_ops = RuntimeOps::new(runtime);
         runtime_ops
             .play_exploratory_deploy_with_phlo_limit(
