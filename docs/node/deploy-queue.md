@@ -129,3 +129,29 @@ deploys held for undecided deploys, which the storage budget caps.
 `GET /queue/metrics` answers Prometheus metrics. `deploy_queue_refused` counts refused deploys by `reason`, the
 refusal's `error`, and by `cause`, which is `none` for a refusal without one. `GET /ws/events` relays the node's
 [event stream](websocket-events.md).
+
+## Operator eviction
+
+Normal validator setup and automatic queue release work with the operator API disabled.
+
+Set `--admin-socket` to a Unix socket path in a private directory to enable the operator API. The queue creates
+the socket with mode `0600` and keeps a sibling `.lock` file to coordinate restarts.
+
+- `GET /admin/deploys?limit=50` lists pending deploys in acceptance order. Pass the last `sequence` as
+  `after_sequence` to read the next page. Use the `deploy_id` from the listing to select a deploy.
+- `POST /admin/deploys/{id}/evict` accepts `{"reason":"..."}`. A successful response reports `removed` if
+  the queue never attempted to send the deploy, or `retries_stopped` if the validator may already have a copy.
+  `already_included` and `already_decided` return HTTP 409. An unknown ID returns HTTP 404.
+
+Eviction releases the queue's payload and stops it from scheduling new sends for the deploy. A request already
+in flight can still complete. The queue refuses the same signed ID with `deploy_evicted` during its validity
+window. Queue watchers receive an empty status on eviction. The validator remains the source for the deploy's
+chain status. A submitted deploy can keep a validator pool slot until inclusion, a definitive refusal, or expiry.
+
+### Monitor activity
+
+Add `--monitor-activity` alongside `--admin-socket` to record signed HTTP and gRPC submissions. The queue uses the transport peer IP. A shared gateway, NAT or Faucet can represent multiple users. Protect its address from bans until independent test submissions establish the attribution on each ingress route.
+
+The queue commits accepted deploy events together with their payloads. Its private `GET /admin/deploy-events?after=N` returns up to 512 rows in strictly increasing sequence order. Each row contains `sequence`, `ip`, `deploy_id`, `accepted_at_ms` and `kind`. The two event kinds are `accepted` and `phlo_limit_rejected`. The latter records an intake refusal after signature verification. The journal retains the latest 65,536 events. Consumers must detect a gap after downtime and select a new source identity when replacing the queue database.
+
+A monitored admission has a random 32-byte receipt. The queue sends it to the configured validator and returns it as `ownership_proof` on a private `retries_stopped` response, including retries. Use a private or TLS-protected upstream for submissions. The queue follows the same signed-deploy protocol. If the validator rejects a previously accepted deploy above its phlo cap, the queue status includes the decision time in `phlo_refused_at_ms` and a detail beginning with `phlo_limit_above_cap: `.

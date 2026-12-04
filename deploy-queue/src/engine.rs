@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crypto::rust::signatures::signed::Signed;
@@ -16,8 +17,12 @@ use crate::health::{Health, ShardView, ValidatorView};
 use crate::node::{
     ChainSnapshot, NodeDeployStatus, NodeError, NodeHttp, ShardValues, SubmitOutcome,
 };
-use crate::record::{decode_deploy, encode_deploy, DeployView, QueueRecord, QueueState, Sig};
-use crate::store::{Batch, QueueStore, StoreError, PAYLOAD_BUDGET};
+use crate::record::{
+    decode_deploy, encode_deploy, DeployView, Eviction, QueueRecord, QueueState, Sig,
+};
+use crate::store::{
+    Batch, DeployEvent, EventKind, MonitorAdmission, QueueStore, StoreError, PAYLOAD_BUDGET,
+};
 
 const RETRY_FLOOR: Duration = Duration::from_secs(1);
 const RETRY_CEILING: Duration = Duration::from_secs(30);
@@ -28,6 +33,7 @@ const TRANSITION_BUFFER: usize = 4096;
 pub const COMMAND_BUFFER: usize = 1024;
 /// Commands handled before their changes are committed together.
 const COMMIT_BATCH: usize = 256;
+const MAX_OPERATOR_PENDING_PAGE_SIZE: usize = 100;
 
 const ALL_STATES: [QueueState; 7] = [
     QueueState::Queued,
@@ -43,7 +49,28 @@ const ALL_STATES: [QueueState; 7] = [
 #[derive(Debug, Clone)]
 pub struct Transition {
     pub sig: Sig,
-    pub view: DeployView,
+    pub view: Option<DeployView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvictionOutcome {
+    Removed,
+    RetriesStopped,
+    AlreadyIncluded,
+    AlreadyDecided,
+    NotFound,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OperatorDeploy {
+    pub sequence: u64,
+    pub deploy_id: String,
+    pub deployer: String,
+    pub state: &'static str,
+    pub accepted_at_ms: i64,
+    pub submissions: u32,
+    pub payload_bytes: u64,
 }
 
 /// The state of each watched deploy at subscription, and every transition
@@ -93,6 +120,11 @@ pub enum Command {
         deploy: Signed<DeployData>,
         reply: oneshot::Sender<Result<Sig, IntakeError>>,
     },
+    PeerIntake {
+        peer: Option<IpAddr>,
+        deploy: Signed<DeployData>,
+        reply: oneshot::Sender<Result<Sig, IntakeError>>,
+    },
     Status {
         sig: Sig,
         reply: oneshot::Sender<Option<DeployView>>,
@@ -103,6 +135,21 @@ pub enum Command {
     },
     Snapshot {
         reply: oneshot::Sender<QueueSnapshot>,
+    },
+    OperatorPending {
+        limit: usize,
+        after_sequence: Option<u64>,
+        reply: oneshot::Sender<Vec<OperatorDeploy>>,
+    },
+    Evict {
+        sig: Sig,
+        reason: String,
+        reply: oneshot::Sender<EvictionOutcome>,
+    },
+    EvictWithReceipt {
+        sig: Sig,
+        reason: String,
+        reply: oneshot::Sender<(EvictionOutcome, Option<[u8; 32]>)>,
     },
     Connected(ChainSnapshot),
     Disconnected,
@@ -147,6 +194,20 @@ impl EngineHandle {
             .map_err(|_| IntakeError::Stopped)?
     }
 
+    pub async fn intake_from(
+        &self,
+        deploy: Signed<DeployData>,
+        peer: Option<IpAddr>,
+    ) -> Result<Sig, IntakeError> {
+        self.ask(|reply| Command::PeerIntake {
+            deploy,
+            peer,
+            reply,
+        })
+        .await
+        .map_err(|_| IntakeError::Stopped)?
+    }
+
     pub async fn status(&self, sig: Sig) -> Result<Option<DeployView>, EngineStopped> {
         self.ask(|reply| Command::Status { sig, reply }).await
     }
@@ -157,6 +218,33 @@ impl EngineHandle {
 
     pub async fn snapshot(&self) -> Result<QueueSnapshot, EngineStopped> {
         self.ask(|reply| Command::Snapshot { reply }).await
+    }
+
+    pub async fn pending_for_operator(
+        &self,
+        limit: usize,
+        after_sequence: Option<u64>,
+    ) -> Result<Vec<OperatorDeploy>, EngineStopped> {
+        self.ask(|reply| Command::OperatorPending {
+            limit,
+            after_sequence,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn evict(&self, sig: Sig, reason: String) -> Result<EvictionOutcome, EngineStopped> {
+        self.ask(|reply| Command::Evict { sig, reason, reply })
+            .await
+    }
+
+    pub async fn evict_with_receipt(
+        &self,
+        sig: Sig,
+        reason: String,
+    ) -> Result<(EvictionOutcome, Option<[u8; 32]>), EngineStopped> {
+        self.ask(|reply| Command::EvictWithReceipt { sig, reason, reply })
+            .await
     }
 }
 
@@ -178,6 +266,7 @@ struct IndexKeys {
     resend: Option<(i64, u64)>,
     decided: Option<(i64, u64)>,
     holder: Option<Vec<u8>>,
+    pending: Option<u64>,
 }
 
 impl IndexKeys {
@@ -185,6 +274,8 @@ impl IndexKeys {
         let sequence = record.sequence;
         let state = record.state;
         Self {
+            pending: matches!(state, QueueState::Queued | QueueState::Submitted)
+                .then_some(sequence),
             released: matches!(state, QueueState::Submitted | QueueState::InBlock)
                 .then_some(record.submitted_at_height)
                 .flatten()
@@ -203,7 +294,7 @@ impl IndexKeys {
     }
 }
 
-type Effect = Box<dyn FnOnce() + Send>;
+type Effect = Box<dyn FnOnce(&HashMap<Sig, QueueRecord>) + Send>;
 type IntakeResult = Result<Sig, IntakeError>;
 
 struct CreatedSample {
@@ -220,9 +311,20 @@ struct CreatedSample {
 /// before the change behind it is committed.
 pub struct Engine {
     store: QueueStore,
+    monitor_activity: bool,
+    admissions: HashMap<Sig, MonitorAdmission>,
+    admission_updates: HashSet<Sig>,
+    journal_events: Vec<DeployEvent>,
     node: NodeHttp,
     commands: mpsc::Sender<Command>,
     records: HashMap<Sig, QueueRecord>,
+    evictions: HashMap<Sig, Eviction>,
+    dirty_evictions: HashSet<Sig>,
+    pending_by_sequence: BTreeMap<u64, Sig>,
+    evictions_by_height: BTreeMap<i64, Vec<Sig>>,
+    evicted_slots: HashSet<Sig>,
+    first_send_in_batch: HashSet<Sig>,
+    removed_evictions: Vec<Sig>,
     counts: HashMap<QueueState, usize>,
     /// Queued deploys whose window is open, by (last includable block,
     /// sequence): released earliest deadline first.
@@ -281,6 +383,18 @@ impl Engine {
         commands: mpsc::Sender<Command>,
     ) -> Result<Self, StoreError> {
         let records: HashMap<Sig, QueueRecord> = store.load()?.into_iter().collect();
+        let evictions: HashMap<_, _> = store.load_evictions()?.into_iter().collect();
+        let mut evictions_by_height = BTreeMap::<_, Vec<_>>::new();
+        let mut evicted_slots = HashSet::new();
+        for (sig, entry) in &evictions {
+            evictions_by_height
+                .entry(entry.valid_after)
+                .or_default()
+                .push(sig.clone());
+            if entry.occupies_slot {
+                evicted_slots.insert(sig.clone());
+            }
+        }
         let mut counts: HashMap<QueueState, usize> =
             ALL_STATES.iter().map(|state| (*state, 0)).collect();
         for record in records.values() {
@@ -304,10 +418,21 @@ impl Engine {
             "deploy queue loaded its store"
         );
         let mut engine = Self {
+            admissions: store.load_admissions()?,
+            monitor_activity: false,
+            admission_updates: HashSet::new(),
+            journal_events: Vec::new(),
             store,
             node,
             commands,
             records: HashMap::new(),
+            evictions,
+            dirty_evictions: HashSet::new(),
+            pending_by_sequence: BTreeMap::new(),
+            evictions_by_height,
+            evicted_slots,
+            first_send_in_batch: HashSet::new(),
+            removed_evictions: Vec::new(),
             counts,
             ready: BTreeMap::new(),
             waiting: BTreeMap::new(),
@@ -377,10 +502,19 @@ impl Engine {
         }
     }
 
+    pub fn enable_monitor_activity(&mut self) { self.monitor_activity = true; }
+
     /// Commits every change since the last commit, then answers, broadcasts
     /// and sends what waited for it.
     fn commit(&mut self) -> Result<(), StoreError> {
-        if !self.dirty.is_empty() || !self.removed.is_empty() || !self.dropped_payloads.is_empty() {
+        if !self.dirty.is_empty()
+            || !self.removed.is_empty()
+            || !self.dropped_payloads.is_empty()
+            || !self.journal_events.is_empty()
+            || !self.admission_updates.is_empty()
+            || !self.dirty_evictions.is_empty()
+            || !self.removed_evictions.is_empty()
+        {
             let batch = Batch {
                 records: self
                     .dirty
@@ -398,6 +532,18 @@ impl Engine {
                     .collect(),
                 removed_records: &self.removed,
                 removed_payloads: &self.dropped_payloads,
+                evictions: self
+                    .dirty_evictions
+                    .iter()
+                    .map(|sig| (sig, &self.evictions[sig]))
+                    .collect(),
+                removed_evictions: &self.removed_evictions,
+                events: &self.journal_events,
+                admission_updates: self
+                    .admission_updates
+                    .iter()
+                    .map(|sig| (sig, self.admissions.get(sig)))
+                    .collect(),
             };
             if let Err(e) = self.store.commit(&batch) {
                 for (reply, _) in self.intake_replies.drain(..) {
@@ -405,34 +551,59 @@ impl Engine {
                 }
                 return Err(e);
             }
+            self.journal_events.clear();
+            self.admission_updates.clear();
             self.dirty.clear();
             self.removed.clear();
             self.new_payloads.clear();
             self.dropped_payloads.clear();
+            self.dirty_evictions.clear();
+            self.removed_evictions.clear();
         }
         for (reply, result) in self.intake_replies.drain(..) {
             // A client that hung up does not undo an accepted deploy.
             let _ = reply.send(result);
         }
+        self.first_send_in_batch.clear();
         for effect in self.effects.drain(..) {
-            effect();
+            effect(&self.records);
         }
         Ok(())
     }
 
     fn after_commit(&mut self, effect: impl FnOnce() + Send + 'static) {
-        self.effects.push(Box::new(effect));
+        self.effects.push(Box::new(move |_| effect()));
+    }
+
+    fn handle_intake(
+        &mut self,
+        deploy: Signed<DeployData>,
+        peer: Option<IpAddr>,
+        reply: oneshot::Sender<IntakeResult>,
+    ) -> Result<(), StoreError> {
+        let result = self.intake(deploy, peer.filter(|_| self.monitor_activity))?;
+        count_intake(&result);
+        self.intake_replies.push((reply, result));
+        Ok(())
     }
 
     fn handle(&mut self, command: Command) -> Result<(), StoreError> {
         match command {
-            Command::Intake { deploy, reply } => {
-                let result = self.intake(deploy)?;
-                count_intake(&result);
-                self.intake_replies.push((reply, result));
-            }
+            Command::Intake { deploy, reply } => self.handle_intake(deploy, None, reply)?,
+            Command::PeerIntake {
+                deploy,
+                peer,
+                reply,
+            } => self.handle_intake(deploy, peer, reply)?,
             Command::Status { sig, reply } => {
-                let view = self.records.get(&sig).map(QueueRecord::view);
+                let view = self.records.get(&sig).map(|record| {
+                    let mut view = record.view();
+                    view.phlo_refused_at_ms = self
+                        .admissions
+                        .get(&sig)
+                        .and_then(|entry| entry.phlo_refused_at_ms);
+                    view
+                });
                 self.after_commit(move || {
                     let _ = reply.send(view);
                 });
@@ -456,6 +627,35 @@ impl Engine {
                     let _ = reply.send(snapshot);
                 });
             }
+            Command::OperatorPending {
+                limit,
+                after_sequence,
+                reply,
+            } => {
+                let pending = self.pending_for_operator(limit, after_sequence);
+                self.after_commit(move || {
+                    let _ = reply.send(pending);
+                });
+            }
+            Command::Evict { sig, reason, reply } => {
+                let outcome = self.evict(&sig, reason);
+                self.after_commit(move || {
+                    let _ = reply.send(outcome);
+                });
+                self.release()?;
+            }
+            Command::EvictWithReceipt { sig, reason, reply } => {
+                let outcome = self.evict(&sig, reason);
+                let proof = self
+                    .admissions
+                    .get(&sig)
+                    .filter(|_| outcome == EvictionOutcome::RetriesStopped)
+                    .map(|entry| entry.proof);
+                self.after_commit(move || {
+                    let _ = reply.send((outcome, proof));
+                });
+                self.release()?;
+            }
             Command::Connected(chain) => self.on_connected(chain)?,
             Command::Disconnected => {
                 self.connected = false;
@@ -469,9 +669,95 @@ impl Engine {
         Ok(())
     }
 
+    fn pending_for_operator(
+        &self,
+        limit: usize,
+        after_sequence: Option<u64>,
+    ) -> Vec<OperatorDeploy> {
+        let limit = limit.clamp(1, MAX_OPERATOR_PENDING_PAGE_SIZE);
+        use std::ops::Bound::{Excluded, Unbounded};
+        let start = after_sequence.map_or(Unbounded, Excluded);
+        self.pending_by_sequence
+            .range((start, Unbounded))
+            .take(limit)
+            .map(|(&sequence, sig)| {
+                let record = &self.records[sig];
+                OperatorDeploy {
+                    sequence,
+                    deploy_id: hex::encode(sig),
+                    deployer: hex::encode(&record.deployer),
+                    state: record.state.name(),
+                    accepted_at_ms: record.accepted_at_ms,
+                    submissions: record.submissions,
+                    payload_bytes: record.payload_bytes,
+                }
+            })
+            .collect()
+    }
+
+    fn evict(&mut self, sig: &Sig, reason: String) -> EvictionOutcome {
+        let Some(record) = self.records.get(sig) else {
+            return self
+                .evictions
+                .get(sig)
+                .map_or(EvictionOutcome::NotFound, |entry| {
+                    eviction_outcome(entry.attempted)
+                });
+        };
+        if record.state == QueueState::InBlock {
+            return EvictionOutcome::AlreadyIncluded;
+        }
+        if record.state.is_terminal() {
+            return EvictionOutcome::AlreadyDecided;
+        }
+        if record.state == QueueState::Queued && self.chain.is_some() {
+            self.unplace(sig);
+        }
+        let record = self
+            .records
+            .remove(sig)
+            .expect("the deploy to evict is held");
+        let attempted = record.submissions > 0 && !self.first_send_in_batch.remove(sig);
+        let occupies_slot = attempted && record.state == QueueState::Submitted;
+        if occupies_slot {
+            self.evicted_slots.insert(sig.clone());
+        }
+        self.evictions_by_height
+            .entry(record.valid_after)
+            .or_default()
+            .push(sig.clone());
+        self.reindex(sig, Some(IndexKeys::of(&record)), None);
+        self.discount(record.state);
+        self.payload_bytes = self
+            .payload_bytes
+            .checked_sub(record.payload_bytes)
+            .expect("the evicted deploy's payload is charged");
+        self.dirty.remove(sig);
+        self.new_payloads.remove(sig);
+        self.removed.push(sig.clone());
+        self.evictions.insert(sig.clone(), Eviction {
+            valid_after: record.valid_after,
+            attempted,
+            occupies_slot,
+            reason,
+            at_ms: now_millis(),
+        });
+        self.dirty_evictions.insert(sig.clone());
+        self.broadcast(Transition {
+            sig: sig.clone(),
+            view: None,
+        });
+        let sig = sig.clone();
+        self.after_commit(move || {
+            tracing::info!(target: "deploy_queue::engine", sig = %hex::encode(sig), attempted, "operator evicted a deploy");
+        });
+        eviction_outcome(attempted)
+    }
+
     fn intake(
         &mut self,
         deploy: Signed<DeployData>,
+        peer: Option<IpAddr>,
     ) -> Result<Result<Sig, IntakeError>, StoreError> {
         let chain = match (&self.chain, self.connected) {
             (Some(chain), true) => chain.clone(),
@@ -486,6 +772,9 @@ impl Engine {
         if self.records.contains_key(&sig) {
             return Ok(Err(IntakeError::Duplicate(sig)));
         }
+        if self.evictions.contains_key(&sig) {
+            return Ok(Err(IntakeError::Evicted));
+        }
         if deploy.data.shard_id != shard.shard_id {
             return Ok(Err(IntakeError::IllegalArgument(format!(
                 "Deploy shardId '{}' is not as expected network shard '{}'.",
@@ -499,6 +788,15 @@ impl Engine {
             ))));
         }
         if deploy.data.phlo_limit > shard.max_phlo_limit {
+            if let Some(ip) = peer {
+                self.journal_events.push(DeployEvent {
+                    sequence: 0,
+                    ip,
+                    deploy_id: hex::encode(&sig),
+                    accepted_at_ms: now_millis(),
+                    kind: EventKind::PhloLimitRejected,
+                });
+            }
             return Ok(Err(IntakeError::IllegalArgument(format!(
                 "Phlo limit {} is greater than maximum limit {}.",
                 deploy.data.phlo_limit, shard.max_phlo_limit
@@ -613,6 +911,20 @@ impl Engine {
         }
 
         let record = QueueRecord::new(&deploy, payload.len() as u64, self.next_sequence, now_ms);
+        if let Some(ip) = peer {
+            self.journal_events.push(DeployEvent {
+                sequence: 0,
+                ip,
+                deploy_id: hex::encode(&sig),
+                accepted_at_ms: now_ms,
+                kind: EventKind::Accepted,
+            });
+            self.admissions.insert(sig.clone(), MonitorAdmission {
+                proof: rand::random(),
+                phlo_refused_at_ms: None,
+            });
+            self.admission_updates.insert(sig.clone());
+        }
         self.payload_bytes += record.payload_bytes;
         self.new_payloads.insert(sig.clone(), payload);
         self.next_sequence += 1;
@@ -644,6 +956,7 @@ impl Engine {
         if self.health.is_none() {
             self.health = Some(Health::new(citable_depth(&chain.shard)));
         }
+        self.prune_evictions(chain.tip, chain.shard.deploy_lifespan);
         self.chain = Some(chain);
         self.connected = true;
         self.rebuild_placement();
@@ -664,6 +977,7 @@ impl Engine {
                     let Some(sig) = decode_hex("deploy id", &id) else {
                         continue;
                     };
+                    self.clear_evicted_slot(&sig);
                     let Some(state) = self.records.get(&sig).map(|record| record.state) else {
                         continue;
                     };
@@ -743,6 +1057,7 @@ impl Engine {
                     let Some(sig) = decode_hex("deploy id", &verdict.deploy_id) else {
                         continue;
                     };
+                    self.clear_evicted_slot(&sig);
                     let held_open = self
                         .records
                         .get(&sig)
@@ -786,6 +1101,13 @@ impl Engine {
             .get(&sig)
             .is_some_and(|record| record.state == QueueState::Submitted);
         if !submitted {
+            if matches!(
+                outcome,
+                SubmitOutcome::Expired(_) | SubmitOutcome::Rejected { .. }
+            ) && self.clear_evicted_slot(&sig)
+            {
+                return self.release();
+            }
             return Ok(());
         }
         match outcome {
@@ -803,6 +1125,12 @@ impl Engine {
                 self.decide(&sig, QueueState::Expired, None, Some(message));
             }
             SubmitOutcome::Rejected { kind, message } => {
+                if kind == "phlo_limit_above_cap" {
+                    if let Some(entry) = self.admissions.get_mut(&sig) {
+                        entry.phlo_refused_at_ms = Some(now_millis());
+                        self.admission_updates.insert(sig.clone());
+                    }
+                }
                 tracing::warn!(
                     target: "deploy_queue::engine",
                     sig = %hex::encode(&sig),
@@ -855,6 +1183,13 @@ impl Engine {
             matches!(record.state, QueueState::Submitted | QueueState::InBlock)
         });
         if !in_flight {
+            if result.as_ref().is_ok_and(|status| {
+                matches!(status.state.as_str(), "Finalized" | "Failed" | "Expired")
+                    || status.latest_block_hash.is_some()
+            }) && self.clear_evicted_slot(&sig)
+            {
+                return self.release();
+            }
             return Ok(());
         }
         match result {
@@ -964,7 +1299,7 @@ impl Engine {
     }
 
     /// Released deploys no block has carried yet: those in the validator's pool.
-    fn pooled(&self) -> usize { self.count(QueueState::Submitted) }
+    fn pooled(&self) -> usize { self.count(QueueState::Submitted) + self.evicted_slots.len() }
 
     fn release_open(&self) -> bool {
         self.chain.is_some()
@@ -1015,6 +1350,9 @@ impl Engine {
     fn submit(&mut self, sig: &Sig, tip: i64) -> Result<(), StoreError> {
         let request = self.request_for(sig)?;
         self.remove_expiry(sig);
+        if self.records[sig].submissions == 0 {
+            self.first_send_in_batch.insert(sig.clone());
+        }
         self.update(sig, |record| {
             record.state = QueueState::Submitted;
             record.submitted_at_height = Some(tip);
@@ -1044,13 +1382,17 @@ impl Engine {
     fn spawn_submit(&mut self, sig: Sig, request: DeployRequest) {
         let node = self.node.clone();
         let commands = self.commands.clone();
-        self.after_commit(move || {
+        let proof = self.admissions.get(&sig).map(|entry| entry.proof);
+        self.effects.push(Box::new(move |records| {
+            if !records.contains_key(&sig) {
+                return;
+            }
             tokio::spawn(async move {
-                let outcome = node.submit(&request).await;
+                let outcome = node.submit_with_receipt(&request, proof).await;
                 // The engine stopping ends the process; the outcome has no reader.
                 let _ = commands.send(Command::Submitted { sig, outcome }).await;
             });
-        });
+        }));
     }
 
     fn observe_tip(&mut self, number: i64) -> Result<(), StoreError> {
@@ -1073,6 +1415,7 @@ impl Engine {
                 .insert((last_includable(valid_after, lifespan), sequence), sig);
         }
         self.close_expired(number);
+        self.prune_evictions(number, lifespan);
         self.resubmit_stale(number)?;
         let horizon = number - citable_depth(&self.chain.as_ref().expect("a known chain").shard);
         self.created.retain(|_, sample| sample.number >= horizon);
@@ -1110,7 +1453,12 @@ impl Engine {
     /// Asks the node about every deploy it may hold, after a gap in the
     /// event stream (a reconnect or a lag).
     fn resync(&mut self) {
-        let in_flight: Vec<Sig> = self.released_index.values().cloned().collect();
+        let in_flight: Vec<Sig> = self
+            .released_index
+            .values()
+            .chain(&self.evicted_slots)
+            .cloned()
+            .collect();
         for sig in in_flight {
             self.spawn_status_read(sig);
         }
@@ -1174,9 +1522,44 @@ impl Engine {
             self.reindex(&sig, Some(IndexKeys::of(&record)), None);
             self.discount(record.state);
             self.dirty.remove(&sig);
+            self.admissions.remove(&sig);
+            self.admission_updates.insert(sig.clone());
             self.removed.push(sig);
         }
         Ok(())
+    }
+
+    fn prune_evictions(&mut self, tip: i64, lifespan: i64) {
+        while let Some((&height, _)) = self.evictions_by_height.first_key_value() {
+            if window_open(height, tip.saturating_add(1), lifespan) {
+                break;
+            }
+            for sig in self
+                .evictions_by_height
+                .pop_first()
+                .expect("an expired height exists")
+                .1
+            {
+                self.evictions.remove(&sig);
+                self.evicted_slots.remove(&sig);
+                self.dirty_evictions.remove(&sig);
+                self.admissions.remove(&sig);
+                self.admission_updates.insert(sig.clone());
+                self.removed_evictions.push(sig);
+            }
+        }
+    }
+
+    fn clear_evicted_slot(&mut self, sig: &Sig) -> bool {
+        if !self.evicted_slots.remove(sig) {
+            return false;
+        }
+        self.evictions
+            .get_mut(sig)
+            .expect("a reserved slot has an eviction record")
+            .occupies_slot = false;
+        self.dirty_evictions.insert(sig.clone());
+        true
     }
 
     fn rebuild_placement(&mut self) {
@@ -1326,6 +1709,9 @@ impl Engine {
 
     fn reindex(&mut self, sig: &Sig, before: Option<IndexKeys>, after: Option<IndexKeys>) {
         if let Some(keys) = before {
+            if let Some(sequence) = keys.pending {
+                self.pending_by_sequence.remove(&sequence);
+            }
             if let Some(key) = keys.released {
                 self.released_index.remove(&key);
             }
@@ -1347,6 +1733,9 @@ impl Engine {
             }
         }
         if let Some(keys) = after {
+            if let Some(sequence) = keys.pending {
+                self.pending_by_sequence.insert(sequence, sig.clone());
+            }
             if let Some(key) = keys.released {
                 self.released_index.insert(key, sig.clone());
             }
@@ -1363,10 +1752,13 @@ impl Engine {
     }
 
     fn emit(&mut self, sig: &Sig) {
-        let transition = Transition {
+        self.broadcast(Transition {
             sig: sig.clone(),
-            view: self.records[sig].view(),
-        };
+            view: Some(self.records[sig].view()),
+        });
+    }
+
+    fn broadcast(&mut self, transition: Transition) {
         let transitions = self.transitions.clone();
         self.after_commit(move || {
             // No watcher is listening when the send finds no receiver.
@@ -1605,6 +1997,14 @@ fn decode_hex(what: &str, text: &str) -> Option<Vec<u8>> {
             );
             None
         }
+    }
+}
+
+fn eviction_outcome(attempted: bool) -> EvictionOutcome {
+    if attempted {
+        EvictionOutcome::RetriesStopped
+    } else {
+        EvictionOutcome::Removed
     }
 }
 

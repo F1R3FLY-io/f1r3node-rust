@@ -182,6 +182,7 @@ pub enum SubmitOutcome {
 #[derive(Clone)]
 pub struct NodeHttp {
     client: reqwest::Client,
+    receipt_client: reqwest::Client,
     base: Url,
 }
 
@@ -194,7 +195,15 @@ impl NodeHttp {
         let client = reqwest::Client::builder()
             .timeout(NODE_REQUEST_TIMEOUT)
             .build()?;
-        Ok(Self { client, base })
+        let receipt_client = reqwest::Client::builder()
+            .timeout(NODE_REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self {
+            client,
+            receipt_client,
+            base,
+        })
     }
 
     pub fn client(&self) -> &reqwest::Client { &self.client }
@@ -249,13 +258,27 @@ impl NodeHttp {
     }
 
     pub async fn submit(&self, request: &DeployRequest) -> SubmitOutcome {
-        let response = match self
-            .client
-            .post(self.url("/api/deploy"))
-            .json(request)
-            .send()
-            .await
-        {
+        self.submit_with_receipt(request, None).await
+    }
+
+    pub(crate) async fn submit_with_receipt(
+        &self,
+        request: &DeployRequest,
+        proof: Option<[u8; 32]>,
+    ) -> SubmitOutcome {
+        let url = self.url("/api/deploy");
+        let builder = if let Some(proof) = proof {
+            let mut receipt = reqwest::header::HeaderValue::from_str(&hex::encode(proof))
+                .expect("hex digits are valid header bytes");
+            receipt.set_sensitive(true);
+            self.receipt_client
+                .post(url)
+                .header("x-queue-admission", receipt)
+        } else {
+            self.client.post(url)
+        }
+        .json(request);
+        let response = match builder.send().await {
             Ok(response) => response,
             Err(e) => {
                 return SubmitOutcome::Retry {
@@ -274,6 +297,10 @@ impl NodeHttp {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<u64>().ok())
             .map(Duration::from_secs);
+        let cap_refused = response
+            .headers()
+            .get("x-deploy-refusal")
+            .is_some_and(|value| value == "phlo_limit_above_cap");
         let body = match response.text().await {
             Ok(body) => body,
             Err(e) => {
@@ -283,7 +310,13 @@ impl NodeHttp {
                 }
             }
         };
-        classify_submit(status, &body, retry_after)
+        match classify_submit(status, &body, retry_after) {
+            SubmitOutcome::Rejected { message, .. } if cap_refused => SubmitOutcome::Rejected {
+                kind: "phlo_limit_above_cap".to_owned(),
+                message,
+            },
+            outcome => outcome,
+        }
     }
 }
 

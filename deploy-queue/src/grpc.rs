@@ -109,11 +109,12 @@ impl DeployService for QueueGrpc {
         &self,
         request: Request<DeployDataProto>,
     ) -> Result<Response<DeployResponse>, Status> {
+        let peer = request.remote_addr().map(|addr| addr.ip());
         let deploy = match DeployData::from_proto(request.into_inner()) {
             Ok(deploy) => deploy,
             Err(message) => return deploy_error(message),
         };
-        match self.engine.intake(deploy).await {
+        match self.engine.intake_from(deploy, peer).await {
             Ok(sig) => Ok(Response::new(DeployResponse {
                 message: Some(deploy_response::Message::Result(format!(
                     "Success!\nDeployId is: {}",
@@ -124,7 +125,8 @@ impl DeployService for QueueGrpc {
                 error @ (IntakeError::IllegalArgument(_)
                 | IntakeError::DeployExpired(_)
                 | IntakeError::InvalidDeployWindow(_)
-                | IntakeError::Duplicate(_)),
+                | IntakeError::Duplicate(_)
+                | IntakeError::Evicted),
             ) => deploy_error(error.to_string()),
             Err(
                 error @ (IntakeError::QueueFull { .. } | IntakeError::DeployerShareFull { .. }),
@@ -365,11 +367,15 @@ impl DeployQueue for QueueGrpc {
             while !open.is_empty() {
                 match updates.recv().await {
                     Ok(update) if open.contains(&update.sig) => {
-                        if update.view.state.is_terminal() {
+                        if update
+                            .view
+                            .as_ref()
+                            .is_none_or(|view| view.state.is_terminal())
+                        {
                             open.remove(&update.sig);
                         }
                         if sender
-                            .send(Ok(transition(&update.sig, Some(update.view))))
+                            .send(Ok(transition(&update.sig, update.view)))
                             .await
                             .is_err()
                         {

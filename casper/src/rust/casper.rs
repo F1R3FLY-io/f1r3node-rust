@@ -11,7 +11,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
     BlockDagKeyValueStorage, DeployId, KeyValueDagRepresentation,
 };
 use block_storage::rust::deploy::key_value_deploy_storage::{
-    DeployPoolLimits, KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
+    DeployPoolLimits, KeyValueDeployStorage, KeyValueRejectedDeployBuffer, MempoolEviction,
 };
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::signatures::signed::Signed;
@@ -56,6 +56,8 @@ pub enum DeployError {
     UnknownSignatureAlgorithm(String),
     SignatureVerificationFailed,
     DuplicateDeploy(DeployId),
+    Evicted,
+    Expired,
     /// Another deploy, named by its sig, already has this deploy's name seed.
     SeedReuse(DeployId),
     InvalidFreshness,
@@ -112,6 +114,8 @@ impl Display for DeployError {
             DeployError::DuplicateDeploy(deploy_id) => {
                 write!(f, "Deploy already known: {}", hex::encode(deploy_id))
             }
+            DeployError::Evicted => write!(f, "deploy_evicted: an operator removed this signed deploy from the local mempool"),
+            DeployError::Expired => write!(f, "deploy_expired: the deploy validity window is closed"),
             DeployError::SeedReuse(holder) => write!(
                 f,
                 "seed_reuse: deploy {} has the same deployer, timestamp and valid-after block, \
@@ -170,6 +174,19 @@ pub trait Casper {
         &self,
         deploy: Signed<DeployData>,
     ) -> Result<Either<DeployError, DeployId>, CasperError>;
+
+    fn deploy_with_owner(
+        &self,
+        deploy: Signed<DeployData>,
+        owner: Option<[u8; 32]>,
+    ) -> Result<Either<DeployError, DeployId>, CasperError> {
+        if owner.is_some() {
+            return Err(CasperError::Other(
+                "Admission ownership is unavailable".into(),
+            ));
+        }
+        self.deploy(deploy)
+    }
 
     async fn estimator(
         &self,
@@ -250,6 +267,22 @@ pub trait MultiParentCasper: Casper + Send + Sync {
 
     fn rejected_deploy_buffer_contains_sig(&self, _sig: &[u8]) -> Result<bool, CasperError> {
         Ok(false)
+    }
+
+    fn evict_owned_deploy(
+        &self,
+        _sig: &[u8],
+        _owner: [u8; 32],
+    ) -> Result<MempoolEviction, CasperError> {
+        Err(CasperError::Other(
+            "Admission ownership is unavailable".into(),
+        ))
+    }
+
+    fn evict_pending_deploy(&self, _sig: &[u8]) -> Result<MempoolEviction, CasperError> {
+        Err(CasperError::Other(
+            "Local deploy eviction is unavailable".into(),
+        ))
     }
 
     fn runtime_manager(&self) -> Arc<RuntimeManager>;
