@@ -78,17 +78,16 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        Self::create_with_cold_gc(store, matcher, Arc::new(NoopColdGc))
+        Self::create_with_cold_gc(store, matcher, Arc::new(NoopColdGc), false)
     }
 
     /// Variant of [`create`][Self::create] that wires an explicit
-    /// [`ColdGc`]. Callers that opt into cold-store GC bookkeeping
-    /// (issue #1181) pass an `LmdbColdGc`; others use `NoopColdGc`
-    /// via [`create`][Self::create].
+    /// [`ColdGc`] and the issue #1225 `strict_missing_leaf` flag.
     pub fn create_with_cold_gc(
         store: RSpaceStore,
         matcher: Arc<Box<dyn Match<P, A, K>>>,
         cold_gc: Arc<dyn ColdGc>,
+        strict_missing_leaf: bool,
     ) -> Result<RSpace<C, P, A, K>, HistoryRepositoryError>
     where
         C: Clone
@@ -105,7 +104,7 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        let setup = Self::create_history_repo_with_cold_gc(store, cold_gc)?;
+        let setup = Self::create_history_repo_with_cold_gc(store, cold_gc, strict_missing_leaf)?;
         let (history_reader, store) = setup;
         let space = Self::apply(Arc::new(history_reader), store, matcher);
         Ok(space)
@@ -130,15 +129,17 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        Self::create_with_replay_and_cold_gc(store, matcher, Arc::new(NoopColdGc))
+        Self::create_with_replay_and_cold_gc(store, matcher, Arc::new(NoopColdGc), false)
     }
 
     /// Variant of [`create_with_replay`][Self::create_with_replay] that
-    /// wires an explicit [`ColdGc`]. Issue #1181.
+    /// wires an explicit [`ColdGc`] and the issue #1225
+    /// `strict_missing_leaf` flag.
     pub fn create_with_replay_and_cold_gc(
         store: RSpaceStore,
         matcher: Arc<Box<dyn Match<P, A, K>>>,
         cold_gc: Arc<dyn ColdGc>,
+        strict_missing_leaf: bool,
     ) -> Result<(RSpace<C, P, A, K>, ReplayRSpace<C, P, A, K>), HistoryRepositoryError>
     where
         C: Clone
@@ -155,7 +156,7 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        let setup = Self::create_history_repo_with_cold_gc(store, cold_gc)?;
+        let setup = Self::create_history_repo_with_cold_gc(store, cold_gc, strict_missing_leaf)?;
         let (history_repo, store) = setup;
         let history_repo_arc = Arc::new(history_repo);
 
@@ -201,15 +202,20 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        Self::create_history_repo_with_cold_gc(store, Arc::new(NoopColdGc))
+        Self::create_history_repo_with_cold_gc(store, Arc::new(NoopColdGc), false)
     }
 
     /// Variant of [`create_history_repo`][Self::create_history_repo]
     /// that wires an explicit [`ColdGc`] into the repository. Used by
     /// the cold-store GC bookkeeping path (issue #1181).
+    ///
+    /// `strict_missing_leaf` (issue #1225): when true, readers error
+    /// on a missing cold-store leaf rather than silently returning
+    /// empty data. Wired from `casper.enable-strict-missing-leaf`.
     pub fn create_history_repo_with_cold_gc(
         store: RSpaceStore,
         cold_gc: Arc<dyn ColdGc>,
+        strict_missing_leaf: bool,
     ) -> Result<
         (
             Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>,
@@ -237,6 +243,7 @@ where
             store.roots,
             store.cold,
             cold_gc,
+            strict_missing_leaf,
         )?;
 
         let history_reader = history_repo.get_history_reader(&history_repo.root())?;
