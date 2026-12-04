@@ -2,10 +2,9 @@ use std::sync::Arc;
 
 use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
 
-use crate::rspace::errors::{RadixTreeError, RootError};
+use crate::rspace::errors::RadixTreeError;
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::history::instances::radix_history::RadixHistory;
-use crate::rspace::history::roots_store::{RootsStore, RootsStoreInstances};
 use crate::rspace::shared::trie_exporter::{KeyHash, NodePath, TrieExporter, TrieNode, Value};
 use crate::rspace::state::rspace_exporter::{RSpaceExporter, RSpaceExporterInstance};
 
@@ -17,12 +16,10 @@ impl RSpaceExporterStore {
     pub fn create(
         history_store: Arc<dyn KeyValueStore>,
         value_store: Arc<dyn KeyValueStore>,
-        roots_store: Arc<dyn KeyValueStore>,
     ) -> impl RSpaceExporter {
         RSpaceExporterImpl {
             source_history_store: history_store,
             source_value_store: value_store,
-            source_roots_store: roots_store,
         }
     }
 }
@@ -30,7 +27,6 @@ impl RSpaceExporterStore {
 pub struct RSpaceExporterImpl {
     pub source_history_store: Arc<dyn KeyValueStore>,
     pub source_value_store: Arc<dyn KeyValueStore>,
-    pub source_roots_store: Arc<dyn KeyValueStore>,
 }
 
 impl RSpaceExporterImpl {
@@ -49,16 +45,7 @@ impl RSpaceExporterImpl {
     }
 }
 
-impl RSpaceExporter for RSpaceExporterImpl {
-    fn get_root(&self) -> Result<Blake2b256Hash, RootError> {
-        let roots_store = RootsStoreInstances::roots_store(self.source_roots_store.clone());
-        let maybe_root = roots_store.current_root()?;
-        match maybe_root {
-            Some(root) => Ok(root),
-            None => Err(RootError::UnknownRootError("No root found".to_string())),
-        }
-    }
-}
+impl RSpaceExporter for RSpaceExporterImpl {}
 
 impl TrieExporter for RSpaceExporterImpl {
     fn get_nodes(

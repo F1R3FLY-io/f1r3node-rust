@@ -4,15 +4,12 @@ use std::sync::Arc;
 
 use shared::rust::{Byte, ByteVector};
 
-use crate::rspace::errors::{RadixTreeError, RootError};
+use crate::rspace::errors::RadixTreeError;
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::history::radix_tree::{ExportData, ExportDataSettings, sequential_export};
-use crate::rspace::shared::trie_exporter::{KeyHash, NodePath, TrieExporter, TrieNode};
+use crate::rspace::shared::trie_exporter::{NodePath, TrieExporter, TrieNode};
 
-pub trait RSpaceExporter: TrieExporter + Send + Sync {
-    // Get current root
-    fn get_root(&self) -> Result<KeyHash, RootError>;
-}
+pub trait RSpaceExporter: TrieExporter + Send + Sync {}
 
 pub type LeafKeys = Vec<(Blake2b256Hash, ByteVector)>;
 

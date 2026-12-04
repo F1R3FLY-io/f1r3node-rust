@@ -416,20 +416,6 @@ mod tests {
             "a root this node does not hold must classify as the absence of a verdict, \
              naming the root so the state requester can fetch it"
         );
-
-        let prose = CasperError::InterpreterError(InterpreterError::RSpaceError(
-            RSpaceError::HistoryError(HistoryError::RootError(RootError::UnknownRootError(
-                "no root found".to_string(),
-            ))),
-        ));
-        assert!(
-            matches!(
-                BlockError::from_validation_error(prose),
-                BlockError::BlockException(_)
-            ),
-            "the prose variant reports storewide conditions, not a fetchable root, and \
-             stays in the exception class"
-        );
     }
 
     /// Issue #1157: a mid-walk `MissingNode` is the second availability

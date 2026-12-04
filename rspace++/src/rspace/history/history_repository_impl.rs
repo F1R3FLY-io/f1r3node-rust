@@ -22,6 +22,7 @@ use crate::rspace::history::cold_gc::ColdGc;
 use crate::rspace::history::cold_store::PersistedData;
 use crate::rspace::history::history::History;
 use crate::rspace::history::history_repository::HistoryRepository;
+use crate::rspace::history::instances::radix_history::RadixHistory;
 use crate::rspace::history::prune_guard::PruneGuard;
 use crate::rspace::history::root_repository::RootRepository;
 use crate::rspace::hot_store_action::DeleteAction::{DeleteContinuations, DeleteData, DeleteJoins};
@@ -697,6 +698,17 @@ where
     }
 
     fn contains_root(&self, root: &Blake2b256Hash) -> Result<bool, HistoryError> {
+        if *root == RadixHistory::empty_root_node_hash() {
+            return Ok(true);
+        }
+        Ok(self.root_recorded(root)? &&
+            self.history_kv_store
+                .get_one(&root.bytes())
+                .map_err(HistoryError::from)?
+                .is_some())
+    }
+
+    fn root_recorded(&self, root: &Blake2b256Hash) -> Result<bool, HistoryError> {
         let roots_repo =
             lock_roots_repository(&self.roots_repository, &ROOTS_LOCK_CONTAINS_ROOT_SITE);
         roots_repo.contains_root(root).map_err(HistoryError::from)

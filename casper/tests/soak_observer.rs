@@ -292,6 +292,12 @@ impl Casper for AttachedCasper {
     fn dag_contains(&self, _: &BlockHash) -> Result<bool, CasperError> {
         panic!("observer invoked consensus")
     }
+    fn state_root_recorded(
+        &self,
+        _: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError> {
+        panic!("observer invoked consensus")
+    }
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
         panic!("observer invoked consensus")
     }

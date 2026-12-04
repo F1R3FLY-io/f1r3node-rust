@@ -17,7 +17,7 @@ use rspace_plus_plus::rspace::history::history_repository_impl::HistoryRepositor
 use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::history::prune_guard::PruneGuard;
 use rspace_plus_plus::rspace::history::root_repository::RootRepository;
-use rspace_plus_plus::rspace::history::roots_store::{RootsStore, RootsStoreInstances};
+use rspace_plus_plus::rspace::history::roots_store::RootsStoreInstances;
 use rspace_plus_plus::rspace::hot_store_action::{
     DeleteAction, DeleteContinuations, DeleteData, DeleteJoins, HotStoreAction, InsertAction,
     InsertContinuations, InsertData, InsertJoins,
@@ -463,13 +463,17 @@ async fn do_checkpoint_binary_trie_actions_roundtrip_and_delete() {
 }
 
 #[tokio::test]
-async fn record_root_makes_root_visible_to_contains_root() {
+async fn a_recorded_root_is_held_only_while_its_trie_is_stored() {
     let repo = create_empty_repository();
     let new_root = random_blake();
-    assert!(!repo.contains_root(&new_root).unwrap());
+    assert!(!repo.root_recorded(&new_root).unwrap());
 
     repo.record_root(&new_root).unwrap();
-    assert!(repo.contains_root(&new_root).unwrap());
+    assert!(repo.root_recorded(&new_root).unwrap());
+    assert!(
+        !repo.contains_root(&new_root).unwrap(),
+        "a recorded root whose trie is not stored is not held"
+    );
     assert!(
         repo.contains_root(&RadixHistory::empty_root_node_hash())
             .unwrap()
@@ -477,26 +481,24 @@ async fn record_root_makes_root_visible_to_contains_root() {
 }
 
 #[test]
-fn reset_does_not_move_the_current_root_pointer() {
-    let repo = create_empty_repository();
+fn reset_writes_nothing_to_the_roots_store() {
+    let history_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let roots_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let writer = Arc::new(KvCheckpointWriter {
+        history: history_store.clone(),
+        roots: roots_store.clone(),
+    });
+    let repo = empty_repository_over(history_store, roots_store.clone(), writer);
     let (first, _) = insert_datum(1);
     let (second, _) = insert_datum(2);
     let first_root = repo.checkpoint(vec![first]).root();
-    let second_root = repo.checkpoint(vec![second]).root();
-    let current = || {
-        repo.roots_repository
-            .lock()
-            .unwrap()
-            .roots_store
-            .current_root()
-            .unwrap()
-    };
-    assert_eq!(current(), Some(second_root.clone()));
+    repo.checkpoint(vec![second]);
+    let roots_before = roots_store.to_map().unwrap();
 
     let next = repo.reset(&first_root).unwrap();
 
     assert_eq!(next.root(), first_root);
-    assert_eq!(current(), Some(second_root));
+    assert_eq!(roots_store.to_map().unwrap(), roots_before);
 }
 
 struct FailingCheckpointWriter;
@@ -520,8 +522,8 @@ fn failed_checkpoint_write_leaves_the_store_at_the_previous_root() {
         roots_store.clone(),
         Arc::new(FailingCheckpointWriter),
     );
-    let previous_root = repo.root();
     let history_before = history_store.to_map().unwrap();
+    let roots_before = roots_store.to_map().unwrap();
     let (insert, _) = insert_datum(1);
 
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -529,12 +531,7 @@ fn failed_checkpoint_write_leaves_the_store_at_the_previous_root() {
     }));
 
     assert!(outcome.is_err());
-    assert_eq!(
-        RootsStoreInstances::roots_store(roots_store)
-            .current_root()
-            .unwrap(),
-        Some(previous_root)
-    );
+    assert_eq!(roots_store.to_map().unwrap(), roots_before);
     assert_eq!(history_store.to_map().unwrap(), history_before);
 }
 
@@ -874,9 +871,7 @@ fn create_inmem_cold_store() -> Arc<dyn KeyValueStore> { Arc::new(InMemoryKeyVal
 
 struct EmptyExporter;
 
-impl RSpaceExporter for EmptyExporter {
-    fn get_root(&self) -> Result<KeyHash, RootError> { todo!() }
-}
+impl RSpaceExporter for EmptyExporter {}
 
 impl TrieExporter for EmptyExporter {
     fn get_nodes(

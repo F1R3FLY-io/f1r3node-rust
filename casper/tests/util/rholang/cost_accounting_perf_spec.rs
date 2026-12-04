@@ -119,7 +119,7 @@ async fn play_system_deploy_timed<S: SystemDeployTrait>(
     start_state: &StateHash,
     system_deploy: &mut S,
 ) -> Result<(StateHash, std::time::Duration), CasperError> {
-    let runtime = runtime_manager.spawn_runtime().await.unwrap();
+    let runtime = runtime_manager.spawn_runtime(start_state).await.unwrap();
     runtime
         .set_block_data(BlockData {
             time_stamp: 0,

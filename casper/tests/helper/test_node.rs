@@ -1,5 +1,6 @@
 // See casper/src/test/scala/coop/rchain/casper/helper/TestNode.scala
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
@@ -39,6 +40,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
     ApprovedBlock, ApprovedBlockCandidate, BlockMessage, DeployData,
 };
+use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
@@ -600,6 +602,24 @@ impl TestNode {
 
     /// Blocks this node needs and does not hold.
     pub async fn block_needs(&self) -> usize { self.ingest.lock().await.block_needs() }
+
+    /// State roots block ingest asked to fetch.
+    pub async fn requested_state_roots(&self) -> Vec<Blake2b256Hash> {
+        self.ingest.lock().await.requested_state_roots().to_vec()
+    }
+
+    /// Reports `root` as imported, as the state requester does, and returns
+    /// the verdicts of the blocks that waited on it.
+    pub async fn state_root_imported(
+        &mut self,
+        root: Blake2b256Hash,
+    ) -> Result<HashMap<BlockHash, ValidBlockProcessing>, CasperError> {
+        self.ingest
+            .lock()
+            .await
+            .state_root_imported(self.casper.clone(), root)
+            .await
+    }
 
     /// Synchronizes with a single node.
     pub async fn sync_with_one(&mut self, node: &mut TestNode) -> Result<(), CasperError> {

@@ -12,6 +12,7 @@ use crate::rspace::history::cold_gc::{AuditReport, ColdGc, NoopColdGc, SweepRepo
 use crate::rspace::history::history::{History, HistoryInstances};
 use crate::rspace::history::history_reader::HistoryReader;
 use crate::rspace::history::history_repository_impl::HistoryRepositoryImpl;
+use crate::rspace::history::instances::radix_history::RadixHistory;
 use crate::rspace::history::prune_guard::PruneGuard;
 use crate::rspace::history::root_repository::RootRepository;
 use crate::rspace::history::roots_store::RootsStoreInstances;
@@ -62,10 +63,14 @@ pub trait HistoryRepository<C: Clone, P: Clone, A: Clone, K: Clone>: Send + Sync
     /// LFS bootstrap to register `emptyStateHashFixed` before genesis replay.
     fn record_root(&self, root: &Blake2b256Hash) -> Result<(), HistoryError>;
 
-    /// Pure lookup: returns true if the root is recorded in the store.
-    /// Companion to `record_root` for joiner-side LFS sync to check whether
-    /// a root has already been imported before fetching from peers.
+    /// True when this node holds the state at `root`: the root is recorded and
+    /// its trie has not been swept by history pruning. The empty root is
+    /// always held.
     fn contains_root(&self, root: &Blake2b256Hash) -> Result<bool, HistoryError>;
+
+    /// True when `root` was recorded here, whether or not its trie is still
+    /// held.
+    fn root_recorded(&self, root: &Blake2b256Hash) -> Result<bool, HistoryError>;
 
     /// Raw access to the LMDB-backed trie-node store. Used by rspace-history
     /// pruning (issue #923, Option D) to walk every node hash in the env
@@ -225,15 +230,12 @@ where
             roots_store: Box::new(RootsStoreInstances::roots_store(roots_key_value_store.clone())),
         };
 
-        let current_root = roots_repository.current_root()?;
-
-        tracing::debug!(
-            "[HistoryRepository] lmdbRepository initialized with root={}",
-            current_root
-        );
-
-        // History store
-        let history = HistoryInstances::create(current_root, history_key_value_store.clone())?;
+        // Every space spawned from this repository resets to the root it
+        // works on, so the repository itself starts at the empty root.
+        let history = HistoryInstances::create(
+            RadixHistory::empty_root_node_hash(),
+            history_key_value_store.clone(),
+        )?;
 
         // Cold store
         // let cold_store =
@@ -243,7 +245,6 @@ where
         let exporter = RSpaceExporterStore::create(
             history_key_value_store.clone(),
             cold_key_value_store.clone(),
-            roots_key_value_store.clone(),
         );
         let importer = RSpaceImporterStore::create(
             history_key_value_store.clone(),

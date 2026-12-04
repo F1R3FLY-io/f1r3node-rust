@@ -2054,11 +2054,7 @@ async fn checkpoint_outcome(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_block_revalidates_after_importing_a_pruned_pre_state_from_a_peer() {
     use casper::rust::block_status::{BlockError, ValidBlock};
-    use casper::rust::casper::MultiParentCasper;
-    use casper::rust::util::rspace_history_gc::prune_history_once;
     use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-    use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
-    use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporterInstance;
 
     use crate::helper::test_node::ShardOverrides;
 
@@ -2118,15 +2114,7 @@ async fn a_block_revalidates_after_importing_a_pruned_pre_state_from_a_peer() {
         lfb.body.state.block_number
     );
 
-    let runtime_manager = Arc::new(node.runtime_manager.clone());
-    let mut prune_conf = node.casper.casper_shard_conf().clone();
-    prune_conf.enable_history_pruning = true;
-    prune_conf.max_parent_depth = 0;
-    prune_conf.mergeable_channels_gc_depth_buffer = 0;
-    for _ in 0..3 {
-        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf)
-            .expect("history pruning pass");
-    }
+    prune_history(node);
     assert_eq!(
         node.runtime_manager
             .history_repo
@@ -2158,6 +2146,65 @@ async fn a_block_revalidates_after_importing_a_pruned_pre_state_from_a_peer() {
     }
 
     let root = Blake2b256Hash::from_bytes_prost(&target.body.state.pre_state_hash);
+    import_state(donor, node, &root);
+    assert!(
+        node.runtime_manager
+            .history_repo
+            .history_store()
+            .get_one(&root.bytes())
+            .expect("imported root read")
+            .is_some(),
+        "the receiver stores the imported pre-state root"
+    );
+
+    match checkpoint_outcome(node, &target).await {
+        Either::Right(Some(post_state)) => {
+            assert_eq!(post_state, target.body.state.post_state_hash)
+        }
+        other => panic!("the block must validate after its pre-state is imported, got {other:?}"),
+    }
+}
+
+/// Three history-pruning passes with a retention floor at the LFB, enough for
+/// the pins of every earlier checkpoint to age out.
+fn prune_history(node: &TestNode) {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::util::rspace_history_gc::prune_history_once;
+
+    let dag = node
+        .block_dag_storage
+        .get_representation()
+        .expect("dag representation");
+    let runtime_manager = Arc::new(node.runtime_manager.clone());
+    let mut prune_conf = node.casper.casper_shard_conf().clone();
+    prune_conf.enable_history_pruning = true;
+    prune_conf.max_parent_depth = 0;
+    prune_conf.mergeable_channels_gc_depth_buffer = 0;
+    for _ in 0..3 {
+        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf)
+            .expect("history pruning pass");
+    }
+}
+
+fn holds_state(node: &TestNode, root: &StateHash) -> bool {
+    node.runtime_manager
+        .history_repo
+        .history_store()
+        .get_one(&root.to_vec())
+        .expect("history store read")
+        .is_some()
+}
+
+/// Copy the state at `root` from `donor` into `node`, chunk by chunk, as state
+/// sync does.
+fn import_state(
+    donor: &TestNode,
+    node: &TestNode,
+    root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+) {
+    use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
+    use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporterInstance;
+
     let exporter = donor.runtime_manager.history_repo.exporter();
     let importer = node.runtime_manager.history_repo.importer();
     let mut start_path = vec![(root.clone(), None)];
@@ -2168,7 +2215,7 @@ async fn a_block_revalidates_after_importing_a_pruned_pre_state_from_a_peer() {
             0,
             1000,
         )
-        .expect("donor exports the pre-state");
+        .expect("donor exports the state");
         RSpaceImporterInstance::validate_state_items(
             &history.items,
             &data.items,
@@ -2186,21 +2233,152 @@ async fn a_block_revalidates_after_importing_a_pruned_pre_state_from_a_peer() {
         }
         start_path = history.last_path;
     }
-    importer.set_root(&root);
+    importer.set_root(root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pruning_node_keeps_proposing_after_its_genesis_state_is_swept() {
+    use casper::rust::casper::Casper;
+
+    use crate::helper::test_node::ShardOverrides;
+
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1)),
+        ))
+        .await
+        .expect("genesis");
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let genesis_state = genesis.genesis_block.body.state.post_state_hash.clone();
+    let mut node = TestNode::create_network_with_overrides(genesis, 1, ShardOverrides {
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .expect("standalone node")
+    .into_iter()
+    .next()
+    .expect("one node");
+    let deploy = |seed| {
+        construct_deploy::basic_deploy_data(seed, None, Some(shard_id.clone())).expect("deploy")
+    };
+    for seed in 0..5 {
+        node.add_block_from_deploys(&[deploy(seed)])
+            .await
+            .expect("block is added");
+    }
+
+    prune_history(&node);
     assert!(
-        node.runtime_manager
-            .history_repo
-            .history_store()
-            .get_one(&root.bytes())
-            .expect("imported root read")
-            .is_some(),
-        "the receiver stores the imported pre-state root"
+        !holds_state(&node, &genesis_state),
+        "the pruner swept the genesis post-state, the root this node started from"
     );
 
-    match checkpoint_outcome(node, &target).await {
-        Either::Right(Some(post_state)) => {
-            assert_eq!(post_state, target.body.state.post_state_hash)
-        }
-        other => panic!("the block must validate after its pre-state is imported, got {other:?}"),
+    node.casper
+        .get_snapshot()
+        .await
+        .expect("the node takes a snapshot after pruning");
+    node.add_block_from_deploys(&[deploy(5)])
+        .await
+        .expect("the node proposes after pruning");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_block_on_a_pruned_state_waits_for_that_state_and_validates_once_it_is_imported() {
+    use casper::rust::block_status::{BlockError, ValidBlock};
+    use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+
+    use crate::helper::test_node::ShardOverrides;
+
+    // Stakes 1, 3 and 5: nodes 1 and 2 finalize without node 0.
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(3)),
+        ))
+        .await
+        .expect("genesis");
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .expect("three independent nodes");
+    let deploy = |seed| {
+        construct_deploy::basic_deploy_data(seed, None, Some(shard_id.clone())).expect("deploy")
+    };
+
+    let first = nodes[1]
+        .add_block_from_deploys(&[deploy(0)])
+        .await
+        .expect("block is added");
+    for peer in [0, 2] {
+        let status = nodes[peer]
+            .process_block(first.clone())
+            .await
+            .expect("peer receives the first block");
+        assert_eq!(status, Either::Right(ValidBlock::Valid));
     }
+    for seed in 1..7 {
+        let creator = 1 + seed as usize % 2;
+        let block = nodes[creator]
+            .add_block_from_deploys(&[deploy(seed)])
+            .await
+            .expect("block is added");
+        let status = nodes[3 - creator]
+            .process_block(block)
+            .await
+            .expect("peer receives the block");
+        assert_eq!(status, Either::Right(ValidBlock::Valid));
+    }
+    let stale = nodes[0]
+        .add_block_from_deploys(&[deploy(7)])
+        .await
+        .expect("node 0 proposes on the only block it saw");
+    assert_eq!(stale.header.parents_hash_list, vec![first
+        .block_hash
+        .clone()]);
+    let pre_state = Blake2b256Hash::from_bytes_prost(&stale.body.state.pre_state_hash);
+
+    let receiver = 2;
+    prune_history(&nodes[receiver]);
+    assert!(
+        !holds_state(&nodes[receiver], &stale.body.state.pre_state_hash),
+        "the receiver pruned the state the stale block starts from"
+    );
+
+    let status = nodes[receiver]
+        .process_block(stale.clone())
+        .await
+        .expect("block ingest takes the block");
+    assert_eq!(
+        status,
+        Either::Left(BlockError::AwaitingState(pre_state.clone())),
+        "a block whose pre-state this node pruned must wait for that state, not be judged"
+    );
+    assert!(
+        nodes[receiver]
+            .requested_state_roots()
+            .await
+            .contains(&pre_state),
+        "block ingest asks for the pruned state"
+    );
+    assert!(
+        !nodes[receiver]
+            .runtime_manager
+            .has_root(&pre_state)
+            .expect("root lookup"),
+        "a pruned root is not held, so the state requester fetches it rather than skipping it"
+    );
+
+    import_state(&nodes[0], &nodes[receiver], &pre_state);
+    let verdicts = nodes[receiver]
+        .state_root_imported(pre_state)
+        .await
+        .expect("block ingest revalidates the block");
+    assert_eq!(
+        verdicts.get(&stale.block_hash),
+        Some(&Either::Right(ValidBlock::Valid)),
+        "the block validates once its pre-state is imported"
+    );
 }

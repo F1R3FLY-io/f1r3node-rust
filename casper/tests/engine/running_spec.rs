@@ -112,6 +112,13 @@ mod tests {
             self.inner.dag_contains(hash)
         }
 
+        fn state_root_recorded(
+            &self,
+            root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+        ) -> Result<bool, CasperError> {
+            self.inner.state_root_recorded(root)
+        }
+
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
             self.inner.get_approved_block()
         }
