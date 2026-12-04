@@ -172,7 +172,7 @@ mod linux {
             .arg("--output")
             .arg(root.join("owner"))
             .arg("--lifetime-ms")
-            .arg("60000")
+            .arg("240000")
             .env(
                 "SOAK_OWNED_BINDING",
                 String::from_utf8(encoded(&binding).unwrap()).unwrap(),
