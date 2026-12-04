@@ -464,140 +464,48 @@ mod tests {
 
 #[cfg(test)]
 mod decoder_limits {
-    use std::pin::Pin;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::time::Duration;
 
-    use futures_util::Stream;
+    use casper::rust::engine::engine_cell::EngineCell;
+    use models::casper::v1::deploy_response;
     use models::casper::v1::deploy_service_client::DeployServiceClient;
-    use models::casper::v1::deploy_service_server::{DeployService, DeployServiceServer};
-    use models::casper::v1::{
-        BlockInfoResponse, BlockResponse, BondStatusResponse, ContinuationAtNameResponse,
-        DeployFinalizationStatusResponse, DeployResponse, EventInfoResponse,
-        ExploratoryDeployResponse, FindDeployResponse, IsFinalizedResponse,
-        LastFinalizedBlockResponse, MachineVerifyResponse, PendingDeploysResponse,
-        PrivateNamePreviewResponse, RhoDataResponse, StatusResponse, VisualizeBlocksResponse,
+    use models::casper::DeployDataProto;
+    use tonic::transport::server::{Router, TcpIncoming};
+    use tonic::Code;
+
+    use super::{
+        acquire_external_server, acquire_internal_server, LspGrpcServiceImpl,
+        ProposeGrpcServiceV1Impl, ReplGrpcServiceImpl,
     };
-    use models::casper::{
-        BlockQuery, BlocksQuery, BlocksQueryByHeight, BondStatusQuery, ContinuationAtNameQuery,
-        DataAtNameByBlockQuery, DeployDataProto, DeployFinalizationStatusQuery,
-        ExploratoryDeployQuery, FindDeployQuery, IsFinalizedQuery, LastFinalizedBlockQuery,
-        MachineVerifyQuery, PendingDeploysQuery, PrivateNamePreviewQuery, ReportQuery,
-        VisualizeDagQuery,
-    };
-    use tonic::transport::server::TcpIncoming;
-    use tonic::transport::Server;
-    use tonic::{Code, Request, Response, Status};
+    use crate::rust::api::deploy_grpc_service_v1::tests::service;
+    use crate::rust::api::repl_grpc_service::tests::create_test_runtime_with_stdout;
 
-    use super::{DeployIngressService, DeployRequestLimiter};
+    const MAX_MESSAGE_SIZE: usize = 256;
+    const TIMEOUT: Duration = Duration::from_secs(10);
 
-    type TestStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
-
-    #[derive(Clone)]
-    struct DeployProbe {
-        calls: Arc<AtomicUsize>,
-    }
-
-    macro_rules! impl_deploy_probe {
-        (
-            unary { $( $unary_name:ident : $unary_request:ty => $unary_response:ty ),* $(,)? }
-            stream { $( $stream_name:ident : $stream_request:ty => $stream_type:ident ),* $(,)? }
-        ) => {
-            #[async_trait::async_trait]
-            impl DeployService for DeployProbe {
-                type visualizeDagStream = TestStream<VisualizeBlocksResponse>;
-                type showMainChainStream = TestStream<BlockInfoResponse>;
-                type getBlocksStream = TestStream<BlockInfoResponse>;
-                type getBlocksByHeightsStream = TestStream<BlockInfoResponse>;
-
-                async fn do_deploy(
-                    &self,
-                    _: Request<DeployDataProto>,
-                ) -> Result<Response<DeployResponse>, Status> {
-                    self.calls.fetch_add(1, Ordering::SeqCst);
-                    Ok(Response::new(DeployResponse::default()))
-                }
-
-                $(
-                    async fn $unary_name(
-                        &self,
-                        _: Request<$unary_request>,
-                    ) -> Result<Response<$unary_response>, Status> {
-                        Err(Status::unimplemented(stringify!($unary_name)))
-                    }
-                )*
-
-                $(
-                    async fn $stream_name(
-                        &self,
-                        _: Request<$stream_request>,
-                    ) -> Result<Response<Self::$stream_type>, Status> {
-                        Err(Status::unimplemented(stringify!($stream_name)))
-                    }
-                )*
-            }
-        };
-    }
-
-    impl_deploy_probe! {
-        unary {
-            get_block: BlockQuery => BlockResponse,
-            machine_verifiable_dag: MachineVerifyQuery => MachineVerifyResponse,
-            get_data_at_name: DataAtNameByBlockQuery => RhoDataResponse,
-            listen_for_continuation_at_name: ContinuationAtNameQuery => ContinuationAtNameResponse,
-            find_deploy: FindDeployQuery => FindDeployResponse,
-            preview_private_names: PrivateNamePreviewQuery => PrivateNamePreviewResponse,
-            last_finalized_block: LastFinalizedBlockQuery => LastFinalizedBlockResponse,
-            is_finalized: IsFinalizedQuery => IsFinalizedResponse,
-            deploy_finalization_status: DeployFinalizationStatusQuery => DeployFinalizationStatusResponse,
-            get_pending_deploys: PendingDeploysQuery => PendingDeploysResponse,
-            bond_status: BondStatusQuery => BondStatusResponse,
-            exploratory_deploy: ExploratoryDeployQuery => ExploratoryDeployResponse,
-            get_event_by_hash: ReportQuery => EventInfoResponse,
-            status: () => StatusResponse,
-        }
-        stream {
-            visualize_dag: VisualizeDagQuery => visualizeDagStream,
-            show_main_chain: BlocksQuery => showMainChainStream,
-            get_blocks: BlocksQuery => getBlocksStream,
-            get_blocks_by_heights: BlocksQueryByHeight => getBlocksByHeightsStream,
-        }
-    }
-
-    #[tokio::test]
-    async fn deploy_decoder_rejects_oversized_protobuf_before_dispatch() {
-        const MAX_MESSAGE_SIZE: usize = 256;
-
-        let calls = Arc::new(AtomicUsize::new(0));
-        let server = DeployIngressService::new(
-            DeployServiceServer::new(DeployProbe {
-                calls: Arc::clone(&calls),
-            })
-            .max_decoding_message_size(MAX_MESSAGE_SIZE),
-            DeployRequestLimiter::default(),
-        );
-
+    async fn assert_deploy_decoder_limit(router: Router) {
         let incoming =
             TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).expect("bind ephemeral port");
         let addr = incoming.local_addr().expect("resolve bound address");
-        let server = tokio::spawn(
-            Server::builder()
-                .add_service(server)
-                .serve_with_incoming(incoming),
-        );
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(router.serve_with_incoming_shutdown(incoming, async move {
+            let _ = shutdown_rx.await;
+        }));
 
         let mut client = DeployServiceClient::connect(format!("http://{addr}"))
             .await
             .expect("connect test client");
 
-        client
-            .do_deploy(DeployDataProto {
-                term: "@0!(0)".to_owned(),
-                ..DeployDataProto::default()
-            })
+        let response = client
+            .do_deploy(DeployDataProto::default())
             .await
-            .expect("under-limit request reaches handler");
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+            .expect("under-limit request reaches handler")
+            .into_inner();
+        assert!(matches!(
+            response.message,
+            Some(deploy_response::Message::Error(_))
+        ));
 
         let error = client
             .do_deploy(DeployDataProto {
@@ -608,8 +516,49 @@ mod decoder_limits {
             .expect_err("over-limit request must be rejected by tonic");
         assert_eq!(error.code(), Code::OutOfRange);
         assert!(error.message().contains("decoded message length too large"));
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-        server.abort();
+        drop(client);
+        shutdown_tx.send(()).expect("stop test server");
+        server
+            .await
+            .expect("join test server")
+            .expect("serve test router");
+    }
+
+    #[tokio::test]
+    async fn internal_server_enforces_deploy_decoder_limit() {
+        let runtime = create_test_runtime_with_stdout().await;
+        let router = acquire_internal_server(
+            ReplGrpcServiceImpl::new(runtime),
+            service(),
+            ProposeGrpcServiceV1Impl::new(None, None, Arc::new(EngineCell::init())),
+            LspGrpcServiceImpl::new(),
+            MAX_MESSAGE_SIZE,
+            TIMEOUT,
+            TIMEOUT,
+            TIMEOUT,
+            TIMEOUT,
+            Duration::from_secs(60),
+            TIMEOUT,
+        )
+        .await
+        .expect("build internal API server");
+        assert_deploy_decoder_limit(router).await;
+    }
+
+    #[tokio::test]
+    async fn external_server_enforces_deploy_decoder_limit() {
+        let router = acquire_external_server(
+            service(),
+            MAX_MESSAGE_SIZE,
+            TIMEOUT,
+            TIMEOUT,
+            TIMEOUT,
+            TIMEOUT,
+            Duration::from_secs(60),
+            TIMEOUT,
+        )
+        .expect("build external API server");
+        assert_deploy_decoder_limit(router).await;
     }
 }
