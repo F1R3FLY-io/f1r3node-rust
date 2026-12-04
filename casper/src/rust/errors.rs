@@ -21,6 +21,7 @@ pub enum CasperError {
     ReplayFailure(ReplayFailure),
     CommError(CommError),
     HistoryError(HistoryError),
+    PrunedStatePath(String),
     StreamError(String),
     LockError(String),
     /// Phase 9 (R-2): typed `Slash`-deploy authorization failure. Carries
@@ -62,7 +63,9 @@ impl fmt::Display for CasperError {
         match self {
             CasperError::InterpreterError(error) => write!(f, "Interpreter error: {}", error),
             CasperError::KvStoreError(error) => write!(f, "KvStore error: {}", error),
-            CasperError::RuntimeError(error) => write!(f, "Runtime error: {}", error),
+            CasperError::RuntimeError(error) | CasperError::PrunedStatePath(error) => {
+                write!(f, "Runtime error: {}", error)
+            }
             CasperError::SystemRuntimeError(error) => write!(f, "System runtime error: {}", error),
             CasperError::SigningError(error) => write!(f, "Signing error: {}", error),
             CasperError::ReplayFailure(error) => write!(f, "Replay failure: {}", error),

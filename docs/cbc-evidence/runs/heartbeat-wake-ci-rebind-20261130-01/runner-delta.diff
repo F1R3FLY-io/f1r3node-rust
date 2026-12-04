@@ -1,0 +1,23 @@
+diff --git a/scripts/ci/check-formal-invariants.sh b/scripts/ci/check-formal-invariants.sh
+index 89e3d569f..b1b0d9877 100755
+--- a/scripts/ci/check-formal-invariants.sh
++++ b/scripts/ci/check-formal-invariants.sh
+@@ -156,6 +156,18 @@ run_rocq_checks() {
+     reject_rocq_declarations node_authority
+     reject_rocq_declarations heartbeat_wake
+     reject_rocq_declarations node_observation/b11
++    reject_rocq_declarations dag_insert
++
++    build_rocq_project dag_insert DagInsert
++    check_assumptions dag_insert DagInsert 8 \
++        dag_insert_batch_rows_equivalent \
++        dag_insert_one_write_per_table \
++        dag_insert_one_commit_or_no_change \
++        dag_insert_history_equivalent \
++        dag_insert_separate_publication_order \
++        dag_insert_history_carriers_complete \
++        dag_insert_history_carriers_unique \
++        dag_insert_history_no_orphans
+ 
+     build_rocq_project heartbeat_wake HeartbeatWake
+     check_assumptions heartbeat_wake HeartbeatWake 7 \

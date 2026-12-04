@@ -44,6 +44,16 @@ pub struct SeedCarrierEntry {
     pub sig: ByteString,
 }
 
+pub struct CarrierRows {
+    seeds: Vec<(ByteString, Vec<SeedCarrierEntry>)>,
+    sigs: Vec<(ByteString, Vec<CarrierEntry>)>,
+}
+
+pub struct EncodedCarrierRows {
+    pub seeds: Vec<(Vec<u8>, Vec<u8>)>,
+    pub sigs: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
 #[derive(Clone)]
 pub struct CarrierIndex {
     carriers: KeyValueTypedStoreImpl<ByteString, Vec<CarrierEntry>>,
@@ -102,6 +112,22 @@ impl CarrierIndex {
         block_hash: &ByteString,
         deploys: &[(ByteString, ByteString)],
     ) -> Result<(), KvStoreError> {
+        let rows = self.block_rows(height, block_hash, deploys)?;
+        if !rows.seeds.is_empty() {
+            self.seed_carriers.put(rows.seeds)?;
+        }
+        if !rows.sigs.is_empty() {
+            self.carriers.put(rows.sigs)?;
+        }
+        Ok(())
+    }
+
+    pub fn block_rows(
+        &self,
+        height: i64,
+        block_hash: &ByteString,
+        deploys: &[(ByteString, ByteString)],
+    ) -> Result<CarrierRows, KvStoreError> {
         let mut seed_rows: BTreeMap<ByteString, (Vec<SeedCarrierEntry>, bool)> = BTreeMap::new();
         let mut sig_rows: BTreeMap<ByteString, (Vec<CarrierEntry>, bool)> = BTreeMap::new();
         for (sig, seed) in deploys {
@@ -136,21 +162,41 @@ impl CarrierIndex {
                 *dirty = true;
             }
         }
-        let seed_writes: Vec<_> = seed_rows
-            .into_iter()
-            .filter_map(|(seed, (row, dirty))| dirty.then_some((seed, row)))
-            .collect();
-        if !seed_writes.is_empty() {
-            self.seed_carriers.put(seed_writes)?;
-        }
-        let sig_writes: Vec<_> = sig_rows
-            .into_iter()
-            .filter_map(|(sig, (row, dirty))| dirty.then_some((sig, row)))
-            .collect();
-        if !sig_writes.is_empty() {
-            self.carriers.put(sig_writes)?;
-        }
-        Ok(())
+        Ok(CarrierRows {
+            seeds: seed_rows
+                .into_iter()
+                .filter_map(|(seed, (row, dirty))| dirty.then_some((seed, row)))
+                .collect(),
+            sigs: sig_rows
+                .into_iter()
+                .filter_map(|(sig, (row, dirty))| dirty.then_some((sig, row)))
+                .collect(),
+        })
+    }
+
+    pub fn encode_rows(&self, rows: CarrierRows) -> Result<EncodedCarrierRows, KvStoreError> {
+        Ok(EncodedCarrierRows {
+            seeds: rows
+                .seeds
+                .iter()
+                .map(|(seed, row)| {
+                    Ok((
+                        self.seed_carriers.encode_key(seed)?,
+                        self.seed_carriers.encode_value(row)?,
+                    ))
+                })
+                .collect::<Result<_, KvStoreError>>()?,
+            sigs: rows
+                .sigs
+                .iter()
+                .map(|(sig, row)| {
+                    Ok((
+                        self.carriers.encode_key(sig)?,
+                        self.carriers.encode_value(row)?,
+                    ))
+                })
+                .collect::<Result<_, KvStoreError>>()?,
+        })
     }
 
     /// True when the index holds NO carrier of another sig with this seed.

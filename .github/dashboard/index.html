@@ -221,6 +221,10 @@
   .chart-image-link { display: block; border-radius: 4px; }
   .chart-image-link:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
   .chart-svg { display: block; width: 100%; height: auto; }
+  .heatmap-scroll { overflow-x: auto; border-radius: 4px; }
+  .heatmap-svg { display: block; max-width: none; }
+  .heatmap-svg .chart-svg { width: auto; max-width: none; }
+  .heatmap-open { display: inline-block; margin-top: .35rem; font-size: .85em; }
   .chart-dark-link { display: none; }
   @media (prefers-color-scheme: dark) {
     :root:where(:not([data-theme="light"])) .chart-light-link { display: none; }
@@ -598,6 +602,38 @@
     fig.appendChild(link);
   }
 
+  // The heatmap keeps its rendered width inside a horizontal scroller, so its
+  // date labels stay legible however many runs the history holds. It loads as
+  // an <object>, not an <img>, because only an interactive SVG shows each
+  // cell's <title> (date, run ID, failures) on hover. The <img> inside is the
+  // fallback when the object cannot render.
+  function appendHeatmapObject(fig, src, theme, alt) {
+    const wrap = element("div", `heatmap-scroll chart-${theme}-link`);
+    const object = element("object", "heatmap-svg");
+    object.type = "image/svg+xml";
+    object.data = src;
+    object.setAttribute("aria-label", alt);
+    object.addEventListener("load", () => {
+      const svg = object.contentDocument && object.contentDocument.documentElement;
+      if (svg && svg.getAttribute("width")) {
+        object.width = svg.getAttribute("width");
+        object.height = svg.getAttribute("height");
+      }
+    });
+    const fallback = element("img", "chart-svg");
+    fallback.alt = alt;
+    fallback.src = src;
+    fallback.addEventListener("error", () => { fig.style.display = "none"; });
+    object.appendChild(fallback);
+    wrap.appendChild(object);
+    const open = element("a", "heatmap-open", "Open full size");
+    open.href = src;
+    open.target = "_blank";
+    open.rel = "noopener";
+    wrap.appendChild(open);
+    fig.appendChild(wrap);
+  }
+
   // The failure map replaces the failure-rate line chart: for sparse failure
   // data a heatmap carries strictly more — rate (color), volume (cell text),
   // and category, per day. The cells are pre-rendered SVGs published by
@@ -632,8 +668,8 @@
     legend.append(zero, ramp, element("span", "unit", "blank = did not run"));
     fig.appendChild(legend);
     const alt = "Failure heatmap: rate by category and date";
-    appendChartImage(fig, `data/failure-heatmap-${seriesKey}-light.svg`, "light", alt);
-    appendChartImage(fig, `data/failure-heatmap-${seriesKey}-dark.svg`, "dark", alt);
+    appendHeatmapObject(fig, `data/failure-heatmap-${seriesKey}-light.svg`, "light", alt);
+    appendHeatmapObject(fig, `data/failure-heatmap-${seriesKey}-dark.svg`, "dark", alt);
     container.appendChild(fig);
   }
 

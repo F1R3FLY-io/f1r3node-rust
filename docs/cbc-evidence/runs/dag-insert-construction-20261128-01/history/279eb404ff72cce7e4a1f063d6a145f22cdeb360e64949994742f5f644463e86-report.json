@@ -1,0 +1,111 @@
+{
+  "schema": "cbc-run-report/v1",
+  "run_id": "dag-insert-construction-20261128-01",
+  "issue": 1151,
+  "production_source_commit": "75886902ee5865a140422d8f0ccf8d6a67432ca6",
+  "working_tree_base": "cf77d0ffb343d4f65e8a4b2d56edd683879ecf0e",
+  "verified_at": "2026-11-28T20:23:16Z",
+  "sources": {
+    "block-storage/src/rust/dag/block_dag_key_value_storage.rs": "0acd4bcf90630c87b5b6a3e09cc70cf0b6e9765c6b4cce37f7e321243babcf8b",
+    "block-storage/src/rust/dag/carrier_index.rs": "faefc69cdb646d47caf8e578cb0147cdad56941184501111aa70c5d7112f23c4",
+    "block-storage/src/rust/dag/dag_persistence.rs": "7b1de42e8d05ef8bb9529a1535ff2461df8812b14edf1815b3b61fa606a3eeff",
+    "block-storage/src/rust/dag/deploy_lifecycle_types.rs": "d72ebee8cdbe31a748fbf887fd89a18017022b856ae2793012f36e8129bc6e5b",
+    "shared/src/rust/store/atomic_store.rs": "b4cecd1dccb89bdc3237f1ed18e5bf11a0f8f07692be150fcac26f04f6c9bb26",
+    "shared/src/rust/store/key_value_typed_store_impl.rs": "cdab5f92f618cd4136a17de0ab504381c6b3661d9ade583e16d3b1b8058be60d",
+    "block-storage/tests/bounded_dag_test.rs": "3f1a80d1ecf5b53d813dd4b0b5fe75efff5493d60abe51eb853def26b2bbf076",
+    "casper/src/rust/validate.rs": "5e83923e8e0ee0d62262bef98885bace236f2a40f1b7dc161aa05967b76df1e9",
+    "formal/rocq/dag_insert/_CoqProject": "d262f892add90579849b1b9183674f36735f8ace5554faa6cb73d6246af4103f",
+    "formal/rocq/dag_insert/README.md": "113c9b6c9100641a9efc58d2445a04f038c0ba53133314f318841729c7979816",
+    "formal/rocq/dag_insert/theories/KeyedRows.v": "6486ac2632c4d5197bcb97f0c416029794333d4574a080efe9c53fde90e0ba6d",
+    "formal/rocq/dag_insert/theories/MainTheorem.v": "73205e0ea18fba2f52b7f022394d5bf7ebf019418d2a2707769377136a6dbc3f",
+    "scripts/ci/check-formal-invariants.sh": "66d1185babef35a8596cbb24fd7b9f9a0befe96de65494f122585c7e82901689",
+    "scripts/ci/check-formal-gate.sh": "f3d4ec0d5b6187bc68c4680b4b21c9093dc82d01755e2e489a3fbae38d41956d",
+    "scripts/ci/test-check-formal-gate.sh": "87b6d5cd374c745d4d7a739a2b58826475431ccff3ece3c3fd7c9aa52ca75a83"
+  },
+  "claims": {
+    "docs/claims/dag-insert-batched-writes.md": "705a21403d0e6837d104c706eec77c61a4fc8583507a29a48b2f9a69341607c5",
+    "docs/claims/repeat-deploy-carrier-index-equivalence.md": "e00ffbfe2950a31eeb8b41daff1727a2d9c2dba166071ed3a7aec6b820d2f189",
+    "docs/claims/dag-insert-proof-gate.md": "52b080e6042f1fa03e0af3b3d24c84cdf3951c808af7afbbee4ec75a4e5aa8b9"
+  },
+  "logs": {
+    "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/rocq.txt": "10a29b67a2d9861e899f5b970fb4d85f443d8152ea5b3fe9e2b0727b223d9848",
+    "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/rust.txt": "1f4095f2da772adbc26e8aecaf8192f8a3955d53d03c4904ce3220a8107faf80"
+  },
+  "prior_refutation": {
+    "path": "docs/cbc-evidence/runs/dag-insert-atomic-20261128-01/report.json",
+    "sha256": "b72375bc84adce490d783e346e87586a69c147f16d93b9bdc758ad25690d9161",
+    "model_sources": "unchanged"
+  },
+  "construction": {
+    "module": "DagInsert.MainTheorem",
+    "rocq": "9.1.1",
+    "kernel_check_exit": 0,
+    "theorem_assumptions": [
+      {
+        "theorem": "dag_insert_batch_rows_equivalent",
+        "global_assumptions": 0
+      },
+      {
+        "theorem": "dag_insert_one_write_per_table",
+        "global_assumptions": 0
+      },
+      {
+        "theorem": "dag_insert_one_commit_or_no_change",
+        "global_assumptions": 0
+      },
+      {
+        "theorem": "dag_insert_history_equivalent",
+        "global_assumptions": 0
+      },
+      {
+        "theorem": "dag_insert_separate_publication_order",
+        "global_assumptions": 0
+      },
+      {
+        "theorem": "dag_insert_history_carriers_complete",
+        "global_assumptions": 0
+      },
+      {
+        "theorem": "dag_insert_history_carriers_unique",
+        "global_assumptions": 0
+      },
+      {
+        "theorem": "dag_insert_history_no_orphans",
+        "global_assumptions": 0
+      }
+    ],
+    "full_rocq_gate_exit": 0,
+    "full_rocq_gate_closed_statements": 94,
+    "declaration_refusal_exit": 1,
+    "open_assumption_refusal_exit": 1,
+    "formal_receipt_fixture_exit": 0,
+    "receipt_refusal_controls": 51
+  },
+  "binding": {
+    "rustc": "rustc 1.95.0-nightly (6efa357bf 2026-02-08)",
+    "command": "cargo test --locked --offline --release -p block-storage",
+    "exit_code": 0,
+    "passed": 288,
+    "failed": 0,
+    "ignored": 1,
+    "clippy_exit": 0,
+    "independent_trace": {
+      "test": "persisted_insert_matches_per_item_rows_across_block_histories",
+      "cases": 64,
+      "steps_per_case": "1 through 8",
+      "provider": "AtomicStoreGroup memory backend",
+      "check": "Compare the three typed tables after each publication and redelivery with the per-item reference."
+    },
+    "lmdb_regression": "invalid_future_and_failed_publication_preserve_the_valid_frontier"
+  },
+  "claim_status": {
+    "CLAIM-DAG-INSERT-BATCH-001": "discharged",
+    "CLAIM-DAG-INSERT-PROOF-GATE-001": "discharged",
+    "CLAIM-FINALITY-002": "pending"
+  },
+  "limits": [
+    "The proof uses the LMDB all-or-nothing commit contract and stable typed row reads under the Rust write guards.",
+    "The carrier theorems cover insert histories and preserve their respective initial invariants. They do not cover pruning or typed validation verdicts.",
+    "C5 includes unavailable history. Index absence can skip the scan that would surface a missing body or ancestor. Full typed verdict equivalence and soak evidence remain open."
+  ]
+}
