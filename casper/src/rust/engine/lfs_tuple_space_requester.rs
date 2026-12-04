@@ -104,7 +104,7 @@ pub(super) async fn receive_pruned_reply(
 }
 
 pub(super) fn pruned_path_error(phase: &str, reply: &StoreItemsPrunedResponse) -> CasperError {
-    CasperError::RuntimeError(format!(
+    CasperError::PrunedStatePath(format!(
         "{phase}: bootstrap pruned requested state path {:?} (retention floor {})",
         reply.start_path, reply.retention_floor
     ))

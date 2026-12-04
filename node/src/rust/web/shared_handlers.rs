@@ -568,7 +568,7 @@ fn classify_casper_error(err: &CasperError) -> (StatusCode, &'static str, String
         SigningError(_) => internal("signing_error"),
         KvStoreError(_) => internal("kv_store_error"),
         HistoryError(_) => internal("history_error"),
-        RuntimeError(_) => internal("runtime_error"),
+        RuntimeError(_) | PrunedStatePath(_) => internal("runtime_error"),
         SystemRuntimeError(_) => internal("system_runtime_error"),
         ReplayFailure(_) => internal("replay_failure"),
         StreamError(_) => internal("stream_error"),

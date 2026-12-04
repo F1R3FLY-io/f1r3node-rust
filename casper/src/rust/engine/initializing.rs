@@ -132,7 +132,7 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     /// Restore attempts that got an approved block and failed to use it. Kept
     /// apart from `no_approved_block_retries`, which counts waiting for a peer
     /// to have an answer at all: these are bounded, that one is not.
-    restore_failures: Arc<Mutex<u64>>,
+    restore_retries: Arc<Mutex<RestoreRetries>>,
     /// Event publisher for F1r3fly events
     event_publisher: F1r3flyEvents,
 
@@ -293,6 +293,12 @@ fn is_permanent_restore_failure(err: &CasperError) -> bool {
     )
 }
 
+#[derive(Default)]
+struct RestoreRetries {
+    failures: u64,
+    highest_pruned_checkpoint: Option<i64>,
+}
+
 /// Land the shipped genesis block on a truncated node: verified against the
 /// learned register (claimed hash equals the register AND the content
 /// re-hashes to it), then stored and inserted finalized. Holding genesis
@@ -410,7 +416,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             start_requester: Arc::new(Mutex::new(true)),
             init_started_at: Arc::new(Mutex::new(None)),
             no_approved_block_retries: Arc::new(Mutex::new(0)),
-            restore_failures: Arc::new(Mutex::new(0)),
+            restore_retries: Arc::new(Mutex::new(RestoreRetries::default())),
             event_publisher,
             engine_cell,
             runtime_manager,
@@ -857,7 +863,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             // therefore lost, and the engine waits forever for a restore that
             // already failed.
             if let Err(err) = handle_approved_block(self, &approved_block).await {
-                self.recover_from_restore_failure(err).await?;
+                let height = proto_util::block_number(&approved_block.candidate.block);
+                self.retry_restore(err, Some(height)).await?;
             }
         }
         Ok(())
@@ -871,29 +878,50 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
     /// receivers, and `on_approved_block` closed the gate that lets an approved
     /// block start a restore at all. Both are restored before re-requesting.
     ///
-    /// Bounded, unlike the `NoApprovedBlockAvailable` retry. That one waits for a
-    /// peer that has no answer yet, and waiting is the right thing to do
-    /// indefinitely. This one had an answer and could not use it, which is a
-    /// fault to surface rather than to hide behind an endless loop.
-    ///
     /// A failure on the chain identity or the network is not retried at all:
     /// every retry repeats it (see `is_permanent_restore_failure`).
     pub async fn recover_from_restore_failure(&self, err: CasperError) -> Result<(), CasperError> {
+        self.retry_restore(err, None).await
+    }
+
+    async fn retry_restore(
+        &self,
+        err: CasperError,
+        checkpoint_height: Option<i64>,
+    ) -> Result<(), CasperError> {
         const MAX_RESTORE_ATTEMPTS: u64 = 3;
 
-        let attempts = {
-            let mut failures = self.restore_failures.lock().map_err(|_| {
-                CasperError::RuntimeError("Failed to acquire restore_failures lock".to_string())
+        let (attempts, checkpoint_advanced) = {
+            let mut retries = self.restore_retries.lock().map_err(|_| {
+                CasperError::RuntimeError("Failed to acquire restore_retries lock".to_string())
             })?;
-            *failures += 1;
-            *failures
+            let advanced_height = checkpoint_height.filter(|&height| {
+                matches!(err, CasperError::PrunedStatePath(_))
+                    && retries
+                        .highest_pruned_checkpoint
+                        .is_none_or(|highest| height > highest)
+            });
+            if let Some(height) = advanced_height {
+                retries.highest_pruned_checkpoint = Some(height);
+            } else {
+                retries.failures += 1;
+            }
+            (retries.failures, advanced_height.is_some())
         };
 
-        tracing::error!(
-            error = %err,
-            attempt = attempts,
-            "Approved-state restore failed; this node holds no state it can run on"
-        );
+        if checkpoint_advanced {
+            tracing::info!(
+                error = %err,
+                ?checkpoint_height,
+                "Approved checkpoint was pruned; requesting a replacement"
+            );
+        } else {
+            tracing::error!(
+                error = %err,
+                attempt = attempts,
+                "Approved-state restore failed; this node holds no state it can run on"
+            );
+        }
 
         if is_permanent_restore_failure(&err) {
             return Err(CasperError::RuntimeError(format!(
@@ -918,10 +946,12 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             *requester = true;
         }
 
-        tracing::info!(
-            attempt = attempts,
-            "Re-requesting approved state after a failed restore"
-        );
+        if !checkpoint_advanced {
+            tracing::info!(
+                attempt = attempts,
+                "Re-requesting approved state after a failed restore"
+            );
+        }
         self.transport_layer
             .request_approved_block(&self.rp_conf_ask, Some(self.trim_state))
             .await
