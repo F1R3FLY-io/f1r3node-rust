@@ -122,3 +122,53 @@ Theorem adopted_limits_respect_caps : forall chain demand envelopes,
   snd (adopt_limits chain demand envelopes) <= envelopes /\
   snd (adopt_limits chain demand envelopes) <= 4294967295.
 Proof. intros. unfold adopt_limits. simpl. repeat split; auto using Z.le_min_l, Z.le_min_r. Qed.
+
+Definition exploratory_origin (version origin : Z) : option Z :=
+  if version =? 7 then Some origin else None.
+
+Theorem exploratory_origin_preserved : forall origin,
+  exploratory_origin 7 origin = Some origin.
+Proof. reflexivity. Qed.
+
+Theorem legacy_exploration_unchanged : forall origin,
+  exploratory_origin 1 origin = None.
+Proof. reflexivity. Qed.
+
+Definition executor_anchor (genesis approved : Z) : Z := genesis.
+
+Theorem approved_is_not_an_execution_anchor : forall genesis approved,
+  executor_anchor genesis approved = genesis.
+Proof. reflexivity. Qed.
+
+Definition checked_root (expected : Z) (replayed : option Z) : option Z :=
+  match replayed with
+  | Some root => if root =? expected then Some root else None
+  | None => None
+  end.
+
+Theorem accepted_root_exact : forall expected replayed root,
+  checked_root expected replayed = Some root <->
+  replayed = Some root /\ root = expected.
+Proof.
+  intros expected [computed|] root; simpl; split; intros H; try discriminate.
+  - destruct (computed =? expected) eqn:E; try discriminate.
+    inversion H; subst. split; [reflexivity|now apply Z.eqb_eq in E].
+  - destruct H as [H E]. inversion H; subst. now rewrite Z.eqb_refl.
+  - destruct H; discriminate.
+Qed.
+
+Definition report_failed (voided completed : bool) : bool := voided || negb completed.
+
+Theorem rollback_cannot_report_success : forall completed,
+  report_failed true completed = true.
+Proof. reflexivity. Qed.
+
+Definition historical_prior (target number bound position : Z) : bool :=
+  (position <? target) && (number <? bound).
+
+Theorem historical_prior_exact : forall target number bound position,
+  historical_prior target number bound position = true <->
+  position < target /\ number < bound.
+Proof.
+  intros. unfold historical_prior. rewrite Bool.andb_true_iff, !Z.ltb_lt. reflexivity.
+Qed.

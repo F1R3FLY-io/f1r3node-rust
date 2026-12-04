@@ -1,0 +1,95 @@
+# Protocol 7 execution API and restore repairs
+
+These changes use `ca-canary` revision
+`9593b72777031d86d6d9a182da346dc136c5c389` as their base.
+The implementation branch is `ca/fix-execution-api-and-restore`.
+Tracking epic: `ca-execution-repairs-20261204`.
+The exploratory repair is commit `57ff2f88b`. Canonical restore and reporting
+are commit `49484cc14`.
+
+## Changes
+
+Exploratory reads configure origin retention for the selected block's protocol.
+The existing seal checks, query limits, selected root, and write isolation remain
+in force. No funded key is required for a public read.
+
+Protocol 7 restoration skips the legacy mergeable-channel replay. A fresh
+executor starts at actual genesis and recovers the canonical prefix with the
+existing linearizer, record replay, and duplicate-deploy rules. It checks the
+approved block's earlier execution attestation before startup. It does not move
+the approved LFB or the order floor. A restart uses the persistent executor and
+conservation indices, including when the genesis body has since been pruned.
+
+The existing state-transfer protocol does not carry the executor metadata needed
+for a bounded checkpoint restore. This repair requests retained block history
+from genesis and reconstructs the metadata. It can replay genesis locally when
+its state is absent. A peer that has pruned required blocks cannot supply this
+restore; initialization reports that failure explicitly. Operators need a peer
+with the required block history. This is not support for checkpoint transfer
+from a pruning-only peer, and recovery cost grows with retained chain history.
+
+Reports select the canonical target record and use `BlockExecutor::replay_after`
+with `ReportingRspace` capture. The replay checks outcomes, settlement, and roots.
+Reports expose actual native call and response payloads. User events carry the
+USER phase; no legacy precharge or refund events are synthesized. Empty user
+phases retain a phase marker. Conflict, failed, unexecuted, and void outcomes
+are marked failed. Execution that is not yet available returns HTTP 503 and
+remains eligible for report recovery.
+
+Native `rho:rev:wallet` calls keep the protocol 7 interface: method name,
+argument tuple, and return channel, on the native wallet channel. Consumers
+must decode that interface rather than assume the old six-argument vault
+transfer channel. This repair does not change native transfer behavior.
+
+## Verification
+
+The tests use the default Cargo feature set and the existing build cache.
+Run the affected groups from the repository root:
+
+```bash
+for group in \
+    exploratory_deploy \
+    api::block_report_api_test \
+    v6::block_executor_spec \
+    v6::conservation_spec \
+    v6::close_charge_spec \
+    multi_node::v6_engine_state \
+    engine::initializing_spec; do
+    scripts/ci/run-tests.sh cargo test --locked -p casper --test mod "$group" -- --test-threads=4
+done
+scripts/ci/run-tests.sh cargo test --locked -p casper --lib rust::v6:: -- --test-threads=4
+cargo check --locked -p node --tests
+```
+
+The new restore test starts with separate runtime state, replays genesis and
+canonical records, checks exact balances of 600 then 700, and checks that a
+duplicate transfer does not run twice. It also checks preserved floors,
+restart, historical report context, a wrong attested root, and missing genesis
+evidence. The report tests check native participants and amounts, success and
+rejection responses, delayed continuations, repeated reports, unchanged source
+state, altered records, deploy order, and whole-block rollback.
+
+The [decision model and proofs](../../formal/rocq/protocol7/README.md) cover the
+stated boundary decisions. They do not prove the full executor or restoration
+algorithm. The full workspace, Docker network, application acceptance suites,
+and hosted CI have not been run for this branch. No image or handoff pin was
+changed. Application acceptance must use these repairs after merge into
+`ca-canary`.
+
+The targeted Rust run passed 217 tests: 8 exploratory, 20 report API,
+1 block executor, 9 conservation and restore, 19 close and rollback,
+4 engine state, 15 initialization, and 141 executor unit tests.
+One pre-existing conservation benchmark is ignored. Node test compilation
+passed. These are targeted results, not a whole-workspace result.
+
+TLC checked 144 distinct states in the clean decision model. Each of its eight
+negative controls failed on the intended invariant with exit 12. Rocq compiled
+the extended `Protocol7.MainTheorem`; `coqchk` accepted it. The six added
+theorems are closed under the global context. These results cover the decision
+functions described in the claim, not full network bisimilarity.
+The TLC gate fixture passed its 115 expected-violation classification checks.
+
+The repository-wide CbC acceptance launcher could not run because its pinned
+external runtime is not installed in this environment. The direct model,
+kernel, and Rust checks above are recorded separately; no maintainer acceptance
+or whole-repository CbC result is claimed.

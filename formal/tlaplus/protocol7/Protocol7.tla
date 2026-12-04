@@ -60,4 +60,39 @@ AdoptionExact == checked =>
         /\ (Adopt(version) = "OrderThenExecute") <=> (version = 7)
         /\ (Adopt(version) = "Refuse") <=> (version \notin {1, 7})
 
+Origin(version, origin) ==
+    IF version = 7 /\ Fault /= "DropExploratoryOrigin" THEN origin ELSE -1
+
+ExploratoryOriginExact == checked =>
+    \A origin \in 0..2 :
+        /\ Origin(7, origin) = origin
+        /\ Origin(1, origin) = -1
+
+Anchor(genesis, approved) == IF Fault = "ApprovedAsExecuted" THEN approved ELSE genesis
+
+GenesisAnchorExact == checked =>
+    \A genesis, approved \in 0..2 : Anchor(genesis, approved) = genesis
+
+CheckedRoot(expected, replayed) ==
+    IF replayed = expected \/ (Fault = "UncheckedReport" /\ replayed >= 0)
+    THEN replayed ELSE -1
+
+ExecutionRootExact == checked =>
+    \A expected \in 0..2, replayed \in -1..2 :
+        (CheckedRoot(expected, replayed) >= 0) <=> (replayed = expected)
+
+ReportFailed(voided, completed) ==
+    (voided /\ Fault /= "VoidAsSuccess") \/ ~completed
+
+RollbackExact == checked =>
+    \A completed \in BOOLEAN : ReportFailed(TRUE, completed)
+
+HistoricalPrior(target, number, bound, position) ==
+    position < target /\ number < bound
+
+HistoricalPriorExact == checked =>
+    \A target, number, bound, position \in 0..2 :
+        HistoricalPrior(target, number, bound, position)
+        <=> (position < target /\ bound > number)
+
 =============================================================================
