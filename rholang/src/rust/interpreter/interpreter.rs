@@ -212,15 +212,10 @@ impl Interpreter for InterpreterImpl {
             match reduce_result {
                 Ok(()) => {
                     event!(Level::DEBUG, mark = "finished-reduce-term", "inj_attempt");
-                    let phlos_left = self.c.get();
-                    let charged = initial_phlo.clone() - phlos_left;
                     let mergeable_channels = { self.merge_chs.read().await.clone() };
 
                     Ok(EvaluateResult {
-                        cost: Cost::create(
-                            charged.value.saturating_sub(self.c.credits()),
-                            charged.operation,
-                        ),
+                        cost: self.net_cost(&initial_phlo),
                         errors: Vec::new(),
                         mergeable: mergeable_channels,
                     })
@@ -238,6 +233,15 @@ impl Interpreter for InterpreterImpl {
 impl InterpreterImpl {
     pub fn new(cost: _cost, merge_chs: Arc<RwLock<HashMap<Par, MergeType>>>) -> InterpreterImpl {
         InterpreterImpl { c: cost, merge_chs }
+    }
+
+    /// What the evaluation charged, less the refunds it held.
+    fn net_cost(&self, initial_phlo: &Cost) -> Cost {
+        let charged = initial_phlo.clone() - self.c.get();
+        Cost::create(
+            charged.value.saturating_sub(self.c.credits()),
+            charged.operation,
+        )
     }
 
     fn handle_error(
@@ -266,14 +270,14 @@ impl InterpreterImpl {
 
             // User triggered abort - execution failed, return cost consumed so far
             InterpreterError::UserAbortError => Ok(EvaluateResult {
-                cost: initial_cost.clone() - self.c.get(),
+                cost: self.net_cost(&initial_cost),
                 errors: vec![error],
                 mergeable: HashMap::new(),
             }),
 
             // The deploy's own errors, alone or together: it pays for the work done
             error if charged_for_work_done(&error) => Ok(EvaluateResult {
-                cost: initial_cost.clone() - self.c.get(),
+                cost: self.net_cost(&initial_cost),
                 errors: match error {
                     InterpreterError::AggregateError { interpreter_errors } => interpreter_errors,
                     error => vec![error],
