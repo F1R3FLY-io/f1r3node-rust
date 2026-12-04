@@ -72,6 +72,11 @@ pub enum DeployError {
         required: u64,
         limit: u64,
     },
+    /// The deploy LMDB environment is at its configured map size and cannot
+    /// accept more writes. Returned when admission had headroom in the
+    /// configured pool limits but the underlying store already reached its
+    /// map ceiling (see issue #1256). Treated as a retryable 503 by the API.
+    PoolStorageFull,
     AdmissionBusy,
 }
 
@@ -122,6 +127,10 @@ impl Display for DeployError {
                 f,
                 "deploy_pool_busy: {} would require {}, above the configured limit {}. Retry later or submit to another validator.",
                 resource, required, limit
+            ),
+            DeployError::PoolStorageFull => write!(
+                f,
+                "deploy_pool_busy: deploy storage reached its LMDB map size (MDB_MAP_FULL). Retry later or submit to another validator."
             ),
             DeployError::AdmissionBusy => write!(
                 f,
