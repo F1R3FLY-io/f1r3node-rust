@@ -170,12 +170,12 @@ tasks:
     status: in_progress
     claimed_by: claude-session-d376e13c
     claimed_at: 2026-12-03T17:40:00Z
-    progress: "Pinned SI main d822d7c2f7b37964dac38b3c37029e3bcf3b6623 at both pin sites. merge-recovery-soak.yml runs the ca-item and ca-release preflight and capacity at protocol 7, and a workflow invariant keeps daily and weekend soaks on protocol 1. The cleanup re-verification and the maintainer signature remain."
+    progress: "Pinned SI main d822d7c2f7b37964dac38b3c37029e3bcf3b6623 at both pin sites. merge-recovery-soak.yml runs the ca-item and ca-release preflight and capacity at protocol 7, and a workflow invariant keeps daily and weekend soaks on protocol 1. Cleanup package soak-cleanup-20261203-01 was accepted. On 2026-12-03 the branch merged PR #1250 (issue #1248), because the SI committee check at d822d7c fails without its PoS fix. The merge moved the pin to SI 7251ee2606e63dd0558561dcd412ce2041644779, which contains d822d7c and the issue #1248 test fixes. The merged tree changes cleanup sources from both pull requests, so package soak-cleanup-20261203-03 replaces both packages. PR #1253 merges after PR #1250 or with it."
     acceptance:
       - "`just repin-system-integration <sha>` pins the TASK-033-2 main SHA at every pin site."
       - "merge-recovery-soak.yml sets F1R3FLY_PROTOCOL_VERSION=7 and reads the protocol 7 preflight and capacity files for the ca-item and ca-release gates only. Daily and weekend soaks of dev and master stay on protocol 1."
       - "The soak cleanup set is verified again, and the maintainer signs the new acceptance."
-      - "The pull request into master carries ci-heavy-waived, and Mergify merges it."
+      - "The pull request into master carries ci-heavy, because it contains the PR #1250 PoS and node changes, and Mergify merges it."
   - id: TASK-033-4
     title: "Run the system-integration protocol 7 suite in ca-* CI"
     status: blocked
