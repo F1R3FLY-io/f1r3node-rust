@@ -64,6 +64,7 @@ use super::nesting::{check_nesting, MAX_EVALUATION_DEPTH};
 use super::rho_runtime::RhoISpace;
 use super::rho_type::{bigint_to_bytes, bytes_to_bigint, RhoExpression, RhoUnforgeable};
 use super::substitute::Substitute;
+use super::system_processes::is_non_deterministic_process;
 use super::util::GeneratedMessage;
 use super::{unwrap_option_ref, unwrap_option_safe};
 use crate::rust::interpreter::accounting::costs::{
@@ -840,6 +841,26 @@ impl DebruijnInterpreter {
 
         match res {
             Some((continuation, data_list, peek)) => {
+                let persistent = retry.is_some();
+                // A persistent produce matched a system process whose reply has to
+                // be recorded. The retry re-issues the same datum, so every COMM in
+                // the loop carries the same produce hash and the recorded outputs
+                // cannot be told apart on replay. Reject before dispatch, so the
+                // service is never called and play and replay agree.
+                //
+                // Checking the produce side is sufficient rather than partial:
+                // system-process listeners are startup-only persistent installs
+                // (`ops_install.rs`, `persist: true`), so a deploy's send always
+                // reaches `produce_inner` first.
+                //
+                // The produce event must stay unflagged. `produce_inner` feeds
+                // `produce_event.failed` into `trace_failed`, so marking the event
+                // here (`with_error`, `mark_as_non_deterministic`) would send replay
+                // down `CanNotReplayFailedNonDeterministicProcess` and recreate the
+                // mismatch this rejection exists to prevent.
+                if persistent && is_non_deterministic_process(&continuation) {
+                    return Err(InterpreterError::PersistentSendToNonDeterministicProcess);
+                }
                 self.register_bitmask_channels(&data_list).await;
                 if let Some((chan, data)) = retry {
                     // When a persistent produce triggers a peek COMM, the non-persistent
