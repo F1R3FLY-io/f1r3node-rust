@@ -866,6 +866,7 @@ fn empty_repository_over(
         rspace_importer: Arc::new(EmptyImporter),
         prune_guard: Arc::new(PruneGuard::new()),
         cold_gc: Arc::new(NoopColdGc),
+        strict_missing_leaf: false,
         _marker: std::marker::PhantomData,
     }
 }
