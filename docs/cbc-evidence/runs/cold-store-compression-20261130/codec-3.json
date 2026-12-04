@@ -1,0 +1,1359 @@
+{
+  "schema": "cold-store-compression-benchmark/v1",
+  "backend": "memory; byte totals include LMDB bincode key/value wrappers, not database pages",
+  "build": "release",
+  "iterations": 64,
+  "elapsed_ms": 1664,
+  "rows": [
+    {
+      "workload": "joins/bytes=0/random=false",
+      "legacy": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 282,
+          "p95_ns": 329,
+          "p99_ns": 23975
+        },
+        "get": {
+          "p50_ns": 403,
+          "p95_ns": 413,
+          "p99_ns": 441
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1268,
+          "p95_ns": 1321,
+          "p99_ns": 1342
+        },
+        "get": {
+          "p50_ns": 512,
+          "p95_ns": 574,
+          "p99_ns": 594
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1261,
+          "p95_ns": 1309,
+          "p99_ns": 1342
+        },
+        "get": {
+          "p50_ns": 507,
+          "p95_ns": 567,
+          "p99_ns": 583
+        }
+      }
+    },
+    {
+      "workload": "data/bytes=0/random=false",
+      "legacy": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 284,
+          "p95_ns": 333,
+          "p99_ns": 338
+        },
+        "get": {
+          "p50_ns": 404,
+          "p95_ns": 410,
+          "p99_ns": 413
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1266,
+          "p95_ns": 1324,
+          "p99_ns": 1347
+        },
+        "get": {
+          "p50_ns": 505,
+          "p95_ns": 566,
+          "p99_ns": 588
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1267,
+          "p95_ns": 1310,
+          "p99_ns": 1338
+        },
+        "get": {
+          "p50_ns": 502,
+          "p95_ns": 552,
+          "p99_ns": 585
+        }
+      }
+    },
+    {
+      "workload": "continuations/bytes=0/random=false",
+      "legacy": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 285,
+          "p95_ns": 333,
+          "p99_ns": 341
+        },
+        "get": {
+          "p50_ns": 403,
+          "p95_ns": 412,
+          "p99_ns": 415
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1267,
+          "p95_ns": 1322,
+          "p99_ns": 1328
+        },
+        "get": {
+          "p50_ns": 505,
+          "p95_ns": 557,
+          "p99_ns": 565
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1273,
+          "p95_ns": 1318,
+          "p99_ns": 1412
+        },
+        "get": {
+          "p50_ns": 505,
+          "p95_ns": 560,
+          "p99_ns": 595
+        }
+      }
+    },
+    {
+      "workload": "joins/bytes=0/random=true",
+      "legacy": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 293,
+          "p95_ns": 338,
+          "p99_ns": 349
+        },
+        "get": {
+          "p50_ns": 403,
+          "p95_ns": 408,
+          "p99_ns": 412
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1266,
+          "p95_ns": 1304,
+          "p99_ns": 1329
+        },
+        "get": {
+          "p50_ns": 505,
+          "p95_ns": 563,
+          "p99_ns": 597
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1269,
+          "p95_ns": 1314,
+          "p99_ns": 1340
+        },
+        "get": {
+          "p50_ns": 507,
+          "p95_ns": 558,
+          "p99_ns": 595
+        }
+      }
+    },
+    {
+      "workload": "data/bytes=0/random=true",
+      "legacy": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 283,
+          "p95_ns": 329,
+          "p99_ns": 339
+        },
+        "get": {
+          "p50_ns": 402,
+          "p95_ns": 416,
+          "p99_ns": 420
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1265,
+          "p95_ns": 1315,
+          "p99_ns": 1349
+        },
+        "get": {
+          "p50_ns": 507,
+          "p95_ns": 552,
+          "p99_ns": 562
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1268,
+          "p95_ns": 1309,
+          "p99_ns": 1316
+        },
+        "get": {
+          "p50_ns": 505,
+          "p95_ns": 556,
+          "p99_ns": 562
+        }
+      }
+    },
+    {
+      "workload": "continuations/bytes=0/random=true",
+      "legacy": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 282,
+          "p95_ns": 333,
+          "p99_ns": 339
+        },
+        "get": {
+          "p50_ns": 403,
+          "p95_ns": 414,
+          "p99_ns": 452
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1259,
+          "p95_ns": 1308,
+          "p99_ns": 1333
+        },
+        "get": {
+          "p50_ns": 507,
+          "p95_ns": 568,
+          "p99_ns": 598
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 60,
+        "physical_row_bytes": 60,
+        "put": {
+          "p50_ns": 1266,
+          "p95_ns": 1314,
+          "p99_ns": 1395
+        },
+        "get": {
+          "p50_ns": 505,
+          "p95_ns": 558,
+          "p99_ns": 585
+        }
+      }
+    },
+    {
+      "workload": "joins/bytes=128/random=false",
+      "legacy": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 281,
+          "p95_ns": 330,
+          "p99_ns": 338
+        },
+        "get": {
+          "p50_ns": 422,
+          "p95_ns": 430,
+          "p99_ns": 472
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1725,
+          "p95_ns": 1785,
+          "p99_ns": 1822
+        },
+        "get": {
+          "p50_ns": 514,
+          "p95_ns": 560,
+          "p99_ns": 585
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1732,
+          "p95_ns": 1799,
+          "p99_ns": 1829
+        },
+        "get": {
+          "p50_ns": 517,
+          "p95_ns": 572,
+          "p99_ns": 597
+        }
+      }
+    },
+    {
+      "workload": "data/bytes=128/random=false",
+      "legacy": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 282,
+          "p95_ns": 329,
+          "p99_ns": 333
+        },
+        "get": {
+          "p50_ns": 422,
+          "p95_ns": 433,
+          "p99_ns": 440
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1728,
+          "p95_ns": 1808,
+          "p99_ns": 1836
+        },
+        "get": {
+          "p50_ns": 516,
+          "p95_ns": 578,
+          "p99_ns": 601
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1727,
+          "p95_ns": 1787,
+          "p99_ns": 1895
+        },
+        "get": {
+          "p50_ns": 515,
+          "p95_ns": 569,
+          "p99_ns": 580
+        }
+      }
+    },
+    {
+      "workload": "continuations/bytes=128/random=false",
+      "legacy": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 282,
+          "p95_ns": 333,
+          "p99_ns": 341
+        },
+        "get": {
+          "p50_ns": 423,
+          "p95_ns": 432,
+          "p99_ns": 438
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1726,
+          "p95_ns": 1788,
+          "p99_ns": 1838
+        },
+        "get": {
+          "p50_ns": 515,
+          "p95_ns": 565,
+          "p99_ns": 574
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1734,
+          "p95_ns": 1819,
+          "p99_ns": 1871
+        },
+        "get": {
+          "p50_ns": 519,
+          "p95_ns": 571,
+          "p99_ns": 587
+        }
+      }
+    },
+    {
+      "workload": "joins/bytes=128/random=true",
+      "legacy": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 282,
+          "p95_ns": 329,
+          "p99_ns": 333
+        },
+        "get": {
+          "p50_ns": 414,
+          "p95_ns": 428,
+          "p99_ns": 428
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1744,
+          "p95_ns": 1813,
+          "p99_ns": 1852
+        },
+        "get": {
+          "p50_ns": 516,
+          "p95_ns": 565,
+          "p99_ns": 609
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1730,
+          "p95_ns": 1806,
+          "p99_ns": 1818
+        },
+        "get": {
+          "p50_ns": 514,
+          "p95_ns": 565,
+          "p99_ns": 593
+        }
+      }
+    },
+    {
+      "workload": "data/bytes=128/random=true",
+      "legacy": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 282,
+          "p95_ns": 331,
+          "p99_ns": 348
+        },
+        "get": {
+          "p50_ns": 422,
+          "p95_ns": 434,
+          "p99_ns": 435
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1734,
+          "p95_ns": 1802,
+          "p99_ns": 1827
+        },
+        "get": {
+          "p50_ns": 520,
+          "p95_ns": 588,
+          "p99_ns": 613
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1728,
+          "p95_ns": 1800,
+          "p99_ns": 1821
+        },
+        "get": {
+          "p50_ns": 515,
+          "p95_ns": 568,
+          "p99_ns": 574
+        }
+      }
+    },
+    {
+      "workload": "continuations/bytes=128/random=true",
+      "legacy": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 281,
+          "p95_ns": 329,
+          "p99_ns": 332
+        },
+        "get": {
+          "p50_ns": 421,
+          "p95_ns": 434,
+          "p99_ns": 434
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1733,
+          "p95_ns": 1848,
+          "p99_ns": 1916
+        },
+        "get": {
+          "p50_ns": 516,
+          "p95_ns": 572,
+          "p99_ns": 578
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 188,
+        "physical_row_bytes": 188,
+        "put": {
+          "p50_ns": 1744,
+          "p95_ns": 1799,
+          "p99_ns": 1843
+        },
+        "get": {
+          "p50_ns": 517,
+          "p95_ns": 568,
+          "p99_ns": 585
+        }
+      }
+    },
+    {
+      "workload": "joins/bytes=2048/random=false",
+      "legacy": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 318,
+          "p95_ns": 355,
+          "p99_ns": 375
+        },
+        "get": {
+          "p50_ns": 635,
+          "p95_ns": 667,
+          "p99_ns": 708
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 8575,
+          "p95_ns": 8656,
+          "p99_ns": 8686
+        },
+        "get": {
+          "p50_ns": 682,
+          "p95_ns": 733,
+          "p99_ns": 748
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 8583,
+          "p95_ns": 8650,
+          "p99_ns": 8673
+        },
+        "get": {
+          "p50_ns": 681,
+          "p95_ns": 737,
+          "p99_ns": 741
+        }
+      }
+    },
+    {
+      "workload": "data/bytes=2048/random=false",
+      "legacy": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 316,
+          "p95_ns": 365,
+          "p99_ns": 375
+        },
+        "get": {
+          "p50_ns": 618,
+          "p95_ns": 643,
+          "p99_ns": 651
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 8577,
+          "p95_ns": 8674,
+          "p99_ns": 8781
+        },
+        "get": {
+          "p50_ns": 682,
+          "p95_ns": 743,
+          "p99_ns": 755
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 8580,
+          "p95_ns": 8664,
+          "p99_ns": 8797
+        },
+        "get": {
+          "p50_ns": 688,
+          "p95_ns": 741,
+          "p99_ns": 768
+        }
+      }
+    },
+    {
+      "workload": "continuations/bytes=2048/random=false",
+      "legacy": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 315,
+          "p95_ns": 356,
+          "p99_ns": 374
+        },
+        "get": {
+          "p50_ns": 616,
+          "p95_ns": 643,
+          "p99_ns": 654
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 8578,
+          "p95_ns": 8677,
+          "p99_ns": 8777
+        },
+        "get": {
+          "p50_ns": 682,
+          "p95_ns": 743,
+          "p99_ns": 766
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 135,
+        "put": {
+          "p50_ns": 18772,
+          "p95_ns": 18977,
+          "p99_ns": 19213
+        },
+        "get": {
+          "p50_ns": 23070,
+          "p95_ns": 23334,
+          "p99_ns": 23434
+        }
+      }
+    },
+    {
+      "workload": "joins/bytes=2048/random=true",
+      "legacy": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 321,
+          "p95_ns": 361,
+          "p99_ns": 389
+        },
+        "get": {
+          "p50_ns": 619,
+          "p95_ns": 654,
+          "p99_ns": 669
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 8593,
+          "p95_ns": 8670,
+          "p99_ns": 12810
+        },
+        "get": {
+          "p50_ns": 686,
+          "p95_ns": 743,
+          "p99_ns": 758
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 8578,
+          "p95_ns": 8651,
+          "p99_ns": 8789
+        },
+        "get": {
+          "p50_ns": 677,
+          "p95_ns": 748,
+          "p99_ns": 761
+        }
+      }
+    },
+    {
+      "workload": "data/bytes=2048/random=true",
+      "legacy": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 320,
+          "p95_ns": 367,
+          "p99_ns": 372
+        },
+        "get": {
+          "p50_ns": 618,
+          "p95_ns": 635,
+          "p99_ns": 696
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 8593,
+          "p95_ns": 12762,
+          "p99_ns": 15455
+        },
+        "get": {
+          "p50_ns": 687,
+          "p95_ns": 1040,
+          "p99_ns": 1218
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 8599,
+          "p95_ns": 8688,
+          "p99_ns": 9032
+        },
+        "get": {
+          "p50_ns": 678,
+          "p95_ns": 745,
+          "p99_ns": 761
+        }
+      }
+    },
+    {
+      "workload": "continuations/bytes=2048/random=true",
+      "legacy": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 229,
+          "p95_ns": 259,
+          "p99_ns": 264
+        },
+        "get": {
+          "p50_ns": 463,
+          "p95_ns": 501,
+          "p99_ns": 518
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 5480,
+          "p95_ns": 5606,
+          "p99_ns": 9365
+        },
+        "get": {
+          "p50_ns": 464,
+          "p95_ns": 507,
+          "p99_ns": 537
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 2108,
+        "physical_row_bytes": 2108,
+        "put": {
+          "p50_ns": 12805,
+          "p95_ns": 13175,
+          "p99_ns": 29525
+        },
+        "get": {
+          "p50_ns": 685,
+          "p95_ns": 867,
+          "p99_ns": 884
+        }
+      }
+    },
+    {
+      "workload": "joins/bytes=65536/random=false",
+      "legacy": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 249,
+          "p95_ns": 273,
+          "p99_ns": 303
+        },
+        "get": {
+          "p50_ns": 5728,
+          "p95_ns": 6224,
+          "p99_ns": 6258
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 147779,
+          "p95_ns": 151249,
+          "p99_ns": 165854
+        },
+        "get": {
+          "p50_ns": 3245,
+          "p95_ns": 3350,
+          "p99_ns": 3467
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 100287,
+          "p95_ns": 100544,
+          "p99_ns": 102901
+        },
+        "get": {
+          "p50_ns": 2215,
+          "p95_ns": 2262,
+          "p99_ns": 2268
+        }
+      }
+    },
+    {
+      "workload": "data/bytes=65536/random=false",
+      "legacy": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 115,
+          "p95_ns": 128,
+          "p99_ns": 140
+        },
+        "get": {
+          "p50_ns": 2637,
+          "p95_ns": 2863,
+          "p99_ns": 2877
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 68530,
+          "p95_ns": 92484,
+          "p99_ns": 100465
+        },
+        "get": {
+          "p50_ns": 1528,
+          "p95_ns": 1607,
+          "p99_ns": 2282
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 68486,
+          "p95_ns": 68665,
+          "p99_ns": 69785
+        },
+        "get": {
+          "p50_ns": 1511,
+          "p95_ns": 1551,
+          "p99_ns": 1566
+        }
+      }
+    },
+    {
+      "workload": "continuations/bytes=65536/random=false",
+      "legacy": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 102,
+          "p95_ns": 108,
+          "p99_ns": 121
+        },
+        "get": {
+          "p50_ns": 2372,
+          "p95_ns": 2535,
+          "p99_ns": 2549
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 62263,
+          "p95_ns": 77885,
+          "p99_ns": 105116
+        },
+        "get": {
+          "p50_ns": 1361,
+          "p95_ns": 1742,
+          "p99_ns": 2187
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 385,
+        "put": {
+          "p50_ns": 125687,
+          "p95_ns": 130359,
+          "p99_ns": 143600
+        },
+        "get": {
+          "p50_ns": 165639,
+          "p95_ns": 176741,
+          "p99_ns": 183911
+        }
+      }
+    },
+    {
+      "workload": "joins/bytes=65536/random=true",
+      "legacy": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 102,
+          "p95_ns": 106,
+          "p99_ns": 122
+        },
+        "get": {
+          "p50_ns": 2408,
+          "p95_ns": 2565,
+          "p99_ns": 2574
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 61115,
+          "p95_ns": 62523,
+          "p99_ns": 84748
+        },
+        "get": {
+          "p50_ns": 1352,
+          "p95_ns": 1390,
+          "p99_ns": 1437
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 62405,
+          "p95_ns": 62587,
+          "p99_ns": 66860
+        },
+        "get": {
+          "p50_ns": 1363,
+          "p95_ns": 1388,
+          "p99_ns": 1443
+        }
+      }
+    },
+    {
+      "workload": "data/bytes=65536/random=true",
+      "legacy": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 105,
+          "p95_ns": 117,
+          "p99_ns": 121
+        },
+        "get": {
+          "p50_ns": 2409,
+          "p95_ns": 2571,
+          "p99_ns": 2585
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 62442,
+          "p95_ns": 62619,
+          "p99_ns": 63593
+        },
+        "get": {
+          "p50_ns": 1368,
+          "p95_ns": 1412,
+          "p99_ns": 1757
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 62435,
+          "p95_ns": 62591,
+          "p99_ns": 70035
+        },
+        "get": {
+          "p50_ns": 1362,
+          "p95_ns": 1405,
+          "p99_ns": 1424
+        }
+      }
+    },
+    {
+      "workload": "continuations/bytes=65536/random=true",
+      "legacy": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 105,
+          "p95_ns": 113,
+          "p99_ns": 120
+        },
+        "get": {
+          "p50_ns": 2406,
+          "p95_ns": 2574,
+          "p99_ns": 2624
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 62408,
+          "p95_ns": 62529,
+          "p99_ns": 67304
+        },
+        "get": {
+          "p50_ns": 1358,
+          "p95_ns": 1375,
+          "p99_ns": 1392
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 65596,
+        "physical_row_bytes": 65596,
+        "put": {
+          "p50_ns": 71201,
+          "p95_ns": 71927,
+          "p99_ns": 87587
+        },
+        "get": {
+          "p50_ns": 1422,
+          "p95_ns": 1483,
+          "p99_ns": 1503
+        }
+      }
+    },
+    {
+      "workload": "joins/bytes=1048576/random=false",
+      "legacy": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 748,
+          "p95_ns": 50611,
+          "p99_ns": 57981
+        },
+        "get": {
+          "p50_ns": 369813,
+          "p95_ns": 509396,
+          "p99_ns": 561931
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 991982,
+          "p95_ns": 1021674,
+          "p99_ns": 1089333
+        },
+        "get": {
+          "p50_ns": 61342,
+          "p95_ns": 66809,
+          "p99_ns": 81882
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 979255,
+          "p95_ns": 1008584,
+          "p99_ns": 1159029
+        },
+        "get": {
+          "p50_ns": 59202,
+          "p95_ns": 70062,
+          "p99_ns": 74491
+        }
+      }
+    },
+    {
+      "workload": "data/bytes=1048576/random=false",
+      "legacy": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 539,
+          "p95_ns": 46404,
+          "p99_ns": 61381
+        },
+        "get": {
+          "p50_ns": 357010,
+          "p95_ns": 497069,
+          "p99_ns": 520838
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 995840,
+          "p95_ns": 1020612,
+          "p99_ns": 1177725
+        },
+        "get": {
+          "p50_ns": 56914,
+          "p95_ns": 59774,
+          "p99_ns": 68527
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 991051,
+          "p95_ns": 1019628,
+          "p99_ns": 1156653
+        },
+        "get": {
+          "p50_ns": 57251,
+          "p95_ns": 66345,
+          "p99_ns": 69984
+        }
+      }
+    },
+    {
+      "workload": "continuations/bytes=1048576/random=false",
+      "legacy": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 563,
+          "p95_ns": 49584,
+          "p99_ns": 60304
+        },
+        "get": {
+          "p50_ns": 352562,
+          "p95_ns": 507238,
+          "p99_ns": 522072
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 990965,
+          "p95_ns": 1020718,
+          "p99_ns": 1027031
+        },
+        "get": {
+          "p50_ns": 57784,
+          "p95_ns": 62177,
+          "p99_ns": 74094
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 4240,
+        "put": {
+          "p50_ns": 2330975,
+          "p95_ns": 2389346,
+          "p99_ns": 2611622
+        },
+        "get": {
+          "p50_ns": 2715017,
+          "p95_ns": 2826841,
+          "p99_ns": 2899278
+        }
+      }
+    },
+    {
+      "workload": "joins/bytes=1048576/random=true",
+      "legacy": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 768,
+          "p95_ns": 46066,
+          "p99_ns": 50270
+        },
+        "get": {
+          "p50_ns": 393400,
+          "p95_ns": 507557,
+          "p99_ns": 523235
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 998354,
+          "p95_ns": 1016995,
+          "p99_ns": 1022489
+        },
+        "get": {
+          "p50_ns": 60394,
+          "p95_ns": 68854,
+          "p99_ns": 75371
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 990163,
+          "p95_ns": 1024521,
+          "p99_ns": 1057404
+        },
+        "get": {
+          "p50_ns": 59301,
+          "p95_ns": 60567,
+          "p99_ns": 77164
+        }
+      }
+    },
+    {
+      "workload": "data/bytes=1048576/random=true",
+      "legacy": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 945,
+          "p95_ns": 50987,
+          "p99_ns": 71539
+        },
+        "get": {
+          "p50_ns": 400722,
+          "p95_ns": 558698,
+          "p99_ns": 614820
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 993562,
+          "p95_ns": 1014275,
+          "p99_ns": 1032831
+        },
+        "get": {
+          "p50_ns": 58132,
+          "p95_ns": 60037,
+          "p99_ns": 75725
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 996841,
+          "p95_ns": 1009043,
+          "p99_ns": 1014053
+        },
+        "get": {
+          "p50_ns": 60718,
+          "p95_ns": 64848,
+          "p99_ns": 69239
+        }
+      }
+    },
+    {
+      "workload": "continuations/bytes=1048576/random=true",
+      "legacy": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 312,
+          "p95_ns": 568,
+          "p99_ns": 776
+        },
+        "get": {
+          "p50_ns": 150887,
+          "p95_ns": 163240,
+          "p99_ns": 173247
+        }
+      },
+      "raw": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 993673,
+          "p95_ns": 1042096,
+          "p99_ns": 1117768
+        },
+        "get": {
+          "p50_ns": 59218,
+          "p95_ns": 69225,
+          "p99_ns": 77220
+        }
+      },
+      "compression": {
+        "logical_row_bytes": 1048636,
+        "physical_row_bytes": 1048636,
+        "put": {
+          "p50_ns": 1335671,
+          "p95_ns": 1424124,
+          "p99_ns": 1521055
+        },
+        "get": {
+          "p50_ns": 72403,
+          "p95_ns": 255926,
+          "p99_ns": 288990
+        }
+      }
+    }
+  ]
+}
