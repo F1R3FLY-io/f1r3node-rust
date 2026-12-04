@@ -213,6 +213,26 @@ pub struct CasperConf {
         default = "default_enable_cold_gc_sweep"
     )]
     pub enable_cold_gc_sweep: bool,
+
+    /// Treat a missing cold-store leaf as an error instead of silently
+    /// returning an empty value (issue #1225 defense-in-depth).
+    /// `RSpaceHistoryReaderImpl::fetch_data` reads the trie to find
+    /// the cold-key hash, then reads the cold store for the actual
+    /// value. Before this flag, a cold-store miss returned
+    /// `Ok(Vec::new())` — matching the "no data at this channel"
+    /// shape and masking the real failure. With the flag on, the miss
+    /// returns `Err`, surfacing replay / merge divergence before it
+    /// propagates into state hashes.
+    ///
+    /// Default off: joiner / LFS-bootstrap paths may legitimately
+    /// have trie entries pointing at cold leaves they have not yet
+    /// synced. Enable after soak confirms those paths do not trip the
+    /// strict check at steady state.
+    #[serde(
+        rename = "enable-strict-missing-leaf",
+        default = "default_enable_strict_missing_leaf"
+    )]
+    pub enable_strict_missing_leaf: bool,
 }
 
 fn default_deploy_play_budget() -> Duration { Duration::ZERO }
@@ -262,6 +282,10 @@ pub fn default_enable_cold_gc_bookkeeping() -> bool { false }
 /// for the audit comparator to show a clean report. Flipping this on
 /// alone (without bookkeeping) is harmless but useless.
 pub fn default_enable_cold_gc_sweep() -> bool { false }
+
+/// Default off. Enable after soak confirms joiner / LFS-bootstrap
+/// paths do not trip strict missing-leaf errors at steady state.
+pub fn default_enable_strict_missing_leaf() -> bool { false }
 
 fn default_dag_hot_window_depth() -> i64 { 1024 }
 
