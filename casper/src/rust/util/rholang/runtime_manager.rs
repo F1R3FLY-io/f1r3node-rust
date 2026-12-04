@@ -49,7 +49,7 @@ use crate::rust::metrics_constants::{
     RUNTIME_SPAWN_REPLAY_TIME_METRIC, RUNTIME_SPAWN_TIME_METRIC,
 };
 use crate::rust::rholang::replay_runtime::ReplayRuntimeOps;
-use crate::rust::rholang::runtime::{ConsensusParameters, RuntimeOps};
+use crate::rust::rholang::runtime::{ConsensusParameters, ExploratoryCost, RuntimeOps};
 use crate::rust::util::bounded_cache::BoundedCache;
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::interpreter_util::MAX_PARENT_MERGE_SCOPE_BLOCKS;
@@ -1219,7 +1219,7 @@ impl RuntimeManager {
         hash: &StateHash,
         deployer: Option<PublicKey>,
         parameters: Vec<DeployParameter>,
-    ) -> Result<(Vec<Par>, u64), CasperError> {
+    ) -> Result<(Vec<Par>, ExploratoryCost), CasperError> {
         let runtime = self.spawn_runtime().await?;
         let mut runtime_ops = RuntimeOps::new(runtime);
         runtime_ops
