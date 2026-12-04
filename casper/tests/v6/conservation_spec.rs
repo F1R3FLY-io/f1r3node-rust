@@ -132,6 +132,148 @@ fn rev(
 }
 
 #[tokio::test]
+async fn canonical_reports_preserve_native_calls_results_and_delayed_continuations() {
+    use casper::rust::v6::record::ExecutionRecord;
+    use rholang::rust::interpreter::rho_type::{RhoString, RhoTuple2};
+    use rholang::rust::interpreter::system_processes::FixedChannels;
+    use rspace_plus_plus::rspace::reporting_rspace::{ReportPhase, ReportingEvent};
+
+    let (alice, bob, proposer) = (party(), party(), party());
+    let (rm, genesis) = shard(&[(&alice, 100_000)]).await;
+    let executor = BlockExecutor::new(rm.clone(), 2);
+    let mut root = genesis.body.state.post_state_hash.clone();
+    for (number, amount, success) in [(1, 600, true), (2, 1_000_000, false)] {
+        let b = block(&proposer, vec![transfer(&alice, &bob, amount)], number);
+        let record = executor.execute(&root, &b).await.unwrap();
+        let before = casper::rust::v6::genesis_wallets::read_wallet_balance(
+            &rm,
+            record.post_root(),
+            &owner(&bob),
+        )
+        .await
+        .unwrap();
+        let mut previous = None;
+        for _ in 0..2 {
+            let report = BlockExecutor::report(rm.clone(), &record, &b, &Default::default())
+                .await
+                .unwrap();
+            let deploy = &report.deploy_report_result[0];
+            assert!(!deploy.processed_deploy.is_failed);
+            let events: Vec<_> = deploy
+                .events
+                .iter()
+                .flat_map(|batch| {
+                    assert_eq!(batch.phase, ReportPhase::User);
+                    &batch.events
+                })
+                .collect();
+            let calls: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    ReportingEvent::ReportingComm(comm)
+                        if comm.consume.channels == vec![FixedChannels::rev_wallet()] =>
+                    {
+                        Some(&comm.produces[0].data.pars)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(
+                RhoString::unapply(&calls[0][0]).as_deref(),
+                Some("transfer")
+            );
+            let Some(models::rhoapi::expr::ExprInstance::ETupleBody(arguments)) =
+                &calls[0][1].exprs[0].expr_instance
+            else {
+                panic!("native transfer arguments must be retained")
+            };
+            assert_eq!(arguments.ps.len(), 3);
+            assert_eq!(
+                rholang::rust::interpreter::rho_type::RhoDeployerId::unapply(&arguments.ps[0]),
+                Some(alice.pk.bytes.to_vec())
+            );
+            assert_eq!(
+                RhoString::unapply(&arguments.ps[1]),
+                Some(VaultAddress::from_public_key(&bob.pk).unwrap().to_base58())
+            );
+            assert_eq!(
+                rholang::rust::interpreter::rho_type::RhoNumber::unapply(&arguments.ps[2]),
+                Some(amount as i64)
+            );
+            let returned: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    ReportingEvent::ReportingProduce(produce) if produce.channel == calls[0][2] => {
+                        Some(&produce.data.pars)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(returned.len(), 1);
+            let (result, _) = RhoTuple2::unapply(&returned[0][0]).unwrap();
+            assert_eq!(
+                rholang::rust::interpreter::rho_type::RhoBoolean::unapply(&result),
+                Some(success)
+            );
+            if let Some(prior) = previous {
+                assert_eq!(deploy.events, prior);
+            }
+            previous = Some(deploy.events.clone());
+        }
+        assert_eq!(
+            casper::rust::v6::genesis_wallets::read_wallet_balance(
+                &rm,
+                record.post_root(),
+                &owner(&bob),
+            )
+            .await
+            .unwrap(),
+            before
+        );
+        root = record.post_root().clone();
+    }
+
+    let address = VaultAddress::from_public_key(&bob.pk).unwrap().to_base58();
+    let term = format!(
+        r#"new w(`rho:rev:wallet`), d(`rho:system:deployerId`) in {{
+        w!("transfer", (*d, "{address}", 7), "later") |
+        for (_ <- @"release"; result <- @"later") {{ @"finished"!(*result) }}
+    }}"#
+    );
+    let start = block(&proposer, vec![deploy(&alice, term, 3)], 3);
+    let record = executor.execute(&root, &start).await.unwrap();
+    let start_report = BlockExecutor::report(rm.clone(), &record, &start, &Default::default())
+        .await
+        .unwrap();
+    assert!(
+        !start_report.deploy_report_result[0]
+            .processed_deploy
+            .is_failed
+    );
+    let finish = block(
+        &proposer,
+        vec![deploy(&alice, "@\"release\"!(Nil)".into(), 4)],
+        4,
+    );
+    let finished = executor.execute(record.post_root(), &finish).await.unwrap();
+    let report = BlockExecutor::report(rm.clone(), &finished, &finish, &Default::default())
+        .await
+        .unwrap();
+    assert!(report.deploy_report_result[0].events.iter().flat_map(|batch| &batch.events)
+        .any(|event| matches!(event, ReportingEvent::ReportingComm(comm)
+            if comm.consume.channels.iter().any(|channel| RhoString::unapply(channel).as_deref() == Some("later")))));
+    assert!(!rm
+        .get_data(
+            record.post_root().clone(),
+            &RhoString::create_par("later".into())
+        )
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn the_genesis_index_accounts_for_the_whole_supply() {
     let (alice, bob) = (party(), party());
     let (rm, genesis) = shard(&[(&alice, 100_000), (&bob, 7)]).await;
@@ -145,6 +287,245 @@ async fn the_genesis_index_accounts_for_the_whole_supply() {
     let rev = rev(&audits);
     assert!(rev.minted > 100_007);
     assert!(rev.conserved(), "{rev:?}");
+}
+
+#[tokio::test]
+async fn late_restore_recovers_canonical_execution_and_priors_without_moving_the_lfb() {
+    use block_storage::rust::dag::block_dag_key_value_storage::{
+        BlockDagKeyValueStorage, InsertMode,
+    };
+    use block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage;
+    use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+    use casper::rust::v6::body::{Attestation, V6Body, V6Records};
+    use casper::rust::v6::genesis_wallets::read_wallet_balance;
+    use casper::rust::v6::record::{ExecutionRecord, Prior, PriorStatus};
+    use casper::rust::v6::V6Engine;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    fn ordered(
+        block: &mut BlockMessage,
+        parent: &BlockMessage,
+        checkpoint: Attestation,
+        records: &[casper::rust::v6::block_record::BlockRecord],
+    ) {
+        block.block_hash = Bytes::from(vec![block.body.state.block_number as u8; 32]);
+        block.header.version = PROTOCOL_V7;
+        block.header.parents_hash_list = vec![parent.block_hash.clone()];
+        block.seq_num = block.body.state.block_number as i32;
+        block.body.merge_base = parent.block_hash.clone();
+        block.body.state.bonds = parent.body.state.bonds.clone();
+        block.body.state.pre_state_hash = checkpoint.root.clone();
+        block.body.state.post_state_hash = checkpoint.root.clone();
+        block.body.v6 = Some(V6Body::with_records(checkpoint, records));
+    }
+
+    let (alice, bob, proposer) = (party(), party(), party());
+    let (established, genesis) = shard(&[(&alice, 100_000)]).await;
+    let executor = BlockExecutor::new(established.clone(), 2);
+    let at_genesis = Attestation {
+        block_hash: genesis.block_hash.clone(),
+        root: genesis.body.state.post_state_hash.clone(),
+    };
+    let initial = transfer(&alice, &bob, 600);
+    let mut first = block(&proposer, vec![initial.clone()], 1);
+    ordered(&mut first, &genesis, at_genesis.clone(), &[]);
+    let first_record = executor.execute(&at_genesis.root, &first).await.unwrap();
+    let checkpoint = Attestation {
+        block_hash: first.block_hash.clone(),
+        root: first_record.post_root().clone(),
+    };
+    let mut approved = block(
+        &proposer,
+        vec![initial.clone(), transfer(&alice, &bob, 100)],
+        2,
+    );
+    ordered(&mut approved, &first, checkpoint.clone(), &[
+        first_record.clone()
+    ]);
+    let prior = Prior::from([(initial.deploy.sig.clone(), PriorStatus::Included)]);
+    let approved_record = executor
+        .execute_after(&checkpoint.root, &approved, &prior)
+        .await
+        .unwrap();
+    assert_ne!(
+        approved_record.post_root(),
+        &approved.body.state.post_state_hash
+    );
+
+    let mut manager = InMemoryStoreManager::new();
+    let storage = BlockDagKeyValueStorage::new(&mut manager).await.unwrap();
+    let blocks = KeyValueBlockStore::create_from_kvm(&mut manager)
+        .await
+        .unwrap();
+    let deploys = Arc::new(KeyValueDeployStorage::new(&mut manager).await.unwrap());
+    for b in [&genesis, &first, &approved] {
+        blocks.put(b.block_hash.clone(), b).unwrap();
+        storage
+            .insert(
+                b,
+                if b == &genesis {
+                    InsertMode::Approved
+                } else {
+                    InsertMode::Normal
+                },
+            )
+            .unwrap();
+    }
+    storage
+        .record_directly_finalized(approved.block_hash.clone(), 1.0, |_| async { Ok(()) })
+        .await
+        .unwrap();
+    let floor = storage.get_representation().unwrap().last_finalized_block();
+    let order = storage.order_floor().unwrap();
+    let joiner = Arc::new(
+        mk_runtime_manager(
+            "v6-late-restore",
+            Some(Genesis::default_mergeable_tags_arc()),
+        )
+        .await,
+    );
+    let open = |anchor: &BlockMessage| {
+        V6Engine::new(
+            anchor,
+            joiner.clone(),
+            blocks.clone(),
+            storage.clone(),
+            deploys.clone(),
+            32,
+            8,
+            ShardResourcePolicy::default(),
+            1,
+            1,
+            50,
+        )
+    };
+    let restored = open(&approved).unwrap();
+    assert_eq!(restored.attestation(), at_genesis);
+    restored.restore_approved(&genesis, &joiner).await.unwrap();
+    assert_eq!(restored.executed(&approved.block_hash), None);
+    restored.restore_approved(&approved, &joiner).await.unwrap();
+    assert_eq!(
+        restored.executed(&first.block_hash),
+        Some(checkpoint.root.clone())
+    );
+    assert_eq!(restored.executed(&approved.block_hash), None);
+    assert_eq!(
+        read_wallet_balance(&joiner, &checkpoint.root, &owner(&bob))
+            .await
+            .unwrap(),
+        600
+    );
+    assert_eq!(
+        storage.get_representation().unwrap().last_finalized_block(),
+        floor
+    );
+    assert_eq!(storage.order_floor().unwrap(), order);
+
+    let mut wrong = approved.clone();
+    let wrong_root = genesis.body.state.post_state_hash.clone();
+    wrong.body.state.pre_state_hash = wrong_root.clone();
+    wrong.body.state.post_state_hash = wrong_root.clone();
+    wrong
+        .body
+        .v6
+        .as_mut()
+        .unwrap()
+        .attestation
+        .as_mut()
+        .unwrap()
+        .root = wrong_root;
+    assert!(restored
+        .restore_approved(&wrong, &joiner)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("disagrees"));
+
+    drop(restored);
+    let resumed = open(&approved).unwrap();
+    resumed.restore_approved(&approved, &joiner).await.unwrap();
+    assert_eq!(resumed.canonical_len(), 2);
+    let mut next = block(&proposer, vec![], 3);
+    ordered(&mut next, &approved, checkpoint.clone(), &[
+        approved_record.clone()
+    ]);
+    blocks.put(next.block_hash.clone(), &next).unwrap();
+    storage.insert(&next, InsertMode::Normal).unwrap();
+    storage
+        .commit_order(next.block_hash.clone(), |_, _| Ok(()))
+        .unwrap();
+    for _ in 0..16 {
+        if resumed.executed(&approved.block_hash).is_some() {
+            break;
+        }
+        assert!(resumed.tick().await.unwrap());
+    }
+    assert_eq!(
+        resumed.executed(&approved.block_hash).as_ref(),
+        Some(approved_record.post_root())
+    );
+    assert_eq!(
+        read_wallet_balance(&joiner, approved_record.post_root(), &owner(&bob))
+            .await
+            .unwrap(),
+        700
+    );
+    let (_, restored_prior) = resumed.report_context(&approved).unwrap().unwrap();
+    assert_eq!(restored_prior, prior);
+    let report =
+        BlockExecutor::report(joiner.clone(), &approved_record, &approved, &restored_prior)
+            .await
+            .unwrap();
+    assert!(report.deploy_report_result[0].processed_deploy.is_failed);
+    assert!(!report.deploy_report_result[1].processed_deploy.is_failed);
+    assert!(resumed.evidence().is_empty());
+    assert!(blocks.remove_if_matches(&genesis).unwrap());
+    let pruned_restart = open(&approved).unwrap();
+    pruned_restart
+        .restore_approved(&approved, &joiner)
+        .await
+        .unwrap();
+    assert_eq!(pruned_restart.canonical_len(), resumed.canonical_len());
+    assert_eq!(
+        pruned_restart.conservation().unwrap().index(),
+        resumed.conservation().unwrap().index()
+    );
+
+    let mut missing_manager = InMemoryStoreManager::new();
+    let missing_storage = BlockDagKeyValueStorage::new(&mut missing_manager)
+        .await
+        .unwrap();
+    missing_storage
+        .record_genesis_hash(genesis.block_hash.clone())
+        .unwrap();
+    let missing_blocks = KeyValueBlockStore::create_from_kvm(&mut missing_manager)
+        .await
+        .unwrap();
+    let missing_deploys = Arc::new(
+        KeyValueDeployStorage::new(&mut missing_manager)
+            .await
+            .unwrap(),
+    );
+    let missing = V6Engine::new(
+        &approved,
+        joiner,
+        missing_blocks,
+        missing_storage.clone(),
+        missing_deploys,
+        32,
+        8,
+        ShardResourcePolicy::default(),
+        1,
+        1,
+        50,
+    );
+    assert!(missing
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("requires the genesis body"));
+    assert!(casper::rust::v6::store::LmdbRecordStore::<casper::rust::v6::block_record::BlockRecord>::stored_anchor(
+        missing_storage.v6_executor_state().as_ref()).unwrap().is_none());
 }
 
 #[tokio::test]

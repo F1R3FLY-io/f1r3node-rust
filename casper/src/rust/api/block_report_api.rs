@@ -104,6 +104,8 @@ pub enum BlockReportError {
     BlockNotFound(BlockHash),
     #[error("Block report pre-state is unavailable for block {0:?}")]
     StateUnavailable(BlockHash),
+    #[error("Canonical execution record is unavailable for block {0:?}")]
+    ExecutionUnavailable(BlockHash),
     /// The block is below this pruning node's history retention floor.
     /// Its state is outside the window guaranteed for replay.
     #[error(
@@ -205,13 +207,36 @@ impl BlockReportAPI {
         block: &BlockMessage,
         casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
     ) -> ApiErr<BlockEventInfo> {
-        let report_result = self
-            .reporting_casper
-            .trace(block, is_genesis(casper, block)?)
+        let genesis = is_genesis(casper, block)?;
+        let (report_result, expected_post_state) = if unreportable_protocol(block, genesis)
+            .is_some()
+        {
+            use crate::rust::v6::record::ExecutionRecord;
+            let engine = casper
+                .v6_engine()
+                .ok_or_else(|| BlockReportError::ExecutionUnavailable(block.block_hash.clone()))?;
+            let (record, prior) = engine
+                .report_context(block)
+                .map_err(|e| BlockReportError::StoreError(e.to_string()))?
+                .ok_or_else(|| BlockReportError::ExecutionUnavailable(block.block_hash.clone()))?;
+            let expected = record.post_root().clone();
+            let report = crate::rust::v6::executor::BlockExecutor::report(
+                casper.runtime_manager(),
+                &record,
+                block,
+                &prior,
+            )
             .await
-            .map_err(|e| BlockReportError::ReplayFailed(e))?;
-
-        let expected_post_state = proto_util::post_state_hash(block);
+            .map_err(|e| BlockReportError::ReplayFailed(e.to_string()))?;
+            (report, expected)
+        } else {
+            let report = self
+                .reporting_casper
+                .trace(block, genesis)
+                .await
+                .map_err(BlockReportError::ReplayFailed)?;
+            (report, proto_util::post_state_hash(block))
+        };
         if report_result.post_state_hash.as_slice() != expected_post_state.as_ref() {
             // A replay that succeeded yet produced divergent state is a state-integrity signal, not
             // routine reporting noise. Counted and logged here because callers of this API vary in
@@ -314,7 +339,18 @@ impl BlockReportAPI {
             }
         }
 
-        let pre_state_hash = Blake2b256Hash::from_bytes_prost(&proto_util::pre_state_hash(block));
+        let pre_state = if unreportable_protocol(block, is_genesis(casper, block)?).is_some() {
+            use crate::rust::v6::record::ExecutionRecord;
+            casper
+                .v6_engine()
+                .and_then(|engine| engine.record(&block.block_hash))
+                .ok_or_else(|| BlockReportError::ExecutionUnavailable(block.block_hash.clone()))?
+                .pre_root()
+                .clone()
+        } else {
+            proto_util::pre_state_hash(block)
+        };
+        let pre_state_hash = Blake2b256Hash::from_bytes_prost(&pre_state);
         let has_pre_state = casper
             .runtime_manager()
             .has_root(&pre_state_hash)
@@ -503,6 +539,7 @@ impl BlockReportAPI {
                             error,
                             BlockReportError::StoreError(_)
                                 | BlockReportError::CasperNotInitialized
+                                | BlockReportError::ExecutionUnavailable(_)
                         ) {
                             retry_error = Some(error);
                         }
@@ -548,13 +585,6 @@ impl BlockReportAPI {
         let block = block_opt.ok_or_else(|| BlockReportError::BlockNotFound(hash))?;
 
         let genesis = is_genesis(&casper, &block)?;
-        if let Some(version) = unreportable_protocol(&block, genesis) {
-            return Err(BlockReportError::UnavailableForProtocol {
-                block: block.block_hash.clone(),
-                version,
-            });
-        }
-
         // A block can be stored before validation judges it, so the cap is
         // checked here before anything replays it. Genesis is exempt: its
         // blessed deploys run without cost accounting.

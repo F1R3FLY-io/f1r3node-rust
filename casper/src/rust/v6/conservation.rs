@@ -352,8 +352,21 @@ impl Conservation {
         genesis: &BlockMessage,
         store: Arc<dyn KeyValueStore>,
     ) -> Result<Arc<Self>, CasperError> {
-        let mut index = WalletIndex::from_genesis(genesis);
+        Self::open_with_genesis(schedule, Some(genesis), store)
+    }
+
+    pub(crate) fn open_with_genesis(
+        schedule: AuditSchedule,
+        genesis: Option<&BlockMessage>,
+        store: Arc<dyn KeyValueStore>,
+    ) -> Result<Arc<Self>, CasperError> {
+        let mut index = genesis.map(WalletIndex::from_genesis).unwrap_or_default();
         let stored = load_entries(store.as_ref())?;
+        if genesis.is_none() && stored.is_empty() {
+            return Err(CasperError::RuntimeError(
+                "v6 restore: the conservation index and genesis body are both unavailable".into(),
+            ));
+        }
         let fresh = index.take_fresh();
         for entry in stored {
             index.apply(entry);
