@@ -151,6 +151,13 @@ pub trait Casper {
 
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError>;
 
+    /// Whether this node once recorded the state at `root`, held or since
+    /// pruned.
+    fn state_root_recorded(
+        &self,
+        root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError>;
+
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError>;
 
     /// Current effective anchor height: blocks at or below this height are
@@ -942,6 +949,13 @@ pub mod test_helpers {
         }
 
         fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
+
+        fn state_root_recorded(
+            &self,
+            _root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+        ) -> Result<bool, CasperError> {
+            Ok(false)
+        }
 
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
             Err(CasperError::RuntimeError(
