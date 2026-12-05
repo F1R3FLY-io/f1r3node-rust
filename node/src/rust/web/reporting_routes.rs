@@ -114,6 +114,7 @@ pub async fn trace_handler(
                 // two for clients that parse it.
                 BlockReportError::PrunedState { .. } => StatusCode::GONE,
                 BlockReportError::ExcessivePhloLimit { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+                BlockReportError::UnavailableForProtocol { .. } => StatusCode::NOT_IMPLEMENTED,
                 BlockReportError::Busy => StatusCode::SERVICE_UNAVAILABLE,
                 BlockReportError::CasperNotInitialized => StatusCode::INTERNAL_SERVER_ERROR,
                 BlockReportError::ReplayFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,

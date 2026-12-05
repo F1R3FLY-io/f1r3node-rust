@@ -373,6 +373,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
     let block_dag_storage = {
         use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
 
+        BlockDagKeyValueStorage::ensure_metadata_schema(&mut rnode_store_manager).await?;
         BlockDagKeyValueStorage::new_with_hot_window(
             &mut rnode_store_manager,
             conf.casper.dag_hot_window_depth,
@@ -418,6 +419,10 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         use block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage;
 
         let deploy_storage = KeyValueDeployStorage::new(&mut rnode_store_manager).await?;
+        deploy_storage.set_rejection_log_bounds(
+            conf.casper.offer_rejection_log_capacity,
+            conf.casper.offer_rejection_reason_bytes,
+        );
         let deploy_storage_arc = Arc::new(deploy_storage.clone());
         (deploy_storage, deploy_storage_arc)
     };
@@ -1626,6 +1631,7 @@ mod report_event_tests {
                                         transfer_channel.clone(),
                                     ],
                                     random_state: vec![],
+                                    seal: None,
                                 }),
                             }],
                         })),
@@ -1844,6 +1850,22 @@ async fn handle_block_finalized(
             report_api.recovery_window_start(block_number),
             &report,
         ),
+        Err(
+            e @ casper::rust::api::block_report_api::BlockReportError::UnavailableForProtocol {
+                ..
+            },
+        ) => {
+            tracing::debug!(
+                target: "f1r3fly.node.transaction",
+                %block_hash,
+                error = %e,
+                "Block report is not available; not retried"
+            );
+            let start = report_api.recovery_window_start(block_number);
+            reported
+                .lock()
+                .record(block_hash_bytes, block_number, start);
+        }
         Err(e) => {
             tracing::warn!(
                 target: "f1r3fly.node.transaction",
@@ -1961,6 +1983,10 @@ async fn recover_block_reports(
                         &report,
                     );
                 }
+            },
+            |hash, height| {
+                let start = report_api.recovery_window_start(height);
+                reported.lock().record(hash, height, start);
             },
         )
         .await?;
