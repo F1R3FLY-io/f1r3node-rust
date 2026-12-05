@@ -47,6 +47,11 @@ mod native_directive;
 mod native_candidate;
 pub mod native_epoch;
 pub mod native_session;
+// Retired by decision 90 (C6, step D): the rigged replay modes of the
+// reified spaces retire, so `ReplayRSpace` and `ReportingRspace` no
+// longer implement `SpaceTxnHost`. The file `space_replay.rs` stays
+// unchanged, and nothing of it compiles.
+// mod space_replay;
 
 #[repr(C)]
 #[derive(Clone)]
