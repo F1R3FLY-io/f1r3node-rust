@@ -18,6 +18,7 @@ pub mod ssl_session_server_interceptor;
 pub mod stream_handler;
 pub mod stream_observable;
 pub mod tls_conf;
+pub mod tls_provider;
 pub mod transport_layer;
 
 pub(crate) const GRPC_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);

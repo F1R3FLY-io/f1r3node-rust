@@ -1,0 +1,33 @@
+use thiserror::Error;
+
+use super::ids::{BackendId, DigestId, SchemeId, SuiteId};
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum SuiteError {
+    #[error("unknown suite: {0}")]
+    UnknownSuite(String),
+    #[error("unknown backend: {0}")]
+    UnknownBackend(String),
+    #[error("backend {backend} does not provide signature scheme {scheme}")]
+    SchemeUnavailable {
+        backend: BackendId,
+        scheme: SchemeId,
+    },
+    #[error("backend {backend} does not provide digest {digest}")]
+    DigestUnavailable {
+        backend: BackendId,
+        digest: DigestId,
+    },
+    #[error("suite {suite} needs {expected} keys, got {actual}")]
+    KeyCount {
+        suite: SuiteId,
+        expected: usize,
+        actual: usize,
+    },
+    #[error("invalid {scheme} key: {reason}")]
+    InvalidKey { scheme: SchemeId, reason: String },
+    #[error("{scheme} signing failed: {reason}")]
+    SigningFailed { scheme: SchemeId, reason: String },
+    #[error("random number generation failed: {0}")]
+    Random(String),
+}

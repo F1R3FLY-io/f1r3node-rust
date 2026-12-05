@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, LazyLock};
 
+use crypto::rust::suite::transport::TransportProfile;
 use crypto::rust::util::certificate_helper::CertificateHelper;
 use p256::elliptic_curve::sec1::FromSec1Point;
 use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey};
@@ -10,8 +11,10 @@ use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, SubjectPublicKeyInfoDer};
 use rustls::{DigitallySignedStruct, DistinguishedName, Error as RustlsError, SignatureScheme};
 
+use super::tls_provider;
+
 static SIGNATURE_ALGORITHMS: LazyLock<WebPkiSupportedAlgorithms> =
-    LazyLock::new(|| rustls::crypto::ring::default_provider().signature_verification_algorithms);
+    LazyLock::new(tls_provider::signature_verification_algorithms);
 
 fn verify_tls12_handshake_signature(
     message: &[u8],
@@ -76,7 +79,7 @@ impl HostnameTrustManagerFactory {
             std::sync::OnceLock::new();
         INSTANCE.get_or_init(|| {
             // Initialize rustls crypto provider once
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
             HostnameTrustManagerFactory {
                 // Empty for now - singleton instance  
@@ -111,6 +114,14 @@ impl HostnameTrustManagerFactory {
         cert_pem: &str,
         key_pem: &str,
     ) -> Result<rustls::ClientConfig, CertificateValidationError> {
+        Self::client_config_with_profile(cert_pem, key_pem, &tls_provider::node_transport_profile())
+    }
+
+    pub fn client_config_with_profile(
+        cert_pem: &str,
+        key_pem: &str,
+        profile: &TransportProfile,
+    ) -> Result<rustls::ClientConfig, CertificateValidationError> {
         // Parse certificate and key
         let cert_der = Self::parse_pem_certificate(cert_pem)?;
         let key_der = Self::parse_pem_private_key(key_pem)?;
@@ -120,7 +131,7 @@ impl HostnameTrustManagerFactory {
 
         // Build client configuration
         let config = rustls::ClientConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
+            tls_provider::crypto_provider(profile).into(),
         )
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| {
@@ -161,6 +172,14 @@ impl HostnameTrustManagerFactory {
         cert_pem: &str,
         key_pem: &str,
     ) -> Result<rustls::ServerConfig, CertificateValidationError> {
+        Self::server_config_with_profile(cert_pem, key_pem, &tls_provider::node_transport_profile())
+    }
+
+    pub fn server_config_with_profile(
+        cert_pem: &str,
+        key_pem: &str,
+        profile: &TransportProfile,
+    ) -> Result<rustls::ServerConfig, CertificateValidationError> {
         // Parse certificate and key
         let cert_der = Self::parse_pem_certificate(cert_pem)?;
         let key_der = Self::parse_pem_private_key(key_pem)?;
@@ -171,7 +190,7 @@ impl HostnameTrustManagerFactory {
 
         // Build server configuration
         let config = rustls::ServerConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
+            tls_provider::crypto_provider(profile).into(),
         )
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| {
@@ -917,12 +936,12 @@ mod tests {
             .check_client_trusted(&server_der, "RSA")
             .unwrap();
 
-        let signing_key = rustls::crypto::ring::sign::any_supported_type(
+        let signing_key = rustls::crypto::aws_lc_rs::sign::any_supported_type(
             &HostnameTrustManagerFactory::parse_pem_private_key(client_key).unwrap(),
         )
         .unwrap();
         let client_config = rustls::ClientConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
+            tls_provider::crypto_provider(&tls_provider::node_transport_profile()).into(),
         )
         .with_protocol_versions(&[&rustls::version::TLS13])
         .unwrap()
@@ -952,6 +971,158 @@ mod tests {
                 .cloned()
                 .unwrap_or_else(|| RustlsError::General(error.to_string()))
         })
+    }
+
+    async fn negotiated_group(
+        client_profile: &TransportProfile,
+        server_profile: &TransportProfile,
+    ) -> Result<rustls::NamedGroup, String> {
+        let (client_cert, client_key) = generated_pem_pair();
+        let (server_cert, server_key) = generated_pem_pair();
+        let server_der = HostnameTrustManagerFactory::parse_pem_certificate(&server_cert).unwrap();
+        let server_address = HostnameTrustManager::new()
+            .check_client_trusted(&server_der, "RSA")
+            .unwrap();
+        let client_config = HostnameTrustManagerFactory::client_config_with_profile(
+            &client_cert,
+            &client_key,
+            client_profile,
+        )
+        .unwrap();
+        let server_config = HostnameTrustManagerFactory::server_config_with_profile(
+            &server_cert,
+            &server_key,
+            server_profile,
+        )
+        .unwrap();
+
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let (client_result, server_result) = tokio::join!(
+            tokio_rustls::TlsConnector::from(Arc::new(client_config))
+                .connect(ServerName::try_from(server_address).unwrap(), client_io),
+            tokio_rustls::TlsAcceptor::from(Arc::new(server_config)).accept(server_io)
+        );
+        let client = client_result.map_err(|error| error.to_string())?;
+        let server = server_result.map_err(|error| error.to_string())?;
+        let client_group = client
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .unwrap()
+            .name();
+        let server_group = server
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .unwrap()
+            .name();
+        assert_eq!(client_group, server_group);
+        Ok(client_group)
+    }
+
+    #[tokio::test]
+    async fn two_transitional_nodes_negotiate_ml_kem_1024() {
+        assert_eq!(
+            negotiated_group(
+                &TransportProfile::TRANSITIONAL,
+                &TransportProfile::TRANSITIONAL
+            )
+            .await,
+            Ok(rustls::NamedGroup::MLKEM1024)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_transitional_node_still_connects_to_a_classical_node_in_both_directions() {
+        assert_eq!(
+            negotiated_group(
+                &TransportProfile::TRANSITIONAL,
+                &TransportProfile::CLASSICAL
+            )
+            .await,
+            Ok(rustls::NamedGroup::X25519)
+        );
+        assert_eq!(
+            negotiated_group(
+                &TransportProfile::CLASSICAL,
+                &TransportProfile::TRANSITIONAL
+            )
+            .await,
+            Ok(rustls::NamedGroup::X25519)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_transitional_node_meets_each_strict_profile_on_its_post_quantum_group() {
+        for strict in [TransportProfile::POST_QUANTUM, TransportProfile::CNSA2] {
+            assert_eq!(
+                negotiated_group(&TransportProfile::TRANSITIONAL, &strict).await,
+                Ok(rustls::NamedGroup::MLKEM1024)
+            );
+            assert_eq!(
+                negotiated_group(&strict, &TransportProfile::TRANSITIONAL).await,
+                Ok(rustls::NamedGroup::MLKEM1024)
+            );
+        }
+        assert_eq!(
+            negotiated_group(&TransportProfile::TRANSITIONAL, &TransportProfile::HYBRID).await,
+            Ok(rustls::NamedGroup::X25519MLKEM768)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_strict_node_refuses_a_classical_node_in_both_directions() {
+        for strict in [
+            TransportProfile::POST_QUANTUM,
+            TransportProfile::CNSA2,
+            TransportProfile::HYBRID,
+        ] {
+            assert!(negotiated_group(&TransportProfile::CLASSICAL, &strict)
+                .await
+                .is_err());
+            assert!(negotiated_group(&strict, &TransportProfile::CLASSICAL)
+                .await
+                .is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_cnsa2_profile_negotiates_aes_256() {
+        let (client_cert, client_key) = generated_pem_pair();
+        let (server_cert, server_key) = generated_pem_pair();
+        let server_der = HostnameTrustManagerFactory::parse_pem_certificate(&server_cert).unwrap();
+        let server_address = HostnameTrustManager::new()
+            .check_client_trusted(&server_der, "RSA")
+            .unwrap();
+        let client_config = HostnameTrustManagerFactory::client_config_with_profile(
+            &client_cert,
+            &client_key,
+            &TransportProfile::TRANSITIONAL,
+        )
+        .unwrap();
+        let server_config = HostnameTrustManagerFactory::server_config_with_profile(
+            &server_cert,
+            &server_key,
+            &TransportProfile::CNSA2,
+        )
+        .unwrap();
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let (client, server) = tokio::join!(
+            tokio_rustls::TlsConnector::from(Arc::new(client_config))
+                .connect(ServerName::try_from(server_address).unwrap(), client_io),
+            tokio_rustls::TlsAcceptor::from(Arc::new(server_config)).accept(server_io)
+        );
+        server.unwrap();
+        assert_eq!(
+            client
+                .unwrap()
+                .get_ref()
+                .1
+                .negotiated_cipher_suite()
+                .unwrap()
+                .suite(),
+            rustls::CipherSuite::TLS13_AES_256_GCM_SHA384
+        );
     }
 
     #[tokio::test]

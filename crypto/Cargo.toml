@@ -12,6 +12,7 @@ schnorr_secp256k1_experimental = ["k256/schnorr"]
 
 [dependencies]
 async-trait = { workspace = true }
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "alloc"] }
 base64 = { workspace = true }
 bincode = { workspace = true }
 blake2 = { workspace = true }
