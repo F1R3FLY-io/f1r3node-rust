@@ -711,8 +711,11 @@ fn strip_records(log: &mut [Event]) {
 
 /// Native replay of a block that holds a call of `embed` without its record fails closed. The
 /// handler stops before it reads anything (`native_replayed_reply`, which the driver of DR-114
-/// shares, decisions 68 and 116), so the operations of play stay incomplete, and the
-/// certification rejects the block.
+/// shares, decisions 68 and 116), so replay never produces the reply. Replay then rejects the
+/// block with one of two verdicts, as for a forged space row (`n4_tampered_space_block_rejected`).
+/// When play recorded the receive of the reply first, the operations of play stay incomplete.
+/// When racing play recorded the reply first, the receive waits for it, and the stall rule
+/// (DR-132) ends the wait.
 // Added by decision 113: only a chromadb build registers `embed`.
 #[cfg(feature = "chromadb")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -748,7 +751,8 @@ async fn vectordb_replay_rejects_a_call_without_its_record() {
     .await;
     let outcome = format!("{:?}", certification.evaluation);
     assert!(
-        outcome.contains("native replay has incomplete operations"),
+        outcome.contains("native replay has incomplete operations")
+            || outcome.contains("native replay stalled"),
         "{outcome}"
     );
     drop(lock);
