@@ -1,11 +1,7 @@
 use prost::Message;
 
-use super::secp256k1_eth::Secp256k1Eth;
+use super::registry;
 use super::signatures_alg::SignaturesAlg;
-#[cfg(feature = "schnorr_secp256k1_experimental")]
-use super::{frost_secp256k1::FrostSecp256k1, schnorr_secp256k1::SchnorrSecp256k1};
-use crate::rust::hash::blake2b256::Blake2b256;
-use crate::rust::hash::keccak256::Keccak256;
 use crate::rust::private_key::PrivateKey;
 use crate::rust::public_key::PublicKey;
 
@@ -99,30 +95,7 @@ impl<A: std::fmt::Debug + serde::Serialize + ToMessage> Signed<A> {
     }
 
     pub fn signature_hash(sig_alg_name: &str, serialized_data: Vec<u8>) -> Vec<u8> {
-        match sig_alg_name {
-            name if name == Secp256k1Eth::name() => {
-                let prefix = Signed::<A>::eth_prefix(serialized_data.len());
-                let mut combined = prefix;
-                combined.extend(serialized_data);
-                Keccak256::hash(combined)
-            }
-            #[cfg(feature = "schnorr_secp256k1_experimental")]
-            name if name == SchnorrSecp256k1::name() => {
-                SchnorrSecp256k1::domain_separated_hash(&serialized_data)
-            }
-            #[cfg(feature = "schnorr_secp256k1_experimental")]
-            name if name == FrostSecp256k1::name() => {
-                FrostSecp256k1::domain_separated_hash(&serialized_data)
-            }
-
-            _ => Blake2b256::hash(serialized_data),
-        }
-    }
-
-    fn eth_prefix(msg_length: usize) -> Vec<u8> {
-        format!("\u{0019}Ethereum Signed Message:\n{}", msg_length)
-            .as_bytes()
-            .to_vec()
+        registry::signing_digest(sig_alg_name, serialized_data)
     }
 }
 
@@ -152,6 +125,7 @@ mod tests {
 
     use super::*;
     use crate::rust::signatures::secp256k1::Secp256k1;
+    use crate::rust::signatures::secp256k1_eth::Secp256k1Eth;
     use crate::rust::signatures::signatures_alg::SignaturesAlg;
 
     #[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, prost::Message)]
@@ -302,7 +276,7 @@ mod tests {
     #[test]
     fn signature_hash_uses_eth_prefixed_keccak_for_eth_alg() {
         let data = b"eth data".to_vec();
-        let hash = Signed::<TestData>::signature_hash(&super::Secp256k1Eth::name(), data.clone());
+        let hash = Signed::<TestData>::signature_hash(&Secp256k1Eth::name(), data.clone());
 
         let mut prefixed = format!("\u{0019}Ethereum Signed Message:\n{}", data.len())
             .as_bytes()

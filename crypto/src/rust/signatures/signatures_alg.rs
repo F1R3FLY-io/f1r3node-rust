@@ -5,10 +5,7 @@ use std::fmt;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::secp256k1::Secp256k1;
-use super::secp256k1_eth::Secp256k1Eth;
-#[cfg(feature = "schnorr_secp256k1_experimental")]
-use super::{frost_secp256k1::FrostSecp256k1, schnorr_secp256k1::SchnorrSecp256k1};
+use super::registry;
 use crate::rust::private_key::PrivateKey;
 use crate::rust::public_key::PublicKey;
 
@@ -79,26 +76,14 @@ impl<'de> Deserialize<'de> for Box<dyn SignaturesAlg> {
 pub struct SignaturesAlgFactory;
 
 impl SignaturesAlgFactory {
-    pub fn apply(name: &str) -> Option<Box<dyn SignaturesAlg>> {
-        match name {
-            // ed25519 signature algorithm is disabled
-            // TODO: quick way to prevent use of ed25519 to sign deploys - OLD
-            // https://rchain.atlassian.net/browse/RCHAIN-3560
-            // case Ed25519.name => Some(Ed25519)
-            "secp256k1" => Some(Box::new(Secp256k1)),
-            "secp256k1:eth" | "secp256k1-eth" => Some(Box::new(Secp256k1Eth)),
-            #[cfg(feature = "schnorr_secp256k1_experimental")]
-            "schnorr-secp256k1" => Some(Box::new(SchnorrSecp256k1)),
-            #[cfg(feature = "schnorr_secp256k1_experimental")]
-            "frost-secp256k1" => Some(Box::new(FrostSecp256k1)),
-            _ => None,
-        }
-    }
+    pub fn apply(name: &str) -> Option<Box<dyn SignaturesAlg>> { registry::boxed(name) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rust::signatures::secp256k1::Secp256k1;
+    use crate::rust::signatures::secp256k1_eth::Secp256k1Eth;
 
     #[test]
     fn factory_returns_known_algorithms() {

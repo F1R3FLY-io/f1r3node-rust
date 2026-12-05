@@ -6,6 +6,7 @@ use openssl::pkey::PKey;
 
 use crate::rust::private_key::PrivateKey;
 use crate::rust::public_key::PublicKey;
+use crate::rust::signatures::registry;
 use crate::rust::signatures::signatures_alg::SignaturesAlg;
 /// Key generation and file writing utilities
 /// Equivalent to Scala's KeyUtil.writeKeys functionality
@@ -23,23 +24,24 @@ impl KeyUtil {
         public_key_pem_path: P,
         public_key_hex_path: P,
     ) -> Result<()> {
-        match sig_algorithm.name().as_str() {
-            "secp256k1" => {
-                // Create OpenSSL PKey from our private key bytes
-                let pkey = Self::create_pkey_from_private_key(private_key)?;
-
-                // Write encrypted private key PEM file
-                Self::write_encrypted_private_key_pem(&pkey, password, private_key_pem_path)?;
-
-                // Write public key PEM file
-                Self::write_public_key_pem(&pkey, public_key_pem_path)?;
-
-                // Write public key hex file
-                Self::write_public_key_hex(public_key, public_key_hex_path)?;
-                Ok(())
-            }
-            _ => Err(eyre::eyre!("Invalid signature algorithm")),
+        let writes_key_files =
+            registry::entry(&sig_algorithm.name()).is_some_and(|entry| entry.writes_key_files());
+        if !writes_key_files {
+            return Err(eyre::eyre!("Invalid signature algorithm"));
         }
+
+        // Create OpenSSL PKey from our private key bytes
+        let pkey = Self::create_pkey_from_private_key(private_key)?;
+
+        // Write encrypted private key PEM file
+        Self::write_encrypted_private_key_pem(&pkey, password, private_key_pem_path)?;
+
+        // Write public key PEM file
+        Self::write_public_key_pem(&pkey, public_key_pem_path)?;
+
+        // Write public key hex file
+        Self::write_public_key_hex(public_key, public_key_hex_path)?;
+        Ok(())
     }
 
     /// Create an OpenSSL PKey from our PrivateKey bytes

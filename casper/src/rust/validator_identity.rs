@@ -2,8 +2,7 @@
 
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::public_key::PublicKey;
-use crypto::rust::signatures::secp256k1::Secp256k1;
-use crypto::rust::signatures::signatures_alg::{SignaturesAlg, SignaturesAlgFactory};
+use crypto::rust::signatures::registry;
 use models::casper::Signature;
 use models::rust::casper::protocol::casper_message::BlockMessage;
 
@@ -18,17 +17,18 @@ pub struct ValidatorIdentity {
 
 impl ValidatorIdentity {
     pub fn new(private_key: &PrivateKey) -> Self {
-        let public_key = Secp256k1.to_public(private_key);
+        let algorithm = registry::default_algorithm();
+        let public_key = algorithm.to_public(private_key);
 
         Self {
             public_key,
             private_key: private_key.clone(),
-            signature_algorithm: Secp256k1.name(),
+            signature_algorithm: algorithm.name(),
         }
     }
 
     pub fn signature(&self, data: &[u8]) -> Signature {
-        let signature = SignaturesAlgFactory::apply(&self.signature_algorithm)
+        let signature = registry::algorithm(&self.signature_algorithm)
             .expect("Failed to apply signature algorithm")
             .sign_with_private_key(data, &self.private_key);
 

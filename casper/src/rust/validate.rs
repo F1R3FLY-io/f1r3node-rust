@@ -39,12 +39,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::hash::blake2b256::Blake2b256;
-use crypto::rust::signatures::secp256k1::Secp256k1;
-use crypto::rust::signatures::signatures_alg::SignaturesAlg;
-#[cfg(feature = "schnorr_secp256k1_experimental")]
-use crypto::rust::signatures::{
-    frost_secp256k1::FrostSecp256k1, schnorr_secp256k1::SchnorrSecp256k1,
-};
+use crypto::rust::signatures::registry;
 use models::casper::Signature as ProtoSignature;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
@@ -104,7 +99,7 @@ impl Validate {
     /// Verify a single signature with the named algorithm.
     ///
     /// P1-6: previously implemented as a `HashMap<String, Box<dyn Fn>>` rebuilt
-    /// per call; replaced with a `match` dispatch so the hot path
+    /// per call. The lookup reads a static registry table, so the hot path
     /// (`signature`, `block_signature`, `approved_block`) does zero heap work.
     fn verify_signature(
         algorithm: &str,
@@ -112,37 +107,15 @@ impl Validate {
         signature: &Signature,
         pub_key: &PublicKey,
     ) -> bool {
-        match algorithm {
-            "secp256k1" => {
-                let secp256k1 = Secp256k1;
-                secp256k1.verify(data, signature, pub_key)
-            }
-            #[cfg(feature = "schnorr_secp256k1_experimental")]
-            a if a == SchnorrSecp256k1::name() => {
-                let schnorr = SchnorrSecp256k1;
-                schnorr.verify(data, signature, pub_key)
-            }
-            #[cfg(feature = "schnorr_secp256k1_experimental")]
-            a if a == FrostSecp256k1::name() => {
-                let frost = FrostSecp256k1;
-                frost.verify(data, signature, pub_key)
-            }
-            _ => false,
-        }
+        registry::consensus_algorithm(algorithm)
+            .is_some_and(|scheme| scheme.verify(data, signature, pub_key))
     }
 
     /// Returns true iff the named algorithm is supported by `verify_signature`.
     /// Used to distinguish "unsupported algorithm" from "valid algorithm,
     /// signature did not verify" at the block-signature surface.
     fn signature_algorithm_supported(algorithm: &str) -> bool {
-        match algorithm {
-            "secp256k1" => true,
-            #[cfg(feature = "schnorr_secp256k1_experimental")]
-            a if a == SchnorrSecp256k1::name() => true,
-            #[cfg(feature = "schnorr_secp256k1_experimental")]
-            a if a == FrostSecp256k1::name() => true,
-            _ => false,
-        }
+        registry::consensus_algorithm(algorithm).is_some()
     }
 
     pub fn signature(d: &Data, sig: &ProtoSignature) -> bool {
