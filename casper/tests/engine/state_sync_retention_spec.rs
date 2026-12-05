@@ -45,7 +45,7 @@ async fn advertised_checkpoint_survives_history_pruning_while_descendant_chunks_
 }
 
 async fn check_checkpoint_retention(serve_descendants: bool) {
-    let fixture = TestFixture::new().await;
+    let fixture = TestFixture::with_own_rspace().await;
     let peer = peer_node("joiner", 40401);
     let genesis = &fixture.genesis;
     fixture.block_store.put_block_message(genesis).unwrap();
