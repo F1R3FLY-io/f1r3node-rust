@@ -1,7 +1,7 @@
 use crypto::rust::public_key::PublicKey;
+use crypto::rust::signatures::registry::DEFAULT_PUBLIC_KEY_LENGTH;
 use hex;
 use models::rhoapi::GPrivate;
-use models::rust::validator;
 
 use super::address_tools::{Address, AddressTools};
 
@@ -22,7 +22,7 @@ fn prefix() -> Vec<u8> {
 fn tools() -> AddressTools {
     AddressTools {
         prefix: prefix(),
-        key_length: validator::LENGTH,
+        key_length: DEFAULT_PUBLIC_KEY_LENGTH,
         checksum_length: 4,
     }
 }

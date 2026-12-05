@@ -11,9 +11,11 @@ pub const SCHNORR_SECP256K1_ALGORITHM_NAME: &str = "schnorr-secp256k1";
 pub const SCHNORR_SECP256K1_SIGNING_DOMAIN: &[u8] = b"f1r3node/schnorr-secp256k1/signing/v1";
 pub const SCHNORR_SECP256K1_ACCOUNT_DOMAIN: &[u8] = b"f1r3node/schnorr-secp256k1/account/v1";
 
-const SCHNORR_PUBKEY_LEN: usize = 32;
+pub const SCHNORR_PUBLIC_KEY_LENGTH: usize = 32;
+const SCHNORR_PUBKEY_LEN: usize = SCHNORR_PUBLIC_KEY_LENGTH;
 const SCHNORR_SECRET_KEY_LEN: usize = 32;
-const SCHNORR_SIG_LEN: usize = 64;
+pub const SCHNORR_SIGNATURE_LENGTH: usize = 64;
+const SCHNORR_SIG_LEN: usize = SCHNORR_SIGNATURE_LENGTH;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SchnorrSecp256k1;

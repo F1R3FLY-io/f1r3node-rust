@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+use crypto::rust::signatures::registry;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
@@ -32,13 +33,13 @@ use crate::rust::metrics_constants::{
 };
 use crate::rust::util::proto_util;
 
-/// C15 / Smell-1: byte-size estimate for a secp256k1 compact-encoded
-/// deploy signature. ~64 bytes signature + 1 byte prefix. Used to
+/// C15 / Smell-1: byte-size estimate for a deploy signature of the default
+/// algorithm, read from the signature registry. Used to
 /// drive the `DEPLOYS_IN_SCOPE_SIG_BYTES_ESTIMATE_METRIC` gauge — the
 /// gauge is operator-facing memory-pressure telemetry, NOT a
 /// consensus-critical value, so a rounded estimate (rather than a
 /// per-deploy actual-byte sum) is intentional.
-const DEPLOY_SIG_BYTES_ESTIMATE: f64 = 65.0;
+fn deploy_sig_bytes_estimate() -> f64 { registry::default_entry().signature_size_estimate() as f64 }
 
 /// Collapse the parent set to a single deploy-free parent that DAG-covers
 /// every other candidate. No tip content is lost: covering means every other
@@ -705,7 +706,7 @@ pub(crate) async fn compute_snapshot(
     };
     let deploys_in_scope_len = deploys_in_scope.len();
     let deploys_in_scope_sig_bytes_estimate =
-        (deploys_in_scope_len as f64) * DEPLOY_SIG_BYTES_ESTIMATE;
+        (deploys_in_scope_len as f64) * deploy_sig_bytes_estimate();
     metrics::gauge!(DEPLOYS_IN_SCOPE_SIZE_METRIC, "source" => CASPER_METRICS_SOURCE)
         .set(deploys_in_scope_len as f64);
     metrics::gauge!(

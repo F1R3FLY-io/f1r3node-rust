@@ -35,11 +35,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use crypto::rust::signatures::registry;
 use models::rust::block_hash::{self, BlockHash, BlockHashSerde};
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::BlockMessage;
-use models::rust::validator::{self, Validator, ValidatorSerde};
+use models::rust::validator::{Validator, ValidatorSerde};
 use parking_lot::RwLock as PlRwLock;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
@@ -2101,7 +2102,7 @@ impl BlockDagKeyValueStorage {
         let settled_history = matches!(mode, InsertMode::SettledHistory);
         let sender_is_empty = block.sender.is_empty();
         let sender_has_invalid_format =
-            !sender_is_empty && (block.sender.len() != validator::LENGTH);
+            !sender_is_empty && !registry::is_consensus_public_key_length(block.sender.len());
         let senders_new_lm = (block.sender.clone(), block.block_hash.clone());
 
         let log_already_stored = format!(

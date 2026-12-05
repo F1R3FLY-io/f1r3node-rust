@@ -4,6 +4,8 @@ use std::hash::{Hash, Hasher};
 use eyre::{eyre, Result};
 use k256::ecdsa::VerifyingKey;
 
+use crate::rust::signatures::registry::SECP256K1_PUBLIC_KEY_LENGTH;
+
 // See crypto/src/main/scala/coop/rchain/crypto/PublicKey.scala
 #[derive(Debug, Clone, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PublicKey {
@@ -21,9 +23,10 @@ impl PublicKey {
     }
 
     pub fn validate_secp256k1_bytes(bytes: &[u8]) -> Result<()> {
-        if bytes.len() != 65 || bytes[0] != 0x04 {
+        if bytes.len() != SECP256K1_PUBLIC_KEY_LENGTH || bytes[0] != 0x04 {
             return Err(eyre!(
-                "public key must be a 65-byte uncompressed secp256k1 key (0x04-prefixed), got {} bytes",
+                "public key must be a {}-byte uncompressed secp256k1 key (0x04-prefixed), got {} bytes",
+                SECP256K1_PUBLIC_KEY_LENGTH,
                 bytes.len()
             ));
         }

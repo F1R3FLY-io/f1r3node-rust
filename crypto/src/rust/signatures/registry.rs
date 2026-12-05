@@ -4,7 +4,10 @@ use super::signatures_alg::SignaturesAlg;
 #[cfg(feature = "schnorr_secp256k1_experimental")]
 use super::{
     frost_secp256k1::{FrostSecp256k1, FROST_SECP256K1_ALGORITHM_NAME},
-    schnorr_secp256k1::{SchnorrSecp256k1, SCHNORR_SECP256K1_ALGORITHM_NAME},
+    schnorr_secp256k1::{
+        SchnorrSecp256k1, SCHNORR_PUBLIC_KEY_LENGTH, SCHNORR_SECP256K1_ALGORITHM_NAME,
+        SCHNORR_SIGNATURE_LENGTH,
+    },
 };
 use crate::rust::hash::blake2b256::Blake2b256;
 use crate::rust::hash::keccak256::Keccak256;
@@ -13,12 +16,19 @@ pub const SECP256K1: &str = "secp256k1";
 pub const SECP256K1_ETH: &str = "secp256k1:eth";
 pub const DEFAULT_ALGORITHM: &str = SECP256K1;
 
+pub const SECP256K1_PUBLIC_KEY_LENGTH: usize = 65;
+pub const DEFAULT_PUBLIC_KEY_LENGTH: usize = SECP256K1_PUBLIC_KEY_LENGTH;
+const SECP256K1_SIGNATURE_SIZE_ESTIMATE: usize = 65;
+const SECP256K1_ETH_SIGNATURE_LENGTH: usize = 64;
+
 pub struct AlgorithmEntry {
     name: &'static str,
     aliases: &'static [&'static str],
     algorithm: &'static dyn SignaturesAlg,
     consensus: bool,
     key_files: bool,
+    public_key_length: usize,
+    signature_size_estimate: usize,
     signing_digest: fn(Vec<u8>) -> Vec<u8>,
 }
 
@@ -35,6 +45,10 @@ impl AlgorithmEntry {
 
     pub fn writes_key_files(&self) -> bool { self.key_files }
 
+    pub fn public_key_length(&self) -> usize { self.public_key_length }
+
+    pub fn signature_size_estimate(&self) -> usize { self.signature_size_estimate }
+
     pub fn signing_digest(&self, serialized_data: Vec<u8>) -> Vec<u8> {
         (self.signing_digest)(serialized_data)
     }
@@ -49,6 +63,8 @@ static ENTRIES: &[AlgorithmEntry] = &[
         algorithm: &Secp256k1,
         consensus: true,
         key_files: true,
+        public_key_length: SECP256K1_PUBLIC_KEY_LENGTH,
+        signature_size_estimate: SECP256K1_SIGNATURE_SIZE_ESTIMATE,
         signing_digest: Blake2b256::hash,
     },
     AlgorithmEntry {
@@ -57,6 +73,8 @@ static ENTRIES: &[AlgorithmEntry] = &[
         algorithm: &Secp256k1Eth,
         consensus: false,
         key_files: false,
+        public_key_length: SECP256K1_PUBLIC_KEY_LENGTH,
+        signature_size_estimate: SECP256K1_ETH_SIGNATURE_LENGTH,
         signing_digest: eth_signed_message_digest,
     },
     #[cfg(feature = "schnorr_secp256k1_experimental")]
@@ -66,6 +84,8 @@ static ENTRIES: &[AlgorithmEntry] = &[
         algorithm: &SchnorrSecp256k1,
         consensus: true,
         key_files: false,
+        public_key_length: SCHNORR_PUBLIC_KEY_LENGTH,
+        signature_size_estimate: SCHNORR_SIGNATURE_LENGTH,
         signing_digest: schnorr_signing_digest,
     },
     #[cfg(feature = "schnorr_secp256k1_experimental")]
@@ -75,6 +95,8 @@ static ENTRIES: &[AlgorithmEntry] = &[
         algorithm: &FrostSecp256k1,
         consensus: true,
         key_files: false,
+        public_key_length: SCHNORR_PUBLIC_KEY_LENGTH,
+        signature_size_estimate: SCHNORR_SIGNATURE_LENGTH,
         signing_digest: frost_signing_digest,
     },
 ];
@@ -125,6 +147,12 @@ pub fn signing_digest(name: &str, serialized_data: Vec<u8>) -> Vec<u8> {
         Some(entry) => entry.signing_digest(serialized_data),
         None => Blake2b256::hash(serialized_data),
     }
+}
+
+pub fn is_consensus_public_key_length(length: usize) -> bool {
+    ENTRIES
+        .iter()
+        .any(|entry| entry.consensus && entry.public_key_length == length)
 }
 
 pub fn default_entry() -> &'static AlgorithmEntry { &ENTRIES[0] }
@@ -202,6 +230,54 @@ mod tests {
             assert!(consensus_algorithm(name).is_some(), "{name}");
             assert!(!entry(name).expect("registered").writes_key_files());
         }
+    }
+
+    #[test]
+    fn every_entry_declares_the_length_of_the_keys_its_algorithm_makes() {
+        for entry in entries() {
+            let (secret_key, public_key) = entry.algorithm().new_key_pair();
+            assert_eq!(
+                public_key.bytes.len(),
+                entry.public_key_length(),
+                "{}",
+                entry.name()
+            );
+            assert_eq!(
+                entry.algorithm().to_public(&secret_key).bytes.len(),
+                entry.public_key_length(),
+                "{}",
+                entry.name()
+            );
+        }
+    }
+
+    #[test]
+    fn the_default_lengths_are_those_of_the_default_entry() {
+        assert_eq!(
+            DEFAULT_PUBLIC_KEY_LENGTH,
+            default_entry().public_key_length()
+        );
+        assert_eq!(default_entry().public_key_length(), 65);
+        assert_eq!(default_entry().signature_size_estimate(), 65);
+    }
+
+    #[test]
+    fn consensus_key_lengths_are_those_of_the_consensus_entries() {
+        assert!(is_consensus_public_key_length(65));
+        for length in [0, 33, 64, 66, 2592] {
+            assert!(!is_consensus_public_key_length(length), "{length}");
+        }
+        for entry in entries() {
+            if entry.signs_consensus_messages() {
+                assert!(is_consensus_public_key_length(entry.public_key_length()));
+            }
+        }
+    }
+
+    #[cfg(not(feature = "schnorr_secp256k1_experimental"))]
+    #[test]
+    fn a_32_byte_key_is_not_a_consensus_key_without_the_feature() {
+        assert!(!is_consensus_public_key_length(32));
     }
 
     #[test]

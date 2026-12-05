@@ -10,12 +10,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+use crypto::rust::signatures::registry;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, EquivocationEvidence, ProcessedSystemDeploy, SystemDeployData,
 };
-use models::rust::validator::{self, Validator};
+use models::rust::validator::Validator;
 use num_bigint::BigInt;
 
 use crate::rust::casper::CasperSnapshot;
@@ -86,7 +87,7 @@ pub fn equivocator_proven_by(
     if first.sender != second.sender {
         return reject("the blocks have different senders");
     }
-    if first.sender.len() != validator::LENGTH {
+    if !registry::is_consensus_public_key_length(first.sender.len()) {
         return reject("the sender is not a validator key");
     }
     if first.seq_num != second.seq_num {

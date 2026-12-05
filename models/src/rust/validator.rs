@@ -4,7 +4,7 @@ use shared::rust::serde_bytes;
 
 pub type Validator = prost::bytes::Bytes;
 
-pub const LENGTH: usize = 65;
+pub const LENGTH: usize = crypto::rust::signatures::registry::DEFAULT_PUBLIC_KEY_LENGTH;
 
 #[derive(Default, Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ValidatorSerde(pub Validator);

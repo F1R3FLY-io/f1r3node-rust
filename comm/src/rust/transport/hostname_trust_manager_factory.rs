@@ -361,7 +361,7 @@ impl HostnameTrustManager {
         let public_key_bytes = public_key_info.subject_public_key.data.as_ref();
 
         // Convert to p256::PublicKey
-        if public_key_bytes.len() == 65 && public_key_bytes[0] == 0x04 {
+        if CertificateHelper::is_uncompressed_point(public_key_bytes) {
             // Uncompressed secp256r1 point format
             let encoded_point = p256::Sec1Point::from_bytes(public_key_bytes)
                 .map_err(|_| CertificateValidationError::WrongAlgorithm)?;

@@ -191,7 +191,7 @@ impl SslSessionClientInterceptor {
         let public_key_bytes = &public_key_info.subject_public_key.data;
 
         // Validate secp256r1 uncompressed format (0x04 + 32-byte x + 32-byte y = 65 bytes)
-        if public_key_bytes.len() == 65 && public_key_bytes[0] == 0x04 {
+        if CertificateHelper::is_uncompressed_point(public_key_bytes) {
             PublicKey::from_sec1_bytes(public_key_bytes).map_err(|e| {
                 tracing::warn!("Failed to parse secp256r1 public key: {}", e);
                 Status::unauthenticated("Invalid public key format")

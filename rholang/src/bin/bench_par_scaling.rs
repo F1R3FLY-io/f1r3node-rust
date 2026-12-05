@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use crypto::rust::public_key::PublicKey;
+use crypto::rust::signatures::registry::DEFAULT_PUBLIC_KEY_LENGTH;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GDeployerId, GUnforgeable, Par};
 use rholang::rust::interpreter::accounting::costs::{searches_cost, Cost};
@@ -20,8 +21,8 @@ use rspace_plus_plus::rspace::trace::event::Event;
 use serde_json::json;
 use shared::rust::lock_probe;
 
-const PAYER: [u8; 65] = {
-    let mut key = [7u8; 65];
+const PAYER: [u8; DEFAULT_PUBLIC_KEY_LENGTH] = {
+    let mut key = [7u8; DEFAULT_PUBLIC_KEY_LENGTH];
     key[0] = 4;
     key
 };

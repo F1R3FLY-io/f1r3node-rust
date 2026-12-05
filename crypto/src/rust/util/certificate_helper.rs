@@ -41,6 +41,13 @@ pub struct CertificateHelper;
 impl CertificateHelper {
     /// The elliptic curve name used by F1r3fly
     pub const ELLIPTIC_CURVE_NAME: &'static str = "secp256r1";
+    pub const UNCOMPRESSED_POINT_LENGTH: usize = 65;
+    pub const UNCOMPRESSED_POINT_PREFIX: u8 = 0x04;
+
+    pub fn is_uncompressed_point(bytes: &[u8]) -> bool {
+        bytes.len() == Self::UNCOMPRESSED_POINT_LENGTH
+            && bytes[0] == Self::UNCOMPRESSED_POINT_PREFIX
+    }
 
     /// Validate that a public key uses the expected elliptic curve (secp256r1/P-256)
     ///
@@ -51,7 +58,7 @@ impl CertificateHelper {
         let encoded_point = public_key.to_sec1_point(false);
 
         // Should be 65 bytes: 0x04 prefix + 32-byte x + 32-byte y for uncompressed P-256
-        if encoded_point.len() != 65 {
+        if encoded_point.len() != Self::UNCOMPRESSED_POINT_LENGTH {
             return false;
         }
 
@@ -81,7 +88,7 @@ impl CertificateHelper {
         let encoded_point = public_key.to_sec1_point(false);
 
         // Should be 65 bytes: 0x04 prefix + 32-byte x + 32-byte y
-        if encoded_point.len() != 65 {
+        if encoded_point.len() != Self::UNCOMPRESSED_POINT_LENGTH {
             return None;
         }
 
@@ -400,7 +407,7 @@ impl CertificateHelper {
             public_key.remove(0);
         }
 
-        if public_key.len() == 65 && public_key.first() == Some(&0x04) {
+        if Self::is_uncompressed_point(&public_key) {
             public_key.remove(0);
         }
 
