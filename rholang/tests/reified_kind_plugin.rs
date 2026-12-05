@@ -8,7 +8,11 @@
 //!
 //! Changed by decision 146 (kind kit, finding F11): the kind adds one store row and one
 //! discipline row to the profiles of `support::family_programs`. The kind kit
-//! (`support::kind_kit`) then runs its cross-cutting checks over the two families of the kind.
+//! (`support::kind_kit`) then runs its cross-cutting checks over the families of the kind.
+//!
+//! Changed by decision 138 (proof kind): the declaration takes its authoring names from the
+//! prelude `spaces::kind`. The kind gains a third family, `plugmap:plugqueue`, whose factory has
+//! an alias (`Family::aliased`). `Family::channel` derives the URN of that factory.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -24,25 +28,23 @@ use models::rhoapi::Par;
 use models::rust::space_factory_urn::{SpaceFactoryUrn, SpaceInner, SpaceOuter, SpaceQualifier};
 use models::rust::utils::{new_gbool_par, new_gint_par};
 use rholang::rust::interpreter::reified::errors::ReifiedReduceError;
-use rholang::rust::interpreter::reified::runtime::{unavailable, ReifiedRuntime};
+use rholang::rust::interpreter::reified::runtime::unavailable;
 use rholang::rust::interpreter::reified::system_channels::{
     check_persistent_send, is_call_op, is_factory_op, is_recorded_process, packs_arguments,
-    SystemChannel,
 };
-use rholang::rust::interpreter::reified::system_processes::{
-    definitions, KindHandler, ServiceFailure, SpaceProcess,
-};
+use rholang::rust::interpreter::reified::system_processes::definitions;
 use rholang::rust::interpreter::reified::vectordb_services::{uninstall, EmbedFailure};
-// Added by decision 138: the window of a discipline without the query window.
-use rholang::rust::interpreter::spaces::disciplines::query::NoQueryWindow;
 use rholang::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
-use rholang::rust::interpreter::spaces::errors::SpaceError;
-use rholang::rust::interpreter::spaces::factory::defaults::{ParamCheck, ParamRule};
-use rholang::rust::interpreter::spaces::families::{
-    install_space_services, Family, SpaceKind, SPACE_KINDS,
+use rholang::rust::interpreter::spaces::factory::urn::{
+    factory_capability, registered_kind_aliases,
 };
-use rholang::rust::interpreter::spaces::generic::{
-    Discipline, GenericSpace, Ordered, OuterStore, Side,
+use rholang::rust::interpreter::spaces::families::install_space_services;
+// Changed by decision 138 (proof kind): the authoring names of the kind come from the prelude.
+// The window of a discipline without the query window (`NoQueryWindow`) is one of them.
+use rholang::rust::interpreter::spaces::kind::{
+    Discipline, Family, GenericSpace, KindHandler, NoQueryWindow, Ordered, OuterStore, ParamCheck,
+    ParamRule, ReifiedRuntime, ServiceFailure, Side, SpaceConfig, SpaceError, SpaceKind,
+    SpaceProcess, SystemChannel, SPACE_KINDS,
 };
 use rholang::rust::interpreter::spaces::outer::hashmap::HashMapOuter;
 use rholang::rust::interpreter::system_processes::is_native_recorded_op;
@@ -116,11 +118,20 @@ const HASHMAP_PLUGQUEUE_FACTORY: SystemChannel = SystemChannel {
     op: 0x42,
     arity: 2,
 };
+/// Added by decision 138 (proof kind): the factory of the family `plugmap:plugqueue`.
+/// `Family::channel` derives its URN from the names of the store and the discipline.
+const PLUGMAP_PLUGQUEUE_FACTORY: SystemChannel = Family::channel::<PlugMap, PlugQueue>(0x43);
+
+/// Added by decision 138 (proof kind): the alias of the factory of `plugmap:plugqueue`.
+const PLUGGED_ALIAS: &str = "rho:space:plugged";
 
 static PLUGMAP_QUEUE: GenericSpace<PlugMap, QueueDiscipline> =
     GenericSpace::new(PlugMap, QueueDiscipline);
 static HASHMAP_PLUGQUEUE: GenericSpace<HashMapOuter, PlugQueue> =
     GenericSpace::new(HashMapOuter, PlugQueue);
+/// Added by decision 138 (proof kind): the agent of the family `plugmap:plugqueue`. It joins
+/// the test store and the test discipline, so both of its rows are rows of this kind.
+static PLUGMAP_PLUGQUEUE: GenericSpace<PlugMap, PlugQueue> = GenericSpace::new(PlugMap, PlugQueue);
 
 /// 0 before an install, 1 after an observer install, 2 after a validator install.
 static INSTALLED: AtomicU8 = AtomicU8::new(0);
@@ -154,6 +165,14 @@ static PLUG_KIND: SpaceKind = SpaceKind {
             &["depth"],
             &[],
         ),
+        // Added by decision 138 (proof kind): the family with an alias (`Family::aliased`).
+        Family::new(
+            &PLUGMAP_PLUGQUEUE,
+            PLUGMAP_PLUGQUEUE_FACTORY,
+            &["depth"],
+            &[],
+        )
+        .aliased(&[PLUGGED_ALIAS]),
     ],
     processes: &[SpaceProcess {
         channel: PLUG_ECHO,
@@ -197,9 +216,11 @@ fn a_kind_registered_in_a_test_plugs_into_the_registry() {
         .map(|family| family.factory().body_ref())
         .chain([PLUG_ECHO.body_ref()])
         .collect();
+    // Changed by decision 138 (proof kind): the family `plugmap:plugqueue` adds one to each
+    // count. Its alias adds no body ref, because an alias has the body ref of its family.
     assert_eq!(
         (families.len(), urns.len(), ops.len(), bodies.len()),
-        (34, 34, 34, 35)
+        (35, 35, 35, 36)
     );
     let plugmap = SpaceFactoryUrn {
         outer: SpaceOuter::named("plugmap"),
@@ -217,7 +238,17 @@ fn a_kind_registered_in_a_test_plugs_into_the_registry() {
         Family::of_urn(plugqueue).map(Family::factory),
         Some(HASHMAP_PLUGQUEUE_FACTORY)
     );
-    for factory in [PLUGMAP_QUEUE_FACTORY, HASHMAP_PLUGQUEUE_FACTORY] {
+    // Added by decision 138 (proof kind): the URN that `Family::channel` derives, and its family.
+    assert_eq!(PLUGMAP_PLUGQUEUE_FACTORY.urn, "rho:space:plugmap:plugqueue");
+    assert_eq!(
+        Family::of_urn(plugged_family()).map(Family::factory),
+        Some(PLUGMAP_PLUGQUEUE_FACTORY)
+    );
+    for factory in [
+        PLUGMAP_QUEUE_FACTORY,
+        HASHMAP_PLUGQUEUE_FACTORY,
+        PLUGMAP_PLUGQUEUE_FACTORY,
+    ] {
         assert!(is_factory_op(factory.op) && is_call_op(factory.op) && packs_arguments(factory.op));
         assert_eq!(
             check_persistent_send(&factory.channel(), true),
@@ -229,8 +260,10 @@ fn a_kind_registered_in_a_test_plugs_into_the_registry() {
     assert!(is_recorded_process(PLUG_ECHO.body_ref()));
     assert!(is_native_recorded_op(PLUG_ECHO.body_ref()));
     assert_eq!(check_persistent_send(&PLUG_ECHO.channel(), true), Ok(()));
+    // Changed by decision 138 (proof kind): the tail holds five definitions. The factories come
+    // in op order, then the alias with the body ref of its family, and last the process.
     let defined = definitions(&unavailable());
-    let tail: Vec<(&str, i64)> = defined[defined.len() - 3..]
+    let tail: Vec<(&str, i64)> = defined[defined.len() - 5..]
         .iter()
         .map(|definition| (definition.urn.as_str(), definition.body_ref))
         .collect();
@@ -240,8 +273,93 @@ fn a_kind_registered_in_a_test_plugs_into_the_registry() {
             HASHMAP_PLUGQUEUE_FACTORY.urn,
             HASHMAP_PLUGQUEUE_FACTORY.body_ref()
         ),
+        (
+            PLUGMAP_PLUGQUEUE_FACTORY.urn,
+            PLUGMAP_PLUGQUEUE_FACTORY.body_ref()
+        ),
+        (PLUGGED_ALIAS, PLUGMAP_PLUGQUEUE_FACTORY.body_ref()),
         (PLUG_ECHO.urn, PLUG_ECHO.body_ref()),
     ]);
+}
+
+/// Added by decision 138 (proof kind): the URN of the family `plugmap:plugqueue`.
+fn plugged_family() -> SpaceFactoryUrn {
+    SpaceFactoryUrn {
+        outer: SpaceOuter::named("plugmap"),
+        inner: SpaceInner::named("plugqueue"),
+    }
+}
+
+/// Added by decision 138 (proof kind): a program over the alias of the family
+/// `plugmap:plugqueue`. It compares the capability of the alias with the capability of the
+/// family. Then it creates a space through the alias, and it sends the agent check and the
+/// config of that space.
+const ALIAS_PROGRAM: &str = r#"new plugged(`rho:space:plugged`), family(`rho:space:plugmap:plugqueue`),
+  gsa(`rho:space:getSpaceAgent`), equal(`rho:assert:assertEqual`) in {
+  for (@same <- equal!?(*plugged, *family)) { @"rrs-138-alias-capability"!(same) } |
+  for (space <- plugged!?("default"; depth=2)) {
+    for (@capability <- gsa!?(*space)) {
+      for (@same <- equal!?(capability, *family)) { @"rrs-138-alias-agent"!(same) }
+    } |
+    for (@config <- space!?("config")) { @"rrs-138-alias-config"!(config) }
+  }
+}"#;
+
+/// Added by decision 138 (proof kind): the seam `Family::aliased`. The alias of the family
+/// `plugmap:plugqueue` has the channel and the body ref of the factory of its family. A program
+/// sees one capability under both URNs. A space that the alias creates has the agent and the
+/// config of the family.
+///
+/// The test also holds the assertion of the capture seam. The test discipline gives no commit
+/// capture (the default of `Discipline::commit_capture`). So no commit of the space derives an
+/// effect, and the runtime publishes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alias_of_a_kind_family_names_the_factory_of_its_family() {
+    let family = Family::of_urn(plugged_family()).expect("the aliased family is registered");
+    assert_eq!(family.aliases(), [PLUGGED_ALIAS]);
+    let aliases: Vec<(SystemChannel, SpaceFactoryUrn)> = registered_kind_aliases().collect();
+    let [(alias, named)] = aliases.as_slice() else {
+        panic!("the kind registers one alias: {aliases:?}");
+    };
+    assert_eq!((alias.urn, *named), (PLUGGED_ALIAS, family.urn()));
+    assert_eq!(alias.channel(), PLUGMAP_PLUGQUEUE_FACTORY.channel());
+    assert_eq!(alias.body_ref(), PLUGMAP_PLUGQUEUE_FACTORY.body_ref());
+    let defined = definitions(&unavailable());
+    let capability = |urn: &str| {
+        defined
+            .iter()
+            .find(|definition| definition.urn == urn)
+            .map(|definition| definition.to_urn_map().1)
+    };
+    assert_eq!(
+        capability(PLUGGED_ALIAS),
+        factory_capability(family.urn()),
+        "the urn map binds the alias to the capability of its family"
+    );
+    assert_eq!(
+        capability(PLUGGED_ALIAS),
+        capability(PLUGMAP_PLUGQUEUE_FACTORY.urn)
+    );
+    let mut session = Session::new().await;
+    session.run(ALIAS_PROGRAM, "rrs-138 alias").await;
+    for channel in ["rrs-138-alias-capability", "rrs-138-alias-agent"] {
+        assert_eq!(
+            session.sole(channel).await,
+            new_gbool_par(true, Vec::new(), false),
+            "{channel}"
+        );
+    }
+    let config = SpaceConfig::from_par(&session.sole("rrs-138-alias-config").await)
+        .expect("the config reply of a plug-in space is a config map");
+    assert_eq!(
+        Family::of_config(&config).map(Family::urn),
+        Some(family.urn()),
+        "the config names the family and not the alias"
+    );
+    assert!(
+        PlugQueue::commit_capture(&config).is_none(),
+        "a discipline without a capture publishes nothing"
+    );
 }
 
 const PROGRAM: &str = r#"new plugmap(`rho:space:plugmap:queue`), plugqueue(`rho:space:hashmap:plugqueue`),
@@ -261,7 +379,7 @@ const PROGRAM: &str = r#"new plugmap(`rho:space:plugmap:queue`), plugqueue(`rho:
   }
 }"#;
 
-/// Added by decision 146 (kind kit, finding F11): the kind kit over the two families of the test
+/// Added by decision 146 (kind kit, finding F11): the kind kit over the families of the test
 /// kind. The suite gives it one store row and one discipline row. The kind gets each
 /// cross-cutting check with one line (`kind_kit::run`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
