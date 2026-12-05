@@ -109,9 +109,9 @@ where
 pub struct ReportingRspace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     replay_rspace: ReplayRSpace<C, P, A, K>,
     // Global lock order (hold this order in every path, and never acquire
@@ -149,25 +149,9 @@ where
         + Eq
         + for<'a> Deserialize<'a>
         + 'static,
-    P: Clone
-        + Debug
-        + Default
-        + PartialEq
-        + Send
-        + Sync
-        + Serialize
-        + for<'a> Deserialize<'a>
-        + 'static,
+    P: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-    K: Clone
-        + Debug
-        + Default
-        + PartialEq
-        + Send
-        + Sync
-        + Serialize
-        + for<'a> Deserialize<'a>
-        + 'static,
+    K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
 {
     /// Creates [[ReportingRspace]] from [[HistoryRepository]] and [[HotStore]].
     pub fn apply(
@@ -328,25 +312,9 @@ where
         + Eq
         + for<'a> Deserialize<'a>
         + 'static,
-    P: Clone
-        + Debug
-        + Default
-        + PartialEq
-        + Send
-        + Sync
-        + Serialize
-        + for<'a> Deserialize<'a>
-        + 'static,
+    P: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-    K: Clone
-        + Debug
-        + Default
-        + PartialEq
-        + Send
-        + Sync
-        + Serialize
-        + for<'a> Deserialize<'a>
-        + 'static,
+    K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
 {
     async fn create_checkpoint(&self) -> Result<Checkpoint, RSpaceError> {
         ReportingRspace::create_checkpoint(self).await
@@ -373,6 +341,15 @@ where
     }
 
     async fn clear(&self) -> Result<(), RSpaceError> { self.replay_rspace.clear().await }
+
+    async fn sweep_channels(&self, trapped_channels: Vec<C>) -> Result<(), RSpaceError>
+    where C: 'async_trait {
+        self.replay_rspace.sweep_channels(trapped_channels).await
+    }
+
+    fn gc_roots(&self) -> std::sync::Arc<crate::rspace::gc_roots::GcRootRegistry> {
+        self.replay_rspace.gc_roots()
+    }
 
     async fn get_root(&self) -> Blake2b256Hash { self.replay_rspace.get_root().await }
 
@@ -444,6 +421,16 @@ where
 
     async fn check_replay_data(&self) -> Result<(), RSpaceError> {
         self.replay_rspace.check_replay_data().await
+    }
+
+    fn require_search_charging(&self) {}
+
+    async fn search_work(
+        &self,
+        pre_state: &SoftCheckpoint<C, P, A, K>,
+        term_log: std::ops::Range<usize>,
+    ) -> Result<Vec<crate::rspace::search_charge::SearchWork>, RSpaceError> {
+        self.replay_rspace.search_work(pre_state, term_log).await
     }
 
     async fn is_replay(&self) -> bool { self.replay_rspace.is_replay().await }

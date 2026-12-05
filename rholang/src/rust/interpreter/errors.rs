@@ -13,11 +13,17 @@ pub enum InterpreterError {
     SyntaxError(String),
     LexerError(String),
     ParserError(String),
+    MixedJoinBindKinds {
+        source_span: rholang_parser::SourceSpan,
+    },
     EncodeError(String),
     DecodeError(String),
     UnexpectedBundleContent(String),
     UnrecognizedNormalizerError(String),
     OutOfPhlogistonsError,
+    NestingLimitExceeded {
+        limit: usize,
+    },
     HostWorkRejected,
     UserAbortError,
     TopLevelWildcardsNotAllowedError(String),
@@ -52,6 +58,9 @@ pub enum InterpreterError {
     },
     IfConditionTypeError {
         actual_type: String,
+    },
+    UnknownUrnError {
+        urn: String,
     },
     AggregateError {
         interpreter_errors: Vec<InterpreterError>,
@@ -143,6 +152,10 @@ impl fmt::Display for InterpreterError {
 
             InterpreterError::ParserError(msg) => write!(f, "Parser error: {}", msg),
 
+            InterpreterError::MixedJoinBindKinds { .. } => {
+                write!(f, "A join must use one bind operator")
+            }
+
             InterpreterError::EncodeError(msg) => write!(f, "Encode error: {}", msg),
 
             InterpreterError::DecodeError(msg) => write!(f, "Decode error: {}", msg),
@@ -157,6 +170,10 @@ impl fmt::Display for InterpreterError {
 
             InterpreterError::OutOfPhlogistonsError => {
                 write!(f, "Computation ran out of phlogistons.")
+            }
+
+            InterpreterError::NestingLimitExceeded { limit } => {
+                write!(f, "Nesting is deeper than the limit of {}.", limit)
             }
 
             InterpreterError::HostWorkRejected => {
@@ -238,6 +255,10 @@ impl fmt::Display for InterpreterError {
                 "Error: `if` condition must evaluate to a boolean, but got {}.",
                 actual_type
             ),
+
+            InterpreterError::UnknownUrnError { urn } => {
+                write!(f, "Error: `new` binds the unknown URN {}.", urn)
+            }
 
             InterpreterError::OperatorExpectedError {
                 op,
@@ -363,11 +384,27 @@ impl fmt::Display for InterpreterError {
 }
 
 impl From<RSpaceError> for InterpreterError {
-    fn from(err: RSpaceError) -> InterpreterError { InterpreterError::RSpaceError(err) }
+    fn from(err: RSpaceError) -> InterpreterError {
+        match err {
+            RSpaceError::OutOfPhlogistons => InterpreterError::OutOfPhlogistonsError,
+            RSpaceError::NestingLimitExceeded { limit } => {
+                InterpreterError::NestingLimitExceeded { limit }
+            }
+            other => InterpreterError::RSpaceError(other),
+        }
+    }
 }
 
 impl From<InterpreterError> for RSpaceError {
-    fn from(error: InterpreterError) -> Self { RSpaceError::InterpreterError(error.to_string()) }
+    fn from(error: InterpreterError) -> Self {
+        match error {
+            InterpreterError::OutOfPhlogistonsError => RSpaceError::OutOfPhlogistons,
+            InterpreterError::NestingLimitExceeded { limit } => {
+                RSpaceError::NestingLimitExceeded { limit }
+            }
+            other => RSpaceError::InterpreterError(other.to_string()),
+        }
+    }
 }
 
 impl From<openai_api_rs::v1::error::APIError> for InterpreterError {
@@ -517,6 +554,12 @@ mod tests {
                 "Error: `if` condition must evaluate to a boolean, but got Int.".to_string(),
             ),
             (
+                InterpreterError::UnknownUrnError {
+                    urn: "rho:does:not:exist".to_string(),
+                },
+                "Error: `new` binds the unknown URN rho:does:not:exist.".to_string(),
+            ),
+            (
                 InterpreterError::OpenAIError("o".to_string()),
                 "OpenAI error: o".to_string(),
             ),
@@ -662,6 +705,15 @@ mod tests {
             back,
             RSpaceError::InterpreterError("Reduce error: r".to_string())
         );
+
+        for typed in [
+            InterpreterError::OutOfPhlogistonsError,
+            InterpreterError::NestingLimitExceeded { limit: 128 },
+        ] {
+            let crossed: RSpaceError = typed.clone().into();
+            let back: InterpreterError = crossed.into();
+            assert_eq!(back, typed);
+        }
 
         let io = std::io::Error::other("disk gone");
         let from_io: InterpreterError = io.into();

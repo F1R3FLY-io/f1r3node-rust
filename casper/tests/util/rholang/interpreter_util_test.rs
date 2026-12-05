@@ -13,7 +13,7 @@ use casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
 use casper::rust::util::{construct_deploy, proto_util, rspace_util};
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::signed::Signed;
-use dashmap::DashSet;
+use dashmap::{DashMap, DashSet};
 use models::rhoapi::PCost;
 use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
@@ -64,6 +64,9 @@ impl TestContext {
     // Helper function to create deploys from Rholang source code with timestamp and shard_id
     // Note: Used in tests that need to create blocks with specific timestamps (e.g., Test #1)
     // This wraps ConstructDeploy.sourceDeploy(..., timestamp, ..., shardId)
+    /// One deploy per source, all signed by one key, each with its own
+    /// timestamp: deploys sharing a key, timestamp and valid-after block
+    /// share their unforgeable names, so at most one of them may land.
     fn create_deploys(
         sources: Vec<&str>,
         timestamp: i64,
@@ -71,10 +74,11 @@ impl TestContext {
     ) -> Vec<Signed<DeployData>> {
         sources
             .into_iter()
-            .map(|source| {
+            .enumerate()
+            .map(|(index, source)| {
                 construct_deploy::source_deploy(
                     source.to_string(),
-                    timestamp,
+                    timestamp * 1_000 + index as i64,
                     None,
                     None,
                     Some(construct_deploy::DEFAULT_SEC.clone()),
@@ -150,6 +154,7 @@ impl TestContext {
                 deploy: d,
                 cost,
                 deploy_log: Vec::new(),
+                user_log: 0..0,
                 is_failed: false,
                 system_deploy_error: None,
             })
@@ -165,6 +170,7 @@ impl TestContext {
             invalid_blocks: HashMap::new(),
             deploys_in_scope: Arc::new(DashSet::new()),
             rejected_in_scope: Arc::new(DashSet::new()),
+            seeds_in_scope: Arc::new(DashMap::new()),
             max_block_num: 0,
             max_seq_nums: HashMap::new(),
             on_chain_state: OnChainCasperState {
@@ -172,6 +178,7 @@ impl TestContext {
                 bonds_map: HashMap::new(),
                 active_validators: Vec::new(),
             },
+            chain_id: BlockHash::default(),
         }
     }
 
@@ -728,7 +735,7 @@ async fn compute_deploys_checkpoint_should_aggregate_cost_of_deploying_rholang_p
     let deploy1 = construct_deploy::source_deploy_now_full(
         "@1!(Nil)".to_string(),
         Some(1000000),
-        Some(1),
+        Some((1).into()),
         None,
         None,
         None,
@@ -738,7 +745,7 @@ async fn compute_deploys_checkpoint_should_aggregate_cost_of_deploying_rholang_p
     let deploy2 = construct_deploy::source_deploy_now_full(
         "@3!([1,2,3,4])".to_string(),
         Some(1000000),
-        Some(1),
+        Some((1).into()),
         None,
         None,
         None,
@@ -748,7 +755,7 @@ async fn compute_deploys_checkpoint_should_aggregate_cost_of_deploying_rholang_p
     let deploy3 = construct_deploy::source_deploy_now_full(
         "for(@x <- @0) { @4!(x.toByteArray()) }".to_string(),
         Some(1000000),
-        Some(1),
+        Some((1).into()),
         None,
         None,
         None,

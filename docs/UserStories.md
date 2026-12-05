@@ -1,7 +1,7 @@
 ---
 doc_type: user_stories
 version: "1.1"
-last_updated: 2026-09-30
+last_updated: 2026-11-17
 ---
 
 # User Stories
@@ -22,6 +22,30 @@ This document captures user stories that drive feature development. User stories
 ---
 
 ## Active Stories
+
+#### US-010: Refuse excess deploy intake and record expiry drops
+
+As a deploy client, I want an explicit overload refusal so that I can retry or use another validator.
+I want an expiry outcome for an accepted deploy that no block includes.
+
+**Implemented in:** EPIC-012
+
+**Value Stream:** Transaction Processing
+
+**Status:** In progress
+
+**Acceptance Criteria:**
+
+- The deploy pool is bounded by record count and encoded bytes.
+- A full pool and admission contention return stable, retryable API errors without saving the candidate.
+- Concurrent requests cannot share the last free slot.
+- Admission saves the lifecycle row before the pool insert.
+- Lifecycle evaluation preserves consensus bounds and terminal records.
+
+**Design:** [Deploy admission](designs/deploy-admission.md).
+**Specification:** [Deploy admission](specs/deploy-admission.md).
+
+---
 
 #### US-014: Verified soak segment cleanup
 
@@ -64,6 +88,25 @@ This document captures user stories that drive feature development. User stories
 - [ ] The daily queue requires a successful status on the current head commit.
 
 **Design:** [Daily back-merge provenance](plans/ca-daily-provenance.md).
+
+---
+
+#### US-015: Exact token amounts
+
+> As a node operator, I want all token amount paths to support unsigned 256-bit values so that large balances, bonds, and fees remain exact.
+
+**Implemented in:** EPIC-031
+
+**Value Stream:** Node reliability
+
+**Status:** In Progress
+
+**Acceptance Criteria:**
+
+- [ ] Genesis, transfers, bonds, fees, APIs, and persistence retain exact amounts.
+- [ ] Consensus and replay agree for amounts above the 64-bit range.
+- [ ] The default maximum bond is 2^256-1 and invalid amounts are rejected.
+- [ ] The Integration gates pass with clients that send the new encoding.
 
 ---
 
@@ -111,11 +154,11 @@ This document captures user stories that drive feature development. User stories
 
 ## Planned Stories
 
-#### US-015: DePIN as the primary CI runner infrastructure
+#### US-018: DePIN as the primary CI runner infrastructure
 
 > As a **CI maintainer**, I want **the ephemeral CI runners to use DePIN infrastructure first and OCI as the fallback, selected through a GitHub repository variable** so that **CI capacity does not depend on one cloud provider and its daily instance quota**.
 
-**Implemented in:** EPIC-031
+**Implemented in:** EPIC-034
 
 **Value Stream:** Release Assurance
 
@@ -130,6 +173,43 @@ This document captures user stories that drive feature development. User stories
 - [ ] A `ci-DePIN` label on a pull request selects DePIN runners for that pull request, whatever the variable says. When the label is removed, the next run uses the provider of the variable.
 - [ ] Runner cleanup and cost limits apply to DePIN runners in the same way as to OCI runners.
 - [ ] docs/ci.md describes the variable, its values, and the credentials that each provider needs.
+
+---
+
+#### US-017: Traceable cost-accounting direction
+
+> As a **protocol reviewer**, I want **traceable accounting rules** so that **I can distinguish resource authorization from execution, validation, and finality**.
+
+**Implemented in:** [EPIC-028](ToDos.md#epic-028-cost-accounting-direction-and-reference-authority).
+
+**Status:** Planned
+
+**Reference plan:** [Cost-Accounting Direction and Reference Plan](plans/cost-accounting-direction.md).
+
+**Acceptance Criteria:**
+
+- [ ] The reference registry identifies exact source versions, document owners, authority scope, and unresolved evidence.
+- [ ] The comparison separates the original proposal, recorded requirements, and the pinned current candidate.
+- [ ] The contract distinguishes funding units, signature roles, evaluation completion, and physical work bounds.
+- [ ] D-12's extension or successor has recorded dispositions without silently replacing the existing decision.
+- [ ] Canonical documentation and glossary links reflect accepted rules and explicit deferred questions.
+
+---
+
+#### US-011: Pluggable state machine replication per shard
+
+> As a **platform architect**, I want **each shard to select its state machine replication mechanism (CBC Casper, Cordial Miners, Casanova, or the RGB peer-clique sidecar with Bitcoin anchoring) behind one replication boundary** so that **a new mechanism plugs in without changes to node wiring, APIs, transport, or Rholang execution**.
+
+**Implemented in:** EPIC-025 (design PR #627, issue #624 with PR #651, and issue #625)
+
+**Status:** In Progress
+
+**Acceptance Criteria:**
+- [ ] A design document extends docs/artifacts/f1r3fly-consensus-neutral-sm.md. It defines the boundary, maps the needs of all four mechanisms, and resolves the OrderingMedium question (section 12). Maintainers approve it before code.
+- [ ] The boundary expresses ordering, validity, finality or settlement, and external anchoring. It has no DAG parent, justification, bond, or equivocation types, so a mechanism without a block DAG can implement it.
+- [ ] Node services (startup wiring, gRPC and HTTP APIs, proposer loop, transport handlers) use only the boundary. Mechanism-specific API fields move to mechanism-scoped extensions. CBC wire compatibility stays.
+- [ ] CBC Casper implements the boundary with no behavior change. The full test suite passes and a soak gives the same consensus results.
+- [ ] Shard configuration selects the mechanism. A test-only second mechanism runs the node wiring tests without CBC code.
 
 ---
 
@@ -301,4 +381,3 @@ Use this template when adding new user stories:
 **Completed:** [Date or "Planned"]
 ```
 
----

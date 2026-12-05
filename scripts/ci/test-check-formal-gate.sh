@@ -8,6 +8,8 @@ mkdir -p "$WORK/bin" "$WORK/repo/.github/workflows" "$WORK/repo/scripts/ci"
 cp "$ROOT/.github/workflows/slashing-tests.yml" "$WORK/repo/.github/workflows/"
 cp "$GATE" "$ROOT/scripts/ci/test-check-formal-gate.sh" "$WORK/repo/scripts/ci/"
 printf 'fixture\n' > "$WORK/repo/Cargo.toml"
+mkdir -p "$WORK/repo/formal/rocq/chain_quarantine/theories"
+printf 'proof fixture\n' > "$WORK/repo/formal/rocq/chain_quarantine/theories/MainTheorem.v"
 cp "$WORK/repo/.github/workflows/slashing-tests.yml" "$WORK/workflow.yml"
 cat > "$WORK/bin/git" <<'SH'
 #!/usr/bin/env bash
@@ -22,7 +24,12 @@ case "$1" in
             --error-unmatch) test -f scripts/ci/check-formal-gate.sh && test -f scripts/ci/test-check-formal-gate.sh ;;
             *)
                 if [[ "${TEST_GIT_FAILURE:-}" == inventory ]]; then printf '%s\n' Cargo.toml; exit 2; fi
-                printf '%s\n' .github/workflows/slashing-tests.yml scripts/ci/check-formal-gate.sh scripts/ci/test-check-formal-gate.sh Cargo.toml ;;
+                printf '%s\n' .github/workflows/slashing-tests.yml scripts/ci/check-formal-gate.sh scripts/ci/test-check-formal-gate.sh Cargo.toml
+                for path in "$@"; do
+                    if [[ "$path" == formal/rocq/chain_quarantine ]]; then
+                        printf '%s\n' formal/rocq/chain_quarantine/theories/MainTheorem.v
+                    fi
+                done ;;
         esac ;;
     *) exit 2 ;;
 esac
@@ -55,6 +62,12 @@ for job in tla-model-check rocq-build; do
     bash "$GATE" record "$job" "receipts/$job"
     bash "$GATE" complete "$job" "receipts/$job"
 done
+bash "$GATE" verify receipts
+bash "$GATE" record rocq-build proof-drift
+printf 'changed proof\n' >> formal/rocq/chain_quarantine/theories/MainTheorem.v
+reject bash "$GATE" complete rocq-build proof-drift
+reject bash "$GATE" verify receipts
+printf 'proof fixture\n' > formal/rocq/chain_quarantine/theories/MainTheorem.v
 bash "$GATE" verify receipts
 reject env GITHUB_RUN_ATTEMPT=2 bash "$GATE" verify receipts
 reject env GITHUB_RUN_ID=124 bash "$GATE" verify receipts
@@ -112,4 +125,49 @@ grep -Fq 'check-formal-gate.sh verify target/formal-receipts' "$WORK/job.yml"
 for kind in tla rocq; do
     [[ $(grep -Fc "name: formal-provenance-$kind-\${{ github.run_id }}-\${{ github.run_attempt }}" .github/workflows/slashing-tests.yml) == 2 ]]
 done
+awk '
+    /^      - name: Prepare Java and TLC$/ { active=1; next }
+    active && /^      - / { exit }
+    active { print }
+' .github/workflows/slashing-tests.yml > "$WORK/setup-step.yml"
+grep -Fxq '        timeout-minutes: 3' "$WORK/setup-step.yml"
+grep -Fq 'https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar' "$WORK/setup-step.yml"
+grep -Fq '936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88' "$WORK/setup-step.yml"
+! grep -Eq 'apt-get|sudo|wget|continue-on-error' "$WORK/setup-step.yml"
+awk '
+    /^        run: \|$/ { active=1; next }
+    active { sub(/^          /, ""); print }
+' "$WORK/setup-step.yml" > "$WORK/setup-tlc.sh"
+[[ -s "$WORK/setup-tlc.sh" ]]
+cat > "$WORK/bin/java" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == -version ]]
+exit "${TEST_JAVA_FAILURE:-0}"
+SH
+cat > "$WORK/bin/curl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == "--fail --silent --show-error --location --proto =https --proto-redir =https --connect-timeout 10 --max-time 60 --retry 2 --retry-max-time 120 $TLA_TOOLS_URL -o $HOME/.tla/tla2tools.jar" ]]
+printf 'download\n' >> "$HOME/downloads"
+[[ "${TEST_DOWNLOAD_FAILURE:-0}" == 0 ]] || exit 1
+printf '%s' "${TEST_TLC_BYTES:-fixture}" > "$HOME/.tla/tla2tools.jar"
+SH
+chmod +x "$WORK/bin/java" "$WORK/bin/curl"
+export HOME="$WORK/home" JAVA_HOME_21_X64="$WORK" GITHUB_PATH="$WORK/github-path"
+mkdir "$HOME"
+export TLA_TOOLS_URL=https://example.invalid/tla2tools.jar
+export TLA_TOOLS_SHA256
+TLA_TOOLS_SHA256=$(printf fixture | sha256sum | awk '{print $1}')
+reject env -u JAVA_HOME_21_X64 bash -euo pipefail "$WORK/setup-tlc.sh"
+[[ ! -e "$HOME/downloads" && ! -e "$HOME/.tla/tla2tools.jar" && ! -e "$GITHUB_PATH" ]]
+reject env TEST_JAVA_FAILURE=1 bash -euo pipefail "$WORK/setup-tlc.sh"
+[[ ! -e "$HOME/downloads" && ! -e "$HOME/.tla/tla2tools.jar" ]]
+reject env TEST_DOWNLOAD_FAILURE=1 bash -euo pipefail "$WORK/setup-tlc.sh"
+[[ ! -e "$HOME/.tla/tla2tools.jar" ]]
+reject env TEST_TLC_BYTES=altered bash -euo pipefail "$WORK/setup-tlc.sh"
+bash -euo pipefail "$WORK/setup-tlc.sh"
+[[ "$(< "$HOME/.tla/tla2tools.jar")" == fixture ]]
+grep -Fxq "$JAVA_HOME_21_X64/bin" "$GITHUB_PATH"
+printf 'TLC setup: bounded download, checksum verification, and setup failure controls passed.\n'
 printf 'Formal gate: positive round trips, workflow wiring, and %s exact-exit refusal controls passed.\n' "$count"

@@ -42,17 +42,21 @@ The reference path returns `BlockNotHeld` when required ancestry or a required b
 
 ### C1 — Complete carrier recording
 
-Every DAG-visible block at or above watermark `W` has one carrier entry for each signature in `block.body.deploys`.
+Every DAG-visible block at or above watermark `W` and prune cutoff `P` has one carrier entry for each distinct signature in `block.body.deploys`.
 
-A carrier write must finish before the corresponding block becomes DAG-visible.
+For a new block with DAG persistence, the same transaction commits the carrier rows and DAG membership. If the transaction aborts, neither change takes effect.
 
-A failed carrier write must prevent DAG visibility. A completed carrier write followed by a failed DAG write is safe.
+Without DAG persistence, the carrier write must finish before the block becomes DAG-visible. A later failure can leave an orphan carrier. A hit on that carrier uses the reference scan.
 
 Redelivery must not create a second entry for the same signature and block hash.
 
 ### C2 — Sound absence proof
 
-The fast path can use index absence only when `W <= max(start, 0)`.
+The fast path can use index absence only when `W <= max(start, 0)` and `P <= max(start, 0)`, where `P` is the recorded prune cutoff.
+
+Pruning follows the node LFB, so a scan can start below `P`. Two cases reach it: a block that carries a deploy older than its tip window (issue #944), and a late block whose tip window starts below the cutoff. Both use the reference scan.
+
+A prune walk runs concurrently with validation. Validation reads `P` again after the probes and discards the absences if `P` moved above the start.
 
 Under that gate, an absent index row proves that the reference predicate is false for that signature.
 
@@ -68,7 +72,7 @@ The implementation must not convert unreadable index state into acceptance.
 
 ### C4 — Retention safety
 
-Pruning can remove only entries below every future scan start.
+Pruning can remove only entries below the recorded prune cutoff `P`. A prune walk records `P` (`prune-cutoff`) before it removes a row, and `P` never decreases.
 
 Pruning must preserve C2 for all later validation calls.
 
@@ -82,7 +86,7 @@ Tests in `carrier_index.rs` (PR #695, 2026-10-10):
 
 - `a_prune_walk_writes_the_carrier_table_in_a_bounded_number_of_batches`
 - `a_prune_walk_writes_no_batch_larger_than_the_write_chunk`
-- `a_prune_that_fails_part_way_is_finished_by_the_next_walk`. A mutation that writes `last-prune` before the data fails this test.
+- `a_prune_that_fails_part_way_is_finished_by_the_next_walk`. A mutation that writes `last-prune` before the data fails this test. The test also requires the failed walk to have recorded `P`.
 
 ### C5 — Verdict equivalence
 
@@ -116,17 +120,15 @@ They must not change block validity, admission, parent selection, merge output, 
 
 ## Formal model
 
-`formal/tlaplus/carrier_index/CarrierIndex.tla` models carrier writes, DAG publication, crashes, read failures, and pruning.
+The [carrier-index model](../../formal/tlaplus/carrier_index/README.md) covers carrier writes, DAG publication, crashes, read failures, and pruning.
 
-The post-fix configuration requires index-first publication and fallback after read failure.
+The clean configuration uses atomic carrier and DAG publication. It requires carrier completeness, no unpublished carrier in the initially empty model, and sound absence proofs.
 
-Two negative controls permit DAG-first publication or treat a read failure as absence. Each control must violate absence soundness.
+The DAG-first control violates `IndexCompleteForWindow`. The read-failure control uses atomic publication and violates `AbsenceProofSound`.
 
-The baseline configuration completed 222 distinct states with no error. It models carrier safety that production already has.
+The [construction proof](../../formal/rocq/dag_insert/README.md) establishes completeness and uniqueness over persisted insert histories that satisfy those properties initially. It also establishes that such inserts preserve the absence of orphans when that property holds initially. The [construction report](../cbc-evidence/runs/dag-insert-construction-20261128-01/report.json) binds the proof and the Rust tests to the insert sources.
 
-The DAG-first control violated `IndexCompleteForWindow`. The read-failure control violated `AbsenceProofSound`.
-
-These results do not verify the residual issue #24 repair. The model proves the abstract carrier state machine only.
+C5 includes missing ancestry and bodies. The index can exclude every signature before the reference scan reads history. An absence result establishes the signature predicate, and the reference scan also checks whether history is available. Equivalence of the complete typed verdict remains open, along with the soak requirement. See [`Validate::repeat_deploy`](../../casper/src/rust/validate.rs).
 
 ## Production bridge
 
@@ -157,7 +159,8 @@ The DAG generator must vary these inputs:
 - fresh signatures, repeated signatures, and repeated signatures on another fork
 - missing ancestor metadata and missing block bodies
 - index-row and watermark read failures
-- crash after carrier write but before DAG publication
+- abort of the persisted carrier and DAG publication transaction
+- interruption between separate carrier and DAG writes when DAG persistence is absent
 - pruning before and after the scan start advances
 - insertion and parent-order permutations
 

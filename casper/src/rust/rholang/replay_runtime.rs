@@ -11,6 +11,7 @@ use models::rust::casper::protocol::casper_message::{
     Event, ProcessedDeploy, ProcessedSystemDeploy, SystemDeployData,
 };
 use models::rust::validator::Validator;
+use rholang::rust::interpreter::accounting::costs::searches_cost;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -337,6 +338,11 @@ impl ReplayRuntimeOps {
         processed_deploy: &ProcessedDeploy,
         mergeable_channels: &mut HashMap<Par, MergeType>,
     ) -> Result<bool, CasperError> {
+        processed_deploy
+            .deploy
+            .data
+            .validate_amounts()
+            .map_err(CasperError::RuntimeError)?;
         let mut pre_charge_deploy = PreChargeDeploy {
             charge_amount: processed_deploy.deploy.data.total_phlo_charge(),
             pk: processed_deploy.deploy.pk.clone(),
@@ -475,6 +481,26 @@ impl ReplayRuntimeOps {
         metrics::histogram!(BLOCK_REPLAY_DEPLOY_DISCARD_EVENT_LOG_TIME_METRIC, "source" => CASPER_METRICS_SOURCE, "phase" => "user-deploy")
             .record(discard_start.elapsed().as_secs_f64());
 
+        // Replay follows the recorded COMMs instead of searching, so what the
+        // searches cost comes from play's log.
+        if user_eval_result.pays_for_search() {
+            let work = self
+                .runtime_ops
+                .runtime
+                .search_work(&fallback, processed_deploy.user_log.clone())
+                .await
+                .map_err(|error| match error {
+                    InterpreterError::RSpaceError(RSpaceError::SearchMismatch(detail)) => {
+                        CasperError::ReplayFailure(ReplayFailure::search_mismatch(detail))
+                    }
+                    error => CasperError::InterpreterError(error),
+                })?;
+            user_eval_result.charge_search(
+                searches_cost(&work),
+                processed_deploy.deploy.data.phlo_limit,
+            );
+        }
+
         let eval_successful = user_eval_result.errors.is_empty();
 
         if !eval_successful {
@@ -557,20 +583,14 @@ impl ReplayRuntimeOps {
 
         match system_deploy {
             SystemDeployData::Slash {
-                invalid_block_hash,
+                evidence,
                 issuer_public_key,
-                target_activation_epoch,
             } => {
-                let mut slash_deploy = SlashDeploy {
-                    invalid_block_hash: invalid_block_hash.clone(),
-                    pk: issuer_public_key.clone(),
-                    target_activation_epoch: *target_activation_epoch,
-                    initial_rand: system_deploy_util::generate_slash_deploy_random_seed(
-                        block_data.sender.bytes.clone(),
-                        block_data.seq_num,
-                        invalid_block_hash,
-                    ),
-                };
+                let mut slash_deploy = SlashDeploy::new(
+                    (**evidence).clone(),
+                    issuer_public_key.clone(),
+                    block_data.seq_num,
+                );
 
                 self.rig_system_deploy(processed_system_deploy).await?;
                 let (_, eval_result) = self

@@ -18,6 +18,7 @@ use serde::Serialize;
 use super::checkpoint::SoftCheckpoint;
 use super::errors::RSpaceError;
 use super::hashing::blake2b256_hash::Blake2b256Hash;
+use super::hashing::stable_hash_provider::hash;
 use super::history::history_reader::HistoryReader;
 use super::history::instances::radix_history::RadixHistory;
 use super::logging::{BasicLogger, RSpaceLogger};
@@ -32,10 +33,12 @@ use super::metrics_constants::{
 use super::rspace_interface::{
     ContResult, ISpace, MaybeConsumeResult, MaybeProduceCandidate, MaybeProduceResult, RSpaceResult,
 };
+use super::search_charge::{self, GuardSize, ReceiveNote, SearchWork, TermOperations};
 use super::striped_locks::{self, ChannelLockGuard};
 use super::trace::Log;
 use super::trace::event::{COMM, Consume, Event, IOEvent, Produce};
 use crate::rspace::checkpoint::Checkpoint;
+use crate::rspace::gc_roots::GcRootRegistry;
 use crate::rspace::history::history_repository::HistoryRepository;
 use crate::rspace::hot_store::{HotStore, HotStoreInstances};
 use crate::rspace::internal::*;
@@ -51,7 +54,7 @@ pub struct ReplayRSpace<C, P, A, K> {
     event_log: Arc<Mutex<Log>>,
     produce_counter: Arc<Mutex<BTreeMap<Produce, i32>>>,
     matcher: Arc<Box<dyn Match<P, A, K>>>,
-    pub replay_data: Arc<Mutex<MultisetMultiMap<IOEvent, COMM>>>,
+    pub replay_data: Arc<Mutex<MultisetMultiMap<IOEvent, Arc<COMM>>>>,
     // Secondary index over `replay_data`: consume.hash -> produce.hash ->
     // recorded COMMs containing both. A persistent contract's single consume
     // key can hold one recorded COMM PER FIRE (100k+ for a hot loop), and
@@ -63,7 +66,17 @@ pub struct ReplayRSpace<C, P, A, K> {
     // one). Kept strictly in sync with `replay_data` (rig populates, clears
     // clear, remove_bindings_for prunes); on any miss the caller falls back
     // to the full multiset scan, so behavior is unchanged in edge cases.
-    consume_replay_index: Arc<Mutex<HashMap<Blake2b256Hash, HashMap<Blake2b256Hash, Vec<COMM>>>>>,
+    consume_replay_index:
+        Arc<Mutex<HashMap<Blake2b256Hash, HashMap<Blake2b256Hash, Vec<Arc<COMM>>>>>>,
+    // The rigged log in recorded order, and since then every channel replay
+    // has used by hash, the channels of every receive it has made, in the
+    // order they are stored under, with its patterns' sizes, by the receive's
+    // hash, and the size of every datum it has sent, by the datum's hash: what
+    // recomputing a deploy's search charge reads.
+    rigged_log: Arc<Mutex<Log>>,
+    channels: Arc<dashmap::DashMap<Blake2b256Hash, C>>,
+    receives: Arc<dashmap::DashMap<Blake2b256Hash, ReceiveNote<C>>>,
+    data_sizes: Arc<dashmap::DashMap<Blake2b256Hash, usize>>,
     logger: Arc<Mutex<Box<dyn RSpaceLogger<C, P, A, K>>>>,
     replay_waiting_continuations_estimate: Arc<AtomicI64>,
     // Fixed-size striped locks — mirrors the RSpace fix in rspace.rs (PR #72).
@@ -72,14 +85,18 @@ pub struct ReplayRSpace<C, P, A, K> {
     // ported here — see #43. See striped_locks.rs for the shared scheme.
     phase_a_locks: Arc<Vec<Arc<tokio::sync::Mutex<()>>>>,
     phase_b_locks: Arc<Vec<Arc<tokio::sync::Mutex<()>>>>,
+    // GC root pins. Mirrors `RSpace::gc_roots` — see docs in rspace.rs.
+    // Not automatically shared with the paired play RSpace; callers that need
+    // play/replay sweep symmetry must pin on both registries.
+    pub gc_roots: Arc<GcRootRegistry>,
 }
 
 impl<C, P, A, K> ReplayRSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + std::hash::Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     pub fn get_store(&self) -> Arc<Box<dyn HotStore<C, P, A, K>>> {
         self.store.read().expect("store read lock").clone()
@@ -92,6 +109,12 @@ where
             .read()
             .expect("history read lock")
             .clone()
+    }
+
+    fn note_channel(&self, channel_hash: &Blake2b256Hash, channel: &C) {
+        self.channels
+            .entry(channel_hash.clone())
+            .or_insert_with(|| channel.clone());
     }
 
     async fn consume_lock(&self, channel_hashes: &[u64]) -> (ChannelLockGuard, ChannelLockGuard) {
@@ -122,9 +145,9 @@ where
 impl<C, P, A, K> SpaceMatcher<C, P, A, K> for ReplayRSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + std::hash::Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
 }
 
@@ -132,9 +155,9 @@ where
 impl<C, P, A, K> ISpace<C, P, A, K> for ReplayRSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + std::hash::Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     async fn create_checkpoint(&self) -> Result<Checkpoint, RSpaceError> {
         self.check_replay_data().await?;
@@ -214,6 +237,15 @@ where
         self.reset(&RadixHistory::empty_root_node_hash()).await
     }
 
+    async fn sweep_channels(&self, trapped_channels: Vec<C>) -> Result<(), RSpaceError>
+    where C: 'async_trait {
+        crate::rspace::rspace::ops_sweep::locked_sweep(&**self.get_store(), trapped_channels)
+    }
+
+    fn gc_roots(&self) -> std::sync::Arc<crate::rspace::gc_roots::GcRootRegistry> {
+        self.gc_roots.clone()
+    }
+
     async fn get_root(&self) -> Blake2b256Hash { self.get_history_repository().root() }
 
     async fn to_map(&self) -> HashMap<Vec<C>, Row<P, A, K>> { self.get_store().to_map() }
@@ -269,6 +301,21 @@ where
             panic!("RUST ERROR: channels.length must equal patterns.length");
         } else {
             let consume_ref = Consume::create(&channels, &patterns, &continuation, persist);
+            for channel in &channels {
+                self.note_channel(&hash(channel), channel);
+            }
+            let pattern_sizes: Vec<usize> = patterns
+                .iter()
+                .map(|p| self.matcher.pattern_size(p))
+                .collect();
+            let guard_size = self.matcher.guard_size(&continuation);
+            self.receives
+                .entry(consume_ref.hash.clone())
+                .or_insert_with(|| ReceiveNote {
+                    channels: channels.clone(),
+                    pattern_sizes: pattern_sizes.clone(),
+                    guard_size,
+                });
             let channel_hashes: Vec<u64> = channels
                 .iter()
                 .map(|ch| striped_locks::channel_hash(ch))
@@ -277,8 +324,16 @@ where
 
             metrics::counter!("replay_rspace.consume.calls", "source" => "rspace").increment(1);
             let start = Instant::now();
-            let result =
-                self.locked_consume(channels, patterns, continuation, persist, peeks, consume_ref);
+            let result = self.locked_consume(
+                channels,
+                patterns,
+                pattern_sizes,
+                guard_size,
+                continuation,
+                persist,
+                peeks,
+                consume_ref,
+            );
             metrics::histogram!("replay_consume_time_seconds", "source" => "rspace")
                 .record(start.elapsed().as_secs_f64());
             result
@@ -292,10 +347,15 @@ where
         persist: bool,
     ) -> Result<MaybeProduceResult<C, P, A, K>, RSpaceError> {
         let produce_ref = Produce::create(&channel, &data, persist);
+        self.note_channel(&produce_ref.channel_hash, &channel);
+        let size = self.matcher.data_size(&data);
+        self.data_sizes
+            .entry(produce_ref.hash.clone())
+            .or_insert(size);
         let _lock_guard = self.produce_lock(&channel).await;
         metrics::counter!("replay_rspace.produce.calls", "source" => "rspace").increment(1);
         let start = Instant::now();
-        let result = self.locked_produce(channel, data, persist, produce_ref);
+        let result = self.locked_produce(channel, data, size, persist, produce_ref);
         metrics::histogram!("replay_produce_time_seconds", "source" => "rspace")
             .record(start.elapsed().as_secs_f64());
         result
@@ -338,32 +398,21 @@ where
         for event in comm_events {
             match event {
                 Event::Comm(comm) => {
+                    let shared = Arc::new(comm.clone());
                     for produce in &comm.produces {
                         consume_index
                             .entry(comm.consume.hash.clone())
                             .or_default()
                             .entry(produce.hash.clone())
                             .or_default()
-                            .push(comm.clone());
+                            .push(shared.clone());
                     }
-                    let comm_cloned = comm.clone();
-                    let (consume, produces) = (comm_cloned.consume, comm_cloned.produces);
-                    let produce_io_events: Vec<IOEvent> = produces
-                        .into_iter()
-                        .map(|produce| IOEvent::Produce(produce))
-                        .collect();
 
-                    let mut io_events = produce_io_events.clone();
-                    io_events.insert(0, IOEvent::Consume(consume));
-
+                    let io_events = std::iter::once(IOEvent::Consume(comm.consume.clone()))
+                        .chain(comm.produces.iter().cloned().map(IOEvent::Produce));
                     for io_event in io_events {
-                        let io_event_converted: Event = match io_event {
-                            IOEvent::Produce(ref p) => Event::IoEvent(IOEvent::Produce(p.clone())),
-                            IOEvent::Consume(ref c) => Event::IoEvent(IOEvent::Consume(c.clone())),
-                        };
-
-                        if new_stuff.contains(&io_event_converted) {
-                            replay_data.add_binding(io_event, comm.clone());
+                        if new_stuff.contains(&Event::IoEvent(io_event.clone())) {
+                            replay_data.add_binding(io_event, shared.clone());
                         }
                     }
                     Ok(())
@@ -373,8 +422,57 @@ where
                 )),
             }?
         }
+        drop(consume_index);
+        drop(replay_data);
+        drop(new_stuff);
 
+        self.channels.clear();
+        self.receives.clear();
+        self.data_sizes.clear();
+        *self.rigged_log.lock().expect("rigged log lock") = log;
         Ok(())
+    }
+
+    fn require_search_charging(&self) {}
+
+    async fn search_work(
+        &self,
+        pre_state: &SoftCheckpoint<C, P, A, K>,
+        term_log: std::ops::Range<usize>,
+    ) -> Result<Vec<SearchWork>, RSpaceError> {
+        let log = self.rigged_log.lock().expect("rigged log lock");
+        let term = log.get(term_log.clone()).ok_or_else(|| {
+            RSpaceError::SearchMismatch(format!(
+                "the deploy's term logged events {}..{}, outside the {} the deploy logged",
+                term_log.start,
+                term_log.end,
+                log.len()
+            ))
+        })?;
+        let history = self.get_history_repository();
+        let history_reader = history.get_history_reader(&history.root())?;
+        let store = HotStoreInstances::create_from_hs_and_hr(
+            pre_state.cache_snapshot.clone(),
+            history_reader.base(),
+        );
+        let operations = TermOperations {
+            channels: self
+                .channels
+                .iter()
+                .map(|entry| (entry.key().clone(), entry.value().clone()))
+                .collect(),
+            receives: self
+                .receives
+                .iter()
+                .map(|entry| (entry.key().clone(), entry.value().clone()))
+                .collect(),
+            data_sizes: self
+                .data_sizes
+                .iter()
+                .map(|entry| (entry.key().clone(), *entry.value()))
+                .collect(),
+        };
+        search_charge::walk_work(&*store, &operations, term)
     }
 
     async fn check_replay_data(&self) -> Result<(), RSpaceError> {
@@ -449,9 +547,9 @@ where
 impl<C, P, A, K> ReplayRSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     /**
      * Creates [[ReplayRSpace]] from [[HistoryRepository]] and [[HotStore]].
@@ -476,10 +574,15 @@ where
             produce_counter: Arc::new(Mutex::new(BTreeMap::new())),
             replay_data: Arc::new(Mutex::new(MultisetMultiMap::empty())),
             consume_replay_index: Arc::new(Mutex::new(HashMap::new())),
+            rigged_log: Arc::new(Mutex::new(Vec::new())),
+            channels: Arc::new(dashmap::DashMap::new()),
+            receives: Arc::new(dashmap::DashMap::new()),
+            data_sizes: Arc::new(dashmap::DashMap::new()),
             logger: Arc::new(Mutex::new(Box::new(BasicLogger::new()))),
             replay_waiting_continuations_estimate: Arc::new(AtomicI64::new(0)),
             phase_a_locks: Self::new_striped_locks(),
             phase_b_locks: Self::new_striped_locks(),
+            gc_roots: GcRootRegistry::new(),
         }
     }
 
@@ -504,10 +607,15 @@ where
             produce_counter: Arc::new(Mutex::new(BTreeMap::new())),
             replay_data: Arc::new(Mutex::new(MultisetMultiMap::empty())),
             consume_replay_index: Arc::new(Mutex::new(HashMap::new())),
+            rigged_log: Arc::new(Mutex::new(Vec::new())),
+            channels: Arc::new(dashmap::DashMap::new()),
+            receives: Arc::new(dashmap::DashMap::new()),
+            data_sizes: Arc::new(dashmap::DashMap::new()),
             logger: Arc::new(Mutex::new(logger)),
             replay_waiting_continuations_estimate: Arc::new(AtomicI64::new(0)),
             phase_a_locks: Self::new_striped_locks(),
             phase_b_locks: Self::new_striped_locks(),
+            gc_roots: GcRootRegistry::new(),
         }
     }
 
@@ -526,7 +634,7 @@ where
             "source" => REPLAY_RSPACE_METRICS_SOURCE
         )
         .set(estimate as f64);
-        let channel_depth = self.get_store().get_continuations(channels).len();
+        let channel_depth = self.get_store().get_continuations_arc(channels).len();
         metrics::histogram!(
             REPLAY_WAITING_CONTINUATIONS_CHANNEL_DEPTH_METRIC,
             "source" => REPLAY_RSPACE_METRICS_SOURCE
@@ -605,6 +713,8 @@ where
         &self,
         channels: Vec<C>,
         patterns: Vec<P>,
+        pattern_sizes: Vec<usize>,
+        guard_size: Option<GuardSize>,
         continuation: K,
         persist: bool,
         peeks: BTreeSet<i32>,
@@ -623,6 +733,8 @@ where
             persist,
             peeks,
             source: consume_ref.clone(),
+            pattern_sizes,
+            guard_size,
         };
 
         // Fast path: a persistent contract's consume key can hold one
@@ -636,12 +748,11 @@ where
         // store_waiting_continuation, so take it directly. When data IS
         // present, narrow candidates through the consume/produce index;
         // any miss falls back to the full clone, preserving behavior.
-        let present_produce_hashes: HashSet<Blake2b256Hash> = channels
+        let present_data: Vec<Arc<Datum<A>>> = channels
             .iter()
             .flat_map(|c| self.get_store().get_data_arc(c))
-            .map(|d| d.source.hash.clone())
             .collect();
-        if present_produce_hashes.is_empty() {
+        if present_data.is_empty() {
             let recorded = self
                 .replay_data
                 .lock()
@@ -669,17 +780,18 @@ where
                             .collect::<Vec<_>>()
                     })
             };
-            let narrowed: Option<Vec<COMM>> = {
+            let narrowed: Option<Vec<Arc<COMM>>> = {
                 let index = self
                     .consume_replay_index
                     .lock()
                     .expect("consume replay index lock");
                 index.get(&consume_ref.hash).map(|by_produce| {
-                    let mut out: Vec<COMM> = Vec::new();
-                    for hash in &present_produce_hashes {
-                        if let Some(comms) = by_produce.get(hash) {
+                    let mut out: Vec<Arc<COMM>> = Vec::new();
+                    let mut seen: HashSet<&COMM> = HashSet::new();
+                    for datum in &present_data {
+                        if let Some(comms) = by_produce.get(&datum.source.hash) {
                             for comm in comms {
-                                if !out.contains(comm) {
+                                if seen.insert(comm.as_ref()) {
                                     out.push(comm.clone());
                                 }
                             }
@@ -723,7 +835,7 @@ where
                         self.log_comm(&data_candidates, &channels, &wk, &comm_ref, "comm.consume");
 
                         assert!(
-                            comms_list.contains(&comm_ref),
+                            comms_list.iter().any(|comm| **comm == comm_ref),
                             "{}",
                             format!(
                                 "COMM Event {:?} was not contained in the trace {:?}",
@@ -769,7 +881,7 @@ where
     fn get_comm_and_consume_candidates<'c>(
         &self,
         channel_patterns: &[(C, P)],
-        comms: &'c [COMM],
+        comms: &'c [Arc<COMM>],
     ) -> Option<(&'c COMM, Vec<ConsumeCandidate<C, A>>)> {
         self.get_comm_or_candidate(comms, |comm| self.run_matcher_consume(channel_patterns, comm))
     }
@@ -779,7 +891,7 @@ where
         channel_patterns: &[(C, P)],
         comm: &COMM,
     ) -> Option<Vec<ConsumeCandidate<C, A>>> {
-        let mut channel_to_indexed_data_map: HashMap<C, IndexedData<A>> = channel_patterns
+        let channel_to_indexed_data_map: HashMap<C, IndexedData<A>> = channel_patterns
             .iter()
             .map(|(c, _)| {
                 let filtered_data = self
@@ -793,19 +905,23 @@ where
             })
             .collect();
 
+        // Replay narrows per-channel data to exactly the datums the recorded
+        // COMM names, so the search is single-candidate per channel and the
+        // guard necessarily holds (play would not have recorded this COMM
+        // otherwise). The predicate is the default-true no-op.
         self.extract_data_candidates(
             &self.matcher,
             channel_patterns,
-            &mut channel_to_indexed_data_map,
+            &channel_to_indexed_data_map,
+            |_| true,
         )
-        .into_iter()
-        .collect::<Option<Vec<_>>>()
     }
 
     fn locked_produce(
         &self,
         channel: C,
         data: A,
+        size: usize,
         persist: bool,
         produce_ref: Produce,
     ) -> Result<MaybeProduceResult<C, P, A, K>, RSpaceError> {
@@ -817,6 +933,12 @@ where
 
         self.log_produce(produce_ref.clone(), &channel, &data, persist);
         tracing::trace!(target: "f1r3fly.rspace.ops", channel = ?produce_ref.channel_hash, persist, "replay.produce ENTER");
+        let datum = Datum {
+            a: data,
+            persist,
+            source: produce_ref.clone(),
+            size,
+        };
 
         // O(1) hash lookup. `IOEvent` derives `Hash`/`Eq`, and `Produce`'s
         // manual impls hash/compare on `self.hash` only — the metadata
@@ -838,15 +960,13 @@ where
         match comms_option {
             None => {
                 tracing::trace!(target: "f1r3fly.rspace.ops", channel = ?produce_ref.channel_hash, "replay.produce: stored (no recorded COMM for this produce)");
-                Ok(self.store_data(channel, data, persist, produce_ref))
+                Ok(self.store_data(channel, datum))
             }
             Some(comms) => {
                 match self.get_comm_or_produce_candidate(
                     &channel,
-                    &data,
-                    persist,
+                    &datum,
                     &comms,
-                    &produce_ref,
                     &grouped_channels,
                 ) {
                     Some((comm, pc)) => {
@@ -863,7 +983,7 @@ where
                     }
                     None => {
                         tracing::trace!(target: "f1r3fly.rspace.ops", channel = ?produce_ref.channel_hash, "replay.produce: stored (recorded COMM exists but no matching consume waiting yet)");
-                        Ok(self.store_data(channel, data, persist, produce_ref))
+                        Ok(self.store_data(channel, datum))
                     }
                 }
             }
@@ -873,24 +993,20 @@ where
     fn get_comm_or_produce_candidate<'c>(
         &self,
         channel: &C,
-        data: &A,
-        persist: bool,
-        comms: &'c [COMM],
-        produce_ref: &Produce,
+        datum: &Datum<A>,
+        comms: &'c [Arc<COMM>],
         grouped_channels: &[Vec<C>],
     ) -> Option<(&'c COMM, ProduceCandidate<C, P, A, K>)> {
         self.get_comm_or_candidate(comms, |comm| {
-            self.run_matcher_produce(channel, data, persist, comm, produce_ref, grouped_channels)
+            self.run_matcher_produce(channel, datum, comm, grouped_channels)
         })
     }
 
     fn run_matcher_produce(
         &self,
         channel: &C,
-        data: &A,
-        persist: bool,
+        datum: &Datum<A>,
         comm: &COMM,
-        produce_ref: &Produce,
         grouped_channels: &[Vec<C>],
     ) -> Option<ProduceCandidate<C, P, A, K>> {
         self.run_matcher_for_channels(
@@ -906,15 +1022,8 @@ where
             },
             |c| {
                 let mut candidates = Vec::new();
-                if &c == channel && self.matches(comm, produce_ref, persist) {
-                    candidates.push((
-                        Arc::new(Datum {
-                            a: data.clone(),
-                            persist,
-                            source: produce_ref.clone(),
-                        }),
-                        -1,
-                    ));
+                if &c == channel && self.matches(comm, &datum.source, datum.persist) {
+                    candidates.push((Arc::new(datum.clone()), -1));
                 }
                 candidates.extend(
                     self.get_store()
@@ -942,7 +1051,7 @@ where
     fn handle_match(
         &self,
         pc: ProduceCandidate<C, P, A, K>,
-        comms: &[COMM],
+        comms: &[Arc<COMM>],
     ) -> MaybeConsumeResult<C, P, A, K> {
         let ProduceCandidate {
             channels,
@@ -952,11 +1061,10 @@ where
         } = pc;
 
         let WaitingContinuation {
-            patterns: _patterns,
-            continuation: _cont,
             persist,
             peeks,
             source: consume_ref,
+            ..
         } = &continuation;
 
         let produce_counters_closure = |produces: &[Produce]| self.produce_counters(produces);
@@ -970,7 +1078,7 @@ where
         self.log_comm(&data_candidates, &channels, &continuation, &comm_ref, "comm.produce");
 
         assert!(
-            comms.contains(&comm_ref),
+            comms.iter().any(|comm| **comm == comm_ref),
             "COMM Event {:?} was not contained in the trace {:?}",
             comm_ref,
             comms
@@ -990,6 +1098,7 @@ where
     }
 
     fn remove_bindings_for(&self, comm_ref: COMM) {
+        let comm_ref = Arc::new(comm_ref);
         {
             let mut index = self
                 .consume_replay_index
@@ -1080,13 +1189,13 @@ where
     /// what the matcher found for it.
     fn get_comm_or_candidate<'c, Candidate>(
         &self,
-        comms: &'c [COMM],
+        comms: &'c [Arc<COMM>],
         run_matcher: impl Fn(&COMM) -> Option<Candidate>,
     ) -> Option<(&'c COMM, Candidate)> {
         assert!(!comms.is_empty(), "List comms must not be empty");
         comms
             .iter()
-            .find_map(|comm| run_matcher(comm).map(|candidate| (comm, candidate)))
+            .find_map(|comm| run_matcher(comm).map(|candidate| (comm.as_ref(), candidate)))
     }
 
     // This function may need to clear 'replay_data'
@@ -1114,32 +1223,16 @@ where
         channels: Vec<C>,
         wc: WaitingContinuation<P, K>,
     ) -> MaybeConsumeResult<C, P, A, K> {
-        if self
-            .get_store()
-            .put_continuation(&channels, wc.clone())
-            .unwrap_or(false)
-        {
-            self.inc_replay_waiting_continuations(&channels);
-        }
+        let _ = self.get_store().put_continuation(&channels, wc);
+        self.inc_replay_waiting_continuations(&channels);
         for channel in channels.iter() {
             self.get_store().put_join(channel, &channels);
         }
         None
     }
 
-    fn store_data(
-        &self,
-        channel: C,
-        data: A,
-        persist: bool,
-        produce_ref: Produce,
-    ) -> MaybeProduceResult<C, P, A, K> {
-        self.get_store().put_datum(&channel, Datum {
-            a: data,
-            persist,
-            source: produce_ref,
-        });
-
+    fn store_data(&self, channel: C, datum: Datum<A>) -> MaybeProduceResult<C, P, A, K> {
+        self.get_store().put_datum(&channel, datum);
         None
     }
 
@@ -1177,16 +1270,20 @@ where
             ))
         } else {
             let consume_ref = Consume::create(&channels, &patterns, &continuation, true);
-            let mut channel_to_indexed_data = self.fetch_channel_to_index_data(&channels);
+            let channel_to_indexed_data = self.fetch_channel_to_index_data(&channels);
             let zipped: Vec<(C, P)> = channels
                 .iter()
                 .cloned()
                 .zip(patterns.iter().cloned())
                 .collect();
-            let options: Option<Vec<ConsumeCandidate<C, A>>> = self
-                .extract_data_candidates(&self.matcher, &zipped, &mut channel_to_indexed_data)
-                .into_iter()
-                .collect();
+            // Installs run at startup against an empty store, so there is no
+            // guard to evaluate; the predicate is the default-true no-op.
+            let options: Option<Vec<ConsumeCandidate<C, A>>> = self.extract_data_candidates(
+                &self.matcher,
+                &zipped,
+                &channel_to_indexed_data,
+                |_| true,
+            );
 
             match options {
                 None => {
@@ -1200,6 +1297,11 @@ where
 
                     let store = self.get_store();
                     store.install_continuation(&channels, WaitingContinuation {
+                        pattern_sizes: patterns
+                            .iter()
+                            .map(|pattern| self.matcher.pattern_size(pattern))
+                            .collect(),
+                        guard_size: self.matcher.guard_size(&continuation),
                         patterns,
                         continuation,
                         persist: true,
@@ -1329,6 +1431,10 @@ mod tests {
     struct AlwaysMatch;
 
     impl Match<Wildcard, String, String> for AlwaysMatch {
+        fn pattern_size(&self, _: &Wildcard) -> usize { 1 }
+
+        fn data_size(&self, a: &String) -> usize { a.len() }
+
         fn get(&self, _: &Wildcard, a: &String) -> Option<String> { Some(a.clone()) }
     }
 

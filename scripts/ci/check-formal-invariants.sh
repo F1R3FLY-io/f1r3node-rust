@@ -122,23 +122,71 @@ check_assumptions() {
     fi
 }
 
+reject_rocq_declarations() {
+    local project="$1" declarations='Axioms?|Admitted|Parameters?|Conjectures?' status
+    local theories="$REPO_ROOT/formal/rocq/$project/theories"
+    declarations+="${2:-}"
+    if [[ ! -d "$theories" ]]; then
+        printf 'ERROR: missing Rocq source directory for %s.\n' "$project" >&2
+        return 2
+    fi
+    if grep -rnE --include='*.v' "^[[:space:]]*(${declarations})\b" "$theories"; then
+        printf 'ERROR: prohibited Rocq declaration in %s.\n' "$project" >&2
+        return 1
+    else
+        status=$?
+        if ((status != 1)); then
+            printf 'ERROR: could not scan Rocq declarations in %s.\n' "$project" >&2
+            return "$status"
+        fi
+    fi
+}
+
 run_rocq_checks() {
     echo "== Rocq kernel verification =="
     command -v coq_makefile >/dev/null
     command -v coqc >/dev/null
     command -v coqchk >/dev/null
 
-    ! grep -rnE "^[[:space:]]*(Axioms?|Admitted|Parameters?|Conjectures?|Hypothes[ie]s)\b" \
-        "$REPO_ROOT/formal/rocq/slashing/theories/"
-    ! grep -rnE "^[[:space:]]*(Axioms?|Admitted|Parameters?|Conjectures?)\b" \
-        "$REPO_ROOT/formal/rocq/fork_choice/theories/"
-    ! grep -rnE "^[[:space:]]*(Axioms?|Admitted|Parameters?|Conjectures?)\b" \
-        "$REPO_ROOT/formal/rocq/rspace_guards/theories/"
+    reject_rocq_declarations slashing '|Hypothes[ie]s'
+    reject_rocq_declarations fork_choice
+    reject_rocq_declarations rspace_guards
+    reject_rocq_declarations scope_trapped_gc
+    reject_rocq_declarations node_observation
+    reject_rocq_declarations node_authority
+    reject_rocq_declarations heartbeat_wake
+    reject_rocq_declarations chain_quarantine
+    reject_rocq_declarations node_observation/b11
+    reject_rocq_declarations dag_insert
 
-    ! grep -rnE "^[[:space:]]*(Axioms?|Admitted|Parameters?|Conjectures?)\b" \
-        "$REPO_ROOT/formal/rocq/node_observation/theories/"
-    ! grep -rnE "^[[:space:]]*(Axioms?|Admitted|Parameters?|Conjectures?)\b" \
-        "$REPO_ROOT/formal/rocq/node_authority/theories/"
+    build_rocq_project dag_insert DagInsert
+    check_assumptions dag_insert DagInsert 8 \
+        dag_insert_batch_rows_equivalent \
+        dag_insert_one_write_per_table \
+        dag_insert_one_commit_or_no_change \
+        dag_insert_history_equivalent \
+        dag_insert_separate_publication_order \
+        dag_insert_history_carriers_complete \
+        dag_insert_history_carriers_unique \
+        dag_insert_history_no_orphans
+
+    build_rocq_project chain_quarantine ChainQuarantine
+    check_assumptions chain_quarantine ChainQuarantine 14 \
+        in_range_exact decode_valid decode_sound decode_overflow \
+        decode_bad_count decode_non_integer decode_execution_failure \
+        adoption_ignores_local response_is_chain_value request_modes_agree \
+        failed_query_has_no_response approved_state_source read_preserves_state \
+        zero_preserved
+
+    build_rocq_project heartbeat_wake HeartbeatWake
+    check_assumptions heartbeat_wake HeartbeatWake 7 \
+        deploy_wake_requires_admission \
+        pending_decision_preserved \
+        pending_decision_respects_cooldown \
+        recheck_requires_pending_cooldown \
+        sleep_never_exceeds_interval \
+        shortened_sleep_keeps_recheck_floor \
+        unsaturated_shortened_sleep_reaches_cooldown
 
     build_rocq_project node_observation NodeObservation
     check_assumptions node_observation NodeObservation 25 \
@@ -168,8 +216,6 @@ run_rocq_checks() {
         capture_scratch_preserves_production \
         capture_scratch_preserves_sibling
 
-    ! grep -rnE "^[[:space:]]*(Axioms?|Admitted|Parameters?|Conjectures?)\b" \
-        "$REPO_ROOT/formal/rocq/node_observation/b11/theories/"
     build_rocq_project node_observation/b11 NodeObservationB11
     check_assumptions node_observation/b11 NodeObservationB11 8 \
         canonical_integer_roundtrip \
@@ -225,6 +271,11 @@ run_rocq_checks() {
         rspace_replay_log_gated \
         rspace_replay_equivalent \
         rspace_replay_guard_complete
+
+    build_rocq_project scope_trapped_gc ScopeTrappedGC
+    check_assumptions scope_trapped_gc ScopeTrappedGC 2 \
+        rholang_scope_trapped_invariant \
+        rholang_scope_trapped_sweep_safe
 }
 
 if [[ "$run_tla" == true ]]; then

@@ -17,23 +17,32 @@ pub const GET_BLOCK_API_METRICS_SOURCE: &str = "f1r3fly.block-api.get-block";
 pub const REPORTING_RUNTIME_METRICS_SOURCE: &str = "f1r3fly.rholang.reportingRuntime";
 
 // Casper counter metrics
+pub const SNAPSHOT_RETIRED_PARENT_SKIPPED_METRIC: &str = "snapshot.retired_parent.skipped";
 pub const BLOCK_HASH_RECEIVED_METRIC: &str = "block.hash.received";
-pub const BLOCK_INFLIGHT_CAP_DROP_METRIC: &str = "block.inflight-cap.drops";
 pub const BLOCK_REQUEST_RECEIVED_METRIC: &str = "block.request.received";
 pub const BLOCK_REQUESTS_TOTAL_METRIC: &str = "block.requests.total";
 pub const BLOCK_REQUESTS_RETRIES_METRIC: &str = "block.requests.retries";
-pub const BLOCK_REQUESTS_RECOVERY_METRIC: &str = "block.requests.recovery";
-pub const BLOCK_REQUESTS_RETRY_ACTION_METRIC: &str = "block.requests.retry.action";
-pub const BLOCK_REQUESTS_STALE_EVICTIONS_METRIC: &str = "block.requests.stale-evictions";
-pub const BLOCK_RETRIEVER_DEP_RECOVERY_TRACKING_SIZE_METRIC: &str =
-    "block.retriever.dep-recovery-tracking.size";
-pub const BLOCK_RETRIEVER_BROADCAST_TRACKING_SIZE_METRIC: &str =
-    "block.retriever.broadcast-tracking.size";
-pub const BLOCK_RETRIEVER_REQUESTED_BLOCKS_SIZE_METRIC: &str =
-    "block.retriever.requested-blocks.size";
-pub const BLOCK_RETRIEVER_WAITING_LIST_TOTAL_SIZE_METRIC: &str =
-    "block.retriever.waiting-list.total.size";
-pub const BLOCK_RETRIEVER_PEERS_TOTAL_SIZE_METRIC: &str = "block.retriever.peers.total.size";
+pub const BLOCK_INGEST_METRICS_SOURCE: &str = "f1r3fly.casper.block-ingest";
+pub const BLOCK_INGEST_HELD_METRIC: &str = "block.ingest.held";
+pub const BLOCK_INGEST_DISK_ENTRIES_METRIC: &str = "block.ingest.disk-entries";
+pub const BLOCK_INGEST_NEEDS_METRIC: &str = "block.ingest.needs";
+pub const BLOCK_INGEST_UNCITED_NEEDS_METRIC: &str = "block.ingest.uncited-needs";
+pub const BLOCK_INGEST_ROOT_NEEDS_METRIC: &str = "block.ingest.root-needs";
+pub const BLOCK_INGEST_REQUESTS_OUTSTANDING_METRIC: &str = "block.ingest.requests.outstanding";
+pub const BLOCK_INGEST_EVICTIONS_METRIC: &str = "block.ingest.evictions";
+pub const BLOCK_INGEST_DROPPED_METRIC: &str = "block.ingest.dropped";
+pub const BLOCK_INGEST_NEEDS_DROPPED_METRIC: &str = "block.ingest.needs.dropped";
+pub const BLOCK_INGEST_PRUNED_RESPONSES_METRIC: &str = "block.ingest.pruned-responses";
+pub const BLOCK_INGEST_BELOW_HORIZON_METRIC: &str = "block.ingest.below-horizon";
+pub const BLOCK_INGEST_INSERTS_PENDING_METRIC: &str = "block.ingest.inserts-pending";
+pub const BLOCK_INGEST_LANE_DROPS_METRIC: &str = "block.ingest.lane-drops";
+pub const BLOCK_INGEST_OUTBOUND_DROPS_METRIC: &str = "block.ingest.outbound-drops";
+pub const BLOCK_INGEST_PEER_REPUTATION_STRIKES_METRIC: &str =
+    "block.ingest.peer-reputation.strikes";
+pub const BLOCK_INGEST_PEER_REPUTATION_IGNORED_PEERS_METRIC: &str =
+    "block.ingest.peer-reputation.ignored-peers";
+pub const BLOCK_INGEST_PEER_REPUTATION_DROPPED_MESSAGES_METRIC: &str =
+    "block.ingest.peer-reputation.dropped-messages";
 pub const ACTIVE_VALIDATORS_CACHE_SIZE_METRIC: &str = "active-validators-cache.size";
 pub const DEPLOYS_IN_SCOPE_SIZE_METRIC: &str = "deploys-in-scope.size";
 pub const DEPLOYS_IN_SCOPE_SIG_BYTES_ESTIMATE_METRIC: &str = "deploys-in-scope.sig-bytes-estimate";
@@ -50,6 +59,10 @@ pub const PROPOSER_QUEUE_DEPTH_METRIC: &str = "proposer.queue.depth";
 pub const HEARTBEAT_CHECKS_METRIC: &str = "heartbeat.checks";
 // Counter: proposals that a heartbeat check triggered.
 pub const HEARTBEAT_PROPOSALS_METRIC: &str = "heartbeat.proposals";
+// Counter: heartbeat wakes from a new deploy when no propose function reacts to it.
+pub const HEARTBEAT_DEPLOY_WAKE_METRIC: &str = "heartbeat.deploy-wake";
+// Counter: heartbeat checks run when a timer shortened to the end of the self-propose cooldown fires.
+pub const HEARTBEAT_COOLDOWN_RECHECK_METRIC: &str = "heartbeat.cooldown-recheck";
 pub const PROPOSER_QUEUE_REJECTED_TOTAL_METRIC: &str = "proposer.queue.rejected.total";
 pub const INIT_BLOCK_MESSAGE_QUEUE_PENDING_METRIC: &str = "init.block-message.queue.pending";
 pub const INIT_TUPLE_SPACE_QUEUE_PENDING_METRIC: &str = "init.tuple-space.queue.pending";
@@ -65,12 +78,9 @@ pub const CASPER_INIT_RETRY_NO_APPROVED_BLOCK_METRIC: &str = "casper.init.retry.
 pub const CASPER_INIT_APPROVED_BLOCK_RECEIVED_METRIC: &str = "casper.init.approved-block.received";
 pub const CASPER_INIT_TRANSITION_TO_RUNNING_METRIC: &str = "casper.init.transition-to-running";
 pub const ALLOCATOR_TRIM_TOTAL_METRIC: &str = "allocator.trim.total";
-pub const BLOCK_PROCESSING_ACTIVE_METRIC: &str = "block-processing.active";
 pub const BLOCK_PROCESSING_PARALLEL_LIMIT_METRIC: &str = "block-processing.parallel-limit";
+pub const BLOCK_PROCESSING_ACTIVE_METRIC: &str = "block-processing.active";
 pub const BLOCK_PROCESSING_QUEUE_PENDING_METRIC: &str = "block-processing.queue.pending";
-pub const CASPER_BUFFER_RELEASE_SCAN_TIME_METRIC: &str = "casper.buffer.release-scan.time";
-pub const CASPER_BUFFER_RELEASE_SCAN_CANDIDATES_METRIC: &str =
-    "casper.buffer.release-scan.candidates";
 pub const BLOCK_PROCESSING_IN_FLIGHT_METRIC: &str = "block-processing.in-flight";
 pub const BLOCK_PROCESSING_IN_FLIGHT_OLDEST_AGE_METRIC: &str =
     "block-processing.in-flight.oldest-age-seconds";
@@ -83,6 +93,7 @@ pub const BLOCK_PROCESSING_VALIDATION_SETUP_TIME_METRIC: &str =
     "block.processing.stage.validation-setup.time";
 pub const BLOCK_VALIDATION_TIME_METRIC: &str = "block.validation.time";
 pub const BLOCK_PROCESSING_STORAGE_TIME_METRIC: &str = "block.processing.stage.storage.time";
+pub const BLOCK_INTEGRITY_REJECTED_METRIC: &str = "block.integrity.rejected";
 pub const BLOCK_PROCESSING_REPLAY_TIME_METRIC: &str = "block.processing.stage.replay.time";
 pub const BLOCK_PROCESSING_PARENTS_POST_STATE_TIME_METRIC: &str =
     "block.processing.stage.parents-post-state.time";
@@ -93,11 +104,15 @@ pub const DAG_MERGE_BRANCHES_TIME_METRIC: &str = "dag.merge.branches.time";
 pub const DAG_MERGE_CONFLICTS_MAP_TIME_METRIC: &str = "dag.merge.conflicts-map.time";
 pub const DAG_MERGE_REJECTION_OPTIONS_TIME_METRIC: &str = "dag.merge.rejection-options.time";
 pub const DAG_MERGE_REJECTION_SELECTION_TIME_METRIC: &str = "dag.merge.rejection-selection.time";
+pub const DAG_MERGE_REJECTION_GREEDY_GROUPS_METRIC: &str = "dag.merge.rejection-greedy-groups";
 pub const DAG_MERGE_RELATION_ITEMS_METRIC: &str = "dag.merge.relation.items";
 pub const DAG_MERGE_RELATION_BRANCHES_METRIC: &str = "dag.merge.relation.branches";
 pub const DAG_MERGE_CONFLICT_EDGES_METRIC: &str = "dag.merge.conflict.edges";
 pub const DAG_MERGE_REJECTION_OPTIONS_METRIC: &str = "dag.merge.rejection.options";
 pub const DAG_MERGE_STATE_APPLICATION_ACTIONS_METRIC: &str = "dag.merge.state-application.actions";
+pub const DAG_MERGE_REJECTED_NUMBER_CELL_WITHOUT_CREATOR_METRIC: &str =
+    "dag.merge.rejected.number-cell-without-creator";
+pub const BLOCK_INDEX_CREATED_CELL_LINK_METRIC: &str = "block-index.created-cell-link";
 pub const BLOCK_REPLAY_SYSDEPLOY_EVAL_TIME_METRIC: &str = "block.replay.sysdeploy.eval.time";
 pub const BLOCK_REPLAY_SYSDEPLOY_CHECK_TIME_METRIC: &str = "block.replay.sysdeploy.check.time";
 pub const BLOCK_REPLAY_RUNTIME_LOCK_WAIT_TIME_METRIC: &str = "block.replay.runtime.lock-wait.time";
@@ -221,8 +236,6 @@ pub const BLOCK_VALIDATION_STEP_CHECKPOINT_TIME_METRIC: &str =
     "block.validation.step.checkpoint.time";
 pub const BLOCK_VALIDATION_STEP_BONDS_CACHE_TIME_METRIC: &str =
     "block.validation.step.bonds-cache.time";
-pub const BLOCK_VALIDATION_STEP_NEGLECTED_INVALID_BLOCK_TIME_METRIC: &str =
-    "block.validation.step.neglected-invalid-block.time";
 pub const BLOCK_VALIDATION_STEP_NEGLECTED_EQUIVOCATION_TIME_METRIC: &str =
     "block.validation.step.neglected-equivocation.time";
 pub const BLOCK_VALIDATION_STEP_PHLO_PRICE_TIME_METRIC: &str =
@@ -252,8 +265,6 @@ pub const COMPUTE_PARENTS_POST_STATE_BUFFER_ADMITS_TIME_METRIC: &str =
 // `Validate::block_summary` sub-step breakdown.
 pub const BLOCK_VALIDATION_BLOCK_HASH_TIME_METRIC: &str = "block.validation.block-hash.time";
 pub const BLOCK_VALIDATION_TIMESTAMP_TIME_METRIC: &str = "block.validation.timestamp.time";
-pub const BLOCK_VALIDATION_SHARD_IDENTIFIER_TIME_METRIC: &str =
-    "block.validation.shard-identifier.time";
 pub const BLOCK_VALIDATION_DEPLOYS_SHARD_IDENTIFIER_TIME_METRIC: &str =
     "block.validation.deploys-shard-identifier.time";
 pub const BLOCK_VALIDATION_REPEAT_DEPLOY_TIME_METRIC: &str = "block.validation.repeat-deploy.time";
@@ -520,3 +531,4 @@ pub const DEPLOY_LIFECYCLE_RELEASE_FAILURES_METRIC: &str = "deploy-lifecycle.rel
 // each is retried by the next settle.
 pub const DEPLOY_LIFECYCLE_SETTLE_ROW_FAILURES_METRIC: &str =
     "deploy-lifecycle.settle.row-failures";
+pub const DEPLOY_ADMISSION_REFUSED_METRIC: &str = "deploy-admission.refused";

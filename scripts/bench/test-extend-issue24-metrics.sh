@@ -53,6 +53,8 @@ for metric in \
     block_creator_empty_block_skipped \
     block_creator_empty_block_built \
     heartbeat_proposals \
+    heartbeat_deploy_wake \
+    heartbeat_cooldown_recheck \
     dag_merge_rejection_selection_time \
     dag_merge_apply_trie_actions_time \
     block_replay_phase_user_deploys_work \
@@ -113,18 +115,9 @@ assert len(histograms) == len(set(histograms))
 assert len(counters) == len(set(counters))
 assert not set(histograms) & set(counters)
 root = Path(sys.argv[2])
-release_path = {
-    "CASPER_BUFFER_PARK_TIME_METRIC": histograms,
-    "RELEASE_QUEUE_WAIT_METRIC": histograms,
-    "CASPER_BUFFER_RELEASE_SCAN_TIME_METRIC": histograms,
-    "BLOCK_REQUESTS_RECOVERY_METRIC": counters,
-}
-release_path_seen = set()
 for filename in [
     "casper/src/rust/metrics_constants.rs",
     "rspace++/src/rspace/metrics_constants.rs",
-    "block-storage/src/rust/casperbuffer/casper_buffer_key_value_storage.rs",
-    "node/src/rust/instances/release_queue.rs",
 ]:
     for constant, name in re.findall(r'pub const (\w+): &str =\s*"([^"]+)";', (root / filename).read_text()):
         exported = re.sub(r"[.-]", "_", name)
@@ -132,10 +125,6 @@ for filename in [
             assert exported in histograms, constant
         if constant.startswith("HISTORY_REPO_") or constant in ("BLOCK_ARRIVED_UNCITABLE_METRIC", "BLOCK_REPLAY_RUNTIME_REPORTING_DEFERRED_METRIC"):
             assert exported in counters, constant
-        if constant in release_path:
-            assert exported in release_path[constant], constant
-            release_path_seen.add(constant)
-assert release_path_seen == set(release_path), sorted(set(release_path) - release_path_seen)
 assert "is_mergeable_channel_calls" in counters
 module = runpy.run_path(sys.argv[1])
 compute = module["compute_metric_deltas"]

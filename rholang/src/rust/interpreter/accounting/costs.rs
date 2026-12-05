@@ -7,7 +7,7 @@ use models::rhoapi::{
 };
 use prost::Message;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash;
-use shared::rust::ByteString;
+use rspace_plus_plus::rspace::search_charge::SearchWork;
 
 // See rholang/src/main/scala/coop/rchain/rholang/interpreter/accounting/Costs.scala
 #[derive(Debug, Clone, PartialEq, Default, Eq, Hash)]
@@ -106,6 +106,40 @@ pub fn boolean_and_cost() -> Cost { Cost::create(2, "boolean and") }
 pub fn boolean_or_cost() -> Cost { Cost::create(2, "boolean or") }
 
 pub fn comparison_cost() -> Cost { Cost::create(3, "comparison") }
+
+// A match step is a pattern level or an element a split reads or copies.
+pub fn match_steps_cost(steps: usize) -> Cost { Cost::create(steps as i64, "match steps") }
+
+// Trying a candidate costs about three phlo of evaluation, and rejecting it
+// late about one phlo per three bytes of its datum and pattern.
+const SEARCH_CANDIDATE_COST: u64 = 3;
+const SEARCH_BYTES_PER_PHLO: u64 = 3;
+
+// A send's or receive's search for its match, by the work it could do.
+pub fn search_cost(work: SearchWork) -> Cost {
+    let phlo = work
+        .candidates
+        .saturating_mul(SEARCH_CANDIDATE_COST)
+        .saturating_add(work.bytes.div_ceil(SEARCH_BYTES_PER_PHLO));
+    // Saturates: a charge past i64::MAX is past every phlo limit.
+    Cost::create(i64::try_from(phlo).unwrap_or(i64::MAX), "search")
+}
+
+// Every search a replayed term's log records, each priced as play charged it.
+pub fn searches_cost(work: &[SearchWork]) -> Cost {
+    let phlo = work.iter().fold(0i64, |total, search| {
+        total.saturating_add(search_cost(*search).value)
+    });
+    Cost::create(phlo, "search")
+}
+
+// Strings compare byte by byte up to the shorter one's length.
+pub fn string_comparison_cost(left_len: usize, right_len: usize) -> Cost {
+    Cost::create(
+        comparison_cost().value + left_len.min(right_len) as i64,
+        "string comparison",
+    )
+}
 
 pub fn multiplication_cost() -> Cost { Cost::create(9, "multiplication") }
 
@@ -262,19 +296,13 @@ pub fn union_cost(num_elements: i64) -> Cost {
     )
 }
 
-// GByteArray uses ByteString internally which in turn are implemented using
-// data structure called Rope for which append operation is O(logN)
-pub fn byte_array_append_cost(left: ByteString) -> Cost {
-    if left.is_empty() {
-        Cost::create(0, "byte array append")
-    } else {
-        let size = left.len() as f64;
-        Cost::create(size.log(10.0) as i64, "byte array append")
-    }
+// Byte array append builds a new array of both operands' bytes.
+pub fn byte_array_append_cost(left_len: usize, right_len: usize) -> Cost {
+    Cost::create((left_len + right_len) as i64, "byte array append")
 }
 
 // According to scala doc Vector#append is eC so it's n*eC.
-pub fn list_append_cost(right: Vec<Par>) -> Cost { Cost::create(right.len() as i64, "list append") }
+pub fn list_append_cost(left_len: usize) -> Cost { Cost::create(left_len as i64, "list append") }
 
 // String append creates a char[] of size n + m and then copies all elements to it.
 pub fn string_append_cost(n: i64, m: i64) -> Cost { Cost::create(n + m, "string append") }
@@ -315,7 +343,21 @@ pub fn method_call_cost() -> Cost { Cost::create(10, "method call") }
 
 pub fn op_call_cost() -> Cost { Cost::create(10, "op call") }
 
-pub fn var_eval_cost() -> Cost { Cost::create(10, "var eval") }
+// A copy runs at memory bandwidth, far faster per byte than the
+// interpreter step one phlo prices, so copies are charged per this many bytes.
+const BYTES_COPIED_PER_PHLO: usize = 32;
+
+fn copy_cost(bytes: usize) -> i64 { bytes.div_ceil(BYTES_COPIED_PER_PHLO) as i64 }
+
+// Evaluating a collection evaluates each of its elements.
+pub fn collection_eval_cost(elements: usize) -> Cost {
+    Cost::create(10 * elements as i64, "collection eval")
+}
+
+// Reading a variable copies its bound value.
+pub fn var_eval_cost(value: &Par) -> Cost {
+    Cost::create(10 + copy_cost(value.encoded_len()), "var eval")
+}
 
 pub fn send_eval_cost() -> Cost { Cost::create(11, "send eval") }
 
@@ -353,6 +395,26 @@ pub fn storage_cost_consume(
     let total_cost = storage_cost(channels).value + storage_cost(patterns).value + body_cost;
 
     Cost::create(total_cost, "consume storage")
+}
+
+// A COMM hands copies of the fired continuation's body and the matched data to
+// dispatch, every time it fires.
+pub fn comm_copy_cost<'a>(
+    continuation: &TaggedContinuation,
+    matched: impl IntoIterator<Item = &'a ListParWithRandom>,
+) -> Cost {
+    let body_len = match continuation.tagged_cont.as_ref() {
+        Some(TaggedCont::ParBody(ParWithRandom {
+            body: Some(body), ..
+        })) => body.encoded_len(),
+        _ => 0,
+    };
+    let data_len: usize = matched
+        .into_iter()
+        .flat_map(|data| data.pars.iter())
+        .map(|par| par.encoded_len())
+        .sum();
+    Cost::create(copy_cost(body_len + data_len), "comm copy")
 }
 
 pub fn storage_cost_produce(channel: &Par, data: &ListParWithRandom) -> Cost {

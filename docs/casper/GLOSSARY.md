@@ -163,7 +163,7 @@ canonical here).
 
 The equivocation detector is the detection-pipeline component that returns an
 `InvalidBlock` verdict for a (validator, sequence) pair — the `detect(v, s)`
-label in the slashing LTS, realized in Rust as `check_equivocations` and
+label in the slashing LTS, realized in Rust as `equivocation_verdict` and
 modeled by the detector [model](#model) family.
 
 **Preferred usage.** Use for the component; use "detector model" for its
@@ -172,7 +172,8 @@ multi-validator — which is why parking the only three-validator detector
 model in the exhaustive tier left a coverage gap.
 *Distinguish from* [Model](#model): the detector is code under verification;
 a detector model is one artifact verifying it.
-*Avoid*: "tracker" (the tracker is the storage-side record keeper, §05).
+*Avoid*: "tracker" (the former storage-side record keeper, now removed. An
+equivocation is stored as the invalid block that names its sibling).
 
 ### Slash closure
 
@@ -200,6 +201,23 @@ offender block without an accompanying slash
 fixed point computed over it.
 *Avoid*: "evidence graph" unqualified (the report action mutates which
 edges are *active*; the neglect graph is the specific active-edge structure).
+
+### Block
+
+A block is a signed consensus artifact with parents, justifications, deploy results, and state commitments.
+It is the CbC Casper form of a commit, the unit that a replication mechanism orders and finalizes.
+
+**Preferred usage.** Use this term for the artifact that [block proposal](#block-proposal) constructs and [block validation](#block-validation) checks.
+Distinguish a block from a CPU task, an execution attempt, and an application lifetime.
+See [Execution and Resource Authorization](./execution-and-resource-authorization.md#units-of-work).
+
+### Validator workload
+
+A validator workload is the proposal, replay, validation, merge, and finalization work that one validator performs.
+
+**Preferred usage.** Name the specific work when discussing concurrency or performance.
+Do not use this term for an exclusive portion of execution assigned across validators.
+See the [concurrency levels](./execution-and-resource-authorization.md#concurrency-levels).
 
 ### Block proposal
 
@@ -246,6 +264,10 @@ user deploys may enter; proposal also selects parents, executes deploys,
 assembles, signs, and self-validates.
 *Distinguish from execution*: admission selects deploys; execution runs the
 selected deploys and computes state effects.
+*Distinguish from* API pool intake: the `casper.deploy-admission` settings
+limit the records and bytes that the deploy pool accepts from the API. They do
+not limit the deploys that enter a block. See
+[deploy admission design](../designs/deploy-admission.md).
 *Avoid*: "deploy filtering" when recovery, ordering, or capacity policy is
 also involved.
 
@@ -506,7 +528,10 @@ the window closes, and it terminates `Expired` if it never lands. The
 same window bounds the repeat-deploy ancestor scan
 (`expiration_threshold`) and the record view of the
 [prior-rejection count](#prior-rejection-count): records older than
-`deploy_lifespan` do not count.
+`deploy_lifespan` do not count. The scan goes below the tip window only
+for a block that carries a deploy older than that window, because the
+expiry check reads the floor clock. The scan then stops at the lowest
+height that a live copy of the deploy can occupy.
 
 **Preferred usage.** Use for the block-height validity window and the
 scan bounds derived from it.
@@ -569,13 +594,16 @@ because the repeat-deploy ancestor scan reads block bodies without a
 validity qualifier. Every insert records a block's carriers before the
 block becomes DAG-visible, and a persisted height watermark names the
 height since which that has held on this database. For a scan window
-that starts at or above the watermark, an index absence is a proof of no
+that starts at or above the watermark and at or above the prune cutoff,
+an index absence is a proof of no
 prior inclusion, so validation skips the ancestor scan for that
 signature. An index hit is not a verdict: the hit routes to window and
 parent-scope verification, because a fork-only inclusion must not
 invalidate a legal re-inclusion. An index read failure grants no proof,
 and validation falls back to the unchanged ancestor scan. Entries below
-the expiration window are pruned on floor advances.
+the node's own expiration window are pruned on LFB advances. Each prune
+records its cutoff before it removes an entry, and validation reads the
+cutoff again after its probes.
 
 The index is a deterministic cache of on-chain block bodies, not a new
 consensus input. The predicate it serves is unchanged: the signature
@@ -591,6 +619,37 @@ decide a verdict.
 *Avoid*: "deploy index" without qualification, because the removed
 last-write-wins `lookup_by_deploy_id` index resolved display carriers,
 not validity.
+
+### Name seed
+
+A deploy's name seed is the encoding of its deployer key, timestamp, and
+valid-after block number (`models::deploy_seed`). Every unforgeable name
+the deploy creates derives from it, so two deploys with one seed create the
+same names. At most one deploy per seed takes effect: the proposer selects
+one, validation rejects a block that carries a second or reuses one from its
+ancestry that a merge did not reject (`InvalidRepeatDeploy`), and the merge
+keeps one. Genesis deploys
+have valid-after block 0, which the encoding omits, so their names are those
+of the former (deployer, timestamp) seed.
+
+**Preferred usage.** Use for the identity under which a deploy's private
+names are unique.
+*Distinguish from* the deploy signature, which identifies the deploy for
+repeat-deploy validation; two deploys with different signatures can share a
+seed.
+
+### Seed carrier index
+
+The seed carrier index is the per-seed carrier record, kept beside the
+[repeat-deploy signature index](#repeat-deploy-signature-index) with its own
+watermark: for each name seed, every carrier block and the signature of the
+deploy it carries. An index with no carrier of another signature for a seed
+proves that no ancestor reuses it, for a scan that starts at or above the
+seed watermark and the prune cutoff, so validation and the merge skip the
+ancestor scan for that seed.
+
+**Preferred usage.** Use for the fast path of `Validate::deploy_seed_reuse`
+and of the merge's seed check.
 
 ### Retry frontier lease
 
@@ -733,3 +792,92 @@ invariant. Ledger README section 2.2 states that rule.
 and can require a FIP as a condition.
 *Avoid*: "FIPS approval" for one proposal, and "FIPS 204" or "FIPS 205",
 which are NIST signature standards and not this process.
+
+### Fault-tolerance threshold
+
+The fault-tolerance threshold `t` is the minimum fault tolerance at which
+the clique oracle finalizes a block. The proof-of-stake contract holds it as
+an integer in parts per million, and `getFaultToleranceThresholdPpm` returns
+it. The finality decision uses the exact ppm value. The `f32` value in
+`CasperShardConf` is for display only.
+
+**Preferred usage.** Use `t` in formulas and "fault-tolerance threshold" in
+prose. It is a governed [shard parameter](../Glossary.md#shard-parameter).
+*Distinguish from* the fault tolerance of one block, which the oracle
+computes and compares with `t`.
+*Avoid*: "FTT" without a first use of the full name.
+
+### Maximum parent depth
+
+The maximum parent depth is the largest height distance that a secondary
+parent can have from the main parent of a block. A larger distance makes
+the block `InvalidParents`. The same value bounds the citability horizon of
+the deploy lifecycle. `getConsensusParameters` returns it.
+
+**Preferred usage.** Use for the validity bound. It is a governed shard
+parameter.
+*Distinguish from* the maximum number of parents, which caps the parent
+count and is a node-local setting today.
+
+### Consensus parameter adoption
+
+In consensus parameter adoption, a node replaces its local values of the
+governed Casper parameters with the proof-of-stake contract values. `hash_set_casper` in `casper/src/rust/casper.rs`
+does it once, on the post-state of the approved block. It covers the
+[fault-tolerance threshold](#fault-tolerance-threshold), the
+[maximum parent depth](#maximum-parent-depth), the
+[deploy lifespan](#deploy-lifespan), the minimum phlo price, the epoch
+length, and the quarantine length. A missing or out-of-range value stops the node.
+
+**Preferred usage.** Use "adoption point" for `hash_set_casper`.
+*Distinguish from* a [parameter change](../Glossary.md#parameter-change).
+Adoption reads values once, and no change path exists yet.
+
+### Cooperative multi-signature vault
+
+The cooperative multi-signature vault is the vault that genesis creates
+from `pos-multi-sig-public-keys` and `pos-multi-sig-quorum`.
+`MultiSigSystemVault.rho` checks the quorum for each transfer. The keys are
+not validator keys, and the proof-of-stake contract has no control of the
+vault.
+
+**Preferred usage.** Use for this vault only.
+*Distinguish from* a
+[governance authorization](../Glossary.md#governance-authorization), which a
+coalition of validators gives for a parameter change.
+*Avoid*: "PoS multisig" for validator governance.
+
+## Replication Boundary Mapping
+
+CBC Casper is the `cbc-casper` [replication medium](../Glossary.md#replication-medium)
+of the [replication boundary design](../designs/replication-boundary.md). The
+table maps each boundary term to its Casper term. The Casper terms stay
+canonical inside Casper documents.
+
+| Boundary term | Casper term |
+|---|---|
+| [Commit](../Glossary.md#commit) | Block, with its parents and deploys |
+| [Finality event](../Glossary.md#finality-event) | A new [last finalized block (LFB)](#last-finalized-block-lfb) from the clique oracle |
+| [Mechanism evidence](../Glossary.md#mechanism-evidence) | Justifications, sequence number, bonds, and the fault tolerance value |
+| [Membership view](../Glossary.md#membership-view) | Bonded validators and their stake |
+| `DagMedium` capability | Parents, [merge scope](#merge-scope), and the [finalized floor](#finalized-floor) |
+| `EquivocationEvidence` capability | Equivocation records of the [equivocation detector](#equivocation-detector) |
+| Proposal timing (internal to the CBC Casper adapter) | Heartbeat proposal and [block proposal](#block-proposal) |
+| [Shard parameter](../Glossary.md#shard-parameter), governed class | Values that [consensus parameter adoption](#consensus-parameter-adoption) reads, and the bond limits and active-validator count in the proof-of-stake contract |
+| [Governance authorization](../Glossary.md#governance-authorization) | Proposed: signatures of validators whose stake forms an actionable coalition. No Casper path exists yet |
+| [Activation point](../Glossary.md#activation-point) | Proposed: a block pre-state that holds the change, or a finalized block plus a fixed delay. Not selected |
+| [Visibility rule](../Glossary.md#visibility-rule) | A block is judged with the values in its justifications. Proposed for slash and neglect verdicts |
+
+## Coalition Structure Mapping
+
+The [semitopology glossary](../semitopology/GLOSSARY.md) states the
+coalition vocabulary of the boundary. Section 16 of the
+[replication boundary design](../designs/replication-boundary.md) proposes
+the `CoalitionStructure` type.
+
+| Semitopology term | Casper term |
+|---|---|
+| Point | Bonded validator |
+| [Actionable coalition](../Glossary.md#actionable-coalition) | A clique of agreeing validators with stake `w > S(1 + t) / 2`, where `S` is the total stake and `t` is the fault tolerance threshold |
+| [Intertwined](../semitopology/GLOSSARY.md#intertwined) | Two such cliques share more than `tS` stake |
+| `CoalitionStructure` form | `Threshold`, with the bonds as weights |

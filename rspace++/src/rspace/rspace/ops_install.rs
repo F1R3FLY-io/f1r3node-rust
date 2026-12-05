@@ -16,9 +16,9 @@ use crate::rspace::trace::event::Consume;
 impl<C, P, A, K> RSpace<C, P, A, K>
 where
     C: Clone + Debug + Default + Serialize + Hash + Ord + Eq + 'static + Sync + Send,
-    P: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    P: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
-    K: Clone + Debug + Default + PartialEq + Serialize + 'static + Sync + Send,
+    K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     pub(super) fn restore_installs(&self) {
         // Move out the install map to avoid cloning the whole structure on each
@@ -40,16 +40,18 @@ where
             panic!("RUST ERROR: channels.length must equal patterns.length");
         }
         let consume_ref = Consume::create(&channels, &patterns, &continuation, true);
-        let mut channel_to_indexed_data = self.fetch_channel_to_index_data(&channels);
+        let channel_to_indexed_data = self.fetch_channel_to_index_data(&channels);
         let zipped: Vec<(C, P)> = channels
             .iter()
             .cloned()
             .zip(patterns.iter().cloned())
             .collect();
-        let options: Option<Vec<ConsumeCandidate<C, A>>> = self
-            .extract_data_candidates(&self.matcher, &zipped, &mut channel_to_indexed_data)
-            .into_iter()
-            .collect();
+        // Installs run at startup against an empty store, so there is no
+        // guard to evaluate; the predicate is the default-true no-op.
+        let options: Option<Vec<ConsumeCandidate<C, A>>> =
+            self.extract_data_candidates(&self.matcher, &zipped, &channel_to_indexed_data, |_| {
+                true
+            });
 
         match options {
             None => {
@@ -63,6 +65,11 @@ where
 
                 let store = self.get_store();
                 store.install_continuation(&channels, WaitingContinuation {
+                    pattern_sizes: patterns
+                        .iter()
+                        .map(|pattern| self.matcher.pattern_size(pattern))
+                        .collect(),
+                    guard_size: self.matcher.guard_size(&continuation),
                     patterns,
                     continuation,
                     persist: true,

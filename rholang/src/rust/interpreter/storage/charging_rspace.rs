@@ -1,6 +1,7 @@
 // See rholang/src/main/scala/coop/rchain/rholang/interpreter/storage/ChargingRSpace.scala
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use models::rhoapi::tagged_continuation::TaggedCont;
@@ -12,15 +13,18 @@ use rspace_plus_plus::rspace::internal::{Datum, Row, WaitingContinuation};
 use rspace_plus_plus::rspace::rspace_interface::{
     ContResult, ISpace, MaybeConsumeResult, MaybeProduceResult, RSpaceResult,
 };
+use rspace_plus_plus::rspace::search_charge::{self, SearchCharger, SearchWork};
 use rspace_plus_plus::rspace::trace::event::Produce;
 use rspace_plus_plus::rspace::trace::Log;
 use rspace_plus_plus::rspace::util::unpack_option;
 
 use crate::rust::interpreter::accounting::_cost;
 use crate::rust::interpreter::accounting::costs::{
-    comm_event_storage_cost, event_storage_cost, storage_cost_consume, storage_cost_produce, Cost,
+    comm_copy_cost, comm_event_storage_cost, event_storage_cost, search_cost, storage_cost_consume,
+    storage_cost_produce, Cost,
 };
 use crate::rust::interpreter::errors::InterpreterError;
+use crate::rust::interpreter::nesting::check_nesting;
 
 pub struct ChargingRSpace;
 
@@ -58,6 +62,7 @@ impl ChargingRSpace {
         struct ChargingRSpace<T> {
             space: T,
             cost: _cost,
+            search_charger: SearchCharger,
         }
 
         #[async_trait]
@@ -75,15 +80,20 @@ impl ChargingRSpace {
                 MaybeConsumeResult<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
                 RSpaceError,
             > {
+                check_nesting(&channels)?;
+                check_nesting(&patterns)?;
+                check_nesting(&continuation)?;
                 self.cost
                     .charge(storage_cost_consume(&channels, &patterns, &continuation))?;
 
                 let id = consume_id_bytes(&continuation)?;
                 let channels_count = channels.len() as i64;
-                let consume_res = self
-                    .space
-                    .consume(channels, patterns, continuation, persist, peeks)
-                    .await?;
+                let consume_res = search_charge::charged(
+                    self.search_charger.clone(),
+                    self.space
+                        .consume(channels, patterns, continuation, persist, peeks),
+                )
+                .await?;
 
                 handle_result(
                     consume_res
@@ -108,10 +118,16 @@ impl ChargingRSpace {
                 MaybeProduceResult<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
                 RSpaceError,
             > {
+                check_nesting(&channel)?;
+                check_nesting(&data)?;
                 self.cost.charge(storage_cost_produce(&channel, &data))?;
 
                 let id = data.random_state.clone();
-                let produce_res = self.space.produce(channel, data, persist).await?;
+                let produce_res = search_charge::charged(
+                    self.search_charger.clone(),
+                    self.space.produce(channel, data, persist),
+                )
+                .await?;
                 handle_result(
                     produce_res
                         .as_ref()
@@ -170,6 +186,16 @@ impl ChargingRSpace {
 
             async fn clear(&self) -> Result<(), RSpaceError> { self.space.clear().await }
 
+            async fn sweep_channels(&self, trapped_channels: Vec<Par>) -> Result<(), RSpaceError> {
+                self.space.sweep_channels(trapped_channels).await
+            }
+
+            fn gc_roots(
+                &self,
+            ) -> std::sync::Arc<rspace_plus_plus::rspace::gc_roots::GcRootRegistry> {
+                self.space.gc_roots()
+            }
+
             async fn get_root(&self) -> Blake2b256Hash { self.space.get_root().await }
 
             async fn reset(&self, root: &Blake2b256Hash) -> Result<(), RSpaceError> {
@@ -182,16 +208,14 @@ impl ChargingRSpace {
                 pattern: Vec<BindPattern>,
             ) -> Result<Option<(TaggedContinuation, Vec<ListParWithRandom>)>, RSpaceError>
             {
-                let consume_res = self
-                    .space
-                    .consume(
-                        channel,
-                        pattern,
-                        TaggedContinuation::default(),
-                        false,
-                        BTreeSet::new(),
-                    )
-                    .await?;
+                let consume_res = search_charge::uncharged(self.space.consume(
+                    channel,
+                    pattern,
+                    TaggedContinuation::default(),
+                    false,
+                    BTreeSet::new(),
+                ))
+                .await?;
                 Ok(unpack_option(&consume_res))
             }
 
@@ -232,6 +256,16 @@ impl ChargingRSpace {
                 self.space.check_replay_data().await
             }
 
+            fn require_search_charging(&self) { self.space.require_search_charging() }
+
+            async fn search_work(
+                &self,
+                pre_state: &SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
+                term_log: std::ops::Range<usize>,
+            ) -> Result<Vec<SearchWork>, RSpaceError> {
+                self.space.search_work(pre_state, term_log).await
+            }
+
             async fn is_replay(&self) -> bool { self.space.is_replay().await }
 
             async fn update_produce(&self, produce: Produce) -> () {
@@ -246,7 +280,16 @@ impl ChargingRSpace {
             }
         }
 
-        ChargingRSpace { space, cost }
+        space.require_search_charging();
+        let search_charger: SearchCharger = {
+            let cost = cost.clone();
+            Arc::new(move |work| cost.charge(search_cost(work)).is_ok())
+        };
+        ChargingRSpace {
+            space,
+            cost,
+            search_charger,
+        }
     }
 }
 
@@ -291,6 +334,10 @@ fn handle_result(
             cost.charge(Cost::create(
                 -refund_for_produces.value,
                 "produces storage refund",
+            ))?;
+            cost.charge(comm_copy_cost(
+                &cont.continuation,
+                data_list.iter().map(|data| &data.matched_datum),
             ))?;
 
             let last_iteration = !triggered_by_persistent;
