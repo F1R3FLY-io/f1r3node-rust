@@ -30,6 +30,10 @@ struct Dag {
     bonds: HashSet<Bytes>,
     /// Pending bodies the area no longer holds; every other one it does.
     discarded: HashSet<BlockHash>,
+    /// Heights the mock reports for `block_height`. Empty by default; the
+    /// `local_body_pruned` handler needs these to record a below-horizon
+    /// floor.
+    heights: HashMap<BlockHash, i64>,
 }
 
 impl StoreReads for Dag {
@@ -40,6 +44,8 @@ impl StoreReads for Dag {
     fn pending_usage(&self) -> PendingUsage { self.area.clone() }
 
     fn holds_pending(&self, hash: &BlockHash) -> bool { !self.discarded.contains(hash) }
+
+    fn block_height(&self, hash: &BlockHash) -> Option<i64> { self.heights.get(hash).copied() }
 
     fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<Bytes>> {
         self.blocks.contains(hash).then(|| self.bonds.clone())
@@ -54,7 +60,16 @@ fn dag_with(hashes: &[u32]) -> Dag {
         area: usage(0, HashMap::new()),
         bonds: HashSet::new(),
         discarded: HashSet::new(),
+        heights: HashMap::new(),
     }
+}
+
+/// A DAG whose metadata rows retain heights — the shape that triggers the
+/// `AwaitingPrunedBody` path when the matching body is missing locally.
+fn dag_with_heights(blocks: &[u32], heights: &[(u32, i64)]) -> Dag {
+    let mut dag = dag_with(blocks);
+    dag.heights = heights.iter().map(|(h, n)| (hash(*h), *n)).collect();
+    dag
 }
 
 fn usage(blocks: usize, by_sender: HashMap<Bytes, usize>) -> PendingUsage {
@@ -550,6 +565,137 @@ fn block_pruned_response_cascades_to_evict_held_dependents() {
         "cascade dropped block 10, which cited the pruned hash"
     );
     assert_eq!(view.below_horizon_floor(), Some(300));
+}
+
+#[test]
+fn awaiting_pruned_body_cascades_to_evict_held_dependents_and_records_local_floor() {
+    // Issue #1176: validation named a dependency whose DAG metadata is
+    // retained but whose body this node does not hold locally. The handler
+    // mirrors `block_pruned` — cascade-evict dependents and record a local
+    // below-horizon floor at (pruned_height + 1) — so no quarantine loop
+    // builds up on repeated retries against the same absent body.
+    let (mut s, view) = state();
+    // Block 10 waits on block 1 — the DAG retains 1's metadata (with its
+    // height) but the body is absent locally.
+    let dag = dag_with_heights(&[0, 1], &[(1, 42)]);
+    s.handle(received(meta(10, 43, &[0, 1])), 0, &dag);
+    assert!(s.is_held(&hash(10)), "block 10 held until validation runs");
+    assert_eq!(s.next_dispatch(), Some((hash(10), Work::Validate)));
+
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(10),
+            outcome: WorkOutcome::AwaitingPrunedBody(hash(1)),
+        },
+        0,
+        &dag,
+    );
+
+    assert!(
+        !s.is_held(&hash(10)),
+        "cascade dropped block 10, whose dependency's body is locally absent"
+    );
+    assert_eq!(
+        view.below_horizon_floor(),
+        Some(43),
+        "local prune floor records one above the highest known pruned height"
+    );
+    assert!(
+        s.next_dispatch().is_none(),
+        "the handler does not re-queue the block for another attempt"
+    );
+}
+
+#[test]
+fn awaiting_pruned_body_without_known_height_cascades_without_floor_update() {
+    // The DAG metadata may not report a height for the missing hash (an
+    // older index row, or a storage error). The cascade still runs so the
+    // pending area does not accumulate; the below-horizon floor is left
+    // unchanged so no spurious horizon is reported to launch probes.
+    let (mut s, view) = state();
+    let dag = dag_with(&[0, 1]);
+    s.handle(received(meta(10, 2, &[0, 1])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(10), Work::Validate)));
+
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(10),
+            outcome: WorkOutcome::AwaitingPrunedBody(hash(1)),
+        },
+        0,
+        &dag,
+    );
+
+    assert!(!s.is_held(&hash(10)), "cascade dropped block 10");
+    assert_eq!(view.below_horizon_floor(), None);
+}
+
+#[test]
+fn repeated_awaiting_pruned_body_cascades_each_candidate_without_regressing_the_floor() {
+    // Two independent candidates can each hit the same pruned ancestor
+    // during their own validation. Each `AwaitingPrunedBody` cascade must
+    // drop its candidate, and the local below-horizon floor is monotonic
+    // under repeated observations at the same height (shared
+    // `record_below_horizon` semantics, counterpart to
+    // `block_pruned_response_keeps_the_highest_reported_floor`).
+    let (mut s, view) = state();
+    let dag = dag_with_heights(&[0, 1], &[(1, 42)]);
+    s.handle(received(meta(10, 43, &[0, 1])), 0, &dag);
+    s.handle(received(meta(11, 43, &[0, 1])), 0, &dag);
+    assert!(s.is_held(&hash(10)) && s.is_held(&hash(11)));
+
+    assert_eq!(s.next_dispatch(), Some((hash(10), Work::Validate)));
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(10),
+            outcome: WorkOutcome::AwaitingPrunedBody(hash(1)),
+        },
+        0,
+        &dag,
+    );
+    assert!(!s.is_held(&hash(10)));
+    assert_eq!(view.below_horizon_floor(), Some(43));
+
+    assert_eq!(s.next_dispatch(), Some((hash(11), Work::Validate)));
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(11),
+            outcome: WorkOutcome::AwaitingPrunedBody(hash(1)),
+        },
+        0,
+        &dag,
+    );
+    assert!(!s.is_held(&hash(11)));
+    assert_eq!(
+        view.below_horizon_floor(),
+        Some(43),
+        "a second observation at the same height does not regress the floor"
+    );
+    assert!(s.next_dispatch().is_none());
+}
+
+#[test]
+fn awaiting_pruned_body_does_not_feed_the_quarantine_counter() {
+    // `a_validation_that_keeps_naming_a_dependency_in_the_dag_is_bounded`
+    // is the symptom side of #1176: repeated `AwaitingBlock` outcomes on an
+    // in-DAG dependency burn through MAX_VALIDATION_FAILURES to quarantine.
+    // `AwaitingPrunedBody` is the fix side: the first one drops the block
+    // (cascade-evict), so no retry ladder builds up.
+    let (mut s, _) = state();
+    let dag = dag_with_heights(&[0, 5], &[(5, 10)]);
+    s.handle(received(meta(1, 11, &[0])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(1),
+            outcome: WorkOutcome::AwaitingPrunedBody(hash(5)),
+        },
+        0,
+        &dag,
+    );
+    assert!(!s.is_held(&hash(1)));
+    assert!(s.next_dispatch().is_none(), "no retry queued");
 }
 
 #[test]
