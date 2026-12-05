@@ -54,7 +54,7 @@
 //! persisted LFB decides and removes the pool copy of every terminal sig.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
@@ -204,6 +204,7 @@ pub struct FinalizationContext {
     pub deploy_storage: Arc<KeyValueDeployStorage>,
     pub finalized_bond_cache: super::bond_cache::FinalizedBondCache,
     pub shard_conf: CasperShardConf,
+    pub effective_anchor: Arc<AtomicI64>,
 }
 
 impl FinalizationContext {
@@ -700,7 +701,7 @@ async fn adopt(
     let persisted = ctx
         .block_dag_storage
         .record_directly_finalized(new_lfb.hash.clone(), ft_value, |finalized| {
-            process_finalized(ctx, finalized.clone(), &new_lfb.hash)
+            process_finalized(ctx, dag, finalized.clone(), &new_lfb.hash)
         })
         .await;
     emit(EventKind::EffectReturn, Some(persisted.is_ok()));
@@ -715,21 +716,29 @@ async fn adopt(
 }
 
 /// The effects of newly finalized blocks: the runtime's block-index cache
-/// entry is dropped and `BlockFinalised` is published for each.
+/// entry is dropped for each, and `BlockFinalised` is published for each
+/// block above the effective anchor. Blocks at or below the anchor are
+/// settled history whose bodies may already be pruned, so no effect reads
+/// them.
 async fn process_finalized(
     ctx: &FinalizationContext,
+    dag: &block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation,
     finalized: HashSet<BlockHash>,
     directly_finalized: &BlockHash,
 ) -> Result<(), KvStoreError> {
     let started = std::time::Instant::now();
+    let effective_anchor = ctx.effective_anchor.load(Ordering::Acquire);
     for block_hash in &finalized {
+        ctx.runtime_manager.remove_block_index_cache(block_hash);
+        if dag.block_number_unsafe(block_hash)? <= effective_anchor {
+            continue;
+        }
         let block = ctx.block_store.get(block_hash)?.ok_or_else(|| {
             KvStoreError::KeyNotFound(format!(
                 "finalized block {} not present in store",
                 PrettyPrinter::build_string_bytes(block_hash)
             ))
         })?;
-        ctx.runtime_manager.remove_block_index_cache(block_hash);
         log_finalized_deploys(&block, block_hash == directly_finalized);
         ctx.event_publisher
             .publish(finalised_event(&block))
