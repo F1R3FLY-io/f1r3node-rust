@@ -100,3 +100,141 @@ impl ValidatorIdentity {
         Some(Self::new(&private_key))
     }
 }
+
+#[cfg(test)]
+mod golden_vectors {
+    use models::rust::casper::protocol::casper_message::{
+        Body, Bond, F1r3flyState, Header, Justification,
+    };
+    use prost::bytes::Bytes;
+
+    use super::*;
+    use crate::rust::validate::Validate;
+
+    const SECRET_KEY: &str = "a68a6e6cca30f81bd24a719f3145d20e8424bd7b396309b0708a16c7d8000b76";
+    const PUBLIC_KEY: &str = "04f700a417754b775d95421973bdbdadb2d23c8a5af46f1829b1431f5c136e549e8a0d61aa0c793f1a614f8e437711c7758473c6ceb0859ac7e9e07911ca66b5c4";
+
+    const BLOCK_HASH: &str = "493c7afe9c1aa50328b3168797168a6f15b1664ab1a537de58ce97261dc26ca7";
+    const BLOCK_SIGNATURE: &str = "3044022076f1c54bda880bd9e1de8b4fe36534f2793bb19e17522ba5b2ce4c2b4845659102207c1af6094e2aae8ac24cb202b29ad03cdfd6e8adb8b4c3ea878c4a076a9ec6dc";
+    const DATA_SIGNATURE: &str = "3045022100cafc304591e45a9e917811c5cbfb8994977093b68e9d800b6991865085dd479b02201919e9a1b2999daa216d1851e986c1248a9e6978b4f14daf735e7e36b65e022b";
+
+    fn identity() -> ValidatorIdentity {
+        ValidatorIdentity::from_hex(SECRET_KEY).expect("the secret key is valid")
+    }
+
+    fn unsigned_block() -> BlockMessage {
+        BlockMessage {
+            block_hash: Bytes::new(),
+            header: Header {
+                parents_hash_list: vec![Bytes::from(vec![0x11; 32])],
+                timestamp: 1_700_000_000_000,
+                version: 1,
+                extra_bytes: Bytes::new(),
+                chain_id: Bytes::new(),
+            },
+            body: Body {
+                state: F1r3flyState {
+                    pre_state_hash: Bytes::from(vec![0x22; 32]),
+                    post_state_hash: Bytes::from(vec![0x33; 32]),
+                    bonds: vec![Bond {
+                        validator: Bytes::from(vec![0x44; 65]),
+                        stake: 100.into(),
+                    }],
+                    block_number: 9,
+                },
+                deploys: vec![],
+                rejected_deploys: vec![],
+                system_deploys: vec![],
+                extra_bytes: Bytes::new(),
+                applied_from_scope: vec![],
+                merge_base: Bytes::new(),
+                v6: None,
+            },
+            justifications: vec![
+                Justification {
+                    validator: Bytes::from(vec![0x66; 65]),
+                    latest_block_hash: Bytes::from(vec![0x77; 32]),
+                },
+                Justification {
+                    validator: Bytes::from(vec![0x44; 65]),
+                    latest_block_hash: Bytes::from(vec![0x55; 32]),
+                },
+            ],
+            sender: Bytes::new(),
+            seq_num: 3,
+            sig: Bytes::new(),
+            sig_algorithm: String::new(),
+            shard_id: "root".to_string(),
+            extra_bytes: Bytes::new(),
+        }
+    }
+
+    #[test]
+    fn the_identity_is_unchanged() {
+        let identity = identity();
+        assert_eq!(hex::encode(&identity.public_key.bytes), PUBLIC_KEY);
+        assert_eq!(identity.signature_algorithm, "secp256k1");
+    }
+
+    #[test]
+    fn a_signed_block_is_unchanged() {
+        let block = identity().sign_block(&unsigned_block());
+        assert_eq!(block.sig_algorithm, "secp256k1");
+        assert_eq!(hex::encode(&block.sender), PUBLIC_KEY);
+        assert_eq!(hex::encode(&block.block_hash), BLOCK_HASH);
+        assert_eq!(hex::encode(&block.sig), BLOCK_SIGNATURE);
+        assert!(Validate::block_signature(&block));
+        assert!(Validate::block_hash_and_signature(&block).is_ok());
+    }
+
+    #[test]
+    fn the_fast_path_signs_the_same_block() {
+        let block = identity().sign_block_with_leaves(&unsigned_block(), &[]);
+        assert_eq!(hex::encode(&block.block_hash), BLOCK_HASH);
+        assert_eq!(hex::encode(&block.sig), BLOCK_SIGNATURE);
+    }
+
+    #[test]
+    fn a_data_signature_is_unchanged() {
+        let data = [0x5au8; 32];
+        let signature = identity().signature(&data);
+        assert_eq!(signature.algorithm, "secp256k1");
+        assert_eq!(hex::encode(&signature.public_key), PUBLIC_KEY);
+        assert_eq!(hex::encode(&signature.sig), DATA_SIGNATURE);
+        assert!(Validate::signature(&data.to_vec(), &signature));
+    }
+
+    #[test]
+    fn a_block_with_an_altered_signature_is_rejected() {
+        let mut block = identity().sign_block(&unsigned_block());
+        let mut sig = block.sig.to_vec();
+        let last = sig.len() - 1;
+        sig[last] ^= 1;
+        block.sig = Bytes::from(sig);
+        assert!(!Validate::block_signature(&block));
+    }
+
+    #[test]
+    fn block_signatures_accept_only_the_consensus_algorithms() {
+        let signed = identity().sign_block(&unsigned_block());
+        for name in ["secp256k1:eth", "secp256k1-eth", "ed25519", "", "SECP256K1"] {
+            let mut block = signed.clone();
+            block.sig_algorithm = name.to_string();
+            assert!(!Validate::block_signature(&block), "{name:?}");
+            assert!(
+                Validate::block_hash_and_signature(&block).is_err(),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn data_signatures_accept_only_the_consensus_algorithms() {
+        let data = [0x5au8; 32];
+        for name in ["secp256k1:eth", "secp256k1-eth", "ed25519", ""] {
+            let mut signature = identity().signature(&data);
+            signature.algorithm = name.to_string();
+            assert!(!Validate::signature(&data.to_vec(), &signature), "{name:?}");
+        }
+    }
+}
