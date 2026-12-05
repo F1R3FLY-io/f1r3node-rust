@@ -5216,7 +5216,7 @@ user_story: US-018
 branch: ci/depin-runner-provider
 pr_base_branch: dev
 created_at: 2026-10-27
-updated_at: 2026-10-27
+updated_at: 2026-12-04
 claimed_by: null
 claimed_at: null
 blocked_by:
@@ -5292,15 +5292,28 @@ tasks:
       - "A dispatched heavy run on BountyMesh labels completes, and the run summary shows the unit hostname and the provider"
 
   - id: TASK-031-4
-    title: "Automatic OCI fallback"
+    title: "Automatic BountyMesh fallback when the OCI quota is exceeded"
     status: pending
     priority: p2
     claimed_by: null
-    blocked_by: ["TASK-031-8"]
+    blocked_by: []
+    decision: "2026-12-04: the user chose one trigger for the fallback: an OCI launch that fails with LimitExceeded. The run does not track or estimate the remaining quota. A GitHub App is not necessary, because the launch job in _integration-pipeline.yml makes the decision."
+    notes:
+      - "2026-12-04: run 47441473967 of pull request #1253 failed at Launch Ephemeral Runners with OCI LimitExceeded. The integration jobs then stayed in the queue for run-<id> runners that did not start."
+      - "This task replaces the earlier trigger (no BountyMesh runner online, or a start timeout) with LimitExceeded. Each run tries OCI first. After a LimitExceeded failure, the run uses BountyMesh. Thus no state is kept between runs."
+      - "launch-runner.sh is in the system-integration repository. A distinct exit code for LimitExceeded is a change in that repository. Until that change is pinned, the launch step finds LimitExceeded in the launcher output."
+      - "Jobs get their runs-on labels when they start. The integration matrices therefore read the labels from an output of the launch job."
+      - "The fallback has an effect only for an architecture that has a registered BountyMesh runner (TASK-031-3). At this time that is arm64 on DGX Spark. The amd64 jobs need the planned BountyMesh CPU runners."
+      - "The concurrency limit of TASK-031-5 must apply before the fallback sends jobs to shared BountyMesh units."
     acceptance:
-      - "If no BountyMesh runner is online for the required labels, or the job does not start within a set time, the run uses OCI runners"
-      - "The run summary records the fallback, the failed provider, and the reason"
-      - "A script test covers the online, offline, and start-timeout cases"
+      - "The launch step identifies an OCI launch that fails with LimitExceeded, separately from other launch failures"
+      - "After a LimitExceeded failure, the launch job does not fail. It gives the BountyMesh runner labels for each affected architecture as a job output."
+      - "Each other launch failure fails the run, as before"
+      - "The integration matrices read their runs-on labels from the output of the launch job"
+      - "The existing tag step and end-of-run cleanup terminate the OCI VMs that OCI accepted before the LimitExceeded failure"
+      - "The run summary records the provider of each architecture and the reason for the fallback"
+      - "A script test covers a launch with no failure, a LimitExceeded failure, a partial launch with a LimitExceeded failure, and a different launch failure"
+      - "When TASK-031-3 is complete, a dispatched run with a LimitExceeded failure completes its arm64 jobs on BountyMesh runners. The run ID and head SHA are recorded in this task."
 
   - id: TASK-031-5
     title: "Cleanup and cost limits for BountyMesh runners"
