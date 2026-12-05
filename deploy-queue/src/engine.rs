@@ -21,6 +21,7 @@ use crate::store::{Batch, QueueStore, StoreError, PAYLOAD_BUDGET};
 
 const RETRY_FLOOR: Duration = Duration::from_secs(1);
 const RETRY_CEILING: Duration = Duration::from_secs(30);
+const FAILURE_SPACING: Duration = Duration::from_millis(250);
 /// Retry-After for a refusal made before the queue has timed a height.
 const UNTIMED_RETRY_SECS: u64 = 5;
 const NODE_UNAVAILABLE_RETRY_SECS: u64 = 5;
@@ -848,8 +849,8 @@ impl Engine {
             } => {
                 metrics::counter!("deploy_queue.node_retries").increment(1);
                 let backoff = match scope {
-                    RetryScope::Node => self.retry_delay,
-                    RetryScope::Deploy => *self.backoffs.get(&sig).unwrap_or(&RETRY_FLOOR),
+                    RetryScope::Global => self.retry_delay,
+                    RetryScope::Isolated => *self.backoffs.get(&sig).unwrap_or(&RETRY_FLOOR),
                 };
                 let delay = retry_after.map_or(backoff, |asked| asked.max(backoff));
                 tracing::warn!(
@@ -866,11 +867,11 @@ impl Engine {
                 });
                 self.place(&sig);
                 match scope {
-                    RetryScope::Node => {
+                    RetryScope::Global => {
                         self.retry_at = Some(Instant::now() + delay);
                         self.retry_delay = (self.retry_delay * 2).min(RETRY_CEILING);
                     }
-                    RetryScope::Deploy => {
+                    RetryScope::Isolated => {
                         let record = &self.records[&sig];
                         let chain = self.chain.as_ref().expect("deferred deploy has a chain");
                         let last = last_includable(record.valid_after, chain.shard.deploy_lifespan);
@@ -880,6 +881,11 @@ impl Engine {
                         self.deferred_at.insert(record.sequence, at);
                         self.backoffs
                             .insert(sig.clone(), (backoff * 2).min(RETRY_CEILING));
+                        let next_release = Instant::now() + FAILURE_SPACING;
+                        self.retry_at = Some(
+                            self.retry_at
+                                .map_or(next_release, |at| at.max(next_release)),
+                        );
                     }
                 }
             }

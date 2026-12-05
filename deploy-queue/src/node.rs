@@ -182,8 +182,8 @@ pub enum SubmitOutcome {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryScope {
-    Node,
-    Deploy,
+    Global,
+    Isolated,
 }
 
 #[derive(Clone)]
@@ -268,7 +268,7 @@ impl NodeHttp {
                 return SubmitOutcome::Retry {
                     reason: format!("node request failed: {}", e),
                     retry_after: None,
-                    scope: RetryScope::Node,
+                    scope: RetryScope::Global,
                 }
             }
         };
@@ -288,7 +288,7 @@ impl NodeHttp {
                 return SubmitOutcome::Retry {
                     reason: format!("node answered {} with an unreadable body: {}", status, e),
                     retry_after,
-                    scope: RetryScope::Node,
+                    scope: RetryScope::Global,
                 }
             }
         };
@@ -324,9 +324,9 @@ fn classify_submit(status: StatusCode, body: &str, retry_after: Option<Duration>
 
 fn retry_scope(status: StatusCode) -> RetryScope {
     if status == StatusCode::INTERNAL_SERVER_ERROR {
-        RetryScope::Deploy
+        RetryScope::Isolated
     } else {
-        RetryScope::Node
+        RetryScope::Global
     }
 }
 
@@ -375,7 +375,7 @@ mod tests {
         assert!(matches!(
             classify_submit(StatusCode::INTERNAL_SERVER_ERROR, "not json", None),
             SubmitOutcome::Retry {
-                scope: RetryScope::Deploy,
+                scope: RetryScope::Isolated,
                 ..
             }
         ));
@@ -386,7 +386,7 @@ mod tests {
                 None
             ),
             SubmitOutcome::Retry {
-                scope: RetryScope::Node,
+                scope: RetryScope::Global,
                 ..
             }
         ));
