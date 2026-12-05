@@ -927,6 +927,7 @@ async fn adopt(
                 OrderOutcome::Refused(refusal) => Some(CommitOutcome::Refused(refusal)),
             })
     } else {
+        let effective_anchor = ctx.effective_anchor.load(Ordering::Acquire);
         ctx.block_dag_storage
             .commit_lfb(new_lfb.hash.clone(), ft_value, |dag_now| {
                 validate_commit(
@@ -938,6 +939,14 @@ async fn adopt(
                     ftt,
                     alin,
                 )
+                .and_then(|()| {
+                    require_bodies_above_anchor(
+                        dag_now,
+                        &ctx.block_store,
+                        &new_lfb.hash,
+                        effective_anchor,
+                    )
+                })
             })
             .map(Some)
     };
@@ -997,6 +1006,42 @@ impl ALinPolicy {
             ALinPolicy::Alarm
         }
     }
+}
+
+fn require_bodies_above_anchor(
+    dag_now: &block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation,
+    block_store: &KeyValueBlockStore,
+    candidate: &BlockHash,
+    effective_anchor: i64,
+) -> Result<(), block_storage::rust::dag::finalization_commit::CommitRefusal> {
+    use block_storage::rust::dag::finalization_commit::CommitRefusal;
+    let finalizing = dag_now
+        .held_ancestors(candidate.clone(), |hash| {
+            dag_now.is_finalized(hash).map(|value| !value)
+        })
+        .map_err(|error| {
+            CommitRefusal::StateChanged(format!(
+                "cannot list the blocks the commit finalizes: {error}"
+            ))
+        })?;
+    for hash in &finalizing {
+        let number = dag_now.block_number_unsafe(hash).map_err(|error| {
+            CommitRefusal::StateChanged(format!("cannot read a finalized block height: {error}"))
+        })?;
+        if number <= effective_anchor {
+            continue;
+        }
+        let held = block_store.contains_key(hash).map_err(|error| {
+            CommitRefusal::StateChanged(format!("cannot read the block store: {error}"))
+        })?;
+        if !held {
+            return Err(CommitRefusal::StateChanged(format!(
+                "block {} at {number} is above the effective anchor {effective_anchor} and its body is not held",
+                PrettyPrinter::build_string_bytes(hash)
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub fn validate_commit(

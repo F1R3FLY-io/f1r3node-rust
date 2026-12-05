@@ -890,8 +890,8 @@ async fn a_slashed_validator_stays_out_of_the_floor_committee_after_an_epoch_cha
     assert!(
         bonds
             .iter()
-            .any(|bond| bond.validator == equivocator && bond.stake == 0.into()),
-        "the equivocator's bond stays 0 after the epoch change"
+            .all(|bond| bond.validator != equivocator || bond.stake == 0.into()),
+        "the equivocator has no bond above 0 after the epoch change"
     );
     let committee_after = floor_committee(runtime_manager, &epoch_state)
         .await
