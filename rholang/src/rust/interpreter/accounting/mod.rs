@@ -80,28 +80,44 @@ impl CostManager {
     }
 
     pub fn charge(&self, amount: Cost) -> Result<(), InterpreterError> {
-        let mut current_cost = timed_lock(Site::CostState, &self.state)
-            .map_err(|_| InterpreterError::SetupError("Failed to lock cost state".to_string()))?;
+        let record = rev_stack::seal::current();
+        let gated = match &record {
+            Some(record) => rev_stack::seal::meter().is_some_and(|meter| meter.gates(record)),
+            None => false,
+        };
+        let surface = match &record {
+            Some(record) if !gated => Some(comm_ledger::Surface::of(record)),
+            _ => None,
+        };
 
-        if current_cost.value < 0 {
-            return Err(InterpreterError::OutOfPhlogistonsError);
-        }
+        let exhausted = {
+            let mut current_cost = timed_lock(Site::CostState, &self.state).map_err(|_| {
+                InterpreterError::SetupError("Failed to lock cost state".to_string())
+            })?;
 
-        if let Some(record) = gated_record() {
-            drop(current_cost);
+            if current_cost.value < 0 {
+                return Err(InterpreterError::OutOfPhlogistonsError);
+            }
+
+            if gated {
+                None
+            } else {
+                // Use saturating arithmetic to prevent overflow when credits (negative
+                // charges) are applied to balances near i64::MAX (e.g., genesis deploys).
+                current_cost.value = current_cost.value.saturating_sub(amount.value);
+                Some(current_cost.value < 0)
+            }
+        };
+
+        let Some(exhausted) = exhausted else {
+            let record = record.expect("a gated charge has a seal record");
             return self.charge_gated(&record, amount, 0);
-        }
+        };
 
-        // Use saturating arithmetic to prevent overflow when credits (negative
-        // charges) are applied to balances near i64::MAX (e.g., genesis deploys).
-        current_cost.value = current_cost.value.saturating_sub(amount.value);
-        self.comms.on_work(
-            rev_stack::seal::current().map(|record| comm_ledger::Surface::of(&record)),
-            amount.value,
-        );
+        self.comms.on_work(surface, amount.value);
         self.push_log(amount);
 
-        if current_cost.value < 0 {
+        if exhausted {
             return Err(InterpreterError::OutOfPhlogistonsError);
         }
 

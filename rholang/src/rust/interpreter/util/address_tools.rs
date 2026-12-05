@@ -1,3 +1,7 @@
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, OnceLock};
+
 use crypto::rust::hash::blake2b256::{Blake2b256, HASH_LENGTH};
 use crypto::rust::hash::keccak256::Keccak256;
 use crypto::rust::public_key::PublicKey;
@@ -7,18 +11,60 @@ use prost::Message;
 use super::base58;
 
 // See rholang/src/main/scala/coop/rchain/rholang/interpreter/util/AddressTools.scala
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone)]
 pub struct Address {
     prefix: Vec<u8>,
     key_hash: Vec<u8>,
     checksum: Vec<u8>,
+    encoded: Arc<OnceLock<String>>,
 }
 
 impl Address {
-    pub fn to_base58(&self) -> String {
-        let payload: Vec<u8> = [&self.prefix[..], &self.key_hash[..]].concat();
-        let address: Vec<u8> = [&payload[..], &self.checksum[..]].concat();
-        base58::encode(&address)
+    fn new(prefix: Vec<u8>, key_hash: Vec<u8>, checksum: Vec<u8>) -> Self {
+        Address {
+            prefix,
+            key_hash,
+            checksum,
+            encoded: Arc::new(OnceLock::new()),
+        }
+    }
+
+    pub fn to_base58(&self) -> String { self.as_base58().to_string() }
+
+    pub fn as_base58(&self) -> &str {
+        self.encoded.get_or_init(|| {
+            let payload: Vec<u8> = [&self.prefix[..], &self.key_hash[..]].concat();
+            let address: Vec<u8> = [&payload[..], &self.checksum[..]].concat();
+            base58::encode(&address)
+        })
+    }
+}
+
+impl PartialEq for Address {
+    fn eq(&self, other: &Self) -> bool {
+        self.prefix == other.prefix
+            && self.key_hash == other.key_hash
+            && self.checksum == other.checksum
+    }
+}
+
+impl Eq for Address {}
+
+impl Hash for Address {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.prefix.hash(state);
+        self.key_hash.hash(state);
+        self.checksum.hash(state);
+    }
+}
+
+impl fmt::Debug for Address {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Address")
+            .field("prefix", &self.prefix)
+            .field("key_hash", &self.key_hash)
+            .field("checksum", &self.checksum)
+            .finish()
     }
 }
 
@@ -68,11 +114,11 @@ impl AddressTools {
 
             let payload = [&self.prefix[..], &key_hash[..]].concat();
 
-            Some(Address {
-                prefix: self.prefix.clone(),
-                key_hash: key_hash.to_vec(),
-                checksum: self.compute_checksum(&payload),
-            })
+            Some(Address::new(
+                self.prefix.clone(),
+                key_hash.to_vec(),
+                self.compute_checksum(&payload),
+            ))
         } else {
             None
         }
@@ -82,11 +128,11 @@ impl AddressTools {
         let key_hash = Keccak256::hash(gprivate.encode_to_vec());
         let payload = [&self.prefix[..], &key_hash[..]].concat();
 
-        Address {
-            prefix: self.prefix.clone(),
-            key_hash: key_hash.to_vec(),
-            checksum: self.compute_checksum(&payload),
-        }
+        Address::new(
+            self.prefix.clone(),
+            key_hash.to_vec(),
+            self.compute_checksum(&payload),
+        )
     }
 
     pub fn parse(&self, address: &str) -> Result<Address, String> {
@@ -118,10 +164,10 @@ impl AddressTools {
             return Err("Invalid prefix".to_string());
         }
 
-        Ok(Address {
-            prefix: self.prefix.clone(),
-            key_hash: key_hash.to_vec(),
-            checksum: checksum.to_vec(),
-        })
+        Ok(Address::new(
+            self.prefix.clone(),
+            key_hash.to_vec(),
+            checksum.to_vec(),
+        ))
     }
 }
