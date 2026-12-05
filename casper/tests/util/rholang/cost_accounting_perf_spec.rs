@@ -1115,7 +1115,6 @@ async fn measure_block_replay_cost() {
             let fd_trie_ns = get_counter_value(snapshotter, "history.fetch_data.target_history_read_ns");
             let fd_leaf_ns = get_counter_value(snapshotter, "history.fetch_data.leaf_store_get_ns");
             let fd_deser_ns = get_counter_value(snapshotter, "history.fetch_data.bincode_deserialize_ns");
-            let fd_legacy = get_counter_value(snapshotter, "history.fetch_data.legacy_fallback_fired");
 
             println!("--- Cold Path: history.fetch_data (LMDB / radix trie) ---");
             println!("  fetch_data: {} calls, total {:.1}ms ({:.0} ns/call)",
@@ -1127,7 +1126,6 @@ async fn measure_block_replay_cost() {
                 to_ms(fd_leaf_ns), pct_of(fd_leaf_ns, fd_total_ns));
             println!("    bincode_deserialize:              {:.1}ms ({:.1}% of fetch)",
                 to_ms(fd_deser_ns), pct_of(fd_deser_ns, fd_total_ns));
-            println!("    legacy_fallback fired: {}", fd_legacy);
             println!("================================================================\n");
         },
     )

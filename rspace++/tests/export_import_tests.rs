@@ -424,9 +424,6 @@ async fn export_with_an_unknown_or_malformed_start_path_returns_an_error() {
     }
 }
 
-// Issue #787: a node that restored its state through state sync must serve
-// that state whole. The importer writes data items under the raw hash, and
-// a checkpoint writes them under the bincode-serialized hash.
 #[tokio::test]
 async fn imported_state_exports_its_data_items() {
     let (space1, exporter1, _, _, exporter2, importer2) = test_setup().await;

@@ -503,6 +503,7 @@ pub async fn hash_set_casper(
         ),
         deploy_storage: Arc::new(deploy_storage),
         shard_conf: casper_shard_conf,
+        effective_anchor: effective_anchor.clone(),
     };
     Ok(MultiParentCasperImpl {
         observer: finalization.observer.clone(),
