@@ -8,13 +8,18 @@
 //!
 //! The module also holds the types that the steps share, and the four guards of a list fire:
 //! `list_pairs`, `members_admit`, `member_failures` and [`retire_list_members`]. The guards are
-//! functions and not steps, so a kind cannot weaken them.
+//! functions and not steps, so a kind cannot weaken them. Added by decision 148: the module holds
+//! the functions of the data of a list too: [`payload_value`], [`list_of`] and [`list_data`].
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
-use models::rhoapi::{BindPattern, CostAuthority, ListParWithRandom, Par, TaggedContinuation};
+use models::rhoapi::expr::ExprInstance;
+use models::rhoapi::{
+    BindPattern, CostAuthority, EList, Expr, ListParWithRandom, Par, TaggedContinuation,
+};
+use models::rust::utils::union;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::rspace_interface::RSpaceOperationSource;
 use rspace_plus_plus::rspace::space_store_handle::{RowItemRule, SpaceTxnError};
@@ -120,9 +125,10 @@ impl ListFire {
 }
 
 /// Added by decision 138: the steps of the query window of a discipline. The join engine calls
-/// them through `Discipline::Window` for a discipline with `JoinWindow::Query`. Each step is
-/// required, because `Discipline` cannot require a group of functions from one kind alone
-/// (decision 134).
+/// them through `Discipline::Window` for a discipline with `JoinWindow::Query`. A step without a
+/// default body is required, because `Discipline` cannot require a group of functions from one
+/// kind alone (decision 134). Changed by decision 148: the steps `policy_of_query` and
+/// `list_offer` have a default body, which follows from the neutral record format.
 pub trait QueryWindow {
     /// The params of a space of the window. The engine reads them once from the config of the
     /// space.
@@ -164,10 +170,30 @@ pub trait QueryWindow {
     /// True for a list-mode query.
     fn is_list_query(query: &QueryParams) -> bool;
 
-    /// The waiter policy of a receive with the query `query`.
-    fn policy_of_query(query: Option<&QueryParams>) -> WaiterPolicy;
+    /// The waiter policy of a receive with the query `query`: the policy that a parked waiter
+    /// keeps. Added by decision 148: the default keeps the map of the named params, with the
+    /// first positional value under [`POSITIONAL_QUERY_KEY`]. A receive without a query, or with
+    /// an empty one, has no policy. The default keeps only the first positional value, so a kind
+    /// with the default refuses a longer query in `Discipline::check_values`. A kind with another
+    /// policy format writes the step itself.
+    fn policy_of_query(query: Option<&QueryParams>) -> WaiterPolicy {
+        let Some(query) = query else {
+            return WaiterPolicy::None;
+        };
+        let mut map = query.named.clone();
+        if let Some(value) = query.payload.first() {
+            map.insert(POSITIONAL_QUERY_KEY.to_string(), value.clone());
+        }
+        match map.is_empty() {
+            true => WaiterPolicy::None,
+            false => WaiterPolicy::Query(Box::new(map)),
+        }
+    }
 
     /// The checked query of the waiter policy `policy`, or `None` for a policy without a query.
+    /// Changed by decision 148: the join engine calls this step for the query of each bind before
+    /// a waiter parks. So the step is the value check of a query, and a refused value fails the
+    /// operation before any staging of its waiter.
     fn policy_query(
         cfg: &Self::Config,
         policy: &WaiterPolicy,
@@ -214,6 +240,18 @@ pub trait QueryWindow {
 
     /// The list that the element in flight `flight` completes for a list-mode waiter, or `None`,
     /// over the store view `view`.
+    ///
+    /// OFFER-LIST: the list-mode waiter `W` with the query `query`, the length `k` and the
+    /// pattern `pattern` against the element `x` (`flight`) on `channel`. `L(W, R + x)` is the
+    /// list of `W` over the stored records `R` and `x`. The step gives that list only when `x` is
+    /// in the list and the pattern binds the list. The step checks only the binding, not the
+    /// guard.
+    ///
+    /// The members are in list order, with `None` at the place of the element (decision 124,
+    /// plan v4 C7.9, ruling RADD 1.7). So the item test of each member (C4v2 B.4) reads the
+    /// element at its place. [`ListFire::into_stored`] gives the stored members without that
+    /// place. Added by decision 148: the default is the list of `list_selection` with the element
+    /// in flight, kept only when the list holds that element.
     fn list_offer<V: StoreView>(
         view: &mut V,
         cfg: &Self::Config,
@@ -222,7 +260,16 @@ pub trait QueryWindow {
         pattern: &BindPattern,
         channel: &Par,
         flight: &Flight<'_, Self::Key>,
-    ) -> Result<Option<ListFire>, SpaceError>;
+    ) -> Result<Option<ListFire>, SpaceError> {
+        let Some(fire) = Self::list_selection(view, cfg, query, k, pattern, channel, Some(flight))?
+        else {
+            return Ok(None);
+        };
+        if !fire.members.iter().any(Option::is_none) {
+            return Ok(None);
+        }
+        Ok(Some(fire))
+    }
 }
 
 /// Added by decision 138: the window of a discipline without the query window. Each associated
@@ -448,4 +495,89 @@ pub fn retire_list_members<D: Discipline>(
         retired = true;
     }
     Ok(retired)
+}
+
+/// The value of a payload: the datum of a send of one datum, or the list of the data of a send
+/// of several. Changed by decision 148: the function is shared and public.
+pub fn payload_value(payload: &ListParWithRandom) -> Par {
+    match payload.pars.as_slice() {
+        [single] => single.clone(),
+        many => list_of(many.to_vec()),
+    }
+}
+
+/// The list of `values` with the bit sets of the normalizer, as the records of a space build their
+/// lists. The sets are the union of the `locally_free` sets and the disjunction of the
+/// `connective_used` flags of the elements. Changed by decision 148: the function is shared and
+/// public.
+pub fn list_of(values: Vec<Par>) -> Par {
+    let mut locally_free: Vec<u8> = Vec::new();
+    let mut connective_used = false;
+    for value in &values {
+        if !value.locally_free.is_empty() {
+            locally_free = union(locally_free, value.locally_free.clone());
+        }
+        connective_used = connective_used || value.connective_used;
+    }
+    let mut exprs = Vec::<Expr>::with_capacity(1);
+    exprs.push(Expr {
+        expr_instance: Some(ExprInstance::EListBody(EList {
+            ps: values,
+            locally_free: locally_free.clone(),
+            connective_used,
+            remainder: None,
+        })),
+    });
+    Par {
+        exprs,
+        locally_free,
+        connective_used,
+        ..Par::default()
+    }
+}
+
+/// The data of one value `value`: a list of one `Par`. Changed by decision 148: the function is
+/// shared.
+pub(crate) fn one_value(value: Par) -> Vec<Par> {
+    let mut pars = Vec::<Par>::with_capacity(1);
+    pars.push(value);
+    pars
+}
+
+/// Added by decision 148: the data that a list-mode bind sees: ONE value, the list of the values
+/// of `members` in delivery order. `payload` gives the payload of a member. `value` gives the
+/// value that the list delivers for a member, from the value of its payload
+/// ([`payload_value`]). A kind that adds nothing to a value returns the given value.
+///
+/// More members merge the random states of their payloads in delivery order with
+/// `Blake2b512Random::merge`, and one member keeps its own (arbitration A11). A list without a
+/// member is an error. The list owns no cost authority and no cost stack.
+pub fn list_data<M>(
+    members: &[M],
+    payload: impl Fn(&M) -> &ListParWithRandom,
+    mut value: impl FnMut(&M, Par) -> Result<Par, SpaceError>,
+) -> Result<ListParWithRandom, SpaceError> {
+    let random_state = match members {
+        [] => return Err(SpaceError::Inconsistent("a list has no member")),
+        [single] => payload(single).random_state.clone(),
+        _ => {
+            let mut randoms = Vec::<Blake2b512Random>::with_capacity(members.len());
+            for member in members {
+                let random = Blake2b512Random::from_bytes(&payload(member).random_state);
+                randoms.push(random);
+            }
+            let merged = Blake2b512Random::merge(randoms);
+            merged.to_bytes()
+        }
+    };
+    let mut values = Vec::<Par>::with_capacity(members.len());
+    for member in members {
+        values.push(value(member, payload_value(payload(member)))?);
+    }
+    Ok(ListParWithRandom {
+        pars: one_value(list_of(values)),
+        random_state,
+        cost_authority: None,
+        cost_stack: None,
+    })
 }

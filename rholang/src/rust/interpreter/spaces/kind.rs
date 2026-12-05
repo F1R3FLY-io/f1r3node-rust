@@ -23,6 +23,8 @@
 //! - The query window (decision 138): `Discipline::Window` with a [`QueryWindow`], or
 //!   [`NoQueryWindow`] for a kind without one. `Discipline::ENGINE_ROUTE` (decision 142) routes
 //!   each operation of the kind to the join engine.
+//! - The data of a list-mode bind (decision 148): [`list_data`], with [`payload_value`] and
+//!   [`list_of`].
 //!
 //! The module holds the traits and the registry types of a declaration. It also holds each
 //! public type of this crate that the signatures of these traits and registry types name. It
@@ -39,8 +41,8 @@ pub use super::agent::{
 };
 pub use super::disciplines::lanes::{Lane, Level};
 pub use super::disciplines::query::{
-    Eligible, EligibleOrder, Flight, ListFire, Mode, NoQueryWindow, QueryWindow,
-    POSITIONAL_QUERY_KEY,
+    list_data, list_of, payload_value, Eligible, EligibleOrder, Flight, ListFire, Mode,
+    NoQueryWindow, QueryWindow, POSITIONAL_QUERY_KEY,
 };
 pub use super::errors::SpaceError;
 pub use super::factory::defaults::{ParamCheck, ParamRule};

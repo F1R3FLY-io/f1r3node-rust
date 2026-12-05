@@ -4401,7 +4401,18 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             };
             // A query bind keeps its query in its slot (P6, design v3 4.6).
             let policy = match self.source.shape() {
-                JoinWindow::Query => Win::<Src>::policy_of_query(bind.query.as_ref()),
+                JoinWindow::Query => {
+                    let policy = Win::<Src>::policy_of_query(bind.query.as_ref());
+                    // Added by decision 148: the engine reads the query of each bind before the
+                    // waiter parks, as the lanes window reads its lane. A waiter with a query
+                    // that the window refuses would fail each later operation on its collections.
+                    let cfg = self
+                        .query_config
+                        .as_ref()
+                        .ok_or(SpaceError::Inconsistent(BIND_OUTSIDE_WINDOW))?;
+                    Win::<Src>::policy_query(cfg, &policy)?;
+                    policy
+                }
                 JoinWindow::Head | JoinWindow::Lanes | JoinWindow::Scan | JoinWindow::Classes => {
                     WaiterPolicy::of_level(lane.and_then(Lane::slot))
                 }
@@ -6280,6 +6291,8 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         // E3-a (CR-7).
         let source = Consume::create(&w.group, &w.patterns, &w.continuation, w.persist);
         // P6 (decision 66): a list-mode receive binds one list from the records of its one bind.
+        // Added by decision 148: this read also checks the query values of a waiter with one
+        // bind, so the read must stay before the park.
         if let Some((query, k)) = self.list_waiter(&w.slots)? {
             return self.receive_list(cx, w, &query, k, &source);
         }

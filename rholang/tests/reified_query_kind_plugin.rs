@@ -4,7 +4,9 @@
 //!
 //! The kind is the evidence that a new kind of reified space needs no planner code and no edit
 //! of a shared file. It gives the constants and the three required functions of `Discipline`,
-//! and the steps of `QueryWindow`. It writes no plan. `ENGINE_ROUTE` (decision 142) routes each
+//! and 12 steps of `QueryWindow`. Changed by decision 148: the steps `policy_of_query` and
+//! `list_offer` take the default bodies of the trait. The shared `list_data` of the prelude
+//! builds the data of a list. The kind writes no plan. `ENGINE_ROUTE` (decision 142) routes each
 //! of its operations to the join engine. The declaration takes the names of this crate from the
 //! prelude `spaces::kind`, and the store from the module of the HashMap store.
 //!
@@ -27,7 +29,7 @@
 //!
 //! | Scenario | Tests |
 //! |---|---|
-//! | 1. A single-mode query, without and with a waiting join | `a_single_query_takes_the_nearest_record_of_its_range`, `a_single_query_selects_the_same_records_beside_a_waiting_join`, `a_query_selects_no_record_without_a_key`, `a_query_with_a_refused_value_fails_before_any_staging` |
+//! | 1. A single-mode query, without and with a waiting join | `a_single_query_takes_the_nearest_record_of_its_range`, `a_single_query_selects_the_same_records_beside_a_waiting_join`, `a_query_selects_no_record_without_a_key`, `a_query_with_a_refused_value_fails_before_any_staging`, `a_join_with_a_refused_query_value_parks_no_waiter` |
 //! | 2. A list-mode query that retires its members | `a_list_query_retires_its_members`, `a_send_that_completes_the_list_fires_a_parked_list_query`, `a_take_that_changes_the_list_fires_a_parked_list_query` |
 //! | 3. A parked query that a later send fires | `a_parked_query_keeps_its_policy_and_a_later_send_fires_it` |
 //! | 4. A join with one query bind, and no list bind in a join | `a_join_takes_one_query_bind`, `a_list_bind_in_a_join_is_refused`, `the_block_join_binds_a_query_over_the_stored_state` |
@@ -45,21 +47,21 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use linkme::distributed_slice;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{BindPattern, Expr, ListParWithRandom, Par};
 use models::rust::reified::validation::{K_KEY, RESULTS_ALL, RESULTS_KEY};
 use models::rust::space_factory_urn::SpaceQualifier;
-use models::rust::utils::{new_elist_par, new_gint_par, new_gstring_par, union};
+use models::rust::utils::{new_gint_par, new_gstring_par};
 use rholang::rust::interpreter::accounting::{NativeOperationRecord, NativeOperationSource};
+use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::spaces::disciplines::query::NO_QUERY_WINDOW;
 use rholang::rust::interpreter::spaces::kind::{
-    CommitCapture, CommitEffect, Discipline, Eligible, EligibleOrder, Family, Flight, GenericSpace,
-    InterpreterError, JoinWindow, KindHandler, ListFire, Mode, NativeSpace, NoQueryWindow, Ordered,
-    ParDatum, ParSpaceReceipt, ParamCheck, ParamRule, QueryParams, QueryWindow, ReifiedRuntime,
-    ServiceFailure, Side, SpaceConfig, SpaceError, SpaceKind, SpaceProcess, StoreView,
-    SystemChannel, WaiterPolicy, POSITIONAL_QUERY_KEY, SPACE_KINDS,
+    list_data, CommitCapture, CommitEffect, Discipline, Eligible, EligibleOrder, Family, Flight,
+    GenericSpace, InterpreterError, JoinWindow, KindHandler, ListFire, Mode, NativeSpace,
+    NoQueryWindow, Ordered, ParDatum, ParSpaceReceipt, ParamCheck, ParamRule, QueryParams,
+    QueryWindow, ReifiedRuntime, ServiceFailure, Side, SpaceConfig, SpaceError, SpaceKind,
+    SpaceProcess, StoreView, SystemChannel, WaiterPolicy, POSITIONAL_QUERY_KEY, SPACE_KINDS,
 };
 use rholang::rust::interpreter::spaces::outer::hashmap::HashMapOuter;
 use rholang::rust::interpreter::spaces::record::{
@@ -317,13 +319,13 @@ impl Discipline for PlugRange {
         Err(SpaceError::Inconsistent(NO_HEAD_ORDER))
     }
 
-    /// Checks the query of a receive before any staging. A query takes at most one point, and
-    /// its named params pass the check of the window. The engine can park a join before it reads
-    /// the query of each bind, so the kind refuses a bad query here. The function checks values
-    /// and writes no plan.
+    /// Checks the shape of the query of a receive before any staging: a query takes at most one
+    /// point. Changed by decision 148: the engine reads the values of each query before a waiter
+    /// parks (`QueryWindow::policy_query`). The default policy keeps only the first positional
+    /// value, so the kind checks the count here. The function writes no plan.
     fn check_values(
         &self,
-        config: &SpaceConfig,
+        _config: &SpaceConfig,
         _params: &BTreeMap<String, Par>,
         query: Option<&QueryParams>,
     ) -> Result<(), SpaceError> {
@@ -331,11 +333,7 @@ impl Discipline for PlugRange {
             return Ok(());
         };
         match query.payload.as_slice() {
-            [] | [_] => {
-                let cfg = <Self as QueryWindow>::config(config)?;
-                let policy = <Self as QueryWindow>::policy_of_query(Some(query));
-                <Self as QueryWindow>::policy_query(&cfg, &policy).map(|_| ())
-            }
+            [] | [_] => Ok(()),
             _ => Err(SpaceError::PositionalParamsUnsupported),
         }
     }
@@ -437,62 +435,10 @@ impl RangeQuery {
     }
 }
 
-/// The list of `values` with the bit sets of the normalizer. The sets are the union of the
-/// `locally_free` sets and the disjunction of the `connective_used` flags of the elements.
-fn list_of(values: Vec<Par>) -> Par {
-    let mut locally_free: Vec<u8> = Vec::new();
-    let mut connective_used = false;
-    for value in &values {
-        locally_free = union(locally_free, value.locally_free.clone());
-        connective_used = connective_used || value.connective_used;
-    }
-    new_elist_par(
-        values,
-        locally_free.clone(),
-        connective_used,
-        None,
-        locally_free,
-        connective_used,
-    )
-}
-
-/// The value of the payload `payload`: the datum of a send of one datum, or the list of the data
-/// of a send of several.
-fn payload_value(payload: &ListParWithRandom) -> Par {
-    match payload.pars.as_slice() {
-        [single] => single.clone(),
-        many => list_of(many.to_vec()),
-    }
-}
-
-/// The data that a list-mode bind binds: ONE value, the list of the values of `payloads` in
-/// delivery order. Its random state merges the random states of the members in delivery order,
-/// and one member keeps its own. The list owns no cost authority and no cost stack.
-fn list_data(payloads: &[ListParWithRandom]) -> Result<ListParWithRandom, SpaceError> {
-    let random_state = match payloads {
-        [] => return Err(SpaceError::Inconsistent("a list has no member")),
-        [single] => single.random_state.clone(),
-        many => {
-            let mut randoms = Vec::<Blake2b512Random>::with_capacity(many.len());
-            randoms.extend(
-                many.iter()
-                    .map(|payload| Blake2b512Random::from_bytes(&payload.random_state)),
-            );
-            Blake2b512Random::merge(randoms).to_bytes()
-        }
-    };
-    let mut values = Vec::<Par>::with_capacity(payloads.len());
-    values.extend(payloads.iter().map(payload_value));
-    Ok(ListParWithRandom {
-        pars: vec![list_of(values)],
-        random_state,
-        cost_authority: None,
-        cost_stack: None,
-    })
-}
-
 /// Added by decision 138 (proof kind): the steps of the query window of the kind. The join
-/// engine calls them for each operation, because the kind takes the engine route.
+/// engine calls them for each operation, because the kind takes the engine route. Changed by
+/// decision 148: the kind writes 12 steps. The steps `policy_of_query` and `list_offer` take the
+/// default bodies of the trait.
 impl QueryWindow for PlugRange {
     type Config = RangeConfig;
     type Key = i64;
@@ -528,22 +474,6 @@ impl QueryWindow for PlugRange {
 
     fn is_list_query(query: &QueryParams) -> bool {
         query.named.contains_key(K_KEY) || query.named.contains_key(RESULTS_KEY)
-    }
-
-    /// The policy that a parked waiter keeps: the map of the named params, with the point under
-    /// `q`. A receive without a query has no policy.
-    fn policy_of_query(query: Option<&QueryParams>) -> WaiterPolicy {
-        let Some(query) = query else {
-            return WaiterPolicy::None;
-        };
-        let mut map = query.named.clone();
-        if let Some(point) = query.payload.first() {
-            map.insert(POSITIONAL_QUERY_KEY.to_string(), point.clone());
-        }
-        match map.is_empty() {
-            true => WaiterPolicy::None,
-            false => WaiterPolicy::Query(Box::new(map)),
-        }
     }
 
     fn policy_query(
@@ -631,7 +561,8 @@ impl QueryWindow for PlugRange {
 
     /// The list of the first `min(k, n)` eligible records in canonical selection order, as one
     /// list value that `pattern` binds. An empty list and a list that the pattern refuses give
-    /// `None`. A member is `None` at the place of the element in flight.
+    /// `None`. A member is `None` at the place of the element in flight. Changed by decision 148:
+    /// the shared `list_data` builds the list value, and the kind adds nothing to a value.
     fn list_selection<V: StoreView>(
         view: &mut V,
         cfg: &RangeConfig,
@@ -672,27 +603,12 @@ impl QueryWindow for PlugRange {
         match payloads.is_empty() {
             true => Ok(None),
             false => {
-                let data = list_data(&payloads)?;
+                let data = list_data(&payloads, |payload| payload, |_, value| Ok(value))?;
                 Ok(view
                     .bind(pattern, &data)
                     .map(|matched| ListFire { matched, members }))
             }
         }
-    }
-
-    /// The list of `list_selection` with the element in flight. A list that does not hold the
-    /// element gives `None`.
-    fn list_offer<V: StoreView>(
-        view: &mut V,
-        cfg: &RangeConfig,
-        query: &RangeQuery,
-        k: Option<usize>,
-        pattern: &BindPattern,
-        channel: &Par,
-        flight: &Flight<'_, i64>,
-    ) -> Result<Option<ListFire>, SpaceError> {
-        let fire = Self::list_selection(view, cfg, query, k, pattern, channel, Some(flight))?;
-        Ok(fire.filter(|fire| fire.members.iter().any(Option::is_none)))
     }
 }
 
@@ -1111,10 +1027,11 @@ async fn a_query_selects_no_record_without_a_key() {
     assert_eq!(session.records(space.space, &space.a).await.len(), 1);
 }
 
-/// Scenario 1, the value check of a query (`Discipline::check_values`). A point or a bound that
-/// is no integer fails with `InvalidParam` of its key, and two points fail with
-/// `PositionalParamsUnsupported`. The check also refuses a bad query in a bind of a join, which
-/// the engine would park otherwise. The failed deploy parks no waiter.
+/// Scenario 1, the value check of a query. Changed by decision 148: the engine reads the values
+/// of each query before a waiter parks (`QueryWindow::policy_query`). So a point or a bound that
+/// is no integer fails with `InvalidParam` of its key, also in a bind of a join. The kind checks
+/// the count of the points (`Discipline::check_values`), so two points fail with
+/// `PositionalParamsUnsupported`. The failed deploy parks no waiter.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_query_with_a_refused_value_fails_before_any_staging() {
     let (mut session, space) = range_session().await;
@@ -1162,6 +1079,68 @@ async fn a_query_with_a_refused_value_fails_before_any_staging() {
             assert!(session.waiters(&data).await.is_empty(), "{shape}");
         }
     }
+}
+
+/// Added by decision 148: scenario 1, a refused query value in a bind of a join. The engine reads
+/// the query of each bind of a join before the waiter parks (`QueryWindow::policy_query`). A bad
+/// bound fails the deploy with `InvalidParam` of its key, in the first bind and in the second
+/// bind. The two binds are the two positions of the group. No waiter parks, and no collection of
+/// the join holds a join group. A send on `a` and a send on `b` then succeed, and each one
+/// stores its record.
+///
+/// Without this read, the search reads the query of a position only when the search reaches that
+/// position. So a join with a bad query can park, and each later send on its collections then
+/// fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_join_with_a_refused_query_value_parks_no_waiter() {
+    let (mut session, space) = range_session().await;
+    let invalid = |key: &str| SpaceError::InvalidParam {
+        key: key.to_string(),
+    };
+    let none = Injections::new();
+    for (receive, shape, error) in [
+        (
+            r#"for (@x <- a ~ (; hi="high") & @y <- b) { Nil }"#,
+            "first bind",
+            invalid(HI_KEY),
+        ),
+        (
+            r#"for (@x <- a & @y <- b ~ (; lo="low")) { Nil }"#,
+            "second bind",
+            invalid(LO_KEY),
+        ),
+    ] {
+        let deploy = session
+            .fail_with(
+                &with_space(receive),
+                &format!("rrs-range-join-refused {shape}"),
+                &none,
+                &[error.code()],
+            )
+            .await;
+        assert_eq!(
+            deploy.result.errors,
+            [InterpreterError::from(error)],
+            "{shape}"
+        );
+        for name in [&space.a, &space.b] {
+            let data = data_channel(space.space, name);
+            assert!(session.waiters(&data).await.is_empty(), "{shape}");
+            assert!(
+                session.play.get_joins(data).await.is_empty(),
+                "{shape}: no join group holds the collection"
+            );
+        }
+    }
+    session
+        .run(&with_space("a!(4)"), "rrs-range-join-refused send a")
+        .await;
+    assert_eq!(stored_keys(&session, &space, &space.a).await, [4]);
+    session
+        .run(&with_space("b!(6)"), "rrs-range-join-refused send b")
+        .await;
+    assert_eq!(stored_keys(&session, &space, &space.a).await, [4]);
+    assert_eq!(stored_keys(&session, &space, &space.b).await, [6]);
 }
 
 // ─── Scenario 2: a list-mode query ─────────────────────────────────────────────────────────────

@@ -15,10 +15,12 @@
 //! (decision 43).
 //!
 //! This module holds every VectorDB rule. The driver of this module runs the operations of a
-//! collection without a join group, and the join engine (`spaces::join`) runs the others with
-//! the same functions: [`vdb_config`], [`query_of`], [`policy_of_query`], [`policy_query`],
-//! [`vdb_record`], [`eligible`], [`flight_eligibility`], [`single_data`], [`list_data`],
-//! [`list_selection`], [`list_offer`], [`retire_list_members`] and [`lift_record`].
+//! collection without a join group, and the join engine (`spaces::join`) runs the others. Both run
+//! the same functions: [`vdb_config`], [`query_of`], [`policy_query`], [`vdb_record`],
+//! [`eligible`], [`flight_eligibility`], [`single_data`], [`list_data`], [`list_selection`],
+//! [`retire_list_members`] and [`lift_record`]. Changed by decision 148: both also run the steps
+//! [`QueryWindow::policy_of_query`] and [`QueryWindow::list_offer`], the default steps of the
+//! trait.
 //!
 //! **Records (design v3 4.3).** A datum record keeps envelope version 1 and fills the embedding
 //! slot: the `embedding` param of the send, or else the payload itself when it is exactly one
@@ -123,7 +125,6 @@ use models::rust::reified::validation::{
 // Added by decision 145 (registry seams): the constructor qualifier that the creation rule
 // checks.
 use models::rust::space_factory_urn::SpaceQualifier;
-use models::rust::utils::union;
 use num_traits::{One, Signed};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::internal::Datum;
@@ -140,7 +141,11 @@ use rspace_plus_plus::rspace::trace::event::{Consume, Produce};
 use serde::Serialize;
 
 // Added by decision 138: the trait of the query window and the shared guards of a list fire.
-use super::query::{list_pairs, member_failures, members_admit, retire_list_members, QueryWindow};
+// Changed by decision 148: the shared functions of the value of a list too.
+use super::query::{
+    list_of, list_pairs, member_failures, members_admit, one_value, payload_value,
+    retire_list_members, QueryWindow,
+};
 use super::queue::QueueDiscipline;
 // Added by decision 124 (plan v4 C7.9, ruling B-1): the shared parts of the kind searches.
 use super::scan::{commit_error, source_positions, RetireRows};
@@ -429,7 +434,8 @@ impl Discipline for VectorDbDiscipline {
 /// one calls the function of this module with the same arguments. Changed by decision 138: the
 /// window is the query window, and its steps are the trait `QueryWindow`. The steps `record_ord`
 /// and `mode` are new. They read the envelope of a record and the mode of a query for the join
-/// engine, which names neither.
+/// engine, which names neither. Changed by decision 148: the steps `policy_of_query` and
+/// `list_offer` take the default bodies of the trait.
 impl QueryWindow for VectorDbDiscipline {
     type Config = VdbConfig;
     type Key = ExactVector;
@@ -462,8 +468,6 @@ impl QueryWindow for VectorDbDiscipline {
     }
 
     fn is_list_query(query: &QueryParams) -> bool { self::is_list_query(query) }
-
-    fn policy_of_query(query: Option<&QueryParams>) -> WaiterPolicy { self::policy_of_query(query) }
 
     fn policy_query(
         cfg: &VdbConfig,
@@ -510,18 +514,6 @@ impl QueryWindow for VectorDbDiscipline {
         flight: Option<&Flight<'_>>,
     ) -> Result<Option<ListFire>, SpaceError> {
         self::list_selection(view, cfg, query, k, pattern, channel, flight)
-    }
-
-    fn list_offer<V: StoreView>(
-        view: &mut V,
-        cfg: &VdbConfig,
-        query: &VdbQuery,
-        k: Option<usize>,
-        pattern: &BindPattern,
-        channel: &Par,
-        flight: &Flight<'_>,
-    ) -> Result<Option<ListFire>, SpaceError> {
-        self::list_offer(view, cfg, query, k, pattern, channel, flight)
     }
 }
 
@@ -760,22 +752,6 @@ fn holds_id(ids: &[[u8; ID_LEN]], hash: &Blake2b256Hash) -> bool {
         .is_ok()
 }
 
-/// The policy that a parked waiter with the query `query` keeps: the map of its named params,
-/// with the query vector under `q`, or `None` without a query.
-pub fn policy_of_query(query: Option<&QueryParams>) -> WaiterPolicy {
-    let Some(query) = query else {
-        return WaiterPolicy::None;
-    };
-    let mut map = query.named.clone();
-    if let Some(vector) = query.payload.first() {
-        map.insert(QUERY_VECTOR_KEY.to_string(), vector.clone());
-    }
-    match map.is_empty() {
-        true => WaiterPolicy::None,
-        false => WaiterPolicy::Query(Box::new(map)),
-    }
-}
-
 /// The query of the policy `policy` of a parked waiter or of a join slot, or `None` for a waiter
 /// without a query.
 pub fn policy_query(
@@ -857,44 +833,6 @@ pub fn payload_of(record: &ListParWithRandom) -> Result<ListParWithRandom, Space
 
 // ── Delivered values ─────────────────────────────────────────────────────────
 
-/// The value of a payload: the datum of a send of one datum, or the list of the data of a send
-/// of several.
-fn payload_value(payload: &ListParWithRandom) -> Par {
-    match payload.pars.as_slice() {
-        [single] => single.clone(),
-        many => list_of(many.to_vec()),
-    }
-}
-
-/// The list of `values` with the bit sets of the normalizer: the union of the `locally_free`
-/// sets and the disjunction of the `connective_used` flags of the elements, as the records of a
-/// space build their lists.
-fn list_of(values: Vec<Par>) -> Par {
-    let mut locally_free: Vec<u8> = Vec::new();
-    let mut connective_used = false;
-    for value in &values {
-        if !value.locally_free.is_empty() {
-            locally_free = union(locally_free, value.locally_free.clone());
-        }
-        connective_used = connective_used || value.connective_used;
-    }
-    let mut exprs = Vec::<Expr>::with_capacity(1);
-    exprs.push(Expr {
-        expr_instance: Some(ExprInstance::EListBody(EList {
-            ps: values,
-            locally_free: locally_free.clone(),
-            connective_used,
-            remainder: None,
-        })),
-    });
-    Par {
-        exprs,
-        locally_free,
-        connective_used,
-        ..Par::default()
-    }
-}
-
 /// `[score, value]` with the delivered score `score` (RN_53 of the exact score).
 fn scored(score: f64, value: Par) -> Par {
     let mut exprs = Vec::<Expr>::with_capacity(1);
@@ -908,13 +846,6 @@ fn scored(score: f64, value: Par) -> Par {
     });
     pair.push(value);
     list_of(pair)
-}
-
-/// The data of one value `value`: a list of one `Par`.
-fn one_value(value: Par) -> Vec<Par> {
-    let mut pars = Vec::<Par>::with_capacity(1);
-    pars.push(value);
-    pars
 }
 
 /// The delivered score of `score` for the query `query`.
@@ -960,33 +891,16 @@ pub fn list_data(
     query: &VdbQuery,
     members: &[ListMember<'_>],
 ) -> Result<ListParWithRandom, SpaceError> {
-    let random_state = match members {
-        [] => return Err(SpaceError::Inconsistent("a list has no member")),
-        [single] => single.payload.random_state.clone(),
-        _ => {
-            let mut randoms = Vec::<Blake2b512Random>::with_capacity(members.len());
-            for member in members {
-                let random = Blake2b512Random::from_bytes(&member.payload.random_state);
-                randoms.push(random);
-            }
-            let merged = Blake2b512Random::merge(randoms);
-            merged.to_bytes()
-        }
-    };
-    let mut values = Vec::<Par>::with_capacity(members.len());
-    for member in members {
-        let value = payload_value(member.payload);
-        values.push(match (query.scores, &query.exact, member.score) {
-            (true, Some(exact), Some(score)) => scored(delivered_score(score, exact)?, value),
-            _ => value,
-        });
-    }
-    Ok(ListParWithRandom {
-        pars: one_value(list_of(values)),
-        random_state,
-        cost_authority: None,
-        cost_stack: None,
-    })
+    // Changed by decision 148: the shared function of the query window builds the list. This
+    // function gives the payload of a member and adds the score to its value.
+    super::query::list_data(
+        members,
+        |member| member.payload,
+        |member, value| match (query.scores, &query.exact, member.score) {
+            (true, Some(exact), Some(score)) => Ok(scored(delivered_score(score, exact)?, value)),
+            _ => Ok(value),
+        },
+    )
 }
 
 // ── Selection ────────────────────────────────────────────────────────────────
@@ -1268,31 +1182,6 @@ pub fn list_selection<V: StoreView>(
     Ok(view
         .bind(pattern, &data)
         .map(|matched| ListFire { matched, members }))
-}
-
-/// OFFER-LIST: the list-mode waiter with the query `query`, the length `k` and the pattern
-/// `pattern` against the element `flight` on `channel`. When the element is in the list
-/// `L(W, R + x)` and the pattern binds the list, the values that it binds and the other stored
-/// members of the list in delivery order. Only the binding is checked, not the guard. Changed by
-/// decision 124 (plan v4 C7.9, ruling RADD 1.7): the members of the list in list order, with
-/// `None` at the place of the element, so the item test of each member (C4v2 B.4) reads the
-/// element at its place. `ListFire::into_stored` gives the form before.
-pub fn list_offer<V: StoreView>(
-    view: &mut V,
-    cfg: &VdbConfig,
-    query: &VdbQuery,
-    k: Option<usize>,
-    pattern: &BindPattern,
-    channel: &Par,
-    flight: &Flight<'_>,
-) -> Result<Option<ListFire>, SpaceError> {
-    let Some(fire) = list_selection(view, cfg, query, k, pattern, channel, Some(flight))? else {
-        return Ok(None);
-    };
-    if !fire.members.iter().any(Option::is_none) {
-        return Ok(None);
-    }
-    Ok(Some(fire))
 }
 
 // ── Retires and lifts ────────────────────────────────────────────────────────
@@ -1669,8 +1558,11 @@ fn first_offer_target(
                             .map(|matched| (matched, Vec::new()))
                     }
                 },
-                Mode::List(k) => list_offer(cx, cfg, &query, k, &pattern, data, &flight)?
-                    .map(ListFire::into_stored),
+                // Changed by decision 148: OFFER-LIST is the default step of the query window.
+                Mode::List(k) => <VectorDbDiscipline as QueryWindow>::list_offer(
+                    cx, cfg, &query, k, &pattern, data, &flight,
+                )?
+                .map(ListFire::into_stored),
             },
         };
         let Some((matched, others)) = bound else {
@@ -1734,7 +1626,8 @@ fn receive_plan(
         Some(query) => Some(query_of(&cfg, query)?),
         None => None,
     };
-    let policy = policy_of_query(op.query.as_ref());
+    // Changed by decision 148: the policy is the default step of the query window.
+    let policy = <VectorDbDiscipline as QueryWindow>::policy_of_query(op.query.as_ref());
     let continuation = record::wrap_policy_continuation_from_parts(
         0,
         &policy,
