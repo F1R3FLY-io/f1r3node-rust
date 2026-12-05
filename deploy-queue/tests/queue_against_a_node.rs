@@ -683,6 +683,58 @@ async fn a_node_whose_validator_is_not_bonded_is_retried() {
     queue.stop();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deploy_that_keeps_getting_500_does_not_hold_the_next_deploy() {
+    let node = FakeNode::new(10, 9);
+    let failing = deploy(5, "root", 10);
+    let failing_sig = failing.sig.to_vec();
+    node.failed_deploys
+        .lock()
+        .unwrap()
+        .insert(failing_sig.clone());
+    let url = node.clone().serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let queue = Queue::start(&url, dir.path()).await;
+
+    queue.handle.intake(failing).await.unwrap();
+    eventually("the failed deploy returns to the queue", || async {
+        !node.received().is_empty() && queue.state(&failing_sig).await == Some(QueueState::Queued)
+    })
+    .await;
+
+    let healthy_sig = queue.handle.intake(deploy(5, "root", 11)).await.unwrap();
+    eventually("the healthy deploy reaches the node", || async {
+        node.received().len() >= 2 && queue.state(&healthy_sig).await == Some(QueueState::Submitted)
+    })
+    .await;
+    assert_eq!(received_sigs(&node)[..2], [
+        failing_sig.clone(),
+        healthy_sig.clone()
+    ]);
+    {
+        let received_at = node.received_at.lock().unwrap();
+        assert!(received_at[1].duration_since(received_at[0]) >= Duration::from_millis(250));
+    }
+
+    own_block(&node, 11, 1, false, &[&healthy_sig]);
+    eventually("the failed deploy retries", || async {
+        node.received().len() >= 3 && queue.state(&failing_sig).await == Some(QueueState::Queued)
+    })
+    .await;
+    let another_sig = queue.handle.intake(deploy(5, "root", 12)).await.unwrap();
+    eventually("another healthy deploy reaches the node", || async {
+        node.received().len() >= 4 && queue.state(&another_sig).await == Some(QueueState::Submitted)
+    })
+    .await;
+    assert_eq!(received_sigs(&node), vec![
+        failing_sig.clone(),
+        healthy_sig,
+        failing_sig,
+        another_sig
+    ]);
+    queue.stop();
+}
+
 /// A queue holding one released deploy.
 async fn queue_with_a_released_deploy(seed: u8) -> (FakeNode, Queue, tempfile::TempDir, Vec<u8>) {
     let node = FakeNode::new(10, 9);

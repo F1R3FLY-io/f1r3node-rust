@@ -176,7 +176,14 @@ pub enum SubmitOutcome {
     Retry {
         reason: String,
         retry_after: Option<Duration>,
+        scope: RetryScope,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryScope {
+    Global,
+    Isolated,
 }
 
 #[derive(Clone)]
@@ -261,6 +268,7 @@ impl NodeHttp {
                 return SubmitOutcome::Retry {
                     reason: format!("node request failed: {}", e),
                     retry_after: None,
+                    scope: RetryScope::Global,
                 }
             }
         };
@@ -280,6 +288,7 @@ impl NodeHttp {
                 return SubmitOutcome::Retry {
                     reason: format!("node answered {} with an unreadable body: {}", status, e),
                     retry_after,
+                    scope: RetryScope::Global,
                 }
             }
         };
@@ -292,6 +301,7 @@ fn classify_submit(status: StatusCode, body: &str, retry_after: Option<Duration>
         return SubmitOutcome::Retry {
             reason: format!("node answered {}: {}", status, body),
             retry_after,
+            scope: retry_scope(status),
         };
     };
     match (status, error.error.as_str()) {
@@ -307,7 +317,16 @@ fn classify_submit(status: StatusCode, body: &str, retry_after: Option<Duration>
                 status, error.error, error.message
             ),
             retry_after,
+            scope: retry_scope(status),
         },
+    }
+}
+
+fn retry_scope(status: StatusCode) -> RetryScope {
+    if status == StatusCode::INTERNAL_SERVER_ERROR {
+        RetryScope::Isolated
+    } else {
+        RetryScope::Global
     }
 }
 
@@ -355,7 +374,21 @@ mod tests {
         ));
         assert!(matches!(
             classify_submit(StatusCode::INTERNAL_SERVER_ERROR, "not json", None),
-            SubmitOutcome::Retry { .. }
+            SubmitOutcome::Retry {
+                scope: RetryScope::Isolated,
+                ..
+            }
+        ));
+        assert!(matches!(
+            classify_submit(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &body("validator_not_bonded"),
+                None
+            ),
+            SubmitOutcome::Retry {
+                scope: RetryScope::Global,
+                ..
+            }
         ));
     }
 

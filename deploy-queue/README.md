@@ -68,8 +68,10 @@ applied to this queue's deploys, and one deploy until a cap is known. Deploys be
 deadline order and within their deployer's share, rather than in the pool. A deploy carried by a block no longer counts against the pool; its
 verdict is the shard's to reach, so how long finality takes does not slow release.
 
-Release stops while the queue is not connected and for a backoff after the node could not take a deploy (1 s,
-doubling up to 30 s). Release also stops, and intake refuses every deploy with `deploy_queue_full` and the shard as
+Release stops while the queue is not connected and for a backoff after a connection or service-unavailable
+failure (1 s, doubling up to 30 s). An HTTP 500 response delays that deploy and pauses release for 250 ms.
+Other ready deploys can then reach the node. The failed deploy retries with its own backoff until its window closes. Release also stops,
+and intake refuses every deploy with `deploy_queue_full` and the shard as
 its cause, while the tip leads the last finalized block by more than `maxParentDepth`. Deploys released then only
 deepen the unfinalized work every validator must merge. Both resume when a `block-finalised` event brings the lag
 back within `maxParentDepth`. `GET /queue/status` reports the hold as `finality_hold` with the lag. A shard whose tip

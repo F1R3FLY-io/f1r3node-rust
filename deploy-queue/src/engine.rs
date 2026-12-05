@@ -14,13 +14,14 @@ use crate::error::{Congestion, EngineStopped, IntakeError};
 use crate::events::{Admission, NodeEvent, VerdictState};
 use crate::health::{Health, ShardView, ValidatorView};
 use crate::node::{
-    ChainSnapshot, NodeDeployStatus, NodeError, NodeHttp, ShardValues, SubmitOutcome,
+    ChainSnapshot, NodeDeployStatus, NodeError, NodeHttp, RetryScope, ShardValues, SubmitOutcome,
 };
 use crate::record::{decode_deploy, encode_deploy, DeployView, QueueRecord, QueueState, Sig};
 use crate::store::{Batch, QueueStore, StoreError, PAYLOAD_BUDGET};
 
 const RETRY_FLOOR: Duration = Duration::from_secs(1);
 const RETRY_CEILING: Duration = Duration::from_secs(30);
+const FAILURE_SPACING: Duration = Duration::from_millis(250);
 /// Retry-After for a refusal made before the queue has timed a height.
 const UNTIMED_RETRY_SECS: u64 = 5;
 const NODE_UNAVAILABLE_RETRY_SECS: u64 = 5;
@@ -256,6 +257,9 @@ pub struct Engine {
     next_sequence: u64,
     retry_at: Option<Instant>,
     retry_delay: Duration,
+    deferred: BTreeMap<(Instant, u64), Sig>,
+    deferred_at: HashMap<u64, Instant>,
+    backoffs: HashMap<Sig, Duration>,
     transitions: broadcast::Sender<Transition>,
     /// Records changed since the last commit.
     dirty: HashSet<Sig>,
@@ -327,6 +331,9 @@ impl Engine {
             next_sequence,
             retry_at: None,
             retry_delay: RETRY_FLOOR,
+            deferred: BTreeMap::new(),
+            deferred_at: HashMap::new(),
+            backoffs: HashMap::new(),
             transitions,
             dirty: HashSet::new(),
             removed: Vec::new(),
@@ -353,7 +360,12 @@ impl Engine {
     /// is that what it acknowledged is durable.
     pub async fn run(mut self, mut commands: mpsc::Receiver<Command>) -> Result<(), StoreError> {
         loop {
-            let retry_at = self.retry_at;
+            let retry_at = match (self.retry_at, self.deferred.first_key_value()) {
+                (Some(node), Some(((deploy, _), _))) => Some(node.min(*deploy)),
+                (Some(node), None) => Some(node),
+                (None, Some(((deploy, _), _))) => Some(*deploy),
+                (None, None) => None,
+            };
             tokio::select! {
                 command = commands.recv() => match command {
                     Some(command) => {
@@ -368,7 +380,18 @@ impl Engine {
                     None => return self.commit(),
                 },
                 _ = wait_until(retry_at) => {
-                    self.retry_at = None;
+                    let now = Instant::now();
+                    if self.retry_at.is_some_and(|at| at <= now) {
+                        self.retry_at = None;
+                    }
+                    while self.deferred.first_key_value().is_some_and(|((at, _), _)| *at <= now) {
+                        let ((_, sequence), sig) = self.deferred.pop_first().expect("due retry exists");
+                        self.deferred_at.remove(&sequence);
+                        let record = &self.records[&sig];
+                        let chain = self.chain.as_ref().expect("deferred deploy has a chain");
+                        let last = last_includable(record.valid_after, chain.shard.deploy_lifespan);
+                        self.ready.insert((last, record.sequence), sig);
+                    }
                     self.release()?;
                 }
             }
@@ -791,9 +814,11 @@ impl Engine {
         match outcome {
             SubmitOutcome::Accepted => {
                 self.retry_delay = RETRY_FLOOR;
+                self.backoffs.remove(&sig);
             }
             SubmitOutcome::Duplicate => {
                 self.retry_delay = RETRY_FLOOR;
+                self.backoffs.remove(&sig);
                 // The node may have decided this deploy before the queue took
                 // it (a client resending one the queue already pruned); its
                 // verdict event is long past, so read the verdict instead.
@@ -820,18 +845,20 @@ impl Engine {
             SubmitOutcome::Retry {
                 reason,
                 retry_after,
+                scope,
             } => {
                 metrics::counter!("deploy_queue.node_retries").increment(1);
-                let delay = match retry_after {
-                    Some(asked) => asked.max(self.retry_delay),
-                    None => self.retry_delay,
+                let backoff = match scope {
+                    RetryScope::Global => self.retry_delay,
+                    RetryScope::Isolated => *self.backoffs.get(&sig).unwrap_or(&RETRY_FLOOR),
                 };
+                let delay = retry_after.map_or(backoff, |asked| asked.max(backoff));
                 tracing::warn!(
                     target: "deploy_queue::engine",
                     sig = %hex::encode(&sig),
                     reason = %reason,
                     delay_ms = delay.as_millis() as u64,
-                    "the node could not take a deploy; release paused"
+                    "the node could not take a deploy"
                 );
                 self.update(&sig, |record| {
                     record.state = QueueState::Queued;
@@ -839,8 +866,28 @@ impl Engine {
                     record.last_sent_height = None;
                 });
                 self.place(&sig);
-                self.retry_at = Some(Instant::now() + delay);
-                self.retry_delay = (self.retry_delay * 2).min(RETRY_CEILING);
+                match scope {
+                    RetryScope::Global => {
+                        self.retry_at = Some(Instant::now() + delay);
+                        self.retry_delay = (self.retry_delay * 2).min(RETRY_CEILING);
+                    }
+                    RetryScope::Isolated => {
+                        let record = &self.records[&sig];
+                        let chain = self.chain.as_ref().expect("deferred deploy has a chain");
+                        let last = last_includable(record.valid_after, chain.shard.deploy_lifespan);
+                        self.ready.remove(&(last, record.sequence));
+                        let at = Instant::now() + delay;
+                        self.deferred.insert((at, record.sequence), sig.clone());
+                        self.deferred_at.insert(record.sequence, at);
+                        self.backoffs
+                            .insert(sig.clone(), (backoff * 2).min(RETRY_CEILING));
+                        let next_release = Instant::now() + FAILURE_SPACING;
+                        self.retry_at = Some(
+                            self.retry_at
+                                .map_or(next_release, |at| at.max(next_release)),
+                        );
+                    }
+                }
             }
         }
         self.release()
@@ -1181,6 +1228,9 @@ impl Engine {
 
     fn rebuild_placement(&mut self) {
         self.ready.clear();
+        self.deferred.clear();
+        self.deferred_at.clear();
+        self.backoffs.clear();
         self.waiting.clear();
         self.expiry.clear();
         self.closed.clear();
@@ -1229,6 +1279,10 @@ impl Engine {
             .expect("deploys are placed once the chain is known");
         self.ready
             .remove(&(last_includable(valid_after, lifespan), sequence));
+        if let Some(at) = self.deferred_at.remove(&sequence) {
+            self.deferred.remove(&(at, sequence));
+        }
+        self.backoffs.remove(sig);
         self.waiting.remove(&(valid_after, sequence));
         self.remove_expiry(sig);
         self.closed.retain(|_, held| held != sig);
@@ -1262,6 +1316,10 @@ impl Engine {
         let (valid_after, sequence) = (record.valid_after, record.sequence);
         let last = last_includable(valid_after, chain.shard.deploy_lifespan);
         self.ready.remove(&(last, sequence));
+        if let Some(at) = self.deferred_at.remove(&sequence) {
+            self.deferred.remove(&(at, sequence));
+        }
+        self.backoffs.remove(sig);
         self.waiting.remove(&(valid_after, sequence));
         self.expiry.remove(&(last, sequence));
         self.closed.insert((last + depth, sequence), sig.clone());
@@ -1277,6 +1335,7 @@ impl Engine {
         node: Option<(u32, Option<Vec<u8>>)>,
         detail: Option<String>,
     ) {
+        self.backoffs.remove(sig);
         let tip = self
             .chain
             .as_ref()
@@ -1397,7 +1456,7 @@ impl Engine {
             last_finalized: self.chain.as_ref().map(|chain| chain.lfb),
             release_open: self.release_open(),
             finality_hold: self.finality_hold(),
-            ready: self.ready.len(),
+            ready: self.ready.len() + self.deferred.len(),
             waiting: self.waiting.len(),
             closed: self.closed.len(),
             submitted: self.count(QueueState::Submitted),
@@ -1418,7 +1477,7 @@ impl Engine {
             metrics::gauge!("deploy_queue.deploys", "state" => state.name())
                 .set(self.count(state) as f64);
         }
-        metrics::gauge!("deploy_queue.ready").set(self.ready.len() as f64);
+        metrics::gauge!("deploy_queue.ready").set((self.ready.len() + self.deferred.len()) as f64);
         metrics::gauge!("deploy_queue.waiting").set(self.waiting.len() as f64);
         metrics::gauge!("deploy_queue.release_open").set(f64::from(u8::from(self.release_open())));
         metrics::gauge!("deploy_queue.connected").set(f64::from(u8::from(self.connected)));
