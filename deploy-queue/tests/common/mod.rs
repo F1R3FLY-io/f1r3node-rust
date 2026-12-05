@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
@@ -32,6 +32,7 @@ pub struct FakeNode {
     pub failed_deploys: Arc<Mutex<HashSet<Vec<u8>>>>,
     pub deploy_status: Arc<Mutex<Value>>,
     received: Arc<Mutex<Vec<DeployRequest>>>,
+    pub received_at: Arc<Mutex<Vec<Instant>>>,
     /// Text frames for every open event stream.
     pub events: broadcast::Sender<String>,
     /// Closes every open event stream, as a node restart would.
@@ -50,6 +51,7 @@ impl FakeNode {
                 json!({"state":"Pending","rejection_count":0,"latest_block_hash":null}),
             )),
             received: Arc::new(Mutex::new(Vec::new())),
+            received_at: Arc::new(Mutex::new(Vec::new())),
             events,
             disconnect,
         }
@@ -106,6 +108,7 @@ async fn reconcile(Json(request): Json<DeployRequest>) -> Json<Value> {
 
 async fn take_deploy(State(node): State<FakeNode>, Json(request): Json<DeployRequest>) -> Response {
     let sig = request.to_signed().unwrap().sig.to_vec();
+    node.received_at.lock().unwrap().push(Instant::now());
     node.received.lock().unwrap().push(request);
     if node.failed_deploys.lock().unwrap().contains(&sig) {
         return (

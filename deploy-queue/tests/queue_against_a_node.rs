@@ -711,6 +711,10 @@ async fn a_deploy_that_keeps_getting_500_does_not_hold_the_next_deploy() {
         failing_sig.clone(),
         healthy_sig.clone()
     ]);
+    {
+        let received_at = node.received_at.lock().unwrap();
+        assert!(received_at[1].duration_since(received_at[0]) >= Duration::from_millis(250));
+    }
 
     own_block(&node, 11, 1, false, &[&healthy_sig]);
     eventually("the failed deploy retries", || async {
