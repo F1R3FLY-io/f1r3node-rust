@@ -122,7 +122,11 @@ pub async fn replay_charged<R: RhoRuntime>(
         .await?;
     if result.pays_for_search() {
         let work = replay.search_work(&pre_state, term_log).await?;
-        result.charge_search(searches_cost(&work), initial_phlo.value);
+        result.charge_search(
+            searches_cost(&work),
+            initial_phlo.value,
+            replay.cost().credits(),
+        );
     }
     Ok(result)
 }
