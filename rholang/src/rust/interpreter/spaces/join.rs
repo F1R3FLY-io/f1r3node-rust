@@ -11,7 +11,7 @@
 //! * every settle with a cascade state (`SettleOp::cascade`).
 //!
 //! [`classify`] decides the route. An operation on a collection without a join group keeps its
-//! driver.
+//! driver, unless its discipline sets `Discipline::ENGINE_ROUTE` (decision 142).
 //!
 //! # Scope, then lock, then plan
 //!
@@ -21,18 +21,18 @@
 //!
 //! ```text
 //! PREPARE(op):
-//!   opened ← begin over the own collections of op; the config is read once
-//!   match CLASSIFY(op):
-//!     Single → run_with(opened, op)                       ▷ the driver, unchanged
+//!   opened ← begin over the own collections of op (phase A); the config is read once
+//!   match CLASSIFY(op):                                   ▷ under the phase A lock
+//!     Single → lock phase B over no more keys; run_with(opened, op)   ▷ the driver
 //!     Join(scope) →
-//!       if scope covers the own collections: RUN-JOIN(opened, scope, op)
-//!       else: drop opened (nothing is staged); begin over scope.lock_keys; RUN-JOIN
+//!       lock phase B over scope.lock_keys, in one sorted call
+//!       RUN-JOIN(opened, scope, op)
 //! ```
 //!
-//! The scheduler footprint `[2]‖sid` serializes every job of a space, so no transaction on the
-//! space commits between the two transactions, and the closure is complete, so one escalation is
-//! enough. If that premise failed, a staging on a channel outside the lock keys would fail with
-//! `UnlockedChannel`, deterministically.
+//! Every job of a space locks `C(sid)` in phase A, so no other transaction of the space runs
+//! between the read of the scope and the phase B lock (decision 94, `JoinScopeLock.tla`). If a
+//! plan staged a channel outside the lock keys, the staging would fail with `UnlockedChannel`,
+//! deterministically.
 //!
 //! # The transaction
 //!

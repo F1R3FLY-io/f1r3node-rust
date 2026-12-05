@@ -130,8 +130,8 @@ impl ListFire {
 /// kind alone (decision 134). Changed by decision 148: the steps `policy_of_query` and
 /// `list_offer` have a default body, which follows from the neutral record format.
 pub trait QueryWindow {
-    /// The params of a space of the window. The engine reads them once from the config of the
-    /// space.
+    /// The params of a space of the window. The engine reads them from the config of the space
+    /// when it starts, and again for the record of a send.
     type Config: Clone;
 
     /// The key of a record, by which a query selects it. A row search keeps the key of its
@@ -272,9 +272,9 @@ pub trait QueryWindow {
     }
 }
 
-/// Added by decision 138: the window of a discipline without the query window. Each associated
-/// type has no value, so such a discipline has no config and no query. Each step fails closed: a
-/// step with a config or a query cannot run, and each other step fails with [`NO_QUERY_WINDOW`].
+/// Added by decision 138: the window of a discipline without the query window. Its associated
+/// types have no value, so a step with a config or a query cannot run. `is_list_query` and
+/// `policy_of_query` find no query, and each other step fails with [`NO_QUERY_WINDOW`].
 pub enum NoQueryWindow {}
 
 impl QueryWindow for NoQueryWindow {
