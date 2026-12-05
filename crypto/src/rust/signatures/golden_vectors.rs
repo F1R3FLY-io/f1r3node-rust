@@ -1,5 +1,6 @@
 use crate::rust::hash::blake2b256::Blake2b256;
 use crate::rust::private_key::PrivateKey;
+use crate::rust::public_key::PublicKey;
 use crate::rust::signatures::signatures_alg::{SignaturesAlg, SignaturesAlgFactory};
 
 const SECRET_KEY: &str = "a68a6e6cca30f81bd24a719f3145d20e8424bd7b396309b0708a16c7d8000b76";
@@ -113,4 +114,26 @@ fn stored_signatures_still_verify() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn public_key_validation_is_unchanged() {
+    let public_key = hex::decode(PUBLIC_KEY).expect("the public key is valid hex");
+    assert!(PublicKey::validate_secp256k1_bytes(&public_key).is_ok());
+    assert!(PublicKey::validate_secp256k1_hex(PUBLIC_KEY).is_ok());
+
+    let short = PublicKey::validate_secp256k1_bytes(&public_key[..64])
+        .expect_err("a 64-byte key is refused");
+    assert_eq!(
+        short.to_string(),
+        "public key must be a 65-byte uncompressed secp256k1 key (0x04-prefixed), got 64 bytes"
+    );
+
+    let mut compressed_prefix = public_key.clone();
+    compressed_prefix[0] = 0x02;
+    assert!(PublicKey::validate_secp256k1_bytes(&compressed_prefix).is_err());
+
+    let mut off_curve = public_key;
+    off_curve[64] ^= 1;
+    assert!(PublicKey::validate_secp256k1_bytes(&off_curve).is_err());
 }
