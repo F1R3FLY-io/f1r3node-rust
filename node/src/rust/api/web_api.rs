@@ -780,7 +780,7 @@ impl WebApi for WebApiImpl {
         )
         .await?;
 
-        Ok(to_rho_data_response(pars, block, cost))
+        Ok(to_rho_data_response(pars, block, cost.cost))
     }
 
     async fn get_blocks_by_heights(
@@ -1104,7 +1104,8 @@ impl WebApi for WebApiImpl {
         .await?;
 
         Ok(EstimateCostResponse {
-            cost,
+            cost: cost.cost,
+            charges: cost.charges,
             block_number,
             block_hash: resolved_hash,
             deployer_identity,
@@ -1756,7 +1757,11 @@ pub enum DeployerIdentity {
 /// Cost estimation response
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct EstimateCostResponse {
+    /// What the deploy is billed.
     pub cost: u64,
+    /// What the deploy charges before its refunds settle; its phlo limit must
+    /// cover this.
+    pub charges: u64,
     #[serde(rename = "blockNumber")]
     pub block_number: i64,
     #[serde(rename = "blockHash")]

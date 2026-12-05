@@ -1,0 +1,14 @@
+TLC 2.19 (tla2tools.jar from the v1.7.4 release)
+java -XX:+UseParallelGC -jar <tla2tools.jar> -workers 2 -metadir <scratch> -config <model>.cfg <model>.tla
+
+MC_CarrierIndex
+Model checking completed. No error has been found.
+383 states generated, 76 distinct states found, 0 states left on queue.
+
+MC_CarrierIndex_dag_first_pre_fix
+Error: Invariant IndexCompleteForWindow is violated.
+11 states generated, 9 distinct states found, 5 states left on queue.
+
+MC_CarrierIndex_read_failure_pre_fix
+Error: Invariant AbsenceProofSound is violated.
+21 states generated, 16 distinct states found, 11 states left on queue.

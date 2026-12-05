@@ -345,9 +345,21 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
 
     // RNode key-value store manager / manages LMDB databases
     let mut rnode_store_manager = {
-        use casper::rust::storage::rnode_key_value_store_manager::new_key_value_store_manager;
+        use casper::rust::storage::rnode_key_value_store_manager::{
+            deploy_storage_env_size, new_key_value_store_manager,
+        };
 
-        new_key_value_store_manager(conf.storage.data_dir, None)
+        let deploy_max_bytes = conf.casper.deploy_admission.max_bytes;
+        // Issue #1256: the deploy LMDB env is sized from the admission byte
+        // limit so an over-configured node cannot admit more deploys than
+        // the store can hold.
+        tracing::info!(
+            target: "f1r3fly.casper.deploy.storage",
+            max_bytes = deploy_max_bytes,
+            map_size = deploy_storage_env_size(Some(deploy_max_bytes)) as u64,
+            "Deploy storage LMDB env sized from casper.deploy-admission.max-bytes"
+        );
+        new_key_value_store_manager(conf.storage.data_dir, None, Some(deploy_max_bytes))
     };
 
     // Block storage
@@ -545,6 +557,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             },
             Arc::new(ReplayLock::with_permits(validation_width + 2)),
             cold_gc,
+            conf.casper.enable_strict_missing_leaf,
         );
         tracing::debug!("[Setup] RuntimeManager created successfully");
         result

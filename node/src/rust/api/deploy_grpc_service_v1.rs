@@ -1063,7 +1063,7 @@ impl DeployService for DeployGrpcServiceV1Impl {
                             data_with_block_info,
                         ),
                     ),
-                    cost,
+                    cost: cost.cost,
                 }))
             }
             Err(e) => {
@@ -1340,7 +1340,7 @@ fn deploy_state_to_proto(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
@@ -1370,7 +1370,7 @@ mod tests {
         }
     }
 
-    fn service() -> DeployGrpcServiceV1Impl {
+    pub(in crate::rust::api) fn service() -> DeployGrpcServiceV1Impl {
         let local = PeerNode::new(
             NodeIdentifier::new("0a0b0c0d00000000000000000000000000000000")
                 .expect("valid test node ID"),

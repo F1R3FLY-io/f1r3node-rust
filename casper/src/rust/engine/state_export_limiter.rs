@@ -1,9 +1,9 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use comm::rust::peer_node::PeerNode;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
 pub const MAX_CONCURRENT_EXPORTS: usize = 2;
@@ -13,7 +13,7 @@ pub const QUEUED_STREAM_BYTES_WAIT: Duration = Duration::from_secs(30);
 const QUEUED_STREAM_BYTES_POLL: Duration = Duration::from_millis(50);
 
 pub struct StateExportLimiter {
-    exports: Semaphore,
+    exports: Arc<Semaphore>,
     pending: Mutex<HashMap<PeerNode, usize>>,
     max_pending_per_peer: usize,
     queued_bytes_budget: usize,
@@ -60,7 +60,7 @@ impl StateExportLimiter {
         queued_bytes_wait: Duration,
     ) -> Self {
         Self {
-            exports: Semaphore::new(max_concurrent_exports),
+            exports: Arc::new(Semaphore::new(max_concurrent_exports)),
             pending: Mutex::new(HashMap::new()),
             max_pending_per_peer,
             queued_bytes_budget,
@@ -81,8 +81,12 @@ impl StateExportLimiter {
         })
     }
 
-    pub async fn acquire(&self, queued_bytes: impl Fn() -> usize) -> Option<SemaphorePermit<'_>> {
-        let permit = self.exports.acquire().await.ok()?;
+    pub(crate) fn try_acquire(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.exports).try_acquire_owned().ok()
+    }
+
+    pub async fn acquire(&self, queued_bytes: impl Fn() -> usize) -> Option<OwnedSemaphorePermit> {
+        let permit = Arc::clone(&self.exports).acquire_owned().await.ok()?;
         let deadline = Instant::now() + self.queued_bytes_wait;
         while queued_bytes() >= self.queued_bytes_budget {
             if Instant::now() >= deadline {
@@ -147,6 +151,42 @@ mod tests {
 
         drop(first);
         assert!(third.await.is_some());
+    }
+
+    #[tokio::test]
+    async fn cancelling_request_keeps_permit_until_blocking_export_exits() {
+        let limiter = Arc::new(StateExportLimiter::new(
+            1,
+            usize::MAX,
+            usize::MAX,
+            Duration::ZERO,
+        ));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let permit = limiter.try_acquire().unwrap();
+        let request = tokio::spawn(async move {
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                started_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            })
+            .await
+            .unwrap();
+        });
+
+        started_rx.await.unwrap();
+        request.abort();
+        let cancelled = request.await.unwrap_err().is_cancelled();
+        let still_busy = limiter.try_acquire().is_none();
+        release_tx.send(()).unwrap();
+        assert!(cancelled);
+        assert!(still_busy);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), limiter.acquire(|| 0))
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[tokio::test(start_paused = true)]

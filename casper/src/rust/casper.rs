@@ -72,6 +72,11 @@ pub enum DeployError {
         required: u64,
         limit: u64,
     },
+    /// The deploy LMDB environment is at its configured map size and cannot
+    /// accept more writes. Returned when admission had headroom in the
+    /// configured pool limits but the underlying store already reached its
+    /// map ceiling (see issue #1256). Treated as a retryable 503 by the API.
+    PoolStorageFull,
     AdmissionBusy,
 }
 
@@ -123,6 +128,10 @@ impl Display for DeployError {
                 "deploy_pool_busy: {} would require {}, above the configured limit {}. Retry later or submit to another validator.",
                 resource, required, limit
             ),
+            DeployError::PoolStorageFull => write!(
+                f,
+                "deploy_pool_busy: deploy storage reached its LMDB map size (MDB_MAP_FULL). Retry later or submit to another validator."
+            ),
             DeployError::AdmissionBusy => write!(
                 f,
                 "deploy_admission_busy: admission state changed during retries. Deploy was not accepted. Retry later."
@@ -141,6 +150,13 @@ pub trait Casper {
     async fn request_block_from_peers(&self, _hash: BlockHash) -> Result<(), CasperError> { Ok(()) }
 
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError>;
+
+    /// Whether this node once recorded the state at `root`, held or since
+    /// pruned.
+    fn state_root_recorded(
+        &self,
+        root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError>;
 
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError>;
 
@@ -288,6 +304,31 @@ pub trait MultiParentCasper: Casper + Send + Sync {
     }
 }
 
+/// The post-state a starting node reads its on-chain configuration from: its
+/// last finalized block's. History pruning always retains that state, while
+/// the stored approved block's state may already be swept.
+fn consensus_state_hash(
+    block_dag_storage: &BlockDagKeyValueStorage,
+    block_store: &KeyValueBlockStore,
+) -> Result<models::rust::block::state_hash::StateHash, CasperError> {
+    let lfb_hash = block_dag_storage
+        .last_finalized_block()
+        .filter(|hash| !hash.is_empty())
+        .ok_or_else(|| {
+            CasperError::RuntimeError(
+                "the DAG records no last finalized block to read on-chain configuration from"
+                    .to_string(),
+            )
+        })?;
+    let lfb = block_store.get(&lfb_hash)?.ok_or_else(|| {
+        CasperError::RuntimeError(format!(
+            "last finalized block {} is absent from the block store",
+            hex::encode(&lfb_hash)
+        ))
+    })?;
+    Ok(lfb.body.state.post_state_hash)
+}
+
 pub async fn hash_set_casper(
     ingest: IngestHandle,
     event_publisher: F1r3flyEvents,
@@ -319,10 +360,11 @@ pub async fn hash_set_casper(
     // configs derive the same floor. Absent/out-of-range now FAILS the node
     // (see `read_on_chain_fault_tolerance_threshold_ppm`) rather than silently
     // reopening node-local floor divergence.
+    let consensus_state = consensus_state_hash(&block_dag_storage, &block_store)?;
     let onchain_ppm =
         crate::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm(
             &runtime_manager,
-            &approved_block.body.state.post_state_hash,
+            &consensus_state,
         )
         .await?;
     if onchain_ppm != casper_shard_conf.fault_tolerance_threshold_ppm {
@@ -348,7 +390,7 @@ pub async fn hash_set_casper(
     // `read_on_chain_consensus_parameters`).
     let onchain = crate::rust::util::token_metadata_check::read_on_chain_consensus_parameters(
         &runtime_manager,
-        &approved_block.body.state.post_state_hash,
+        &consensus_state,
     )
     .await?;
     let local = crate::rust::rholang::runtime::ConsensusParameters {
@@ -372,6 +414,15 @@ pub async fn hash_set_casper(
     casper_shard_conf.epoch_length = onchain.epoch_length;
     casper_shard_conf.quarantine_length = onchain.quarantine_length;
     casper_shard_conf.max_phlo_limit = onchain.max_phlo_limit;
+
+    crate::rust::util::token_metadata_check::verify_token_metadata_matches_config(
+        &runtime_manager,
+        &consensus_state,
+        &casper_shard_conf.native_token_name,
+        &casper_shard_conf.native_token_symbol,
+        casper_shard_conf.native_token_decimals,
+    )
+    .await?;
 
     // Startup validation ran on the LOCAL values; everything derived from or
     // judged against max-parent-depth is finished HERE, on the adopted one.
@@ -452,6 +503,7 @@ pub async fn hash_set_casper(
         ),
         deploy_storage: Arc::new(deploy_storage),
         shard_conf: casper_shard_conf,
+        effective_anchor: effective_anchor.clone(),
     };
     Ok(MultiParentCasperImpl {
         observer: finalization.observer.clone(),
@@ -898,6 +950,13 @@ pub mod test_helpers {
         }
 
         fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
+
+        fn state_root_recorded(
+            &self,
+            _root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+        ) -> Result<bool, CasperError> {
+            Ok(false)
+        }
 
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
             Err(CasperError::RuntimeError(
