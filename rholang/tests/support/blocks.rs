@@ -14,7 +14,11 @@
 //! play does not (decision 79, finding M-47-1). With one shared channel, the 48th deploy, a deploy
 //! of block 2, needed more than the v6 limits in replay (verification.md, section 34.4.3).
 
-use super::family_programs::{reference_agent_creation, with_kit_names, Inner, Outer, KIT_NAMES};
+use models::rust::space_factory_urn::SpaceQualifier;
+
+use super::family_programs::{
+    reference_agent_creation, with_kit_names, KindProfile, Payload, Profiles, KIT_NAMES,
+};
 use super::native::AMPLE_LIMIT;
 
 /// The phlo limit of the deploys that create a HashSet space (`reified_hashset.rs`).
@@ -54,50 +58,40 @@ pub struct BlockFamily {
     pub join: String,
 }
 
-/// The families of the blocks: the 24 outer and inner families and the two VectorDB families.
-pub fn block_families() -> Vec<BlockFamily> {
-    let mut families = Vec::with_capacity(26);
-    for outer in Outer::ALL {
-        for inner in Inner::ALL {
-            let records = match inner {
-                Inner::Cell => "a!(1)",
-                Inner::Bag | Inner::Queue | Inner::Stack | Inner::Set | Inner::PriorityQueue => {
-                    "a!(1) | a!(2)"
-                }
-            };
-            let prefix = match outer {
-                Outer::PathMap => {
-                    r#" | use space { @[*c, 9]!(7) } | for (@v <- c) { out!(["prefix", v]) }"#
-                }
-                Outer::HashMap | Outer::Array | Outer::Vector => "",
-            };
-            families.push(BlockFamily {
-                label: format!("{}:{}", outer.name(), inner.name()),
-                urn: format!("rho:space:{}:{}", outer.name(), inner.name()),
-                ctor: outer.ctor("default"),
-                state: format!(r#"{records} | for (@v <- b) {{ out!(["fired", v]) }}"#),
-                touch: r#"for (@x <- a) { out!(["take", x]) | a!(x + 10) } | b!(3)"#.to_string(),
-                join: format!(
-                    r#"for (@p <- d & @q <- a) {{ out!(["join", p, q]) }} | d!(5){prefix}"#
-                ),
-            });
+impl BlockFamily {
+    /// Added by decision 146: the family of the blocks of `profile`. The row of its discipline
+    /// gives the parts of the three blocks, and the row of its store adds its part to block 3.
+    pub fn of(profile: &KindProfile) -> BlockFamily {
+        let parts = profile.discipline.blocks;
+        let join = match profile.store.block.is_empty() {
+            true => parts.join.to_string(),
+            false => format!("{} | {}", parts.join, profile.store.block),
+        };
+        BlockFamily {
+            label: profile.label(),
+            urn: profile.urn().to_string(),
+            ctor: profile.constructor(SpaceQualifier::Default),
+            state: parts.state.to_string(),
+            touch: parts.touch.to_string(),
+            join,
         }
     }
-    for outer in ["hashmap", "vector"] {
-        families.push(BlockFamily {
-            label: format!("{outer}:vectordb"),
-            urn: format!("rho:space:{outer}:vectordb"),
-            ctor: VECTORDB_CTOR.to_string(),
-            state: r#"a!([1.0, 0.0]) | a!([0.6, 0.8]) |
-for (@w <- b ~ ([0.0, 1.0]; threshold=0.9)) { out!(["fired", w]) }"#
-                .to_string(),
-            touch: r#"for (@x <- a ~ ([1.0, 0.0])) { out!(["take", x]) | a!([0.0, 2.0]) } | b!([0.0, 1.0])"#
-                .to_string(),
-            join: r#"for (@p <- d & @q <- a) { out!(["join", p, q]) } | d!([1.0, 1.0])"#
-                .to_string(),
-        });
-    }
-    families
+}
+
+/// The families of the blocks: the 24 outer and inner families and the two VectorDB families.
+/// Changed by decision 146: the profiles give them. They are the registered families of the
+/// built-in rows that take values and the `default` qualifier, in the order of
+/// `Profiles::registered`.
+pub fn block_families() -> Vec<BlockFamily> {
+    Profiles::built_in()
+        .registered()
+        .iter()
+        .filter(|profile| {
+            profile.store.payload == Payload::Values
+                && profile.family.supports_qualifier(SpaceQualifier::Default)
+        })
+        .map(BlockFamily::of)
+        .collect()
 }
 
 /// The public channel that holds the handle and the names of the space of `family`.

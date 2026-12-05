@@ -34,10 +34,12 @@ mod support;
 #[path = "../../models/tests/support/reified_strategies.rs"]
 mod reified_strategies;
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{Expr, ListParWithRandom, Par};
+use models::rust::space_factory_urn::SpaceQualifier;
 use proptest::prelude::{any, prop_oneof, Just, Strategy};
 use proptest::sample::select;
 use proptest::test_runner::TestCaseError;
@@ -54,7 +56,7 @@ use rholang::rust::interpreter::spaces::types::config::SpaceConfig;
 use rspace_plus_plus::rspace::rspace_interface::RSpaceOperationCompletion;
 // Added by decision 124 (F2): the families of the PathMap peek test.
 use support::family_programs::StoredFamily;
-use support::family_programs::{allowed_labels, space_program, Inner, Outer, JOIN};
+use support::family_programs::{space_program, KindProfile, Profiles};
 use support::native::{assert_reproduces, certify, native_play, Played, AMPLE_LIMIT, OUT};
 // Added by decision 124 (F2): the rows of a committed journal and the deploys of a chain.
 use support::native::{committed_evidence, is_space_row, NativeChain};
@@ -149,24 +151,17 @@ fn labels(played: &Played) -> Vec<String> {
 }
 
 /// The constructor of a factory call with the `default` qualifier, the theory `theory` and the
-/// params of `outer`.
-fn ctor(outer: Outer, theory: Option<&str>) -> String {
+/// params of the rows of `profile`.
+fn ctor(profile: &KindProfile, theory: Option<&str>) -> String {
     let free = theory
         .map(|name| format!(", free {name}()"))
         .unwrap_or_default();
-    match outer {
-        Outer::Array => format!("\"default\"{free}; size=8"),
-        Outer::HashMap | Outer::PathMap | Outer::Vector => format!("\"default\"{free}"),
-    }
+    profile.constructor_with(SpaceQualifier::Default, &free)
 }
 
-/// The family program of `outer:inner` with the theory `theory`.
-fn family_program(outer: Outer, inner: Inner, theory: Option<&str>) -> String {
-    space_program(
-        &format!("rho:space:{}:{}", outer.name(), inner.name()),
-        &ctor(outer, theory),
-        &format!("{} |\n{} |\n{}", inner.part(), JOIN, outer.part()),
-    )
+/// The family program of `profile` with the theory `theory`.
+fn family_program(profile: &KindProfile, theory: Option<&str>) -> String {
+    space_program(profile.urn(), &ctor(profile, theory), &profile.body())
 }
 
 /// A program over a space of `hashmap:inner` with the theory `theory`, which runs `body`.
@@ -245,51 +240,49 @@ fn space_theory_admission() {
 /// Added by decision 93 (decision 111): the body of [`space_theory_admission`] on one racing
 /// runtime.
 async fn theory_admission_run() {
-    for outer in Outer::ALL {
-        for inner in Inner::ALL {
-            let family = format!("{}:{}", outer.name(), inner.name());
-            let baseline = play_and_certify(&family, &family_program(outer, inner, None)).await;
-            assert!(
-                baseline.result.errors.is_empty(),
-                "{family}: {:?}",
-                baseline.result.errors
-            );
-            assert!(
-                allowed_labels(outer, inner, &labels(&baseline)),
-                "{family}: the deliveries without a theory: {:?}",
-                labels(&baseline)
-            );
-            let admitted = play_and_certify(
-                &format!("{family} Nat"),
-                &family_program(outer, inner, Some("Nat")),
-            )
-            .await;
-            assert!(
-                admitted.result.errors.is_empty(),
-                "{family} Nat: {:?}",
-                admitted.result.errors
-            );
-            assert!(
-                allowed_labels(outer, inner, &labels(&admitted)),
-                "{family} Nat: the deliveries: {:?}",
-                labels(&admitted)
-            );
-            assert!(
-                !labels(&admitted).is_empty(),
-                "{family}: the program delivers"
-            );
-            let refused = play_and_certify(
-                &format!("{family} String"),
-                &family_program(outer, inner, Some("String")),
-            )
-            .await;
-            assert_eq!(codes(&refused), only("TheoryRefuted"), "{family} String");
-            assert!(
-                messages(&refused).contains("the theory String refutes the value 0 of the send"),
-                "{family}: {}",
-                messages(&refused)
-            );
-        }
+    for profile in Profiles::built_in().plain() {
+        let family = profile.label();
+        let baseline = play_and_certify(&family, &family_program(&profile, None)).await;
+        assert!(
+            baseline.result.errors.is_empty(),
+            "{family}: {:?}",
+            baseline.result.errors
+        );
+        assert!(
+            profile.allows(&labels(&baseline)),
+            "{family}: the deliveries without a theory: {:?}",
+            labels(&baseline)
+        );
+        let admitted = play_and_certify(
+            &format!("{family} Nat"),
+            &family_program(&profile, Some("Nat")),
+        )
+        .await;
+        assert!(
+            admitted.result.errors.is_empty(),
+            "{family} Nat: {:?}",
+            admitted.result.errors
+        );
+        assert!(
+            profile.allows(&labels(&admitted)),
+            "{family} Nat: the deliveries: {:?}",
+            labels(&admitted)
+        );
+        assert!(
+            !labels(&admitted).is_empty(),
+            "{family}: the program delivers"
+        );
+        let refused = play_and_certify(
+            &format!("{family} String"),
+            &family_program(&profile, Some("String")),
+        )
+        .await;
+        assert_eq!(codes(&refused), only("TheoryRefuted"), "{family} String");
+        assert!(
+            messages(&refused).contains("the theory String refutes the value 0 of the send"),
+            "{family}: {}",
+            messages(&refused)
+        );
     }
 }
 
@@ -302,14 +295,14 @@ const PEEK_FAMILIES: [StoredFamily; 2] = [
     StoredFamily {
         label: "pathmap-peek-nat",
         urn: "rho:space:pathmap:bag",
-        ctor: r#""default", free Nat()"#,
+        ctor: Cow::Borrowed(r#""default", free Nat()"#),
         state: r#"for (@y <<- a) { out!(["peek", y]) }"#,
         touch: r#"use space { @[*a, 1]!(5) }"#,
     },
     StoredFamily {
         label: "pathmap-peek",
         urn: "rho:space:pathmap:bag",
-        ctor: r#""default""#,
+        ctor: Cow::Borrowed(r#""default""#),
         state: r#"for (@y <<- a) { out!(["peek", y]) }"#,
         touch: r#"use space { @[*a, 1]!(5) }"#,
     },
@@ -750,11 +743,12 @@ async fn space_guard_match() {
             .replace("{sum}", if admits { "11" } else { "12" })
             .replace("{suffix}", if admits { "[1, 5]" } else { "[1, 6]" })
     };
-    let mut cases: Vec<(String, &str, &str)> = Inner::ALL
+    let mut cases: Vec<(String, &str, &str)> = Profiles::built_in()
+        .plain_on("hashmap")
         .iter()
-        .map(|inner| {
+        .map(|profile| {
             (
-                format!("rho:space:hashmap:{}", inner.name()),
+                profile.urn().to_string(),
                 r#"a!(1) | for (@x <- a where x == {x}) { out!(["took", x]) }"#,
                 "took",
             )

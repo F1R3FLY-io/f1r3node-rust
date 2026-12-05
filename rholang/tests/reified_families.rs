@@ -78,6 +78,9 @@ use rholang::rust::interpreter::spaces::namespace::{NativeSpace, SID_LEN};
 use rholang::rust::interpreter::spaces::record;
 use rholang::rust::interpreter::spaces::types::config::SpaceConfig;
 use rholang::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
+use support::blocks::block_families;
+use support::family_programs::Profiles;
+use support::kind_kit;
 use support::props::{check, pure_config, runtime_config, tokio_runtime};
 use support::session::{config_channel, native, Injections, Session};
 
@@ -892,6 +895,40 @@ fn space_send_params_schema_by_family() {
         Some(&[][..]),
         "the queue takes no send params"
     );
+}
+
+/// Added by decision 146 (kind kit, finding F11): each registered family has a profile in the
+/// rows of the built-in stores and disciplines. So no family misses the checks of the kind kit.
+/// The registry check of the kit holds the assertion (`kind_kit::check_registry`). The suites
+/// loop over the families that the profiles read from the registry. So the test also pins how
+/// many they are, and no loop passes over fewer families. There are 32 registered families, 24
+/// plain families, 6 families of units, 5 stored families and 26 block families.
+#[test]
+fn space_kind_profiles_cover_the_registry() {
+    let profiles = Profiles::built_in();
+    kind_kit::check_registry(&profiles);
+    assert_eq!(
+        (
+            profiles.registered().len(),
+            profiles.plain().len(),
+            profiles.units().len(),
+            profiles.stored().len(),
+            block_families().len(),
+        ),
+        (32, 24, 6, 5, 26),
+        "the families of the built-in rows"
+    );
+}
+
+/// Added by decision 146 (kind kit, finding F11): the kind kit runs over each registered family
+/// (`kind_kit::run`). The pinned suites call its checks for chosen sets of families. This test
+/// runs the one line of a kind for each shape of family that the registry holds. The shapes
+/// include a store of units, a store with a layout of its own, and a discipline with its own
+/// form of records.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn space_kind_kit_runs_over_each_registered_family() {
+    let families: Vec<&'static Family> = Family::registered().collect();
+    kind_kit::run(&Profiles::built_in(), &families).await;
 }
 
 // ─── Constructor checks ──────────────────────────────────────────────────────────────────────

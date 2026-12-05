@@ -33,13 +33,13 @@ use std::collections::BTreeSet;
 
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{Expr, Par};
+use models::rust::space_factory_urn::SpaceQualifier;
 use rholang::rust::interpreter::spaces::namespace::{self, ReifiedId};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash;
 use rspace_plus_plus::rspace::trace::event::{Event, Produce};
 use support::family_programs::{
-    allowed_labels, kit_deploys, program, reference_agent_creation, space_program, with_kit_names,
-    Inner, Outer, JOIN, KIT_NAMES,
+    kit_deploys, reference_agent_creation, space_program, with_kit_names, Profiles, JOIN, KIT_NAMES,
 };
 // Changed by decision 101 (C5.4): the footprints of the journal rows name the data channels.
 use support::native::{
@@ -405,7 +405,7 @@ async fn n1_trace_binding_rejects_permuted_comm() {
 /// N9 (decisions 93 and 111): three runs on each racing runtime. Each run plays the 24 family
 /// programs on one chain and the conformance kit of the reference agent on another. Each deploy
 /// logs events and certifies from its own pre-state. Each family program delivers a label set
-/// that [`allowed_labels`] holds, and the kit delivers its outputs in order.
+/// that its profile allows (`KindProfile::allows`), and the kit delivers its outputs in order.
 #[test]
 fn n9_run_twice_assert_canonical_equal() {
     for workers in RACING_WORKERS {
@@ -432,13 +432,10 @@ fn new_labels(before: &[String], after: &[String]) -> Vec<String> {
 async fn n9_run(run: &str) {
     let mut chain = NativeChain::new().await;
     let mut before = Vec::new();
-    for (index, (outer, inner)) in Outer::ALL
-        .into_iter()
-        .flat_map(|outer| Inner::ALL.into_iter().map(move |inner| (outer, inner)))
-        .enumerate()
-    {
+    for (index, profile) in Profiles::built_in().plain().into_iter().enumerate() {
         let label = format!("rrs-p9-n9-families-{index}");
-        let played = play_and_certify(&mut chain, &program(outer, inner), &label).await;
+        let term = profile.program(SpaceQualifier::Default);
+        let played = play_and_certify(&mut chain, &term, &label).await;
         assert!(
             !played.log.is_empty(),
             "{run}, {label}: the deploy logs events"
@@ -446,10 +443,9 @@ async fn n9_run(run: &str) {
         let after = labels(&played);
         let delivered = new_labels(&before, &after);
         assert!(
-            allowed_labels(outer, inner, &delivered),
-            "{run}, {label}: {}:{} delivers {delivered:?}",
-            outer.name(),
-            inner.name()
+            profile.allows(&delivered),
+            "{run}, {label}: {} delivers {delivered:?}",
+            profile.label()
         );
         before = after;
     }

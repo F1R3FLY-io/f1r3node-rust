@@ -24,13 +24,11 @@
 #[path = "support/mod.rs"]
 mod support;
 
+use models::rust::space_factory_urn::SpaceQualifier;
 use support::blocks::{
     block_families, blocks, deliveries, Deploy, AGENT_OUT, HASHSET_LIMIT, VECTORDB_CTOR,
 };
-use support::family_programs::{
-    hashset_program, kit_deploys, program_with, space_program, Inner, Outer, HASHSET_INNERS,
-    HASHSET_UNIT_TAKE,
-};
+use support::family_programs::{kit_deploys, space_program, Profiles};
 use support::native::{NativeChain, AMPLE_LIMIT};
 use support::process::{
     certify_record, play_recorded, read_records, role_runtime, run_directory, write_records, Child,
@@ -72,18 +70,18 @@ for (@y <- b ~ ([0.0, 1.0]; threshold=0.9)) { out!(["near", y]) } | b!([0.0, 1.0
     )
 }
 
-/// The deploy set of N2, in order.
+/// The deploy set of N2, in order. Changed by decision 146: the profiles give the family
+/// programs and the programs of the unit families.
 fn n2_deploys() -> Vec<Deploy> {
+    let profiles = Profiles::built_in();
     let mut deploys = Vec::with_capacity(64);
-    for qualifier in ["default", "temp"] {
-        for outer in Outer::ALL {
-            for inner in Inner::ALL {
-                deploys.push(Deploy::new(
-                    format!("n2 {}:{}:{qualifier}", outer.name(), inner.name()),
-                    program_with(outer, inner, qualifier),
-                    AMPLE_LIMIT,
-                ));
-            }
+    for qualifier in [SpaceQualifier::Default, SpaceQualifier::Temp] {
+        for profile in profiles.plain() {
+            deploys.push(Deploy::new(
+                format!("n2 {}:{qualifier}", profile.label()),
+                profile.program(qualifier),
+                AMPLE_LIMIT,
+            ));
         }
     }
     for outer in ["hashmap", "vector"] {
@@ -93,10 +91,10 @@ fn n2_deploys() -> Vec<Deploy> {
             AMPLE_LIMIT,
         ));
     }
-    for inner in HASHSET_INNERS {
+    for profile in profiles.units() {
         deploys.push(Deploy::new(
-            format!("n2 hashset:{inner}:seq"),
-            hashset_program(inner, HASHSET_UNIT_TAKE),
+            format!("n2 {}:seq", profile.label()),
+            profile.program(SpaceQualifier::Seq),
             HASHSET_LIMIT,
         ));
     }

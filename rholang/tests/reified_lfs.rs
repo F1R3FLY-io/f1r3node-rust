@@ -26,7 +26,7 @@ use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporterInstance;
 use support::blocks::{blocks, Deploy};
-use support::family_programs::STORED_FAMILIES;
+use support::family_programs::Profiles;
 use support::native::{
     committed_evidence, footprint_channels, is_space_channel, NativeChain, AMPLE_LIMIT,
 };
@@ -101,7 +101,7 @@ fn space_channels(played: &support::native::Played) -> BTreeSet<Vec<u8>> {
 fn first_block() -> Vec<Deploy> {
     let [first, _, _] = blocks();
     let mut deploys = first;
-    deploys.extend(STORED_FAMILIES.iter().map(|family| {
+    deploys.extend(Profiles::built_in().stored().iter().map(|family| {
         Deploy::new(
             format!("lfs stored {}", family.label),
             family.creation(),
@@ -115,7 +115,7 @@ fn first_block() -> Vec<Deploy> {
 fn second_block() -> Vec<Deploy> {
     let [_, second, _] = blocks();
     let mut deploys = second;
-    deploys.extend(STORED_FAMILIES.iter().map(|family| {
+    deploys.extend(Profiles::built_in().stored().iter().map(|family| {
         Deploy::new(
             format!("lfs stored touch {}", family.label),
             family.touching(),

@@ -1,7 +1,7 @@
 //! The shared harness of the P5 integration tests of Reified RSpaces (P5 design v3, A.3.2).
 //!
 //! Each P5 test file includes it with `#[path = "support/mod.rs"] mod support;`. The P4 files
-//! keep their inline harnesses. The harness has twelve parts:
+//! keep their inline harnesses. The harness has thirteen parts:
 //!
 //! * [`props`]: the property runner, with the fixed seed of P5 and the case counts of P4: 64
 //!   cases for a pure property or a property over the in-memory agent, and 16 cases for a
@@ -21,7 +21,9 @@
 //!   play, the committed evidence, the journal check, the trace binding and native replay.
 //! * [`backends`]: the test backends of the recorded VectorDB processes of P6 step 7, a mock
 //!   embedder and a fake mirror, and the lock of the services of the process.
-//! * [`family_programs`]: the family programs of the native suites, with a qualifier (P7).
+//! * [`family_programs`]: the family programs of the native suites, with a qualifier (P7). It
+//!   also holds the profiles that compose them from one row for each store and each discipline
+//!   (decision 146).
 //! * [`merge`]: the merge functions of the merge suites over a history repository: the merge
 //!   index, the merged root as `dag_merger.rs` computes it, and the log filters (P9).
 //! * [`coverage`]: the merge-level event coverage of a deploy: the merge of its own log over its
@@ -30,6 +32,8 @@
 //!   and the records of the deploys of a run (P9, amendment A13).
 //! * [`blocks`]: the three blocks of the P9 suites over native space state: the 26 families with
 //!   their stashed handles and names, and the reference agent (P9 steps 3 and 4).
+//! * [`kind_kit`]: the kind kit (decision 146): the cross-cutting checks of a space family, each
+//!   in one copy, over the profiles of [`family_programs`]. A kind calls it with one line.
 //!
 //! A test file uses only some of the helpers, so the harness allows dead code, as the shared
 //! encoding strategies of P2 do (`models/tests/support/reified_strategies.rs`).
@@ -41,6 +45,7 @@ pub mod backends;
 pub mod blocks;
 pub mod coverage;
 pub mod family_programs;
+pub mod kind_kit;
 pub mod legacy;
 pub mod merge;
 pub mod native;

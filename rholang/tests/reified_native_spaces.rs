@@ -46,6 +46,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use models::rhoapi::Par;
+use models::rust::space_factory_urn::SpaceQualifier;
 use rholang::rust::interpreter::accounting::authority::AuthorityByteEventKind;
 use rholang::rust::interpreter::accounting::byte_accounting::{
     comm_trace_bytes, datum_transfer_bytes, ByteCharge,
@@ -65,7 +66,8 @@ use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash;
 use rspace_plus_plus::rspace::rspace_interface::RSpaceOperationCompletion;
 use rspace_plus_plus::rspace::trace::event::{Consume, Event, IOEvent, COMM};
-use support::family_programs::{program, space_program, Inner, Outer};
+use support::family_programs::{space_program, Profiles, VECTORDB_DISCIPLINE};
+use support::kind_kit::{check_play, check_play_replay, delivers};
 use support::native::{
     assert_reproduces, certify, committed_evidence, finish, footprint_channels, is_space_channel,
     is_space_row, native_play, random, rejected, replay_environment, row_attempts, trace_limits,
@@ -75,6 +77,14 @@ use support::native::{
 // ─── Programs ──────────────────────────────────────────────────────────────────────────────────
 
 // The family programs moved to `support::family_programs` (P7), so the P7 suites play them too.
+
+/// Added by decision 146: the program of the family `store:discipline` with the `default`
+/// qualifier, as its profile composes it.
+fn program(store: &str, discipline: &str) -> String {
+    Profiles::built_in()
+        .family(store, discipline)
+        .program(SpaceQualifier::Default)
+}
 
 /// The rows of the journal of `played`, with its recording.
 fn journal_of(played: &Played) -> (&NativeBudgetRecording, &[NativeOperationRecord]) {
@@ -91,58 +101,28 @@ fn journal_of(played: &Played) -> (&NativeBudgetRecording, &[NativeOperationReco
     (recording, journal.as_ref())
 }
 
-/// True when some output of `played` carries the label `label`.
-fn delivers(played: &Played, label: &str) -> bool {
-    let quoted = format!("\"{label}\"");
-    played.outputs.iter().any(|output| output.contains(&quoted))
-}
-
 // ─── 24 families ───────────────────────────────────────────────────────────────────────────────
 
-/// Plays the program of `outer:inner` natively and certifies the play.
-async fn check_family(outer: Outer, inner: Inner) {
-    let label = format!("{}:{}", outer.name(), inner.name());
-    let term = program(outer, inner);
-    let played = native_play(&term, AMPLE_LIMIT).await;
-    assert!(
-        played.result.errors.is_empty(),
-        "{label}: native play fails: {:?}",
-        played.result.errors
-    );
-    for wanted in ["take", "peek", "join", outer.part_label()] {
-        assert!(
-            delivers(&played, wanted),
-            "{label}: the program delivers {wanted}: {:?}",
-            played.outputs
-        );
-    }
-    let (_, journal) = journal_of(&played);
-    let space_rows = journal.iter().filter(|row| is_space_row(row)).count();
-    assert!(
-        space_rows >= 10,
-        "{label}: the journal holds the staged space operations ({space_rows})"
-    );
-    let certification = certify(&played, &term, AMPLE_LIMIT).await;
-    assert_reproduces(&label, &played, &certification);
-}
-
-async fn check_outer(outer: Outer) {
-    for inner in Inner::ALL {
-        check_family(outer, inner).await;
+/// Changed by decision 146: plays the program of each plain family of the store row `store`
+/// natively and certifies the play. The kind kit holds the check
+/// (`kind_kit::check_play_replay`).
+async fn check_outer(store: &str) {
+    for profile in Profiles::built_in().plain_on(store) {
+        check_play_replay(&profile, SpaceQualifier::Default).await;
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn space_native_replay_equal_hashmap() { check_outer(Outer::HashMap).await }
+async fn space_native_replay_equal_hashmap() { check_outer("hashmap").await }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn space_native_replay_equal_pathmap() { check_outer(Outer::PathMap).await }
+async fn space_native_replay_equal_pathmap() { check_outer("pathmap").await }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn space_native_replay_equal_array() { check_outer(Outer::Array).await }
+async fn space_native_replay_equal_array() { check_outer("array").await }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn space_native_replay_equal_vector() { check_outer(Outer::Vector).await }
+async fn space_native_replay_equal_vector() { check_outer("vector").await }
 
 // ─── Journal rows ──────────────────────────────────────────────────────────────────────────────
 
@@ -260,9 +240,9 @@ async fn check_rows(label: &str, term: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn space_native_journal_rows_per_operation() {
-    check_rows("hashmap:queue", &program(Outer::HashMap, Inner::Queue)).await;
-    check_rows("pathmap:bag", &program(Outer::PathMap, Inner::Bag)).await;
-    check_rows("vector:set", &program(Outer::Vector, Inner::Set)).await;
+    check_rows("hashmap:queue", &program("hashmap", "queue")).await;
+    check_rows("pathmap:bag", &program("pathmap", "bag")).await;
+    check_rows("vector:set", &program("vector", "set")).await;
 }
 
 // ─── Handle calls ──────────────────────────────────────────────────────────────────────────────
@@ -625,7 +605,7 @@ fn names_data(journal: &[NativeOperationRecord], index: usize) -> bool {
 /// space rows, and some denied row names a data channel ([`names_data`]).
 #[test]
 fn space_native_denial_replay() {
-    let term = program(Outer::HashMap, Inner::Queue);
+    let term = program("hashmap", "queue");
     let mut denials = Denials::default();
     for workers in RACING_WORKERS {
         racing_runtime(workers).block_on(async {
@@ -694,13 +674,9 @@ fn denies(probe: &Played, witness: fn(&[NativeOperationRecord], usize) -> bool) 
 /// the staging of an allocation ends at the record end. The PathMap outer has no allocator.
 #[test]
 fn space_native_denial_replay_other_outers() {
-    for (outer, allocates) in [
-        (Outer::PathMap, false),
-        (Outer::Array, true),
-        (Outer::Vector, true),
-    ] {
-        let term = program(outer, Inner::Queue);
-        let family = format!("{}:queue", outer.name());
+    for (outer, allocates) in [("pathmap", false), ("array", true), ("vector", true)] {
+        let term = program(outer, "queue");
+        let family = format!("{outer}:queue");
         let mut denials = Denials::default();
         let mut creations = 0_usize;
         let mut takes = 0_usize;
@@ -782,7 +758,7 @@ async fn space_native_scope_reset_after_restore() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn space_native_forged_predecessor_fails_closed() {
-    let term = program(Outer::HashMap, Inner::Queue);
+    let term = program("hashmap", "queue");
     let played = native_play(&term, AMPLE_LIMIT).await;
     let (recording, journal) = committed_evidence(&played);
     let target = journal
@@ -983,18 +959,12 @@ const VECTORDB_CTOR: &str = r#""default"; capacity=16, dimensions=2"#;
 
 /// The single-collection query shapes of a VectorDB space that a source program can write
 /// (design v3 4.4 and 4.5): single mode, a peek, a threshold, a radius over a persistent record,
-/// and a list of all records with scores. Only a linear bind takes a query
-/// (`syntax-contract.md`), so the peek reads the canonical order. The payload is the vector by
-/// default, and `embedding` gives the vector of the document.
-const VECTORDB_SINGLE: &str = r#"a!([1.0, 0.0]) | a!([0.6, 0.8]) | a!("doc"; embedding=[0.0, 1.0]) | b!!([1.0, 1.0]) |
-for (@x <- a ~ ([1.0, 0.0])) { out!(["take", x]) } |
-for (@y <<- a) { out!(["peek", y]) } |
-for (@z <- a ~ ([1.0, 0.0]; threshold=0.5)) { out!(["near", z]) } |
-for (@w <- b ~ ([1.0, 1.0]; metric="euclidean", radius=0.5)) { out!(["persistent", w]) } |
-for (@all <- b ~ ([1.0, 1.0]; results="all", scores=true)) { out!(["all", all]) }"#;
+/// and a list of all records with scores. Changed by decision 146: the row of the VectorDB
+/// discipline holds the text (`family_programs::VECTORDB_DISCIPLINE`).
+const VECTORDB_SINGLE: &str = VECTORDB_DISCIPLINE.part.source;
 
 /// The labels that [`VECTORDB_SINGLE`] delivers.
-const VECTORDB_SINGLE_LABELS: [&str; 5] = ["take", "peek", "near", "persistent", "all"];
+const VECTORDB_SINGLE_LABELS: &[&str] = VECTORDB_DISCIPLINE.part.certain;
 
 // Changed by decision 101 (C5.4): a list receive binds one record over `[D]` and retires the
 // other member with `K_retire` (rule CR-13), so no COMM consumes over `[D; 2]`.
@@ -1238,26 +1208,6 @@ fn assert_offer_fires(label: &str, lmb: &[Played]) {
     }
 }
 
-/// Plays `term` natively, checks that it delivers each label of `labels`, and certifies it.
-async fn check_vectordb(label: &str, term: &str, labels: &[&str]) -> Played {
-    let played = native_play(term, AMPLE_LIMIT).await;
-    assert!(
-        played.result.errors.is_empty(),
-        "{label}: native play fails: {:?}",
-        played.result.errors
-    );
-    for wanted in labels {
-        assert!(
-            delivers(&played, wanted),
-            "{label}: the program delivers {wanted}: {:?}",
-            played.outputs
-        );
-    }
-    let certification = certify(&played, term, AMPLE_LIMIT).await;
-    assert_reproduces(label, &played, &certification);
-    played
-}
-
 /// The stash of the list chain of `space_native_vectordb_replay_equal`.
 const LIST_STASH: &str = "rrs-native-list";
 
@@ -1314,14 +1264,9 @@ fn space_native_vectordb_replay_equal() {
             for urn in VECTORDB_FAMILIES {
                 let label = format!("{urn}, {workers} workers");
                 let single = space_program(urn, VECTORDB_CTOR, VECTORDB_SINGLE);
-                check_vectordb(
-                    &format!("{label}, single"),
-                    &single,
-                    &VECTORDB_SINGLE_LABELS,
-                )
-                .await;
+                check_play(&format!("{label}, single"), &single, VECTORDB_SINGLE_LABELS).await;
                 let groups = space_program(urn, VECTORDB_CTOR, VECTORDB_GROUPS);
-                check_vectordb(&format!("{label}, groups"), &groups, &VECTORDB_GROUP_LABELS).await;
+                check_play(&format!("{label}, groups"), &groups, &VECTORDB_GROUP_LABELS).await;
                 let lists = play_chain(&format!("{label}, list chain"), &[
                     stashing(urn, VECTORDB_CTOR, LIST_STASH, LIST_RECORDS),
                     with_stash(LIST_STASH, LIST_RECEIVE),
@@ -1337,7 +1282,7 @@ fn space_native_vectordb_replay_equal() {
                 // list receive now fires in one bind and one `K_retire`, each over `[D]`.
                 assert_list_fire(&label, &lists);
                 let paths = space_program(urn, VECTORDB_CTOR, VECTORDB_LIST_PATHS);
-                check_vectordb(&format!("{label}, LM-b"), &paths, &VECTORDB_LIST_LABELS).await;
+                check_play(&format!("{label}, LM-b"), &paths, &VECTORDB_LIST_LABELS).await;
                 check_rows(&label, &paths).await;
                 let lmb = play_chain(&format!("{label}, LM-b chain"), &[
                     stashing(urn, VECTORDB_CTOR, LMB_STASH, LMB_RECORDS),

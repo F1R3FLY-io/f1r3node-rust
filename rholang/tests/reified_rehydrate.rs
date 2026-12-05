@@ -10,10 +10,10 @@
 //! `reified_restart_rehydrate.rs`.
 //!
 //! A cost vector is the phlo usage of native play and its budget recording: the usage, the
-//! budget attempts and the number of journal rows (`CostVector`). Racing evaluation orders the
-//! attempts, the journal rows, the authority events and the byte observations by arrival
-//! (decision 93). So a warm play and a cold play compare the events and the attempts in any
-//! order.
+//! budget attempts and the number of journal rows (`kind_kit::CostVector`). Racing evaluation
+//! orders the attempts, the journal rows, the authority events and the byte observations by
+//! arrival (decision 93). So a warm play and a cold play compare the events and the attempts in
+//! any order.
 //!
 //! | Test | Property |
 //! |---|---|
@@ -32,26 +32,29 @@
 #[path = "support/mod.rs"]
 mod support;
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::Par;
+use models::rust::space_factory_urn::SpaceQualifier;
 use proptest::prelude::{prop, prop_oneof, Just, Strategy};
+use proptest::strategy::Union;
 use proptest::test_runner::TestCaseError;
 use rholang::rust::interpreter::accounting::authority::AuthorityByteEventKind;
-use rholang::rust::interpreter::accounting::byte_accounting::ByteCharge;
-use rholang::rust::interpreter::accounting::{
-    NativeBudgetRecording, NativeObservationLink, NativeOperationRecord,
-};
+use rholang::rust::interpreter::accounting::NativeObservationLink;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::spaces::namespace::{
     self, Durability, NameTail, NativeSpace, ReifiedId, SpaceId, SID_LEN,
 };
 use rholang::rust::interpreter::spaces::theory::identity::TheoryIdentity;
 use rspace_plus_plus::rspace::trace::event::Event;
-use support::family_programs::{
-    space_program, Inner, Outer, StoredFamily, CONFIG_CALL, JOIN, STORED_FAMILIES,
+use support::family_programs::{space_program, KindProfile, Profiles, StoredFamily, CONFIG_CALL};
+use support::kind_kit::{
+    assert_same_play, check_restored_handles, check_warm_cold, checkpoint_reset_run, cost_vector,
+    delivered, journal, lazy_attach_run, list, play_certified, play_clean, recording, stored_chain,
+    string,
 };
 use support::native::{
     assert_reproduces, certify, footprint_channels, is_space_row, native_play, unordered_log,
@@ -65,166 +68,7 @@ use support::session::{comms_on, error_codes, injected, native, Injections};
 /// No injected ids.
 fn none() -> Injections { Injections::new() }
 
-/// Plays `term` on `chain` with the random state of `label` and the injected ids `injections`,
-/// checks that the hot store holds no volatile channel after it, and certifies it.
-async fn play_certified(
-    chain: &mut NativeChain,
-    term: &str,
-    label: &str,
-    injections: &Injections,
-) -> Played {
-    let played = chain
-        .play_with(term, label, AMPLE_LIMIT, injections.clone())
-        .await;
-    assert!(
-        played.residue.is_empty(),
-        "{label}: the sweep leaves no volatile channel: {:?}",
-        played.residue
-    );
-    let certification = certify(&played, term, AMPLE_LIMIT).await;
-    assert_reproduces(label, &played, &certification);
-    played
-}
-
-/// Plays `term` like [`play_certified`] and checks that the deploy has no error.
-async fn play_clean(chain: &mut NativeChain, term: &str, label: &str) -> Played {
-    let played = play_certified(chain, term, label, &none()).await;
-    assert!(
-        played.result.errors.is_empty(),
-        "{label}: the deploy fails: {:?}",
-        played.result.errors
-    );
-    played
-}
-
-fn recording(played: &Played) -> &NativeBudgetRecording {
-    played
-        .result
-        .native_budget_recording
-        .as_ref()
-        .expect("native play records its budget")
-}
-
-fn journal(played: &Played) -> &[NativeOperationRecord] {
-    played
-        .result
-        .native_operation_recording
-        .as_deref()
-        .expect("native play records its operations")
-}
-
-/// Checks that the cold play `cold` equals the warm play `warm` from the same pre-state: the
-/// errors, the post-state root, the events in any order and the outputs, and the cost vector
-/// with the budget attempts in any order (RH-1, RH-4, decision 93).
-fn assert_same_play(label: &str, warm: &Played, cold: &Played) {
-    assert_eq!(cold.result.errors, warm.result.errors, "{label}: errors");
-    assert_eq!(cold.root, warm.root, "{label}: post-state root");
-    assert_eq!(
-        unordered_log(&cold.log),
-        unordered_log(&warm.log),
-        "{label}: the events in any order"
-    );
-    assert_eq!(cold.outputs, warm.outputs, "{label}: outputs");
-    assert_eq!(
-        cold.result.native_phlo_usage, warm.result.native_phlo_usage,
-        "{label}: phlo usage"
-    );
-    assert_eq!(
-        recording(cold).used,
-        recording(warm).used,
-        "{label}: budget usage"
-    );
-    assert_eq!(
-        attempt_multiset(cold),
-        attempt_multiset(warm),
-        "{label}: budget attempts in any order"
-    );
-}
-
-/// Added by decision 93 (decision 111): the budget attempts of the cost vector of `played`, as
-/// sorted Debug forms.
-fn attempt_multiset(played: &Played) -> Vec<String> {
-    let mut attempts: Vec<String> = cost_vector(played)
-        .attempts
-        .iter()
-        .map(|attempt| format!("{attempt:?}"))
-        .collect();
-    attempts.sort_unstable();
-    attempts
-}
-
-/// The numeric cost vector of a play, which does not name channels: the phlo usage, the budget
-/// usage, the grant, the kind and the measurement of each budget attempt, and the number of
-/// journal rows.
-#[derive(Debug, PartialEq, Eq)]
-struct CostVector {
-    phlo: Option<u64>,
-    used: u64,
-    attempts: Vec<(bool, AuthorityByteEventKind, Option<ByteCharge>)>,
-    rows: usize,
-}
-
-fn cost_vector(played: &Played) -> CostVector {
-    let recording = recording(played);
-    CostVector {
-        phlo: played.result.native_phlo_usage,
-        used: recording.used,
-        attempts: recording
-            .attempts
-            .iter()
-            .map(|attempt| {
-                (
-                    attempt.granted,
-                    attempt.observation.kind,
-                    attempt.observation.measurement,
-                )
-            })
-            .collect(),
-        rows: journal(played).len(),
-    }
-}
-
 // ─── Outputs ───────────────────────────────────────────────────────────────────────────────────
-
-fn list(par: &Par) -> Option<&Vec<Par>> {
-    match par.exprs.as_slice() {
-        [expr] => match &expr.expr_instance {
-            Some(ExprInstance::EListBody(list)) => Some(&list.ps),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn string(par: &Par) -> Option<&str> {
-    match par.exprs.as_slice() {
-        [expr] => match &expr.expr_instance {
-            Some(ExprInstance::GString(text)) => Some(text.as_str()),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// The values that `played` holds on [`OUT`] under the owner `owner` and the label `what`: the
-/// elements after the label of each pair `[owner, [what, …]]`.
-fn delivered(played: &Played, owner: &str, what: &str) -> Vec<Vec<Par>> {
-    played
-        .out
-        .iter()
-        .filter_map(|pars| {
-            let [pair] = pars.as_slice() else {
-                return None;
-            };
-            let [first, inner] = list(pair)?.as_slice() else {
-                return None;
-            };
-            (string(first)? == owner).then_some(())?;
-            let (head, rest) = list(inner)?.split_first()?;
-            (string(head)? == what).then(|| rest.to_vec())
-        })
-        .collect()
-}
 
 /// The entry `key` of the map `map`.
 fn entry(map: &Par, key: &str) -> Option<Par> {
@@ -260,71 +104,15 @@ fn messages(errors: &[InterpreterError]) -> Vec<String> {
     errors.iter().map(|error| format!("{error:?}")).collect()
 }
 
-// ─── Stored state ──────────────────────────────────────────────────────────────────────────────
-
-/// The channels of the space rows of `played`: every channel that its space transactions lock,
-/// decoded from the footprints of its journal rows.
-fn space_footprint(played: &Played) -> BTreeSet<Par> {
-    journal(played)
-        .iter()
-        .filter(|row| is_space_row(row))
-        .flat_map(footprint_channels)
-        .collect()
-}
-
-/// The state of the space channels `channels` that `chain` reads: for each channel, the Debug
-/// forms of its data and of its waiting continuations, each sorted.
-async fn snapshot(
-    chain: &NativeChain,
-    channels: &BTreeSet<Par>,
-) -> Vec<(String, Vec<String>, Vec<String>)> {
-    let mut state = Vec::with_capacity(channels.len());
-    for channel in channels {
-        let mut data: Vec<String> = chain
-            .data(channel)
-            .await
-            .iter()
-            .map(|datum| format!("{datum:?}"))
-            .collect();
-        data.sort_unstable();
-        let mut waiters: Vec<String> = chain
-            .waiters(channel)
-            .await
-            .iter()
-            .map(|waiter| format!("{waiter:?}"))
-            .collect();
-        waiters.sort_unstable();
-        state.push((format!("{channel:?}"), data, waiters));
-    }
-    state
-}
-
-/// Plays block 1 of every stored family on a new chain, and returns the chain and the root of
-/// block 1.
-async fn stored_chain() -> (
-    NativeChain,
-    rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
-) {
-    let mut chain = NativeChain::new().await;
-    let mut root = None;
-    for family in &STORED_FAMILIES {
-        let played = play_clean(
-            &mut chain,
-            &family.creation(),
-            &format!("create {}", family.label),
-        )
-        .await;
-        root = Some(played.root);
-    }
-    (chain, root.expect("block 1 creates the stored families"))
-}
-
 // ─── RH-1: lazy attach ─────────────────────────────────────────────────────────────────────────
 
 #[test]
 fn space_lazy_attach() {
+    // Changed by decision 146: the kind kit holds the run (`kind_kit::lazy_attach_run`), over the
+    // stored families of the profiles.
+    let families = Profiles::built_in().stored();
     for workers in RACING_WORKERS {
-        let compared = racing_runtime(workers).block_on(lazy_attach_run());
+        let compared = racing_runtime(workers).block_on(lazy_attach_run(&families));
         assert!(
             compared > 0,
             "{workers} workers: some stored family logs the same events warm and cold"
@@ -332,102 +120,20 @@ fn space_lazy_attach() {
     }
 }
 
-/// Added by decision 93 (decision 111): block 2 of each stored family, warm and cold. Each play
-/// certifies, and the cold play delivers `config`, `take` and `fired`. Plays with the same events
-/// in any order have the same outcome and cost vector. The result is the number of such families.
-async fn lazy_attach_run() -> usize {
-    let mut compared = 0;
-    let (mut warm, root) = stored_chain().await;
-    let mut cold = warm.restarted(&root).await;
-    assert!(
-        cold.space_channels(Durability::Durable).await.is_empty(),
-        "a restarted runtime holds no space channel before its first operation"
-    );
-    for family in &STORED_FAMILIES {
-        let label = format!("touch {}", family.label);
-        let term = family.touching();
-        let warm_run = play_clean(&mut warm, &term, &label).await;
-        let cold_run = play_clean(&mut cold, &term, &label).await;
-        for what in ["config", "take", "fired"] {
-            assert_eq!(
-                delivered(&cold_run, family.label, what).len(),
-                1,
-                "{label}: the cold runtime delivers {what}: {:?}",
-                cold_run.outputs
-            );
-        }
-        if unordered_log(&cold_run.log) == unordered_log(&warm_run.log) {
-            assert_same_play(&label, &warm_run, &cold_run);
-            compared += 1;
-        }
-    }
-    compared
-}
-
 // ─── RH-2: checkpoint and reset ────────────────────────────────────────────────────────────────
 
 #[test]
 fn space_checkpoint_reset() {
+    // Changed by decision 146: the kind kit holds the run (`kind_kit::checkpoint_reset_run`),
+    // over the stored families of the profiles.
+    let families = Profiles::built_in().stored();
     for workers in RACING_WORKERS {
-        let compared = racing_runtime(workers).block_on(checkpoint_reset_run());
+        let compared = racing_runtime(workers).block_on(checkpoint_reset_run(&families));
         assert!(
             compared > 0,
             "{workers} workers: some stored family logs the same events in both plays of block 2"
         );
     }
-}
-
-/// Added by decision 93 (decision 111): the reset to the root of block 1 of each stored family.
-/// The reset restores the state of block 1, and a restarted runtime reads it. Both plays of
-/// block 2 certify. Plays with the same events in any order have the same outcome and cost
-/// vector. The result is the number of such families.
-async fn checkpoint_reset_run() -> usize {
-    let mut compared = 0;
-    for family in &STORED_FAMILIES {
-        let label = family.label;
-        let mut chain = NativeChain::new().await;
-        let created = play_clean(&mut chain, &family.creation(), "create").await;
-        let root = created.root.clone();
-        // The space channels of block 2, from a play on a restarted runtime that the test then
-        // drops.
-        let mut probe = chain.restarted(&root).await;
-        let probed = play_clean(&mut probe, &family.touching(), "touch").await;
-        let channels = space_footprint(&probed);
-        assert!(
-            !channels.is_empty(),
-            "{label}: block 2 locks space channels"
-        );
-        let before = snapshot(&chain, &channels).await;
-        assert!(
-            before.iter().any(|(_, data, _)| !data.is_empty())
-                && before.iter().any(|(_, _, waiters)| !waiters.is_empty()),
-            "{label}: block 1 leaves records and a waiter on the channels of block 2"
-        );
-        let first = play_clean(&mut chain, &family.touching(), "touch").await;
-        assert_ne!(
-            snapshot(&chain, &channels).await,
-            before,
-            "{label}: block 2 changes the space"
-        );
-        chain.reset(&root).await;
-        assert_eq!(
-            snapshot(&chain, &channels).await,
-            before,
-            "{label}: the reset restores the state of block 1"
-        );
-        let again = play_clean(&mut chain, &family.touching(), "touch").await;
-        if unordered_log(&again.log) == unordered_log(&first.log) {
-            assert_same_play(&format!("{label}: block 2 after the reset"), &first, &again);
-            compared += 1;
-        }
-        let restarted = chain.restarted(&root).await;
-        assert_eq!(
-            snapshot(&restarted, &channels).await,
-            before,
-            "{label}: a restarted runtime reads the state of block 1"
-        );
-    }
-    compared
 }
 
 // ─── RH-4: the attach cost ─────────────────────────────────────────────────────────────────────
@@ -493,7 +199,8 @@ fn assert_comms_observed(label: &str, played: &Played) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn space_attach_cost() {
-    let family = &STORED_FAMILIES[0];
+    let families = Profiles::built_in().stored();
+    let family = &families[0];
     let mut warm = NativeChain::new().await;
     let created = play_clean(&mut warm, &family.creation(), "create").await;
     let root = created.root;
@@ -516,42 +223,6 @@ async fn space_attach_cost() {
 
 // ─── RH-1 and RH-4 over every family ───────────────────────────────────────────────────────────
 
-/// Block 1 of the family `outer:inner`: the family program without its outer part, with the
-/// space and the names `a` to `e` stored on the stash channel of the family.
-fn family_creation(outer: Outer, inner: Inner) -> String {
-    space_program(
-        &format!("rho:space:{}:{}", outer.name(), inner.name()),
-        &outer.ctor("default"),
-        &format!(
-            r#"@"{}"!(*space, *a, *b, *c, *d, *e) | {} | {}"#,
-            family_stash(outer, inner),
-            inner.part(),
-            JOIN
-        ),
-    )
-}
-
-fn family_stash(outer: Outer, inner: Inner) -> String {
-    format!("rrs-p7-family-{}-{}", outer.name(), inner.name())
-}
-
-/// Block 2 of the family `outer:inner`: the handle call `config`, a take with a store, and the
-/// outer part of the family program, over the stored space and names.
-fn family_touch(outer: Outer, inner: Inner) -> String {
-    format!(
-        r#"new out in {{
-  for (space, a, b, c, d, e <<- @"{stash}") {{
-    {CONFIG_CALL} |
-    for (@x <- a) {{ out!(["again", x]) | a!(x + 10) }} |
-    {part}
-  }} |
-  for (@value <= out) {{ @"{OUT}"!(value) }}
-}}"#,
-        stash = family_stash(outer, inner),
-        part = outer.part(),
-    )
-}
-
 #[test]
 fn space_attach_warm_cold_cost_equal() {
     for workers in RACING_WORKERS {
@@ -565,48 +236,16 @@ fn space_attach_warm_cold_cost_equal() {
 
 /// Added by decision 93 (decision 111): block 2 of each of the 24 families, warm and cold. Both
 /// plays deliver the same labels. Plays with the same events in any order have the same outcome
-/// and cost vector. The result is the number of such families.
+/// and cost vector. The result is the number of such families. Changed by decision 146: the kind
+/// kit holds the check of one family (`kind_kit::check_warm_cold`).
 async fn warm_cold_run() -> usize {
     let mut compared = 0;
-    for outer in Outer::ALL {
-        for inner in Inner::ALL {
-            let label = format!("{}:{}", outer.name(), inner.name());
-            let mut warm = NativeChain::new().await;
-            let created = play_clean(
-                &mut warm,
-                &family_creation(outer, inner),
-                &format!("{label} create"),
-            )
-            .await;
-            let mut cold = warm.restarted(&created.root).await;
-            let term = family_touch(outer, inner);
-            let warm_run = play_clean(&mut warm, &term, &label).await;
-            let cold_run = play_clean(&mut cold, &term, &label).await;
-            assert_eq!(
-                delivery_labels(&cold_run),
-                delivery_labels(&warm_run),
-                "{label}: the deliveries, warm and cold"
-            );
-            if unordered_log(&cold_run.log) == unordered_log(&warm_run.log) {
-                assert_same_play(&label, &warm_run, &cold_run);
-                compared += 1;
-            }
+    for profile in Profiles::built_in().plain() {
+        if check_warm_cold(&profile).await {
+            compared += 1;
         }
     }
     compared
-}
-
-/// Added by decision 93 (decision 111): the labels of the deliveries `[label, …]` on [`OUT`]
-/// after `played`, in bytewise order.
-fn delivery_labels(played: &Played) -> Vec<String> {
-    let mut labels: Vec<String> = played
-        .out
-        .iter()
-        .flatten()
-        .filter_map(|value| list(value)?.first().and_then(string).map(str::to_string))
-        .collect();
-    labels.sort();
-    labels
 }
 
 /// A block-2 operation of the property.
@@ -635,27 +274,17 @@ impl Touch {
 /// operations of block 2.
 #[derive(Clone, Debug)]
 struct AttachCase {
-    outer: Outer,
-    inner: Inner,
+    profile: KindProfile,
     records: Vec<i64>,
     touches: Vec<Touch>,
 }
 
+/// Changed by decision 146: the rows of the profiles give the stores and the disciplines. A
+/// case draws one store row that takes values and one discipline row without a query.
 fn attach_cases() -> impl Strategy<Value = AttachCase> {
-    let outer = prop_oneof![
-        Just(Outer::HashMap),
-        Just(Outer::PathMap),
-        Just(Outer::Array),
-        Just(Outer::Vector)
-    ];
-    let inner = prop_oneof![
-        Just(Inner::Bag),
-        Just(Inner::Queue),
-        Just(Inner::Stack),
-        Just(Inner::Set),
-        Just(Inner::Cell),
-        Just(Inner::PriorityQueue)
-    ];
+    let profiles = Profiles::built_in();
+    let store = Union::new(profiles.value_stores().into_iter().map(Just));
+    let discipline = Union::new(profiles.plain_disciplines().into_iter().map(Just));
     let touch = prop_oneof![
         Just(Touch::Config),
         Just(Touch::Gensym),
@@ -664,14 +293,13 @@ fn attach_cases() -> impl Strategy<Value = AttachCase> {
         Just(Touch::Send)
     ];
     (
-        outer,
-        inner,
+        store,
+        discipline,
         prop::collection::vec(0_i64..20, 0..4),
         prop::collection::vec(touch, 1..4),
     )
-        .prop_map(|(outer, inner, records, touches)| AttachCase {
-            outer,
-            inner,
+        .prop_map(move |(store, discipline, records, touches)| AttachCase {
+            profile: profiles.family(store.name, discipline.name),
             records,
             touches,
         })
@@ -679,8 +307,8 @@ fn attach_cases() -> impl Strategy<Value = AttachCase> {
 
 /// Block 1 of a case: the space, its records on `a` (one at most in a cell), and the stash.
 fn case_creation(case: &AttachCase) -> String {
-    let limit = match case.inner {
-        Inner::Cell => 1,
+    let limit = match case.profile.discipline.name {
+        "cell" => 1,
         _ => case.records.len(),
     };
     let mut body = r#"@"rrs-p7-case"!(*space, *a)"#.to_string();
@@ -688,8 +316,8 @@ fn case_creation(case: &AttachCase) -> String {
         body.push_str(&format!(" | a!({value})"));
     }
     space_program(
-        &format!("rho:space:{}:{}", case.outer.name(), case.inner.name()),
-        &case.outer.ctor("default"),
+        case.profile.urn(),
+        &case.profile.constructor(SpaceQualifier::Default),
         &body,
     )
 }
@@ -797,7 +425,8 @@ const DG2_ENTRIES: [(&str, &str, &str); 5] = [
 async fn reducer_attach_costs() {
     // DG-4: one cost vector for each entry of a missing space, for any missing space id, on a
     // fresh runtime and on a runtime that holds the stored families.
-    let (mut warm, root) = stored_chain().await;
+    let families = Profiles::built_in().stored();
+    let (mut warm, root) = stored_chain(&families).await;
     for (label, body, code) in DG2_ENTRIES {
         let term = format!("{MISSING} {body}");
         let mut vectors = Vec::with_capacity(4);
@@ -816,21 +445,9 @@ async fn reducer_attach_costs() {
         );
     }
     // Restored handles: the handle calls through a stored handle cost the same on the runtime
-    // that created the space and on a restarted runtime.
-    for family in &STORED_FAMILIES {
-        for (method, body) in [
-            ("config", CONFIG_CALL),
-            ("gensym", r#"for (n <- space!?("gensym")) { n!(1) }"#),
-        ] {
-            let label = format!("{} {method}", family.label);
-            let term = family.with_stash(body);
-            warm.reset(&root).await;
-            let warm_run = play_clean(&mut warm, &term, &label).await;
-            let mut cold = warm.restarted(&root).await;
-            let cold_run = play_clean(&mut cold, &term, &label).await;
-            assert_same_play(&label, &warm_run, &cold_run);
-        }
-    }
+    // that created the space and on a restarted runtime. Changed by decision 146: the kind kit
+    // holds the check (`kind_kit::check_restored_handles`).
+    check_restored_handles(&mut warm, &root, &families).await;
 }
 
 // ─── The handle across a restart ───────────────────────────────────────────────────────────────
@@ -1326,7 +943,7 @@ async fn reified_factory_theory_argument() {
     let family = StoredFamily {
         label: "nat",
         urn: "rho:space:hashmap:queue",
-        ctor: r#""default", free Nat()"#,
+        ctor: Cow::Borrowed(r#""default", free Nat()"#),
         state: "a!(1) | a!(2)",
         touch: "Nil",
     };

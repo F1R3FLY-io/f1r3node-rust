@@ -30,15 +30,20 @@ use models::rust::reified::encoding::encode_params;
 use models::rust::reified::params::SendParam;
 use models::rust::space_factory_urn::{SpaceFactoryUrn, SpaceInner, SpaceOuter, SpaceQualifier};
 use models::rust::utils::{new_elist_par, new_gbool_par, new_gint_par, new_gstring_par};
-use proptest::prelude::{prop_oneof, Just, Strategy};
+use proptest::prelude::{Just, Strategy};
+use proptest::strategy::Union;
 use proptest::test_runner::TestCaseError;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::spaces::errors::SpaceError;
 use rholang::rust::interpreter::spaces::factory::constructor::FactoryConstructor;
 use rholang::rust::interpreter::spaces::factory::defaults::constructor_schema;
+use rholang::rust::interpreter::spaces::families::Family;
 use rholang::rust::interpreter::spaces::namespace::{self, Durability, ReifiedId, SpaceId};
-use rspace_plus_plus::rspace::trace::event::{Event, IOEvent};
-use support::family_programs::{allowed_labels, program_with, space_program, Inner, Outer, JOIN};
+use support::family_programs::{space_program, KindProfile, Profiles};
+use support::kind_kit::{
+    check_cost_charged, check_play_replay, check_qualifier_matrix, check_sweep, delivers,
+    play_and_certify,
+};
 use support::native::{
     assert_reproduces, certify, native_play, NativeChain, Played, AMPLE_LIMIT, OUT,
 };
@@ -92,26 +97,6 @@ fn messages(errors: &[InterpreterError]) -> Vec<String> {
     messages
 }
 
-/// True when some output of `played` carries the label `label`.
-fn delivers(played: &Played, label: &str) -> bool {
-    let quoted = format!("\"{label}\"");
-    played.outputs.iter().any(|output| output.contains(&quoted))
-}
-
-/// Plays `term` natively, checks that the hot store holds no volatile channel after it, and
-/// certifies it.
-async fn play_and_certify(label: &str, term: &str) -> Played {
-    let played = native_play(term, AMPLE_LIMIT).await;
-    assert!(
-        played.residue.is_empty(),
-        "{label}: the sweep leaves no volatile channel: {:?}",
-        played.residue
-    );
-    let certification = certify(&played, term, AMPLE_LIMIT).await;
-    assert_reproduces(label, &played, &certification);
-    played
-}
-
 /// Plays `term` on `chain`, checks the residue, and certifies it.
 async fn chain_play(chain: &mut NativeChain, term: &str, label: &str) -> Played {
     let played = chain.play(term, label, AMPLE_LIMIT).await;
@@ -127,67 +112,34 @@ async fn chain_play(chain: &mut NativeChain, term: &str, label: &str) -> Played 
 
 // ─── 24 families with `temp` ───────────────────────────────────────────────────────────────────
 
-async fn check_temp_family(outer: Outer, inner: Inner) {
-    let label = format!("temp {}:{}", outer.name(), inner.name());
-    let term = program_with(outer, inner, "temp");
-    let played = play_and_certify(&label, &term).await;
-    assert!(
-        played.result.errors.is_empty(),
-        "{label}: native play fails: {:?}",
-        played.result.errors
-    );
-    for wanted in ["take", "peek", "join", outer.part_label()] {
-        assert!(
-            delivers(&played, wanted),
-            "{label}: the program delivers {wanted}: {:?}",
-            played.outputs
-        );
-    }
-}
-
-async fn check_temp_outer(outer: Outer) {
-    for inner in Inner::ALL {
-        check_temp_family(outer, inner).await;
+/// Changed by decision 146: plays the program of each plain family of the store row `store`
+/// with `temp` and certifies the play. The kind kit holds the check
+/// (`kind_kit::check_play_replay`).
+async fn check_temp_outer(store: &str) {
+    for profile in Profiles::built_in().plain_on(store) {
+        check_play_replay(&profile, SpaceQualifier::Temp).await;
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn space_temp_replay_equal_hashmap() { check_temp_outer(Outer::HashMap).await }
+async fn space_temp_replay_equal_hashmap() { check_temp_outer("hashmap").await }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn space_temp_replay_equal_pathmap() { check_temp_outer(Outer::PathMap).await }
+async fn space_temp_replay_equal_pathmap() { check_temp_outer("pathmap").await }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn space_temp_replay_equal_array() { check_temp_outer(Outer::Array).await }
+async fn space_temp_replay_equal_array() { check_temp_outer("array").await }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn space_temp_replay_equal_vector() { check_temp_outer(Outer::Vector).await }
+async fn space_temp_replay_equal_vector() { check_temp_outer("vector").await }
 
 /// The program of each family leaves records or waiters behind. With `default` they stay on
-/// durable space channels; with `temp` the sweep removes them, and no space channel remains. Both
-/// residues are read from the hot store after the evaluation and before the checkpoint.
+/// durable space channels. With `temp` the sweep removes them, and no space channel remains.
+/// Changed by decision 146: the kind kit holds the check (`kind_kit::check_sweep`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn space_temp_swept_at_deploy_end() {
-    for outer in Outer::ALL {
-        for inner in Inner::ALL {
-            let label = format!("{}:{}", outer.name(), inner.name());
-            let durable = native_play(&program_with(outer, inner, "default"), AMPLE_LIMIT).await;
-            assert!(
-                durable.result.errors.is_empty(),
-                "{label}: {:?}",
-                durable.result.errors
-            );
-            assert!(
-                !durable.durable.is_empty(),
-                "{label}: the default program leaves records or waiters"
-            );
-            let ephemeral = play_and_certify(&label, &program_with(outer, inner, "temp")).await;
-            assert!(
-                ephemeral.durable.is_empty(),
-                "{label}: a temp space writes no durable space channel: {:?}",
-                ephemeral.durable
-            );
-        }
+    for profile in Profiles::built_in().plain() {
+        check_sweep(&profile).await;
     }
 }
 
@@ -402,41 +354,6 @@ async fn reified_ephemeral_dangling_charge_is_fixed() {
 
 // ─── Charges ───────────────────────────────────────────────────────────────────────────────────
 
-/// The produce, consume and COMM events of `log`.
-fn event_counts(log: &[Event]) -> (usize, usize, usize) {
-    log.iter().fold(
-        (0, 0, 0),
-        |(produces, consumes, comms), event| match event {
-            Event::IoEvent(IOEvent::Produce(_)) => (produces + 1, consumes, comms),
-            Event::IoEvent(IOEvent::Consume(_)) => (produces, consumes + 1, comms),
-            Event::Comm(_) => (produces, consumes, comms + 1),
-        },
-    )
-}
-
-/// Added by decision 93 (decision 111): the labels of the deliveries `[label, …]` on [`OUT`]
-/// after `played`, in bytewise order.
-fn labels(played: &Played) -> Vec<String> {
-    let mut labels: Vec<String> = played
-        .out
-        .iter()
-        .flatten()
-        .filter_map(|value| match value.exprs.as_slice() {
-            [Expr {
-                expr_instance: Some(ExprInstance::EListBody(list)),
-            }] => match list.ps.first()?.exprs.as_slice() {
-                [Expr {
-                    expr_instance: Some(ExprInstance::GString(label)),
-                }] => Some(label.clone()),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect();
-    labels.sort();
-    labels
-}
-
 #[test]
 fn reified_ephemeral_cost_charged() {
     for workers in RACING_WORKERS {
@@ -447,39 +364,20 @@ fn reified_ephemeral_cost_charged() {
 /// Added by decision 93 (decision 111): one run of [`reified_ephemeral_cost_charged`]. The
 /// `temp` program and its `default` twin each certify, pay phlo and deliver an allowed label
 /// set. In each play, each COMM of the log is a journal row with a COMM record, which links to
-/// its charge (QF-7).
+/// its charge (QF-7). Changed by decision 146: the kind kit holds the check
+/// (`kind_kit::check_cost_charged`), and this run names the two qualifiers.
 async fn ephemeral_cost_run(workers: usize) {
-    for (outer, inner) in [(Outer::HashMap, Inner::Bag), (Outer::PathMap, Inner::Queue)] {
-        let label = format!("{}:{} on {workers} workers", outer.name(), inner.name());
-        let durable = play_and_certify(
-            &format!("{label} default"),
-            &program_with(outer, inner, "default"),
-        )
+    let profiles = Profiles::built_in();
+    for profile in [
+        profiles.family("hashmap", "bag"),
+        profiles.family("pathmap", "queue"),
+    ] {
+        let label = format!("{} on {workers} workers", profile.label());
+        check_cost_charged(&profile, &label, &[
+            SpaceQualifier::Default,
+            SpaceQualifier::Temp,
+        ])
         .await;
-        let ephemeral = play_and_certify(&label, &program_with(outer, inner, "temp")).await;
-        for (played, qualifier) in [(&durable, "default"), (&ephemeral, "temp")] {
-            let usage = played
-                .result
-                .native_phlo_usage
-                .expect("native play reports its usage");
-            assert!(usage > 0, "{label}: a {qualifier} program pays phlo");
-            assert!(
-                allowed_labels(outer, inner, &labels(played)),
-                "{label}: the {qualifier} program delivers {:?}",
-                labels(played)
-            );
-            let rows = played
-                .result
-                .native_operation_recording
-                .as_deref()
-                .expect("native play records its operations");
-            let (_, _, comms) = event_counts(&played.log);
-            assert_eq!(
-                comms,
-                rows.iter().filter(|row| row.comm.is_some()).count(),
-                "{label}: each COMM of the {qualifier} log has a COMM record in its journal"
-            );
-        }
     }
 }
 
@@ -493,7 +391,9 @@ async fn ephemeral_cost_run(workers: usize) {
 /// checked the residue of `RhoRuntime::inj`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reified_sweep_runs_at_each_entry_point_native() {
-    let term = program_with(Outer::HashMap, Inner::Queue, "temp");
+    let term = Profiles::built_in()
+        .family("hashmap", "queue")
+        .program(SpaceQualifier::Temp);
     play_and_certify("native play and replay", &term).await;
     let mut chain = NativeChain::new().await;
     let explored = chain
@@ -540,6 +440,7 @@ fn constructor(family: SpaceFactoryUrn, qualifier: &str, extra: Vec<SendParam>) 
 
 #[test]
 fn reducer_qualifier_matrix() {
+    let profiles = Profiles::built_in();
     for family in SpaceFactoryUrn::all() {
         let Some(_) = constructor_schema(family) else {
             assert!(
@@ -551,35 +452,23 @@ fn reducer_qualifier_matrix() {
             );
             continue;
         };
-        if matches!(family.outer, SpaceOuter::HashSet) {
-            let validated =
-                FactoryConstructor::validate(family, &constructor(family, "seq", Vec::new()))
-                    .unwrap_or_else(|error| panic!("{family} seq: {error:?}"));
-            assert_eq!(validated.qualifier, SpaceQualifier::Seq, "{family}");
-            for qualifier in ["default", "temp"] {
-                assert_eq!(
-                    FactoryConstructor::validate(
-                        family,
-                        &constructor(family, qualifier, Vec::new())
-                    ),
-                    Err(SpaceError::BadConstructorArgument(format!(
-                        "the hashset outer store does not take the {qualifier} qualifier"
-                    ))),
-                    "{family} {qualifier}"
-                );
-            }
-            continue;
-        }
-        for (qualifier, expected) in [
-            ("default", SpaceQualifier::Default),
-            ("temp", SpaceQualifier::Temp),
-            ("seq", SpaceQualifier::Seq),
-        ] {
-            let validated =
-                FactoryConstructor::validate(family, &constructor(family, qualifier, Vec::new()))
-                    .unwrap_or_else(|error| panic!("{family} {qualifier}: {error:?}"));
-            assert_eq!(validated.qualifier, expected, "{family}");
-        }
+        // Changed by decision 146: the kind kit holds the matrix of the qualifiers. It reads the
+        // qualifiers of the family from the registry (`kind_kit::check_qualifier_matrix`). This
+        // test pins what the registry gives: a HashSet family takes `seq` only (HS-6), and each
+        // other family takes each qualifier.
+        let profile = Family::of_urn(family)
+            .and_then(|registered| profiles.of(registered))
+            .unwrap_or_else(|| panic!("{family}: a family with a schema has a profile"));
+        let expected: &[SpaceQualifier] = match family.outer {
+            SpaceOuter::HashSet => &[SpaceQualifier::Seq],
+            _ => &SpaceQualifier::ALL,
+        };
+        let taken: Vec<SpaceQualifier> = SpaceQualifier::ALL
+            .into_iter()
+            .filter(|qualifier| profile.family.supports_qualifier(*qualifier))
+            .collect();
+        assert_eq!(taken, expected, "{family}: the qualifiers of the family");
+        check_qualifier_matrix(&profile);
         if matches!(family.inner, SpaceInner::VectorDb) {
             let mirror = || {
                 vec![SendParam::Named(
@@ -720,53 +609,45 @@ async fn reified_fips_example_temp_pathmap() {
 /// pattern matches nothing.
 #[derive(Clone, Copy, Debug)]
 struct SweepCase {
-    outer: Outer,
-    inner: Inner,
+    profile: KindProfile,
     records: usize,
     waiters: usize,
 }
 
 impl SweepCase {
-    /// The family program of `program_with` with the extra records and waiters beside its
-    /// parts, inside the scope of the names `a` to `e`.
+    /// The family program of `KindProfile::program` with the extra records and waiters beside
+    /// its parts, inside the scope of the names `a` to `e`.
     fn term(self) -> String {
         let records = (0..self.records).map(|i| format!("e!({})", 1_000 + i));
         let waiters = (0..self.waiters).map(|_| r#"for (@"never" <- e) { Nil }"#.to_string());
-        let mut parts = vec![
-            self.inner.part().to_string(),
-            JOIN.to_string(),
-            self.outer.part().to_string(),
-        ];
+        let mut parts: Vec<String> = self
+            .profile
+            .parts()
+            .iter()
+            .map(|part| part.source.to_string())
+            .collect();
         parts.extend(records.chain(waiters));
         space_program(
-            &format!("rho:space:{}:{}", self.outer.name(), self.inner.name()),
-            &self.outer.ctor("temp"),
+            self.profile.urn(),
+            &self.profile.constructor(SpaceQualifier::Temp),
             &parts.join(" |\n"),
         )
     }
 }
 
+/// Changed by decision 146: the rows of the profiles give the stores and the disciplines. A
+/// case draws one store row that takes values and one discipline row without a query.
 fn sweep_cases() -> impl Strategy<Value = SweepCase> {
-    let outer = prop_oneof![
-        Just(Outer::HashMap),
-        Just(Outer::PathMap),
-        Just(Outer::Array),
-        Just(Outer::Vector)
-    ];
-    let inner = prop_oneof![
-        Just(Inner::Bag),
-        Just(Inner::Queue),
-        Just(Inner::Stack),
-        Just(Inner::Set),
-        Just(Inner::Cell),
-        Just(Inner::PriorityQueue)
-    ];
-    (outer, inner, 0usize..3, 0usize..3).prop_map(|(outer, inner, records, waiters)| SweepCase {
-        outer,
-        inner,
-        records,
-        waiters,
-    })
+    let profiles = Profiles::built_in();
+    let store = Union::new(profiles.value_stores().into_iter().map(Just));
+    let discipline = Union::new(profiles.plain_disciplines().into_iter().map(Just));
+    (store, discipline, 0usize..3, 0usize..3).prop_map(
+        move |(store, discipline, records, waiters)| SweepCase {
+            profile: profiles.family(store.name, discipline.name),
+            records,
+            waiters,
+        },
+    )
 }
 
 #[test]

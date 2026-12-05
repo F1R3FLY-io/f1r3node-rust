@@ -38,6 +38,7 @@ use rholang::rust::interpreter::spaces::types::config::SpaceConfig;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash;
 use rspace_plus_plus::rspace::trace::event::Event;
+use support::family_programs::Profiles;
 use support::native::{assert_reproduces, certify, native_play, Played, AMPLE_LIMIT, OUT};
 use support::props::{check, runtime_config, tokio_runtime};
 use support::session::{data_channel, data_produces, error_codes};
@@ -47,8 +48,15 @@ use support::session::{data_channel, data_produces, error_codes};
 /// The phlo limit of the deploys of this suite, as in the Seq suite.
 const HASHSET_LIMIT: u64 = 20 * AMPLE_LIMIT;
 
-/// The inner collections of the six HashSet families, in family-index order.
-const INNERS: [&str; 6] = ["bag", "queue", "stack", "set", "cell", "priorityqueue"];
+/// The inner collections of the six HashSet families, in family-index order. Changed by
+/// decision 146: the rows of the profiles give them, so the suite holds no closed list.
+fn inners() -> Vec<&'static str> {
+    Profiles::built_in()
+        .on_store("hashset")
+        .iter()
+        .map(|profile| profile.discipline.name)
+        .collect()
+}
 
 /// A deploy that creates a `seq` space `S` of the family `hashset:inner`, draws the names `x`
 /// and `y` of `S` with `gensym`, and runs `body`. The values on `out` go to the public channel
@@ -196,7 +204,7 @@ fn units_and_takes(
 /// persistent receive takes a unit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reified_hashset_unit_sends() {
-    for inner in INNERS {
+    for inner in inners() {
         let played = play_and_certify(
             &format!("take {inner}"),
             &hashset_program(
@@ -260,7 +268,7 @@ for ( <<- x) { out!(["peeked", 1]) | for ( <- x) { out!(["took", 1]) } }"#,
 /// family. `x!(Nil)` carries one value, so it is not a unit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reified_hashset_payload_not_empty() {
-    for inner in INNERS {
+    for inner in inners() {
         for (label, body) in [
             ("routed", "x!(1)"),
             ("routed Nil", "x!(Nil)"),
@@ -283,7 +291,7 @@ async fn reified_hashset_payload_not_empty() {
 /// staging, on every family and with every arrow. A join with one such bind aborts too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reified_hashset_pattern_not_empty() {
-    for inner in INNERS {
+    for inner in inners() {
         for (label, body) in [
             ("binder", "for (@v <- x) { Nil }"),
             ("wildcard", "for (_ <- x) { Nil }"),
@@ -305,7 +313,7 @@ async fn reified_hashset_pattern_not_empty() {
 /// refuses parks the receive, under the guard rule of decision 37, and the unit stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reified_hashset_guards() {
-    for inner in INNERS {
+    for inner in inners() {
         for (label, guard, expected) in [
             ("holds", "n == 1", vec!["took"]),
             ("refuses", "n == 2", Vec::new()),
@@ -334,7 +342,7 @@ async fn reified_hashset_guards() {
 /// units are there, on every family.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reified_hashset_joins() {
-    for inner in INNERS {
+    for inner in inners() {
         let played = play_and_certify(
             &format!("join {inner}"),
             &hashset_program(
@@ -360,7 +368,7 @@ for ( <- x & <- y) { out!(["joined", 1]) }"#,
 async fn reified_hashset_disciplines() {
     let body = r#"S!?("produce", *x, []); S!?("produce", *x, []);
 for ( <- x) { out!(["first", 1]) | for ( <- x) { out!(["second", 1]) } }"#;
-    for inner in INNERS {
+    for inner in inners() {
         let played =
             play_and_certify(&format!("two units {inner}"), &hashset_program(inner, body)).await;
         match inner {
@@ -459,7 +467,7 @@ async fn reified_hashset_head_order() {
 /// qualifier or with `temp` aborts with `BadConstructorArgument` and creates no space.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reified_hashset_seq_only() {
-    for inner in INNERS {
+    for inner in inners() {
         for ctor in [r#""default""#, "", r#""temp""#] {
             let term = format!(
                 r#"new factory(`rho:space:hashset:{inner}`) in {{
@@ -490,7 +498,7 @@ async fn reified_hashset_factory_params() {
         )
     };
     let created = format!(r#"@"{OUT}"!(["created", 1])"#);
-    for inner in INNERS {
+    for inner in inners() {
         let played = play_and_certify(
             &format!("unknown {inner}"),
             &factory(inner, r#""seq"; zeta=1"#, &created),
@@ -559,7 +567,7 @@ async fn reified_hashset_factory_params() {
 /// removes the waiter.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reified_hashset_absent_unit_waits() {
-    for inner in INNERS {
+    for inner in inners() {
         let played = play_and_certify(
             &format!("absent {inner}"),
             &hashset_program(
@@ -649,11 +657,12 @@ fn render(adds: usize, last: &Last) -> String {
 /// one. Every case plays natively and certifies.
 #[test]
 fn prop_hashset_unit_rules() {
+    let inners = inners();
     check(
         runtime_config(),
-        (0..INNERS.len(), 0usize..3, lasts()),
+        (0..inners.len(), 0usize..3, lasts()),
         |(index, adds, last)| {
-            let inner = INNERS[index];
+            let inner = inners[index];
             let term = hashset_program(inner, &render(adds, &last));
             let played = tokio_runtime().block_on(play_and_certify(inner, &term));
             let expected_codes = match (&last, inner == "cell" && adds >= 2) {

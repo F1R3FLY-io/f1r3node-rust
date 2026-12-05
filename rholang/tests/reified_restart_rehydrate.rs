@@ -37,7 +37,7 @@ use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::Par;
 use rholang::rust::interpreter::spaces::namespace::Durability;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use support::family_programs::{StoredFamily, STORED_FAMILIES};
+use support::family_programs::{Profiles, StoredFamily};
 use support::native::{
     assert_reproduces, certify, decode_evidence, decode_log, encode_log, evidence_bytes,
     finish_injected, replay_environment_from, NativeChain, Played, AMPLE_LIMIT,
@@ -252,8 +252,9 @@ async fn spawn(role: &str, directory: &Path) {
 /// The child `create`: block 1 on a new store.
 async fn create(directory: &Path) {
     let mut chain = NativeChain::open(&directory.join("lmdb"), None).await;
-    let mut records = Vec::with_capacity(STORED_FAMILIES.len());
-    for family in &STORED_FAMILIES {
+    let families = Profiles::built_in().stored();
+    let mut records = Vec::with_capacity(families.len());
+    for family in &families {
         let (_, record) =
             play_recorded(&mut chain, &family.creation(), &creation_label(family)).await;
         records.push(record);
@@ -270,8 +271,9 @@ async fn touch(directory: &Path) {
         chain.space_channels(Durability::Durable).await.is_empty(),
         "the restarted process holds no space channel before its first operation"
     );
-    let mut records = Vec::with_capacity(STORED_FAMILIES.len());
-    for family in &STORED_FAMILIES {
+    let families = Profiles::built_in().stored();
+    let mut records = Vec::with_capacity(families.len());
+    for family in &families {
         let (played, record) =
             play_recorded(&mut chain, &family.touching(), &touch_label(family)).await;
         for what in ["config", "take", "fired"] {
@@ -293,7 +295,8 @@ async fn replay(directory: &Path) {
     let touched = read_records(directory, "touch");
     let first = touched.first().expect("block 2 has deploys");
     let mut chain = NativeChain::open(&directory.join("lmdb"), Some(&root(&first.pre_root))).await;
-    for (family, record) in STORED_FAMILIES.iter().zip(&touched) {
+    let families = Profiles::built_in().stored();
+    for (family, record) in families.iter().zip(&touched) {
         certify_record(&mut chain, &family.touching(), record).await;
     }
 }
@@ -381,8 +384,9 @@ async fn restart_run(workers: usize) {
     spawn(&format!("replay-{workers}"), &directory).await;
     let created = read_records(&directory, "create");
     let touched = read_records(&directory, "touch");
-    assert_eq!(created.len(), STORED_FAMILIES.len());
-    assert_eq!(touched.len(), STORED_FAMILIES.len());
+    let families = Profiles::built_in().stored();
+    assert_eq!(created.len(), families.len());
+    assert_eq!(touched.len(), families.len());
     assert_eq!(
         touched.first().map(|record| &record.pre_root),
         created.last().map(|record| &record.post_root),
@@ -394,7 +398,7 @@ async fn restart_run(workers: usize) {
         Some(validator.history().root()),
         "block 1 starts at the empty root"
     );
-    for (family, record) in STORED_FAMILIES.iter().zip(&created) {
+    for (family, record) in families.iter().zip(&created) {
         assert_eq!(
             record.label,
             creation_label(family),
@@ -402,7 +406,7 @@ async fn restart_run(workers: usize) {
         );
         certify_record(&mut validator, &family.creation(), record).await;
     }
-    for (family, record) in STORED_FAMILIES.iter().zip(&touched) {
+    for (family, record) in families.iter().zip(&touched) {
         assert_eq!(record.label, touch_label(family), "the records of block 2");
         certify_record(&mut validator, &family.touching(), record).await;
     }

@@ -86,6 +86,7 @@ use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash;
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
 use rspace_plus_plus::rspace::trace::event::{Event, IOEvent};
 use support::agent::{budget, creation, env_over, play, run, send_on};
+use support::family_programs::Profiles;
 use support::native::{
     assert_reproduces, certify, footprint_channels, is_space_row, native_play, Played, AMPLE_LIMIT,
     OUT,
@@ -1373,8 +1374,15 @@ async fn pattern_enforcement_seq_rows() {
     }
 }
 
-/// The inner collections of the six HashSet families.
-const HASHSET_INNERS: [&str; 6] = ["bag", "queue", "stack", "set", "cell", "priorityqueue"];
+/// The inner collections of the six HashSet families. Changed by decision 146: the rows of the
+/// profiles give them, so the suite holds no closed list.
+fn hashset_inners() -> Vec<&'static str> {
+    Profiles::built_in()
+        .on_store("hashset")
+        .iter()
+        .map(|profile| profile.discipline.name)
+        .collect()
+}
 
 /// A deploy that creates a `seq` space of the family `hashset:inner`, draws its name `x`, and
 /// runs `body`.
@@ -1394,7 +1402,7 @@ fn hashset_row_program(inner: &str, body: &str) -> String {
 /// value ever meets a stored value.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pattern_enforcement_hashset_rows() {
-    for inner in HASHSET_INNERS {
+    for inner in hashset_inners() {
         let label = format!("hashset:{inner} unit");
         let played = play_native(
             &label,
@@ -1443,7 +1451,7 @@ async fn pattern_enforcement_hashset_rows() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pattern_enforcement_native_unsupported_pairs_reject() {
     let mut pairs: Vec<(String, String, &str)> = Vec::new();
-    for inner in HASHSET_INNERS {
+    for inner in hashset_inners() {
         for qualifier in ["default", "temp"] {
             pairs.push((
                 format!("rho:space:hashset:{inner}"),

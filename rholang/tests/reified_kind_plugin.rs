@@ -5,6 +5,10 @@
 //!
 //! Changed by decision 128 (kind routing): the store takes the routed layout of `OuterStore`, so
 //! it declares only its name and its qualifiers.
+//!
+//! Changed by decision 146 (kind kit, finding F11): the kind adds one store row and one
+//! discipline row to the profiles of `support::family_programs`. The kind kit
+//! (`support::kind_kit`) then runs its cross-cutting checks over the two families of the kind.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -35,7 +39,7 @@ use rholang::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
 use rholang::rust::interpreter::spaces::errors::SpaceError;
 use rholang::rust::interpreter::spaces::factory::defaults::{ParamCheck, ParamRule};
 use rholang::rust::interpreter::spaces::families::{
-    check_space_kinds, install_space_services, Family, SpaceKind, SPACE_KINDS,
+    install_space_services, Family, SpaceKind, SPACE_KINDS,
 };
 use rholang::rust::interpreter::spaces::generic::{
     Discipline, GenericSpace, Ordered, OuterStore, Side,
@@ -43,6 +47,10 @@ use rholang::rust::interpreter::spaces::generic::{
 use rholang::rust::interpreter::spaces::outer::hashmap::HashMapOuter;
 use rholang::rust::interpreter::system_processes::is_native_recorded_op;
 use serde::Serialize;
+use support::family_programs::{
+    DisciplineProfile, Profiles, StoreProfile, HASHMAP_STORE, QUEUE_DISCIPLINE,
+};
+use support::kind_kit;
 use support::session::{Injections, Session};
 
 /// The test store: the routed layout (the defaults of `OuterStore`), with the `default`
@@ -154,10 +162,33 @@ static PLUG_KIND: SpaceKind = SpaceKind {
     services: Some(install_plug_services),
 };
 
+/// Added by decision 146 (kind kit): the row of the test store. The store keeps the routed
+/// layout of the HashMap store, so it takes the texts of that row.
+static PLUGMAP_STORE: StoreProfile = StoreProfile {
+    name: PlugMap::NAME,
+    ..HASHMAP_STORE
+};
+
+/// Added by decision 146 (kind kit): the row of the test discipline. The discipline is the
+/// queue with the param `depth`, so it takes the texts of the queue row.
+static PLUGQUEUE_DISCIPLINE: DisciplineProfile = DisciplineProfile {
+    name: PlugQueue::NAME,
+    params: "depth=2",
+    ordered: PlugQueue::USES_COUNTER,
+    ..QUEUE_DISCIPLINE
+};
+
+/// Added by decision 146 (kind kit): the built-in rows with the two rows of the test kind.
+fn plug_profiles() -> Profiles {
+    Profiles::built_in().with(&[&PLUGMAP_STORE], &[&PLUGQUEUE_DISCIPLINE])
+}
+
 #[test]
 fn a_kind_registered_in_a_test_plugs_into_the_registry() {
     assert_eq!(SPACE_KINDS.len(), 2);
-    assert_eq!(check_space_kinds(), Ok(()));
+    // Changed by decision 146: the kind kit holds the registry check. It also checks that each
+    // registered family has a profile in the rows of this suite.
+    kind_kit::check_registry(&plug_profiles());
     let families: Vec<Family> = Family::registered().copied().collect();
     let urns: BTreeSet<SpaceFactoryUrn> = families.iter().map(|family| family.urn()).collect();
     let ops: BTreeSet<u8> = families.iter().map(|family| family.factory().op).collect();
@@ -170,9 +201,6 @@ fn a_kind_registered_in_a_test_plugs_into_the_registry() {
         (families.len(), urns.len(), ops.len(), bodies.len()),
         (34, 34, 34, 35)
     );
-    for family in &families {
-        assert_eq!(family.factory().urn, family.urn().to_string(), "{family:?}");
-    }
     let plugmap = SpaceFactoryUrn {
         outer: SpaceOuter::named("plugmap"),
         inner: SpaceInner::Queue,
@@ -232,6 +260,15 @@ const PROGRAM: &str = r#"new plugmap(`rho:space:plugmap:queue`), plugqueue(`rho:
     for (b <- q!?("gensym")) { b!(8) | for (@y <- b) { @"rrs-127-plugqueue"!(y) } }
   }
 }"#;
+
+/// Added by decision 146 (kind kit, finding F11): the kind kit over the two families of the test
+/// kind. The suite gives it one store row and one discipline row. The kind gets each
+/// cross-cutting check with one line (`kind_kit::run`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kind_registered_in_a_test_passes_the_kind_kit() {
+    let families: Vec<&'static Family> = PLUG_KIND.families.iter().collect();
+    kind_kit::run(&plug_profiles(), &families).await;
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_kind_registered_in_a_test_runs_its_spaces() {
