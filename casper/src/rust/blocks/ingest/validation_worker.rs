@@ -51,10 +51,13 @@ pub const ANNOUNCE_MAX_IN_FLIGHT: usize = 128;
 /// GC has made, so the exemption tracks reality rather than birth
 /// circumstance. A truly genesis-rooted node that has never GC'd stays at
 /// zero and records the deferral as `InvalidTransaction` — a missing block
-/// there is local corruption, not sync.
+/// there is local corruption, not sync. History pruning cuts state history
+/// independently of the anchor, so a state root this node recorded and later
+/// pruned (`state_pruned_here`) defers at any anchor.
 pub(crate) fn guard_deferral(
     status: ValidBlockProcessing,
     effective_anchor_number: i64,
+    state_pruned_here: bool,
 ) -> ValidBlockProcessing {
     match status {
         Either::Left(BlockError::Undecidable(hash)) if effective_anchor_number == 0 => {
@@ -63,7 +66,9 @@ pub(crate) fn guard_deferral(
                 MissingBlockContext::new("genesis-rooted node refuses deferral"),
             )))
         }
-        Either::Left(BlockError::AwaitingState(root)) if effective_anchor_number == 0 => {
+        Either::Left(BlockError::AwaitingState(root))
+            if effective_anchor_number == 0 && !state_pruned_here =>
+        {
             Either::Left(BlockError::BlockException(CasperError::Other(format!(
                 "state root {} missing on a genesis-rooted node — local corruption, not sync",
                 root
@@ -214,6 +219,7 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
                 let guarded = guard_deferral(
                     Either::Left(BlockError::Undecidable(missing.clone())),
                     effective_anchor_number,
+                    false,
                 );
                 if !matches!(guarded, Either::Left(BlockError::Undecidable(_))) {
                     return Err(CasperError::BlockNotHeld(missing, site));
@@ -229,10 +235,21 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
             Err(error) => return Err(error),
         };
 
-        let status = IngestStep::Validation
+        let status = match IngestStep::Validation
             .time_async(casper.validate(block, &mut snapshot))
-            .await?;
-        let status = match guard_deferral(status, effective_anchor_number) {
+            .await
+        {
+            Ok(status) => status,
+            Err(error) if error.is_availability() => {
+                Either::Left(BlockError::from_validation_error(error))
+            }
+            Err(error) => return Err(error),
+        };
+        let state_pruned_here = match &status {
+            Either::Left(BlockError::AwaitingState(root)) => casper.state_root_recorded(root)?,
+            _ => false,
+        };
+        let status = match guard_deferral(status, effective_anchor_number, state_pruned_here) {
             // A storage failure says nothing about the block: it is retried,
             // never recorded as a verdict.
             Either::Left(BlockError::BlockException(CasperError::KvStoreError(error))) => {
@@ -466,6 +483,10 @@ mod tests {
 
         fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
 
+        fn state_root_recorded(&self, _root: &Blake2b256Hash) -> Result<bool, CasperError> {
+            Ok(false)
+        }
+
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> { Ok(&self.anchor) }
 
         fn deploy(
@@ -605,20 +626,24 @@ mod tests {
         let missing = BlockHash::from(vec![7u8; 32]);
         let undecidable = || Either::Left(BlockError::Undecidable(missing.clone()));
         assert!(matches!(
-            guard_deferral(undecidable(), 0),
+            guard_deferral(undecidable(), 0, false),
             Either::Left(BlockError::BlockException(CasperError::BlockNotHeld(..)))
         ));
         assert!(matches!(
-            guard_deferral(undecidable(), 5),
+            guard_deferral(undecidable(), 5, false),
             Either::Left(BlockError::Undecidable(_))
         ));
-        let root = Blake2b256Hash::new(b"root");
+        let awaiting = || Either::Left(BlockError::AwaitingState(Blake2b256Hash::new(b"root")));
         assert!(matches!(
-            guard_deferral(Either::Left(BlockError::AwaitingState(root.clone())), 0),
+            guard_deferral(awaiting(), 0, false),
             Either::Left(BlockError::BlockException(_))
         ));
         assert!(matches!(
-            guard_deferral(Either::Left(BlockError::AwaitingState(root)), 5),
+            guard_deferral(awaiting(), 5, false),
+            Either::Left(BlockError::AwaitingState(_))
+        ));
+        assert!(matches!(
+            guard_deferral(awaiting(), 0, true),
             Either::Left(BlockError::AwaitingState(_))
         ));
     }

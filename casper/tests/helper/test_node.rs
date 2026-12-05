@@ -1,5 +1,6 @@
 // See casper/src/test/scala/coop/rchain/casper/helper/TestNode.scala
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
@@ -39,6 +40,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
     ApprovedBlock, ApprovedBlockCandidate, BlockMessage, DeployData,
 };
+use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
@@ -70,6 +72,8 @@ pub struct ShardOverrides {
     pub with_read_only_size: Option<usize>,
     pub deploy_lifespan: Option<i64>,
     pub finalization_rate: Option<i32>,
+    pub enable_history_pruning: bool,
+    pub mergeable_channels_gc_depth_buffer: Option<i32>,
     pub deploy_admission:
         Option<block_storage::rust::deploy::key_value_deploy_storage::DeployPoolLimits>,
     /// Each node keeps its own RSpace, seeded with the genesis state, so it
@@ -88,7 +92,7 @@ async fn seed_rspace(from_scope: &str, to_scope: &str) {
         resources::generate_scope_id(),
         to_scope.to_string(),
     );
-    for (db, _) in rnode_db_mapping(None) {
+    for (db, _) in rnode_db_mapping(None, None) {
         if !db.id().starts_with("rspace-") {
             continue;
         }
@@ -601,6 +605,24 @@ impl TestNode {
     /// Blocks this node needs and does not hold.
     pub async fn block_needs(&self) -> usize { self.ingest.lock().await.block_needs() }
 
+    /// State roots block ingest asked to fetch.
+    pub async fn requested_state_roots(&self) -> Vec<Blake2b256Hash> {
+        self.ingest.lock().await.requested_state_roots().to_vec()
+    }
+
+    /// Reports `root` as imported, as the state requester does, and returns
+    /// the verdicts of the blocks that waited on it.
+    pub async fn state_root_imported(
+        &mut self,
+        root: Blake2b256Hash,
+    ) -> Result<HashMap<BlockHash, ValidBlockProcessing>, CasperError> {
+        self.ingest
+            .lock()
+            .await
+            .state_root_imported(self.casper.clone(), root)
+            .await
+    }
+
     /// Synchronizes with a single node.
     pub async fn sync_with_one(&mut self, node: &mut TestNode) -> Result<(), CasperError> {
         self.sync_with(&mut [node]).await
@@ -830,20 +852,20 @@ impl TestNode {
     pub async fn standalone_with_state_exporter(
         genesis: GenesisContext,
     ) -> Result<TestNode, CasperError> {
+        Self::standalone_with_state_exporter_and_overrides(genesis, ShardOverrides::default()).await
+    }
+
+    pub async fn standalone_with_state_exporter_and_overrides(
+        genesis: GenesisContext,
+        overrides: ShardOverrides,
+    ) -> Result<TestNode, CasperError> {
         crate::init_logger();
 
         let test_network = TestNetwork::empty();
         let sks_to_use: Vec<PrivateKey> = genesis.validator_sks().into_iter().take(1).collect();
 
-        let nodes = Self::network(
-            sks_to_use,
-            genesis,
-            None,
-            test_network,
-            ShardOverrides::default(),
-            false,
-        )
-        .await?;
+        let nodes =
+            Self::network(sks_to_use, genesis, None, test_network, overrides, false).await?;
 
         Ok(nodes.into_iter().next().unwrap())
     }
@@ -1107,7 +1129,10 @@ impl TestNode {
             deploy_heartbeat_wake_enabled: false, // Disabled to prevent deploy loss
             disable_validator_progress_check: false,
             enable_mergeable_channel_gc: false, // Keep mergeable data unless GC is explicitly enabled
-            mergeable_channels_gc_depth_buffer: 10,
+            enable_history_pruning: overrides.enable_history_pruning,
+            mergeable_channels_gc_depth_buffer: overrides
+                .mergeable_channels_gc_depth_buffer
+                .unwrap_or(10),
             ..CasperShardConf::new()
         };
 

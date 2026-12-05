@@ -19,6 +19,7 @@ use models::rust::casper::protocol::casper_message::{BlockMessage, DeployData};
 use models::rust::normalizer_env::normalizer_env_from_deploy;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::history::Either;
+use shared::rust::store::key_value_store::KvStoreError;
 
 use super::snapshot::record_dag_cardinality_metrics;
 use super::types::MultiParentCasperImpl;
@@ -165,10 +166,22 @@ fn reserve_deploy(
         }
         this.block_dag_storage
             .record_deploy_admitted(&deploy_id, deploy.data.valid_after_block_number)?;
-        match this
+        let insert = this
             .deploy_storage
-            .add_prepared_if_unchanged(prepared, &pool, limits)?
-        {
+            .add_prepared_if_unchanged(prepared, &pool, limits);
+        let insert = match insert {
+            Ok(result) => result,
+            Err(KvStoreError::MapFull) => {
+                // The admission byte limit had headroom but the underlying
+                // LMDB env reached its map size. Surface as a retryable 503
+                // instead of a 500 unknown_error (#1256).
+                metrics::counter!(DEPLOY_ADMISSION_REFUSED_METRIC, "source" => CASPER_METRICS_SOURCE)
+                    .increment(1);
+                return Ok(Some(DeployError::PoolStorageFull));
+            }
+            Err(err) => return Err(err.into()),
+        };
+        match insert {
             PreparedInsertResult::Inserted => return Ok(None),
             PreparedInsertResult::AlreadyPresent => {
                 return Ok(Some(DeployError::duplicate_deploy(deploy_id)));

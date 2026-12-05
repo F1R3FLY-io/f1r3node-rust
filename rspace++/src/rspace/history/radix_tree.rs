@@ -12,7 +12,7 @@ use shared::rust::{Byte, ByteVector};
 
 use super::history_action::{DeleteAction, HistoryAction, InsertAction};
 use crate::rspace::errors::RadixTreeError;
-use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use crate::rspace::hashing::blake2b256_hash::{Blake2b256Hash, LENGTH as HASH_LENGTH};
 use crate::rspace::history::history_action::HistoryActionTrait;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -372,6 +372,24 @@ pub fn sequential_export(
     get_node_data_from_store: Arc<dyn Fn(&ByteVector) -> Option<ByteVector>>,
     settings: ExportDataSettings,
 ) -> Result<(ExportData, Option<ByteVector>), RadixTreeError> {
+    sequential_export_with_lookup(
+        root_hash,
+        last_prefix,
+        skip_size,
+        take_size,
+        |key| Ok(get_node_data_from_store(key)),
+        settings,
+    )
+}
+
+pub(crate) fn sequential_export_with_lookup(
+    root_hash: ByteVector,
+    last_prefix: Option<ByteVector>,
+    skip_size: i32,
+    take_size: i32,
+    get_node_data_from_store: impl Fn(&ByteVector) -> Result<Option<ByteVector>, RadixTreeError>,
+    settings: ExportDataSettings,
+) -> Result<(ExportData, Option<ByteVector>), RadixTreeError> {
     struct NodeData {
         prefix: ByteVector,
         decoded: Node,
@@ -382,10 +400,19 @@ pub fn sequential_export(
         panic!("Export error: invalid initial conditions (skipSize, takeSize)==(0,0).")
     }
 
+    if root_hash.len() != HASH_LENGTH as usize {
+        return Err(RadixTreeError::PrefixError(format!(
+            "RSpace export root must be {HASH_LENGTH} bytes, got {}",
+            root_hash.len()
+        )));
+    }
+
     let mut exp_data = ExportData::new(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
 
-    let Some(root_node_ser) = get_node_data_from_store(&root_hash) else {
-        return Ok((exp_data, None));
+    let Some(root_node_ser) = get_node_data_from_store(&root_hash)? else {
+        return Err(RadixTreeError::MissingNode {
+            ptr: Blake2b256Hash::from_bytes(root_hash),
+        });
     };
 
     let mut path: Vec<NodeData> = Vec::new();
@@ -406,11 +433,10 @@ pub fn sequential_export(
         let Some(next_rest_prefix) = rest_tail.strip_prefix(prefix.as_slice()) else {
             return Err(prefix_not_found());
         };
-        let Some(child_ser) = get_node_data_from_store(ptr) else {
-            return Err(RadixTreeError::KeyNotFound(format!(
-                "Radix Tree - Export error: node with key {} not found.",
-                hex::encode(ptr)
-            )));
+        let Some(child_ser) = get_node_data_from_store(ptr)? else {
+            return Err(RadixTreeError::MissingNode {
+                ptr: Blake2b256Hash::from_bytes(ptr.clone()),
+            });
         };
         let child_decoded = try_decode(&child_ser)?;
         let mut child_prefix = node_prefix.clone();
@@ -489,11 +515,10 @@ pub fn sequential_export(
                 }
             }
             Item::NodePtr { prefix, ptr } => {
-                let Some(child_ser) = get_node_data_from_store(ptr) else {
-                    return Err(RadixTreeError::KeyNotFound(format!(
-                        "Radix Tree - Export error: node with key {} not found. here",
-                        hex::encode(ptr)
-                    )));
+                let Some(child_ser) = get_node_data_from_store(ptr)? else {
+                    return Err(RadixTreeError::MissingNode {
+                        ptr: Blake2b256Hash::from_bytes(ptr.clone()),
+                    });
                 };
                 let child_decoded = try_decode(&child_ser)?;
                 let child_prefix = item_prefix(prefix);
@@ -576,15 +601,10 @@ impl RadixTreeImpl {
      * Load one node from [[cacheR]].
      *
      * If there is no such record in cache - load and decode from KVDB, then
-     * save to cacheR. If there is no such record in KVDB - execute
-     * assert (if set noAssert flag - return emptyNode).
+     * save to cacheR. A pointer absent from KVDB is `MissingNode`.
      */
-    pub fn load_node(
-        &self,
-        node_ptr: ByteVector,
-        no_assert: Option<bool>,
-    ) -> Result<Node, RadixTreeError> {
-        self.load_node_arc(node_ptr, no_assert)
+    pub fn load_node(&self, node_ptr: ByteVector) -> Result<Node, RadixTreeError> {
+        self.load_node_arc(node_ptr)
             .map(|node| node.as_ref().clone())
     }
 
@@ -605,22 +625,7 @@ impl RadixTreeImpl {
         }
     }
 
-    pub fn load_node_arc(
-        &self,
-        node_ptr: ByteVector,
-        no_assert: Option<bool>,
-    ) -> Result<Arc<Node>, RadixTreeError> {
-        // `no_assert = Some(true)` preserves the legacy "tolerate missing
-        // root" semantics used by `RadixHistory::create` / `::reset`: an
-        // absent root is reported as an empty tree, so a newly-created
-        // history can bootstrap against a not-yet-imported root. Any OTHER
-        // call site now gets a typed `MissingNode` error instead of the
-        // panic it used to get. See issue #923 Option D: the pre-#1045
-        // assert crashed the node on a sweep-vs-write race; the typed error
-        // lets replay / merge / block-report / exploratory-deploy surface
-        // a precise "pruned subtree" answer.
-        let tolerate_missing = no_assert.unwrap_or(false);
-
+    pub fn load_node_arc(&self, node_ptr: ByteVector) -> Result<Arc<Node>, RadixTreeError> {
         if let Some(cached) = self.cache_r.get(&node_ptr) {
             return Ok(Arc::clone(cached.value()));
         }
@@ -633,7 +638,6 @@ impl RadixTreeImpl {
                 self.enforce_read_cache_bounds();
                 Ok(node_arc)
             }
-            None if tolerate_missing => Ok(Arc::new(empty_node())),
             None => Err(RadixTreeError::MissingNode {
                 ptr: Blake2b256Hash::from_bytes(node_ptr),
             }),
@@ -812,7 +816,7 @@ impl RadixTreeImpl {
             return Ok(None);
         }
 
-        let node = self.load_node_arc(node_ptr.clone(), None)?;
+        let node = self.load_node_arc(node_ptr.clone())?;
         self.read_at_cached(node.as_ref(), prefix)
     }
 
@@ -875,9 +879,7 @@ impl RadixTreeImpl {
      */
     fn construct_node_from_item(&self, item: &Item) -> Result<Arc<Node>, RadixTreeError> {
         match item {
-            Item::NodePtr { prefix, ptr } if prefix.is_empty() => {
-                self.load_node_arc(ptr.clone(), None)
-            }
+            Item::NodePtr { prefix, ptr } if prefix.is_empty() => self.load_node_arc(ptr.clone()),
             _ => Ok(Arc::new(self.create_node_from_item(item.clone()))),
         }
     }
@@ -965,7 +967,7 @@ impl RadixTreeImpl {
         let insert_new_node_to_child: Box<
             dyn Fn(ByteVector, ByteVector, ByteVector) -> Result<Option<Item>, RadixTreeError>,
         > = Box::new(|child_ptr: ByteVector, child_prefix: ByteVector, ins_prefix: ByteVector| {
-            let child_node = self.load_node_arc(child_ptr, None)?;
+            let child_node = self.load_node_arc(child_ptr)?;
             let (ins_prefix_head, ins_prefix_tail) = ins_prefix.split_first().unwrap();
             let (child_item_idx, child_ins_prefix) =
                 (byte_to_int(*ins_prefix_head), ins_prefix_tail);
@@ -1091,7 +1093,7 @@ impl RadixTreeImpl {
         let delete_from_child_node: Box<
             dyn Fn(ByteVector, ByteVector, ByteVector) -> Result<Option<Item>, RadixTreeError>,
         > = Box::new(|child_ptr: ByteVector, child_prefix: ByteVector, del_prefix: ByteVector| {
-            let child_node = self.load_node_arc(child_ptr, None)?;
+            let child_node = self.load_node_arc(child_ptr)?;
             let (del_prefix_head, del_prefix_tail) = del_prefix.split_first().unwrap();
             let (del_item_idx, del_item_prefix) = (byte_to_int(*del_prefix_head), del_prefix_tail);
             let child_item_opt = self.delete(
@@ -1392,12 +1394,12 @@ mod load_node_arc_tests {
     fn empty_store() -> Arc<dyn KeyValueStore> { Arc::new(InMemoryKeyValueStore::new()) }
 
     #[test]
-    fn missing_pointer_without_no_assert_returns_typed_error() {
+    fn missing_pointer_returns_typed_error() {
         let imple = RadixTreeImpl::new(empty_store());
         let bogus = vec![0x42u8; 32];
         let err = imple
-            .load_node_arc(bogus.clone(), None)
-            .expect_err("a missing pointer must not resolve to an empty node when no_assert=false");
+            .load_node_arc(bogus.clone())
+            .expect_err("a missing pointer must not resolve to an empty node");
         match err {
             RadixTreeError::MissingNode { ptr } => {
                 assert_eq!(
@@ -1408,18 +1410,5 @@ mod load_node_arc_tests {
             }
             other => panic!("expected MissingNode, got {:?}", other),
         }
-    }
-
-    #[test]
-    fn missing_pointer_with_no_assert_returns_empty_node() {
-        // The legacy escape hatch used by RadixHistory::create / ::reset:
-        // a not-yet-imported root bootstraps to an empty tree instead of
-        // raising.
-        let imple = RadixTreeImpl::new(empty_store());
-        let bogus = vec![0xABu8; 32];
-        let node = imple
-            .load_node_arc(bogus, Some(true))
-            .expect("no_assert=true must tolerate a missing pointer");
-        assert_eq!(node.as_ref(), &empty_node(), "no_assert=true must synthesize an empty node");
     }
 }

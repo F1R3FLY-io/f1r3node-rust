@@ -466,6 +466,13 @@ impl Casper for StubCasper {
         Ok(self.dag.contains(hash)?)
     }
 
+    fn state_root_recorded(
+        &self,
+        _root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
+    }
+
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> { Ok(&self.approved) }
 
     fn deploy(
