@@ -90,7 +90,7 @@ async fn seed_rspace(from_scope: &str, to_scope: &str) {
         resources::generate_scope_id(),
         to_scope.to_string(),
     );
-    for (db, _) in rnode_db_mapping(None) {
+    for (db, _) in rnode_db_mapping(None, None) {
         if !db.id().starts_with("rspace-") {
             continue;
         }
