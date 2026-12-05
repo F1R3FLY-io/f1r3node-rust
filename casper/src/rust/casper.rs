@@ -72,6 +72,11 @@ pub enum DeployError {
         required: u64,
         limit: u64,
     },
+    /// The deploy LMDB environment is at its configured map size and cannot
+    /// accept more writes. Returned when admission had headroom in the
+    /// configured pool limits but the underlying store already reached its
+    /// map ceiling (see issue #1256). Treated as a retryable 503 by the API.
+    PoolStorageFull,
     AdmissionBusy,
 }
 
@@ -123,6 +128,10 @@ impl Display for DeployError {
                 "deploy_pool_busy: {} would require {}, above the configured limit {}. Retry later or submit to another validator.",
                 resource, required, limit
             ),
+            DeployError::PoolStorageFull => write!(
+                f,
+                "deploy_pool_busy: deploy storage reached its LMDB map size (MDB_MAP_FULL). Retry later or submit to another validator."
+            ),
             DeployError::AdmissionBusy => write!(
                 f,
                 "deploy_admission_busy: admission state changed during retries. Deploy was not accepted. Retry later."
@@ -141,6 +150,13 @@ pub trait Casper {
     async fn request_block_from_peers(&self, _hash: BlockHash) -> Result<(), CasperError> { Ok(()) }
 
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError>;
+
+    /// Whether this node once recorded the state at `root`, held or since
+    /// pruned.
+    fn state_root_recorded(
+        &self,
+        root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError>;
 
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError>;
 
@@ -933,6 +949,13 @@ pub mod test_helpers {
         }
 
         fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
+
+        fn state_root_recorded(
+            &self,
+            _root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+        ) -> Result<bool, CasperError> {
+            Ok(false)
+        }
 
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
             Err(CasperError::RuntimeError(
