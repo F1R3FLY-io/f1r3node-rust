@@ -7,6 +7,8 @@ use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
 use super::transaction::{helpers, Transaction};
 
+mod canary;
+
 /// Extract user transfers from a report, keyed by deploy signature.
 ///
 /// ## Marked path (authoritative when present)
@@ -94,6 +96,13 @@ pub fn extract_transfers_from_report(
     report: &BlockEventInfo,
     transfer_unforgeable: &Par,
 ) -> HashMap<String, Vec<TransferInfo>> {
+    if report
+        .block_info
+        .as_ref()
+        .is_some_and(|info| info.version == casper::rust::v6::resource_policy::PROTOCOL_V7)
+    {
+        return canary::extract(report);
+    }
     let mut transfers_by_deploy: HashMap<String, Vec<TransferInfo>> = HashMap::new();
 
     for deploy in &report.deploys {

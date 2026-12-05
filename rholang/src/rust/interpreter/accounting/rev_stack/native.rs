@@ -245,7 +245,7 @@ fn with_stacks(
     f(&RevStacks::over_hot_store(store))
 }
 
-fn owner_of(par: &Par) -> Result<WalletOwner, String> {
+pub fn owner_of(par: &Par) -> Result<WalletOwner, String> {
     if let Some(address) = RhoString::unapply(par) {
         return WalletOwner::from_address(&address).map_err(|e| e.to_string());
     }

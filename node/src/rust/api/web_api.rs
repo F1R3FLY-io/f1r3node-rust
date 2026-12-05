@@ -526,9 +526,16 @@ impl WebApiImpl {
             .await
         {
             Ok(report) => {
+                let canonical = report.block_info.as_ref().is_some_and(|info| {
+                    info.version == casper::rust::v6::resource_policy::PROTOCOL_V7
+                });
                 let transfers_by_deploy =
                     extract_transfers_from_report(&report, &self.transfer_unforgeable);
                 for deploy in deploys {
+                    if canonical && !transfers_by_deploy.contains_key(&deploy.sig) {
+                        deploy.transfers = None;
+                        continue;
+                    }
                     deploy.transfers = Some(
                         transfers_by_deploy
                             .get(&deploy.sig)

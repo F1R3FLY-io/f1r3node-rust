@@ -41,6 +41,13 @@ argument tuple, and return channel, on the native wallet channel. Consumers
 must decode that interface rather than assume the old six-argument vault
 transfer channel. This repair does not change native transfer behavior.
 
+The compact HTTP and gRPC transfer summaries also decode the native interface.
+They correlate calls with actual results, preserve exact decimal amounts, exclude
+rolled-back user events and system phases, and leave ambiguous or unanswered
+summaries unavailable. Address owners retain base58 addresses. Other native owners
+use `wallet:<hex>` with the canonical wallet-channel hash, so custody wallets are
+not confused with address wallets. The legacy summary decoder remains separate.
+
 ## Verification
 
 The tests use the default Cargo feature set and the existing build cache.
@@ -59,6 +66,7 @@ for group in \
 done
 scripts/ci/run-tests.sh cargo test --locked -p casper --lib rust::v6:: -- --test-threads=4
 cargo check --locked -p node --tests
+scripts/ci/run-tests.sh cargo test --locked -p node --lib -- --test-threads=4
 ```
 
 The new restore test starts with separate runtime state, replays genesis and
@@ -71,9 +79,10 @@ state, altered records, deploy order, and whole-block rollback.
 
 The [decision model and proofs](../../formal/rocq/protocol7/README.md) cover the
 stated boundary decisions. They do not prove the full executor or restoration
-algorithm. The full workspace, Docker network, application acceptance suites,
-and hosted CI have not been run for this branch. No image or handoff pin was
-changed. Application acceptance must use these repairs after merge into
+algorithm. The full workspace and hosted CI have not been run for this branch.
+A local client network has exercised fresh validator restoration, bonding and
+activation. Consumer acceptance remains in progress. No image or handoff pin was
+changed. Final application acceptance must use these repairs after merge into
 `ca-canary`.
 
 The targeted Rust run passed 217 tests: 8 exploratory, 20 report API,
@@ -81,6 +90,13 @@ The targeted Rust run passed 217 tests: 8 exploratory, 20 report API,
 4 engine state, 15 initialization, and 141 executor unit tests.
 One pre-existing conservation benchmark is ignored. Node test compilation
 passed. These are targeted results, not a whole-workspace result.
+
+All 510 node-library tests passed after the compact-summary adapter, including
+26 transfer-summary regressions across the native and legacy paths. A captured
+live native trace and the compact HTTP response agreed on the same successful
+transfer, participants and exact amount of 1000000. A separate consumer decoder
+also read that trace and produced the same result. The live fixture used the
+locally built binary with cached container runtimes; no image was built.
 
 TLC checked 144 distinct states in the clean decision model. Each of its eight
 negative controls failed on the intended invariant with exit 12. Rocq compiled
