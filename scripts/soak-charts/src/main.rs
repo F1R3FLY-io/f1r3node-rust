@@ -49,6 +49,7 @@ struct Entry {
 #[derive(Deserialize)]
 struct Run {
     date: Option<String>,
+    run_id: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -457,7 +458,7 @@ fn render_dense(
                 .configure_theme(|t| base_theme(t, theme)),
         );
     }
-    save_layers(layers, theme, out, false)
+    save_layers(layers, theme, out, false, None)
 }
 
 /// Sparse rendering: value-labelled marks instead of a mostly-empty line.
@@ -551,7 +552,7 @@ fn render_sparse(
                 .configure_theme(|t| sparse_theme(t, theme)),
         );
     }
-    save_layers(layers, theme, out, false)
+    save_layers(layers, theme, out, false, None)
 }
 
 fn render_panel(
@@ -991,7 +992,7 @@ fn render_cpu_grid(grid: &CpuGrid, theme: &Theme, out: &str) -> Result<(), Box<d
         );
     }
 
-    save_layers(layers, theme, out, false)
+    save_layers(layers, theme, out, false, None)
 }
 
 /// Stack per-core facet SVGs vertically into one document. Each facet's clip
@@ -1039,6 +1040,8 @@ fn esc_xml(s: &str) -> String {
 
 struct HeatCell {
     date: String,
+    column: String,
+    run_id: Option<String>,
     category: &'static str,
     rate: f64,
     failures: f64,
@@ -1047,14 +1050,24 @@ struct HeatCell {
 
 fn collect_heat_cells(history: &[Entry]) -> Vec<HeatCell> {
     let mut cells = Vec::new();
+    let mut runs_on_date: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     for e in history {
         let date = match e.run.as_ref().and_then(|r| r.date.as_ref()) {
-            Some(d) if d.len() >= 10 => d[5..10].to_string(),
+            Some(d) if d.len() >= 10 => d[..10].to_string(),
             _ => continue,
         };
+        let run_id = e.run.as_ref().and_then(|r| r.run_id.as_ref()).map(|id| {
+            id.as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| id.to_string())
+        });
         let Some(p) = e.passive.as_ref() else {
             continue;
         };
+        let run_on_date = runs_on_date.entry(date.clone()).or_insert(0);
+        *run_on_date += 1;
+        let column = heat_column(&date, *run_on_date);
         let mut push = |category: &'static str, iters: Option<f64>, fails: Option<f64>| {
             let (Some(i), Some(f)) = (iters, fails) else {
                 return;
@@ -1064,6 +1077,8 @@ fn collect_heat_cells(history: &[Entry]) -> Vec<HeatCell> {
             }
             cells.push(HeatCell {
                 date: date.clone(),
+                column: column.clone(),
+                run_id: run_id.clone(),
                 category,
                 rate: f / i,
                 failures: f,
@@ -1102,7 +1117,7 @@ fn render_heatmap(cells: &[HeatCell], theme: &Theme, out: &str) -> Result<(), Bo
 
     let all: Vec<&HeatCell> = cells.iter().collect();
     let ds = Dataset::new()
-        .with_column("date", col(&all, &|c| c.date.clone()))?
+        .with_column("date", col(&all, &|c| c.column.clone()))?
         .with_column("category", col(&all, &|c| c.category.to_string()))?
         .with_column("rate", cells.iter().map(|c| c.rate).collect::<Vec<f64>>())?;
     let mut layers: Vec<LayeredChart> = vec![Chart::build(ds)?
@@ -1138,19 +1153,40 @@ fn render_heatmap(cells: &[HeatCell], theme: &Theme, out: &str) -> Result<(), Bo
             continue;
         }
         let ds = Dataset::new()
-            .with_column("date", col(&sel, &|c| c.date.clone()))?
+            .with_column("date", col(&sel, &|c| c.column.clone()))?
             .with_column("category", col(&sel, &|c| c.category.to_string()))?
             .with_column("label", col(&sel, &|c| label(c)))?;
         layers.push(
             Chart::build(ds)?
                 .mark_text()?
-                .configure_text(|t| t.with_size(10.0).with_color(ink))
+                .configure_text(|t| t.with_size(HEATMAP_CELL_FONT).with_color(ink))
                 .encode((alt::x("date"), alt::y("category"), alt::text("label")))?
                 .configure_theme(|t| base_theme(t, theme)),
         );
     }
 
-    save_layers(layers, theme, out, true)?;
+    let columns = cells
+        .iter()
+        .map(|c| c.column.as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    let widest = cells
+        .iter()
+        .map(|c| label(c).chars().count())
+        .max()
+        .unwrap_or(0);
+    save_layers(
+        layers,
+        theme,
+        out,
+        true,
+        Some(heatmap_size(columns, widest)),
+    )?;
+    let svg = fs::read_to_string(out)?;
+    fs::write(
+        out,
+        label_heat_columns(&title_heat_cells(&svg, cells), cells),
+    )?;
     if max_rate == 0.0 {
         let svg = fs::read_to_string(out)?;
         fs::write(
@@ -1164,17 +1200,110 @@ fn render_heatmap(cells: &[HeatCell], theme: &Theme, out: &str) -> Result<(), Bo
     Ok(())
 }
 
+const HEATMAP_MIN_COLUMN: f64 = 20.0;
+const HEATMAP_AXIS_ALLOWANCE: f64 = 160.0;
+const HEATMAP_PLOT_FRACTION: f64 = 0.91;
+const HEATMAP_CELL_FONT: f64 = 10.0;
+const HEATMAP_CELL_PADDING: f64 = 4.0;
+
+fn heatmap_size(columns: usize, widest_cell_text: usize) -> (u32, u32) {
+    let text = widest_cell_text as f64 * HEATMAP_CELL_FONT * 0.6 + HEATMAP_CELL_PADDING;
+    let column = HEATMAP_MIN_COLUMN.max(text);
+    let plot = columns as f64 * column + HEATMAP_AXIS_ALLOWANCE;
+    let width = (plot / HEATMAP_PLOT_FRACTION).ceil().max(500.0);
+    (width as u32, 400)
+}
+
+/// Charton has no hook for SVG titles. The rect layer emits one cell rect for
+/// each heat cell, in dataset order, with a white stroke that no other rect in
+/// the heatmap has. If the counts differ, the SVG stays unchanged.
+/// A date with several runs gets one column for each run. The column key of a
+/// later run carries a `#n` suffix that the axis label does not show.
+fn heat_column(date: &str, run_on_date: usize) -> String {
+    if run_on_date == 1 {
+        date.to_string()
+    } else {
+        format!("{date}#{run_on_date}")
+    }
+}
+
+fn label_heat_columns(svg: &str, cells: &[HeatCell]) -> String {
+    let mut out = svg.to_string();
+    for c in cells.iter().filter(|c| c.column != c.date) {
+        out = out.replace(
+            &format!(">{}</text>", c.column),
+            &format!(">{}</text>", c.date),
+        );
+    }
+    out
+}
+
+fn title_heat_cells(svg: &str, cells: &[HeatCell]) -> String {
+    const CELL_RECT: &str = "stroke=\"rgba(255,255,255,1.000)\"";
+    let parts: Vec<&str> = svg.split("<rect").collect();
+    let cell_rects = parts
+        .iter()
+        .skip(1)
+        .filter(|p| {
+            p.split('>')
+                .next()
+                .is_some_and(|tag| tag.contains(CELL_RECT))
+        })
+        .count();
+    if cell_rects != cells.len() {
+        return svg.to_string();
+    }
+    let mut titles = cells.iter().map(heat_cell_title);
+    let mut out = parts[0].to_string();
+    for part in &parts[1..] {
+        out.push_str("<rect");
+        match part.split_once("/>") {
+            Some((tag, rest)) if tag.contains(CELL_RECT) => {
+                let title = titles.next().unwrap_or_default();
+                out.push_str(&format!(
+                    "{tag}><title>{}</title></rect>{rest}",
+                    esc_xml(&title)
+                ));
+            }
+            _ => out.push_str(part),
+        }
+    }
+    out
+}
+
+fn heat_cell_title(c: &HeatCell) -> String {
+    let mut title = c.date.clone();
+    if let Some(id) = &c.run_id {
+        title.push_str(&format!(", run {id}"));
+    }
+    let scope = if c.category == "total" {
+        String::new()
+    } else {
+        format!("{}: ", c.category)
+    };
+    title.push_str(&format!(
+        ", {scope}{} of {} iterations failed",
+        c.failures as i64, c.iterations as i64
+    ));
+    title
+}
+
 fn save_layers(
     layers: Vec<LayeredChart>,
     theme: &Theme,
     out: &str,
     neutralize_zero: bool,
+    size: Option<(u32, u32)>,
 ) -> Result<(), Box<dyn Error>> {
     let mut iter = layers.into_iter();
     let first = iter.next().ok_or("no layers to render")?;
     let layered = iter
         .fold(first, |acc, layer| acc.and(layer))
         .with_x_label("");
+    let layered = match size {
+        Some((w, h)) => layered.with_size(w, h),
+        None => layered,
+    };
     layered.save(out)?;
     retheme_svg(out, theme, neutralize_zero)?;
     Ok(())

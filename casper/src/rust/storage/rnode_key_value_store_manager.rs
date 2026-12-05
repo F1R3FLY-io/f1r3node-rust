@@ -14,10 +14,13 @@ use rspace_plus_plus::rspace::shared::lmdb_dir_store_manager::{
 pub fn new_key_value_store_manager(
     dir_path: PathBuf,
     legacy_rspace_paths: Option<bool>,
+    deploy_pool_max_bytes: Option<u64>,
 ) -> impl KeyValueStoreManager {
     LmdbDirStoreManager::new(
         dir_path,
-        rnode_db_mapping(legacy_rspace_paths).into_iter().collect(),
+        rnode_db_mapping(legacy_rspace_paths, deploy_pool_max_bytes)
+            .into_iter()
+            .collect(),
     )
 }
 
@@ -44,8 +47,39 @@ fn dag_storage_env_config() -> LmdbEnvConfig {
     LmdbEnvConfig::new("dagstorage".to_string(), 100 * GB)
 }
 
-fn deploy_storage_env_config() -> LmdbEnvConfig {
-    LmdbEnvConfig::new("deploystorage".to_string(), GB)
+/// Map-size headroom over `deploy-admission.max-bytes` to cover LMDB B-tree
+/// pages, free-list, and the quarantine/seeds sub-DBs that share the env.
+/// 25% is the smallest margin that absorbs those without approaching the
+/// admission ceiling.
+const DEPLOY_STORE_OVERHEAD_NUMERATOR: u64 = 5;
+const DEPLOY_STORE_OVERHEAD_DENOMINATOR: u64 = 4;
+
+/// Size of the deploystorage LMDB env, derived from the admission byte limit.
+///
+/// Issue #1256: a hard-coded 1 GiB map accepted deploys up to any
+/// `max-bytes` the operator configured, so an over-configured node filled
+/// the env and returned `MDB_MAP_FULL` as 500 to every later submission.
+/// Sizing from `max-bytes` keeps admission and storage coherent by
+/// construction. Callers that do not carry the admission config (tests,
+/// diagnostics) pass `None` and get the 1 GiB default.
+pub fn deploy_storage_env_size(deploy_pool_max_bytes: Option<u64>) -> usize {
+    let default = GB as u64;
+    let size = match deploy_pool_max_bytes {
+        Some(max_bytes) => {
+            let with_overhead = max_bytes.saturating_mul(DEPLOY_STORE_OVERHEAD_NUMERATOR)
+                / DEPLOY_STORE_OVERHEAD_DENOMINATOR;
+            with_overhead.max(default)
+        }
+        None => default,
+    };
+    usize::try_from(size).unwrap_or(usize::MAX)
+}
+
+fn deploy_storage_env_config(deploy_pool_max_bytes: Option<u64>) -> LmdbEnvConfig {
+    LmdbEnvConfig::new(
+        "deploystorage".to_string(),
+        deploy_storage_env_size(deploy_pool_max_bytes),
+    )
 }
 
 fn reporting_env_config() -> LmdbEnvConfig { LmdbEnvConfig::new("reporting".to_string(), 10 * TB) }
@@ -59,8 +93,12 @@ fn legacy_env_config(dir: &str) -> LmdbEnvConfig {
 
 // Database name to store instance name mapping (sub-folder for LMDB store)
 // - keys with the same instance will be in one LMDB file (environment)
-pub fn rnode_db_mapping(legacy_rspace_paths: Option<bool>) -> Vec<(Db, LmdbEnvConfig)> {
+pub fn rnode_db_mapping(
+    legacy_rspace_paths: Option<bool>,
+    deploy_pool_max_bytes: Option<u64>,
+) -> Vec<(Db, LmdbEnvConfig)> {
     let legacy_rspace_paths = legacy_rspace_paths.unwrap_or(false);
+    let deploy_env = || deploy_storage_env_config(deploy_pool_max_bytes);
 
     let mut mappings = vec![
         // Block storage
@@ -142,35 +180,32 @@ pub fn rnode_db_mapping(legacy_rspace_paths: Option<bool>) -> Vec<(Db, LmdbEnvCo
             dag_storage_env_config(),
         ),
         // Deploy storage
-        (
-            Db::new("deploy_storage".to_string(), None),
-            deploy_storage_env_config(),
-        ),
+        (Db::new("deploy_storage".to_string(), None), deploy_env()),
         // Buffer of deploys rejected during multi-parent merge; shares sizing
         // with deploy_storage since its entries are the same value type
         // (Signed<DeployData>) and it is bounded by `deploy_lifespan`.
         (
             Db::new("rejected_deploy_buffer".to_string(), None),
-            deploy_storage_env_config(),
+            deploy_env(),
         ),
         // Undecodable records moved out of deploy_storage and
         // rejected_deploy_buffer by a scan, kept byte-for-byte for diagnosis.
         (
             Db::new(DEPLOY_STORAGE_QUARANTINE_DB.to_string(), None),
-            deploy_storage_env_config(),
+            deploy_env(),
         ),
         (
             Db::new(REJECTED_DEPLOY_BUFFER_QUARANTINE_DB.to_string(), None),
-            deploy_storage_env_config(),
+            deploy_env(),
         ),
         // Name-seed claims of deploy_storage and rejected_deploy_buffer.
         (
             Db::new(DEPLOY_STORAGE_SEEDS_DB.to_string(), None),
-            deploy_storage_env_config(),
+            deploy_env(),
         ),
         (
             Db::new(REJECTED_DEPLOY_BUFFER_SEEDS_DB.to_string(), None),
-            deploy_storage_env_config(),
+            deploy_env(),
         ),
         // Reporting (trace) cache
         (
@@ -272,10 +307,44 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn deploy_storage_env_size_defaults_to_one_gib() {
+        // Callers that do not carry the admission config (tests, diagnostics)
+        // pass `None` and get the historical 1 GiB default.
+        assert_eq!(deploy_storage_env_size(None), GB);
+    }
+
+    #[test]
+    fn deploy_storage_env_size_floors_small_configs_at_one_gib() {
+        // The default `max_bytes` (16 MiB) and other small admission limits
+        // stay at the historical 1 GiB floor so existing data dirs are
+        // untouched.
+        assert_eq!(deploy_storage_env_size(Some(16 * 1024 * 1024)), GB);
+        assert_eq!(deploy_storage_env_size(Some(100 * 1024 * 1024)), GB);
+    }
+
+    #[test]
+    fn deploy_storage_env_size_grows_with_max_bytes() {
+        // Above the floor, the env grows at 125% of max_bytes to cover LMDB
+        // B-tree overhead and the quarantine/seeds sub-DBs that share the env.
+        let two_gib: u64 = 2 * GB as u64;
+        let sized = deploy_storage_env_size(Some(two_gib));
+        assert_eq!(sized as u64, two_gib * 5 / 4);
+        assert!(sized > two_gib as usize);
+    }
+
+    #[test]
+    fn deploy_storage_env_size_saturates_without_panic() {
+        // A pathological `max_bytes` cannot panic and still produces a
+        // usable usize for LMDB env sizing.
+        let huge = deploy_storage_env_size(Some(u64::MAX));
+        assert!(huge >= GB);
+    }
+
     #[tokio::test]
     async fn production_lmdb_mapping_supports_bigint_restart() {
         let directory = tempfile::tempdir().unwrap();
-        let mut manager = new_key_value_store_manager(directory.path().to_path_buf(), None);
+        let mut manager = new_key_value_store_manager(directory.path().to_path_buf(), None, None);
         let dag = BlockDagKeyValueStorage::new(&mut manager).await.unwrap();
         let mut block = get_random_block_default();
         block.header.parents_hash_list.clear();
@@ -285,7 +354,7 @@ mod tests {
         drop(dag);
         manager.shutdown().await.unwrap();
         drop(manager);
-        let mut manager = new_key_value_store_manager(directory.path().to_path_buf(), None);
+        let mut manager = new_key_value_store_manager(directory.path().to_path_buf(), None, None);
         let dag = BlockDagKeyValueStorage::new(&mut manager).await.unwrap();
         assert_eq!(
             dag.get_representation()
@@ -313,7 +382,8 @@ mod tests {
         )
         .unwrap();
         for pass in 0..2 {
-            let mut manager = new_key_value_store_manager(directory.path().to_path_buf(), None);
+            let mut manager =
+                new_key_value_store_manager(directory.path().to_path_buf(), None, None);
             let pool = KeyValueDeployStorage::new(&mut manager).await.unwrap();
             let rejected = KeyValueRejectedDeployBuffer::new(&mut manager)
                 .await

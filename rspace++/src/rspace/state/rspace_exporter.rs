@@ -4,15 +4,14 @@ use std::sync::Arc;
 
 use shared::rust::{Byte, ByteVector};
 
-use crate::rspace::errors::{RadixTreeError, RootError};
+use crate::rspace::errors::RadixTreeError;
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use crate::rspace::history::radix_tree::{ExportData, ExportDataSettings, sequential_export};
-use crate::rspace::shared::trie_exporter::{KeyHash, NodePath, TrieExporter, TrieNode};
+use crate::rspace::history::radix_tree::{
+    ExportData, ExportDataSettings, sequential_export_with_lookup,
+};
+use crate::rspace::shared::trie_exporter::{NodePath, TrieExporter, TrieNode};
 
-pub trait RSpaceExporter: TrieExporter + Send + Sync {
-    // Get current root
-    fn get_root(&self) -> Result<KeyHash, RootError>;
-}
+pub trait RSpaceExporter: TrieExporter + Send + Sync {}
 
 pub type LeafKeys = Vec<(Blake2b256Hash, ByteVector)>;
 
@@ -50,6 +49,17 @@ impl RSpaceExporterInstance {
         take: i32,
         get_from_history: Arc<dyn Fn(&ByteVector) -> Option<ByteVector>>,
     ) -> Result<Vec<TrieNode<Blake2b256Hash>>, RadixTreeError> {
+        Self::try_traverse_history_with_lookup(start_path, skip, take, |key| {
+            Ok(get_from_history(key))
+        })
+    }
+
+    pub(crate) fn try_traverse_history_with_lookup(
+        start_path: NodePath,
+        skip: i32,
+        take: i32,
+        get_from_history: impl Fn(&ByteVector) -> Result<Option<ByteVector>, RadixTreeError>,
+    ) -> Result<Vec<TrieNode<Blake2b256Hash>>, RadixTreeError> {
         Self::traverse(start_path, skip, take, get_from_history, false).map(|(nodes, _)| nodes)
     }
 
@@ -59,14 +69,14 @@ impl RSpaceExporterInstance {
         take: i32,
         get_from_history: Arc<dyn Fn(&ByteVector) -> Option<ByteVector>>,
     ) -> Result<(Vec<TrieNode<Blake2b256Hash>>, LeafKeys), RadixTreeError> {
-        Self::traverse(start_path, skip, take, get_from_history, true)
+        Self::traverse(start_path, skip, take, |key| Ok(get_from_history(key)), true)
     }
 
     fn traverse(
         start_path: Vec<(Blake2b256Hash, Option<Byte>)>,
         skip: i32,
         take: i32,
-        get_from_history: Arc<dyn Fn(&ByteVector) -> Option<ByteVector>>,
+        get_from_history: impl Fn(&ByteVector) -> Result<Option<ByteVector>, RadixTreeError>,
         flag_leaf_prefixes: bool,
     ) -> Result<(Vec<TrieNode<Blake2b256Hash>>, LeafKeys), RadixTreeError> {
         let settings = ExportDataSettings {
@@ -150,7 +160,7 @@ impl RSpaceExporterInstance {
 
             let last_prefix = create_last_prefix(prefix_vec.to_vec())?;
 
-            let exp_res = sequential_export(
+            let exp_res = sequential_export_with_lookup(
                 root_hash.bytes(),
                 last_prefix,
                 skip,

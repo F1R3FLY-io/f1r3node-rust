@@ -799,12 +799,20 @@ fn an_export_from_an_unknown_path_or_a_missing_node_is_an_error() {
 
     let child = export(&store, None).unwrap().0.node_keys[1].clone();
     store.remove(&child);
-    assert!(matches!(export(&store, None), Err(RadixTreeError::KeyNotFound(_))));
-    assert!(matches!(export(&store, Some(vec![1, 2, 3])), Err(RadixTreeError::KeyNotFound(_))));
+    assert!(matches!(
+        export(&store, None),
+        Err(RadixTreeError::MissingNode { ptr }) if ptr.bytes() == child
+    ));
+    assert!(matches!(
+        export(&store, Some(vec![1, 2, 3])),
+        Err(RadixTreeError::MissingNode { ptr }) if ptr.bytes() == child
+    ));
 
     store.remove(&root);
-    let (data, next) = export(&store, None).unwrap();
-    assert!(data.node_keys.is_empty() && next.is_none());
+    assert!(matches!(
+        export(&store, None),
+        Err(RadixTreeError::MissingNode { ptr }) if ptr.bytes() == root
+    ));
 }
 
 #[test]

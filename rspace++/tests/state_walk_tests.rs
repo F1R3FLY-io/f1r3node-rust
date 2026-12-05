@@ -43,11 +43,7 @@ fn stores(state: &State) -> Stores {
     };
     let (history, data, roots) = (store(&state.history), store(&state.data), store(&Items::new()));
     Stores {
-        exporter: Arc::new(RSpaceExporterStore::create(
-            history.clone(),
-            data.clone(),
-            roots.clone(),
-        )),
+        exporter: Arc::new(RSpaceExporterStore::create(history.clone(), data.clone())),
         importer: Arc::new(RSpaceImporterImpl {
             history_store: history,
             value_store: data,
