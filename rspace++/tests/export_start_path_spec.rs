@@ -13,8 +13,7 @@ async fn empty_exporter() -> Arc<dyn RSpaceExporter> {
     let mut manager = InMemoryStoreManager::new();
     let history = manager.store("history".to_owned()).await.unwrap();
     let values = manager.store("values".to_owned()).await.unwrap();
-    let roots = manager.store("roots".to_owned()).await.unwrap();
-    Arc::new(RSpaceExporterStore::create(history, values, roots))
+    Arc::new(RSpaceExporterStore::create(history, values))
 }
 
 #[tokio::test]
@@ -47,7 +46,6 @@ async fn missing_export_child_reports_its_hash_on_fresh_and_resumed_requests() {
     let mut manager = InMemoryStoreManager::new();
     let history = manager.store("history".to_owned()).await.unwrap();
     let values = manager.store("values".to_owned()).await.unwrap();
-    let roots = manager.store("roots".to_owned()).await.unwrap();
     let missing_child = Blake2b256Hash::from_bytes(vec![1; 32]);
     let child_slot = 7;
     let mut node = empty_node();
@@ -57,7 +55,7 @@ async fn missing_export_child_reports_its_hash_on_fresh_and_resumed_requests() {
     };
     let (root_hash, root_bytes) = hash_node(&node);
     history.put(vec![(root_hash.clone(), root_bytes)]).unwrap();
-    let exporter = Arc::new(RSpaceExporterStore::create(history, values, roots));
+    let exporter = Arc::new(RSpaceExporterStore::create(history, values));
 
     let fresh_path = vec![(Blake2b256Hash::from_bytes(root_hash), None)];
     let mut resumed_path = fresh_path.clone();
