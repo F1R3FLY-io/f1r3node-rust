@@ -133,11 +133,16 @@ async fn export_and_import_of_one_page_should_works_correctly() {
 }
 
 #[tokio::test]
-async fn multipage_export_should_work_correctly() {
+async fn multipage_export_should_work_correctly() { multipage_export_round_trip(10, 1000).await; }
+
+#[tokio::test]
+async fn a_last_page_that_holds_only_leaves_keeps_every_leaf() {
+    multipage_export_round_trip(1, 50).await;
+}
+
+async fn multipage_export_round_trip(page_size: i32, data_size: i32) {
     let (space1, exporter1, importer1, space2, _, importer2) = test_setup().await;
 
-    let page_size = 10;
-    let data_size = 1000;
     let start_skip = 0;
     let pattern = vec![Pattern::Wildcard];
     let continuation = "continuation".to_string();
@@ -800,7 +805,9 @@ fn an_export_from_an_unknown_path_or_a_missing_node_is_an_error() {
     assert!(matches!(export(&store, Some(vec![1, 2])), Err(RadixTreeError::PrefixError(_))));
     assert!(matches!(export(&store, Some(vec![9; 40])), Err(RadixTreeError::PrefixError(_))));
 
-    let child = export(&store, None).unwrap().0.node_keys[1].clone();
+    let Item::NodePtr { ptr: child, .. } = try_decode(&store[&root]).unwrap()[1].clone() else {
+        panic!("the root holds a node pointer at index 1");
+    };
     store.remove(&child);
     assert!(matches!(export(&store, None), Err(RadixTreeError::KeyNotFound(_))));
     assert!(matches!(export(&store, Some(vec![1, 2, 3])), Err(RadixTreeError::KeyNotFound(_))));

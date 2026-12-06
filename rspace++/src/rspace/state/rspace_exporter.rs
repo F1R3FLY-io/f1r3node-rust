@@ -174,10 +174,10 @@ impl RSpaceExporterInstance {
                 .zip(leaf_prefixes)
                 .collect();
             let nodes = construct_nodes(leaf_keys, node_keys.clone());
-            let mut nodes_without_last = if !nodes.is_empty() {
-                nodes[..nodes.len() - 1].to_vec()
+            let mut nodes_without_last = if node_keys.is_empty() {
+                nodes.clone()
             } else {
-                Vec::new()
+                nodes[..nodes.len() - 1].to_vec()
             };
 
             let last_path = match new_last_prefix_opt {
