@@ -819,6 +819,7 @@ name = "crypto"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
  "base64 0.22.1",
  "bincode",
  "blake2",
@@ -3335,6 +3336,7 @@ dependencies = [
  "bytes",
  "chrono",
  "counter",
+ "crypto",
  "dashmap",
  "futures",
  "heed",
@@ -3359,6 +3361,7 @@ dependencies = [
  "serde_json",
  "shared",
  "state",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -3435,7 +3438,6 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
