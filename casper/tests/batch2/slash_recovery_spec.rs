@@ -6,6 +6,10 @@
 use block_storage::rust::dag::block_dag_key_value_storage::InsertMode;
 use casper::rust::block_status::ValidBlock;
 use casper::rust::casper::Casper;
+use casper::rust::finality::floor::floor_committee;
+use casper::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
+use casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
+use casper::rust::util::rholang::system_deploy_util;
 use casper::rust::util::{construct_deploy, proto_util};
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, ProcessedSystemDeploy, SystemDeployData,
@@ -17,6 +21,8 @@ use rspace_plus_plus::rspace::history::Either;
 use crate::helper::test_node::TestNode;
 use crate::slashing::integration_helpers::equivocate_block;
 use crate::util::genesis_builder::{GenesisBuilder, GenesisContext};
+
+const EPOCH_LENGTH: i64 = 1000;
 
 /// Validator 0 signs two blocks at one sequence number. Each of `observers`
 /// receives the first, then judges the second an equivocation and holds the
@@ -802,5 +808,98 @@ async fn a_slash_lost_to_the_merge_is_issued_again_by_the_merge_proposer() {
         stake(&post_state_bonds),
         Some(shared::rust::token_amount::TokenAmount::zero()),
         "a block whose own slash succeeded leaves the offender at stake 0"
+    );
+}
+
+/// Issue #1248: a slashed validator stays out of the floor committee once an
+/// epoch boundary has passed. The close block at the boundary rebuilds the
+/// active set, and a block's bonds are the floor committee, so a slashed
+/// validator that returned to the active set reappeared with stake 0.
+#[tokio::test]
+async fn a_slashed_validator_stays_out_of_the_floor_committee_after_an_epoch_change() {
+    let ctx = TestContext::new().await;
+    let mut nodes = TestNode::create_network(ctx.genesis.clone(), 2, None, None, None, None)
+        .await
+        .expect("create_network(2)");
+    let equivocator = equivocation(&mut nodes, &ctx.shard_id, &[1]).await;
+
+    let deploy = construct_deploy::basic_deploy_data(1, None, Some(ctx.shard_id.clone()))
+        .expect("build deploy");
+    nodes[1].casper.deploy(deploy).expect("validator 1 deploys");
+    let slash_block = nodes[1]
+        .create_block_unsafe(&[])
+        .await
+        .expect("validator 1 creates the slashing block");
+    assert!(
+        slashes_in(&slash_block).contains(&equivocator),
+        "the block must slash the equivocator"
+    );
+
+    let runtime_manager = &nodes[1].runtime_manager;
+    let slashed_state = proto_util::post_state_hash(&slash_block);
+    let committee_before = floor_committee(runtime_manager, &slashed_state)
+        .await
+        .expect("committee before");
+    assert!(
+        committee_before
+            .iter()
+            .all(|bond| bond.validator != equivocator),
+        "the slash removes the equivocator from the committee"
+    );
+
+    let sender = nodes[1]
+        .validator_id_opt
+        .as_ref()
+        .expect("node 1 has validator identity")
+        .public_key
+        .clone();
+    let seq_num = 2;
+    let block_number = EPOCH_LENGTH * 3;
+    let close = SystemDeployEnum::Close(CloseBlockDeploy {
+        initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
+            sender.clone(),
+            seq_num,
+        ),
+    });
+    let (epoch_state, _, system_deploys) = runtime_manager
+        .compute_state(
+            &slashed_state,
+            vec![],
+            vec![close],
+            BlockData {
+                time_stamp: slash_block.header.timestamp + 1,
+                seq_num,
+                block_number,
+                sender,
+            },
+            None,
+        )
+        .await
+        .expect("close the block at an epoch boundary");
+    assert!(
+        system_deploys
+            .iter()
+            .all(|deploy| matches!(deploy, ProcessedSystemDeploy::Succeeded { .. })),
+        "the epoch close succeeds: {system_deploys:?}"
+    );
+
+    let bonds = runtime_manager
+        .compute_bonds(&epoch_state)
+        .await
+        .expect("bonds after the epoch change");
+    assert!(
+        bonds
+            .iter()
+            .any(|bond| bond.validator == equivocator && bond.stake == 0.into()),
+        "the equivocator's bond stays 0 after the epoch change"
+    );
+    let committee_after = floor_committee(runtime_manager, &epoch_state)
+        .await
+        .expect("committee after");
+    assert!(
+        committee_after
+            .iter()
+            .all(|bond| bond.validator != equivocator),
+        "the equivocator stays out of the committee after the epoch change: {committee_after:?}"
     );
 }
