@@ -74,7 +74,9 @@ impl Digest for Blake2b256Digest {
 
     fn output_len(&self) -> usize { 32 }
 
-    fn hash(&self, data: &[u8]) -> Vec<u8> { Blake2b256::hash(data.to_vec()) }
+    fn hash(&self, data: &[u8]) -> Vec<u8> {
+        blake2::Blake2b::<blake2::digest::consts::U32>::digest(data).to_vec()
+    }
 }
 
 #[derive(Debug)]

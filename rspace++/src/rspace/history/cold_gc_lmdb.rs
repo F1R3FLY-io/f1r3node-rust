@@ -60,6 +60,7 @@ use shared::rust::store::key_value_store::{KeyValueStore, SCAN_PAGE_LIMIT_MAX};
 
 use crate::rspace::errors::HistoryError;
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use crate::rspace::hashing::storage_digest::storage_digest_len;
 use crate::rspace::history::cold_gc::{
     AUDIT_SAMPLE_CAP, AuditDivergence, AuditReport, ColdGc, SweepReport, leaves_from_roots,
     leaves_from_roots_strict,
@@ -620,10 +621,10 @@ fn decode_count(bytes: &[u8]) -> u64 {
 /// delete it, which is the safer outcome for a corrupt/foreign key.
 fn cold_key_to_refcount_key(key: &[u8]) -> Vec<u8> {
     const BINCODE_LEN_PREFIX: usize = 8;
-    const HASH_BYTES: usize = 32;
-    if key.len() == BINCODE_LEN_PREFIX + HASH_BYTES {
+    let hash_bytes = storage_digest_len();
+    if key.len() == BINCODE_LEN_PREFIX + hash_bytes {
         let len = u64::from_le_bytes(key[..BINCODE_LEN_PREFIX].try_into().unwrap()) as usize;
-        if len == HASH_BYTES {
+        if len == hash_bytes {
             return key[BINCODE_LEN_PREFIX..].to_vec();
         }
     }

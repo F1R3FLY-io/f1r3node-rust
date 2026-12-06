@@ -3,11 +3,11 @@
 use std::cmp::Ordering;
 use std::fmt::{Debug, Display, Formatter};
 
-use blake2::digest::consts::U32;
-use blake2::{Blake2b, Digest};
 use hex::ToHex;
 use proptest_derive::Arbitrary;
 use serde::{Deserialize, Serialize};
+
+use super::storage_digest::storage_digest;
 
 // See src/firefly/f1r3fly/rspace/src/main/scala/coop/rchain/rspace/hashing/
 // Blake2b256Hash.scala The 'Hash' macro is needed here for test util function
@@ -19,12 +19,7 @@ pub struct Blake2b256Hash(pub Vec<u8>);
 pub const LENGTH: i64 = 32;
 
 impl Blake2b256Hash {
-    pub fn new(data: &[u8]) -> Self {
-        let mut hasher = Blake2b::<U32>::new();
-        hasher.update(data);
-        let hash = hasher.finalize();
-        Blake2b256Hash(hash.to_vec())
-    }
+    pub fn new(data: &[u8]) -> Self { Blake2b256Hash(storage_digest().hash(data)) }
 
     pub fn from_bytes(bytes: Vec<u8>) -> Self { Blake2b256Hash(bytes) }
 

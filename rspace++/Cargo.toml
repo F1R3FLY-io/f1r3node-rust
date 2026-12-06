@@ -11,6 +11,8 @@ doctest = false
 
 [dependencies]
 shared = { path = "../shared" }
+crypto = { path = "../crypto" }
+thiserror = { workspace = true }
 bincode = { workspace = true }
 heed = { workspace = true }
 serde = { workspace = true }
@@ -56,6 +58,7 @@ features = [
 ]
 
 [dev-dependencies]
+ctor = "0.2"
 test-env-helpers = "0.2.2"
 metrics-util = { workspace = true }
 tempfile = { workspace = true }

@@ -8,6 +8,7 @@ use rand::prelude::SliceRandom;
 use rspace_plus_plus::rspace::errors::{HistoryError, RadixTreeError, RootError};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::{hash, hash_from_vec};
+use rspace_plus_plus::rspace::hashing::storage_digest::storage_digest_len;
 use rspace_plus_plus::rspace::history::checkpoint_writer::{CheckpointWriter, KvCheckpointWriter};
 use rspace_plus_plus::rspace::history::cold_gc::NoopColdGc;
 use rspace_plus_plus::rspace::history::history::HistoryInstances;
@@ -971,11 +972,13 @@ mod prune_history_atomic {
         // Two chains: root_a -> child_a -> leaf_a, and root_b -> leaf_b.
         // Retaining only root_a should keep {root_a, child_a, leaf_a}
         // and sweep {root_b, leaf_b}.
-        let leaf_a = put_node(&history_store, &leaf_node(0, vec![0x01], vec![0xaa; 32]));
+        let leaf_a =
+            put_node(&history_store, &leaf_node(0, vec![0x01], vec![0xaa; storage_digest_len()]));
         let child_a = put_node(&history_store, &pointer_node(1, leaf_a.bytes()));
         let root_a = put_node(&history_store, &pointer_node(2, child_a.bytes()));
 
-        let leaf_b = put_node(&history_store, &leaf_node(3, vec![0x02], vec![0xbb; 32]));
+        let leaf_b =
+            put_node(&history_store, &leaf_node(3, vec![0x02], vec![0xbb; storage_digest_len()]));
         let root_b = put_node(&history_store, &pointer_node(4, leaf_b.bytes()));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
@@ -1033,7 +1036,7 @@ mod prune_history_atomic {
         });
 
         // root references a child that is not in the store.
-        let phantom_child = vec![0xCD; 32];
+        let phantom_child = vec![0xCD; storage_digest_len()];
         let root = put_node(&history_store, &pointer_node(0, phantom_child));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
@@ -1091,12 +1094,14 @@ mod prune_history_atomic {
         });
 
         // A root the DAG walk sees.
-        let dag_leaf = put_node(&history_store, &leaf_node(0, vec![0x01], vec![0xaa; 32]));
+        let dag_leaf =
+            put_node(&history_store, &leaf_node(0, vec![0x01], vec![0xaa; storage_digest_len()]));
         let dag_root = put_node(&history_store, &pointer_node(2, dag_leaf.bytes()));
 
         // A root that `do_checkpoint` has just committed but the DAG has
         // not yet picked up: pre-#1061 the sweep would delete its leaf.
-        let pinned_leaf = put_node(&history_store, &leaf_node(1, vec![0x02], vec![0xbb; 32]));
+        let pinned_leaf =
+            put_node(&history_store, &leaf_node(1, vec![0x02], vec![0xbb; storage_digest_len()]));
         let pinned_root = put_node(&history_store, &pointer_node(3, pinned_leaf.bytes()));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
@@ -1249,7 +1254,8 @@ mod prune_history_atomic {
         // Content addressing means both roots point at the same bytes;
         // the "new" write skipped the leaf's put because it was already
         // present. Only the new root is pinned.
-        let shared = put_node(&history_store, &leaf_node(5, vec![0x03], vec![0xcc; 32]));
+        let shared =
+            put_node(&history_store, &leaf_node(5, vec![0x03], vec![0xcc; storage_digest_len()]));
         let dead_root = put_node(&history_store, &pointer_node(0, shared.bytes()));
         let new_root = put_node(&history_store, &pointer_node(1, shared.bytes()));
 
@@ -1289,7 +1295,8 @@ mod prune_history_atomic {
 
         // One pinned root with a child, reachable ONLY via the pin — no
         // caller retention root will reference it.
-        let doomed_leaf = put_node(&history_store, &leaf_node(0, vec![0x01], vec![0xaa; 32]));
+        let doomed_leaf =
+            put_node(&history_store, &leaf_node(0, vec![0x01], vec![0xaa; storage_digest_len()]));
         let doomed_root = put_node(&history_store, &pointer_node(2, doomed_leaf.bytes()));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
@@ -1349,7 +1356,8 @@ mod prune_history_atomic {
             roots: roots_store.clone(),
         });
 
-        let leaf = put_node(&history_store, &leaf_node(0, vec![0x01], vec![0xaa; 32]));
+        let leaf =
+            put_node(&history_store, &leaf_node(0, vec![0x01], vec![0xaa; storage_digest_len()]));
         let root = put_node(&history_store, &pointer_node(2, leaf.bytes()));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
@@ -1378,7 +1386,8 @@ mod prune_history_atomic {
             roots: roots_store.clone(),
         });
 
-        let leaf = put_node(&history_store, &leaf_node(0, vec![0x01], vec![0xaa; 32]));
+        let leaf =
+            put_node(&history_store, &leaf_node(0, vec![0x01], vec![0xaa; storage_digest_len()]));
         let root = put_node(&history_store, &pointer_node(2, leaf.bytes()));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);

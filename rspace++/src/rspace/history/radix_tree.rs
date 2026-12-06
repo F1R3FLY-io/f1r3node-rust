@@ -13,6 +13,7 @@ use shared::rust::{Byte, ByteVector};
 use super::history_action::{DeleteAction, HistoryAction, InsertAction};
 use crate::rspace::errors::RadixTreeError;
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use crate::rspace::hashing::storage_digest::storage_digest_len;
 use crate::rspace::history::history_action::HistoryActionTrait;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -60,8 +61,7 @@ pub fn empty_node() -> Node { vec![Item::EmptyItem; NUM_ITEMS] }
  * ```
  */
 
-// Default size for non-empty item data
-const DEF_SIZE: usize = 32;
+fn value_size() -> usize { storage_digest_len() }
 // 2 bytes: first - item index, second - second byte
 const HEAD_SIZE: usize = 2;
 // Read cache bound to prevent unbounded memory growth during long reads.
@@ -71,6 +71,7 @@ const READ_CACHE_TRIM_TARGET: usize = 2_048;
 /** Serialization [[Node]] to [[ByteVector]]
  */
 pub fn encode(node: &Node) -> ByteVector {
+    let def_size = value_size();
     // Calculate the size of the serialized data
     let calc_size = node.iter().fold(0, |size, item| match item {
         Item::EmptyItem => size,
@@ -85,10 +86,11 @@ pub fn encode(node: &Node) -> ByteVector {
                 "Error during serialization: size of prefix more than 127."
             );
             assert!(
-                value.len() == DEF_SIZE,
-                "Error during serialization: size of leafValue not equal 32."
+                value.len() == def_size,
+                "Error during serialization: size of leafValue not equal to the storage digest \
+                 length."
             );
-            size + HEAD_SIZE + size_prefix + DEF_SIZE
+            size + HEAD_SIZE + size_prefix + def_size
         }
 
         Item::NodePtr {
@@ -101,10 +103,11 @@ pub fn encode(node: &Node) -> ByteVector {
                 "Error during serialization: size of prefix more than 127."
             );
             assert!(
-                ptr.len() == DEF_SIZE,
-                "Error during serialization: size of ptrPrefix not equal 32."
+                ptr.len() == def_size,
+                "Error during serialization: size of ptrPrefix not equal to the storage digest \
+                 length."
             );
-            size + HEAD_SIZE + size_prefix + DEF_SIZE
+            size + HEAD_SIZE + size_prefix + def_size
         }
     });
 
@@ -150,14 +153,14 @@ pub fn encode(node: &Node) -> ByteVector {
                     }
                     // Fill leafValue
                     let pos_value_start = pos_prefix_start + prefix_size;
-                    for i in 0..DEF_SIZE {
+                    for i in 0..value.len() {
                         arr[pos_value_start + i] = value[i];
                     }
 
                     // Loop to the next item.
                     put_item_into_array(
                         idx_item + 1,
-                        pos_value_start + DEF_SIZE,
+                        pos_value_start + value.len(),
                         arr,
                         node,
                         calc_size,
@@ -179,14 +182,14 @@ pub fn encode(node: &Node) -> ByteVector {
                     }
                     // Fill ptr
                     let pos_ptr_start = pos_prefix_start + prefix_size;
-                    for i in 0..DEF_SIZE {
+                    for i in 0..ptr.len() {
                         arr[pos_ptr_start + i] = ptr[i];
                     }
 
                     // Loop to the next item.
                     put_item_into_array(
                         idx_item + 1,
-                        pos_ptr_start + DEF_SIZE,
+                        pos_ptr_start + ptr.len(),
                         arr,
                         node,
                         calc_size,
@@ -206,6 +209,7 @@ pub fn decode(bv: ByteVector) -> Node {
 }
 
 pub fn try_decode(bv: &[u8]) -> Result<Node, RadixTreeError> {
+    let def_size = value_size();
     let max_size = bv.len();
     let malformed = |reason: &str| {
         RadixTreeError::SerializationError(format!(
@@ -240,7 +244,7 @@ pub fn try_decode(bv: &[u8]) -> Result<Node, RadixTreeError> {
 
         // Decoding leaf or nodePtr data
         let val_or_ptr = bv
-            .get(pos_val_or_ptr_start..pos_val_or_ptr_start + DEF_SIZE)
+            .get(pos_val_or_ptr_start..pos_val_or_ptr_start + def_size)
             .ok_or_else(|| malformed("truncated item value"))?
             .to_vec();
 
@@ -258,7 +262,7 @@ pub fn try_decode(bv: &[u8]) -> Result<Node, RadixTreeError> {
         };
 
         // Move to next encoded item.
-        pos0 = pos_val_or_ptr_start + DEF_SIZE;
+        pos0 = pos_val_or_ptr_start + def_size;
     }
 
     Ok(node)
