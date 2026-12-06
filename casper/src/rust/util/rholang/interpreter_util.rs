@@ -1977,6 +1977,7 @@ pub async fn compute_parents_post_state(
                     &base_lineage_blocks,
                     &prior_rejection_counts,
                     &name_seeds,
+                    &parent_hashes,
                 )
             })?;
             let merge_elapsed = merge_started.elapsed();
