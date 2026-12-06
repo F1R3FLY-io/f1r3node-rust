@@ -443,3 +443,48 @@ async fn a_kind_registered_in_a_test_installs_its_services() {
         Err(EmbedFailure::Unavailable)
     );
 }
+
+/// Added by decision 152 (fail-closed tests): a program with three calls of `rho:plug:echo`, whose
+/// arity is 2. The first call has the arity. The second call has the reply name alone, and the
+/// third call has the reply name and two values.
+const ARITY_PROGRAM: &str = r#"new echo(`rho:plug:echo`) in {
+  for (@e <- echo!?(9)) { @"rrs-152-echo"!(e) } |
+  for (@e <- echo!?()) { @"rrs-152-echo-short"!(e) } |
+  for (@e <- echo!?(7, 8)) { @"rrs-152-echo-long"!(e) }
+}"#;
+
+/// Added by decision 152 (fail-closed tests): a call of a kind process with a wrong argument
+/// count gets no reply (rule KH-1). The install pattern of the process has exactly its arity, so
+/// such a call never reaches the process. Its datum stays on the op channel of the process. The
+/// call with the arity is the control. It gets its reply, and its datum leaves the op channel.
+/// The test reads each datum of the op channel as the values after its reply name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_with_a_wrong_argument_count_gets_no_reply() {
+    let mut session = Session::new().await;
+    session.run(ARITY_PROGRAM, "rrs-152 echo arity").await;
+    assert_eq!(
+        session.sole("rrs-152-echo").await,
+        new_gint_par(9, Vec::new(), false)
+    );
+    for channel in ["rrs-152-echo-short", "rrs-152-echo-long"] {
+        assert!(session.values(channel).await.is_empty(), "{channel}");
+    }
+    let mut kept: Vec<Vec<Par>> = session
+        .data(&PLUG_ECHO.channel())
+        .await
+        .into_iter()
+        .map(|datum| match datum.a.pars.split_first() {
+            Some((_reply_name, values)) => values.to_vec(),
+            None => panic!("a call on the op channel holds no reply name"),
+        })
+        .collect();
+    kept.sort_by_key(Vec::len);
+    assert_eq!(
+        kept,
+        [Vec::new(), vec![
+            new_gint_par(7, Vec::new(), false),
+            new_gint_par(8, Vec::new(), false),
+        ]],
+        "the two wrong calls stay on the op channel, and the call with the arity does not"
+    );
+}

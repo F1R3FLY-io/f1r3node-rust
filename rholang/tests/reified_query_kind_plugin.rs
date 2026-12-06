@@ -1731,3 +1731,170 @@ async fn a_query_window_without_steps_fails_closed() {
         }
     }
 }
+
+// ─── The fail-closed rules of a kind process ───────────────────────────────────────────────────
+
+// Added by decision 152 (fail-closed tests): the names that only the two tests below use. The
+// tests stand at the end of the file, and so do their imports.
+use models::rust::utils::new_gbool_par;
+use rholang::rust::interpreter::reified::errors::ReifiedReduceError;
+use rholang::rust::interpreter::reified::system_channels::check_persistent_send;
+use support::native::OUT;
+use support::session::events_touching;
+
+/// Added by decision 152 (fail-closed tests): a persistent send to the plain process of the kind
+/// aborts its deploy with `PersistentOpCall` (rule KH-2). `check_persistent_send` refuses the
+/// send before its produce. So the log of the deploy holds no event on the op channel, and the
+/// op channel holds no datum after the deploy. The handler never runs, and the test reads no
+/// call counter. The control is the linear call of the test
+/// `the_plain_process_runs_in_play_and_in_native_replay`, which gets its reply.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_persistent_send_to_the_plain_process_aborts_the_deploy() {
+    let mut session = Session::new().await;
+    let deploy = session
+        .fail_with(
+            &format!(
+                r#"new rank(`{urn}`), ret in {{ rank!!(*ret, 8, 5) }}"#,
+                urn = RANGE_RANK.urn
+            ),
+            "rrs-range-rank persistent",
+            &Injections::new(),
+            &["PersistentOpCall"],
+        )
+        .await;
+    assert_eq!(deploy.result.errors, [InterpreterError::from(
+        ReifiedReduceError::PersistentOpCall
+    )]);
+    let op_channel = RANGE_RANK.channel();
+    assert_eq!(
+        check_persistent_send(&op_channel, true),
+        Err(ReifiedReduceError::PersistentOpCall)
+    );
+    assert_eq!(
+        events_touching(&deploy.log, &op_channel),
+        0,
+        "the refused send logs no event on the op channel"
+    );
+    assert!(
+        session.data(&op_channel).await.is_empty(),
+        "the op channel holds no datum after the deploy"
+    );
+}
+
+/// Added by decision 152 (fail-closed tests): the channel of a recorded process that only the
+/// test `a_recorded_process_replies_and_replays_a_failure` calls. Its arity is 2: the reply name
+/// and one value.
+const FAIL_CHECK: SystemChannel = SystemChannel {
+    urn: "rho:plugfail:check",
+    op: 0x54,
+    arity: 2,
+};
+
+/// Added by decision 152 (fail-closed tests): the calls of the service of `rho:plugfail:check`.
+static FAIL_CHECK_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// Added by decision 152 (fail-closed tests): the service of `rho:plugfail:check`, a recorded
+/// process (`KindHandler::Recorded`). It counts each call. `check!?(1)` replies `1`. `check!?(3)`
+/// fails with `ServiceFailure::Failed`. A call with another argument, as `check!?(2)`, fails with
+/// `ServiceFailure::BadArgument`.
+fn fail_check(
+    _runtime: Arc<ReifiedRuntime>,
+    args: Vec<Par>,
+) -> Pin<Box<dyn Future<Output = Result<Vec<Par>, ServiceFailure>> + Send>> {
+    Box::pin(async move {
+        FAIL_CHECK_CALLS.fetch_add(1, Ordering::SeqCst);
+        match args.as_slice() {
+            [value] => match integer_of(value) {
+                Some(1) => Ok(vec![value.clone()]),
+                Some(3) => Err(ServiceFailure::Failed),
+                Some(_) | None => Err(ServiceFailure::BadArgument),
+            },
+            _ => Err(ServiceFailure::BadArgument),
+        }
+    })
+}
+
+/// Added by decision 152 (fail-closed tests): the registration of the recorded process
+/// `rho:plugfail:check`. It is a kind of its own with no family and no installer. So it needs no
+/// profile, and the kit runs do not change.
+#[distributed_slice(SPACE_KINDS)]
+static FAIL_CHECK_KIND: SpaceKind = SpaceKind {
+    families: &[],
+    processes: &[SpaceProcess {
+        channel: FAIL_CHECK,
+        handler: KindHandler::Recorded(fail_check),
+    }],
+    services: None,
+};
+
+/// Added by decision 152 (fail-closed tests): a recorded process replies and replays a failure
+/// (rule KH-3). One deploy calls `rho:plugfail:check` three times in native play. The call with
+/// the value 1 is the control, and it gets the reply `1`. The call with the value 2 gets the
+/// failure reply of `ServiceFailure::BadArgument`. The call with the value 3 gets the failure
+/// reply of `ServiceFailure::Failed`. A failure reply is the list `[false, code, message]`, and
+/// its message holds the URN of the process and a fixed text.
+///
+/// Play calls the service one time for each call, so the counter is 3. Native replay reproduces
+/// the play, so it delivers each record, the two failure replies included. It never calls the
+/// service, so the counter stays 3. Only this test calls the process, so no other test moves the
+/// counter.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recorded_process_replies_and_replays_a_failure() {
+    let label = "rrs-fail-check";
+    let term = format!(
+        r#"new check(`{urn}`) in {{
+  for (@reply <- check!?(1)) {{ @"{out}"!(["replied", reply]) }} |
+  for (@reply <- check!?(2)) {{ @"{out}"!(["refused", reply]) }} |
+  for (@reply <- check!?(3)) {{ @"{out}"!(["failed", reply]) }}
+}}"#,
+        urn = FAIL_CHECK.urn,
+        out = OUT
+    );
+    let played = native_play(&term, AMPLE_LIMIT).await;
+    assert!(
+        played.result.errors.is_empty(),
+        "{label}: native play fails: {:?}",
+        played.result.errors
+    );
+    assert_eq!(delivery(&played, "replied"), [integer(1)], "{label}");
+    for (call, code, message) in [
+        (
+            "refused",
+            "EXT_BAD_ARG",
+            "rho:plugfail:check: invalid argument",
+        ),
+        (
+            "failed",
+            "EXT_FAILED",
+            "rho:plugfail:check: external service failed",
+        ),
+    ] {
+        let entries = match delivery(&played, call).as_slice() {
+            [reply] => kind_kit::list(reply)
+                .expect("a failure reply is one list")
+                .clone(),
+            values => panic!("{label}: the call {call} gets one reply: {values:?}"),
+        };
+        assert_eq!(
+            entries,
+            [
+                new_gbool_par(false, Vec::new(), false),
+                text(code),
+                text(message)
+            ],
+            "{label}: {call}"
+        );
+    }
+    assert_eq!(
+        FAIL_CHECK_CALLS.load(Ordering::SeqCst),
+        3,
+        "{label}: play calls the service one time for each call"
+    );
+    let certification = certify(&played, &term, AMPLE_LIMIT).await;
+    assert_reproduces(label, &played, &certification);
+    assert_eq!(
+        FAIL_CHECK_CALLS.load(Ordering::SeqCst),
+        3,
+        "{label}: native replay delivers each record and calls no service"
+    );
+}

@@ -5032,4 +5032,75 @@ mod tests {
         })
         .await;
     }
+
+    // Added by decision 152 (fail-closed tests): the bound of `Discipline::head` and the window
+    // without steps, for the test discipline below.
+    use serde::Serialize;
+
+    use crate::rust::interpreter::spaces::disciplines::query::NoQueryWindow;
+
+    /// Added by decision 152 (fail-closed tests): a discipline that names the window `Query` and
+    /// gives no step of that window. No family has this discipline, so no operation runs it.
+    #[derive(Clone, Copy, Debug, Default)]
+    struct QueryWindowOnly;
+
+    /// Added by decision 152 (fail-closed tests): the constants and the three required functions
+    /// of the test discipline. The functions `head` and `precedes` fail closed with
+    /// `Inconsistent`. The function `reaches_head` gives a flag, so it cannot fail.
+    impl Discipline for QueryWindowOnly {
+        const NAME: &'static str = "querywindowonly";
+        const USES_COUNTER: bool = false;
+        const SEND_PARAMS: &'static [&'static str] = &[];
+        const JOIN_WINDOW: JoinWindow = JoinWindow::Query;
+        /// The window without steps. Each step fails closed.
+        type Window = NoQueryWindow;
+
+        fn head<T: Serialize>(
+            &self,
+            _side: Side,
+            _entries: &[Ordered<'_, T>],
+        ) -> Result<Option<usize>, SpaceError> {
+            Err(SpaceError::Inconsistent(
+                "the test discipline has no head order",
+            ))
+        }
+
+        fn reaches_head(&self, _side: Side, _queued: usize) -> bool { true }
+
+        fn precedes(&self, _side: Side, _ord: i64, _head: i64) -> Result<bool, SpaceError> {
+            Err(SpaceError::Inconsistent(
+                "the test discipline has no head order",
+            ))
+        }
+    }
+
+    /// Added by decision 152 (fail-closed tests): the join source of the PathMap store refuses a
+    /// discipline with the window `Query` (rule QW-1). `PrefixSource::new` fails with
+    /// `Inconsistent` and the text of `NO_PATHMAP_QUERY`. The control is the same scope and the
+    /// same operation with the bag discipline, which give a source. The test keeps both results
+    /// and checks them after the plan, so it fails when the plan does not run.
+    #[tokio::test]
+    async fn pathmap_source_refuses_the_query_window() {
+        let s = string("s");
+        let (_host, env) = pathmap_bag().await;
+        let op = send(&s, 9);
+        let mut refused = None;
+        let mut admitted = None;
+        prefix_plan(&env, &s, &op, &SpaceJob::of(&op), |_cx, scope| {
+            refused = Some(PrefixSource::new(&QueryWindowOnly, scope, &op).map(|_| ()));
+            admitted = Some(PrefixSource::new(&BagDiscipline, scope, &op).map(|_| ()));
+            Ok(())
+        })
+        .await;
+        assert_eq!(
+            refused,
+            Some(Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY))),
+            "the source refuses the window `Query`"
+        );
+        assert_eq!(
+            admitted,
+            Some(Ok(())),
+            "the source takes the bag discipline"
+        );
+    }
 }

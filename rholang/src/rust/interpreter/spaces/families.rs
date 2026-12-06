@@ -1557,4 +1557,99 @@ mod tests {
             ))
         );
     }
+
+    /// Added by decision 152 (fail-closed tests): the registry check names a factory channel with
+    /// another URN than its family. This is fault 1 of rule RG-1. The channel keeps the free op
+    /// of `SEAM_QUEUE_FACTORY`, and no other channel has its URN. So the check gives this entry
+    /// alone. The control is the assertion `check_families(&[SEAM_FAMILY]) == Ok(())` of the test
+    /// `space_family_channel_derives_the_urn_of_the_family`.
+    #[test]
+    fn space_kind_check_names_a_factory_with_another_urn() {
+        const OTHER_URN: &[Family] = &[Family::new(
+            &SEAM_QUEUE,
+            SystemChannel {
+                urn: "rho:space:seamstore:other",
+                ..SEAM_QUEUE_FACTORY
+            },
+            NO_PARAMS,
+            NO_PARAMS,
+        )];
+        assert_eq!(
+            check_families(OTHER_URN),
+            Err(
+                "the family rho:space:seamstore:queue has the factory rho:space:seamstore:other"
+                    .to_string()
+            )
+        );
+    }
+
+    /// Added by decision 152 (fail-closed tests): the test family with its derived factory channel
+    /// on the op `op`.
+    const fn seam_family_on(op: u8) -> Family {
+        Family::new(
+            &SEAM_QUEUE,
+            Family::channel::<SeamStore, QueueDiscipline>(op),
+            NO_PARAMS,
+            NO_PARAMS,
+        )
+    }
+
+    /// Added by decision 152 (fail-closed tests): the registry check names a factory channel on a
+    /// reserved op byte. This is fault 2 of rule RG-1. The cases take one op of each reserved
+    /// range: the built-in channels, the handle ops, the markers and the agent tag. Each case
+    /// gives one entry, which shows the op as `0x` and two hex digits in lower case. The control
+    /// is the assertion `check_families(&[SEAM_FAMILY]) == Ok(())` of the test
+    /// `space_family_channel_derives_the_urn_of_the_family`.
+    #[test]
+    fn space_kind_check_names_a_reserved_op() {
+        const BUILT_IN: &[Family] = &[seam_family_on(0x25)];
+        const HANDLE: &[Family] = &[seam_family_on(0x30)];
+        const MARKER: &[Family] = &[seam_family_on(0xD0)];
+        const AGENT: &[Family] = &[seam_family_on(0xFF)];
+        for (families, op) in [
+            (BUILT_IN, "0x25"),
+            (HANDLE, "0x30"),
+            (MARKER, "0xd0"),
+            (AGENT, "0xff"),
+        ] {
+            assert_eq!(
+                check_families(families),
+                Err(format!(
+                    "rho:space:seamstore:queue takes the reserved op {op}"
+                )),
+                "{op}"
+            );
+        }
+    }
+
+    /// Added by decision 152 (fail-closed tests): the agent of the second test family,
+    /// `seamstore:stack`.
+    static SEAM_STACK: GenericSpace<SeamStore, StackDiscipline> =
+        GenericSpace::new(SeamStore, StackDiscipline);
+
+    /// Added by decision 152 (fail-closed tests): the derived factory channel of the second test
+    /// family. It takes the op of `SEAM_QUEUE_FACTORY`.
+    const SEAM_STACK_FACTORY: SystemChannel =
+        Family::channel::<SeamStore, StackDiscipline>(SEAM_QUEUE_FACTORY.op);
+
+    /// Added by decision 152 (fail-closed tests): the registry check names two channels of one
+    /// kind that share an op byte. This is fault 3 of rule RG-1. The second family has a URN of
+    /// its own, so the check gives this entry alone. The sort of the channels is stable, so the
+    /// entry names the two URNs in the order of the families. The control is the assertion
+    /// `check_families(&[SEAM_FAMILY]) == Ok(())` of the test
+    /// `space_family_channel_derives_the_urn_of_the_family`.
+    #[test]
+    fn space_kind_check_names_two_channels_with_one_op() {
+        const SHARED_OP: &[Family] = &[
+            SEAM_FAMILY,
+            Family::new(&SEAM_STACK, SEAM_STACK_FACTORY, NO_PARAMS, NO_PARAMS),
+        ];
+        assert_eq!(
+            check_families(SHARED_OP),
+            Err(
+                "rho:space:seamstore:queue and rho:space:seamstore:stack share the op 0x40"
+                    .to_string()
+            )
+        );
+    }
 }
