@@ -1,8 +1,9 @@
 //! A stand-in node serving the node's HTTP API and event stream, and a queue
 //! engine and event link running against it.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
@@ -28,8 +29,10 @@ use tokio::task::JoinHandle;
 pub struct FakeNode {
     pub status: Arc<Mutex<Value>>,
     pub deploy_answer: Arc<Mutex<(StatusCode, Value)>>,
+    pub failed_deploys: Arc<Mutex<HashSet<Vec<u8>>>>,
     pub deploy_status: Arc<Mutex<Value>>,
     received: Arc<Mutex<Vec<DeployRequest>>>,
+    pub received_at: Arc<Mutex<Vec<Instant>>>,
     /// Text frames for every open event stream.
     pub events: broadcast::Sender<String>,
     /// Closes every open event stream, as a node restart would.
@@ -43,10 +46,12 @@ impl FakeNode {
         Self {
             status: Arc::new(Mutex::new(status_body(highest, lfb))),
             deploy_answer: Arc::new(Mutex::new((StatusCode::OK, json!("Success!")))),
+            failed_deploys: Arc::new(Mutex::new(HashSet::new())),
             deploy_status: Arc::new(Mutex::new(
                 json!({"state":"Pending","rejection_count":0,"latest_block_hash":null}),
             )),
             received: Arc::new(Mutex::new(Vec::new())),
+            received_at: Arc::new(Mutex::new(Vec::new())),
             events,
             disconnect,
         }
@@ -102,7 +107,16 @@ async fn reconcile(Json(request): Json<DeployRequest>) -> Json<Value> {
 }
 
 async fn take_deploy(State(node): State<FakeNode>, Json(request): Json<DeployRequest>) -> Response {
+    let sig = request.to_signed().unwrap().sig.to_vec();
+    node.received_at.lock().unwrap().push(Instant::now());
     node.received.lock().unwrap().push(request);
+    if node.failed_deploys.lock().unwrap().contains(&sig) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "unknown_error", "message": "handler task panicked"})),
+        )
+            .into_response();
+    }
     let (code, body) = node.deploy_answer.lock().unwrap().clone();
     (code, Json(body)).into_response()
 }
