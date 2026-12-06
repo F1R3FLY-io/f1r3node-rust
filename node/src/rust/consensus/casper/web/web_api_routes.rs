@@ -1392,6 +1392,7 @@ mod router_tests {
         ) -> eyre::Result<EstimateCostResponse> {
             Ok(EstimateCostResponse {
                 cost: 55,
+                charges: 70,
                 block_number: 5,
                 block_hash: "aa".to_string(),
                 deployer_identity: if deployer.is_some() {
@@ -1872,6 +1873,7 @@ mod router_tests {
             post_response("/estimate-cost?block_hash=aa", r#"{"term":"Nil"}"#).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["cost"], 55);
+        assert_eq!(json["charges"], 70);
         assert_eq!(json["deployerIdentity"], "ephemeral");
     }
 

@@ -14,26 +14,8 @@ impl RootRepository {
         self.roots_store.record_root(root)
     }
 
-    pub fn current_root(&self) -> Result<Blake2b256Hash, RootError> {
-        match self.roots_store.current_root()? {
-            None => {
-                let empty_root_hash = RadixHistory::empty_root_node_hash();
-                tracing::debug!(
-                    "[RootRepository] currentRoot: empty store, recording {}",
-                    empty_root_hash
-                );
-                self.roots_store.record_root(&empty_root_hash)?;
-                Ok(empty_root_hash)
-            }
-            Some(root) => {
-                tracing::debug!("[RootRepository] currentRoot: {}", root);
-                Ok(root)
-            }
-        }
-    }
-
     pub fn validate_root(&self, root: &Blake2b256Hash) -> Result<(), RootError> {
-        if self.roots_store.contains_root(root)? {
+        if *root == RadixHistory::empty_root_node_hash() || self.roots_store.contains_root(root)? {
             Ok(())
         } else {
             tracing::error!(root = %root, "root not found in store: cannot reset");
@@ -41,8 +23,7 @@ impl RootRepository {
         }
     }
 
-    /// Pure lookup: returns true if the root is recorded in the store. It
-    /// never updates the current-root pointer.
+    /// Pure lookup: returns true if the root is recorded in the store.
     pub fn contains_root(&self, root: &Blake2b256Hash) -> Result<bool, RootError> {
         self.roots_store.contains_root(root)
     }
@@ -55,22 +36,13 @@ mod tests {
 
     use super::*;
 
-    /// Minimal in-memory RootsStore for testing the lookup-vs-set distinction.
-    /// Tracks recorded roots and the current-root pointer separately so tests
-    /// can observe whether `contains_root` updates the pointer (it must not).
     struct InmemRootsStore {
         roots: Mutex<HashSet<Blake2b256Hash>>,
-        current: Mutex<Option<Blake2b256Hash>>,
     }
 
     impl RootsStore for InmemRootsStore {
-        fn current_root(&self) -> Result<Option<Blake2b256Hash>, RootError> {
-            Ok(self.current.lock().unwrap().clone())
-        }
-
         fn record_root(&self, key: &Blake2b256Hash) -> Result<(), RootError> {
             self.roots.lock().unwrap().insert(key.clone());
-            *self.current.lock().unwrap() = Some(key.clone());
             Ok(())
         }
 
@@ -83,7 +55,6 @@ mod tests {
         RootRepository {
             roots_store: Box::new(InmemRootsStore {
                 roots: Mutex::new(HashSet::new()),
-                current: Mutex::new(None),
             }),
         }
     }
@@ -106,31 +77,5 @@ mod tests {
     fn contains_root_returns_false_for_absent_root() {
         let repo = make_repo();
         assert!(!repo.contains_root(&hash_for(42)).unwrap());
-    }
-
-    /// The contract of contains_root: a positive lookup must NOT mutate the
-    /// current-root pointer. This is the explicit reason the API was added —
-    /// LFS forward-horizon sync calls contains_root in a hot loop and any
-    /// pointer churn would interfere with concurrent reset/checkpoint flows.
-    #[test]
-    fn contains_root_does_not_update_current_root_pointer() {
-        let repo = make_repo();
-        let a = hash_for(1);
-        let b = hash_for(2);
-        // Record both; current-root advances to b after the second commit.
-        repo.commit(&a).unwrap();
-        repo.commit(&b).unwrap();
-        assert_eq!(
-            repo.roots_store.current_root().unwrap(),
-            Some(b.clone()),
-            "precondition: current is b"
-        );
-        // Look up a (present, but not current). Pointer must stay on b.
-        assert!(repo.contains_root(&a).unwrap());
-        assert_eq!(
-            repo.roots_store.current_root().unwrap(),
-            Some(b),
-            "contains_root must not move the current-root pointer"
-        );
     }
 }

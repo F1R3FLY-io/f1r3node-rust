@@ -48,6 +48,13 @@ impl Casper for MultiParentCasperImpl {
         super::block_admission::admit_dag_contains(self, hash)
     }
 
+    fn state_root_recorded(
+        &self,
+        root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError> {
+        self.runtime_manager.root_recorded(root)
+    }
+
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
         super::block_admission::admit_get_approved_block(self)
     }

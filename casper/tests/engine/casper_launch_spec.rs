@@ -2,12 +2,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use casper::rust::casper::{hash_set_casper, MultiParentCasper};
 use casper::rust::engine::casper_launch::{CasperLaunch, CasperLaunchImpl};
 use casper::rust::engine::engine_cell::EngineCell;
+use casper::rust::estimator::Estimator;
 use casper::rust::heartbeat_signal::{
     install_heartbeat_signal, new_heartbeat_signal_ref, HeartbeatSignal, HeartbeatSignalRef,
 };
 use casper::rust::util::construct_deploy::basic_deploy_data;
+use casper::rust::util::rspace_history_gc::prune_history_once;
+use casper::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm;
 use comm::rust::errors::CommError;
 use comm::rust::peer_node::{Endpoint, NodeIdentifier, PeerNode};
 use comm::rust::rp::rp_conf::RPConf;
@@ -18,10 +22,17 @@ use models::rust::casper::protocol::casper_message::ApprovedBlock;
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::history::Either;
+use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
 
 use crate::engine::setup::{minimal_casper_conf, TestFixture};
+use crate::helper::test_node::{ShardOverrides, TestNode};
+use crate::util::genesis_builder::GenesisBuilder;
 
 fn stored_approved_block(fixture: &TestFixture) {
+    fixture
+        .block_store
+        .put(fixture.genesis.block_hash.clone(), &fixture.genesis)
+        .expect("the approved block's body is stored");
     fixture
         .block_store
         .put_approved_block(&ApprovedBlock {
@@ -175,6 +186,95 @@ async fn a_node_that_is_its_own_bootstrap_resumes_without_probing_itself() {
         approved_block_requests(&fixture).is_empty(),
         "the node sent an ApprovedBlockRequest to itself"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_node_resumes_from_its_stored_approved_block_after_history_pruning_passes_it() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1)),
+        ))
+        .await
+        .expect("genesis");
+    let approved_block = genesis.genesis_block.clone();
+    let shard_id = approved_block.shard_id.clone();
+    let mut node = TestNode::create_network_with_overrides(genesis, 1, ShardOverrides {
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .expect("standalone node")
+    .into_iter()
+    .next()
+    .expect("one node");
+    for seed in 0..4 {
+        let deploy = basic_deploy_data(seed, None, Some(shard_id.clone())).expect("deploy");
+        node.add_block_from_deploys(&[deploy])
+            .await
+            .expect("block is added");
+    }
+
+    let dag = node
+        .block_dag_storage
+        .get_representation()
+        .expect("dag representation");
+    let lfb = node
+        .block_store
+        .get(&dag.last_finalized_block())
+        .expect("block store read")
+        .expect("the LFB is held");
+    assert!(
+        lfb.body.state.block_number >= 2,
+        "the LFB must sit at least two blocks above genesis for the retention floor to pass it, \
+         got height {}",
+        lfb.body.state.block_number
+    );
+
+    let runtime_manager = Arc::new(node.runtime_manager.clone());
+    read_on_chain_fault_tolerance_threshold_ppm(
+        &runtime_manager,
+        &approved_block.body.state.post_state_hash,
+    )
+    .await
+    .expect("the approved block's state answers before the pruner runs");
+    let shard_conf = node.casper.casper_shard_conf().clone();
+    let mut prune_conf = shard_conf.clone();
+    prune_conf.enable_history_pruning = true;
+    prune_conf.max_parent_depth = 0;
+    prune_conf.mergeable_channels_gc_depth_buffer = 0;
+    for _ in 0..3 {
+        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf)
+            .expect("history pruning pass");
+    }
+    assert!(
+        read_on_chain_fault_tolerance_threshold_ppm(
+            &runtime_manager,
+            &approved_block.body.state.post_state_hash,
+        )
+        .await
+        .is_err(),
+        "the pruner swept the approved block's state"
+    );
+
+    let ingest = node.ingest.lock().await.handle();
+    let resumed = hash_set_casper(
+        ingest,
+        F1r3flyEvents::new(),
+        runtime_manager,
+        Estimator::apply(),
+        node.block_store.clone(),
+        node.block_dag_storage.clone(),
+        (*node.deploy_storage).clone(),
+        node.rejected_deploy_buffer.clone(),
+        None,
+        shard_conf,
+        approved_block,
+        new_heartbeat_signal_ref(),
+    )
+    .await;
+    if let Err(err) = resumed {
+        panic!("the node cannot resume from its stored approved block: {err:?}");
+    }
 }
 
 #[tokio::test]

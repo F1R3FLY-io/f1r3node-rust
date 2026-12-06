@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use axum::body::{Body, Bytes};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, FromRequest, Path, Query, Request, State};
-use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, MethodRouter};
 use axum::Router;
 use futures::{SinkExt, StreamExt, TryStreamExt};
 use metrics_exporter_prometheus::PrometheusHandle;
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 use tokio_tungstenite::tungstenite;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::engine::EngineHandle;
 use crate::error::IntakeError;
@@ -43,13 +44,40 @@ pub struct HttpState {
     pub metrics: PrometheusHandle,
 }
 
-pub fn router(state: HttpState) -> Router {
+pub fn router(state: HttpState) -> Router { router_with_cors(state, None) }
+
+fn browser_route(
+    route: MethodRouter<HttpState>,
+    method: Method,
+    origin: Option<&HeaderValue>,
+) -> MethodRouter<HttpState> {
+    let Some(origin) = origin else { return route };
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list([origin.clone()]))
+        .allow_methods([method])
+        .allow_headers([header::CONTENT_TYPE])
+        .expose_headers([header::RETRY_AFTER]);
+    route
+        .layer::<_, std::convert::Infallible>(axum::middleware::map_response(
+            |mut response: Response| async move {
+                let headers = response.headers_mut();
+                headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
+                headers.remove(header::ACCESS_CONTROL_ALLOW_CREDENTIALS);
+                headers.remove(header::ACCESS_CONTROL_EXPOSE_HEADERS);
+                response
+            },
+        ))
+        .layer(cors)
+}
+
+pub fn router_with_cors(state: HttpState, origin: Option<HeaderValue>) -> Router {
+    let submit = browser_route(post(deploy_handler), Method::POST, origin.as_ref());
     Router::new()
-        .route("/api/deploy", post(deploy_handler))
-        .route("/api/v1/deploy", post(deploy_handler))
+        .route("/api/deploy", submit.clone())
+        .route("/api/v1/deploy", submit)
         .route(
             "/api/deploy-finalization-status/{deploy_sig_hex}",
-            get(deploy_status_handler),
+            browser_route(get(deploy_status_handler), Method::GET, origin.as_ref()),
         )
         .route("/api/deploy-finalization-status", post(reconcile_handler))
         .route("/ws/deploys", get(watch_handler))

@@ -19,6 +19,7 @@ use rholang::rust::interpreter::merging::rholang_merging_logic::RholangMergingLo
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::RhoBigInt;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::hot_store_trie_action::HotStoreTrieAction;
 use rspace_plus_plus::rspace::merger::channel_change::ChannelChange;
 use rspace_plus_plus::rspace::merger::event_log_index::EventLogIndex;
@@ -161,7 +162,10 @@ async fn run_test_case(
         std::sync::Arc::new(m)
     };
     let rm = mk_runtime_manager("merging-test", Some(mergeable_tags)).await;
-    let mut runtime = rm.spawn_runtime().await.unwrap();
+    let mut runtime = rm
+        .spawn_runtime(&RadixHistory::empty_root_node_hash().bytes().into())
+        .await
+        .unwrap();
 
     async fn run_rholang(
         runtime: &mut RhoRuntimeImpl,

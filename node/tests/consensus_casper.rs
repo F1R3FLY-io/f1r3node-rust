@@ -357,7 +357,7 @@ async fn casper_runtime_deploy_propose_finalize_recover() {
 
         let native_blocks = {
             use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-            let mut manager = casper::rust::storage::rnode_key_value_store_manager::new_key_value_store_manager(directory.path().to_path_buf(), None);
+            let mut manager = casper::rust::storage::rnode_key_value_store_manager::new_key_value_store_manager(directory.path().to_path_buf(), None, None);
             let store = block_storage::rust::key_value_block_store::KeyValueBlockStore::create_from_kvm(&mut manager).await.unwrap();
             let blocks: Vec<_> = block_hashes.iter().map(|hash| store.get(hash).unwrap().unwrap()).collect();
             manager.shutdown().await.unwrap();
@@ -395,7 +395,7 @@ async fn casper_runtime_deploy_propose_finalize_recover() {
         drop(follower.packet_handler);
         {
             use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-            let mut manager = casper::rust::storage::rnode_key_value_store_manager::new_key_value_store_manager(follower_directory.path().to_path_buf(), None);
+            let mut manager = casper::rust::storage::rnode_key_value_store_manager::new_key_value_store_manager(follower_directory.path().to_path_buf(), None, None);
             let store = block_storage::rust::key_value_block_store::KeyValueBlockStore::create_from_kvm(&mut manager).await.unwrap();
             let dag = block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage::new(&mut manager).await.unwrap();
             let view = dag.get_representation().unwrap();

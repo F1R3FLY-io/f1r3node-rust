@@ -12,6 +12,7 @@ use crate::rspace::history::cold_gc::{AuditReport, ColdGc, NoopColdGc, SweepRepo
 use crate::rspace::history::history::{History, HistoryInstances};
 use crate::rspace::history::history_reader::HistoryReader;
 use crate::rspace::history::history_repository_impl::HistoryRepositoryImpl;
+use crate::rspace::history::instances::radix_history::RadixHistory;
 use crate::rspace::history::prune_guard::PruneGuard;
 use crate::rspace::history::root_repository::RootRepository;
 use crate::rspace::history::roots_store::RootsStoreInstances;
@@ -62,10 +63,14 @@ pub trait HistoryRepository<C: Clone, P: Clone, A: Clone, K: Clone>: Send + Sync
     /// LFS bootstrap to register `emptyStateHashFixed` before genesis replay.
     fn record_root(&self, root: &Blake2b256Hash) -> Result<(), HistoryError>;
 
-    /// Pure lookup: returns true if the root is recorded in the store.
-    /// Companion to `record_root` for joiner-side LFS sync to check whether
-    /// a root has already been imported before fetching from peers.
+    /// True when this node holds the state at `root`: the root is recorded and
+    /// its trie has not been swept by history pruning. The empty root is
+    /// always held.
     fn contains_root(&self, root: &Blake2b256Hash) -> Result<bool, HistoryError>;
+
+    /// True when `root` was recorded here, whether or not its trie is still
+    /// held.
+    fn root_recorded(&self, root: &Blake2b256Hash) -> Result<bool, HistoryError>;
 
     /// Raw access to the LMDB-backed trie-node store. Used by rspace-history
     /// pruning (issue #923, Option D) to walk every node hash in the env
@@ -106,6 +111,17 @@ pub trait HistoryRepository<C: Clone, P: Clone, A: Clone, K: Clone>: Send + Sync
     /// `ColdGc`, which diffs `new_retention_set` against its persisted
     /// record of the previous pass's retention set, invokes `on_expire`
     /// for each retiring root, and persists the new set atomically.
+    ///
+    /// The implementation unions `new_retention_set` with its own
+    /// `PruneGuard` pinned-roots snapshot before calling the cold-GC
+    /// hook (issue #1225): a root that `do_checkpoint` committed but
+    /// the DAG walk has not yet reached is pinned, and must not be
+    /// retired by the cold-GC pass — doing so would decrement
+    /// refcounts on leaves the trie still references, and the
+    /// subsequent sweep would delete them. Pin age-out happens via
+    /// `PruneGuard::begin_pass` on the history-prune side; once a pin
+    /// is evicted, the next advance_retention retires its root
+    /// normally.
     ///
     /// Returns the retiring root hashes for driver-side observability.
     /// A `NoopColdGc` implementation returns an empty Vec and performs
@@ -203,6 +219,7 @@ where
             roots_key_value_store,
             cold_key_value_store,
             Arc::new(NoopColdGc),
+            false,
         )
     }
 
@@ -211,11 +228,17 @@ where
     /// pass an `LmdbColdGc` wired to dedicated sub-DBs; everyone else
     /// uses [`lmdb_repository`][Self::lmdb_repository] which delegates
     /// here with a `NoopColdGc`.
+    ///
+    /// `strict_missing_leaf` (issue #1225): when true, readers
+    /// constructed from this repository error on a missing cold-store
+    /// leaf instead of silently returning empty data. Wired from
+    /// `casper.enable-strict-missing-leaf`.
     pub fn lmdb_repository_with_cold_gc(
         history_key_value_store: Arc<dyn KeyValueStore>,
         roots_key_value_store: Arc<dyn KeyValueStore>,
         cold_key_value_store: Arc<dyn KeyValueStore>,
         cold_gc: Arc<dyn ColdGc>,
+        strict_missing_leaf: bool,
     ) -> Result<
         Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>,
         HistoryRepositoryError,
@@ -225,15 +248,12 @@ where
             roots_store: Box::new(RootsStoreInstances::roots_store(roots_key_value_store.clone())),
         };
 
-        let current_root = roots_repository.current_root()?;
-
-        tracing::debug!(
-            "[HistoryRepository] lmdbRepository initialized with root={}",
-            current_root
-        );
-
-        // History store
-        let history = HistoryInstances::create(current_root, history_key_value_store.clone())?;
+        // Every space spawned from this repository resets to the root it
+        // works on, so the repository itself starts at the empty root.
+        let history = HistoryInstances::create(
+            RadixHistory::empty_root_node_hash(),
+            history_key_value_store.clone(),
+        )?;
 
         // Cold store
         // let cold_store =
@@ -243,7 +263,6 @@ where
         let exporter = RSpaceExporterStore::create(
             history_key_value_store.clone(),
             cold_key_value_store.clone(),
-            roots_key_value_store.clone(),
         );
         let importer = RSpaceImporterStore::create(
             history_key_value_store.clone(),
@@ -276,6 +295,7 @@ where
             rspace_importer: Arc::new(importer),
             prune_guard,
             cold_gc,
+            strict_missing_leaf,
             _marker: PhantomData,
         }))
     }

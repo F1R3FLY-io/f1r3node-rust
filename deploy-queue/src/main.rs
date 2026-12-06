@@ -6,7 +6,7 @@ use clap::Parser;
 use deploy_queue::engine::{Engine, EngineHandle, COMMAND_BUFFER};
 use deploy_queue::events::run_event_link;
 use deploy_queue::grpc::{QueueGrpc, MAX_MESSAGE_BYTES};
-use deploy_queue::http::{router, HttpState};
+use deploy_queue::http::{router_with_cors, HttpState};
 use deploy_queue::node::NodeHttp;
 use deploy_queue::store::QueueStore;
 use metrics_exporter_prometheus::PrometheusBuilder;
@@ -21,6 +21,8 @@ use tracing_subscriber::EnvFilter;
 #[derive(Parser, Debug)]
 #[command(name = "deploy-queue", version)]
 struct Args {
+    #[arg(long, value_parser = parse_origin, help = "HTTP(S) origin allowed to submit deploys and read verdicts from a browser")]
+    cors_allow_origin: Option<http::HeaderValue>,
     /// Address the client gRPC API listens on.
     #[arg(long, default_value = "0.0.0.0:40401")]
     grpc_listen: SocketAddr,
@@ -55,6 +57,16 @@ async fn main() -> ExitCode {
     }
 }
 
+fn parse_origin(value: &str) -> Result<http::HeaderValue, String> {
+    let url = reqwest::Url::parse(value).map_err(|e| e.to_string())?;
+    if !matches!(url.scheme(), "http" | "https") || url.origin().ascii_serialization() != value {
+        return Err("expected a serialized HTTP(S) origin, e.g. https://wallet.example".into());
+    }
+    value
+        .parse::<http::HeaderValue>()
+        .map_err(|e| e.to_string())
+}
+
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let metrics = PrometheusBuilder::new().install_recorder()?;
     let node_http = NodeHttp::new(&args.node_http)?;
@@ -82,11 +94,14 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     let http_listener = tokio::net::TcpListener::bind(args.http_listen).await?;
     let http_server = axum::serve(
         http_listener,
-        router(HttpState {
-            engine: handle,
-            node: node_http.clone(),
-            metrics,
-        }),
+        router_with_cors(
+            HttpState {
+                engine: handle,
+                node: node_http.clone(),
+                metrics,
+            },
+            args.cors_allow_origin,
+        ),
     )
     .with_graceful_shutdown(shutdown_signal());
 

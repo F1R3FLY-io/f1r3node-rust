@@ -11,7 +11,6 @@ pub mod repl;
 pub mod rho_trie_traverser;
 pub mod runtime;
 pub mod soak_observer;
-pub mod state;
 
 // Re-export for convenience
 pub use encode::JsonEncoder;
