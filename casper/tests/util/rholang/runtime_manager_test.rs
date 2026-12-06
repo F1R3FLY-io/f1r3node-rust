@@ -2577,7 +2577,10 @@ async fn bridge_query_survives_multi_parent_merge() {
         snapshot.last_finalized_block = lfb.clone();
         let mut max_seq_nums: HashMap<prost::bytes::Bytes, u64> = HashMap::new();
         max_seq_nums.insert(validator.clone(), 0);
-        snapshot.max_seq_nums = max_seq_nums;
+        snapshot.max_seq_nums = max_seq_nums
+            .into_iter()
+            .map(|(k, v)| (k.into(), v))
+            .collect();
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = shard_name.clone();
         shard_conf.max_parent_depth = 0;
@@ -2586,8 +2589,8 @@ async fn bridge_query_survives_multi_parent_merge() {
         bonds_map.insert(validator.clone(), 100.into());
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
-            bonds_map,
-            active_validators: vec![validator.clone()],
+            bonds_map: bonds_map.into_iter().map(|(k, v)| (k.into(), v)).collect(),
+            active_validators: vec![validator.clone().into()],
         };
         snapshot.deploys_in_scope = std::sync::Arc::new(DashSet::new());
         snapshot
@@ -2618,7 +2621,7 @@ async fn bridge_query_survives_multi_parent_merge() {
         Some(1),
         Some(genesis_state.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![genesis_hash.clone()]),
@@ -2709,7 +2712,7 @@ async fn bridge_query_survives_multi_parent_merge() {
         Some(2),
         Some(genesis_state.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![genesis_hash.clone()]),
@@ -2809,7 +2812,7 @@ in {{
         Some(3),
         Some(merged.state.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![block_a.block_hash.clone(), block_b.block_hash.clone()]),
@@ -2949,7 +2952,10 @@ async fn concurrent_registry_inserts_should_not_conflict() {
         snapshot.last_finalized_block = lfb.clone();
         let mut max_seq_nums: HashMap<prost::bytes::Bytes, u64> = HashMap::new();
         max_seq_nums.insert(validator.clone(), 0);
-        snapshot.max_seq_nums = max_seq_nums;
+        snapshot.max_seq_nums = max_seq_nums
+            .into_iter()
+            .map(|(k, v)| (k.into(), v))
+            .collect();
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = shard_name.clone();
         shard_conf.max_parent_depth = 0;
@@ -2958,8 +2964,8 @@ async fn concurrent_registry_inserts_should_not_conflict() {
         bonds_map.insert(validator.clone(), 100.into());
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
-            bonds_map,
-            active_validators: vec![validator.clone()],
+            bonds_map: bonds_map.into_iter().map(|(k, v)| (k.into(), v)).collect(),
+            active_validators: vec![validator.clone().into()],
         };
         snapshot.deploys_in_scope = std::sync::Arc::new(DashSet::new());
         snapshot
@@ -2994,7 +3000,7 @@ async fn concurrent_registry_inserts_should_not_conflict() {
         Some(1),
         Some(genesis_state.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![genesis_hash.clone()]),
@@ -3059,7 +3065,7 @@ async fn concurrent_registry_inserts_should_not_conflict() {
         Some(2),
         Some(genesis_state.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![genesis_hash.clone()]),
@@ -3718,7 +3724,10 @@ async fn stale_diff_application_corrupts_merged_state() {
         snapshot.last_finalized_block = lfb.clone();
         let mut max_seq_nums: HashMap<prost::bytes::Bytes, u64> = HashMap::new();
         max_seq_nums.insert(validator.clone(), 0);
-        snapshot.max_seq_nums = max_seq_nums;
+        snapshot.max_seq_nums = max_seq_nums
+            .into_iter()
+            .map(|(k, v)| (k.into(), v))
+            .collect();
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = shard_name.clone();
         shard_conf.max_parent_depth = 0;
@@ -3727,8 +3736,8 @@ async fn stale_diff_application_corrupts_merged_state() {
         bonds_map.insert(validator.clone(), 100.into());
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
-            bonds_map,
-            active_validators: vec![validator.clone()],
+            bonds_map: bonds_map.into_iter().map(|(k, v)| (k.into(), v)).collect(),
+            active_validators: vec![validator.clone().into()],
         };
         snapshot.deploys_in_scope = std::sync::Arc::new(DashSet::new());
         snapshot
@@ -3775,7 +3784,7 @@ new deployId(`rho:system:deployId`) in {
         Some(1),
         Some(genesis_state.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![genesis_hash.clone()]),
@@ -3834,7 +3843,7 @@ new deployId(`rho:system:deployId`) in {
         Some(2),
         Some(genesis_state.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![genesis_hash.clone()]),
@@ -3893,7 +3902,7 @@ new deployId(`rho:system:deployId`) in {
         Some(3),
         Some(checkpoint_a.post_state_hash.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![block_a.block_hash.clone()]),
@@ -3946,7 +3955,7 @@ new deployId(`rho:system:deployId`) in {
         Some(4),
         Some(checkpoint_b.post_state_hash.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![block_b.block_hash.clone()]),
@@ -4550,7 +4559,7 @@ async fn recompute_materializes_mergeable_entry_for_own_block() {
             v6: None,
         },
         justifications: vec![],
-        sender: sender.bytes.clone(),
+        sender: sender.bytes.clone().into(),
         seq_num,
         sig: prost::bytes::Bytes::new(),
         sig_algorithm: "secp256k1".to_string(),
@@ -4700,7 +4709,7 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
             v6: None,
         },
         justifications: vec![],
-        sender: sender.bytes.clone(),
+        sender: sender.bytes.clone().into(),
         seq_num,
         sig: prost::bytes::Bytes::new(),
         sig_algorithm: "secp256k1".to_string(),

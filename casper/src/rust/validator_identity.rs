@@ -36,7 +36,7 @@ impl ValidatorIdentity {
             .sign_with_private_key(data, &self.private_key);
 
         Signature {
-            public_key: self.validator_id(),
+            public_key: self.public_key.bytes.clone(),
             algorithm: self.signature_algorithm.clone(),
             sig: signature.into(),
         }
@@ -140,7 +140,7 @@ mod golden_vectors {
                     pre_state_hash: Bytes::from(vec![0x22; 32]),
                     post_state_hash: Bytes::from(vec![0x33; 32]),
                     bonds: vec![Bond {
-                        validator: Bytes::from(vec![0x44; 65]),
+                        validator: Bytes::from(vec![0x44; 65]).into(),
                         stake: 100.into(),
                     }],
                     block_number: 9,
@@ -155,15 +155,15 @@ mod golden_vectors {
             },
             justifications: vec![
                 Justification {
-                    validator: Bytes::from(vec![0x66; 65]),
+                    validator: Bytes::from(vec![0x66; 65]).into(),
                     latest_block_hash: Bytes::from(vec![0x77; 32]),
                 },
                 Justification {
-                    validator: Bytes::from(vec![0x44; 65]),
+                    validator: Bytes::from(vec![0x44; 65]).into(),
                     latest_block_hash: Bytes::from(vec![0x55; 32]),
                 },
             ],
-            sender: Bytes::new(),
+            sender: Bytes::new().into(),
             seq_num: 3,
             sig: Bytes::new(),
             sig_algorithm: String::new(),

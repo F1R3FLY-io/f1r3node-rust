@@ -117,7 +117,10 @@ async fn multi_validator_recovery_dedups_re_proposed_sig() {
         let mut max_seq_nums: HashMap<prost::bytes::Bytes, u64> = HashMap::new();
         max_seq_nums.insert(validator_0.clone(), 0);
         max_seq_nums.insert(validator_1.clone(), 0);
-        snapshot.max_seq_nums = max_seq_nums;
+        snapshot.max_seq_nums = max_seq_nums
+            .into_iter()
+            .map(|(k, v)| (k.into(), v))
+            .collect();
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = shard_name.clone();
         shard_conf.max_parent_depth = 0;
@@ -127,8 +130,8 @@ async fn multi_validator_recovery_dedups_re_proposed_sig() {
         bonds_map.insert(validator_1.clone(), 100.into());
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
-            bonds_map,
-            active_validators: vec![validator_0.clone(), validator_1.clone()],
+            bonds_map: bonds_map.into_iter().map(|(k, v)| (k.into(), v)).collect(),
+            active_validators: vec![validator_0.clone().into(), validator_1.clone().into()],
         };
         snapshot.deploys_in_scope = Arc::new(DashSet::new());
         snapshot.rejected_in_scope = Arc::new(DashSet::new());
@@ -200,7 +203,7 @@ for(@_v <- @"multi-validator-shared") { Nil }
         Some(1),
         Some(genesis_state.clone()),
         Some(StateHash::default()),
-        Some(validator_0.clone()),
+        Some(validator_0.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![genesis_hash.clone()]),
@@ -254,7 +257,7 @@ for(@_v <- @"multi-validator-shared") { Nil }
         Some(1),
         Some(genesis_state.clone()),
         Some(StateHash::default()),
-        Some(validator_1.clone()),
+        Some(validator_1.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![genesis_hash.clone()]),

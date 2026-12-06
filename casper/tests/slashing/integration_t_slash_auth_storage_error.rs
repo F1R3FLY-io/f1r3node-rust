@@ -61,7 +61,7 @@ fn fixture_block() -> BlockMessage {
             v6: None,
         },
         justifications: vec![],
-        sender: Bytes::from(vec![0xCD; 33]),
+        sender: Bytes::from(vec![0xCD; 33]).into(),
         seq_num: 1,
         sig: Bytes::from(vec![0xEF; 64]),
         sig_algorithm: "secp256k1".to_string(),

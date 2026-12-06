@@ -139,10 +139,10 @@ async fn an_evicted_block_is_found_by_sender_and_sequence_number() {
     let directory = tempfile::tempdir().unwrap();
     let sender = BlockHash::from(vec![0x5A; 65]);
     let mut early = block(1, vec![]);
-    early.sender = sender.clone();
+    early.sender = sender.clone().into();
     early.seq_num = 1;
     let mut twin = block(1, vec![]);
-    twin.sender = sender.clone();
+    twin.sender = sender.clone().into();
     twin.seq_num = 1;
     {
         let mut manager = lmdb_manager(directory.path());
@@ -165,9 +165,9 @@ async fn an_evicted_block_is_found_by_sender_and_sequence_number() {
             2,
             "the early block is evicted"
         );
-        assert_eq!(view.blocks_at(&sender, 1).unwrap(), vec![early
-            .block_hash
-            .clone()]);
+        assert_eq!(view.blocks_at(&sender.clone().into(), 1).unwrap(), vec![
+            early.block_hash.clone()
+        ]);
 
         twin.header.parents_hash_list = vec![genesis.block_hash.clone()];
         storage
@@ -184,7 +184,7 @@ async fn an_evicted_block_is_found_by_sender_and_sequence_number() {
     let mut held = storage
         .get_representation()
         .unwrap()
-        .blocks_at(&sender, 1)
+        .blocks_at(&sender.clone().into(), 1)
         .unwrap();
     held.sort();
     let mut expected = vec![early.block_hash.clone(), twin.block_hash.clone()];

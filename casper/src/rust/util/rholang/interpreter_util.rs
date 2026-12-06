@@ -1426,7 +1426,7 @@ pub async fn compute_parents_post_state(
                 let b = block_store.get_unsafe(v);
                 let mergeable_chs = runtime_manager.load_mergeable_channels(
                     &b.body.state.post_state_hash,
-                    b.sender.clone(),
+                    b.sender.clone().into(),
                     b.seq_num,
                 )?;
                 runtime_manager.get_or_compute_block_index(
@@ -2617,7 +2617,7 @@ mod backstop_tests {
                         pd.deploy.sig.clone(),
                         bn,
                         &hash,
-                        &block.sender,
+                        block.sender.as_bytes(),
                     );
                 }
                 for rd in block
@@ -2865,7 +2865,7 @@ mod backstop_tests {
             Some(1),
             None,
             None,
-            Some(sender),
+            Some(sender.into()),
             Some(1),
             Some(0),
             Some(parents),
@@ -2889,7 +2889,7 @@ mod backstop_tests {
             Some(seq_num),
             None,
             None,
-            Some(sender),
+            Some(sender.into()),
             Some(1),
             Some(0),
             Some(parents),

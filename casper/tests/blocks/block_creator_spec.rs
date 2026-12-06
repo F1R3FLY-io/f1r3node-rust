@@ -222,8 +222,8 @@ fn create_snapshot(max_block_num: i64, validator_id: Bytes) -> CasperSnapshot {
 
     let on_chain_state = OnChainCasperState {
         shard_conf,
-        bonds_map,
-        active_validators: vec![validator_id],
+        bonds_map: bonds_map.into_iter().map(|(k, v)| (k.into(), v)).collect(),
+        active_validators: vec![validator_id.into()],
     };
 
     // Use in-memory DAG representation (like Scala's TestBlockDagRepresentation)
@@ -239,7 +239,10 @@ fn create_snapshot(max_block_num: i64, validator_id: Bytes) -> CasperSnapshot {
         rejected_in_scope: Arc::new(DashSet::new()),
         seeds_in_scope: Arc::new(DashMap::new()),
         max_block_num,
-        max_seq_nums,
+        max_seq_nums: max_seq_nums
+            .into_iter()
+            .map(|(k, v)| (k.into(), v))
+            .collect(),
         on_chain_state,
         chain_id: Bytes::new(),
     }

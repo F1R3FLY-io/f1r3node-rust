@@ -71,6 +71,7 @@ async fn consensus_weight_benchmark() {
                 .to_public(&PrivateKey::from_bytes(&[index as u8 + 1; 32]))
                 .bytes
         })
+        .map(Into::into)
         .collect();
     let bonds: Vec<Bond> = keys
         .iter()

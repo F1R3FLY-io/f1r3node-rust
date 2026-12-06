@@ -88,7 +88,7 @@ fn block(proposer: &Party, deploys: Vec<ProcessedDeploy>, number: i64) -> BlockM
             v6: None,
         },
         justifications: vec![],
-        sender: proposer.pk.bytes.clone(),
+        sender: proposer.pk.bytes.clone().into(),
         seq_num: 1,
         sig: Bytes::new(),
         sig_algorithm: String::new(),

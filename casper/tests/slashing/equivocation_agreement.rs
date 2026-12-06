@@ -414,7 +414,7 @@ async fn a_validator_that_saw_one_sibling_may_cite_it_without_slashing() {
         .await
         .expect("r");
     assert_eq!(
-        cites(&r, &x.sender),
+        cites(&r, x.sender.as_bytes()),
         Some(x.block_hash.clone()),
         "r cites x"
     );
@@ -853,7 +853,7 @@ async fn a_block_cites_the_sibling_of_an_invalid_twin() {
         .await
         .expect("d");
     assert_eq!(
-        cites(&d, &b1.sender),
+        cites(&d, b1.sender.as_bytes()),
         Some(b1.block_hash.clone()),
         "d cites b1 for v0"
     );
@@ -985,7 +985,7 @@ async fn a_block_cites_the_block_its_proposer_did_not_store_as_the_twin() {
         .await
         .expect("d");
     assert_eq!(
-        cites(&d, &b1.sender),
+        cites(&d, b1.sender.as_bytes()),
         Some(b1.block_hash.clone()),
         "d cites b1 for v0"
     );

@@ -54,7 +54,7 @@ fn block(sender: Bytes, deploys: Vec<ProcessedDeploy>) -> BlockMessage {
             v6: None,
         },
         justifications: vec![],
-        sender,
+        sender: sender.into(),
         seq_num: 1,
         sig: Bytes::new(),
         sig_algorithm: String::new(),

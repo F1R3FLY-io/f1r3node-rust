@@ -11,7 +11,6 @@ use models::rust::casper::protocol::casper_message::{
     ApprovedBlockCandidate, BlockApproval, ProcessedDeploy, ProcessedSystemDeploy, UnapprovedBlock,
 };
 use models::rust::casper::protocol::packet_type_tag::ToPacket;
-use prost::bytes::Bytes;
 use prost::Message;
 use shared::rust::token_amount::TokenAmount;
 use tracing::{info, warn};
@@ -31,7 +30,7 @@ pub struct BlockApproverProtocol<T: TransportLayer + Send + Sync + 'static> {
     validator_id: ValidatorIdentity,
     pub deploy_timestamp: i64,
     pub vaults: Vec<Vault>,
-    pub bonds_bytes: HashMap<Bytes, TokenAmount>, // helper map keyed by raw bytes
+    pub bonds_bytes: HashMap<models::rust::identifier::ValidatorId, TokenAmount>, // helper map keyed by raw bytes
     pub minimum_bond: TokenAmount,
     pub maximum_bond: TokenAmount,
     pub epoch_length: i32,
@@ -113,9 +112,9 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             )));
         }
 
-        let bonds_bytes: HashMap<Bytes, TokenAmount> = bonds
+        let bonds_bytes: HashMap<models::rust::identifier::ValidatorId, TokenAmount> = bonds
             .iter()
-            .map(|(pk, stake)| (pk.bytes.clone(), stake.clone()))
+            .map(|(pk, stake)| (models::rust::identifier::validator_id(pk), stake.clone()))
             .collect();
 
         Ok(Self {
@@ -184,7 +183,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         required_sigs: i32,
         _deploy_timestamp: i64,
         vaults: &Vec<Vault>,
-        bonds: &HashMap<Bytes, TokenAmount>,
+        bonds: &HashMap<models::rust::identifier::ValidatorId, TokenAmount>,
         minimum_bond: TokenAmount,
         maximum_bond: TokenAmount,
         epoch_length: i32,
@@ -217,7 +216,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             return Err("Candidate must not contain system deploys.".to_string());
         }
 
-        let block_bonds: HashMap<Bytes, TokenAmount> = block
+        let block_bonds: HashMap<models::rust::identifier::ValidatorId, TokenAmount> = block
             .body
             .state
             .bonds
@@ -233,7 +232,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         let validators: Vec<Validator> = block_bonds
             .iter()
             .map(|(pk_bytes, stake)| Validator {
-                pk: crypto::rust::public_key::PublicKey::new(pk_bytes.clone()),
+                pk: models::rust::identifier::validator_public_key(pk_bytes),
                 stake: stake.clone(),
             })
             .collect();
@@ -354,10 +353,11 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             .await
             .map_err(|e| format!("{:?}", e))?;
 
-        let tuplespace_bonds_map: HashMap<Bytes, TokenAmount> = tuplespace_bonds
-            .into_iter()
-            .map(|b| (b.validator, b.stake))
-            .collect();
+        let tuplespace_bonds_map: HashMap<models::rust::identifier::ValidatorId, TokenAmount> =
+            tuplespace_bonds
+                .into_iter()
+                .map(|b| (b.validator, b.stake))
+                .collect();
 
         if &tuplespace_bonds_map != bonds {
             return Err("Tuplespace bonds don't match expected ones.".to_string());

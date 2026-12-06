@@ -464,7 +464,7 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
 
             let b1 = block_generator::build_block(
                 vec![genesis.block_hash.clone()],
-                Some(creator.clone()),
+                Some(creator.clone().into()),
                 100,
                 None,
                 None,
@@ -477,7 +477,7 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
 
             let b2 = block_generator::build_block(
                 vec![genesis.block_hash.clone()],
-                Some(creator.clone()),
+                Some(creator.clone().into()),
                 200,
                 None,
                 None,
@@ -490,7 +490,7 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
 
             let b3 = block_generator::build_block(
                 vec![b1.block_hash.clone(), b2.block_hash.clone()],
-                Some(creator),
+                Some(creator.into()),
                 300,
                 None,
                 None,
@@ -600,7 +600,7 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
 
             let b1 = block_generator::build_block(
                 vec![genesis.block_hash.clone()],
-                Some(creator.clone()),
+                Some(creator.clone().into()),
                 100,
                 None,
                 None,
@@ -613,7 +613,7 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
 
             let b2 = block_generator::build_block(
                 vec![b1.block_hash.clone()],
-                Some(creator.clone()),
+                Some(creator.clone().into()),
                 200,
                 None,
                 None,
@@ -626,7 +626,7 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
 
             let b3 = block_generator::build_block(
                 vec![b1.block_hash.clone()],
-                Some(creator.clone()),
+                Some(creator.clone().into()),
                 200,
                 None,
                 None,
@@ -639,7 +639,7 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
 
             let b4 = block_generator::build_block(
                 vec![b3.block_hash.clone()],
-                Some(creator.clone()),
+                Some(creator.clone().into()),
                 300,
                 None,
                 None,
@@ -652,7 +652,7 @@ async fn compute_block_checkpoint_should_merge_histories_in_case_of_multiple_par
 
             let b5 = block_generator::build_block(
                 vec![b2.block_hash.clone(), b4.block_hash.clone()],
-                Some(creator),
+                Some(creator.into()),
                 500,
                 None,
                 None,
@@ -1058,7 +1058,7 @@ async fn validate_block_checkpoint_should_return_a_checkpoint_with_the_right_has
                 &mut block_dag_storage,
                 vec![genesis.block_hash.clone()],
                 &genesis,
-                Some(creator),
+                Some(creator.into()),
                 None,
                 None,
                 Some(processed_deploys),
@@ -1185,7 +1185,7 @@ contract @"recursionTest"(@list) = {
                 &mut block_dag_storage,
                 vec![genesis.block_hash.clone()],
                 &genesis,
-                Some(creator),
+                Some(creator.into()),
                 None,
                 None,
                 Some(processed_deploys),
@@ -1316,7 +1316,7 @@ async fn validate_block_checkpoint_should_pass_persistent_produce_test_with_caus
                 &mut block_dag_storage,
                 vec![genesis.block_hash.clone()],
                 &genesis,
-                Some(creator),
+                Some(creator.into()),
                 None,
                 None,
                 Some(processed_deploys),
@@ -1443,7 +1443,7 @@ new loop, primeCheck, stdoutAck(`rho:io:stdoutAck`) in {
                 &mut block_dag_storage,
                 vec![genesis.block_hash.clone()],
                 &genesis,
-                Some(creator),
+                Some(creator.into()),
                 None,
                 None,
                 Some(processed_deploys),
@@ -1562,7 +1562,7 @@ async fn validate_block_checkpoint_should_pass_tests_involving_races() {
                     &mut block_dag_storage,
                     vec![genesis.block_hash.clone()],
                     &genesis,
-                    Some(creator),
+                    Some(creator.into()),
                     None,
                     None,
                     Some(processed_deploys),
@@ -1687,7 +1687,7 @@ async fn validate_block_checkpoint_should_return_none_for_logs_containing_extra_
                 &mut block_dag_storage,
                 vec![genesis.block_hash.clone()],
                 &genesis,
-                Some(creator),
+                Some(creator.into()),
                 None,
                 None,
                 Some(deploys_for_block),
@@ -1812,7 +1812,7 @@ async fn validate_block_checkpoint_should_pass_map_update_test() {
                     &mut block_dag_storage,
                     vec![genesis.block_hash.clone()],
                     &genesis,
-                    Some(creator),
+                    Some(creator.into()),
                     None,
                     None,
                     Some(processed_deploys),

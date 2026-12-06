@@ -136,7 +136,7 @@ pub fn dag_with_parents(
                 .add(BlockMetadata {
                     block_hash: hash.clone(),
                     parents: vec![parent.clone()],
-                    sender: Bytes::new(),
+                    sender: Bytes::new().into(),
                     justifications: vec![],
                     weight_map: BTreeMap::new(),
                     block_number: number,

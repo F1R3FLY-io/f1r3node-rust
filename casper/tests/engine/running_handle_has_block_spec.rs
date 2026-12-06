@@ -59,7 +59,7 @@ async fn a_has_block_for_a_held_block_is_ignored() {
     state.handle(
         IngestInput::Received(HeldMeta {
             hash: hash.clone(),
-            sender: Bytes::from_static(b"sender"),
+            sender: Bytes::from_static(b"sender").into(),
             height: 1,
             deps: vec![fixture.genesis.block_hash.clone()],
             parents: vec![fixture.genesis.block_hash.clone()],

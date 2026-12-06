@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use models::casper::BlockMessageProto;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::validator::Validator;
 use prost::bytes::Bytes;
 use prost::Message;
 
@@ -68,16 +69,16 @@ pub struct PendingUsage {
     pub limits: PendingBlockLimits,
     pub blocks: usize,
     pub bytes: usize,
-    pub by_sender: HashMap<Bytes, usize>,
+    pub by_sender: HashMap<Validator, usize>,
 }
 
 struct Entry {
     encoded: Bytes,
-    sender: Bytes,
+    sender: Validator,
 }
 
 struct Reservation {
-    sender: Bytes,
+    sender: Validator,
     bytes: usize,
 }
 
@@ -91,7 +92,7 @@ fn decode(encoded: &Bytes) -> BlockMessage {
 struct Inner {
     limits: PendingBlockLimits,
     entries: HashMap<BlockHash, Entry>,
-    per_sender: HashMap<Bytes, usize>,
+    per_sender: HashMap<Validator, usize>,
     bytes: usize,
     reservations: HashMap<BlockHash, Reservation>,
     reserved_bytes: usize,
@@ -100,7 +101,7 @@ struct Inner {
 impl Inner {
     /// Room the area has promised to blocks other than `hash`: blocks, bytes,
     /// and blocks of `sender`.
-    fn reserved_for_others(&self, hash: &BlockHash, sender: &Bytes) -> (usize, usize, usize) {
+    fn reserved_for_others(&self, hash: &BlockHash, sender: &Validator) -> (usize, usize, usize) {
         let own = self.reservations.get(hash);
         let blocks = self.reservations.len() - usize::from(own.is_some());
         let bytes = self.reserved_bytes - own.map_or(0, |r| r.bytes);
@@ -244,7 +245,7 @@ impl PendingBlocks {
     /// Keep room for `hash`, a block of `sender` encoding to `bytes`, until it
     /// is inserted or the reservation is released. Every other insert counts
     /// the room as taken.
-    pub fn reserve(&self, hash: &BlockHash, sender: &Bytes, bytes: usize) {
+    pub fn reserve(&self, hash: &BlockHash, sender: &Validator, bytes: usize) {
         let mut inner = self.lock();
         if inner.entries.contains_key(hash) {
             return;
@@ -306,7 +307,7 @@ mod tests {
     fn block(hash: u8, sender: u8) -> BlockMessage {
         let mut b = base().clone();
         b.block_hash = Bytes::from(vec![hash; 32]);
-        b.sender = Bytes::from(vec![sender; 65]);
+        b.sender = Bytes::from(vec![sender; 65]).into();
         b
     }
 
@@ -595,7 +596,7 @@ mod tests {
         let mut big = block(1, 1);
         big.justifications = (0..10_000u32)
             .map(|i| Justification {
-                validator: Bytes::from(vec![1u8; 65]),
+                validator: Bytes::from(vec![1u8; 65]).into(),
                 latest_block_hash: Bytes::copy_from_slice(&[i.to_be_bytes(); 8].concat()),
             })
             .collect();

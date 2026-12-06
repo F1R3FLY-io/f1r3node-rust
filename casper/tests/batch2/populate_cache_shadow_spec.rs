@@ -188,7 +188,8 @@ async fn bufferless_cache_seed_must_not_shadow_buffer_populate() {
         .expect("carrier read")
         .expect("carrier block present")
         .sender
-        .clone();
+        .clone()
+        .into();
 
     let validate_merged =
         casper::rust::util::rholang::interpreter_util::compute_parents_post_state(
@@ -199,7 +200,7 @@ async fn bufferless_cache_seed_must_not_shadow_buffer_populate() {
             &latest_messages,
             Some(&nodes[1].rejected_deploy_buffer),
             None,
-            Some(&owner),
+            Some(&owner.clone().into()),
         )
         .await
         .expect("validate-style merge (buffer attached)");

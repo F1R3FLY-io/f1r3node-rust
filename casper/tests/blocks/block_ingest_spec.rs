@@ -317,7 +317,7 @@ impl<T: TransportLayer + Send + Sync + 'static> Node<T> {
     async fn start(transport: T) -> Self {
         let validator = ValidatorIdentity::new(&Secp256k1.new_key_pair().0);
         let bonds = vec![Bond {
-            validator: validator.public_key.bytes.clone(),
+            validator: validator.public_key.bytes.clone().into(),
             stake: 100.into(),
         }];
         let genesis = block(0, 0, None, &[], &bonds);
@@ -381,7 +381,7 @@ impl<T: TransportLayer + Send + Sync + 'static> Node<T> {
         self.validator.sign_block(&block(
             number,
             self.seq,
-            Some(self.validator.public_key.bytes.clone()),
+            Some(self.validator.public_key.bytes.clone().into()),
             parents,
             &self.bonds,
         ))

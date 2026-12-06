@@ -416,7 +416,7 @@ fn dag_storage_should_be_able_to_restore_latest_messages_with_genesis_with_empty
 
       let mut block_elements_with_genesis = block_elements.clone();
       if let Some(first) = block_elements_with_genesis.first_mut() {
-          first.sender = prost::bytes::Bytes::new();
+          first.sender = prost::bytes::Bytes::new().into();
       }
 
       for block_element in &block_elements_with_genesis {
@@ -2860,7 +2860,7 @@ async fn the_latest_message_read_agrees_with_the_representation() {
 
     let representation = dag_storage.get_representation().unwrap();
     let unknown = prost::bytes::Bytes::from_static(b"no such validator");
-    for validator in [&genesis.sender, &block.sender, &unknown] {
+    for validator in [&genesis.sender, &block.sender, &unknown.clone().into()] {
         assert_eq!(
             dag_storage.latest_message_hash(validator).unwrap(),
             representation.latest_message_hash(validator)

@@ -123,7 +123,7 @@ fn block(host: &Host, number: i64, deploys: Vec<ProcessedDeploy>) -> BlockMessag
     block.body.state.block_number = number;
     block.body.deploys = deploys;
     block.body.system_deploys.clear();
-    block.sender = validator().bytes.clone();
+    block.sender = validator().bytes.clone().into();
     block.seq_num = i32::try_from(number).expect("a small block number");
     block
 }

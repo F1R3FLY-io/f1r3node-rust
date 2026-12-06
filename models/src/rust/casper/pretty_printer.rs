@@ -102,7 +102,11 @@ impl PrettyPrinter {
     }
 
     pub fn build_string_bond(b: &Bond) -> String {
-        format!("{}: {}", Self::build_string_no_limit(&b.validator), b.stake)
+        format!(
+            "{}: {}",
+            Self::build_string_no_limit(b.validator.as_ref()),
+            b.stake
+        )
     }
 
     pub fn build_string_hashes(hashes: &[ByteString]) -> String {
@@ -281,7 +285,7 @@ mod tests {
     #[test]
     fn build_string_bond_prints_full_validator_and_stake() {
         let bond = Bond {
-            validator: Bytes::from_static(&[0xaa, 0xbb]),
+            validator: Bytes::from_static(&[0xaa, 0xbb]).into(),
             stake: 150.into(),
         };
         assert_eq!(PrettyPrinter::build_string_bond(&bond), "aabb: 150");

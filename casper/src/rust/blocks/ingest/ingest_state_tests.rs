@@ -41,11 +41,16 @@ impl StoreReads for Dag {
 
     fn holds_pending(&self, hash: &BlockHash) -> bool { !self.discarded.contains(hash) }
 
-    fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<Bytes>> {
-        self.blocks.contains(hash).then(|| self.bonds.clone())
+    fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<models::rust::validator::Validator>> {
+        self.blocks
+            .contains(hash)
+            .then(|| self.bonds.clone())
+            .map(|set| set.into_iter().map(Into::into).collect())
     }
 
-    fn bonded_in_last_finalized(&self) -> Option<HashSet<Bytes>> { Some(self.bonds.clone()) }
+    fn bonded_in_last_finalized(&self) -> Option<HashSet<models::rust::validator::Validator>> {
+        Some(self.bonds.clone().into_iter().map(Into::into).collect())
+    }
 }
 
 fn dag_with(hashes: &[u32]) -> Dag {
@@ -62,14 +67,14 @@ fn usage(blocks: usize, by_sender: HashMap<Bytes, usize>) -> PendingUsage {
         limits: LIMITS,
         blocks,
         bytes: 0,
-        by_sender,
+        by_sender: by_sender.into_iter().map(|(k, v)| (k.into(), v)).collect(),
     }
 }
 
 fn meta(i: u32, height: i64, deps: &[u32]) -> HeldMeta {
     HeldMeta {
         hash: hash(i),
-        sender: Bytes::from_static(b"v0"),
+        sender: Bytes::from_static(b"v0").into(),
         height,
         deps: deps.iter().copied().map(hash).collect(),
         parents: deps.iter().copied().map(hash).collect(),
@@ -91,7 +96,7 @@ fn pending(
     pusher: Option<PeerNode>,
 ) -> HeldMeta {
     m.body = BodyAt::Pending;
-    m.sender = Bytes::from_static(sender);
+    m.sender = Bytes::from_static(sender).into();
     m.solicited = solicited;
     m.pushed_by = if solicited { None } else { pusher };
     m
@@ -123,7 +128,7 @@ fn refused_at(
         from: Some(peer(from)),
         unsolicited: !solicited,
         size: 10,
-        sender: Bytes::from_static(sender),
+        sender: Bytes::from_static(sender).into(),
         height,
         reason,
     })
@@ -132,7 +137,7 @@ fn refused_at(
 fn reserve(i: u32, sender: &'static [u8]) -> Effect {
     Effect::Reserve {
         hash: hash(i),
-        sender: Bytes::from_static(sender),
+        sender: Bytes::from_static(sender).into(),
         size: 10,
     }
 }
@@ -1187,9 +1192,11 @@ impl StoreReads for Recorded {
 
     fn holds_pending(&self, hash: &BlockHash) -> bool { self.dag.holds_pending(hash) }
 
-    fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<Bytes>> { self.dag.bonded_in(hash) }
+    fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<models::rust::validator::Validator>> {
+        self.dag.bonded_in(hash)
+    }
 
-    fn bonded_in_last_finalized(&self) -> Option<HashSet<Bytes>> {
+    fn bonded_in_last_finalized(&self) -> Option<HashSet<models::rust::validator::Validator>> {
         self.dag.bonded_in_last_finalized()
     }
 }
@@ -1295,7 +1302,7 @@ fn a_local_copy_refused_without_a_peer_moves_its_need_to_the_network() {
             from: None,
             unsolicited: false,
             size: 10,
-            sender: Bytes::from_static(b"v0"),
+            sender: Bytes::from_static(b"v0").into(),
             height: 1,
             reason: Refusal::NotOfInterest,
         }),
@@ -1397,7 +1404,7 @@ fn a_sender_flooding_the_disk_bound_cannot_evict_other_senders_blocks() {
     let dag = dag_with(&[0]);
     for i in 0..MAX_DISK_ENTRIES as u32 {
         let mut flood = meta(1_000_000 + i, 1, &[0, 3_000_000 + i]);
-        flood.sender = Bytes::from_static(b"byzantine");
+        flood.sender = Bytes::from_static(b"byzantine").into();
         s.handle(received(flood), 0, &dag);
     }
     for (k, height) in [(10u32, 100i64), (11, 101), (12, 102)] {
@@ -1509,8 +1516,8 @@ fn a_block_inserted_while_validated_releases_its_waiters_after_its_outcome() {
 /// Per-block bonds and the last finalized block's bonds.
 struct Bonds {
     dag: Dag,
-    by_block: HashMap<BlockHash, HashSet<Bytes>>,
-    last_finalized: HashSet<Bytes>,
+    by_block: HashMap<BlockHash, HashSet<models::rust::validator::Validator>>,
+    last_finalized: HashSet<models::rust::validator::Validator>,
 }
 
 impl StoreReads for Bonds {
@@ -1522,14 +1529,20 @@ impl StoreReads for Bonds {
 
     fn holds_pending(&self, hash: &BlockHash) -> bool { self.dag.holds_pending(hash) }
 
-    fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<Bytes>> {
+    fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<models::rust::validator::Validator>> {
         self.dag
             .in_dag(hash)
             .then(|| self.by_block.get(hash).cloned().unwrap_or_default())
     }
 
-    fn bonded_in_last_finalized(&self) -> Option<HashSet<Bytes>> {
-        Some(self.last_finalized.clone())
+    fn bonded_in_last_finalized(&self) -> Option<HashSet<models::rust::validator::Validator>> {
+        Some(
+            self.last_finalized
+                .clone()
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        )
     }
 }
 
@@ -1547,12 +1560,22 @@ fn shaped(i: u32, main_parent: u32, validators: &[u32], first_justification: u32
     deps.push(main_parent);
     let mut m = meta(i, 10, &deps);
     m.parents = vec![hash(main_parent)];
-    m.justification_validators = validators.iter().copied().map(validator).collect();
+    m.justification_validators = validators
+        .iter()
+        .copied()
+        .map(validator)
+        .map(Into::into)
+        .collect();
     m
 }
 
-fn bonds_of(validators: &[u32]) -> HashSet<Bytes> {
-    validators.iter().copied().map(validator).collect()
+fn bonds_of(validators: &[u32]) -> HashSet<models::rust::validator::Validator> {
+    validators
+        .iter()
+        .copied()
+        .map(validator)
+        .map(Into::into)
+        .collect()
 }
 
 #[test]
@@ -1732,11 +1755,13 @@ impl StoreReads for SimStores<'_> {
 
     fn holds_pending(&self, hash: &BlockHash) -> bool { self.area.contains_key(hash) }
 
-    fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<Bytes>> {
+    fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<models::rust::validator::Validator>> {
         self.dag.contains(hash).then(HashSet::new)
     }
 
-    fn bonded_in_last_finalized(&self) -> Option<HashSet<Bytes>> { Some(HashSet::new()) }
+    fn bonded_in_last_finalized(&self) -> Option<HashSet<models::rust::validator::Validator>> {
+        Some(HashSet::new())
+    }
 }
 
 struct Sim<'a> {
@@ -2008,7 +2033,7 @@ fn a_ready_block_is_dispatched_while_one_sender_keeps_sending_lower_heights() {
     let mut dispatched_at = None;
     for round in 0..rounds {
         let mut low = meta(1_000 + round, 1, &[0]);
-        low.sender = Bytes::from_static(b"v1");
+        low.sender = Bytes::from_static(b"v1").into();
         low.pushed_by = Some(peer("sender"));
         s.handle(received(low), u64::from(round), &dag);
 
@@ -2048,7 +2073,7 @@ fn overdue_blocks_are_dispatched_in_the_order_they_became_ready() {
     let mut order = Vec::new();
     for round in 0..(limit as u32 + 8) {
         let mut low = meta(1_000 + round, 1, &[0]);
-        low.sender = Bytes::from_static(b"v1");
+        low.sender = Bytes::from_static(b"v1").into();
         s.handle(received(low), u64::from(round), &dag);
 
         let (next, _) = s.next_dispatch().expect("a ready block is waiting");
@@ -2091,7 +2116,7 @@ fn a_block_held_earlier_but_ready_later_does_not_pass_an_older_ready_block() {
     let mut order = Vec::new();
     for round in 0..(limit as u32 + 8) {
         let mut low = meta(1_000 + round, 1, &[0]);
-        low.sender = Bytes::from_static(b"v1");
+        low.sender = Bytes::from_static(b"v1").into();
         s.handle(received(low), u64::from(round), &dag);
 
         let (next, _) = s.next_dispatch().expect("a ready block is waiting");

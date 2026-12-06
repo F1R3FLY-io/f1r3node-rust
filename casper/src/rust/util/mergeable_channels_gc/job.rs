@@ -542,7 +542,7 @@ pub async fn collect_garbage(
             runtime
                 .delete_mergeable_channels(
                     &block.body.state.post_state_hash,
-                    block.sender.clone(),
+                    block.sender.clone().into(),
                     block.seq_num,
                 )
                 .map_err(|error| KvStoreError::IoError(error.to_string()))
@@ -901,7 +901,7 @@ mod tests {
                           parents: Vec<BlockHash>| {
             let mut block = template();
             block.block_hash = hash;
-            block.sender = orphan_sender.clone();
+            block.sender = orphan_sender.clone().into();
             block.body.state.block_number = height;
             block.seq_num = height as i32;
             block.header.parents_hash_list = parents;

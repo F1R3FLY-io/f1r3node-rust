@@ -175,7 +175,7 @@ impl Fixture {
         let sender_id = identity();
         let sender = sender_id.public_key.bytes.clone();
         let bonds = vec![Bond {
-            validator: sender.clone(),
+            validator: sender.clone().into(),
             stake: 100.into(),
         }];
 
@@ -187,7 +187,7 @@ impl Fixture {
         let live_head = lean_block(
             39,
             5,
-            Some(sender.clone()),
+            Some(sender.clone().into()),
             vec![genesis.block_hash.clone()],
             bonds.clone(),
         );
@@ -211,7 +211,7 @@ impl Fixture {
             dag_reader,
             casper,
             sender_id,
-            sender,
+            sender: sender.into(),
             live_head,
             genesis,
             bonds,
@@ -279,7 +279,7 @@ async fn settled_admission_admits_an_unbonded_historic_author() {
             .dag_reader
             .get_representation()
             .unwrap()
-            .latest_message_hash(&departed)
+            .latest_message_hash(&departed.clone().into())
             .is_none(),
         "the departed author must have no latest-message slot",
     );
@@ -303,7 +303,7 @@ async fn settled_admission_admits_an_unbonded_historic_author() {
             .dag_reader
             .get_representation()
             .unwrap()
-            .latest_message_hash(&departed)
+            .latest_message_hash(&departed.clone().into())
             .is_none(),
         "settled-history admission must not create a latest-message slot \
          for the departed author",

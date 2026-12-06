@@ -60,8 +60,9 @@ pub async fn production_snapshot_at(
                     .expect("finite slashing fixture stake"),
             )
         })
+        .map(|(k, v)| (k.into(), v))
         .collect();
-    let active_table: Vec<Bytes> = active_set.to_vec();
+    let active_table: Vec<Bytes> = active_set.to_vec().into_iter().map(Into::into).collect();
 
     // Coop-vault formula per design §14.6 stake-conservation
     // invariant: genesis_total_stake = sum(current_bonds) + coop_vault
@@ -329,10 +330,10 @@ pub async fn propose_with_explicit_justifications(
         models::rust::casper::protocol::casper_message::Justification,
     > = HashMap::new();
     for j in snapshot.justifications.iter() {
-        merged.insert(j.validator.clone(), j.clone());
+        merged.insert(j.validator.clone().into(), j.clone());
     }
     for j in extra_justifications {
-        merged.insert(j.validator.clone(), j);
+        merged.insert(j.validator.clone().into(), j);
     }
     let justifications: Vec<_> = merged.into_values().collect();
 

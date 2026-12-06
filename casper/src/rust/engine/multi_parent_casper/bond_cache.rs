@@ -4,7 +4,7 @@ use std::sync::Arc;
 use block_storage::rust::dag::block_dag_key_value_storage::{
     BlockDagKeyValueStorage, KeyValueDagRepresentation,
 };
-use prost::bytes::Bytes;
+use models::rust::validator::Validator;
 
 use crate::rust::errors::CasperError;
 use crate::rust::validator_identity::ValidatorIdentity;
@@ -14,14 +14,14 @@ use crate::rust::validator_identity::ValidatorIdentity;
 /// that moved the LFB finishes.
 #[derive(Clone)]
 pub struct FinalizedBondCache {
-    validator: Option<Bytes>,
+    validator: Option<Validator>,
     bonded: Arc<AtomicBool>,
 }
 
 impl FinalizedBondCache {
     fn read(
         dag: &KeyValueDagRepresentation,
-        validator: Option<&Bytes>,
+        validator: Option<&Validator>,
     ) -> Result<bool, CasperError> {
         let metadata = dag.lookup_unsafe(&dag.last_finalized_block())?;
         Ok(validator.is_some_and(|key| metadata.weight_map.contains_key(key)))

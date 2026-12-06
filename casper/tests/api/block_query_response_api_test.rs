@@ -74,7 +74,7 @@ fn create_sender_and_validator() -> (String, Bytes, Bond) {
     let sender = hex::decode(sender_string).unwrap();
     let sender = Bytes::from(sender);
     let bonds_validator = Bond {
-        validator: sender.clone(),
+        validator: sender.clone().into(),
         stake: 1.into(),
     };
     (sender_string.to_string(), sender, bonds_validator)
@@ -94,7 +94,7 @@ fn create_test_blocks() -> (BlockMessage, BlockMessage, Vec<ProcessedDeploy>) {
         None,
         None,
         None,
-        Some(sender.clone()),
+        Some(sender.clone().into()),
         None,
         None,
         Some(vec![genesis_block.block_hash.clone()]),

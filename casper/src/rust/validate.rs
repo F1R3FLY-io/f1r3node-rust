@@ -263,7 +263,7 @@ impl Validate {
         // its sender is judged against the genesis bonds, never its own.
         let weight = if b.header.parents_hash_list.is_empty() {
             proto_util::weight_map(genesis)
-                .get(&b.sender)
+                .get(b.sender.as_bytes())
                 .cloned()
                 .unwrap_or_default()
         } else {
@@ -1682,7 +1682,7 @@ impl Validate {
             return Either::Left(BlockError::Invalid(InvalidBlock::InvalidFollows));
         }
 
-        let justified_validators: HashSet<Bytes> = b
+        let justified_validators: HashSet<Validator> = b
             .justifications
             .iter()
             .map(|justification| justification.validator.clone())
@@ -1695,7 +1695,7 @@ impl Validate {
         };
 
         let main_parent = block_store.get_unsafe(main_parent_hash);
-        let bonded_validators: HashSet<Bytes> = proto_util::bonds(&main_parent)
+        let bonded_validators: HashSet<Validator> = proto_util::bonds(&main_parent)
             .iter()
             .map(|bond| bond.validator.clone())
             .collect();
@@ -2181,7 +2181,7 @@ mod previous_hash_rule_tests {
             .encode_to_vec()
             .into_iter()
             .chain(block.body.to_proto().encode_to_vec())
-            .chain(block.sender.clone())
+            .chain(block.sender.to_vec())
             .chain(block.sig_algorithm.as_bytes().to_vec())
             .chain(block.seq_num.to_le_bytes())
             .chain(block.shard_id.as_bytes().to_vec())
@@ -2243,7 +2243,7 @@ mod historical_block_tests {
 
         let mut genesis = get_random_block_default();
         genesis.body.state.block_number = 0;
-        genesis.sender = Bytes::new();
+        genesis.sender = Bytes::new().into();
         genesis.sig = Bytes::new();
         genesis.sig_algorithm = String::new();
         genesis.block_hash = proto_util::hash_block(&genesis);

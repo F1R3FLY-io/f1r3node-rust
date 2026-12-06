@@ -85,7 +85,7 @@ fn mapping() -> HashMap<Db, LmdbEnvConfig> {
         .collect()
 }
 
-fn validator(i: usize) -> Validator { Bytes::from(vec![i as u8 + 1; 65]) }
+fn validator(i: usize) -> Validator { Bytes::from(vec![i as u8 + 1; 65]).into() }
 
 fn shard_block(
     height: i64,

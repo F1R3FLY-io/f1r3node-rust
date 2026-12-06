@@ -257,7 +257,7 @@ async fn run_compute_parents_post_state_finalized_skew_regression() {
     let b1_raw = build_empty_block(
         1,
         1,
-        validator.clone(),
+        validator.clone().into(),
         vec![genesis_block.block_hash.clone()],
         proto_util::post_state_hash(&genesis_block),
         genesis_block.body.state.bonds.clone(),
@@ -268,7 +268,7 @@ async fn run_compute_parents_post_state_finalized_skew_regression() {
         &dag_storage,
         &mut runtime_manager,
         &b1_raw,
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
         genesis_block.block_hash.clone(),
     )
@@ -278,7 +278,7 @@ async fn run_compute_parents_post_state_finalized_skew_regression() {
     let b2_raw = build_empty_block(
         2,
         2,
-        validator.clone(),
+        validator.clone().into(),
         vec![b1.block_hash.clone()],
         proto_util::post_state_hash(&b1),
         b1.body.state.bonds.clone(),
@@ -289,7 +289,7 @@ async fn run_compute_parents_post_state_finalized_skew_regression() {
         &dag_storage,
         &mut runtime_manager,
         &b2_raw,
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
         genesis_block.block_hash.clone(),
     )
@@ -299,7 +299,7 @@ async fn run_compute_parents_post_state_finalized_skew_regression() {
     let b3_raw = build_empty_block(
         2,
         3,
-        validator.clone(),
+        validator.clone().into(),
         vec![b1.block_hash.clone()],
         proto_util::post_state_hash(&b1),
         b1.body.state.bonds.clone(),
@@ -310,7 +310,7 @@ async fn run_compute_parents_post_state_finalized_skew_regression() {
         &dag_storage,
         &mut runtime_manager,
         &b3_raw,
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
         genesis_block.block_hash.clone(),
     )
@@ -323,7 +323,7 @@ async fn run_compute_parents_post_state_finalized_skew_regression() {
         dag_storage
             .get_representation()
             .expect("dag representation"),
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
         genesis_block.block_hash.clone(),
     );
@@ -354,7 +354,7 @@ async fn run_compute_parents_post_state_finalized_skew_regression() {
         dag_storage
             .get_representation()
             .expect("dag representation"),
-        validator,
+        validator.into(),
         shard_name,
         genesis_block.block_hash.clone(),
     );
@@ -509,7 +509,7 @@ async fn run_compute_parents_dag_cover_fast_path_regression() {
     let main_raw = build_empty_block(
         1,
         1,
-        validator.clone(),
+        validator.clone().into(),
         vec![genesis_hash.clone()],
         genesis_state.clone(),
         genesis_bonds.clone(),
@@ -520,7 +520,7 @@ async fn run_compute_parents_dag_cover_fast_path_regression() {
         &dag_storage,
         &mut runtime_manager,
         &main_raw,
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
         genesis_hash.clone(),
     )
@@ -541,7 +541,7 @@ async fn run_compute_parents_dag_cover_fast_path_regression() {
         Some(2),
         Some(genesis_state.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![genesis_hash.clone()]),
@@ -557,7 +557,7 @@ async fn run_compute_parents_dag_cover_fast_path_regression() {
         &dag_storage,
         &mut runtime_manager,
         &side_raw,
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
         genesis_hash.clone(),
     )
@@ -595,7 +595,7 @@ async fn run_compute_parents_dag_cover_fast_path_regression() {
     let mut cover_raw = build_empty_block(
         2,
         3,
-        validator.clone(),
+        validator.clone().into(),
         vec![main.block_hash.clone(), side.block_hash.clone()],
         proto_util::post_state_hash(&main),
         main.body.state.bonds.clone(),
@@ -609,7 +609,7 @@ async fn run_compute_parents_dag_cover_fast_path_regression() {
         &dag_storage,
         &mut runtime_manager,
         &cover_raw,
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
         genesis_hash.clone(),
     )
@@ -620,7 +620,7 @@ async fn run_compute_parents_dag_cover_fast_path_regression() {
         dag_storage
             .get_representation()
             .expect("dag representation"),
-        validator.clone(),
+        validator.clone().into(),
         shard_name,
         genesis_hash.clone(),
     );
@@ -635,7 +635,10 @@ async fn run_compute_parents_dag_cover_fast_path_regression() {
         vec![cover.clone(), side.clone()],
         &snapshot,
         &runtime_manager,
-        &latest_messages,
+        &latest_messages
+            .iter()
+            .map(|(k, v)| (k.clone().into(), v.clone()))
+            .collect(),
         None,
         None,
         None,
@@ -762,7 +765,7 @@ async fn run_compute_parents_post_state_missing_mergeable_regression() {
     let b1_raw = build_empty_block(
         1,
         1,
-        validator.clone(),
+        validator.clone().into(),
         vec![genesis_block.block_hash.clone()],
         proto_util::post_state_hash(&genesis_block),
         genesis_block.body.state.bonds.clone(),
@@ -773,7 +776,7 @@ async fn run_compute_parents_post_state_missing_mergeable_regression() {
         &dag_storage,
         &mut runtime_manager,
         &b1_raw,
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
         genesis_block.block_hash.clone(),
     )
@@ -783,7 +786,7 @@ async fn run_compute_parents_post_state_missing_mergeable_regression() {
     let b2_raw = build_empty_block(
         2,
         2,
-        validator.clone(),
+        validator.clone().into(),
         vec![b1.block_hash.clone()],
         proto_util::post_state_hash(&b1),
         b1.body.state.bonds.clone(),
@@ -794,7 +797,7 @@ async fn run_compute_parents_post_state_missing_mergeable_regression() {
         &dag_storage,
         &mut runtime_manager,
         &b2_raw,
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
         genesis_block.block_hash.clone(),
     )
@@ -804,7 +807,7 @@ async fn run_compute_parents_post_state_missing_mergeable_regression() {
     let b3_raw = build_empty_block(
         2,
         3,
-        validator.clone(),
+        validator.clone().into(),
         vec![b1.block_hash.clone()],
         proto_util::post_state_hash(&b1),
         b1.body.state.bonds.clone(),
@@ -815,7 +818,7 @@ async fn run_compute_parents_post_state_missing_mergeable_regression() {
         &dag_storage,
         &mut runtime_manager,
         &b3_raw,
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
         genesis_block.block_hash.clone(),
     )
@@ -829,7 +832,7 @@ async fn run_compute_parents_post_state_missing_mergeable_regression() {
     let deleted = runtime_manager
         .delete_mergeable_channels(
             &b3.body.state.post_state_hash,
-            b3.sender.clone(),
+            b3.sender.clone().into(),
             b3.seq_num,
         )
         .expect("Failed to delete mergeable entry");
@@ -842,7 +845,7 @@ async fn run_compute_parents_post_state_missing_mergeable_regression() {
         dag_storage
             .get_representation()
             .expect("dag representation"),
-        validator,
+        validator.into(),
         shard_name,
         genesis_block.block_hash.clone(),
     );
@@ -977,7 +980,7 @@ async fn run_block_index_cache_bound_test() {
         let raw = build_empty_block(
             1,
             seq,
-            validator.clone(),
+            validator.clone().into(),
             vec![genesis_block.block_hash.clone()],
             proto_util::post_state_hash(&genesis_block),
             genesis_block.body.state.bonds.clone(),
@@ -989,7 +992,7 @@ async fn run_block_index_cache_bound_test() {
                 &dag_storage,
                 &mut runtime_manager,
                 &raw,
-                validator.clone(),
+                validator.clone().into(),
                 shard_name.clone(),
                 genesis_block.block_hash.clone(),
             )
@@ -1002,7 +1005,7 @@ async fn run_block_index_cache_bound_test() {
         dag_storage
             .get_representation()
             .expect("dag representation"),
-        validator,
+        validator.into(),
         shard_name,
         genesis_block.block_hash.clone(),
     );
@@ -1241,7 +1244,7 @@ async fn run_visible_blocks_scope_test() {
             let block = build_empty_block(
                 block_number,
                 seq,
-                creator.clone(),
+                creator.clone().into(),
                 parent_hashes.clone(),
                 genesis_post_state.clone(),
                 bonds.clone(),
@@ -1470,7 +1473,7 @@ async fn run_restored_node_merge_scope_test() {
             Some(seq),
             Some(proto_util::post_state_hash(parents[0])),
             Some(StateHash::default()),
-            Some(validator.clone()),
+            Some(validator.clone().into()),
             Some(1),
             Some(now_millis()),
             Some(
@@ -1534,7 +1537,7 @@ async fn run_restored_node_merge_scope_test() {
                 &dag_storage,
                 &mut runtime_manager,
                 &raw_block,
-                validator.clone(),
+                validator.clone().into(),
                 shard_name.clone(),
                 genesis_hash.clone(),
             )
@@ -1609,7 +1612,7 @@ async fn run_restored_node_merge_scope_test() {
     let snapshot_of = |dag: &BlockDagKeyValueStorage| {
         let mut snapshot = mk_snapshot(
             dag.get_representation().expect("dag representation"),
-            validator.clone(),
+            validator.clone().into(),
             shard_name.clone(),
             genesis_hash.clone(),
         );
@@ -1622,7 +1625,10 @@ async fn run_restored_node_merge_scope_test() {
         parents.clone(),
         &snapshot_of(&dag_storage),
         &runtime_manager,
-        &latest_messages,
+        &latest_messages
+            .iter()
+            .map(|(k, v)| (k.clone().into(), v.clone()))
+            .collect(),
         None,
         None,
         None,
@@ -1640,7 +1646,7 @@ async fn run_restored_node_merge_scope_test() {
     assert!(runtime_manager
         .delete_mergeable_channels(
             &orphan.body.state.post_state_hash,
-            orphan.sender.clone(),
+            orphan.sender.clone().into(),
             orphan.seq_num,
         )
         .expect("Failed to delete mergeable entry"));
@@ -1654,7 +1660,10 @@ async fn run_restored_node_merge_scope_test() {
             parents.clone(),
             &snapshot_of(&restored_dag),
             &runtime_manager,
-            &latest_messages,
+            &latest_messages
+                .iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
             None,
             None,
             None,

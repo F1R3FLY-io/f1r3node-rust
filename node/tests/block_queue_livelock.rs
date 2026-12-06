@@ -138,7 +138,7 @@ impl Validators {
         let bonds = identities
             .iter()
             .map(|identity| Bond {
-                validator: identity.public_key.bytes.clone(),
+                validator: identity.public_key.bytes.clone().into(),
                 stake: 100.into(),
             })
             .collect();
@@ -177,7 +177,7 @@ impl Validators {
         identity.sign_block(&block(
             number,
             seq,
-            Some(identity.public_key.bytes.clone()),
+            Some(identity.public_key.bytes.clone().into()),
             parents.iter().map(|p| p.block_hash.clone()).collect(),
             latest
                 .into_iter()

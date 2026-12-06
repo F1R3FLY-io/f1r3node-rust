@@ -440,7 +440,10 @@ async fn lag_past_the_height_threshold_still_mints_recovery() {
 
     fn build_lagged_snapshot(validator_id: &prost::bytes::Bytes) -> CasperSnapshot {
         let mut snapshot = TestCasperWithSnapshot::create_empty_snapshot();
-        TestCasperWithSnapshot::bond_validator_in_snapshot(&mut snapshot, validator_id.clone());
+        TestCasperWithSnapshot::bond_validator_in_snapshot(
+            &mut snapshot,
+            validator_id.clone().into(),
+        );
 
         let put_meta = |snapshot: &mut CasperSnapshot,
                         hash: prost::bytes::Bytes,
@@ -449,7 +452,7 @@ async fn lag_past_the_height_threshold_still_mints_recovery() {
             let meta = BlockMetadata {
                 block_hash: hash.clone(),
                 parents: Vec::new(),
-                sender: validator_id.clone(),
+                sender: validator_id.clone().into(),
                 justifications: Vec::new(),
                 weight_map: std::collections::BTreeMap::new(),
                 block_number: number,
@@ -499,7 +502,7 @@ async fn lag_past_the_height_threshold_still_mints_recovery() {
             .dag
             .fixture_mut()
             .latest_messages_map
-            .insert(validator_id.clone(), own_latest);
+            .insert(validator_id.clone().into(), own_latest);
 
         snapshot.max_block_num = 118_767;
         snapshot

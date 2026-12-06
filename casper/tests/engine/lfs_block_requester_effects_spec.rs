@@ -40,7 +40,7 @@ fn get_block(hash: BlockHash, number: i64, latest_messages: Vec<BlockHash>) -> B
     let justifications: Vec<Justification> = latest_messages
         .iter()
         .map(|latest_block_hash| Justification {
-            validator: Bytes::new(), // Empty validator
+            validator: Bytes::new().into(), // Empty validator
             latest_block_hash: latest_block_hash.clone(),
         })
         .collect();

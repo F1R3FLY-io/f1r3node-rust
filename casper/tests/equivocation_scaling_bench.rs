@@ -26,7 +26,7 @@ const SAMPLES: usize = 20;
 fn validator(group: u8, index: usize) -> Validator {
     let mut key = vec![group; 65];
     key[1..9].copy_from_slice(&(index as u64).to_be_bytes());
-    Bytes::from(key)
+    Bytes::from(key).into()
 }
 
 fn block(

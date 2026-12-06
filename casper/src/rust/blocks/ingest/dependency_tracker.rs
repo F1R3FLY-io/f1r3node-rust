@@ -766,7 +766,7 @@ pub(crate) mod tests {
     pub(crate) fn meta(i: u32, height: i64, deps: &[u32]) -> HeldMeta {
         HeldMeta {
             hash: hash(i),
-            sender: Bytes::from_static(b"sender"),
+            sender: Bytes::from_static(b"sender").into(),
             height,
             deps: deps.iter().copied().map(hash).collect(),
             parents: deps.iter().copied().map(hash).collect(),

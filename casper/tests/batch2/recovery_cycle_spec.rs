@@ -68,7 +68,7 @@ fn assert_touched_integer_add_channels_single_valued(
             .runtime_manager
             .load_mergeable_channels(
                 &block.body.state.post_state_hash,
-                block.sender.clone(),
+                block.sender.clone().into(),
                 block.seq_num,
             )
             .expect("load mergeable channels");

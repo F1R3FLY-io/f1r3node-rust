@@ -54,7 +54,7 @@ async fn integration_t_invalid_bonds_cache() {
         // Replace bonds with a bogus single-validator entry. Replay's
         // computed bonds (from post-state) will not match.
         b.body.state.bonds = vec![Bond {
-            validator: Bytes::from(vec![0u8; 32]),
+            validator: Bytes::from(vec![0u8; 32]).into(),
             stake: 999_999_999.into(),
         }];
     })

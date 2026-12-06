@@ -197,14 +197,14 @@ fn fixture() -> SnapshotData {
     let metadata = BlockMetadata {
         block_hash: hash(1),
         parents: vec![hash(3), hash(2)],
-        sender: hash(4),
+        sender: hash(4).into(),
         justifications: vec![
             Justification {
-                validator: hash(9),
+                validator: hash(9).into(),
                 latest_block_hash: hash(2),
             },
             Justification {
-                validator: hash(5),
+                validator: hash(5).into(),
                 latest_block_hash: hash(3),
             },
         ],
@@ -213,6 +213,7 @@ fn fixture() -> SnapshotData {
             (hash(6), shared::rust::token_amount::TokenAmount::zero()),
         ]
         .into_iter()
+        .map(|(k, v)| (k.into(), v))
         .collect(),
         block_number: -1,
         sequence_number: i32::MIN,
@@ -296,6 +297,7 @@ fn fixture() -> SnapshotData {
         finalized_block_set: [hash(2), hash(1)].into_iter().collect(),
         latest_messages: [(hash(8), hash(1)), (hash(7), hash(2))]
             .into_iter()
+            .map(|(k, v)| (k.into(), v))
             .collect(),
         invalid_blocks: [(hash(1), metadata.clone())].into_iter().collect(),
         blocks: [(hash(1), DetachedBlock {

@@ -125,7 +125,7 @@ pub fn validator(byte: u8) -> Bytes { Bytes::from(vec![byte; 65]) }
 
 pub fn justification(validator: Bytes, latest_block_hash: Bytes) -> Justification {
     Justification {
-        validator,
+        validator: validator.into(),
         latest_block_hash,
     }
 }
@@ -153,7 +153,7 @@ pub fn block(
                 bonds: bonded_validators
                     .into_iter()
                     .map(|validator| Bond {
-                        validator,
+                        validator: validator.into(),
                         stake: 100.into(),
                     })
                     .collect(),
@@ -168,7 +168,7 @@ pub fn block(
             v6: None,
         },
         justifications,
-        sender,
+        sender: sender.into(),
         seq_num,
         sig: Bytes::new(),
         sig_algorithm: String::new(),

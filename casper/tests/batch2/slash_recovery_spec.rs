@@ -599,7 +599,7 @@ async fn slash_block_replays_with_its_own_slash_targets() {
     let unrelated_invalid = {
         let mut b = slash_block.clone();
         b.block_hash = vec![7; 32].into();
-        b.sender = ctx.genesis.validator_pks()[3].bytes.clone();
+        b.sender = ctx.genesis.validator_pks()[3].bytes.clone().into();
         b
     };
     nodes[2]
@@ -714,7 +714,7 @@ async fn a_slash_lost_to_the_merge_is_issued_again_by_the_merge_proposer() {
         .create_block_unsafe(&[deploy(1)])
         .await
         .expect("validator 1 creates block_1");
-    assert!(slashes_in(&block_1).contains(&offender));
+    assert!(slashes_in(&block_1).contains(&offender.clone().into()));
     let verdict = nodes[1]
         .process_block(block_1.clone())
         .await
@@ -771,7 +771,7 @@ async fn a_slash_lost_to_the_merge_is_issued_again_by_the_merge_proposer() {
     );
 
     assert!(
-        slashes_in(&merge_block).contains(&offender),
+        slashes_in(&merge_block).contains(&offender.clone().into()),
         "the merge proposer issues the lost slash again"
     );
     hold_pair(&mut nodes[2], &first, &second).await;

@@ -296,12 +296,12 @@ mod tests {
         let mut block1 = get_random_block(
             None, None, None, None, None, None, None, None, None, None, None, None, None, None,
         );
-        block1.sender = Bytes::from_static(b"sender-1");
+        block1.sender = Bytes::from_static(b"sender-1").into();
 
         let mut block2 = get_random_block(
             None, None, None, None, None, None, None, None, None, None, None, None, None, None,
         );
-        block2.sender = Bytes::from_static(b"sender-2");
+        block2.sender = Bytes::from_static(b"sender-2").into();
 
         // Step 3: Insert blocks in blockDagStorage (following Scala implementation)
         // This matches the Scala pattern: blockDagStorage.insert(block1, false)
@@ -374,7 +374,7 @@ mod tests {
 
         let mut stale_block = fixture.genesis.clone();
         stale_block.block_hash = Bytes::from_static(b"stale-validator-block");
-        stale_block.sender = fixture.validator_id.public_key.bytes.clone();
+        stale_block.sender = fixture.validator_id.public_key.bytes.clone().into();
         stale_block.header.timestamp = 0;
 
         let mut casper = fixture.casper.clone();
@@ -462,7 +462,7 @@ mod tests {
 
         let mut fresh_block = fixture.genesis.clone();
         fresh_block.block_hash = Bytes::from_static(b"fresh-validator-block");
-        fresh_block.sender = fixture.validator_id.public_key.bytes.clone();
+        fresh_block.sender = fixture.validator_id.public_key.bytes.clone().into();
         fresh_block.header.timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -1069,7 +1069,7 @@ mod tests {
             let other = ValidatorIdentity::new(&sk);
             refused.block_hash = honest.block_hash.clone();
             refused.sig = other.signature(honest.block_hash.as_ref()).sig;
-            refused.sender = other.public_key.bytes.clone();
+            refused.sender = other.public_key.bytes.clone().into();
         } else {
             refused = honest.clone();
             refused.sig = Bytes::from(vec![0u8; honest.sig.len()]);

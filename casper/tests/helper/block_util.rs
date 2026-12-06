@@ -31,5 +31,5 @@ pub fn generate_validator(prefix: Option<&str>) -> Validator {
     let mut array = [0u8; validator::LENGTH];
     array[..prefix_bytes.len()].copy_from_slice(prefix_bytes);
     rand::rng().fill(&mut array[prefix_bytes.len()..]);
-    Bytes::copy_from_slice(&array)
+    Bytes::copy_from_slice(&array).into()
 }

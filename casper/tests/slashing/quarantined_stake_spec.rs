@@ -22,6 +22,7 @@ fn identity(node: &TestNode) -> Validator {
             .public_key
             .bytes,
     )
+    .into()
 }
 
 async fn admit_everywhere(nodes: &mut [TestNode], block: &BlockMessage) {

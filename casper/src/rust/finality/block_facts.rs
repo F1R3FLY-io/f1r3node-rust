@@ -155,7 +155,7 @@ fn lookup(block_store: &KeyValueBlockStore, block_hash: &BlockHash) -> Result<Lo
     let facts = Arc::new(BlockFacts {
         block_number: block.body.state.block_number,
         timestamp: block.header.timestamp,
-        sender: block.sender.clone(),
+        sender: block.sender.clone().into(),
         deploy_sigs: block
             .body
             .deploys

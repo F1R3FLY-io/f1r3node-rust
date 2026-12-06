@@ -861,7 +861,7 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
         let sender = block.sender.clone();
         tokio::spawn(async move {
             if let Err(err) = transport
-                .send_block_hash(&connections_cell, &conf, &block_hash, &sender)
+                .send_block_hash(&connections_cell, &conf, &block_hash, sender.as_bytes())
                 .await
             {
                 tracing::warn!(

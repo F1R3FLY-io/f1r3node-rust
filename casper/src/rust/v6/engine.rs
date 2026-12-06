@@ -391,10 +391,10 @@ impl<R: ExecutionRecord> V6Engine<R> {
         if let Some(attestation) = &body.attestation {
             self.core
                 .lock()
-                .count(&block.sender, block.seq_num, attestation);
+                .count(block.sender.as_bytes(), block.seq_num, attestation);
             self.core.lock().observe_attestation(
                 &block.block_hash,
-                &block.sender,
+                block.sender.as_bytes(),
                 attestation,
                 !block.body.deploys.is_empty(),
             );
@@ -525,7 +525,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
                 };
                 self.core
                     .lock()
-                    .count(&block.sender, block.seq_num, &attestation);
+                    .count(block.sender.as_bytes(), block.seq_num, &attestation);
                 counted += 1;
             }
             after = page.next;
@@ -548,7 +548,10 @@ impl<R: ExecutionRecord> V6Engine<R> {
             block_hash: lfb.clone(),
             root: lfb_root,
         };
-        let bonds: Vec<(Bytes, shared::rust::token_amount::TokenAmount)> = self
+        let bonds: Vec<(
+            models::rust::validator::Validator,
+            shared::rust::token_amount::TokenAmount,
+        )> = self
             .validators
             .bonds(&attestation, lfb_height)
             .await?
@@ -597,7 +600,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
                         .unwrap_or_default();
                     self.core.lock().emit(EmittedBlock {
                         hash,
-                        sender: block.sender.clone(),
+                        sender: block.sender.clone().into(),
                         block_number: block.body.state.block_number,
                         unreadable: block
                             .body
@@ -711,7 +714,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         selection: DeploySelection,
     ) -> Result<BlockCreatorResult, CasperError> {
         let conf = &snapshot.on_chain_state.shard_conf;
-        let self_key: Bytes = validator.validator_id();
+        let self_key: Bytes = validator.validator_id().into();
         let next_block_number = snapshot.max_block_num + 1;
         let seq_num = snapshot
             .max_seq_nums

@@ -1280,12 +1280,12 @@ async fn run_restore_that_cites_pruned_genesis(
         ))
     };
     let cites_genesis = template(9_999, Bytes::from(vec![0xcd; 32]), vec![Justification {
-        validator: Bytes::from(vec![0x77; 65]),
+        validator: Bytes::from(vec![0x77; 65]).into(),
         latest_block_hash: genesis_hash.clone(),
     }]);
     let anchor = template(10_000, cites_genesis.block_hash.clone(), vec![
         Justification {
-            validator: own,
+            validator: own.into(),
             latest_block_hash: cites_genesis.block_hash.clone(),
         },
     ]);

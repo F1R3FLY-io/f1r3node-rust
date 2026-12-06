@@ -28,15 +28,12 @@ pub fn state_hash_gen() -> impl Strategy<Value = StateHash> {
 }
 
 pub fn validator_gen() -> impl Strategy<Value = Validator> {
-    prop::collection::vec(any::<u8>(), validator::LENGTH)
-        .prop_map(|byte_vec| prost::bytes::Bytes::from(byte_vec))
+    prop::collection::vec(any::<u8>(), validator::LENGTH).prop_map(Validator::from)
 }
 
 pub fn bond_gen() -> impl Strategy<Value = Bond> {
-    let validator_gen = prop::collection::vec(any::<u8>(), validator::LENGTH)
-        .prop_map(|byte_vec| prost::bytes::Bytes::from(byte_vec));
     let stake_gen = 1u64..=1024u64;
-    (validator_gen, stake_gen).prop_map(|(validator, stake)| Bond {
+    (validator_gen(), stake_gen).prop_map(|(validator, stake)| Bond {
         validator,
         stake: stake.into(),
     })

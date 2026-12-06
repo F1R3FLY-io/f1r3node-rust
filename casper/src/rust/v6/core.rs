@@ -322,7 +322,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
 
     pub fn attested_position<N: Clone + Into<num_bigint::BigInt>>(
         &self,
-        bonds: &[(Bytes, N)],
+        bonds: &[(models::rust::validator::Validator, N)],
     ) -> Option<usize> {
         let bonds: Vec<_> = bonds
             .iter()
@@ -336,7 +336,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             .iter()
             .filter(|(_, stake)| stake > &0.into())
             .filter_map(|(validator, stake)| {
-                let (_, attestation) = self.tally.get(*validator)?;
+                let (_, attestation) = self.tally.get(validator.as_bytes())?;
                 let position = self.store.position_of(&attestation.block_hash)?;
                 (self.store.executed(&attestation.block_hash).as_ref() == Some(&attestation.root))
                     .then_some((position, stake.clone()))
@@ -1452,32 +1452,71 @@ mod tests {
     fn p_star_is_the_highest_position_more_than_two_thirds_of_the_stake_attests() {
         let bonds = vec![(h("v1"), 10), (h("v2"), 10), (h("v3"), 10)];
         let mut c = fixed_three();
-        assert_eq!(c.attested_position(&bonds), None);
+        assert_eq!(
+            c.attested_position(
+                &bonds
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect::<Vec<_>>()
+            ),
+            None
+        );
         c.count(&h("v1"), 5, &attests("b3", "r3"));
         c.count(&h("v2"), 5, &attests("b2", "r2"));
         assert_eq!(
-            c.attested_position(&bonds),
+            c.attested_position(
+                &bonds
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect::<Vec<_>>()
+            ),
             None,
             "20 of 30 is not more than two thirds"
         );
         c.count(&h("v3"), 5, &attests("b1", "r1"));
-        assert_eq!(c.attested_position(&bonds), Some(1));
+        assert_eq!(
+            c.attested_position(
+                &bonds
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect::<Vec<_>>()
+            ),
+            Some(1)
+        );
         c.count(&h("v3"), 7, &attests("b3", "r3"));
-        assert_eq!(c.attested_position(&bonds), Some(2));
+        assert_eq!(
+            c.attested_position(
+                &bonds
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect::<Vec<_>>()
+            ),
+            Some(2)
+        );
         c.count(&h("v3"), 6, &attests("b1", "r1"));
         assert_eq!(
-            c.attested_position(&bonds),
+            c.attested_position(
+                &bonds
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect::<Vec<_>>()
+            ),
             Some(2),
             "an older block of v3 does not replace its newer attestation"
         );
         c.count(&h("v2"), 8, &attests("b3", "wrong"));
         assert_eq!(
-            c.attested_position(&bonds),
+            c.attested_position(
+                &bonds
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect::<Vec<_>>()
+            ),
             None,
             "a misattesting validator supports nothing"
         );
         assert_eq!(
-            c.attested_position(&[(h("v1"), 10), (h("v3"), 10)]),
+            c.attested_position(&[(h("v1").into(), 10), (h("v3").into(), 10)]),
             Some(3)
         );
     }
@@ -1495,9 +1534,25 @@ mod tests {
         let mut c = fixed_three();
         c.count(&h("v1"), 5, &attests("b3", "r3"));
         c.count(&h("v2"), 5, &attests("b2", "r2"));
-        assert_eq!(c.attested_position(&bonds), None);
+        assert_eq!(
+            c.attested_position(
+                &bonds
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect::<Vec<_>>()
+            ),
+            None
+        );
         c.count(&h("v3"), 5, &attests("b1", "r1"));
-        assert_eq!(c.attested_position(&bonds), Some(1));
+        assert_eq!(
+            c.attested_position(
+                &bonds
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect::<Vec<_>>()
+            ),
+            Some(1)
+        );
     }
 
     #[test]
@@ -1517,10 +1572,28 @@ mod tests {
         for (sender, seq, target, root) in blocks.iter().rev() {
             rebuilt.count(&h(sender), *seq, &attests(target, root));
         }
-        assert_eq!(first.attested_position(&bonds), Some(2));
         assert_eq!(
-            rebuilt.attested_position(&bonds),
-            first.attested_position(&bonds)
+            first.attested_position(
+                &bonds
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect::<Vec<_>>()
+            ),
+            Some(2)
+        );
+        assert_eq!(
+            rebuilt.attested_position(
+                &bonds
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect::<Vec<_>>()
+            ),
+            first.attested_position(
+                &bonds
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect::<Vec<_>>()
+            )
         );
     }
 

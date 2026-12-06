@@ -532,7 +532,7 @@ async fn check_lfb_and_propose(
     let self_recently_proposed = match (
         snapshot
             .dag
-            .latest_message(&validator_identity.public_key.bytes)?,
+            .latest_message(&validator_identity.validator_id())?,
         snapshot.dag.lookup(&snapshot.last_finalized_block)?,
     ) {
         (Some(latest_self), Some(last_finalized)) => {
@@ -542,7 +542,7 @@ async fn check_lfb_and_propose(
     };
     let self_latest_block_timestamp_ms = snapshot
         .dag
-        .latest_message_hash(&validator_identity.public_key.bytes)
+        .latest_message_hash(&validator_identity.validator_id())
         .and_then(|hash| match casper.block_store().get(&hash) {
             Ok(Some(block)) => Some(block.header.timestamp as u128),
             _ => None,
@@ -920,7 +920,7 @@ fn inspect_parent_updates(
     validator_identity: &ValidatorIdentity,
     casper: &Arc<dyn MultiParentCasper + Send + Sync>,
 ) -> ParentUpdate {
-    let validator_id = &validator_identity.public_key.bytes;
+    let validator_id = &validator_identity.validator_id();
 
     // Get validator's last block
     let last_block_hash = match snapshot.dag.latest_message_hash(validator_id) {
@@ -1665,7 +1665,7 @@ mod tests {
             let metadata = BlockMetadata {
                 block_hash: hash.clone(),
                 parents: parents.clone(),
-                sender,
+                sender: sender.into(),
                 justifications,
                 weight_map: BTreeMap::new(),
                 block_number,
@@ -1797,7 +1797,7 @@ mod tests {
                 lfb_hash.clone(),
                 8,
                 vec![Justification {
-                    validator: validator_id.clone(),
+                    validator: validator_id.clone().into(),
                     latest_block_hash: self_tip_hash,
                 }],
             );
@@ -1815,12 +1815,12 @@ mod tests {
                 .dag
                 .fixture_mut()
                 .latest_messages_map
-                .insert(validator_id, self_tip);
+                .insert(validator_id.into(), self_tip);
             snapshot
                 .dag
                 .fixture_mut()
                 .latest_messages_map
-                .insert(peer_validator, peer_tip);
+                .insert(peer_validator.into(), peer_tip);
 
             assert!(
                 snapshot.dag.non_finalized_blocks().unwrap().len() > 4,
@@ -1918,7 +1918,7 @@ mod tests {
                 .dag
                 .fixture_mut()
                 .latest_messages_map
-                .insert(validator_id, test_hash(0x19));
+                .insert(validator_id.into(), test_hash(0x19));
             let casper_impl =
                 casper::rust::casper::test_helpers::TestCasperWithSnapshot::new_with_pending_deploys(
                     snapshot,
@@ -1982,7 +1982,7 @@ mod tests {
                 .dag
                 .fixture_mut()
                 .latest_messages_map
-                .insert(validator_id, test_hash(0x1a));
+                .insert(validator_id.into(), test_hash(0x1a));
             let casper =
                 casper::rust::casper::test_helpers::TestCasperWithSnapshot::new_with_pending_deploys(
                     snapshot,

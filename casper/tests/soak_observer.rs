@@ -89,7 +89,7 @@ impl Fixture {
                 Some(height as i32),
                 None,
                 None,
-                Some(validator.clone()),
+                Some(validator.clone().into()),
                 Some(1),
                 Some(height),
                 Some(previous.clone().into_iter().collect()),
@@ -97,7 +97,7 @@ impl Fixture {
                     previous
                         .into_iter()
                         .map(|hash| Justification {
-                            validator: validator.clone(),
+                            validator: validator.clone().into(),
                             latest_block_hash: hash,
                         })
                         .collect(),
@@ -105,7 +105,7 @@ impl Fixture {
                 Some(vec![]),
                 Some(vec![]),
                 Some(vec![Bond {
-                    validator: validator.clone(),
+                    validator: validator.clone().into(),
                     stake: 100.into(),
                 }]),
                 Some("root".to_string()),
@@ -629,7 +629,7 @@ async fn metered_weight_read_matches_the_production_read() {
         let expected = proto_util::weight_from_validator_by_dag(
             &mut dag,
             &tag(block),
-            &validator(validator_tag),
+            &validator(validator_tag).clone().into(),
         )
         .unwrap();
         let wide = meter(work_limits());
@@ -637,21 +637,22 @@ async fn metered_weight_read_matches_the_production_read() {
             &wide,
             &mut dag,
             &tag(block),
-            &validator(validator_tag),
+            &validator(validator_tag).clone().into(),
         )
         .unwrap();
         assert_eq!(metered, expected);
         assert!(wide.usage().0.metadata >= 1);
     }
     let missing = tag(200);
-    let expected = proto_util::weight_from_validator_by_dag(&mut dag, &missing, &validator(7))
-        .unwrap_err()
-        .to_string();
+    let expected =
+        proto_util::weight_from_validator_by_dag(&mut dag, &missing, &validator(7).clone().into())
+            .unwrap_err()
+            .to_string();
     let metered = proto_util::weight_from_validator_by_dag_metered(
         &meter(work_limits()),
         &mut dag,
         &missing,
-        &validator(7),
+        &validator(7).clone().into(),
     )
     .unwrap_err()
     .to_string();
@@ -660,7 +661,7 @@ async fn metered_weight_read_matches_the_production_read() {
         &one_operation(),
         &mut dag,
         &tag(4),
-        &validator(7),
+        &validator(7).clone().into(),
     )
     .unwrap_err()
     .to_string();
@@ -715,7 +716,16 @@ async fn metered_fork_choice_matches_the_production_estimator() {
         (2, Some(1)),
     ] {
         let expected = estimator
-            .tips_with_latest_messages(&mut dag, &floor, fork_latest_messages(), parents, depth)
+            .tips_with_latest_messages(
+                &mut dag,
+                &floor,
+                fork_latest_messages()
+                    .into_iter()
+                    .map(|(k, v)| (k.into(), v))
+                    .collect(),
+                parents,
+                depth,
+            )
             .await
             .unwrap();
         let wide = meter(work_limits());
@@ -724,7 +734,10 @@ async fn metered_fork_choice_matches_the_production_estimator() {
                 &wide,
                 &mut dag,
                 &floor,
-                fork_latest_messages(),
+                fork_latest_messages()
+                    .into_iter()
+                    .map(|(k, v)| (k.into(), v))
+                    .collect(),
                 parents,
                 depth,
             )
@@ -741,7 +754,10 @@ async fn metered_fork_choice_matches_the_production_estimator() {
             &one_operation(),
             &mut dag,
             &floor,
-            fork_latest_messages(),
+            fork_latest_messages()
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
             Estimator::UNLIMITED_PARENTS,
             None,
         )
@@ -967,7 +983,10 @@ async fn bounded_fork_choice_matches_the_production_estimator_on_the_capture() {
         .tips_with_latest_messages(
             &mut dag,
             &floor,
-            fork_latest_messages(),
+            fork_latest_messages()
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
             endpoint.fork_choice_inputs().max_number_of_parents,
             Some(endpoint.authority().max_parent_depth),
         )
@@ -1247,7 +1266,7 @@ fn bonded_block(
     block.body.state.bonds = bonds
         .iter()
         .map(|(v, stake)| Bond {
-            validator: Bytes::from(vec![*v; 65]),
+            validator: Bytes::from(vec![*v; 65]).into(),
             stake: u64::try_from(*stake).expect("fixture stake").into(),
         })
         .collect();
@@ -1588,12 +1607,16 @@ async fn random_dags_give_equal_heads_deterministic_results_and_heads_in_tips() 
         let endpoint = endpoint(&fixture);
         let mut dag = fixture.dag.get_representation().unwrap();
         let floor = dag.lookup_unsafe(&tag(1)).unwrap();
-        let latest: HashMap<Bytes, BlockHash> = dag.latest_message_hashes().into_iter().collect();
+        let latest: HashMap<Bytes, BlockHash> = dag
+            .latest_message_hashes()
+            .into_iter()
+            .map(|(k, v)| (k.into(), v))
+            .collect();
         let expected = Estimator::apply()
             .tips_with_latest_messages(
                 &mut dag,
                 &floor,
-                latest,
+                latest.into_iter().map(|(k, v)| (k.into(), v)).collect(),
                 endpoint.fork_choice_inputs().max_number_of_parents,
                 Some(endpoint.authority().max_parent_depth),
             )
@@ -1864,7 +1887,7 @@ fn graph_block(
 ) -> BlockMessage {
     let mut block = template.clone();
     block.block_hash = Bytes::from(vec![tag; 32]);
-    block.sender = Bytes::from(vec![validator; 65]);
+    block.sender = Bytes::from(vec![validator; 65]).into();
     block.seq_num = height as i32;
     block.body.state.block_number = height;
     block.header.parents_hash_list = parents
@@ -1874,17 +1897,17 @@ fn graph_block(
     block.justifications = justifications
         .iter()
         .map(|(validator, tag)| Justification {
-            validator: Bytes::from(vec![*validator; 65]),
+            validator: Bytes::from(vec![*validator; 65]).into(),
             latest_block_hash: Bytes::from(vec![*tag; 32]),
         })
         .collect();
     block.body.state.bonds = vec![
         Bond {
-            validator: Bytes::from(vec![7; 65]),
+            validator: Bytes::from(vec![7; 65]).into(),
             stake: 6.into(),
         },
         Bond {
-            validator: Bytes::from(vec![8; 65]),
+            validator: Bytes::from(vec![8; 65]).into(),
             stake: 4.into(),
         },
     ];
@@ -2072,7 +2095,7 @@ fn add_display_equivocation(fixture: &Fixture, validator: u8, sequence: i32) {
         Some(sequence),
         None,
         None,
-        Some(Bytes::from(vec![validator; 65])),
+        Some(Bytes::from(vec![validator; 65]).into()),
         Some(1),
         Some(sequence as i64),
         Some(vec![]),
@@ -2332,6 +2355,9 @@ async fn display_zero_weights_and_float_boundaries_keep_shared_production_bits()
     ] {
         update_display_metadata(&fixture, |m| {
             m.weight_map = BTreeMap::from([(validator(7), a.into()), (validator(8), b.into())])
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect()
         })
         .unwrap();
         let before = fixture.stored();

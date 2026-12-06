@@ -41,7 +41,7 @@ fn serialize_int32_fixed(value: i32) -> Vec<u8> {
 pub fn generate_system_deploy_random_seed(sender: Validator, seq_num: i32) -> Blake2b512Random {
     let seed: Vec<u8> = serialize_int32_fixed(SYSTEM_DEPLOY_PREFIX)
         .into_iter()
-        .chain(sender)
+        .chain(sender.to_vec())
         .chain(serialize_int32_fixed(seq_num))
         .collect();
 
@@ -67,7 +67,7 @@ pub fn generate_slash_deploy_random_seed(
 ) -> Blake2b512Random {
     let seed: Vec<u8> = serialize_int32_fixed(SYSTEM_DEPLOY_PREFIX)
         .into_iter()
-        .chain(validator)
+        .chain(validator.to_vec())
         .chain(serialize_int32_fixed(seq_num))
         .chain(cited_block_hash.iter().copied())
         .collect();
@@ -96,7 +96,7 @@ mod tests {
     /// and the per-slash return-channel routing.
     #[test]
     fn slash_seed_differs_per_cited_block_hash() {
-        let validator: Validator = Bytes::from(vec![0xAA; 32]);
+        let validator: Validator = Bytes::from(vec![0xAA; 32]).into();
         let seq_num = 7;
         let cited_block_a: BlockHash = Bytes::from(vec![0x11; 32]);
         let cited_block_b: BlockHash = Bytes::from(vec![0x22; 32]);
@@ -119,7 +119,7 @@ mod tests {
     /// at original execution.
     #[test]
     fn slash_seed_is_deterministic_for_same_inputs() {
-        let validator: Validator = Bytes::from(vec![0xBB; 32]);
+        let validator: Validator = Bytes::from(vec![0xBB; 32]).into();
         let seq_num = 13;
         let cited_block: BlockHash = Bytes::from(vec![0x33; 32]);
 

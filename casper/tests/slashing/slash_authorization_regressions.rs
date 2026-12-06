@@ -143,12 +143,15 @@ async fn every_held_equivocation_of_a_bonded_offender_is_a_candidate_whatever_it
     let candidates = authorized_slash_candidates(
         &snapshot(&fixture),
         &fixture.block_store,
-        &stakes(&[public(&offender)]),
+        &stakes(&[public(&offender)])
+            .iter()
+            .map(|(k, v)| (k.clone().into(), v.clone()))
+            .collect(),
     )
     .expect("candidates");
 
     assert_eq!(candidates, vec![AuthorizedSlashCandidate {
-        offender: public(&offender),
+        offender: public(&offender).into(),
         evidence: evidence(&a, &b),
     }]);
 }
@@ -165,7 +168,10 @@ async fn an_offender_with_several_equivocations_is_one_candidate() {
     let candidates = authorized_slash_candidates(
         &snapshot(&fixture),
         &fixture.block_store,
-        &stakes(&[public(&offender)]),
+        &stakes(&[public(&offender)])
+            .iter()
+            .map(|(k, v)| (k.clone().into(), v.clone()))
+            .collect(),
     )
     .expect("candidates");
 
@@ -175,7 +181,7 @@ async fn an_offender_with_several_equivocations_is_one_candidate() {
         evidence(&a5, &b5)
     };
     assert_eq!(candidates, vec![AuthorizedSlashCandidate {
-        offender: public(&offender),
+        offender: public(&offender).into(),
         evidence: lowest,
     }]);
 }
@@ -186,9 +192,15 @@ async fn an_offender_holding_no_stake_is_no_candidate() {
     let offender = key(0x11);
     hold(&fixture, &signed(&offender, 3, 1), &signed(&offender, 3, 2));
 
-    let candidates =
-        authorized_slash_candidates(&snapshot(&fixture), &fixture.block_store, &stakes(&[]))
-            .expect("candidates");
+    let candidates = authorized_slash_candidates(
+        &snapshot(&fixture),
+        &fixture.block_store,
+        &stakes(&[])
+            .iter()
+            .map(|(k, v)| (k.clone().into(), v.clone()))
+            .collect(),
+    )
+    .expect("candidates");
 
     assert!(candidates.is_empty());
 }
@@ -200,7 +212,15 @@ fn received(block: &BlockMessage, stakes: &[(Bytes, i64)]) -> Result<(), CasperE
         .iter()
         .map(|(validator, stake)| (validator.clone(), BigInt::from(*stake)))
         .collect();
-    validate_received_slash_deploys(block, &slashable, "root", &CHAIN)
+    validate_received_slash_deploys(
+        block,
+        &slashable
+            .iter()
+            .map(|(k, v)| (k.clone().into(), v.clone()))
+            .collect(),
+        "root",
+        &CHAIN,
+    )
 }
 
 #[test]

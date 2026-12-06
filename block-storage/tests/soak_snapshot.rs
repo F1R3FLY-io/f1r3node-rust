@@ -849,6 +849,7 @@ fn metadata_collections_are_bounded_before_typed_decoding() {
     let mut metadata = typed.get_unsafe(&BlockHashSerde(hash.clone())).unwrap();
     metadata.weight_map = (0..5)
         .map(|n| (BlockHash::from(vec![n; 32]), 1.into()))
+        .map(|(k, v)| (k.into(), v))
         .collect();
     typed
         .put_one(BlockHashSerde(hash.clone()), metadata.clone())
@@ -869,7 +870,7 @@ fn metadata_collections_are_bounded_before_typed_decoding() {
     metadata.weight_map.clear();
     metadata.justifications = vec![
         Justification {
-            validator: hash.clone(),
+            validator: hash.clone().into(),
             latest_block_hash: hash.clone(),
         };
         11

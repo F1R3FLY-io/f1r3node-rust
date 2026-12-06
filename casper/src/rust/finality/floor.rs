@@ -1813,9 +1813,9 @@ mod frontier_determinism_tests {
         BlockMetadata {
             block_hash: hash,
             parents,
-            sender: v.clone(),
+            sender: v.clone().into(),
             justifications: vec![],
-            weight_map: wm,
+            weight_map: wm.into_iter().map(|(k, v)| (k.into(), v)).collect(),
             block_number: num,
             sequence_number: num as i32,
             equivocates: None,
@@ -1914,7 +1914,7 @@ mod frontier_determinism_tests {
             // floor derivation freezes as its snapshot.
             meta.justifications = vec![
                 models::rust::casper::protocol::casper_message::Justification {
-                    validator: v.clone(),
+                    validator: v.clone().into(),
                     latest_block_hash: held[i.saturating_sub(1)].clone(),
                 },
             ];
@@ -2148,10 +2148,10 @@ mod frontier_determinism_tests {
         let seeded_validator = Bytes::from(vec![7; 65]);
         dag.fixture_mut()
             .latest_messages_map
-            .insert(val(), held[4].clone());
+            .insert(val().into(), held[4].clone());
         dag.fixture_mut()
             .latest_messages_map
-            .insert(seeded_validator, genesis.clone());
+            .insert(seeded_validator.into(), genesis.clone());
         (dag, absent, held, genesis)
     }
 
@@ -2166,7 +2166,7 @@ mod frontier_determinism_tests {
         let (mut dag, _absent, held) = mk_truncated_dag();
         dag.fixture_mut()
             .latest_messages_map
-            .insert(val(), held[4].clone());
+            .insert(val().into(), held[4].clone());
         let current = Floor {
             hash: held[1].clone(),
             block_number: seed_number(&dag, &held[1]),
@@ -2215,10 +2215,10 @@ mod frontier_determinism_tests {
             .insert(undecidable.clone(), held[0].clone());
         dag.fixture_mut()
             .latest_messages_map
-            .insert(val(), held[4].clone());
+            .insert(val().into(), held[4].clone());
         dag.fixture_mut()
             .latest_messages_map
-            .insert(lagging, undecidable);
+            .insert(lagging.into(), undecidable);
 
         let current = Floor {
             hash: held[0].clone(),
@@ -2281,10 +2281,10 @@ mod frontier_determinism_tests {
             .unwrap();
         dag.fixture_mut()
             .latest_messages_map
-            .insert(val(), held[4].clone());
+            .insert(val().into(), held[4].clone());
         dag.fixture_mut()
             .latest_messages_map
-            .insert(stale_validator, stale_tip.clone());
+            .insert(stale_validator.into(), stale_tip.clone());
 
         let current = Floor {
             hash: held[1].clone(),
@@ -2341,12 +2341,31 @@ mod frontier_determinism_tests {
         let thr = FtThreshold::from_f32_lossy(0.1);
 
         // Cold: top-down from b3 → first finalized is b2.
-        let cold = cold_parent_frontier(&dag, &b3, &j, thr).await.unwrap();
+        let cold = cold_parent_frontier(
+            &dag,
+            &b3,
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+        )
+        .await
+        .unwrap();
         assert_eq!(cold.hash, b2, "cold frontier of b3 over J must be b2");
 
         // Warm: from a pivot BELOW the true frontier (b1) → the up-walk must
         // advance to b2 and stop (b3 not finalized), matching the cold result.
-        let warm = incremental_frontier(&dag, &b3, &b1, &j, thr).await.unwrap();
+        let warm = incremental_frontier(
+            &dag,
+            &b3,
+            &b1,
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+        )
+        .await
+        .unwrap();
         assert!(
             warm.is_some(),
             "warm path must apply (committee constant across the band, pivot finalized)"
@@ -2369,12 +2388,28 @@ mod frontier_determinism_tests {
         // the second reads them (warm). The derived floor must be identical, and
         // it must be the sound Case-A base b2 (the highest finalized ancestor of
         // the single parent b3).
-        let floor_cold = finalized_floor(&dag, &mk_store(), &[b3.clone()], &j, thr)
-            .await
-            .unwrap();
-        let floor_warm = finalized_floor(&dag, &mk_store(), &[b3.clone()], &j, thr)
-            .await
-            .unwrap();
+        let floor_cold = finalized_floor(
+            &dag,
+            &mk_store(),
+            &[b3.clone()],
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+        )
+        .await
+        .unwrap();
+        let floor_warm = finalized_floor(
+            &dag,
+            &mk_store(),
+            &[b3.clone()],
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             floor_cold.hash, b2,
             "derive_floor must select the sound base b2"
@@ -2404,9 +2439,9 @@ mod frontier_determinism_tests {
         BlockMetadata {
             block_hash: hash,
             parents,
-            sender: sender.clone(),
+            sender: sender.clone().into(),
             justifications: vec![],
-            weight_map,
+            weight_map: weight_map.into_iter().map(|(k, v)| (k.into(), v)).collect(),
             block_number: num,
             sequence_number: num as i32,
             equivocates: None,
@@ -2519,7 +2554,7 @@ mod frontier_determinism_tests {
                 v6: None,
             },
             justifications: Vec::new(),
-            sender: Bytes::new(),
+            sender: Bytes::new().into(),
             seq_num: num as i32,
             sig: Bytes::new(),
             sig_algorithm: String::new(),
@@ -2817,7 +2852,7 @@ mod frontier_determinism_tests {
         later
             .fixture_mut()
             .latest_messages_map
-            .insert(val(), t.clone());
+            .insert(val().into(), t.clone());
         for (thr, refused) in [
             (FtThreshold::from_f32_lossy(0.0), true),
             (FtThreshold::from_f32_lossy(-1.0), true),
@@ -2868,12 +2903,12 @@ mod frontier_determinism_tests {
         at_b2
             .fixture_mut()
             .latest_messages_map
-            .insert(v.clone(), b2.clone());
+            .insert(v.clone().into(), b2.clone());
         let mut at_b3 = base.clone();
         at_b3
             .fixture_mut()
             .latest_messages_map
-            .insert(v.clone(), b3.clone());
+            .insert(v.clone().into(), b3.clone());
         let store = mk_store();
 
         let mut slot = CursorSlot::default();
@@ -2944,7 +2979,7 @@ mod frontier_determinism_tests {
             let mut meta = md(hash.clone(), parents, num, &v);
             meta.weight_map = bonds
                 .iter()
-                .map(|(validator, stake)| ((*validator).clone(), *stake))
+                .map(|(validator, stake)| ((*validator).clone().into(), *stake))
                 .map(|(key, stake)| (key, u64::try_from(stake).expect("fixture stake").into()))
                 .collect();
             meta
@@ -3017,7 +3052,7 @@ mod frontier_determinism_tests {
             let mut meta = md(hash.clone(), parents, num, &v);
             meta.weight_map = bonds
                 .iter()
-                .map(|(validator, stake)| ((*validator).clone(), *stake))
+                .map(|(validator, stake)| ((*validator).clone().into(), *stake))
                 .map(|(key, stake)| (key, u64::try_from(stake).expect("fixture stake").into()))
                 .collect();
             meta
@@ -3046,9 +3081,15 @@ mod frontier_determinism_tests {
         unheard.insert(v.clone(), bonded.clone());
         unheard.insert(joiner.clone(), floor.clone());
 
-        let participating =
-            CliqueOracle::participating_weight_map(bonded_committee.clone(), &dag, &unheard)
-                .expect("participating");
+        let participating = CliqueOracle::participating_weight_map(
+            bonded_committee.clone(),
+            &dag,
+            &unheard
+                .iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+        )
+        .expect("participating");
         assert!(
             !participating.contains_key(&joiner),
             "a genesis-slot validator that genesis neither sent nor bonded must not \
@@ -3068,9 +3109,15 @@ mod frontier_determinism_tests {
             .await
             .expect("committee");
         assert!(!plain_committee.contains_key(&joiner));
-        let plain_participating =
-            CliqueOracle::participating_weight_map(plain_committee, &dag, &unheard)
-                .expect("participating");
+        let plain_participating = CliqueOracle::participating_weight_map(
+            plain_committee,
+            &dag,
+            &unheard
+                .iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+        )
+        .expect("participating");
         assert_eq!(
             plain_participating.values().sum::<num_bigint::BigInt>(),
             participating.values().sum::<num_bigint::BigInt>(),
@@ -3082,8 +3129,15 @@ mod frontier_determinism_tests {
         // stake counts.
         let mut heard = unheard.clone();
         heard.insert(joiner.clone(), bonded.clone());
-        let after = CliqueOracle::participating_weight_map(bonded_committee, &dag, &heard)
-            .expect("participating");
+        let after = CliqueOracle::participating_weight_map(
+            bonded_committee,
+            &dag,
+            &heard
+                .iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+        )
+        .expect("participating");
         assert_eq!(after.get(&joiner), Some(&400.into()));
         assert_eq!(
             after.values().sum::<num_bigint::BigInt>(),
@@ -3220,9 +3274,18 @@ mod frontier_determinism_tests {
             block_number: 1,
         }];
 
-        let (floor, _frontier) = derive_floor(&dag, &store, &[s.clone()], &j, thr, inherited)
-            .await
-            .expect("derive_floor");
+        let (floor, _frontier) = derive_floor(
+            &dag,
+            &store,
+            &[s.clone()],
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+            inherited,
+        )
+        .await
+        .expect("derive_floor");
 
         assert_eq!(
             floor.hash,
@@ -3300,9 +3363,18 @@ mod frontier_determinism_tests {
             block_number: 2,
         }];
 
-        let (floor, _frontier) = derive_floor(&dag, &store, &[s.clone()], &j, thr, inherited)
-            .await
-            .expect("derive_floor");
+        let (floor, _frontier) = derive_floor(
+            &dag,
+            &store,
+            &[s.clone()],
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+            inherited,
+        )
+        .await
+        .expect("derive_floor");
 
         assert_eq!(
             floor.hash,
@@ -3357,9 +3429,18 @@ mod frontier_determinism_tests {
             block_number: 1,
         }];
 
-        let (floor, _frontier) = derive_floor(&dag, &store, &[s.clone()], &j, thr, inherited)
-            .await
-            .expect("derive_floor");
+        let (floor, _frontier) = derive_floor(
+            &dag,
+            &store,
+            &[s.clone()],
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+            inherited,
+        )
+        .await
+        .expect("derive_floor");
 
         assert_eq!(
             floor.hash, s,
@@ -3391,7 +3472,17 @@ mod frontier_determinism_tests {
         let thr = FtThreshold::from_f32_lossy(0.1);
 
         // Warm up-walk from pivot b1 must DECLINE (committee changes at b3 in the band).
-        let warm = incremental_frontier(&dag, &b3, &b1, &j, thr).await.unwrap();
+        let warm = incremental_frontier(
+            &dag,
+            &b3,
+            &b1,
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+        )
+        .await
+        .unwrap();
         assert!(
             warm.is_none(),
             "incremental_frontier must return Ok(None) on a committee change in the band"
@@ -3400,8 +3491,26 @@ mod frontier_determinism_tests {
         // Seed the pivot so the dispatcher attempts (and must abandon) the warm path;
         // it must fall back to the cold walk and return the identical frontier.
         dag.put_cached_frontier(b3.clone(), b1.clone()).unwrap();
-        let dispatched = parent_frontier(&dag, &b3, &j, thr).await.unwrap();
-        let cold = cold_parent_frontier(&dag, &b3, &j, thr).await.unwrap();
+        let dispatched = parent_frontier(
+            &dag,
+            &b3,
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+        )
+        .await
+        .unwrap();
+        let cold = cold_parent_frontier(
+            &dag,
+            &b3,
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             dispatched, cold,
             "on a guard trip the dispatched frontier must equal the cold walk (transparent)"
@@ -3446,7 +3555,9 @@ mod frontier_determinism_tests {
             &dag,
             &mk_store(),
             &[p1.clone(), p2.clone()],
-            &j,
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
             thr,
             inherited,
         )
@@ -3557,8 +3668,8 @@ mod frontier_determinism_tests {
             md_wm(g_b.clone(), vec![], 0, &w, vec![(w.clone(), 1)]),
             md_wm(b1.clone(), vec![g_b.clone()], 1, &w, vec![(w.clone(), 1)]),
         ]);
-        dag.fixture_mut().latest_messages_map.insert(v, a1);
-        dag.fixture_mut().latest_messages_map.insert(w, b1);
+        dag.fixture_mut().latest_messages_map.insert(v.into(), a1);
+        dag.fixture_mut().latest_messages_map.insert(w.into(), b1);
         (dag, g_a, g_b)
     }
 
@@ -3667,9 +3778,18 @@ mod frontier_determinism_tests {
     #[tokio::test]
     async fn derive_floor_case_a_floor_is_common_ancestor_of_all_parents() {
         let (dag, j, thr, parents, inherited, (_g, _t, c, p1, p2)) = case_a_fixture();
-        let (floor, _f) = derive_floor(&dag, &mk_store(), &parents, &j, thr, inherited)
-            .await
-            .expect("derive_floor");
+        let (floor, _f) = derive_floor(
+            &dag,
+            &mk_store(),
+            &parents,
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+            inherited,
+        )
+        .await
+        .expect("derive_floor");
         assert_eq!(
             floor.hash, c,
             "Case-A selects the common-ancestor finalized candidate c"
@@ -3711,9 +3831,18 @@ mod frontier_determinism_tests {
                 block_number: 0,
             },
         ];
-        let (floor, _f) = derive_floor(&dag, &mk_store(), &parents, &j, thr, lagging)
-            .await
-            .expect("derive_floor");
+        let (floor, _f) = derive_floor(
+            &dag,
+            &mk_store(),
+            &parents,
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+            lagging,
+        )
+        .await
+        .expect("derive_floor");
         assert_eq!(
             floor.block_number, 2,
             "advancement selects the highest sound candidate c (num 2), not the lagging inherited t=1 or g=0"
@@ -3739,13 +3868,24 @@ mod frontier_determinism_tests {
     #[tokio::test]
     async fn derive_floor_result_is_finalized_over_justifications() {
         let (dag, j, thr, parents, inherited, _hashes) = case_a_fixture();
-        let (floor, _f) = derive_floor(&dag, &mk_store(), &parents, &j, thr, inherited)
-            .await
-            .expect("derive_floor");
+        let (floor, _f) = derive_floor(
+            &dag,
+            &mk_store(),
+            &parents,
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
+            thr,
+            inherited,
+        )
+        .await
+        .expect("derive_floor");
         let finalized = crate::rust::safety::clique_oracle::CliqueOracle::ft_witnessed_exact(
             &floor.hash,
             &dag,
-            &j,
+            &j.iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
             thr,
             false,
         )
@@ -3910,12 +4050,12 @@ mod frontier_determinism_tests {
 
         let mut la_meta = md_wm(la.clone(), vec![target.clone()], 11, &va, vec![]);
         la_meta.justifications = vec![Justification {
-            validator: vb.clone(),
+            validator: vb.clone().into(),
             latest_block_hash: la_justifies_vb_at,
         }];
         let mut lb_meta = md_wm(lb.clone(), vec![target.clone()], 11, &vb, vec![]);
         lb_meta.justifications = vec![Justification {
-            validator: va.clone(),
+            validator: va.clone().into(),
             latest_block_hash: la.clone(),
         }];
 
@@ -4006,7 +4146,10 @@ mod frontier_determinism_tests {
             CliqueOracle::ft_witnessed_exact(
                 &target,
                 &dag,
-                &latest_messages,
+                &latest_messages
+                    .iter()
+                    .map(|(k, v)| (k.clone().into(), v.clone()))
+                    .collect(),
                 FtThreshold::from_ppm(333_333),
                 false,
             )
@@ -4084,7 +4227,10 @@ mod frontier_determinism_tests {
         let certified = CliqueOracle::ft_witnessed_exact(
             &target,
             &dag,
-            &latest_messages,
+            &latest_messages
+                .iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
             FtThreshold::from_ppm(333_333),
             false,
         )
@@ -4108,7 +4254,10 @@ mod frontier_determinism_tests {
         let certified = CliqueOracle::ft_witnessed_exact(
             &target,
             &dag,
-            &latest_messages,
+            &latest_messages
+                .iter()
+                .map(|(k, v)| (k.clone().into(), v.clone()))
+                .collect(),
             FtThreshold::from_ppm(333_333),
             false,
         )
@@ -4182,7 +4331,7 @@ mod frontier_determinism_tests {
                     }
                 }
 
-                let (floor, _f) = derive_floor(&dag, &mk_store(), &[parent], &j, thr, inherited.clone())
+                let (floor, _f) = derive_floor(&dag, &mk_store(), &[parent], &j.iter().map(|(k, v)| (k.clone().into(), v.clone())).collect(), thr, inherited.clone())
                     .await
                     .expect("derive_floor");
 
@@ -4290,7 +4439,7 @@ mod frontier_determinism_tests {
                 let inherited =
                     vec![Floor { hash: c.clone(), block_number: (n + 1) as i64 }];
 
-                let (floor, _f) = derive_floor(&dag, &store, &[s.clone()], &jmap, thr, inherited)
+                let (floor, _f) = derive_floor(&dag, &store, &[s.clone()], &jmap.iter().map(|(k, v)| (k.clone().into(), v.clone())).collect(), thr, inherited)
                     .await
                     .expect("derive_floor");
 
@@ -4329,7 +4478,7 @@ mod frontier_determinism_tests {
             block.justifications = latest
                 .iter()
                 .map(|(validator, hash)| Justification {
-                    validator: validator.clone(),
+                    validator: validator.clone().into(),
                     latest_block_hash: hash.clone(),
                 })
                 .collect();
@@ -4351,7 +4500,10 @@ mod frontier_determinism_tests {
                         &NoopWork,
                         &dag,
                         &h(parent),
-                        snapshot,
+                        &snapshot
+                            .iter()
+                            .map(|(k, v)| (k.clone().into(), v.clone()))
+                            .collect(),
                         thr,
                         &mut WitnessMemo::default(),
                     )
@@ -4362,7 +4514,10 @@ mod frontier_determinism_tests {
                         &meter,
                         &dag,
                         &h(parent),
-                        snapshot,
+                        &snapshot
+                            .iter()
+                            .map(|(k, v)| (k.clone().into(), v.clone()))
+                            .collect(),
                         thr,
                         &mut WitnessMemo::default(),
                     )

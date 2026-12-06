@@ -692,8 +692,8 @@ mod tests {
                 block_number: local as i64,
             };
             let active: HashMap<Validator, BlockHash> = [
-                (validator_a, hash(TOP)),
-                (validator_b, side6),
+                (validator_a.into(), hash(TOP)),
+                (validator_b.into(), side6),
             ]
             .into_iter()
             .collect();
@@ -751,7 +751,7 @@ mod tests {
             bms.add(BlockMetadata {
                 block_hash: h.clone(),
                 parents,
-                sender: validator.clone(),
+                sender: validator.clone().into(),
                 justifications: vec![],
                 weight_map: BTreeMap::new(),
                 block_number: n as i64,
@@ -766,7 +766,7 @@ mod tests {
         }
 
         let mut latest_messages_map = imbl::HashMap::new();
-        latest_messages_map.insert(validator, hash(TOP));
+        latest_messages_map.insert(validator.into(), hash(TOP));
 
         block_storage::rust::dag::block_dag_key_value_storage::DagFixture {
             history: None,
@@ -888,7 +888,7 @@ mod tests {
         let mut dag = linear_chain_dag();
         dag.fixture_mut()
             .latest_messages_map
-            .insert(Bytes::from(vec![0x07u8; 65]), hash(0));
+            .insert(Bytes::from(vec![0x07u8; 65]).into(), hash(0));
         let conf = conf();
         assert!(
             is_safe_to_delete_at_floor(&dag, &hash(5), &floor_at(10), &conf).expect("safety check"),
@@ -987,7 +987,7 @@ mod tests {
             bms.add(BlockMetadata {
                 block_hash: hash,
                 parents,
-                sender,
+                sender: sender.into(),
                 justifications: vec![],
                 weight_map: BTreeMap::new(),
                 block_number: height,
@@ -1040,8 +1040,8 @@ mod tests {
         }
 
         let mut latest_messages_map = imbl::HashMap::new();
-        latest_messages_map.insert(validator_a, hash(TOP));
-        latest_messages_map.insert(validator_b, side(6));
+        latest_messages_map.insert(validator_a.into(), hash(TOP));
+        latest_messages_map.insert(validator_b.into(), side(6));
 
         block_storage::rust::dag::block_dag_key_value_storage::DagFixture {
             history: None,
@@ -1107,7 +1107,7 @@ mod tests {
             bms.add(BlockMetadata {
                 block_hash: side.clone(),
                 parents: vec![hash(2)],
-                sender: Bytes::from(vec![0xDDu8; 65]),
+                sender: Bytes::from(vec![0xDDu8; 65]).into(),
                 justifications: vec![],
                 weight_map: BTreeMap::new(),
                 block_number: 3,

@@ -164,7 +164,7 @@ mod tests {
                 v6: Some(ext.clone()),
             },
             justifications: vec![],
-            sender: Bytes::new(),
+            sender: Bytes::new().into(),
             seq_num: 1,
             sig: Bytes::new(),
             sig_algorithm: String::new(),

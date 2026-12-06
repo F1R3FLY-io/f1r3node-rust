@@ -157,6 +157,7 @@ fn create_chain_with_round_robin_validators(
 
     let validators: Vec<Bytes> = std::iter::repeat_with(|| generate_validator(None))
         .take(validator_length)
+        .map(Into::into)
         .collect();
 
     let genesis = create_genesis_block(
@@ -182,7 +183,7 @@ fn create_chain_with_round_robin_validators(
                 block_dag_storage,
                 vec![block.block_hash.clone()],
                 &genesis,
-                Some(creator.clone()),
+                Some(creator.clone().into()),
                 None,
                 Some(latest_messages.clone()),
                 None,
@@ -219,7 +220,7 @@ fn signed_block(
         .get_representation()
         .expect("dag representation");
     let sender = Bytes::copy_from_slice(&pk.bytes);
-    let latest_message_opt = dag.latest_message(&sender).unwrap_or(None);
+    let latest_message_opt = dag.latest_message(&sender.clone().into()).unwrap_or(None);
     let seq_num = latest_message_opt.map_or(0, |block_metadata| block_metadata.sequence_number) + 1;
 
     block.seq_num = seq_num;
@@ -243,7 +244,7 @@ fn with_sig_algorithm(block: &BlockMessage, algorithm: &str) -> BlockMessage {
 
 fn with_sender(block: &BlockMessage, sender: &Bytes) -> BlockMessage {
     let mut new_block = block.clone();
-    new_block.sender = sender.clone();
+    new_block.sender = sender.clone().into();
     new_block
 }
 
@@ -2263,8 +2264,14 @@ async fn sender_validation_should_return_true_for_genesis_and_blocks_from_bonded
         }]);
 
         let genesis = block_dag_storage.lookup_by_id_unsafe(0);
-        let valid_block = with_sender(&block_dag_storage.lookup_by_id_unsafe(1), &validator);
-        let invalid_block = with_sender(&block_dag_storage.lookup_by_id_unsafe(2), &impostor);
+        let valid_block = with_sender(
+            &block_dag_storage.lookup_by_id_unsafe(1),
+            validator.as_bytes(),
+        );
+        let invalid_block = with_sender(
+            &block_dag_storage.lookup_by_id_unsafe(2),
+            impostor.as_bytes(),
+        );
         let _dag = block_dag_storage
             .get_representation()
             .expect("dag representation");
@@ -2915,7 +2922,7 @@ async fn block_summary_validation_should_short_circuit_after_first_invalidity() 
         let secp256k1 = Secp256k1;
         let (sk, pk) = secp256k1.new_key_pair();
         let sender = Bytes::copy_from_slice(&pk.bytes);
-        let latest_message_opt = dag.latest_message(&sender).unwrap_or(None);
+        let latest_message_opt = dag.latest_message(&sender.clone().into()).unwrap_or(None);
         let _seq_num =
             latest_message_opt.map_or(0, |block_metadata| block_metadata.sequence_number) + 1;
 
@@ -3006,10 +3013,15 @@ async fn justification_follow_validation_should_return_valid_for_proper_justific
             &genesis,
             Some(v2.clone()),
             Some(bonds.clone()),
-            Some(create_justifications(vec![
-                (v1.clone(), genesis.block_hash.clone()),
-                (v2.clone(), genesis.block_hash.clone()),
-            ])),
+            Some(
+                create_justifications(vec![
+                    (v1.clone().into(), genesis.block_hash.clone()),
+                    (v2.clone().into(), genesis.block_hash.clone()),
+                ])
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
+            ),
             None,
             None,
             None,
@@ -3026,10 +3038,15 @@ async fn justification_follow_validation_should_return_valid_for_proper_justific
             &genesis,
             Some(v1.clone()),
             Some(bonds.clone()),
-            Some(create_justifications(vec![
-                (v1.clone(), genesis.block_hash.clone()),
-                (v2.clone(), genesis.block_hash.clone()),
-            ])),
+            Some(
+                create_justifications(vec![
+                    (v1.clone().into(), genesis.block_hash.clone()),
+                    (v2.clone().into(), genesis.block_hash.clone()),
+                ])
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
+            ),
             None,
             None,
             None,
@@ -3046,10 +3063,15 @@ async fn justification_follow_validation_should_return_valid_for_proper_justific
             &genesis,
             Some(v2.clone()),
             Some(bonds.clone()),
-            Some(create_justifications(vec![
-                (v1.clone(), genesis.block_hash.clone()),
-                (v2.clone(), b2.block_hash.clone()),
-            ])),
+            Some(
+                create_justifications(vec![
+                    (v1.clone().into(), genesis.block_hash.clone()),
+                    (v2.clone().into(), b2.block_hash.clone()),
+                ])
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
+            ),
             None,
             None,
             None,
@@ -3066,10 +3088,15 @@ async fn justification_follow_validation_should_return_valid_for_proper_justific
             &genesis,
             Some(v1.clone()),
             Some(bonds.clone()),
-            Some(create_justifications(vec![
-                (v1.clone(), b3.block_hash.clone()),
-                (v2.clone(), b2.block_hash.clone()),
-            ])),
+            Some(
+                create_justifications(vec![
+                    (v1.clone().into(), b3.block_hash.clone()),
+                    (v2.clone().into(), b2.block_hash.clone()),
+                ])
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
+            ),
             None,
             None,
             None,
@@ -3086,10 +3113,15 @@ async fn justification_follow_validation_should_return_valid_for_proper_justific
             &genesis,
             Some(v2.clone()),
             Some(bonds.clone()),
-            Some(create_justifications(vec![
-                (v1.clone(), b5.block_hash.clone()),
-                (v2.clone(), b4.block_hash.clone()),
-            ])),
+            Some(
+                create_justifications(vec![
+                    (v1.clone().into(), b5.block_hash.clone()),
+                    (v2.clone().into(), b4.block_hash.clone()),
+                ])
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
+            ),
             None,
             None,
             None,
@@ -3106,10 +3138,15 @@ async fn justification_follow_validation_should_return_valid_for_proper_justific
             &genesis,
             Some(v1.clone()),
             Some(vec![]),
-            Some(create_justifications(vec![
-                (v1.clone(), b5.block_hash.clone()),
-                (v2.clone(), b4.block_hash.clone()),
-            ])),
+            Some(
+                create_justifications(vec![
+                    (v1.clone().into(), b5.block_hash.clone()),
+                    (v2.clone().into(), b4.block_hash.clone()),
+                ])
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
+            ),
             None,
             None,
             None,
@@ -3126,10 +3163,15 @@ async fn justification_follow_validation_should_return_valid_for_proper_justific
             &genesis,
             Some(v1.clone()),
             Some(bonds.clone()),
-            Some(create_justifications(vec![
-                (v1.clone(), b7.block_hash.clone()),
-                (v2.clone(), b4.block_hash.clone()),
-            ])),
+            Some(
+                create_justifications(vec![
+                    (v1.clone().into(), b7.block_hash.clone()),
+                    (v2.clone().into(), b4.block_hash.clone()),
+                ])
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
+            ),
             None,
             None,
             None,
@@ -3542,7 +3584,7 @@ async fn field_format_validation_should_succeed_on_a_valid_block_and_fail_on_emp
             .get_representation()
             .expect("dag representation");
         let sender = Bytes::copy_from_slice(&pk.bytes);
-        let latest_message_opt = dag.latest_message(&sender).unwrap_or(None);
+        let latest_message_opt = dag.latest_message(&sender.clone().into()).unwrap_or(None);
         let seq_num =
             latest_message_opt.map_or(0, |block_metadata| block_metadata.sequence_number) + 1;
 
@@ -3591,7 +3633,7 @@ async fn block_hash_format_validation_should_fail_on_invalid_hash() {
             .get_representation()
             .expect("dag representation");
 
-        let latest_message_opt = dag.latest_message(&sender).unwrap_or(None);
+        let latest_message_opt = dag.latest_message(&sender.clone().into()).unwrap_or(None);
         let seq_num =
             latest_message_opt.map_or(0, |block_metadata| block_metadata.sequence_number) + 1;
 
@@ -3631,7 +3673,7 @@ async fn block_version_validation_should_work() {
             .get_representation()
             .expect("dag representation");
 
-        let latest_message_opt = dag.latest_message(&sender).unwrap_or(None);
+        let latest_message_opt = dag.latest_message(&sender.clone().into()).unwrap_or(None);
         let seq_num =
             latest_message_opt.map_or(0, |block_metadata| block_metadata.sequence_number) + 1;
 
@@ -3683,7 +3725,7 @@ fn build_linear_chain(
             block_dag_storage,
             vec![parent.block_hash.clone()],
             &genesis,
-            Some(validator.clone()),
+            Some(validator.clone().into()),
             Some(bonds.clone()),
             None,
             None,
@@ -3714,7 +3756,7 @@ async fn parent_validation_should_pass_when_parent_within_horizon() {
             &mut block_dag_storage,
             5,
             bonds.clone(),
-            v0.clone(),
+            v0.clone().into(),
         );
         let genesis = chain[0].clone();
         let tip = chain[4].clone();
@@ -3771,7 +3813,7 @@ async fn parent_validation_should_pass_at_parent_spread_boundary() {
             &mut block_dag_storage,
             6,
             bonds.clone(),
-            v0.clone(),
+            v0.clone().into(),
         );
         let genesis = chain[0].clone();
 
@@ -3829,7 +3871,7 @@ async fn parent_validation_should_reject_parent_spread_beyond_the_bound() {
             &mut block_dag_storage,
             7,
             bonds.clone(),
-            v0.clone(),
+            v0.clone().into(),
         );
         let genesis = chain[0].clone();
 
@@ -3899,7 +3941,7 @@ async fn parent_validation_ignores_how_far_ahead_this_node_is() {
             &mut block_dag_storage,
             10,
             bonds.clone(),
-            v0.clone(),
+            v0.clone().into(),
         );
         let genesis = chain[0].clone();
 
@@ -3961,7 +4003,7 @@ async fn parent_validation_should_exempt_genesis_from_depth_check() {
             &mut block_dag_storage,
             12,
             bonds.clone(),
-            v0.clone(),
+            v0.clone().into(),
         );
         let genesis = chain[0].clone();
 
@@ -4018,7 +4060,7 @@ async fn parent_validation_should_skip_depth_check_when_max_parent_depth_is_unli
             &mut block_dag_storage,
             7,
             bonds.clone(),
-            v0.clone(),
+            v0.clone().into(),
         );
         let genesis = chain[0].clone();
         let parent_at_depth_6 = chain[1].clone(); // depth=7-1=6
@@ -4438,14 +4480,14 @@ async fn justification_regressions_use_the_signed_predecessor_during_catch_up() 
         let message = |author: &Bytes, seq, views: Vec<(&Bytes, &BlockMessage)>| {
             let mut block = build_block(
                 views.iter().map(|(_, b)| b.block_hash.clone()).collect(),
-                Some(author.clone()),
+                Some(author.clone().into()),
                 seq as i64,
                 None,
                 Some(
                     views
                         .into_iter()
                         .map(|(v, b)| Justification {
-                            validator: v.clone(),
+                            validator: v.clone().into(),
                             latest_block_hash: b.block_hash.clone(),
                         })
                         .collect(),
@@ -4459,13 +4501,19 @@ async fn justification_regressions_use_the_signed_predecessor_during_catch_up() 
             block.block_hash = proto_util::hash_block(&block);
             block
         };
-        let peer_old = message(&peer, 1, vec![(&peer, &genesis)]);
-        let predecessor = message(&sender, 1, vec![(&sender, &genesis), (&peer, &peer_old)]);
-        let candidate = message(&sender, 2, vec![
-            (&sender, &predecessor),
-            (&peer, &peer_old),
+        let peer_old = message(peer.as_bytes(), 1, vec![(peer.as_bytes(), &genesis)]);
+        let predecessor = message(sender.as_bytes(), 1, vec![
+            (sender.as_bytes(), &genesis),
+            (peer.as_bytes(), &peer_old),
         ]);
-        let regressive = message(&sender, 2, vec![(&sender, &predecessor), (&peer, &genesis)]);
+        let candidate = message(sender.as_bytes(), 2, vec![
+            (sender.as_bytes(), &predecessor),
+            (peer.as_bytes(), &peer_old),
+        ]);
+        let regressive = message(sender.as_bytes(), 2, vec![
+            (sender.as_bytes(), &predecessor),
+            (peer.as_bytes(), &genesis),
+        ]);
         for block in [&peer_old, &predecessor] {
             storage.insert(block, InsertMode::Normal).unwrap();
         }
@@ -4484,10 +4532,13 @@ async fn justification_regressions_use_the_signed_predecessor_during_catch_up() 
         );
         assert_eq!(check(&regressive, &storage), regression);
 
-        let peer_later = message(&peer, 2, vec![(&peer, &peer_old), (&sender, &predecessor)]);
-        let sender_later = message(&sender, 3, vec![
-            (&sender, &candidate),
-            (&peer, &peer_later),
+        let peer_later = message(peer.as_bytes(), 2, vec![
+            (peer.as_bytes(), &peer_old),
+            (sender.as_bytes(), &predecessor),
+        ]);
+        let sender_later = message(sender.as_bytes(), 3, vec![
+            (sender.as_bytes(), &candidate),
+            (peer.as_bytes(), &peer_later),
         ]);
         for block in [&peer_later, &sender_later] {
             storage.insert(block, InsertMode::Normal).unwrap();
@@ -4588,14 +4639,14 @@ async fn a_restored_node_judges_a_candidate_without_its_predecessors_own_witness
         let message = |author: &Bytes, seq, views: Vec<(&Bytes, &BlockMessage)>| {
             let mut block = build_block(
                 views.iter().map(|(_, b)| b.block_hash.clone()).collect(),
-                Some(author.clone()),
+                Some(author.clone().into()),
                 seq as i64,
                 None,
                 Some(
                     views
                         .into_iter()
                         .map(|(v, b)| Justification {
-                            validator: v.clone(),
+                            validator: v.clone().into(),
                             latest_block_hash: b.block_hash.clone(),
                         })
                         .collect(),
@@ -4609,14 +4660,20 @@ async fn a_restored_node_judges_a_candidate_without_its_predecessors_own_witness
             block.block_hash = proto_util::hash_block(&block);
             block
         };
-        let peer_old = message(&peer, 1, vec![(&peer, &genesis)]);
-        let sender_old = message(&sender, 1, vec![(&sender, &genesis)]);
-        let predecessor = message(&sender, 2, vec![(&sender, &sender_old), (&peer, &peer_old)]);
-        let candidate = message(&sender, 3, vec![
-            (&sender, &predecessor),
-            (&peer, &peer_old),
+        let peer_old = message(peer.as_bytes(), 1, vec![(peer.as_bytes(), &genesis)]);
+        let sender_old = message(sender.as_bytes(), 1, vec![(sender.as_bytes(), &genesis)]);
+        let predecessor = message(sender.as_bytes(), 2, vec![
+            (sender.as_bytes(), &sender_old),
+            (peer.as_bytes(), &peer_old),
         ]);
-        let regressive = message(&sender, 3, vec![(&sender, &predecessor), (&peer, &genesis)]);
+        let candidate = message(sender.as_bytes(), 3, vec![
+            (sender.as_bytes(), &predecessor),
+            (peer.as_bytes(), &peer_old),
+        ]);
+        let regressive = message(sender.as_bytes(), 3, vec![
+            (sender.as_bytes(), &predecessor),
+            (peer.as_bytes(), &genesis),
+        ]);
         for block in [&peer_old, &predecessor] {
             storage.insert(block, InsertMode::SettledHistory).unwrap();
         }

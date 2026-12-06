@@ -69,7 +69,7 @@ fn build_chain(
             block_dag_storage,
             vec![parent.block_hash.clone()],
             &genesis,
-            Some(validator.clone()),
+            Some(validator.clone().into()),
             Some(bonds.clone()),
             None,
             None,
@@ -96,7 +96,7 @@ async fn returns_empty_when_max_parent_depth_is_unlimited() {
             validator: v0.clone(),
             stake: 10.into(),
         }];
-        let chain = build_chain(&mut block_store, &mut block_dag_storage, 5, bonds, v0);
+        let chain = build_chain(&mut block_store, &mut block_dag_storage, 5, bonds, v0.into());
 
         let dag = block_dag_storage.get_representation().expect("dag representation");
         let conf = mk_conf(i32::MAX, 0);
@@ -119,7 +119,13 @@ async fn includes_main_chain_ancestors_within_horizon() {
             stake: 10.into(),
         }];
         // Chain of 6 blocks. block_numbers 1..5 (genesis at 1 in test fixture).
-        let chain = build_chain(&mut block_store, &mut block_dag_storage, 6, bonds, v0);
+        let chain = build_chain(
+            &mut block_store,
+            &mut block_dag_storage,
+            6,
+            bonds,
+            v0.into(),
+        );
 
         let dag = block_dag_storage
             .get_representation()
@@ -161,7 +167,13 @@ async fn excludes_blocks_outside_horizon() {
             stake: 10.into(),
         }];
         // Chain of 10 blocks, block_numbers 1..9.
-        let chain = build_chain(&mut block_store, &mut block_dag_storage, 10, bonds, v0);
+        let chain = build_chain(
+            &mut block_store,
+            &mut block_dag_storage,
+            10,
+            bonds,
+            v0.into(),
+        );
 
         let dag = block_dag_storage
             .get_representation()
@@ -220,7 +232,13 @@ async fn returns_lfb_only_when_horizon_at_genesis() {
             stake: 10.into(),
         }];
         // Just genesis + 1 child. LFB.height = 1. Horizon clamped to 0.
-        let chain = build_chain(&mut block_store, &mut block_dag_storage, 2, bonds, v0);
+        let chain = build_chain(
+            &mut block_store,
+            &mut block_dag_storage,
+            2,
+            bonds,
+            v0.into(),
+        );
 
         let dag = block_dag_storage
             .get_representation()
@@ -255,7 +273,13 @@ async fn ordered_by_descending_height() {
             validator: v0.clone(),
             stake: 10.into(),
         }];
-        let chain = build_chain(&mut block_store, &mut block_dag_storage, 6, bonds, v0);
+        let chain = build_chain(
+            &mut block_store,
+            &mut block_dag_storage,
+            6,
+            bonds,
+            v0.into(),
+        );
 
         let dag = block_dag_storage
             .get_representation()
@@ -315,7 +339,7 @@ async fn pre_state_included_for_multi_parent_block() {
             &mut block_dag_storage,
             3,
             bonds.clone(),
-            v0.clone(),
+            v0.clone().into(),
         );
         let genesis = chain[0].clone();
         let parent_a = chain[2].clone(); // sender v0, post=unique_state_hash(2)
@@ -402,7 +426,7 @@ async fn single_parent_pre_state_dedupes_against_parent_post_state() {
             &mut block_dag_storage,
             4,
             bonds.clone(),
-            v0.clone(),
+            v0.clone().into(),
         );
 
         let dag = block_dag_storage
@@ -459,7 +483,13 @@ async fn horizon_roots_must_cover_every_block_the_replay_resets_to() {
             validator: v0.clone(),
             stake: 10.into(),
         }];
-        let chain = build_chain(&mut block_store, &mut block_dag_storage, 41, bonds, v0);
+        let chain = build_chain(
+            &mut block_store,
+            &mut block_dag_storage,
+            41,
+            bonds,
+            v0.into(),
+        );
         let lfb = chain.last().unwrap().clone();
         let lfb_height = lfb.body.state.block_number;
 
@@ -529,7 +559,13 @@ async fn gc_retention_includes_blocks_above_the_lfb() {
         // Chain of 10 blocks. Imagine LFB at height 5 and three more
         // unfinalized blocks at heights 6..=9 that the validator is still
         // processing. `compute_gc_retention_roots` MUST reach up to 9.
-        let chain = build_chain(&mut block_store, &mut block_dag_storage, 10, bonds, v0);
+        let chain = build_chain(
+            &mut block_store,
+            &mut block_dag_storage,
+            10,
+            bonds,
+            v0.into(),
+        );
 
         let dag = block_dag_storage
             .get_representation()
@@ -577,7 +613,13 @@ async fn gc_retention_excludes_blocks_below_the_floor() {
             validator: v0.clone(),
             stake: 10.into(),
         }];
-        let chain = build_chain(&mut block_store, &mut block_dag_storage, 10, bonds, v0);
+        let chain = build_chain(
+            &mut block_store,
+            &mut block_dag_storage,
+            10,
+            bonds,
+            v0.into(),
+        );
 
         let dag = block_dag_storage
             .get_representation()

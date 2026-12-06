@@ -8,6 +8,7 @@ use prost::Message;
 use shared::rust::token_amount::TokenAmount;
 
 use super::casper::protocol::casper_message::{BlockMessage, Bond, F1r3flyState, Justification};
+use super::identifier::ValidatorId;
 use crate::casper::BlockMetadataInternal;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -16,11 +17,11 @@ pub struct BlockMetadata {
     pub block_hash: Bytes,
     #[serde(with = "shared::rust::serde_vec_bytes")]
     pub parents: Vec<Bytes>,
-    #[serde(with = "shared::rust::serde_bytes")]
-    pub sender: Bytes,
+    #[serde(with = "crate::rust::identifier::serde_validator_id")]
+    pub sender: ValidatorId,
     pub justifications: Vec<Justification>,
-    #[serde(with = "shared::rust::serde_btreemap_bytes")]
-    pub weight_map: BTreeMap<Bytes, TokenAmount>,
+    #[serde(with = "crate::rust::identifier::serde_validator_weight_map")]
+    pub weight_map: BTreeMap<ValidatorId, TokenAmount>,
     pub block_number: i64,
     pub sequence_number: i32,
     /// The sender's other block at `sequence_number`, set when this block is
@@ -80,7 +81,7 @@ impl BlockMetadata {
         Ok(BlockMetadata {
             block_hash: proto.block_hash,
             parents: proto.parents,
-            sender: proto.sender,
+            sender: proto.sender.into(),
             justifications: proto
                 .justifications
                 .into_iter()
@@ -108,7 +109,7 @@ impl BlockMetadata {
         BlockMetadataInternal {
             block_hash: self.block_hash.clone(),
             parents: self.parents.clone(),
-            sender: self.sender.clone(),
+            sender: self.sender.clone().into(),
             justifications: self.justifications.iter().map(|j| j.to_proto()).collect(),
             bonds: self
                 .weight_map
@@ -147,7 +148,7 @@ impl BlockMetadata {
         }
     }
 
-    fn weight_map(state: &F1r3flyState) -> BTreeMap<Bytes, TokenAmount> {
+    fn weight_map(state: &F1r3flyState) -> BTreeMap<ValidatorId, TokenAmount> {
         state
             .bonds
             .iter()
@@ -197,15 +198,18 @@ mod tests {
                 Bytes::from_static(b"parent-1"),
                 Bytes::from_static(b"parent-2"),
             ],
-            sender: Bytes::from_static(b"sender"),
+            sender: Bytes::from_static(b"sender").into(),
             justifications: vec![Justification {
-                validator: Bytes::from_static(b"validator"),
+                validator: Bytes::from_static(b"validator").into(),
                 latest_block_hash: Bytes::from_static(b"latest"),
             }],
             weight_map: BTreeMap::from([
                 (Bytes::from_static(b"v1"), 10.into()),
                 (Bytes::from_static(b"v2"), 20.into()),
-            ]),
+            ])
+            .into_iter()
+            .map(|(k, v)| (k.into(), v))
+            .collect(),
             block_number: 7,
             sequence_number: 3,
             equivocates: Some(Bytes::from_static(b"sibling")),
@@ -252,7 +256,7 @@ mod tests {
         let mut metadata = sample();
         metadata
             .weight_map
-            .insert(Bytes::from_static(b"huge"), TokenAmount::max());
+            .insert(Bytes::from_static(b"huge").into(), TokenAmount::max());
         assert_eq!(
             BlockMetadata::from_bytes(&metadata.to_bytes()).unwrap(),
             metadata

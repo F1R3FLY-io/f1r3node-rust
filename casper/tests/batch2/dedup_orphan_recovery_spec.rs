@@ -121,7 +121,10 @@ async fn dedup_orphan_lands_in_rejected_deploy_buffer() {
         snapshot.last_finalized_block = lfb.clone();
         let mut max_seq_nums: HashMap<prost::bytes::Bytes, u64> = HashMap::new();
         max_seq_nums.insert(validator.clone(), 0);
-        snapshot.max_seq_nums = max_seq_nums;
+        snapshot.max_seq_nums = max_seq_nums
+            .into_iter()
+            .map(|(k, v)| (k.into(), v))
+            .collect();
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = shard_name.clone();
         shard_conf.max_parent_depth = 0;
@@ -135,8 +138,8 @@ async fn dedup_orphan_lands_in_rejected_deploy_buffer() {
         bonds_map.insert(validator.clone(), 100.into());
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
-            bonds_map,
-            active_validators: vec![validator.clone()],
+            bonds_map: bonds_map.into_iter().map(|(k, v)| (k.into(), v)).collect(),
+            active_validators: vec![validator.clone().into()],
         };
         snapshot.deploys_in_scope = Arc::new(DashSet::new());
         snapshot.rejected_in_scope = Arc::new(DashSet::new());
@@ -204,7 +207,7 @@ for(@_v <- @"dedup-orphan-shared") { Nil }
         Some(1),
         Some(genesis_state.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![genesis_hash.clone()]),
@@ -260,7 +263,7 @@ for(@_v <- @"dedup-orphan-shared") { Nil }
         Some(2),
         Some(genesis_state.clone()),
         Some(StateHash::default()),
-        Some(validator.clone()),
+        Some(validator.clone().into()),
         Some(1),
         Some(now_millis()),
         Some(vec![genesis_hash.clone()]),
@@ -339,7 +342,7 @@ for(@_v <- @"dedup-orphan-shared") { Nil }
         None,
         // The buffer populate is owner-scoped: this test models the node of
         // the carriers' sender, the deploy's recovery owner.
-        Some(&validator),
+        Some(&validator.clone().into()),
     )
     .await
     .expect("compute_parents_post_state over [block_a, block_b]");

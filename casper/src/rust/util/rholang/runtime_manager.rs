@@ -1460,7 +1460,7 @@ impl RuntimeManager {
     ) -> Result<Vec<u8>, CasperError> {
         let key = MergeableKey {
             state_hash: StateHashSerde(block.body.state.post_state_hash.clone()),
-            creator: block.sender.clone(),
+            creator: block.sender.clone().into(),
             seq_num: block.seq_num,
         };
         bincode::serialize(&key)

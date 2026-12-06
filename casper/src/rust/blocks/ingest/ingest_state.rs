@@ -512,7 +512,7 @@ impl IngestState {
             target: LOG_TARGET,
             block = %short(&hash),
             height = meta.height,
-            sender = %short(&meta.sender),
+            sender = %short(meta.sender.as_bytes()),
             solicited = meta.solicited,
             body = ?body,
             work = ?work,
@@ -575,7 +575,7 @@ impl IngestState {
                 let reserve_at = effects.len();
                 let area = stores.pending_usage();
                 // The area lists only senders with blocks in it.
-                let count = area.by_sender.get(&sender).copied().unwrap_or(0);
+                let count = area.by_sender.get(sender.as_bytes()).copied().unwrap_or(0);
                 let mut excess = (count + 1).saturating_sub(area.limits.max_per_sender);
                 let unsolicited =
                     self.tracker
@@ -982,7 +982,7 @@ impl IngestState {
             target: LOG_TARGET,
             block = %short(hash),
             height = meta.height,
-            sender = %short(&meta.sender),
+            sender = %short(meta.sender.as_bytes()),
             reason = reason.label(),
             fetched_again = waited_on || (keep_requested && meta.solicited),
             "Block evicted"

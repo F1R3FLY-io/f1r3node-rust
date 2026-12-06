@@ -97,7 +97,7 @@ async fn a_block_that_orders_an_unfunded_envelope_yields_inclusion_evidence_on_e
     .await;
 
     let expected = Evidence {
-        offender: dishonest.sender.clone(),
+        offender: dishonest.sender.clone().into(),
         citer: dishonest.block_hash.clone(),
         target: attested.block_hash.clone(),
         offence: Offence::InclusionViolation {

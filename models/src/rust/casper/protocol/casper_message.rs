@@ -830,7 +830,7 @@ pub struct BlockMessage {
     pub header: Header,
     pub body: Body,
     pub justifications: Vec<Justification>,
-    pub sender: ByteString,
+    pub sender: ValidatorId,
     pub seq_num: i32,
     pub sig: ByteString,
     pub sig_algorithm: String,
@@ -853,7 +853,7 @@ impl BlockMessage {
                 .into_iter()
                 .map(|j| Justification::from_proto(j))
                 .collect(),
-            sender: proto.sender,
+            sender: proto.sender.into(),
             seq_num: proto.seq_num,
             sig: proto.sig,
             sig_algorithm: proto.sig_algorithm,
@@ -873,7 +873,7 @@ impl BlockMessage {
                 .into_iter()
                 .map(|j| j.to_proto())
                 .collect(),
-            sender: self.sender.clone(),
+            sender: self.sender.clone().into(),
             seq_num: self.seq_num,
             sig: self.sig.clone(),
             sig_algorithm: self.sig_algorithm.clone(),
@@ -935,7 +935,7 @@ pub struct BlockCommitment {
     pub merge_base: ByteString,
     pub body_extra_bytes: ByteString,
     pub v6: Option<V6Body>,
-    pub sender: ByteString,
+    pub sender: ValidatorId,
     pub sig_algorithm: String,
     pub seq_num: i32,
     pub shard_id: String,
@@ -975,7 +975,7 @@ impl BlockCommitment {
             merge_base: proto.merge_base,
             body_extra_bytes: proto.body_extra_bytes,
             v6: proto.v6.map(V6Body::from_proto),
-            sender: proto.sender,
+            sender: proto.sender.into(),
             sig_algorithm: proto.sig_algorithm,
             seq_num: proto.seq_num,
             shard_id: proto.shard_id,
@@ -999,7 +999,7 @@ impl BlockCommitment {
             merge_base: self.merge_base.clone(),
             body_extra_bytes: self.body_extra_bytes.clone(),
             v6: self.v6.as_ref().map(V6Body::to_proto),
-            sender: self.sender.clone(),
+            sender: self.sender.clone().into(),
             sig_algorithm: self.sig_algorithm.clone(),
             seq_num: self.seq_num,
             shard_id: self.shard_id.clone(),
@@ -1158,7 +1158,7 @@ impl Body {
     Hash
 )]
 pub struct Justification {
-    #[serde(with = "shared::rust::serde_bytes")]
+    #[serde(with = "crate::rust::identifier::serde_validator_id")]
     pub validator: ValidatorId,
     #[serde(with = "shared::rust::serde_bytes")]
     pub latest_block_hash: ByteString,
@@ -1167,14 +1167,14 @@ pub struct Justification {
 impl Justification {
     pub fn from_proto(proto: JustificationProto) -> Self {
         Self {
-            validator: proto.validator,
+            validator: proto.validator.into(),
             latest_block_hash: proto.latest_block_hash,
         }
     }
 
     pub fn to_proto(&self) -> JustificationProto {
         JustificationProto {
-            validator: self.validator.clone(),
+            validator: self.validator.clone().into(),
             latest_block_hash: self.latest_block_hash.clone(),
         }
     }
@@ -1980,14 +1980,14 @@ pub struct Bond {
 impl Bond {
     pub fn from_proto(proto: BondProto) -> Result<Self, String> {
         Ok(Self {
-            validator: proto.validator,
+            validator: proto.validator.into(),
             stake: TokenAmount::from_wire(&proto.stake)?,
         })
     }
 
     pub fn to_proto(self) -> BondProto {
         BondProto {
-            validator: self.validator,
+            validator: self.validator.into(),
             stake: self.stake.to_wire().to_vec().into(),
         }
     }
@@ -2218,7 +2218,7 @@ mod approved_block_tests {
                     v6: None,
                 },
                 justifications: vec![],
-                sender: Bytes::new(),
+                sender: Bytes::new().into(),
                 seq_num: 0,
                 sig: Bytes::new(),
                 sig_algorithm: String::new(),
@@ -2366,7 +2366,7 @@ mod tests {
             TokenAmount::max().into_bigint(),
         ] {
             let bond = Bond {
-                validator: Bytes::from_static(b"validator"),
+                validator: Bytes::from_static(b"validator").into(),
                 stake: TokenAmount::new(stake).unwrap(),
             };
             let wire = bond.clone().to_proto();
@@ -2676,7 +2676,7 @@ mod tests {
             merge_base: Bytes::new(),
             body_extra_bytes: Bytes::new(),
             v6: None,
-            sender: Bytes::from(vec![0x04; 65]),
+            sender: Bytes::from(vec![0x04; 65]).into(),
             sig_algorithm: "secp256k1".to_string(),
             seq_num: 3,
             shard_id: "root".to_string(),

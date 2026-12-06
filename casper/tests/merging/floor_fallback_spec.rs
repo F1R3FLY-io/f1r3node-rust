@@ -112,15 +112,21 @@ impl Chain {
             self.genesis.block_hash.clone(),
         );
         snapshot.last_finalized_block = self.genesis.block_hash.clone();
-        snapshot.max_seq_nums = HashMap::from([(self.validator.clone(), 0)]);
+        snapshot.max_seq_nums = HashMap::from([(self.validator.clone(), 0)])
+            .into_iter()
+            .map(|(k, v)| (k.into(), v))
+            .collect();
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = self.genesis.shard_id.clone();
         shard_conf.max_parent_depth = 0;
         shard_conf.deploy_lifespan = 50;
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
-            bonds_map: HashMap::from([(self.validator.clone(), 100.into())]),
-            active_validators: vec![self.validator.clone()],
+            bonds_map: HashMap::from([(self.validator.clone(), 100.into())])
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
+            active_validators: vec![self.validator.clone().into()],
         };
         snapshot.deploys_in_scope = std::sync::Arc::new(DashSet::new());
         snapshot
@@ -138,7 +144,7 @@ impl Chain {
             Some(self.seq),
             Some(StateHash::default()),
             Some(StateHash::default()),
-            Some(self.validator.clone()),
+            Some(self.validator.clone().into()),
             Some(1),
             Some(now_millis()),
             Some(parents.iter().map(|p| p.block_hash.clone()).collect()),

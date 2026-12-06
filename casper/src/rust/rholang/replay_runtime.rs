@@ -640,7 +640,7 @@ impl ReplayRuntimeOps {
                 let mut close_block_deploy = CloseBlockDeploy {
                     initial_rand:
                         system_deploy_util::generate_close_deploy_random_seed_from_validator(
-                            block_data.sender.bytes.clone(),
+                            models::rust::identifier::validator_id(&block_data.sender),
                             block_data.seq_num,
                         ),
                 };
@@ -682,7 +682,7 @@ impl ReplayRuntimeOps {
     ) -> CasperError {
         let mut close = CloseBlockDeploy {
             initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_validator(
-                block_data.sender.bytes.clone(),
+                models::rust::identifier::validator_id(&block_data.sender),
                 block_data.seq_num,
             ),
         };

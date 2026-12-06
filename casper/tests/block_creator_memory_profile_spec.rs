@@ -249,7 +249,7 @@ async fn run_block_creator_create_memory_profile() {
             .get_representation()
             .expect("dag representation"),
         parent,
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
     );
 
@@ -499,7 +499,7 @@ async fn run_block_creator_phase_split_memory_profile() {
             .get_representation()
             .expect("dag representation"),
         parent,
-        validator.clone(),
+        validator.clone().into(),
         shard_name.clone(),
     );
 

@@ -240,7 +240,7 @@ async fn a_newcomer_that_starts_its_node_is_accepted_and_then_counts() {
     for node in &nodes[..3] {
         let dag = node.block_dag_storage.get_representation().unwrap();
         assert_eq!(
-            dag.latest_message_hash(&DEFAULT_PUB.bytes),
+            dag.latest_message_hash(&DEFAULT_PUB.bytes.clone().into()),
             Some(first.block_hash.clone()),
             "{} must accept the newcomer's first block",
             node.name

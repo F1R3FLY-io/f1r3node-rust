@@ -558,7 +558,7 @@ fn calculate_seen_senders_since(
         let present_in_justifications = last_proposed
             .justifications
             .iter()
-            .any(|j| j.validator == validator);
+            .any(|j| &j.validator == validator);
         if present_in_justifications {
             continue;
         }

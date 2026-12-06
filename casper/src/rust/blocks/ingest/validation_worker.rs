@@ -133,7 +133,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockAnnouncer<T> {
         tokio::spawn(async move {
             let _permit = permit;
             if let Err(error) = transport
-                .send_block_hash(&connections, &conf, &block_hash, &sender)
+                .send_block_hash(&connections, &conf, &block_hash, sender.as_bytes())
                 .await
             {
                 tracing::warn!(

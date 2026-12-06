@@ -1798,7 +1798,7 @@ fn branch_unfinalized_user_deploy_info(
             if !facts.deploy_sigs.is_empty() {
                 latest = newer_branch_deploy_info(latest.take(), BranchDeployInfo {
                     block_hash: block_hash.clone(),
-                    sender: facts.sender.clone(),
+                    sender: facts.sender.clone().into(),
                     block_number: facts.block_number,
                     timestamp: facts.timestamp,
                     deploy_sig_count: facts.deploy_sigs.len(),
@@ -1894,8 +1894,7 @@ async fn prepare_slashing_deploys(
     // contract at the boundary — a duplicate would ship an invalid block, so
     // it must fail this propose in every build, not only under debug.
     {
-        let mut offenders: Vec<&prost::bytes::Bytes> =
-            slash_candidates.iter().map(|c| &c.offender).collect();
+        let mut offenders: Vec<&Validator> = slash_candidates.iter().map(|c| &c.offender).collect();
         offenders.sort();
         let original_len = offenders.len();
         offenders.dedup();
@@ -3256,8 +3255,7 @@ pub async fn create_with_progress(
         .iter()
         .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
         .collect();
-    let local_validator: Validator =
-        prost::bytes::Bytes::copy_from_slice(&validator_identity.public_key.bytes);
+    let local_validator: Validator = validator_identity.validator_id();
     let merge_pre_info = crate::rust::util::offload::off_async_workers(
         interpreter_util::compute_parents_post_state(
             block_store,
@@ -3775,13 +3773,15 @@ mod tests {
 
     use super::*;
 
-    fn validator(byte: u8) -> Validator { Bytes::from(vec![byte; models::rust::validator::LENGTH]) }
+    fn validator(byte: u8) -> Validator {
+        Bytes::from(vec![byte; models::rust::validator::LENGTH]).into()
+    }
 
     fn invalid_block_hash(byte: u8) -> BlockHash { Bytes::from(vec![byte; 32]) }
 
     fn validator_identity(byte: u8) -> ValidatorIdentity {
         ValidatorIdentity {
-            public_key: PublicKey::new(validator(byte)),
+            public_key: PublicKey::new(validator(byte).into()),
             private_key: PrivateKey::from_bytes(&[byte; 32]),
             signature_algorithm: "test".to_string(),
         }
@@ -3798,7 +3798,7 @@ mod tests {
             &BlockData {
                 time_stamp: block_number,
                 block_number,
-                sender: PublicKey::new(sender.clone()),
+                sender: PublicKey::new(sender.clone().into()),
                 seq_num: block_number as i32,
             },
             parents,
@@ -4371,10 +4371,7 @@ mod tests {
                 recycled_sig_count: 0,
             })
         );
-        assert_ne!(
-            progress.leader,
-            Some(validator_identity(3).public_key.bytes)
-        );
+        assert_ne!(progress.leader, Some(validator_identity(3).validator_id()));
     }
 
     #[test]

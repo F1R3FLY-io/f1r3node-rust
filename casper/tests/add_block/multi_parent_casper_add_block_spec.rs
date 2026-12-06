@@ -273,7 +273,7 @@ async fn multi_parent_casper_should_reject_blocks_not_from_bonded_validators() {
 
     let validator_id = ValidatorIdentity::new(&sk);
 
-    let sender: Validator = Bytes::copy_from_slice(&pk.bytes);
+    let sender: Validator = Bytes::copy_from_slice(&pk.bytes).into();
 
     let latest_message_opt = dag.latest_message(&sender).unwrap();
 
@@ -308,7 +308,7 @@ async fn multi_parent_casper_should_drop_unbonded_sender_at_admission() {
     block.seq_num = 0;
     let unknown_hash = Bytes::from(vec![7u8; 32]);
     block.justifications.push(Justification {
-        validator: Bytes::from(vec![9u8; 65]),
+        validator: Bytes::from(vec![9u8; 65]).into(),
         latest_block_hash: unknown_hash.clone(),
     });
 
@@ -419,7 +419,7 @@ async fn multi_parent_casper_should_reject_a_parentless_non_genesis_block_that_b
     block.justifications.clear();
     block.seq_num = 0;
     block.body.state.bonds.push(Bond {
-        validator: forger.public_key.bytes.clone(),
+        validator: forger.public_key.bytes.clone().into(),
         stake: 1_000.into(),
     });
     let forged = forger.sign_block(&block);
@@ -1760,7 +1760,7 @@ async fn build_block_with_invalid_justification(
         header,
         body,
         justifications: serialized_justifications,
-        sender: Bytes::new(),
+        sender: Bytes::new().into(),
         seq_num: 0,
         sig: Bytes::new(),
         sig_algorithm: String::new(),

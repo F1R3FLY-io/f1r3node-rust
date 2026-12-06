@@ -111,16 +111,14 @@ pub fn get_creator_justification_as_list_until_goal_in_memory(
 }
 
 /// Get weight map from a block message
-pub fn weight_map(
-    block_message: &BlockMessage,
-) -> std::collections::HashMap<prost::bytes::Bytes, BigInt> {
+pub fn weight_map(block_message: &BlockMessage) -> std::collections::HashMap<Validator, BigInt> {
     weight_map_from_state(&block_message.body.state)
 }
 
 /// Get weight map from a state
 fn weight_map_from_state(
     state: &models::rust::casper::protocol::casper_message::F1r3flyState,
-) -> std::collections::HashMap<prost::bytes::Bytes, BigInt> {
+) -> std::collections::HashMap<Validator, BigInt> {
     state
         .bonds
         .iter()
@@ -259,7 +257,7 @@ pub fn weight_from_sender(
     block_store: &KeyValueBlockStore,
     b: &BlockMessage,
 ) -> Result<BigInt, KvStoreError> {
-    weight_from_validator(block_store, b, &b.sender)
+    weight_from_validator(block_store, b, b.sender.as_bytes())
 }
 
 pub fn parent_hashes(block: &BlockMessage) -> Vec<prost::bytes::Bytes> {
@@ -540,7 +538,7 @@ pub fn unsigned_block_proto(
         header,
         body,
         justifications,
-        sender: prost::bytes::Bytes::new(),
+        sender: prost::bytes::Bytes::new().into(),
         seq_num,
         sig: prost::bytes::Bytes::new(),
         sig_algorithm: "".to_string(),
@@ -570,7 +568,7 @@ pub fn unsigned_block_proto_with_leaves(
         header,
         body,
         justifications,
-        sender: prost::bytes::Bytes::new(),
+        sender: prost::bytes::Bytes::new().into(),
         seq_num,
         sig: prost::bytes::Bytes::new(),
         sig_algorithm: "".to_string(),
@@ -1029,9 +1027,9 @@ mod fork_choice_b1_repro_tests {
         BlockMetadata {
             block_hash: hash,
             parents,
-            sender: v.clone(),
+            sender: v.clone().into(),
             justifications: vec![],
-            weight_map: wm,
+            weight_map: wm.into_iter().map(|(k, v)| (k.into(), v)).collect(),
             block_number: num,
             sequence_number: num as i32,
             equivocates: None,
@@ -1098,7 +1096,7 @@ mod fork_choice_b1_repro_tests {
         let child = h(1);
         let missing = h(2); // below the horizon: referenced, never indexed
         let mut dag = dag_with(vec![md(child.clone(), vec![missing.clone()], 1, &v)]);
-        let result = weight_from_validator_by_dag(&mut dag, &child, &v);
+        let result = weight_from_validator_by_dag(&mut dag, &child, &v.clone().into());
         let Err(err) = result else {
             panic!("unheld main parent must error, got {result:?}");
         };
@@ -1217,7 +1215,7 @@ mod fork_choice_b1_repro_tests {
         let v = h(9);
         let missing = h(3); // never added to the index
         let mut dag = dag_with(vec![]);
-        let result = weight_from_validator_by_dag(&mut dag, &missing, &v);
+        let result = weight_from_validator_by_dag(&mut dag, &missing, &v.clone().into());
         assert!(
             matches!(&result, Err(KvStoreError::MissingBlock { hash, .. }) if *hash == missing),
             "unheld traversed block must be MissingBlock naming it, got {result:?}"
@@ -1335,7 +1333,7 @@ mod merkle_block_hash_tests {
                 v6: None,
             },
             justifications: vec![],
-            sender: Bytes::from(vec![0u8; 33]),
+            sender: Bytes::from(vec![0u8; 33]).into(),
             seq_num: 0,
             sig: Bytes::new(),
             sig_algorithm: "secp256k1".to_string(),
@@ -1383,7 +1381,7 @@ mod merkle_block_hash_tests {
         let mut b = empty_block();
         b.body.deploys = vec![processed_deploy(1), processed_deploy(2)];
         b.body.system_deploys = vec![processed_system_deploy_close()];
-        b.sender = Bytes::from(vec![0x04; 65]);
+        b.sender = Bytes::from(vec![0x04; 65]).into();
         b.sig_algorithm = "secp256k1".to_string();
         b.sig = Bytes::from(vec![0x30; 70]);
         b.seq_num = 7;
@@ -1406,7 +1404,7 @@ mod merkle_block_hash_tests {
     #[test]
     fn a_slash_cites_its_first_commitment_and_its_sender() {
         let mut a = empty_block();
-        a.sender = Bytes::from(vec![0x04; 65]);
+        a.sender = Bytes::from(vec![0x04; 65]).into();
         a.seq_num = 3;
         let mut b = a.clone();
         b.body.deploys = vec![processed_deploy(1)];
@@ -1426,7 +1424,7 @@ mod merkle_block_hash_tests {
     #[test]
     fn a_commitment_binds_its_sender_and_sequence_number() {
         let mut b = empty_block();
-        b.sender = Bytes::from(vec![0x04; 65]);
+        b.sender = Bytes::from(vec![0x04; 65]).into();
         b.seq_num = 7;
         let commitment = block_commitment(&b);
         let hash = commitment_hash(&commitment);
@@ -1434,7 +1432,7 @@ mod merkle_block_hash_tests {
         let mut other_seq = commitment.clone();
         other_seq.seq_num = 8;
         let mut other_sender = commitment.clone();
-        other_sender.sender = Bytes::from(vec![0x05; 65]);
+        other_sender.sender = Bytes::from(vec![0x05; 65]).into();
         assert_ne!(commitment_hash(&other_seq), hash);
         assert_ne!(commitment_hash(&other_sender), hash);
     }
@@ -1461,7 +1459,7 @@ mod merkle_block_hash_tests {
 
         // sender
         let mut b = base.clone();
-        b.sender = Bytes::from(vec![1u8; 33]);
+        b.sender = Bytes::from(vec![1u8; 33]).into();
         assert_ne!(hash_block(&b), h0, "sender must affect hash");
 
         // seq_num
@@ -1530,7 +1528,7 @@ mod merkle_block_hash_tests {
 
         let mut b = base.clone();
         b.body.state.bonds = vec![Bond {
-            validator: Bytes::from(vec![0xBB; 33]),
+            validator: Bytes::from(vec![0xBB; 33]).into(),
             stake: 1.into(),
         }];
         assert_ne!(hash_block(&b), h0, "bonds must affect hash");
@@ -1606,11 +1604,11 @@ mod merkle_block_hash_tests {
     fn bigint_bonds_root_uses_canonical_amounts() {
         use prost::Message;
         let first = Bond {
-            validator: Bytes::from_static(b"v"),
+            validator: Bytes::from_static(b"v").into(),
             stake: TokenAmount::max(),
         };
         let second = Bond {
-            validator: Bytes::from_static(b"v\x01"),
+            validator: Bytes::from_static(b"v\x01").into(),
             stake: TokenAmount::new(BigInt::from(1) << 248).unwrap(),
         };
         let leaf = crypto::rust::hash::merkle::hash_leaf_tagged(
@@ -1635,22 +1633,22 @@ mod merkle_block_hash_tests {
         let mut a = empty_block();
         a.body.state.bonds = vec![
             Bond {
-                validator: v1.clone(),
+                validator: v1.clone().into(),
                 stake: 100.into(),
             },
             Bond {
-                validator: v2.clone(),
+                validator: v2.clone().into(),
                 stake: 200.into(),
             },
         ];
         let mut b = empty_block();
         b.body.state.bonds = vec![
             Bond {
-                validator: v2,
+                validator: v2.into(),
                 stake: 200.into(),
             },
             Bond {
-                validator: v1,
+                validator: v1.into(),
                 stake: 100.into(),
             },
         ];
@@ -2223,7 +2221,7 @@ mod merkle_block_hash_tests {
         b.body.state.pre_state_hash = Bytes::from(vec![5; 32]);
         b.body.state.post_state_hash = Bytes::from(vec![6; 32]);
         b.body.state.bonds = vec![Bond {
-            validator: Bytes::from(vec![7; 65]),
+            validator: Bytes::from(vec![7; 65]).into(),
             stake: 100.into(),
         }];
         b.body.state.block_number = 42;
@@ -2236,11 +2234,11 @@ mod merkle_block_hash_tests {
         b.body.merge_base = Bytes::from(vec![11; 32]);
         b.body.extra_bytes = Bytes::from(vec![12; 4]);
         b.body.system_deploys = vec![processed_system_deploy_slash(13)];
-        b.sender = Bytes::from(vec![14; 65]);
+        b.sender = Bytes::from(vec![14; 65]).into();
         b.seq_num = 7;
         b.extra_bytes = Bytes::from(vec![15; 4]);
         b.justifications = vec![Justification {
-            validator: Bytes::from(vec![16; 65]),
+            validator: Bytes::from(vec![16; 65]).into(),
             latest_block_hash: Bytes::from(vec![17; 32]),
         }];
         b
@@ -2422,10 +2420,10 @@ mod hash_block_tests {
 
         let mut body_extra_into_sender = block.clone();
         body_extra_into_sender.body.extra_bytes = Bytes::new();
-        body_extra_into_sender.sender = join(&block.body.extra_bytes, &block.sender);
+        body_extra_into_sender.sender = join(&block.body.extra_bytes, &block.sender).into();
 
         let mut sig_algorithm_into_sender = block.clone();
-        sig_algorithm_into_sender.sender = join(&block.sender, b"s");
+        sig_algorithm_into_sender.sender = join(&block.sender, b"s").into();
         sig_algorithm_into_sender.sig_algorithm = "ecp256k1".to_string();
 
         let mut shard_id_into_extra = block.clone();

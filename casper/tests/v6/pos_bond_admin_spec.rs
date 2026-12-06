@@ -124,7 +124,7 @@ fn block(number: i64, deploys: Vec<ProcessedDeploy>, proposer: &Party) -> BlockM
             v6: None,
         },
         justifications: vec![],
-        sender: proposer.pk.bytes.clone(),
+        sender: proposer.pk.bytes.clone().into(),
         seq_num: number as i32,
         sig: Bytes::new(),
         sig_algorithm: String::new(),
@@ -511,7 +511,7 @@ async fn a_slash_moves_the_offenders_bond_to_the_compute_wallet() {
         .unwrap();
 
     let mut first = block(0, vec![], &proposer);
-    first.sender = offender.bytes.clone();
+    first.sender = offender.bytes.clone().into();
     let mut second = first.clone();
     second.header.timestamp += 1;
     let mut evidence = models::rust::casper::protocol::casper_message::EquivocationEvidence {
@@ -539,7 +539,13 @@ async fn a_slash_moves_the_offenders_bond_to_the_compute_wallet() {
             vec![],
             vec![slash],
             data.clone(),
-            Some(invalid_blocks.clone()),
+            Some(
+                invalid_blocks
+                    .clone()
+                    .into_iter()
+                    .map(|(k, v)| (k, v.into()))
+                    .collect(),
+            ),
         )
         .await
         .expect("the slash runs");
@@ -561,7 +567,19 @@ async fn a_slash_moves_the_offenders_bond_to_the_compute_wallet() {
     );
 
     let replayed = rm
-        .replay_compute_state(&genesis, vec![], system, &data, Some(invalid_blocks), false)
+        .replay_compute_state(
+            &genesis,
+            vec![],
+            system,
+            &data,
+            Some(
+                invalid_blocks
+                    .into_iter()
+                    .map(|(k, v)| (k, v.into()))
+                    .collect(),
+            ),
+            false,
+        )
         .await
         .expect("the slash replays");
     assert_eq!(replayed, slashed);

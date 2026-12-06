@@ -14,7 +14,7 @@ use models::rust::casper::protocol::casper_message::{
     ApprovedBlock, ApprovedBlockCandidate, BlockApproval, BlockMessage, UnapprovedBlock,
 };
 use models::rust::casper::protocol::packet_type_tag::ToPacket;
-use prost::{bytes, Message};
+use prost::Message;
 use shared::rust::shared::f1r3fly_events::{F1r3flyEvent, F1r3flyEvents};
 use shared::rust::token_amount::TokenAmount;
 use tokio::time::sleep;
@@ -225,7 +225,7 @@ pub struct ApproveBlockProtocolImpl<T: TransportLayer + Send + Sync> {
     conf: Option<Arc<RPConf>>,
 
     // Derived fields
-    trusted_validators: HashSet<bytes::Bytes>,
+    trusted_validators: HashSet<models::rust::identifier::ValidatorId>,
     candidate: ApprovedBlockCandidate,
     candidate_hash: String,
     sig_data: Vec<u8>,

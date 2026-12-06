@@ -111,7 +111,7 @@ impl GenesisBuilder {
         let bonds: Vec<Bond> = bonds_map
             .into_iter()
             .map(|(public_key, stake)| Bond {
-                validator: public_key.bytes.clone(),
+                validator: public_key.bytes.clone().into(),
                 stake,
             })
             .collect();
@@ -147,7 +147,7 @@ impl GenesisBuilder {
             header,
             body,
             justifications: vec![],
-            sender: bytes::Bytes::new(),
+            sender: bytes::Bytes::new().into(),
             seq_num: 0,
             sig: bytes::Bytes::new(),
             sig_algorithm: "secp256k1".to_string(),

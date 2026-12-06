@@ -37,6 +37,7 @@ fn identity(node: &TestNode) -> Validator {
             .public_key
             .bytes,
     )
+    .into()
 }
 
 async fn propose(node: &mut TestNode) -> BlockMessage {

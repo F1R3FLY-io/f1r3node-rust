@@ -232,10 +232,8 @@ async fn run_validation_steps(
 
     // This node's identity for the owner-scoped buffer populate inside the
     // checkpoint recompute; observers pass None and buffer nothing.
-    let local_validator: Option<models::rust::validator::Validator> = this
-        .validator_id
-        .as_ref()
-        .map(|id| prost::bytes::Bytes::copy_from_slice(&id.public_key.bytes));
+    let local_validator: Option<models::rust::validator::Validator> =
+        this.validator_id.as_ref().map(|id| id.validator_id());
 
     // A second signed block at a held sequence number is an equivocation
     // whatever else is wrong with it, so it is judged before every check
@@ -507,7 +505,7 @@ async fn update_mergeable_cache_after_validation(
 
     let maybe_mergeable = this.runtime_manager.load_mergeable_channels(
         &block.body.state.post_state_hash,
-        block.sender.clone(),
+        block.sender.clone().into(),
         block.seq_num,
     );
 

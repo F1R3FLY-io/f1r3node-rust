@@ -28,7 +28,7 @@ impl SlashDeploy {
     /// The slash `pk` issues in its block at `seq_num`.
     pub fn new(evidence: EquivocationEvidence, pk: PublicKey, seq_num: i32) -> Self {
         let initial_rand = system_deploy_util::generate_slash_deploy_random_seed(
-            pk.bytes.clone(),
+            models::rust::identifier::validator_id(&pk),
             seq_num,
             &proto_util::commitment_hash(&evidence.first),
         );
@@ -135,7 +135,7 @@ mod tests {
         assert_eq!(
             deploy.initial_rand,
             system_deploy_util::generate_slash_deploy_random_seed(
-                pk.bytes.clone(),
+                pk.bytes.clone().into(),
                 42,
                 &proto_util::hash_block(&a)
             )
