@@ -9,8 +9,12 @@ pub const MAX_NESTING_DEPTH: usize = 128;
 pub const MAX_EVALUATION_DEPTH: usize = 2 * MAX_NESTING_DEPTH;
 
 /// Stack per nesting level of the costliest walk the generated code makes over
-/// a value: derived `Clone`, measured at about 3.7 KiB per level.
-const LIBRARY_WALK_BYTES_PER_LEVEL: usize = 4 * 1024;
+/// a value — derived `Clone`, `Drop`, and `PartialEq` for a nested `Par`.
+/// Release builds compact one level to about 4 KiB, debug builds spend about
+/// 17 KiB. The red zone has to cover [`MAX_EVALUATION_DEPTH`] levels of a
+/// walk that a deploy can force on us, so the constant is sized for the debug
+/// profile with margin for other targets.
+const LIBRARY_WALK_BYTES_PER_LEVEL: usize = 32 * 1024;
 
 /// Stack one level of the interpreter's own recursion uses before the next
 /// level checks again.
