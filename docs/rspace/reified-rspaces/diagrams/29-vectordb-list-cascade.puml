@@ -2,9 +2,11 @@
 ' 29 VectorDB list fires and LIST-CASCADE (LM-b, decision 66).
 '
 ' Source of Figure N15.3 in ../design.md (section N15). The figure restates
-' offer_vdb, list_offer, retire_members, finish_tail, run_tail,
-' first_cascade_target and lift_and_reoffer of
-' rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs, and
+' offer_vdb, finish_tail, run_tail, first_cascade_target and
+' lift_and_reoffer of
+' rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs, the step
+' QueryWindow::list_offer and the shared function retire_list_members of
+' rholang/src/rust/interpreter/spaces/disciplines/query.rs, and
 ' FireRounds::after_fire of rholang/src/rust/interpreter/reified/costs.rs
 ' (design v3 section 4.5, decisions 30, 43, 45, 49 and 66). It adds no new
 ' fact.

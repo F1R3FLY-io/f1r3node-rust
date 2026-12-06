@@ -40,7 +40,11 @@ The [decision register](decision-register.md) is normative, and the [design](des
 30. [Phase P7, step 4: the theory seam](#30-phase-p7-step-4-the-theory-seam)
 31. [Phase P7, step 5: rehydration and charging evidence](#31-phase-p7-step-5-rehydration-and-charging-evidence)
 32. [Phase P7, step 6: the N3 rows, the mutant controls and the full gate set](#32-phase-p7-step-6-the-n3-rows-the-mutant-controls-and-the-full-gate-set)
-33. [References](#references)
+33. [Phase P8: the spaces of user agents](#33-phase-p8-the-spaces-of-user-agents)
+34. [Phase P9: consensus integration](#34-phase-p9-consensus-integration)
+35. [Phase P10: the formal-verification closure, the documents, the examples and the benchmarks](#35-phase-p10-the-formal-verification-closure-the-documents-the-examples-and-the-benchmarks)
+36. [The kind seams work: packages KP-1 to KP-5](#36-the-kind-seams-work-packages-kp-1-to-kp-5)
+37. [References](#references)
 
 ## 1. Purpose and scope
 
@@ -1804,7 +1808,7 @@ A pure property and a property over the in-memory agent run 64 cases.
 A property that evaluates deploys on a Rholang runtime runs 16 cases.
 Every configuration fixes the seed `0x0E0D_2026_1005_4E71` and sets `failure_persistence: None`, and the runtime configuration limits the shrink to 64 iterations (`reified_p4_props.rs:165-190`).
 So a run has the same cases on every host, and it writes nothing to the source tree.
-Retired by [decision 90](decision-register.md#decision-90): the 3 properties of `rholang/tests/reified_legacy_charges.rs` (section [11.14](#1114-legacy-charges-of-decision-45)) are comments now.
+Retired by [decision 90](decision-register.md#decision-90): the commit history holds the 3 properties of `rholang/tests/reified_legacy_charges.rs` (section [11.14](#1114-legacy-charges-of-decision-45)), and the file has no test now.
 
 *Table 40. The 81 properties of phase P4 in the invariant map.*
 
@@ -3557,10 +3561,13 @@ L(Q, R) = (e_1, \dots, e_m), \qquad m = \min\bigl(k, \lvert E(Q, R) \rvert\bigr)
 
 A list waiter $`W`$ parks with its query when its list is empty, or when its pattern or its guard refuses the list.
 OFFER-VDB fires $`W`$ with an incoming record $`x`$ when $`x \in L(W, R \cup \{x\})`$, and the pattern and the guard admit that list.
-The fire is one COMM over `[D]` with $`x`$ (`list_offer`, `vectordb.rs:1195-1211`).
-Each other member of the list that is not persistent leaves through a `K_retire` COMM (`retire_members`, `vectordb.rs:1225-1263`).
+The fire is one COMM over `[D]` with $`x`$ (the default body of the step `QueryWindow::list_offer`, `query.rs:255-272`).
+Each other member of the list that is not persistent leaves through a `K_retire` COMM (`retire_list_members`, `query.rs:460-498`).
 A removal can also make a parked list waiter fireable (CE-2 of the arbitration).
 So after each removal, LIST-CASCADE lifts the first member of the list of the first such waiter and offers it again (`run_tail`, `vectordb.rs:2990-3031`).
+
+Changed by [decision 138](decision-register.md#decision-138) and [decision 148](decision-register.md#decision-148): shared code of `query.rs` holds the offer and the retire of a list now.
+Before, both were functions of `vectordb.rs`, with the names `list_offer` and `retire_members`.
 
 A single-mode waiter needs no cascade.
 The eligibility of a record does not depend on the other records, so a removal never exposes a single-mode waiter without a guard.
@@ -3576,11 +3583,14 @@ A second send keeps its record bytes, so it keeps its embedding and its id.
 
 ### 15.4 The join engine
 
-`JoinWindow::Similarity` is the window shape of the VectorDB discipline.
-Each position on a VectorDB collection sees its own eligible records in its own selection order (`similarity_bind`, `join.rs:5016-5098`).
+`JoinWindow::Query` is the window shape of the VectorDB discipline.
+Each position on a VectorDB collection sees its own eligible records in its own selection order (`query_bind`, `join.rs:5025-5108`).
 The engine has its own list paths: OFFER-LIST (`join.rs:5657-5691`), RECEIVE-LIST (`join.rs:6584-6759`) and the list cascade (`join.rs:7128-7175`, `7291-7442`).
 A join with a list-mode bind fails with `ListModeInJoin` before any staging (`join.rs:416`).
-A PathMap space has no VectorDB family, so the PathMap source fails closed on the similarity window.
+A PathMap space has no VectorDB family, so the PathMap source fails closed on the [query window](glossary.md#query-window).
+
+Changed by [decision 138](decision-register.md#decision-138): before, the window had the name `JoinWindow::Similarity`, and its search had the name `similarity_bind`.
+The join engine now calls the steps of the trait `QueryWindow`, so it names no space kind (section [36](#36-the-kind-seams-work-packages-kp-1-to-kp-5)).
 
 ### 15.5 Tests
 
@@ -4120,6 +4130,11 @@ Merge 2 of `feature/cost-accounted-rho` (`702496775`) makes these changes to Tab
 - Added by [decision 89](decision-register.md#decision-89): `vectordb_record_room_bounds_embed_replies` and `vectordb_record_room_bounds_ann_replies` check `EXT_OUTPUT_TOO_LARGE`. `vectordb_replay_rejects_a_call_without_its_record` checks that native replay rejects a call without its record.
 - Added by [decision 104](decision-register.md#decision-104) and [decision 116](decision-register.md#decision-116): the unit test `vectordb_replay_delivers_the_record_without_a_check` delivers a record with no check of the call. It rejects an empty record and each forged record of the base review with `BugFoundError`.
 
+Changed by [decision 147](decision-register.md#decision-147): `vectordb_replay_rejects_a_call_without_its_record` accepts two verdicts of native replay.
+The verdict is "native replay has incomplete operations" when play recorded the receive of the reply first.
+It is "native replay stalled" when racing play recorded the reply first, and the stall rule of DR-132 ends the wait.
+Each verdict rejects the block, and section [36.3](#363-a-gate-finding-the-two-verdicts-of-the-embed-replay-test) gives the measured runs.
+
 ### 18.6 Negative controls
 
 The harness `scripts/verify-reified/vectordb-services-mutants.py` applies each mutant and restores the source files after it.
@@ -4243,7 +4258,7 @@ When other batches come between the two publications, the mirror can hold a remo
 The ids of `ann` are only hints, and `ids=` selects no record that consensus state does not hold (Section 18.1).
 
 Retired by [decision 98](decision-register.md#decision-98): the runtime holds no mirror journal.
-The journal, the two settle lines of Table 115 and the journal clear of `begin_evaluation_scope` are comments now.
+The commit history holds the journal, the two settle lines of Table 115 and the journal clear of `begin_evaluation_scope`.
 Native replay publishes nothing, so a node never publishes a batch twice.
 
 Changed by [decision 98](decision-register.md#decision-98): `ReifiedRuntime::run_op` publishes the batch of a commit in play, before it releases the stripes (`rholang/src/rust/interpreter/reified/runtime.rs:285-311`).
@@ -4383,7 +4398,7 @@ All 23 mutants fail tests, and the harness restores the files.
 - `non-finite-mirrored`: no record of the native suite has an element outside the `f32` range.
 
 Retired by [decision 98](decision-register.md#decision-98): `publish-with-errors`, `publish-on-err`, `no-play-settle`, `no-replay-settle`, `begin-scope-keeps-journal`, `journal-not-appended` and `journal-first-write-wins`.
-Each of them changes the journal or its settle, which are comments now.
+Each of them changes the journal or its settle, and the commit history holds both.
 Retired by [decision 114](decision-register.md#decision-114): `failed-batch-not-dirty` and `full-queue-not-dirty`, because the writer keeps no dirty marks.
 The harness keeps each retired mutant as a comment with its note.
 
@@ -4413,7 +4428,7 @@ It reads Casper state only through read-only calls, and it writes only the Chrom
 The step also pins the ChromaDB image, passes its environment to the nodes, and adds the live leg against a real server.
 
 Retired by [decision 114](decision-register.md#decision-114): the mirror follows the oracle mode of File I/O, so nothing repairs it.
-The reconciler, the channel registry, the watermark and the dirty marks are comments now.
+The commit history holds the channel registry, the watermark and the dirty marks.
 The file `rholang/src/rust/interpreter/reified/mirror_reconciler.rs` stays, and its module line is a comment, so nothing of it compiles ([decision 120](decision-register.md#decision-120)).
 The docker pin, the environment of the nodes and the live leg stay.
 
@@ -4547,8 +4562,8 @@ The live suite compiles only with the `chromadb` feature, and it fails when `CHR
 `scripts/verify-reified/chroma-live.sh` starts a disposable server of the pinned image, gives each run a new database, and keeps the model cache under `target/`.
 
 Retired by [decision 114](decision-register.md#decision-114): the six tests of `mirror_reconciler.rs` do not compile, because its module line is a comment.
-The three registry and dirty-mark tests of `vectordb_services.rs` are comments with notes.
-The four reconciler tests of the suite and `ChainState` of `rholang/tests/support/native.rs` are comments too.
+The commit history holds the three registry and dirty-mark tests of `vectordb_services.rs`.
+It holds the four reconciler tests of the suite and `ChainState` of `rholang/tests/support/native.rs` too.
 `chroma_live_publish` replaces `chroma_live_publish_and_reconcile`: a native deploy publishes its records to the server through the writer.
 The live leg runs `chroma_live_mirror_calls`, `chroma_live_publish` and `chroma_live_sbert_embedder`.
 
@@ -4578,7 +4593,7 @@ All 34 mutants fail tests, the 23 mutants of step 7b among them, and the harness
 The ChromaDB backend runs only in the live leg, so no mutant of the harness changes it.
 Table 136 of section 24.5 gives the run of step 8d, with the properties of that step.
 
-Retired by [decision 114](decision-register.md#decision-114): the 11 mutants of Table 122 change the channel registry or the reconciler, which are comments now.
+Retired by [decision 114](decision-register.md#decision-114): the 11 mutants of Table 122 change the channel registry or the reconciler, and no compiled code holds either now.
 The harness keeps them as comments with a note.
 Table 136a of section 24.5 gives the run of the 17 mirror mutants that remain.
 
@@ -5710,7 +5725,7 @@ The factory process takes the model from the budget of its runtime (`ReifiedRunt
 `FactoryConstructor::validate` is the native form, which every new deploy uses ([decision 69](decision-register.md#decision-69)).
 
 Changed by [decision 90](decision-register.md#decision-90) (C6, step D): spaces run only in native execution, so gate 3 reads no execution model.
-`FactoryConstructor::validate` runs the gates (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:74-123`), and `validate_in`, `Execution`, `ReifiedRuntime::execution` and `QualifierUnavailable` stay commented out.
+`FactoryConstructor::validate` runs the gates (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:74-124`), and the commit history holds `validate_in`, `Execution`, `ReifiedRuntime::execution` and `QualifierUnavailable`.
 The factory process calls `ReifiedRuntime::ensure_available` before the gates, so a call outside native execution fails with `RuntimeUnavailable` (`rholang/src/rust/interpreter/reified/factory.rs:76-117`).
 
 ### 28.2 The send rule
@@ -6203,6 +6218,11 @@ Block 1 of a family leaves records on `a` and a waiter on `b`.
 It stores the handle and both names on a public channel.
 Block 2 calls `config`, takes a record, fires the stored waiter, and stores a record.
 The families are a queue, a set, a priority queue, a VectorDB space and a PathMap space.
+
+Changed by [decision 146](decision-register.md#decision-146): the module holds no table `STORED_FAMILIES` now.
+A [kind profile](glossary.md#kind-profile) composes the texts of a family from the row of its store and the row of its discipline.
+`Profiles::stored` gives the same five stored families from the rows (`family_programs.rs:594-626`), and `KindProfile::program` gives the family program of a profile.
+Section [36.4](#364-the-kind-kit) describes the profiles and the checks that read them.
 
 ### 31.3 The residue check reads every map of the hot store
 
@@ -8837,7 +8857,7 @@ The fix makes both mutants start at the signature `pub fn is_recorded_process(bo
 `embed-not-recorded` removes the comparison with `EMBED_BODY_REF`, and `ann-not-recorded` removes the comparison with `ANN_BODY_REF`.
 The function also accepts the recorded processes of the registered kinds through `kind_processes()`, and both mutants keep that line.
 
-The library registers one kind, `VECTORDB_KIND`, with no process, and only the test plugin `rholang/tests/reified_kind_plugin.rs` registers processes.
+The library registers one kind, `VECTORDB_KIND`, with no process, and only the test kinds of `rholang/tests/reified_kind_plugin.rs` and `rholang/tests/reified_query_kind_plugin.rs` register processes.
 So each mutant removes a process from the set that native execution reads.
 It is not an equivalent mutant, which changes the code but not its behavior, so that no test can detect it.
 In the second job, `embed-not-recorded` fails 7 tests and `ann-not-recorded` fails 6 tests, the same tests as in Table 136a.
@@ -8866,7 +8886,7 @@ check(the harnesses):
 
 The first check found 65 live mutants and 1 stale mutant, `vector-not-packed` of `vector-ops-mutants.py`.
 Decision 127 made `packs_arguments` a function that is not `const`.
-The old text of the mutant matched only the comment that keeps the text from before.
+The old text of the mutant matched only the comment that kept the text from before.
 The fix names the new signature (section 17.4), and the second check found 66 live mutants and no stale mutant.
 
 #### 35.8.3 The guard of the tree
@@ -9094,7 +9114,7 @@ A later round of the ledger also replaces the lazy channel of `rank("all")` with
 | Defect | Legacy behavior | Resolution | Gate |
 |---|---|---|---|
 | D1 | A random UUID as the id of a new space, so a replay derived another id | [I-19](decision-register.md#i-19): the factory derives the space id from the random state of the call, under the namespace tag of [decision 7](decision-register.md#decision-7) (rules SM-1 and DT-2). `derive_space_id` (`rholang/src/rust/interpreter/spaces/types/id.rs:13`) computes it. | `space_id_is_the_space_id_purpose_draw_of_the_call` (`rholang/src/rust/interpreter/spaces/types/id.rs:33`)<br>`n1_parked_wake_across_deploys_replay_equal` (`rholang/tests/reified_n1_replay.rs:164`)<br>The token `Uuid`<br>`UuidUnsafe.cfg` refutes exactly `ReplayPrefixEqual` (`CheckpointReplay.tla:1011`) |
-| D2 | A UUID name and an empty random state for each lazy result channel | Deleted: no lazy result channel exists. A list query binds one value, the list of its records (rule VD-6). `list_data` (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:874`) keeps the random state of one member and merges the random states of more members in delivery order. | `rspace_list_random_state_zero_one_and_two_members` (`rholang/tests/reified_vectordb.rs:3514`)<br>`n1_k_comm_replay_equal` (`rholang/tests/reified_n1_replay.rs:264`)<br>`space_native_vectordb_replay_equal` (`rholang/tests/reified_native_spaces.rs:1311`)<br>The token `Uuid` |
+| D2 | A UUID name and an empty random state for each lazy result channel | Deleted: no lazy result channel exists. A list query binds one value, the list of its records (rule VD-6). The shared function `list_data` (`rholang/src/rust/interpreter/spaces/disciplines/query.rs:555`) keeps the random state of one member and merges the random states of more members in delivery order. The VectorDB discipline calls it (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:890`). | `rspace_list_random_state_zero_one_and_two_members` (`rholang/tests/reified_vectordb.rs:3514`)<br>`n1_k_comm_replay_equal` (`rholang/tests/reified_n1_replay.rs:264`)<br>`space_native_vectordb_replay_equal` (`rholang/tests/reified_native_spaces.rs:1261`)<br>The token `Uuid` |
 | D3 | `Produce::default()` events on three produce-match paths, and space state outside the block hash | The spaces keep their records in the host RSpace ([I-1](decision-register.md#i-1), [decision 19](decision-register.md#decision-19)), so the block hash covers the space state. A space transaction makes the observer calls and the events of the equivalent host program ([M-3](decision-register.md#m-3), rule DT-6). Every produce identity comes from `Produce::create`. | `commit_trace_eq_host` (`EventCorrelation.v:5518`)<br>`coverage_commit` (`EventCorrelation.v:8088`)<br>`two_block_replay_preserves_roots` (`EventCorrelation.v:8227`)<br>`space_event_coverage_debug_assert` (`rholang/tests/reified_cross_block_merge.rs:1081`)<br>`space_determinism_merge_trace_roots_are_pinned` (`rholang/tests/reified_cross_block_merge.rs:1048`)<br>The token `Produce::default()` |
 | D4 | A VectorDB clone that stored its records again in HashMap order and did not reset `next_id` | Deleted: the VectorDB records live in the host RSpace, with their metadata in the envelope of [M-2](decision-register.md#m-2). A record id is the hash of its source produce (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:38`), and no `next_id` exists. A soft revert gives back the hot store of the soft checkpoint. | `soft_revert_after_prefix_failure` (`Checkpoint.v:1297`)<br>`prop_soft_revert_restores_the_parent` (`rspace++/tests/reified_checkpoint_props.rs:406`)<br>`space_vector_discipline_restart_keeps_values_ties_and_order` (`rholang/tests/reified_vectordb.rs:3229`) |
 | D5 | Unordered iteration in the PathMap candidates, the checkpoint hash, the visits of `find_and_remove` and the NaN ties of `max_by` | Rule DT-1 names the order of every choice. A head-only collection orders its entries by their order and their bytes, and a PathMap receive visits the paths in key order (rule PS-5). A bag, a set and a VectorDB pick at random in play, and replay follows the recorded pick ([decision 102](decision-register.md#decision-102), [decision 124](decision-register.md#decision-124)). The trait member `Discipline::RANDOM_PICKS` (`rholang/src/rust/interpreter/spaces/generic.rs:941`) marks these kinds. The checkpoint root does not depend on the order of the records, and a VectorDB space refuses a NaN with `NonFiniteValue`. | `checkpoint_root_order_independent` (`Checkpoint.v:1116`)<br>`prop_permuted_parents_share_roots` (`rspace++/tests/reified_checkpoint_props.rs:398`)<br>`candidate_order_total` (`PathMapPrefix.v:1016`)<br>`prop_candidates_cover_the_prefix_in_key_order` (`rholang/src/rust/interpreter/spaces/pathmap/delivery.rs:1036`)<br>`space_pick_helpers_put_the_named_candidates_first_in_replay` (`rholang/src/rust/interpreter/spaces/generic.rs:10627`)<br>`selection_total_order` (`Similarity.v:1169`)<br>`space_vectordb_errors_have_their_codes` (`rholang/tests/reified_vectordb.rs:910`) |
@@ -9102,7 +9122,7 @@ A later round of the ledger also replaces the lazy channel of `rank("all")` with
 | D7 | `use_blocks`, hyperparams and pattern modifiers that the sorters cloned but did not score or sort | [Decision 112](decision-register.md#decision-112) carries the syntax in protobuf fields instead of the marker tuples of [decision 18](decision-register.md#decision-18). The sorter scores and sorts each field with `USE_BLOCK`, `SEND_PARAMS`, `QUERY_SPEC` and `SPACE_ANNOTATION` (`models/src/rust/rholang/sorter/score_tree.rs:352-358`). The named params have one canonical order. | `sorter_canonical_forms_match_the_golden_fixture` (`models/tests/sorter_canonical_golden.rs:825`), with the rows `send/params`, `bind/query-spec`, `new/space-types` and `par/use-blocks`<br>`canon_map_permutation_invariant` (`SyntaxFields.v:826`)<br>`named_params_canonical` (`SyntaxFields.v:1089`) |
 | D8 | A seq guard that checked a claim and then inserted it, and a racy `fetch_add` and `store` at the wrap of a cyclic array | Seq: each channel of a seq space has one claim ([decision 73](decision-register.md#decision-73)). An operation may use the channel only when the last use is in its causal history (rule QF-15, [decision 91](decision-register.md#decision-91)). It stores its claims only after its commit (rule QF-17). `SeqClaims` (`rholang/src/rust/interpreter/spaces/ephemeral.rs:313`) holds the claims. Array: the allocator record holds the next index, and one allocation is one job over its lock keys (rules AL-1 and AL-2). Two branches that allocate from one space consume one produce of the record, so a merge never gives one index to both (rule AL-5). The trait member `OuterStore::allocate` (`rholang/src/rust/interpreter/spaces/generic.rs:794`) stages each allocation. | `SeqGuardToctouUnsafe.cfg` refutes exactly `SeqCausalChain` (`SpaceCoordination.tla:450`)<br>`prop_seq_claim_causal_chain` (`rholang/tests/reified_seq.rs:541`)<br>`loom_seq_guard` (`rholang/tests/loom_reified.rs:598`)<br>`LazyAllocatorUnsafe.cfg` refutes exactly `NoDuplicateIndex` (`CounterConflict.tla:343`)<br>`space_array_cyclic_allocator_identities_unique` (`rholang/tests/reified_array_vector.rs:569`)<br>`space_allocator_cyclic_array_wraps_modulo_its_size` (`rholang/src/rust/interpreter/spaces/allocator.rs:327`) |
 | D9 | `try_lock().unwrap()` on the space mutexes, which panicked under contention | A space transaction waits for its locks in two phases, and it takes each phase in one sorted call ([decision 94](decision-register.md#decision-94)). It never tries a lock, so contention makes it wait. No `try_lock` remains in `reduce.rs`, the Reified sources or the substrate. | `NoDeadlock` (`JoinScopeLock.tla:486`), which `PhaseBSplitUnsafe.cfg` and `PhaseAAfterPhaseBUnsafe.cfg` refute<br>`loom_space_routing` (`rholang/tests/loom_reified.rs:343`)<br>The token `.unwrap()`, with the key `allowed_expect`, which allows only a lock `expect` |
-| D10 | A matrix path that fired the first continuation and not the matched one, removed a waiter by pattern equality, and scored by cosine only | [I-9](decision-register.md#i-9): no matrix path exists, and the kernels are sequential. The driver and the join engine call the same trait methods `Discipline::eligible` and `Discipline::list_selection`, which `VectorDbDiscipline` implements (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:357`, `383`). An offer fires the first waiter in pick order whose own query admits the datum and whose pattern binds it (`first_offer_target`, `rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1603`). A fire removes the byte-equal waiter (`remove_continuation`, `rspace++/src/rspace/space_store_handle.rs:1917`). | `waiter_removal_by_record_identity` (`ContinuationCollection.v:273`)<br>`pattern_equality_removal_can_remove_another_waiter` (`ContinuationCollection.v:289`), the counterexample of the legacy removal<br>`vdb_no_pending_match` (`VectorDbDiscipline.v:662`)<br>`prop_bag_waiter_removal_by_record_identity` (`rholang/tests/reified_bag.rs:2965`)<br>`prop_vectordb_no_pending_match` (`rholang/tests/reified_vectordb.rs:2327`), on the driver and on the join engine<br>`space_similarity_topk_reference_cases_through_the_space` (`rholang/tests/reified_vectordb.rs:3082`) |
+| D10 | A matrix path that fired the first continuation and not the matched one, removed a waiter by pattern equality, and scored by cosine only | [I-9](decision-register.md#i-9): no matrix path exists, and the kernels are sequential. The driver and the join engine run the same functions `eligible` and `list_selection` of the VectorDB discipline. The join engine calls them through the steps `QueryWindow::eligible` and `QueryWindow::list_selection` (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:481`, `507`). An offer fires the first waiter in pick order whose own query admits the datum and whose pattern binds it (`first_offer_target`, `rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1527`). A fire removes the byte-equal waiter (`remove_continuation`, `rspace++/src/rspace/space_store_handle.rs:1917`). | `waiter_removal_by_record_identity` (`ContinuationCollection.v:273`)<br>`pattern_equality_removal_can_remove_another_waiter` (`ContinuationCollection.v:289`), the counterexample of the legacy removal<br>`vdb_no_pending_match` (`VectorDbDiscipline.v:662`)<br>`prop_bag_waiter_removal_by_record_identity` (`rholang/tests/reified_bag.rs:2965`)<br>`prop_vectordb_no_pending_match` (`rholang/tests/reified_vectordb.rs:2327`), on the driver and on the join engine<br>`space_similarity_topk_reference_cases_through_the_space` (`rholang/tests/reified_vectordb.rs:3082`) |
 | D11 | A checkpoint that dropped the persist flags (`(a, false)`), the installs and the log | The spaces keep their records in the host RSpace, and the host checkpoints do not change ([I-1](decision-register.md#i-1), [I-4](decision-register.md#i-4)). A reset gives back every record of the checkpoint with its persist flag. The rig accepts exactly the log of play and reproduces play. | `checkpoint_restore_preserves_persist` (`Checkpoint.v:998`), whose headline note says that D11 cannot occur<br>`checkpoint_reset_restores_store` (`Checkpoint.v:926`)<br>`rig_and_reset_replays_the_log` (`Checkpoint.v:1187`)<br>`prop_checkpoint_keeps_persistent_data` (`rspace++/tests/reified_checkpoint_props.rs:391`) |
 | D12 | A dead parallel `SpaceRegistry` that read `SystemTime::now`, a charging agent and a phlogiston meter beside the interpreter costs, and an always-on VectorDB feature flag | Registry: not ported. The test-port ledger retargets or drops every row of the registry, the charging agent and the phlogiston meter. Gas: the phlo of a space operation comes only from the observer calls of its staged produces, consumes and COMMs ([M-3](decision-register.md#m-3), rule DT-4). [Decision 89](decision-register.md#decision-89) removed the host-work metering of the spaces, and [decision 90](decision-register.md#decision-90) deleted the legacy charges of Option P. Flag: the VectorDB space type exists in every build, and only `embed` and `ann` need the feature `chromadb` ([decision 113](decision-register.md#decision-113)). | `prop_bag_observer_calls_equal_host` (`rholang/tests/reified_bag.rs:2831`)<br>`queue_parity_fifo_and_peek_restore` (`rholang/tests/reified_queue_parity.rs:567`)<br>`p6_processes_have_the_table_values` (`rholang/src/rust/interpreter/reified/system_channels.rs:783`)<br>`check-test-port-ledger.py` |
 | D13a | Stale comments and documents | The tokens `TODO`, `FIXME`, `todo!` and `unimplemented!` fail in a phase source. The rules `link`, `rocq-cite` and `rust-cite` of `doc_lint.py` fail on a stale link or citation in the campaign documents. The leaf `rrs-final-claims-audit` audited the claims once (decision 131). | The four tokens<br>`link` (`scripts/verify-reified/doc_lint.py:171`), `rocq-cite` (`scripts/verify-reified/doc_lint.py:186`) and `rust-cite` (`scripts/verify-reified/doc_lint.py:187`)<br>No rule checks a claim in prose |
@@ -9121,6 +9141,708 @@ Design v2 planned the rule `stale-claim` for this purpose, but the claims gate i
 The registry part of D12 also rests on a document checker, `check-test-port-ledger.py`.
 D13b, D13c and D13d have code gates only, so no rule stops a document that advertises `ttl`, `rank("all")` or `sim("boost")` again.
 
+## 36. The kind seams work: packages KP-1 to KP-5
+
+The kind seams work lets a new [space kind](glossary.md#space-kind) plug into the node without an edit of a shared layer.
+A seam is a place where a space kind gives its own behavior: a trait item or a row of the registry.
+The work follows the kind seams plan [[KSPLAN](decision-register.md#ref-ksplan)], and [decisions 138 to 152](decision-register.md#decision-138) record the answers of the user.
+The register entry [Labels of decisions 138 to 152](decision-register.md#terms-used-in-this-register) defines the labels KP and KR of this section.
+
+This section holds the evidence of the packages KP-1 to KP-5, and of the two commits of decisions 149 and 152.
+Three documents describe the result, and this section links them and does not repeat them:
+
+- The [specification](specification.md#12-space-kinds) states the rules of a space kind in its section 12. Table 9 of its [section 7](specification.md#7-conformance) maps each rule to its tests.
+- The [design](design.md#n21-the-seams-of-a-space-kind) describes the seams in its section N21.
+- The [kind author guide](kind-author-guide.md) builds two kinds that a test registers, and it explains each seam with their code.
+
+No formal model states a rule of a space kind ([decision 144](decision-register.md#decision-144)).
+So this section has no [headline](glossary.md#headline) and no model run.
+Its evidence is a parse-tree proof, the gates of the code packages, and the new tests.
+Each measured count comes from a note of the [pgmcp](glossary.md#pgmcp) tracker or from the message of a commit, and each sub-section names its sources.
+Package KP-6 writes the documents, and package KP-7 updates the pins and runs the final verification one time ([decision 146](decision-register.md#decision-146)).
+This section holds no result of package KP-7.
+
+Table 263 lists the packages with their commits.
+Each commit is on the branch `feature/reified-rspaces`, after the commit `df25662c3` of the closed campaign ([decision 139](decision-register.md#decision-139)).
+The table has the order of the commits, so package KP-4 comes before package KP-3.
+
+*Table 263. The packages of the kind seams work and their commits.*
+
+| Package | Content | Decisions | Commit | Changed files |
+|---|---|---|---|---|
+| KP-1a | The removal of the retired comment text of the Rust files | [141](decision-register.md#decision-141), [143](decision-register.md#decision-143) | `7cd704a65` | 167 |
+| KP-1b | The shift of the Rust line citations in the documents and in the formal files, and the correction of 11 sentences | [141](decision-register.md#decision-141), [144](decision-register.md#decision-144) | `bd1fa7f33` | 48 |
+| KP-2 | The [commit capture](glossary.md#commit-capture) and the [commit effect](glossary.md#commit-effect), in place of the mirror fields of shared code | [138](decision-register.md#decision-138) | `284405983` | 10 |
+| KP-4 | The registry seams of a kind: the derived URN, the alias, the [kind handler](glossary.md#kind-handler), the [param rule](glossary.md#param-rule), the [creation rule](glossary.md#creation-rule), the config entries and the [kind prelude](glossary.md#kind-prelude) | [145](decision-register.md#decision-145) | `d4cdbcb3a` | 15 |
+| KP-3 | The trait `QueryWindow` of the [query window](glossary.md#query-window), and the [engine route](glossary.md#engine-route) | [138](decision-register.md#decision-138), [142](decision-register.md#decision-142) | `a9d05378b` | 20 |
+| KP-5a | The [kind kit](glossary.md#kind-kit) and the [kind profiles](glossary.md#kind-profile) | [146](decision-register.md#decision-146) | `27f389cd1` | 17 |
+| A test change | The embed replay test accepts both fail-closed verdicts of native replay | [147](decision-register.md#decision-147) | `e468cada4` | 1 |
+| KP-5b | The proof kind, a test kind that selects records by a query of its own | [138](decision-register.md#decision-138) | `8c0b4ec0e` | 2 |
+| KP-5c | The engine read of each query of a join, the shared list value, and two default steps of the query window | [148](decision-register.md#decision-148) | `cdca703d2` | 5 |
+| A comment line | The commented module line `mod space_replay;` of `rspace++/src/rspace/replay_rspace.rs`, which the removal of package KP-1a took | [141](decision-register.md#decision-141) | `966811367` | 1 |
+| Doc comments | The four doc comments of `spaces/join.rs` and `spaces/disciplines/query.rs` that did not agree with the code | [149](decision-register.md#decision-149) | `c1fad2499` | 2 |
+| Tests | The tests of five fail-closed facts of the kind seams | [152](decision-register.md#decision-152) | `4db76675f` | 4 |
+
+Figure V4 shows the work as one flow, in the order of the commits of Table 263.
+It gives the edits of each package, the evidence of each edit, the gates and the commits.
+A split of the flow shows edits or checks that do not depend on each other.
+
+![Activity diagram from the top to the bottom, in the order of the commits. Package KP-1a removes the retired comment text of 167 Rust files in five steps. A parse-tree check after each step, the format check and a cargo check are its evidence, and the commit 7cd704a65 holds it. Package KP-1b shifts the Rust line citations of 15 documents, 1 JSON file, 20 Rocq files and 12 TLA+ modules. Its evidence is that 32 formal files equal their earlier text outside their comments and that 48 checker commands exit with 0. The commit bd1fa7f33 holds it. Gate A serves the packages KP-2 and KP-4, which do not depend on each other. The gate runs the format check, 597 library tests, 6 test binaries, the tests of models and the chromadb leg. The commits 284405983 and d4cdbcb3a follow. Gate B serves package KP-3 with the format check, 582 library tests, 7 test binaries with 151 tests and the chromadb leg. It finds that the embed replay test has two valid verdicts, and the commit a9d05378b follows. Gate C serves package KP-5a, the test change of decision 147 and package KP-5b. The evidence of package KP-5a is a text equality test with 3,234 comparisons and a scratch run over the 32 built-in families. In the scratch run 17 of 290 checks fail, three fixes follow, and the permanent test then passes each of its runs. Package KP-5b adds the proof kind with 18 tests, and 20 repeated runs of the two plug-in binaries pass their 23 tests. After the test change, the embed replay test alone passes 100 of 100 runs, also on one CPU core. Gate C runs the format check, 18 test binaries with 327 tests and the chromadb leg. The commits 27f389cd1, e468cada4 and 8c0b4ec0e follow. Package KP-5c has a red run on the engine of the commit 8c0b4ec0e, where 2 tests fail. A green run on the changed engine passes both tests. Its gate runs the format check, 582 library tests, 28 test binaries with 684 tests and the chromadb leg, and the commit cdca703d2 follows. The commit 966811367 puts one commented module line back, and the tree hash of its file equals the hash at the parent commit. The commit c1fad2499 corrects four doc comments, and the parse trees differ only in the text of 15 doc comment lines. The commit 4db76675f adds seven tests of five fail-closed facts in four files. The format check and 491 library tests pass. The two plug-in binaries pass 6 and 21 tests, also in 20 repeated runs and in 10 runs on one CPU core. The packages KP-6 and KP-7 follow, and the figure holds no result of them.](diagrams/60-kind-seams-evidence.svg)
+
+*Figure V4. Source: [diagrams/60-kind-seams-evidence.puml](diagrams/60-kind-seams-evidence.puml), rendered by [diagrams/render.sh](diagrams/render.sh).*
+
+### 36.1 Package KP-1: the parse-tree proof of the removal
+
+Package KP-1a removes the retired text of the Rust files ([decision 141](decision-register.md#decision-141), [decision 143](decision-register.md#decision-143)).
+Retired text is a comment that holds earlier text: the text before a change, or an item that the campaign removed or turned off.
+The commit `7cd704a65` deletes 34,007 lines in 167 Rust files and inserts 119 lines.
+A removal of this size must change no code, and a build that passes does not prove that.
+A build also passes when a removed line was live code that no other code needs.
+So the proof compares the parse tree of each file before and after the removal.
+
+A parse tree is the tree that the Rust parser builds from the text of one file.
+The command `rustc -Zunpretty=ast-tree` prints the tree, with the source position of each node.
+The printed tree holds each item, each expression, each literal and each doc comment of the file.
+A doc comment starts with `///` or `//!`, and the parser keeps it as an attribute.
+The printed tree holds no plain comment.
+So a change of plain comments alone leaves the printed tree equal, when the check removes the source positions.
+
+Let $`T(f, c)`$ be the printed tree of the file $`f`$ at the state $`c`$ of the repository, without its source positions.
+Let $`H`$ be the hash function SHA-256.
+The file $`f`$ keeps its code from the parent commit $`p`$ to the state $`s`$ when this equation holds:
+
+```math
+H(T(f, s)) = H(T(f, p))
+```
+
+Equal hashes show equal trees, because a collision of SHA-256 is not a practical risk.
+A file with unequal hashes does not fail at once: the check then reads the difference of its two trees.
+
+A local tool of the development host computes the hashes, and the repository does not hold the tool.
+So the algorithm below defines the check.
+It has the literate form of Knuth [[Knu84](#ref-knu84)]: an outline names its steps in angle brackets, and the text then defines each step.
+
+```text
+PARSE-TREE-CHECK(files, s, p):            ▷ s is a state of the tree, p is the parent commit
+    for each Rust file f of files:
+        if ⟨The tree hash of f at the state s⟩ = ⟨The tree hash of f at the state p⟩:
+            verdict(f) ← EQUAL
+        else:
+            verdict(f) ← ⟨Read the difference of the two trees of f⟩
+    pass when no file has the verdict CODE
+```
+
+⟨The tree hash of f at the state c⟩.
+The parser reads one file alone, so the step needs no build of the workspace.
+The toolchain is the pinned toolchain of the repository, `nightly-2026-02-09`.
+
+```text
+    text ← the text of f at the state c
+    tree ← the output of rustc -Zunpretty=ast-tree --edition 2021 --crate-type lib for text
+    tree ← tree without the source position of each node
+    return SHA-256(tree)
+```
+
+⟨Read the difference of the two trees of f⟩.
+A reader compares the two printed trees line by line.
+Only two classes of difference are not a change of code.
+
+```text
+    d ← the lines that differ between T(f, s) and T(f, p)
+    if each line of d is a doc string that the step rewrote on purpose:
+        return DOC-STRING
+    if each line of d is a layout form of rustfmt:
+        return LAYOUT
+    return CODE
+```
+
+The check ran after each step of the removal, with the parent commit `df25662c3` as $`p`$.
+Table 264 lists the steps and the result of each check.
+
+*Table 264. The steps of the removal and the results of the parse-tree check.*
+
+| Step | Change | Result |
+|---|---|---|
+| 1 | The removal tool takes the planned comment lines out of 167 files. | Each file equals its text at the parent commit without the planned lines, byte for byte. Each of the 167 tree hashes equals the hash at the parent commit. |
+| 2 | Hand edits correct the kept comments that pointed at removed text, in 15 files: 39 lines out and 22 lines in. They remove 8 inline quotes of earlier text, remove or rewrite 12 stale sentences, and take the clause "The text before:" out of 3 doc comments. | 166 files keep their hash. `rholang/src/rust/interpreter/reified/system_channels.rs` differs in exactly 3 doc strings, each by the removed clause. |
+| 3 | `cargo fmt --all` formats the result. Before this run, the format check listed 328 hunks in 87 files: 309 remove a blank line, and 19 fold code that a removed comment had kept on several lines. | 6 files get another tree shape. Each difference is a layout form of rustfmt, which the text after this table describes. |
+| 4 | Two more doc sentences that pointed at removed text change, in `rholang/tests/reified_legacy_charges.rs` and in `casper/tests/reified/n4.rs`. | Each of the two files differs from the parent commit in one doc string. `casper/tests/reified/n4.rs` also has a layout form of step 3. |
+| 5 | The commit keeps the commented line `pub mod mirror_reconciler;` of `rholang/src/rust/interpreter/reified/mod.rs` with its reason, because its file stays. | The tree hash of the file equals the hash at the parent commit. |
+
+Step 3 needs the reading step of the algorithm.
+The token stream of a macro call holds a spacing flag for each token: `Alone`, `Joint` or `JointHidden`.
+The flag tells how the next token follows, so a layout change can change it.
+With the flags made equal, the tree differences of the 6 files hold only two forms.
+The first form is a pair of braces around a closure body of one expression.
+The second form is the last comma of an argument list or of an array.
+
+Both forms are rules of rustfmt, and neither changes the meaning of the code.
+The formatter removed the braces one time in `casper/tests/reified/n4.rs` and three times in `rholang/src/rust/interpreter/spaces/generic.rs`.
+It added them one time in `rholang/tests/reified_marker_recognition.rs`.
+The comma form is in `rholang/src/rust/interpreter/reified/reducer_hooks.rs`, `rholang/tests/reified_routing.rs` and `rspace++/tests/reified_space_store_handle.rs`, and in two files of the first form.
+
+The commit holds the result of the five steps.
+It removed 33,461 planned comment lines: 2,683 blocks with a marker, and 745 old lines without a marker ([decision 143](decision-register.md#decision-143)).
+A marker is the head of a change note, such as "Changed by", "Retired by" or "Disabled by".
+A block is a paragraph that starts with a marker, with the earlier text that follows it.
+
+So the parse tree of each file equals the tree of the parent commit, with two classes of exception.
+The first class is 5 doc strings: 3 of `system_channels.rs`, 1 of `reified_legacy_charges.rs` and 1 of `n4.rs`.
+The second class is the rustfmt layout of 6 files.
+On the committed tree, `cargo fmt --all -- --check` exits with 0.
+The command `cargo check --workspace --all-targets` exits with 0 and gives no warning.
+
+The parse-tree proof shows that the removal changed no code.
+It does not show that the removal took each retired line and kept each note.
+A classifier of the removal tool decides whether a paragraph with a marker holds earlier text.
+A note is such a paragraph without earlier text, and a note stays, because it explains the present code.
+Four more checks read the tree again without the classifier:
+
+- `residue` reads each comment line of the branch that can be a line of code. Such a line has a code sign, or three words or fewer, or its last comma as its only sign. The check read 693 lines.
+- `notes` reads each marker paragraph that stays, with the lines after it. The check read 271 paragraphs.
+- `phrases` reads each stale phrase in a plain comment or in a doc comment, also across a line break. The check read 160 matches.
+- `edges` looks for a blank comment line that the removal left at an edge of a comment run. The check found none.
+
+The four checks found 6 blocks that the classifier had read as notes, and the removal took them too.
+So 265 marker paragraphs without earlier text stay on purpose, and each doc comment stays.
+
+The four checks read the comments that stay, so they cannot find a line that the removal took in error.
+The removal took one such line: the commented module line `mod space_replay;` of `rspace++/src/rspace/replay_rspace.rs`, with its note.
+The file `rspace++/src/rspace/replay_rspace/space_replay.rs` stays in the tree, so the line must stay with its reason, as the line of step 5 does.
+The commit `966811367` puts the line back in five comment lines ([decision 141](decision-register.md#decision-141)).
+The tree hash of the file at this commit equals the hash at its parent commit `cdca703d2`.
+The evidence is in pgmcp notes 31575, 31582, 31583 and 32199, and in the messages of the two commits.
+
+Package KP-1b follows the removal with the commit `bd1fa7f33`.
+It shifts each Rust line citation whose cited lines moved without a change of their text.
+It repairs by meaning the citations that need a person: 153 ranges through a table of decisions, and 22 places by hand.
+Such a citation names lines that the removal trimmed or took, wraps over two lines, or has old numbers that a checker rejects.
+A repair by meaning cites the item that the citing text names.
+The commit changes 15 documents, the JSON file of the FIPS matrix, 20 Rocq files and 12 TLA+ modules.
+
+Each other citation that was out of date before the removal keeps its numbers, and package KP-7 repairs it by the name of its item.
+A measurement by name marks a citation as suspect when its text names an item that its lines do not hold.
+A hand sample of 31 suspect citations found 25 wrong citations.
+From the sample, about 250 of the 992 citations that name an item cited other lines at that commit.
+A shifted citation names the same text as before the removal, so the shift adds no such error.
+
+Two checks are the evidence of the commit `bd1fa7f33`.
+The 32 formal files equal their text at the commit `df25662c3` outside their comments, so the commit changes no model.
+The check removes each comment, also a nested comment, and compares the rest.
+The 48 commands of `scripts/verify-reified/checker-commands.txt` exit with 0 on the tree of the commit.
+The Rocq build and the TLA+ check of the changed files run one time in package KP-7 ([decision 144](decision-register.md#decision-144)).
+The evidence is in pgmcp notes 31580, 31581, 31585 and 31586, and in the message of the commit.
+
+### 36.2 The gates of the code packages
+
+Each code package ends with a [gate](glossary.md#gate) on a development host.
+The gate of a package builds the changed tree, and it runs the format check and the tests that read the changed code.
+One gate serves a batch of packages, so the packages of a batch share its builds.
+Table 265 lists the four gates, and Table 266 lists the test binaries of each gate.
+
+In both tables, a number after a test target is the count of the passed tests of one run.
+No counted run had a failed test, except run 1 of the `chromadb` leg of gate B.
+The notes of the gates A, C and KP-5c also report no ignored test.
+
+*Table 265. The gates of the code packages.*
+
+| Gate | Packages | Tree | Legs and results | pgmcp notes |
+|---|---|---|---|---|
+| A | KP-2, KP-4 | The commit `bd1fa7f33` with the edits of both packages | `cargo fmt --all -- --check`: exit 0<br>`cargo test --release -p rholang --lib -- spaces:: reified:: recorded_calls`: 597<br>Six test binaries of `rholang` (Table 266)<br>`cargo test --release -p models --lib -- space_factory_urn`: 7<br>`cargo test --release -p models --test space_factory_urn`: 6<br>The library tests with `--features chromadb`: 598<br>With `--features chromadb`: `reified_factory` 14, `reified_kind_plugin` 3, `reified_vectordb_chroma` 23<br>No log holds a warning. | 31640, 31641 |
+| B | KP-3 | The commit `d4cdbcb3a` with the edits of the package | `cargo fmt --all -- --check`: exit 0<br>`cargo test --release -p rholang --lib -- spaces:: reified::`: 582<br>Seven test binaries (Table 266): 151<br>`reified_vectordb_chroma` with `--features chromadb`: 22 passed and 1 failed in run 1 (exit 101), and 23 passed in run 2 (section 36.3) | 31680, 31687, 31705 |
+| C | KP-5a, the test change of decision 147, KP-5b | The tree of the three commits `27f389cd1`, `e468cada4` and `8c0b4ec0e` together | `cargo fmt --all -- --check`: exit 0<br>18 test binaries (Table 266): 327<br>`reified_vectordb_chroma` with `--features chromadb`: 23 | 32082 |
+| KP-5c | KP-5c | The text of the commit `cdca703d2` | The format check passes.<br>The library tests of `spaces::` and `reified::`: 582<br>28 test binaries (Table 266): 684<br>`reified_vectordb_chroma` with `--features chromadb`: 23<br>The three build logs hold no compiler warning. | 32138 |
+
+*Table 266. The passed tests of each test binary of `rholang/tests` in each gate.*
+
+| Test binary | A | B | C | KP-5c |
+|---|---|---|---|---|
+| `reified_cell` | — | 19 | — | 19 |
+| `reified_cross_block_merge` | — | — | 12 | 12 |
+| `reified_cross_process` | — | — | 2 | 2 |
+| `reified_engine_props` | — | — | — | 19 |
+| `reified_examples_execute` | — | — | — | 71 |
+| `reified_factory` | 14 | — | — | 14 |
+| `reified_families` | 17 | 17 | 19 | 19 |
+| `reified_hashset` | — | — | 11 | 11 |
+| `reified_join_props` | — | 25 | — | 25 |
+| `reified_joins` | — | 37 | 37 | 37 |
+| `reified_kind_plugin` | 3 | 3 | 5 | 5 |
+| `reified_lfs` | — | — | 1 | 1 |
+| `reified_merge_p5` | — | — | — | 29 |
+| `reified_n1_replay` | — | 6 | 6 | 6 |
+| `reified_native_owner_rows` | 59 | — | 59 | 59 |
+| `reified_native_random_picks` | — | — | 13 | 13 |
+| `reified_native_spaces` | — | — | 22 | 22 |
+| `reified_p4_props` | 76 | — | — | 76 |
+| `reified_pathmap` | — | — | 42 | 42 |
+| `reified_pattern_enforcement` | — | — | 36 | 36 |
+| `reified_priority_queue` | — | — | — | 38 |
+| `reified_query_kind_plugin` | — | — | 18 | 19 |
+| `reified_queue` | — | — | — | 21 |
+| `reified_rehydrate` | — | — | 11 | 11 |
+| `reified_restart_rehydrate` | — | — | 1 | 1 |
+| `reified_temp_seq` | — | — | 16 | 16 |
+| `reified_theory` | — | — | 16 | 16 |
+| `reified_vectordb` | 44 | 44 | — | 44 |
+| Number of binaries | 6 | 7 | 18 | 28 |
+
+A dash means that the gate did not run the binary.
+The count of `reified_families` grows from 17 to 19 with the two tests of section 36.5.
+The count of `reified_kind_plugin` grows from 3 to 5 with two tests of the same section.
+The count of `reified_query_kind_plugin` grows from 18 to 19 with the test of section 36.7.
+
+A gate does not run each suite of the campaign.
+It runs the binaries that read the changed code, and the final verification is the work of package KP-7.
+Each gate ran one time on one host, and only the `chromadb` leg of gate B ran two times.
+Gate A tested package KP-2 only with package KP-4 on top.
+A build compiled the tree of package KP-2 alone, but no test ran on that tree.
+
+### 36.3 A gate finding: the two verdicts of the embed replay test
+
+Run 1 of the `chromadb` leg of gate B failed one test, `vectordb_replay_rejects_a_call_without_its_record` (`rholang/tests/reified_vectordb_chroma.rs:722`).
+The test plays a program with one call of `rho:vectordb:embed` and one receive of its reply.
+It then removes the record of the call from the log, and [native replay](glossary.md#native-replay) must reject the block.
+The assertion of the test accepted one verdict text, "native replay has incomplete operations".
+
+The hypothesis was that the verdict depends only on the order of two rows of play, so package KP-3 has no part.
+Racing play is play under racing evaluation, which sets no order of the operations of a deploy ([decision 90](decision-register.md#decision-90)).
+So play can record the receive of the reply and the reply itself in either order.
+
+In replay, the handler of the call stops, because its record is missing, so replay never produces the reply.
+When play recorded the receive first, the operations of play stay incomplete, and the verdict is the accepted text.
+When racing play recorded the reply first, the receive waits for it, and the stall rule of DR-132 ends the wait.
+The verdict is then "native replay stalled".
+
+Table 267 gives the runs that test the hypothesis.
+The runs of the test alone use the same commands before and after the change of the assertion.
+
+*Table 267. The runs of the embed replay test.*
+
+| Setup | Passed runs before the change | Passed runs after the change |
+|---|---|---|
+| The test alone, without a CPU pin | 37 of 40, and 97 of 100 | 100 of 100 |
+| The test alone, on one CPU core (`taskset -c 2`) | 0 of 100 | 100 of 100 |
+| The whole binary of 23 tests, without a CPU pin | 30 of 30 | 1 of 1 in gate C, and 1 of 1 in the gate of KP-5c |
+
+Each of the 106 failed runs of Table 267 has the same failure text.
+The program of the test creates no space and runs no space operation.
+The commit of package KP-3 changes 17 files under `rholang/src/rust/interpreter/spaces/` and 3 test files.
+The test file of this test is not one of them.
+
+The history of the test agrees with the hypothesis.
+The assertion with one text dates from the commit `b60e2e558`.
+The merge `30dbcea11` brought racing play and the stall rule.
+It gave both texts to `n4_tampered_space_block_rejected` of `casper/tests/reified/n4.rs` ([decision 124](decision-register.md#decision-124)), but not to this test.
+
+Gate A ran the test one time on the tree before package KP-3, in the whole binary, and the test passed (Table 265).
+No series of runs of the test alone exists on that tree.
+So the program and the history are the evidence that package KP-3 has no part.
+
+Each verdict rejects the block, so each is a correct result of the test.
+The user approved an assertion that accepts both texts ([decision 147](decision-register.md#decision-147)), and the commit `e468cada4` holds it (`rholang/tests/reified_vectordb_chroma.rs:753-757`).
+The commit changes this one test file and no production code.
+The evidence is in pgmcp notes 31684, 31685, 31687 and 31724, and in the message of the commit.
+
+### 36.4 The kind kit
+
+The [kind kit](glossary.md#kind-kit) holds one copy of each check that applies to every [space family](glossary.md#space-family) ([decision 146](decision-register.md#decision-146)).
+Before package KP-5a, each suite held its own loop over a closed list of families.
+So a new kind got no check without an edit of each suite.
+The kit is the file `rholang/tests/support/kind_kit.rs`, and section 8 of the [kind author guide](kind-author-guide.md#8-the-kind-kit) explains its use.
+This section gives the assertions of each check, the proof that the suites kept their programs, and the run over each built-in family.
+
+#### 36.4.1 The six checks
+
+The one call `kind_kit::run` runs the registry check one time, and then five checks for each family of its argument (`kind_kit.rs:1445-1459`).
+Table 268 gives the assertions of each check, and what a check does not assert.
+Tables 53 and 54 of the [guide](kind-author-guide.md#85-the-one-call) tell what a pass shows and which parts a family can miss.
+
+The table uses these terms of the kit.
+The family program of a profile holds the part of the discipline, a join of two names, and the part of the store.
+A played qualifier is a [qualifier](glossary.md#qualifier) with which the family program plays.
+A durable family keeps values in a space with the `default` qualifier.
+The stored family of a profile has two blocks: block 1 leaves records and a waiter, and block 2 changes them.
+A warm runtime is the runtime that created the space, and a cold runtime is a restarted runtime that reads the space from the store.
+
+A store has the routed layout when each of its [collections](glossary.md#collection) has one data channel and one counter channel.
+
+*Table 268. The assertions of the six checks of the kind kit.*
+
+| Check | Assertions | Not asserted |
+|---|---|---|
+| `check_registry` (`kind_kit.rs:67-91`) | `check_space_kinds()` gives `Ok`. Each URN, each op and each body ref of the factories and of the kind processes is unique. Each factory has the URN of its family. Each key of a [constructor schema](glossary.md#constructor-schema) has a [param rule](glossary.md#param-rule). Each [registered family](glossary.md#registered-family) has a profile. | The check reads the registry of one test binary. It does not compare the op bytes and the names of two releases. |
+| `check_play_replay` (`kind_kit.rs:195-229`) | For each played qualifier: the play has no error, and it delivers the take and the peek of the discipline, the join, and the result of the store. [Native replay](glossary.md#native-replay) reproduces the play. The journal of a `default` play holds at least 10 [journal rows](glossary.md#journal-row) of space operations. A `temp` play or a `seq` play leaves no [volatile channel](glossary.md#volatile-channel). | The selection rule of the kind. The check compares replay with play, and not play with a model of the kind. |
+| `check_qualifiers` (`kind_kit.rs:337-342`) | `FactoryConstructor::validate` takes each qualifier that the registry gives the family. It refuses each other qualifier with `BadConstructorArgument` and the name of the store (`check_qualifier_matrix`, `kind_kit.rs:282-303`). When the program plays with `default` and with `temp`: the `default` play leaves records or waiters on durable space channels, and the `temp` play leaves none (`check_sweep`, `kind_kit.rs:309-332`). | The [sweep](glossary.md#sweep) part, for a family that does not play with both qualifiers |
+| `check_checkpoint_reset` (`kind_kit.rs:661-670`) | For a family with a stored family: a reset to the root of block 1 restores the state, and a restarted runtime reads it (`checkpoint_reset_run`, `kind_kit.rs:584-631`). Each play of block 2 certifies, warm and cold, and the cold play delivers `config`, `take` and `fired` (`lazy_attach_run`, `kind_kit.rs:551-578`). The handle calls `config` and `gensym` cost the same on the warm runtime and on a restarted runtime (`check_restored_handles`, `kind_kit.rs:636-655`). | Each assertion, for a family without a stored family: the check returns at once. |
+| `check_merge` (`kind_kit.rs:1424-1435`) | For each played qualifier: the deploy succeeds, the sweep leaves no volatile channel, no mergeable channel is a Reified channel, and the merge of the log over the pre-state gives the post-state (`check_event_coverage`, `kind_kit.rs:1403-1414`, with `check_deploy`, `kind_kit.rs:899-917`). For a durable family on a store with the routed layout: two branches that write one empty slot merge when the discipline uses no counter (`check_merge_unordered_writes`, `kind_kit.rs:1262-1299`). They race on the counter when the discipline uses one (`check_merge_ordered_race`, `kind_kit.rs:1305-1350`). Two fires of one persistent waiter merge or race in the same way (`check_merge_persistent_waiter`, `kind_kit.rs:1356-1398`). | The merge rows, for a store with a layout of its own and for a family that is not durable |
+| `check_cost` (`kind_kit.rs:810-815`) | For each played qualifier: the play certifies, pays [phlo](glossary.md#phlo) and delivers an allowed label set, and its journal holds one COMM record for each COMM of its log (`check_cost_charged`, `kind_kit.rs:690-724`). For a durable family: block 2 delivers the same labels on a warm runtime and on a cold runtime (`check_warm_cold`, `kind_kit.rs:772-795`). | The work of a step that a kind writes (rule KR-4). The cost comparison of a discipline with a host program, which stays in the suite of the discipline. |
+
+Racing play can log the events of block 2 in more than one way.
+So the kit compares two plays of block 2 only when both log the same events in any order.
+The comparison covers the outcome and the cost of the two plays (`assert_same_play`, `kind_kit.rs:382-405`).
+The functions `checkpoint_reset_run` and `lazy_attach_run` return the number of the compared families, and `check_warm_cold` returns whether it compared.
+Three pinned tests require at least one comparison over the built-in families:
+
+- `space_lazy_attach` (`rholang/tests/reified_rehydrate.rs:110`)
+- `space_checkpoint_reset` (`rholang/tests/reified_rehydrate.rs:126`)
+- `space_attach_warm_cold_cost_equal` (`rholang/tests/reified_rehydrate.rs:227`)
+
+The one call `kind_kit::run` reads no such result.
+So a kit run of a new kind can pass without one comparison of two plays of block 2.
+The handle calls of a stored family have no such condition: the kit always compares their warm play with their cold play (`check_restored_handles`, `kind_kit.rs:636-655`).
+
+#### 36.4.2 The profiles, and the proof that the suites kept their programs
+
+A [kind profile](glossary.md#kind-profile) gives the kit the Rholang texts of one family.
+It composes the row of the store of the family with the row of its discipline (`StoreProfile`, `family_programs.rs:64-89`, and `DisciplineProfile`, `family_programs.rs:94-122`).
+The function `Profiles::built_in` holds five store rows and seven discipline rows (`family_programs.rs:434-453`).
+The rows replace the closed enums and lists that the suites read before.
+
+Package KP-5a moved each loop into the kit and each text into a row.
+So the proof must show that each suite still runs the programs that it ran before.
+A temporary test compared each text that the profiles give with the text of the suite before the change.
+The old texts were byte copies from the tree of the commit `a9d05378b`.
+The texts are the programs, the labels, the phlo limits and the constructors of each family.
+The test made 3,234 comparisons and found no difference, in each of two runs.
+
+Table 269 gives the comparisons of each section of the test.
+The second run followed the last edit of the profiles.
+
+*Table 269. The comparisons of the text equality test.*
+
+| Section of the test | Comparisons |
+|---|---|
+| The rows and the family programs of the 24 plain families, with the three qualifiers | 1,306 |
+| The families of units | 99 |
+| The stored families | 52 |
+| The block families and the 86 deploys of the three blocks, with their labels, terms and limits | 500 |
+| The generators of the kit | 97 |
+| The merge rows | 113 |
+| The sweep property, with its 16 generated cases | 234 |
+| The attach property, with its 16 generated cases | 114 |
+| The theory programs | 193 |
+| The 62 deploys of N2 | 189 |
+| The VectorDB row | 13 |
+| The registry cover and the constructor of the qualifier matrix | 291 |
+| The registry check and the qualifier matrix of the kit, for the 32 families | 33 |
+| Total | 3,234 |
+
+One test input changed on purpose.
+The VectorDB rows of `reducer_qualifier_matrix` take `capacity=16` of the VectorDB row in place of `capacity=4` (`rholang/tests/reified_temp_seq.rs:442`).
+The assertions of that test did not change.
+The temporary test is not in the repository.
+So the notes and the message of the commit `27f389cd1` are the record of this proof.
+
+#### 36.4.3 The run over the 32 built-in families
+
+The registry of the test binary `reified_families` holds the 32 built-in families (`Family::WIRED`, `families.rs:394-427`).
+A scratch test ran each check of `kind_kit::run` alone for each of these families, each in its own runtime of two workers.
+It recorded a pass, or the message of the failed assertion.
+The tree was the commit `a9d05378b` with the edits of package KP-5a.
+The first run made 290 checks: 273 passed and 17 failed.
+Table 270 lists the failed checks in three groups.
+
+*Table 270. The 17 failed checks of the first run over the built-in families.*
+
+| Families | Failed check | Number | Message or cause | Fix |
+|---|---|---|---|---|
+| `hashset:queue`, `hashset:set`, `hashset:priorityqueue` | `check_checkpoint_reset` | 3 | The message "the hashset outer store does not take the default qualifier". The stored family plays with `default`, and the `hashset` store takes `seq` only. | `KindProfile::durable` tells whether a family keeps values in a `default` space (`family_programs.rs:684-692`). A family that is not durable has no stored family (`KindProfile::stored`, `family_programs.rs:807-828`). |
+| `hashmap:vectordb`, `vector:vectordb` | The warm and cold part of `check_cost` | 2 | The error `OperatorNotDefined { op: "+", other_type: "list" }`. Block 2 ran the text `a!(x + 10)` on a value that is a list. | The row field `DisciplineProfile.again` holds the block 2 text of each discipline (`family_programs.rs:104-106`). |
+| The six `pathmap` families | The write row of `check_merge` | 6 | The merge rows read the data channel and the counter of a slot in the routed layout. The `pathmap` store has a layout of its own. | The row field `StoreProfile.routed` (`family_programs.rs:74-78`). The merge rows run only on a store with the routed layout. |
+| The six `pathmap` families | The persistent waiter row of `check_merge` | 6 | The same cause | The same fix |
+
+The two VectorDB families failed no other check.
+A VectorDB space stores a record without a vector, and a take without a query takes it.
+Each fix is a field of a row or a function over the rows.
+So the kit still names no built-in store and no built-in discipline ([decision 126](decision-register.md#decision-126)).
+With the fixes, the permanent test `space_kind_kit_runs_over_each_registered_family` replaces the scratch test.
+A run of `cargo test --release -p rholang --test reified_families space_kind` then gave 2 passed tests and 0 failed tests.
+
+Table 271 gives the parts of the kit that run for each built-in family.
+The table follows from the rows of `Profiles::built_in`, from the qualifiers of the registry, and from the conditions of Table 54 of the guide.
+Each family runs the constructor check of each qualifier.
+Each family also runs the play check, the [event coverage](glossary.md#event-coverage) check and the charge check with each played qualifier.
+
+*Table 271. The parts of the kind kit that run for each built-in family.*
+
+| Families | Number | Played qualifiers | Sweep | Checkpoint and reset | Merge rows | Warm and cold |
+|---|---|---|---|---|---|---|
+| `hashmap`, `array` and `vector`, each with `queue`, `set` and `priorityqueue` | 9 | `default`, `temp` | Yes | Yes, with the state of the discipline row | Yes | Yes |
+| `hashmap`, `array` and `vector`, each with `bag`, `stack` and `cell` | 9 | `default`, `temp` | Yes | No. Neither row has a stored state. | Yes | Yes |
+| `hashmap:vectordb`, `vector:vectordb` | 2 | `default`, `temp` | Yes | Yes, with the state of the discipline row | Yes | Yes |
+| `pathmap`, with each of `bag`, `queue`, `stack`, `set`, `cell` and `priorityqueue` | 6 | `default`, `temp` | Yes | Yes, with the state of the store row | No. The store has a layout of its own. | Yes |
+| `hashset`, with each of `bag`, `queue`, `stack`, `set`, `cell` and `priorityqueue` | 6 | `seq` | No | No. The family is not durable. | No | No |
+
+So 17 of the 32 families run the checkpoint and reset check, and 20 run the merge rows.
+The 26 families that play with `default` and `temp` run the sweep and the warm and cold part.
+The write row of the merge is the ordered race for `queue`, `stack`, `cell` and `priorityqueue`.
+It is the unordered write for `bag`, `set` and `vectordb`.
+A part that does not run proves nothing for its family.
+The `pathmap` store pins its merge row in its own suite (`space_cross_block_merge_pathmap_writes_race_on_the_token`, `rholang/tests/reified_cross_block_merge.rs:228`).
+
+The permanent test passed 20 of 20 runs without a CPU pin, and one run took 12.08 s to 12.63 s.
+It passed 10 of 10 runs on one CPU core (`taskset -c 2`), and one run took 11.00 s to 11.13 s.
+Other processes loaded the host during the runs without a CPU pin.
+The evidence is in pgmcp notes 31702, 31720, 31721 and 31726.
+
+### 36.5 The registry tests and the tests of the plug-in kind
+
+Two tests of `rholang/tests/reified_families.rs` run the kit over the built-in families.
+Six tests of `rholang/tests/reified_kind_plugin.rs` run the plug-in kind, a kind that the test binary registers.
+Section 5 of the [kind author guide](kind-author-guide.md#5-worked-example-1-an-order-discipline) builds this kind.
+It has a store `PlugMap` with the `default` qualifier only, and a discipline `PlugQueue` with the constructor param `depth`.
+It registers three families, the alias `rho:space:plugged`, the [recorded process](glossary.md#recorded-process) `rho:plug:echo` and an installer of services.
+Table 272 lists the eight tests.
+
+*Table 272. The registry tests and the tests of the plug-in kind.*
+
+| Test | What it proves |
+|---|---|
+| `space_kind_profiles_cover_the_registry` (`rholang/tests/reified_families.rs:907`) | The registry check of the kit passes for the built-in rows. The rows give 32 registered families, 24 plain families, 6 families of units, 5 stored families and 26 block families. So no loop of a suite passes over fewer families. |
+| `space_kind_kit_runs_over_each_registered_family` (`rholang/tests/reified_families.rs:929`) | The one call `kind_kit::run` passes for each registered family of the binary, in the parts of Table 271. |
+| `a_kind_registered_in_a_test_plugs_into_the_registry` (`reified_kind_plugin.rs:206`) | The registry holds 2 kinds, and the registry check passes with the rows of the kind. The registry holds 35 families with 35 URNs and 35 ops, and 36 body refs with the process. `Family::of_urn` finds each family of the kind, and `Family::channel` derives the URN `rho:space:plugmap:plugqueue`. Each factory op of the kind is a factory op and a call op, and a persistent send to a factory fails with `PersistentFactoryCall`. The process `rho:plug:echo` is a recorded process, and a persistent send to it passes the send check. The definitions end with the three factories, the alias and the process, in this order. |
+| `an_alias_of_a_kind_family_names_the_factory_of_its_family` (`reified_kind_plugin.rs:317`) | The alias has the channel and the body ref of the factory of its family. A program sees one capability under both URNs. A space that the alias creates has the agent of the family, and its config names the family and not the alias. The discipline gives no [commit capture](glossary.md#commit-capture). |
+| `a_kind_registered_in_a_test_passes_the_kind_kit` (`reified_kind_plugin.rs:386`) | The one call `kind_kit::run` passes for the three families of the kind, with one store row and one discipline row. |
+| `a_kind_registered_in_a_test_runs_its_spaces` (`reified_kind_plugin.rs:392`) | The echo process replies its argument. A space of `plugmap:queue` and a space of `hashmap:plugqueue` each deliver a record, and the agent check of each space is true. A `temp` constructor of `plugmap:queue` fails with `BadConstructorArgument`, and `depth=0` fails with `InvalidParam`. |
+| `a_kind_registered_in_a_test_installs_its_services` (`reified_kind_plugin.rs:436`) | `install_space_services` runs the installer of the kind. An observer install gives no mirror writer and an embedder that replies `EmbedFailure::Unavailable`. |
+| `a_call_with_a_wrong_argument_count_gets_no_reply` (`reified_kind_plugin.rs:462`) | Two calls of the echo process with a wrong argument count get no reply, and their data stay on the op channel. The call with the arity gets its reply ([decision 152](decision-register.md#decision-152)). |
+
+The plug-in kind dates from the kind registry of [decision 127](decision-register.md#decision-127).
+Package KP-4 made its echo process a recorded [kind handler](glossary.md#kind-handler).
+Package KP-5a added the two registry tests and the kit test of the kind.
+Package KP-5b added the third family with its alias, and the alias test.
+The commit `4db76675f` added the test of the argument count (section 36.8).
+Each of the four gates of Table 265 ran the binary (Table 266), and the gate of section 36.8 ran its six tests.
+
+### 36.6 The proof kind
+
+The proof kind is the test kind `PlugRange` of `rholang/tests/reified_query_kind_plugin.rs` ([decision 138](decision-register.md#decision-138)).
+It proves that a kind with a query of its own needs no edit of a shared file.
+A record of the kind holds one integer key.
+A receive selects records by a range `lo..=hi` of keys, and by the distance of a key to a point.
+Section 6 of the [kind author guide](kind-author-guide.md#6-worked-example-2-a-query-selected-kind) builds the kind line by line.
+
+The declaration of the kind is `rholang/tests/reified_query_kind_plugin.rs:84-721`.
+It registers the kind `PLUGRANGE_KIND` with one family, `hashmap:plugrange`, on the built-in `hashmap` store.
+The family has the alias `rho:space:plugrange`, and the kind has a plain process `rho:plugrange:rank` and a [recorded process](glossary.md#recorded-process) `rho:plugrange:published`.
+The discipline sets the [engine route](glossary.md#engine-route), so the [join engine](glossary.md#join-engine) runs each operation of the kind.
+The kind writes the steps of its [query window](glossary.md#query-window) and no planner function.
+
+A second kind of the file, `NO_WINDOW_KIND`, registers the family `hashmap:plugnowindow` for scenario 7.
+A third kind, `FAIL_CHECK_KIND`, registers the recorded process `rho:plugfail:check` and no family, for a test of section 36.8.
+
+Table 273 lists the 21 tests of the binary.
+The first four tests check the seams of the declaration.
+The next 15 tests run the seven scenarios of [Table 42 of the guide](kind-author-guide.md#612-the-scenarios-and-the-list-of-the-chunks).
+The last two tests check fail-closed rules of a kind process (section 36.8).
+Table 9 of the [specification](specification.md#7-conformance) maps the rules of its section 12 to these tests.
+
+In the table, a point is the one positional value of a query.
+A list query is a query in [list mode](glossary.md#list-mode), and a list waiter is a waiter of such a query.
+
+*Table 273. The tests of the proof kind.*
+
+| Test | Scenario | What it proves |
+|---|---|---|
+| `the_proof_kind_passes_the_kind_kit` (`reified_query_kind_plugin.rs:776`) | — | The one call `kind_kit::run` passes for the family `hashmap:plugrange`, with one discipline row of the kind and the built-in store row. |
+| `the_alias_creates_a_space_of_the_family_with_its_derived_config_entry` (`reified_query_kind_plugin.rs:829`) | — | `Family::channel` derives the URN `rho:space:hashmap:plugrange`. A space that the alias creates has the family of the kind, and its `config` reply holds the derived entry `domain` with the value "0..=99 points". |
+| `the_param_rules_and_the_creation_rule_check_a_constructor` (`reified_query_kind_plugin.rs:858`) | — | A value that its param rule refuses fails with `InvalidParam` of its key, for `ceiling`, `unit` and `publish`. A `floor` above the `ceiling` passes both param rules and fails the [creation rule](glossary.md#creation-rule) with `InvalidParam` of `ceiling`. A missing `floor` fails with `MissingParam`. |
+| `the_plain_process_runs_in_play_and_in_native_replay` (`reified_query_kind_plugin.rs:908`) | — | The call `rank!?(8, 5)` replies 3. The handler runs one time in play and one time in native replay, so the count of its calls is 2. |
+| `a_single_query_takes_the_nearest_record_of_its_range` (`reified_query_kind_plugin.rs:957`) | 1 | Over the records 3, 5 and 8, the point 6 takes 5, the range 7 to 9 takes 8, and the point 9 with the range 0 to 4 takes 3. No [collection](glossary.md#collection) has a join, so the engine route alone sends each operation to the join engine. |
+| `a_single_query_selects_the_same_records_beside_a_waiting_join` (`reified_query_kind_plugin.rs:966`) | 1 | The same queries select the same records while a join over `a` and `b` waits. The join still waits after them, and two later sends fire it. |
+| `a_query_selects_no_record_without_a_key` (`reified_query_kind_plugin.rs:992`) | 1 | The space stores a record without a key, and no query selects it, in the store or in flight. A receive without a query takes it. |
+| `a_query_with_a_refused_value_fails_before_any_staging` (`reified_query_kind_plugin.rs:1036`) | 1 | A point or a bound that is no integer fails with `InvalidParam` of its key, also in a bind of a join. Two points fail with `PositionalParamsUnsupported`. |
+| `a_join_with_a_refused_query_value_parks_no_waiter` (`reified_query_kind_plugin.rs:1095`) | 1 | A bad bound in the first bind or in the second bind of a join fails with `InvalidParam` of its key. A later send on each collection of the join stores its record. |
+| `a_list_query_retires_its_members` (`reified_query_kind_plugin.rs:1154`) | 2 | A list of two takes the two nearest records in rank order, in two COMMs over the data channel. A list of all records empties the collection. A parked list waiter fires with the element in flight, and a persistent member stays. |
+| `a_send_that_completes_the_list_fires_a_parked_list_query` (`reified_query_kind_plugin.rs:1235`) | 2 | A list waiter that wants two records parks, and the space stores the record of the first send. A second send completes the list, the waiter fires with the element in flight, and the retire takes the stored member. |
+| `a_take_that_changes_the_list_fires_a_parked_list_query` (`reified_query_kind_plugin.rs:1263`) | 2 | A list waiter that wants the list `[7]` parks over the list `[4]`. A point query takes the record 4, and the engine fires the waiter in the same deploy. |
+| `a_parked_query_keeps_its_policy_and_a_later_send_fires_it` (`reified_query_kind_plugin.rs:1296`) | 3 | A query without an eligible record parks, and its [waiter](glossary.md#waiter) keeps the policy of the query. A send outside the range stores its record. A send inside the range fires the waiter, and the space never stores its record. |
+| `a_join_takes_one_query_bind` (`reified_query_kind_plugin.rs:1339`) | 4 | A join with one query bind takes the record of `a` nearest to its point and the record of `b`. A second join parks, because no record of `a` lies in its range, and a later send inside the range fires it. |
+| `a_list_bind_in_a_join_is_refused` (`reified_query_kind_plugin.rs:1381`) | 4 | A list bind in a join fails with `ListModeInJoin`, for a list of `k` records and for a list of all records. |
+| `the_block_join_binds_a_query_over_the_stored_state` (`reified_query_kind_plugin.rs:1410`) | 4 | Block 3 of the kit row joins `d` with the record of `a` nearest to 2, over the state that block 1 stored. The delivery is `["join", 5, 2]`, and each block certifies through native replay. |
+| `play_and_native_replay_give_equal_rows` (`reified_query_kind_plugin.rs:1504`) | 5 | A program with each query shape delivers the labels `join`, `list`, `parked` and `single`. The journal of play holds one row for each produce and each consume of the log, and one COMM record for each COMM. At least 4 of its COMMs are space COMMs, and native replay reproduces the play. |
+| `a_commit_publishes_once_in_play_and_never_in_native_replay` (`reified_query_kind_plugin.rs:1574`) | 6 | The counts of derived effects, published commits and service calls are (0, 0, 1) after a play without a capture. They are (4, 4, 2) after a play with a capture, and (8, 4, 2) after its native replay. So play publishes one [commit effect](glossary.md#commit-effect) for each commit, and native replay publishes none and calls no service. |
+| `a_query_window_without_steps_fails_closed` (`reified_query_kind_plugin.rs:1703`) | 7 | A send, a receive and a join of the family `hashmap:plugnowindow` each fail with `Inconsistent` and the text of `NO_QUERY_WINDOW`. The space stores no record and parks no waiter. |
+| `a_persistent_send_to_the_plain_process_aborts_the_deploy` (`reified_query_kind_plugin.rs:1752`) | — | A persistent send to the plain process `rho:plugrange:rank` aborts the deploy with `PersistentOpCall`. The event log of the deploy holds no event on the op channel. |
+| `a_recorded_process_replies_and_replays_a_failure` (`reified_query_kind_plugin.rs:1842`) | — | The recorded process `rho:plugfail:check` gives one reply and two failure replies in play. Native replay delivers the three records and never calls the service. |
+
+Gate C ran 18 of these tests, and the gate of KP-5c ran the 19 tests of its tree (Table 266).
+The gate of section 36.8 ran all 21 tests.
+Before gate C, 20 repeated runs of the two plug-in binaries passed each of their 23 tests.
+Five edits of comments followed these 20 runs, and gate C ran on the final text.
+A note of package KP-5b reports that the kit run of the kind passed on its first execution.
+It also reports that no text of the row of the kind changed after a failed check.
+
+Table 274 gives the size of the declaration.
+A code line is a line that is not blank and not a comment line.
+Package KP-5c removed 73 code lines, because the shared code now holds the list value and two default steps ([decision 148](decision-register.md#decision-148)).
+
+*Table 274. The code lines of the declaration of the proof kind.*
+
+| Part of the declaration | At the commit `8c0b4ec0e` | At the commit `cdca703d2` |
+|---|---|---|
+| The block `impl Discipline` | 65 | 61 |
+| The block `impl QueryWindow` | 174, with 14 steps | 149, with 12 steps |
+| The registry part | 74 | 74 |
+| The config, the query type and the capture | 211, with the list value code | 167 |
+| Total | 524 | 451 |
+
+The commit `8c0b4ec0e` changes only the two test files of the plug-in kinds, so the declaration edits no shared file.
+The trait `Discipline` requires the functions `head`, `reaches_head` and `precedes`.
+They do not run for a kind with the query window and the engine route.
+The proof kind makes `head` and `precedes` fail closed (`rholang/tests/reified_query_kind_plugin.rs:305-320`).
+A trial of package KP-5b replaced the three bodies by panics, and each of the 14 tests of that state passed.
+The trial ran one time on an earlier text of the file, and the repository does not hold its code.
+
+No test of the proof kind reaches one branch of the default step `list_offer` (`query.rs:268-270`).
+The branch gives no fire when the list does not hold the element in flight.
+The note of this finding says that a program of single deploys cannot reach the branch.
+The evidence is in pgmcp notes 31727 to 31730, 32069 to 32076, 32079, 32086 and 32138, and in the messages of the two commits.
+
+### 36.7 The red run and the green run of the engine read
+
+The engine read is the read of the query of each bind of a join, before the waiter of the join parks ([decision 148](decision-register.md#decision-148)).
+The function `Engine::join_waiter` makes the read in its arm for the window `Query` (`join.rs:4404-4415`).
+The arm gives the policy of the bind to the step `QueryWindow::policy_query`, and a refused value ends the operation with its error.
+So the step `policy_query` is the value check of a query, and a [waiter](glossary.md#waiter) with a refused value never parks.
+
+Before the change, the search of the [join engine](glossary.md#join-engine) read the query of a group position only when it reached that position.
+A group position is the place of one bind in the [canonical group](glossary.md#canonical-group) of the join.
+The search always reads the query of position 0, and it stops there when that [collection](glossary.md#collection) has no eligible record.
+So a join with a refused value at a later position parked, when its kind had no value check of its own.
+Each later send on a collection of the join then failed with `InvalidParam`.
+The VectorDB discipline checks each query in its `check_values`, so no built-in family had the fault.
+
+A red run and a green run prove that a new test detects the fault.
+The red run executes the test on the code before the change, where the test must fail.
+The green run executes the same command on the code after the change, where the test must pass.
+The red run is a [negative control](glossary.md#negative-control) of the test [[DLS78](#ref-dls78)].
+Table 275 gives both runs of the two tests of the engine read.
+
+*Table 275. The red run and the green run of the engine read.*
+
+| Run | Code under test | Result |
+|---|---|---|
+| Red | The engine of the commit `8c0b4ec0e`, with the test file of package KP-5c | Exit 101, with "0 passed; 2 failed; 0 ignored; 0 measured; 17 filtered out" |
+| Green | The engine of package KP-5c, with the same test file and the same command | Exit 0, with "2 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out" |
+
+The two tests are `a_join_with_a_refused_query_value_parks_no_waiter` and `a_query_with_a_refused_value_fails_before_any_staging`.
+In the red run, both failed at the assertion of the error codes in `Session::fail_with` (`rholang/tests/support/session.rs:338`).
+The deploy gave no error code where the test expects `InvalidParam`: the left side was `[]`, and the right side was `["InvalidParam"]`.
+The failed cases have the labels "rrs-range-join-refused first bind" and "rrs-range-refused join bind".
+In the second test, the cases of a point, of a bound and of two points passed before the case of a join bind failed.
+
+The test file of both runs holds the reduced `check_values` of the proof kind (`rholang/tests/reified_query_kind_plugin.rs:326-339`).
+That function checks only the count of the points of a query.
+The `check_values` of package KP-5b checked each value of a query itself, so the 18 tests of that package could not show the gap.
+
+The evidence of the two runs has these limits:
+
+- A test stops at its first failed case. So the red run gives no evidence for the case of the second bind of the new test.
+- A failed deploy reverts the session to its soft checkpoint (`rholang/tests/support/session.rs:208-214`). So the reads of the waiters pass after each failed deploy, and the error code is the assertion that detects the gap.
+- Package KP-5c also moved code of the VectorDB discipline into `query.rs`. A reader compared each moved body with its old body, and no tool compared them.
+- The engine read adds one parse of the query for each query bind of a join. No measurement of this section gives the cost of that parse.
+
+The evidence is in pgmcp notes 32128, 32129, 32133, 32135 and 32138, and in the message of the commit `cdca703d2`.
+
+### 36.8 The comment corrections and the fail-closed tests
+
+Two commits follow the packages KP-1 to KP-5c, and each one follows an answer of the user of 2026-12-05.
+The commit `c1fad2499` corrects four doc comments ([decision 149](decision-register.md#decision-149)).
+The commit `4db76675f` adds seven tests of five fail-closed facts ([decision 152](decision-register.md#decision-152)).
+
+The four doc comments are in `rholang/src/rust/interpreter/spaces/join.rs` and in `rholang/src/rust/interpreter/spaces/disciplines/query.rs`.
+Each corrected block keeps its line count, so no line citation moves.
+The format check passes on the tree of the commit.
+
+A changed doc comment changes the hash of section 36.1, so the proof compares the two parse trees of each file line by line.
+The diff of the trees holds 15 changed string literals, 10 of `join.rs` and 5 of `query.rs`.
+Each changed literal is the text of one doc comment line.
+The evidence is in pgmcp note 32254 and in the message of the commit.
+
+The seven tests check five fail-closed facts that no earlier test checked.
+Table 276 lists the tests with the rule of the [specification](specification.md#12-space-kinds) that each test checks.
+Each test follows the last line of its test module or of its test file, so no cited line moves.
+The commit changes no production code.
+
+*Table 276. The tests of the fail-closed facts.*
+
+| Test | Rule | What it proves |
+|---|---|---|
+| `space_kind_check_names_a_factory_with_another_urn` (`rholang/src/rust/interpreter/spaces/families.rs:1567`) | RG-1, fault 1 | A family whose factory channel has another URN fails the registry check, with the text that names both URNs. |
+| `space_kind_check_names_a_reserved_op` (`rholang/src/rust/interpreter/spaces/families.rs:1604`) | RG-1, fault 2 | A factory channel on the op `0x25`, `0x30`, `0xD0` or `0xFF` fails the registry check. The four ops are in four different reserved parts of the op space. Each op is next to a bound of the three ranges of rule RG-2. |
+| `space_kind_check_names_two_channels_with_one_op` (`rholang/src/rust/interpreter/spaces/families.rs:1642`) | RG-1, fault 3 | Two families on the op `0x40` fail the registry check, with the text that names their two URNs. |
+| `pathmap_source_refuses_the_query_window` (`rholang/src/rust/interpreter/spaces/pathmap/join.rs:5083`) | QW-1 | The join source of the PathMap store refuses a test discipline with the window `Query` with `Inconsistent`. With the same scope and operation, it takes the bag discipline. |
+| `a_call_with_a_wrong_argument_count_gets_no_reply` (`rholang/tests/reified_kind_plugin.rs:462`) | KH-1 | Calls of `rho:plug:echo` with one argument too few and one argument too many get no reply, and their two data stay on the op channel. The call with the arity gets its reply. |
+| `a_persistent_send_to_the_plain_process_aborts_the_deploy` (`rholang/tests/reified_query_kind_plugin.rs:1752`) | KH-2 | A persistent send to `rho:plugrange:rank` aborts the deploy with `PersistentOpCall`. The event log of the deploy holds no event on the op channel. |
+| `a_recorded_process_replies_and_replays_a_failure` (`rholang/tests/reified_query_kind_plugin.rs:1842`) | KH-3 | The service of `rho:plugfail:check` replies 1 to the first call. It fails with `ServiceFailure::BadArgument` and then with `ServiceFailure::Failed`. The failure replies carry `EXT_BAD_ARG` and `EXT_FAILED` with the fixed texts of rule KH-3. The service runs 3 times in play and never in native replay. |
+
+The test kind `FAIL_CHECK_KIND` of `rholang/tests/reified_query_kind_plugin.rs` brings the recorded process of the last test.
+It registers no family, so it needs no [kind profile](glossary.md#kind-profile), and the kit tests of the binary run over the same families as before.
+The test of rule KH-2 also asserts that the op channel holds no datum after the deploy.
+The session reverts each failed deploy, so the event log of the deploy is the evidence that no send reached the op channel.
+
+Table 277 gives the gate of the commit `4db76675f`.
+The worker of the tests ran each leg. The lead ran the first three legs again on the same tree, and each run gave the result of the table.
+
+*Table 277. The gate of the fail-closed tests.*
+
+| Leg | Result |
+|---|---|
+| `cargo fmt --all -- --check` | exit 0 |
+| `cargo test --release -p rholang --lib -- spaces::` | 491 passed and 0 failed. The four unit tests of Table 276 are among them. |
+| `cargo test --release -p rholang --test reified_kind_plugin --test reified_query_kind_plugin` | 6 and 21 passed, and 0 failed |
+| The two binaries, 20 runs without a CPU pin | 20 of 20 runs pass |
+| The two binaries, 10 runs on one CPU core (`taskset -c 3`) | 10 of 10 runs pass |
+
+No log of the gate holds a compiler warning.
+The evidence is in pgmcp note 32271 and in the message of the commit.
+
+### 36.9 The limits of the evidence
+
+This section states where the evidence of the kind seams work ends.
+Section 10 of the [kind author guide](kind-author-guide.md#10-limits) lists the limits of the seams themselves.
+
+- **No model.** No formal model states a rule of section 12 of the specification ([decision 144](decision-register.md#decision-144)). So each rule of a kind rests on tests and on review.
+- **Rules without a test.** The rows of Table 9 of the [specification](specification.md#7-conformance) tell the limits of the rules CC-4 and KR-4 to KR-8. A persistent send to a recorded process fails at its fire. A test of `embed` and `ann` checks this failure for the two recorded processes of VectorDB (row SP-1 of Table 9). No test checks it for a recorded process of a kind.
+- **One run on one host.** Each gate of Table 265, the red run and the green run ran one time. Only the `chromadb` leg of gate B ran two times. The counts of Table 270 come from one run of the scratch test. Each run of this section was on one development host, and no note reports a run on a second machine.
+- **Partial gates.** A gate runs the binaries that read the changed code (Table 266). Gate A tested package KP-2 only with package KP-4 on top.
+- **Tools outside the repository.** The repository does not hold the scripts of the four gates. It also does not hold the removal tool, the scratch test of section 36.4.3, the text equality test and the panic trial. Table 265, the algorithm of section 36.1 and the notes are their record.
+- **A read difference.** For the 6 files with a rustfmt layout and for the 5 doc strings, the proof is a tree difference that a reader read. It is not an equal hash.
+- **Removed comments.** No check reads a comment that the removal took. So no check finds a removed comment that had to stay, as the module line of the commit `966811367` shows (section 36.1).
+- **Parts of the kit that do not run.** A part of the kit proves nothing for a family that does not run it (Table 271). The one call does not read the number of the compared plays of block 2 (section 36.4.1).
+- **The selection rule of a kind.** The kit does not check it. The scenarios of section 36.6 check it for the proof kind only.
+- **The red run.** It gives no evidence for the case of the second bind (section 36.7).
+- **No negative run of the fail-closed tests.** No run shows that an assertion of Table 276 fails when its rule breaks. Each assertion compares an exact error, an exact text or an exact reply.
+- **Load.** Other processes loaded the host during the stability runs without a CPU pin.
+- **The final verification.** Package KP-7 runs it, and this section holds no result of it.
+
+### 36.10 Running the checks
+
+To run the tests of the kind seams work, do these steps from the repository root:
+
+1. Run `cargo test --release -p rholang --lib -- spaces:: reified::`.
+2. Run `cargo test --release -p rholang --test reified_families space_kind`.
+3. Run `cargo test --release -p rholang --test reified_kind_plugin`.
+4. Run `cargo test --release -p rholang --test reified_query_kind_plugin`.
+5. Run `cargo test --release -p rholang --features chromadb --test reified_vectordb_chroma`.
+
+Step 1 runs the library tests of `spaces::` and `reified::`, which the gates B and KP-5c ran (Table 265).
+Steps 1, 3 and 4 also run the tests of Table 276.
+Step 5 needs libtorch, as section [18.7](#187-running-the-step-7a-checks) tells.
+
+This command prints the parse-tree hash of one file at one commit:
+
+```bash
+git show 7cd704a65:rholang/src/rust/interpreter/reified/mod.rs \
+  | rustc -Zunpretty=ast-tree --edition 2021 --crate-type lib - \
+  | sed -E 's/<anon>:[0-9]+:[0-9]+: [0-9]+:[0-9]+ \(#[0-9]+\)//g' \
+  | sha256sum
+```
+
+The same command with the parent commit `df25662c3` prints the same hash for this file, as step 5 of Table 264 tells.
+
 ## References
 
 <a id="ref-ch00"></a>[CH00] K. Claessen and J. Hughes, "QuickCheck: a lightweight tool for random testing of Haskell programs," in *Proceedings of the Fifth ACM SIGPLAN International Conference on Functional Programming (ICFP 2000)*, ACM, 2000, pp. 268–279. [doi:10.1145/351240.351266](https://doi.org/10.1145/351240.351266)
@@ -9134,6 +9856,8 @@ D13b, D13c and D13d have code gates only, so no rule stops a document that adver
 <a id="ref-fips-rrs"></a>[FIPS-RRS] M. Stay and L. G. Meredith, "Reifying RSpaces," F1r3fly Improvement Proposal, 2025-09-26. [FIPS repository, approved/2025-09-26-Reifying-RSpaces](https://github.com/F1R3FLY-io/FIPS/blob/main/approved/2025-09-26-Reifying-RSpaces/Reifying%20RSpaces.md)
 
 <a id="ref-kkt19"></a>[KKT19] I. Konnov, J. Kukovec, and T.-H. Tran, "TLA+ model checking made symbolic," *Proceedings of the ACM on Programming Languages*, vol. 3, no. OOPSLA, pp. 1–30, 2019. [doi:10.1145/3360549](https://doi.org/10.1145/3360549)
+
+<a id="ref-knu84"></a>[Knu84] D. E. Knuth, "Literate programming," *The Computer Journal*, vol. 27, no. 2, pp. 97–111, 1984. [doi:10.1093/comjnl/27.2.97](https://doi.org/10.1093/comjnl/27.2.97)
 
 <a id="ref-lam94"></a>[Lam94] L. Lamport, "The temporal logic of actions," *ACM Transactions on Programming Languages and Systems*, vol. 16, no. 3, pp. 872–923, 1994. [doi:10.1145/177492.177726](https://doi.org/10.1145/177492.177726)
 

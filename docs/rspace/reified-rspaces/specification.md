@@ -24,6 +24,7 @@ Where this specification and the register differ, the register applies.
 - [9. System processes of the VectorDB family](#9-system-processes-of-the-vectordb-family)
 - [10. The ChromaDB mirror](#10-the-chromadb-mirror)
 - [11. Determinism](#11-determinism)
+- [12. Space kinds](#12-space-kinds)
 - [References](#references)
 
 ## Scope of this version
@@ -37,6 +38,7 @@ This version states the rules of every [space family](glossary.md#space-family) 
 - the spaces that [user agents](#6-constructs-that-fail-closed) implement
 - [native execution](#8-native-execution), the [system processes of the VectorDB family](#9-system-processes-of-the-vectordb-family) and the [ChromaDB mirror](#10-the-chromadb-mirror)
 - the [determinism](#11-determinism) of every operation
+- the rules for a [space kind](#12-space-kinds): its registry, its query window, its engine route, its commit capture and its system processes
 
 Each section of a family states the items of its extension point, so that a reader can compare the families.
 Phase P12 adds the installed theories of F1r3lang and its rule of `where` guards ([decision 37](decision-register.md#decision-37)).
@@ -54,12 +56,14 @@ Table 1 gives the phase that wrote each section.
 | P7 | [2.7](#27-hashset), [4.2](#42-temp), [4.3](#43-seq), [5](#5-theories) | The HashSet store, the `temp` and `seq` qualifiers with the sweep and the dangling ids, and the theories |
 | P8 | [6](#6-constructs-that-fail-closed) | The spaces that user agents implement |
 | P10 | [11](#11-determinism) | The rules of determinism, with a replay trace and a merge trace |
+| [Decisions 138 to 152](decision-register.md#decision-138) | [1.5](#15-families), [7](#7-conformance), [12](#12-space-kinds) | The registry of space kinds, the query window, the engine route, the commit capture, the system processes of a kind, the rules for a space kind and the tests of their fail-closed facts |
 
 ## Terms and notation
 
 The [glossary](glossary.md) defines each linked term.
 Table 2 defines the symbols of the rules.
 A sentence with the word "must" states a requirement.
+The labels KR-1 to KR-9 name the rules of the kind seams plan [[KSPLAN](decision-register.md#ref-ksplan)] for a [space kind](glossary.md#space-kind), and the [register](decision-register.md#terms-used-in-this-register) defines them.
 
 *Table 2. The symbols of this specification.*
 
@@ -172,22 +176,35 @@ A program that uses no Reified syntax and holds no space name must route every c
 A family pairs one outer store with one inner collection, for example `hashmap:queue`.
 Its factory creates the spaces of the family, and its agent runs their operations.
 
-**Rule FA-1: registration.** A family is registered exactly when it has a factory row and the family dispatch has its arm (`rholang/src/rust/interpreter/spaces/factory/urn.rs:202`, `rholang/src/rust/interpreter/spaces/factory/urn.rs:241-248`).
-A registered family with the index $`i`$ binds its URN to `bundle+{[0xE0, i]}`, and it installs its factory with the body reference $`200 + i`$.
+**Rule FA-1: registration.** A built-in family is registered exactly when it has a factory row and the registry of [space kinds](glossary.md#space-kind) holds it (`rholang/src/rust/interpreter/spaces/factory/urn.rs:206`, `rholang/src/rust/interpreter/spaces/factory/urn.rs:266-273`).
+Each family of a registered kind is registered with the factory channel of its registration (`rholang/src/rust/interpreter/spaces/factory/urn.rs:234-240`).
+A registered family whose factory has the op byte $`i`$ binds its URN to `bundle+{[0xE0, i]}`, and it installs its factory with the body reference $`200 + i`$.
+The op byte of a built-in family is its family index.
 An unregistered family has no URN binding, so a program that names it fails before any space work.
 
-**Rule FA-2: dispatch.** The family agent reads the config of the space once and runs the agent of the family that the config names (`rholang/src/rust/interpreter/spaces/families.rs:652-661`).
-The dispatch tries the arms in a fixed order: `hashmap:queue`, ascending family index, the PathMap families, the VectorDB families, then the HashSet families (`rholang/src/rust/interpreter/spaces/families.rs:379-412`).
-Each arm that it tries compares the names of the config with its family once (`rholang/src/rust/interpreter/spaces/families.rs:448-450`).
-New arms come after the old ones, so a later phase changes the dispatch of no earlier family.
-A config that names no wired family fails with `FamilyUnavailable`.
+*Changed by [decision 127](decision-register.md#decision-127): before, a family was registered exactly when it had a factory row and an arm of the family dispatch. The registry now holds each family, and no family has a dispatch arm.*
+
+**Rule FA-2: dispatch.** The family agent reads the config of the space once and runs the agent of the family that the config names (`rholang/src/rust/interpreter/spaces/families.rs:817-826`).
+The dispatch tries the built-in families in a fixed order: `hashmap:queue`, ascending family index, the PathMap families, the VectorDB families, then the HashSet families (`rholang/src/rust/interpreter/spaces/families.rs:394-427`).
+The families of the registered kinds come last, so a later phase or a new kind changes no earlier dispatch (`rholang/src/rust/interpreter/spaces/families.rs:566-568`).
+Each family that it tries compares the names of the config with its URN once (`rholang/src/rust/interpreter/spaces/families.rs:496-498`).
+A config that names no registered family fails with `FamilyUnavailable`.
+
+The URNs of the registered families are unique (rule RG-1).
+So the order of the dispatch decides how many comparisons run, and it never decides the family.
 
 *Changed by [decision 89](decision-register.md#decision-89): each comparison reserved host work before the merge of `4c58a925f`. A comparison now charges nothing.*
+
+*Changed by [decision 127](decision-register.md#decision-127): before, the dispatch was a list of arms, one arm for each built-in family. The registry now gives the families, with the built-in families in the same order.*
 
 **Rule FA-3: aliases.** The FIPS alias `rho:space:HashMapBagSpace` names the channel of `hashmap:bag` (`rholang/src/rust/interpreter/reified/system_channels.rs:341-345`).
 The FIPS alias `rho:space:PathMapSpace` names the channel of `pathmap:bag` (`rholang/src/rust/interpreter/reified/system_channels.rs:349-353`).
 An alias is registered exactly when its family is registered, and both URNs bind the same capability.
 `getSpaceAgent` replies that capability for every space of the family ([decision 33](decision-register.md#decision-33)).
+
+A family of a registered kind can have aliases too ([decision 145](decision-register.md#decision-145), `rholang/src/rust/interpreter/spaces/families.rs:468-470`).
+Each such alias must start with `rho:space:`, and it must repeat no URN of a system channel (rule RG-1).
+The registration gives each alias the factory of its family, so the alias and the URN of the family bind the same capability (`rholang/src/rust/interpreter/spaces/factory/urn.rs:247-261`).
 
 **Rule FA-4: constructor schemas.** Table 1a lists the named params that the factory of each family accepts and requires (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:117-119`).
 
@@ -203,11 +220,16 @@ An alias is registered exactly when its family is registered, and both URNs bind
 The VectorDB families of P6 have the schema of section [3.9](#39-vectordb).
 The HashSet families take the params of their discipline only (rule HS-7).
 
+A family of a registered kind has the schema and the required params of its registration ([decision 145](decision-register.md#decision-145), `rholang/src/rust/interpreter/spaces/families.rs:435-462`).
+Each key of a schema must have a [param rule](glossary.md#param-rule), which the discipline or the outer store of the family gives.
+The rule of the discipline applies first (`rholang/src/rust/interpreter/spaces/families.rs:585-587`).
+A param rule gives the canonical form of a value that it accepts, and it refuses each other value.
+
 **Rule FA-5: param values.** `size` is a `GInt` in $`[1, 2^{63}-1]`$, and `cyclic` is a `GBool` (F7).
 `priorities` is a `GInt` of at least 1 ([decision I-10](decision-register.md#i-10)).
 The bit sets of a value do not count, and a value with the connective flag fails (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:136-151`).
 
-**Rule FA-6: gate order.** The gates of a constructor run in this order, and every gate runs before the space exists (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:74-123`):
+**Rule FA-6: gate order.** The gates of a constructor run in this order, and every gate runs before the space exists (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:74-124`):
 
 1. the schema (`FamilyUnavailable`)
 2. the parse (`BadConstructorArgument`)
@@ -217,8 +239,14 @@ The bit sets of a value do not count, and a value with the connective flag fails
 6. unknown keys in bytewise order (`UnknownParam` with the nearest key within two edits)
 7. missing required keys (`MissingParam`)
 8. values in bytewise key order (`InvalidParam`)
+9. the [creation rule](glossary.md#creation-rule) of the discipline of the family (the error of the rule)
+
+Gate 9 checks the qualifier together with the canonical params, after each param passed gate 8 (`rholang/src/rust/interpreter/spaces/generic.rs:1079-1084`).
+The default rule accepts every creation, and rule VD-1 states the creation rule of the VectorDB families.
 
 *Changed by [decision 90](decision-register.md#decision-90) (C6, step D): gate 3 also refused `seq` with `QualifierUnavailable` in legacy execution. Spaces now run only in native execution, and a factory call outside it fails with `RuntimeUnavailable` before gate 1.*
+
+*Changed by [decision 145](decision-register.md#decision-145): before, the constructor held gate 9 as the mirror check of the VectorDB families. Gate 9 is now the creation rule of the discipline of each family.*
 
 **Rule FA-7: stored params.** The config holds each named param in the canonical form of its rule, and an absent optional param stays absent (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:212-234`).
 The readers apply the defaults: an Array space without `cyclic` is fixed, and a priority queue without `priorities` has no bound on its levels.
@@ -902,6 +930,7 @@ The default space fails with `QuerySpecUnsupported`, and a user agent fails with
 A [join](glossary.md#join) receives on two or more channels at once.
 P5 wave W3 lets a join read the collections of one native space, for every discipline ([decision 29](decision-register.md#decision-29)).
 The [join engine](glossary.md#join-engine) runs every operation that a join can reach, and the drivers of sections 3.1 to 3.6 run every other operation.
+A discipline with the [engine route](glossary.md#engine-route) is the exception: the join engine runs each of its operations (rule ER-1).
 The rules below use the group $`G`$ of a waiter $`W`$: the data channels of its binds, in canonical order.
 For a collection $`c`$, $`m_W(c)`$ is the number of positions of $`W`$ on $`c`$.
 
@@ -1042,7 +1071,7 @@ Section [N15 of the design](design.md#n15-phase-p6-the-vectordb-family) explains
 
 **Rule VD-1: factory params.** The factory takes `capacity` (required, an `Int` in $`[1, 1\,000\,000]`$) and `dimensions` (required, an `Int` in $`[1, 4\,096]`$).
 It also takes `metric` (default `cosine`), one of `cosine`, `dot`, `euclidean`, `manhattan`, `hamming` and `jaccard`, and `mirror`, which must be `"chroma"` (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:65-112`).
-A space with `mirror` must have the default qualifier and a metric that ChromaDB indexes: `cosine`, `dot` or `euclidean`. Otherwise the factory fails with `InvalidParam` on `mirror` (gate 9, `rholang/src/rust/interpreter/spaces/factory/constructor.rs:174-205`).
+A space with `mirror` must have the default qualifier and a metric that ChromaDB indexes: `cosine`, `dot` or `euclidean`. Otherwise the factory fails with `InvalidParam` on `mirror` (gate 9, the creation rule of the discipline, `rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:248-279`).
 
 **Rule VD-2: records.** A send stores its payload with an optional vector (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:717-738`).
 The vector is the param `embedding`, or else the payload itself when the payload is exactly one non-empty list of numbers ([decision 66](decision-register.md#decision-66)).
@@ -1123,7 +1152,7 @@ So at the end of each transaction, no parked waiter without a guard can fire on 
 A waiter that its guard refused on a better record can still fire later on a worse one ([decision 37](decision-register.md#decision-37)).
 
 **Rule VD-11: joins.** A join of the space can name a VectorDB collection in single mode ([section 3.8](#38-joins)).
-Each bind sees its own eligible records in its own order, and the engine fires the join over one record of each bind (`JoinWindow::Similarity`).
+Each bind sees its own eligible records in its own order, and the engine fires the join over one record of each bind (`JoinWindow::Query`).
 A removal never makes a single-mode join waiter without a guard fireable, so single-mode joins need no cascade.
 A bind in list mode fails the join with `ListModeInJoin`, because a list is one value of one bind (`rholang/src/rust/interpreter/spaces/join.rs:373-423`).
 Without a query, a VectorDB bind of a join reads the order of `Scan`.
@@ -1429,10 +1458,10 @@ A Rocq theorem shows the file and the line of its statement, and a TLA+ invarian
 | QF-13, QF-14 | `seq_name_iff` (`Namespace.v:1150`), the TLA+ invariant `SeqNotSent` (V5) | `prop_seq_scan_finds_every_seq_name`, `reducer_seq_payload` |
 | QF-15, QF-16, QF-17 | The TLA+ invariants `SeqCausalChain` (V4) and `ClaimTracksLastUse` (V8) | `prop_seq_claim_causal_chain`, `reducer_seq_atomic_guard`, `pattern_enforcement_seq_rows` |
 | QF-18 | The TLA+ invariant `SeqCausalChain` (V4) | `reducer_seq_atomic_guard` |
-| FA-1 | `registered_families_complete` (`SpaceFactory.v:1571`) | `prop_registered_families_complete`, `space_factory_families_registered` |
+| FA-1 | `registered_families_complete` (`SpaceFactory.v:1571`) | `prop_registered_families_complete`, `space_factory_families_registered`, `a_kind_registered_in_a_test_plugs_into_the_registry` |
 | FA-2 | `space_match_is_injected_match` (`Match.v:644`) | `space_families_dispatch_by_config`, `space_family_dispatch_by_config` |
-| FA-3 | `aliases_bind_family_capability` (`SpaceFactory.v:1660`) | `prop_aliases_bind_family_capability`, `reified_getspaceagent_alias_equal` |
-| FA-4, FA-6 | `constructor_params_validated` (`SpaceFactory.v:2065`) | `prop_constructor_params_validated`, `space_factory_kwargs_unknown_param_with_suggestion` |
+| FA-3 | `aliases_bind_family_capability` (`SpaceFactory.v:1660`) | `prop_aliases_bind_family_capability`, `reified_getspaceagent_alias_equal`, `an_alias_of_a_kind_family_names_the_factory_of_its_family` |
+| FA-4, FA-6 | `constructor_params_validated` (`SpaceFactory.v:2065`) | `prop_constructor_params_validated`, `space_factory_kwargs_unknown_param_with_suggestion`, `space_family_param_rules_agree_with_the_built_in_table`, `the_param_rules_and_the_creation_rule_check_a_constructor` |
 | FA-5 | `priorities_validated` (`SpaceFactory.v:2202`), `array_size_validated` (`SpaceFactory.v:2315`) | `prop_priorities_validated`, `prop_array_size_validated` |
 | FA-7 | `array_size_validated` (`SpaceFactory.v:2315`) | `space_factory_kwargs_are_stored_canonical` |
 | TH-1 | `builtin_decidable_structural` (`TheoryAdmission.v:254`) | `prop_theory_builtin_decidable`, `theory_nat_accepts_bigint_nonneg`, `theory_nat_rejects_minus1_string_par` |
@@ -1563,6 +1592,30 @@ A Rocq theorem shows the file and the line of its statement, and a TLA+ invarian
 | HC-1 to HC-3 | `matcher_state_roundtrip` (`AgentTranslation.v:783`) | `agent_wrapper_forwards_to_native`, `space_handle_methods_consume_rejects_foreign_matcher` |
 | TN-1 to TN-5 | `tag_untag_id` (`SpaceRefs.v:1055`), `resume_binds_innermost` (`AgentTranslation.v:914`) | `prop_tag_untag_id`, `prop_resume_binds_innermost`, `user_agent_new_binding_order_matches_native`, `agent_gensym_calls_have_distinct_states`, `agent_never_replies_pending_replay_equal` |
 | ASO-1 to ASO-3 | The TLA+ invariants `NoMatchRemains` (A17) and `ReplayEquivalence` (A15) | `prop_reference_agent_keeps_no_pending_match`, `prop_agent_space_replay_reproduces_play`, and the cases of the conformance kit `rholang/tests/reified_agent_conformance.rs` |
+| RG-1 | None | `space_kind_registry_holds_the_wired_families`, `space_kind_check_names_a_factory_with_another_urn`, `space_kind_check_names_a_reserved_op`, `space_kind_check_names_two_channels_with_one_op`, `space_kind_check_names_an_alias_that_repeats_a_urn`, `space_kind_check_names_an_alias_outside_the_space_urns`, `space_kind_check_names_a_schema_key_without_a_rule`, `a_kind_registered_in_a_test_plugs_into_the_registry` |
+| RG-2 | None | `kind_ops_are_the_free_ops` |
+| RG-3 | None | `space_family_channel_derives_the_urn_of_the_family`, `the_alias_creates_a_space_of_the_family_with_its_derived_config_entry` |
+| RG-4 | None | `the_alias_creates_a_space_of_the_family_with_its_derived_config_entry`, `vectordb_config_reports_the_mirror` |
+| QW-1 | None | `space_kind_registry_holds_the_wired_families`, `a_join_takes_one_query_bind`, `pathmap_source_refuses_the_query_window` |
+| QW-2 | None | `a_single_query_takes_the_nearest_record_of_its_range`, `a_query_selects_no_record_without_a_key`, `a_query_window_without_steps_fails_closed`, `space_window_steps_fail_closed_by_default`, `the_proof_kind_passes_the_kind_kit` |
+| QW-3 | None | `a_query_with_a_refused_value_fails_before_any_staging`, `a_join_with_a_refused_query_value_parks_no_waiter` |
+| QW-4 | None | `a_single_query_takes_the_nearest_record_of_its_range`, `a_parked_query_keeps_its_policy_and_a_later_send_fires_it`, `a_join_takes_one_query_bind`, `the_block_join_binds_a_query_over_the_stored_state` |
+| QW-5 | None | `a_list_bind_in_a_join_is_refused`, `a_send_that_completes_the_list_fires_a_parked_list_query`, `a_take_that_changes_the_list_fires_a_parked_list_query`, `rspace_list_random_state_zero_one_and_two_members` |
+| QW-6 | None | `a_list_query_retires_its_members`, `list_offer_keeps_the_place_of_the_element` |
+| ER-1, ER-2 | None | `a_single_query_takes_the_nearest_record_of_its_range`, `a_single_query_selects_the_same_records_beside_a_waiting_join`, `play_and_native_replay_give_equal_rows` |
+| CC-1 to CC-3 | None | `a_commit_publishes_once_in_play_and_never_in_native_replay`, `an_alias_of_a_kind_family_names_the_factory_of_its_family`, `join_group_fire_captures_its_datum_in_the_mirror`, `mirror_replay_publishes_nothing` |
+| CC-4 | None | `a_commit_publishes_once_in_play_and_never_in_native_replay`, for the read through a recorded process. No test can show that no plan reads a derived value. |
+| KH-1, KH-2 | None | `the_plain_process_runs_in_play_and_in_native_replay`, `a_call_with_a_wrong_argument_count_gets_no_reply`, `a_persistent_send_to_the_plain_process_aborts_the_deploy` |
+| KH-3 | None | `a_commit_publishes_once_in_play_and_never_in_native_replay`, `a_kind_registered_in_a_test_plugs_into_the_registry`, `a_kind_registered_in_a_test_runs_its_spaces`, `a_recorded_process_replies_and_replays_a_failure` |
+| KR-1 | None | The kit checks `check_checkpoint_reset`, `check_cost` and `check_qualifiers` |
+| KR-2 | None | The kit check `check_play_replay`, and `play_and_native_replay_give_equal_rows` |
+| KR-3 | None | `space_store_handle_uncovered_channel_fails_closed`, `space_store_handle_lock_coverage_covers_touched_channels`, `space_store_handle_lock_coverage_holds_the_exact_phase_b_keys`, `space_queue_collection_lock_keys_cover_every_touched_channel`, `pathmap_staging_stays_in_the_lock_keys` |
+| KR-4 | None | The kit check `check_cost`, `fire_rounds_follow_the_a10_rule_and_the_cap`, `space_queue_round_cap_reissues_the_rest`, `space_joins_cascade_round_cap_reissues_settle`. No test checks the work of a step that a kind writes. |
+| KR-5 | None | `a_commit_publishes_once_in_play_and_never_in_native_replay`, `a_kind_registered_in_a_test_plugs_into_the_registry`, `a_kind_registered_in_a_test_runs_its_spaces`, `the_plain_process_runs_in_play_and_in_native_replay`, `a_recorded_process_replies_and_replays_a_failure`. No test can show that a plan calls no service. |
+| KR-6 | None | No test of a kind checks this rule. The `casper` tests `empty_state_hash_should_be_the_same_as_hard_coded_cached_value` and `state_hash_after_fixed_rholang_term_execution_should_be_hash_fixed_without_hard_fork` protect it for the node. |
+| KR-7 | None | No test checks this rule. |
+| KR-8 | None | `kind_ops_are_the_free_ops`, `space_family_channel_derives_the_urn_of_the_family`, `space_kind_check_names_a_factory_with_another_urn`, `space_kind_check_names_a_reserved_op`, `space_kind_check_names_two_channels_with_one_op`, `space_kind_check_names_an_alias_that_repeats_a_urn`, `space_kind_check_names_an_alias_outside_the_space_urns`, `space_kind_check_names_a_schema_key_without_a_rule`, and the kit check `check_registry`. No test compares the op bytes and the names of two releases. |
+| KR-9 | None | The kit check `check_merge` |
 
 *Changed by [decision 93](decision-register.md#decision-93): the row DT-3 gave "The evidence of rule NE-5" and the tests `prop_space_key_keeps_one_space_in_one_group` and `space_native_space_key_groups`. Rule DT-3 now states the replay order of decision 92, and those tests do not exist in this tree.*
 
@@ -1574,6 +1627,18 @@ Their tests show each abort.
 Rule JN-4 holds by construction, because a normalized receive carries one `persistent` flag and one `peek` flag for all its binds.
 The rows AG, TS, TR, HC and TN give the items of [decision 77](decision-register.md#decision-77) that section [6](#6-constructs-that-fail-closed) states.
 The obligations ASO-1 to ASO-3 belong to the author of an agent ([agent API 12.3](agent-api.md#123-the-obligations-of-the-agent)), and their row gives the evidence of the reference agent.
+
+No model states the rules of section [12](#12-space-kinds), because [decision 144](decision-register.md#decision-144) adds no formal record of the obligations of a kind.
+The kit checks of the rows KR-1 to KR-9 are functions of the [kind kit](glossary.md#kind-kit), in `rholang/tests/support/kind_kit.rs`.
+Three tests run the kit: `space_kind_kit_runs_over_each_registered_family`, `a_kind_registered_in_a_test_passes_the_kind_kit` and `the_proof_kind_passes_the_kind_kit`.
+
+[Decision 152](decision-register.md#decision-152) adds the tests of five fail-closed facts of section 12.
+They are the faults 1 to 3 of rule RG-1, the refusal of rule QW-1, and one fact of each rule KH-1 to KH-3.
+A persistent send to a recorded process fails at its fire (section [12.5](#125-the-system-processes-of-a-kind)).
+The test of `embed` and `ann` in the row SP-1 checks this failure for the two recorded processes of VectorDB.
+That test needs the feature `chromadb`, and no test checks this failure for a recorded process of a kind.
+
+The handlers of `embed` and `ann` use the reply helpers of rule KH-3, and the tests of the rows SP-3 to SP-5 check those helpers.
 
 ## 8. Native execution
 
@@ -1697,6 +1762,7 @@ So two nodes with other services compute the same state.
 The entry `"mirror"` is the map `{"backend": "chroma", "collection": c}`.
 Here `c` is `rrs-` and the lowercase hex of the first 16 bytes of the space id.
 The stored config record does not change, so the name of the collection is never consensus state.
+The entry is a derived entry of the VectorDB discipline, and rule RG-4 states the rule for each discipline.
 
 ## 10. The ChromaDB mirror
 
@@ -1705,6 +1771,7 @@ The mirror is a copy of the records of the space in the ChromaDB database of the
 It is a hint index for `ann`: it never decides a COMM, and nothing in consensus reads it.
 The mirror follows the oracle mode of File I/O: only a play writes it, and nothing repairs it ([decision 114](decision-register.md#decision-114)).
 Section [N16 of the design](design.md#n16-phase-p6-the-chromadb-search-backend) explains the code, and [`docs/rholang/chromadb.md`](../../rholang/chromadb.md) explains how to run a node with a mirror.
+The net writes of a commit are the [commit effect](glossary.md#commit-effect) of the VectorDB discipline (rules CC-1 to CC-4).
 
 **Rule MR-1: net writes.** After each commit of a transaction of a mirrored space, the node computes the net writes of the transaction (`rholang/src/rust/interpreter/spaces/mirror.rs:253-331`).
 The first and the last event of each record id decide:
@@ -1946,6 +2013,259 @@ A bag has no counter, so the logs of the branches do not race, and the merge app
 The merged root is also the root of both serial orders of the two deploys.
 The test `space_determinism_merge_trace_roots_are_pinned` (`rholang/tests/reified_cross_block_merge.rs`) runs the trace and pins the four roots.
 A change of a root changes one of these traces, so the specification must then record the new root.
+
+## 12. Space kinds
+
+A [space kind](glossary.md#space-kind) adds space families, system processes and external services to the node ([decision 127](decision-register.md#decision-127)).
+A seam is a trait item or a row of the registry where a kind gives its own behavior ([register](decision-register.md#terms-used-in-this-register)).
+Behavior that varies by space kind goes through a seam, and new code in a shared layer names no space kind ([decision 126](decision-register.md#decision-126)).
+This section states what the shared code requires of a kind, and what the shared code guarantees to a kind.
+
+The [kind author guide](kind-author-guide.md) gives the procedure for a new kind, with two worked examples.
+Section [N21 of the design](design.md#n21-the-seams-of-a-space-kind) explains the code of the seams.
+The kind seams plan [[KSPLAN](decision-register.md#ref-ksplan)] is the source of the rules KR-1 to KR-9 of section [12.6](#126-the-rules-for-a-space-kind).
+Table 15 lists the seams of this section with their rules.
+
+*Table 15. The seams of a space kind and their rules.*
+
+| Seam | What a kind gives | Rules |
+|---|---|---|
+| The registry of space kinds | One value of the type `SpaceKind`: the families, the system processes and the installer of the services of the kind | RG-1 to RG-4, and FA-1 to FA-3 |
+| The constructor of a family | The [constructor schema](glossary.md#constructor-schema), the [param rules](glossary.md#param-rule) and the [creation rule](glossary.md#creation-rule) | FA-4 and FA-6 |
+| The [query window](glossary.md#query-window) | Four types and the steps of the trait `QueryWindow` | QW-1 to QW-6 |
+| The [engine route](glossary.md#engine-route) | The constant `Discipline::ENGINE_ROUTE` | ER-1 and ER-2 |
+| The [commit capture](glossary.md#commit-capture) | A capture and its [commit effect](glossary.md#commit-effect) | CC-1 to CC-4 |
+| The [kind handler](glossary.md#kind-handler) | The handler of a system process, in one of two forms | KH-1 to KH-3 |
+
+A kind also implements the trait `OuterStore`, the trait `Discipline`, or both.
+Sections [2](#2-outer-stores) and [3](#3-inner-collections) state the rules of the built-in stores and collections.
+The [kind author guide, section 3](kind-author-guide.md#3-architecture-the-seams-of-a-kind) lists the items of the two traits.
+
+### 12.1 The registry of space kinds
+
+The registry of space kinds holds the 32 built-in families, and then the families of each registered kind (rule FA-1).
+A kind registers itself with one static value of the type `SpaceKind` (`rholang/src/rust/interpreter/spaces/families.rs:640-649`).
+The value holds the families of the kind, its [system processes](glossary.md#system-process) and the installer of its external services.
+The registry reads no setting of the node, so one binary of the node gives one set of kinds.
+The node calls the installer of each kind once at its start, and it tells the installer whether the node is a validator (`rholang/src/rust/interpreter/spaces/families.rs:673-677`).
+
+**Rule RG-1: the registry check.** The node checks the registry once at its start, before it opens a store (`node/src/rust/runtime/setup.rs:352-354`).
+A registry with a fault stops the start, and the error names each broken entry.
+So the registration of a kind must have none of these six faults (`rholang/src/rust/interpreter/spaces/families.rs:705-796`):
+
+1. The factory channel of a family has another URN than the family.
+2. A channel of a kind takes an op byte outside the ranges of rule RG-2.
+3. Two channels of the kinds share one op byte.
+4. Two system channels have one URN. An alias of a kind family counts as a URN.
+5. An alias of a kind family does not start with `rho:space:`.
+6. A key of a constructor schema has no [param rule](glossary.md#param-rule).
+
+The check looks for the faults 1 and 6 in the built-in families too.
+So each URN names one channel, and each op byte of a kind selects one factory or one process.
+
+**Rule RG-2: op bytes.** A factory channel or a process channel of a kind must take its op byte from one of three ranges (`rholang/src/rust/interpreter/reified/system_channels.rs:132-134`).
+The ranges are `0x26` to `0x2F`, `0x33` to `0xCF` and `0xE0` to `0xFE`.
+The other op bytes belong to the built-in channels, to the markers and to the agent tag.
+A channel with the op byte $`b`$ has the id `[0xE0, b]` and the body reference $`200 + b`$ (`rholang/src/rust/interpreter/reified/system_channels.rs:35`).
+
+**Rule RG-3: the factory channel of a kind family.** The factory of a family of a kind must have the URN `rho:space:<outer>:<inner>` (rule RG-1, fault 1).
+Here `<outer>` is the name of the outer store of the family, and `<inner>` is the name of its discipline.
+The function `Family::channel` derives this URN at compile time, and it gives the channel the arity 2 for `(ret, ctor)` (`rholang/src/rust/interpreter/spaces/families.rs:477-483`).
+A URN of more than 64 bytes stops the build of a kind that uses the function (`rholang/src/rust/interpreter/spaces/families.rs:591`).
+The config record of each space of the family holds the two names, and the dispatch finds the family by them (rule FA-2).
+
+**Rule RG-4: derived config entries.** A discipline can give derived entries for the reply of `space!?("config")` (`rholang/src/rust/interpreter/spaces/generic.rs:1091-1093`).
+The reply then holds each entry of the stored config record and each derived entry (`rholang/src/rust/interpreter/reified/handle.rs:680-709`).
+The stored [config record](glossary.md#config-record) does not change, so a derived entry adds nothing to the state.
+A derived entry must be a function of the space id and of the config record, because replay computes the reply again.
+The default gives no entry, and a config that names no registered family has no derived entry.
+
+### 12.2 The query window
+
+A discipline whose receives select records by a query has the [query window](glossary.md#query-window) ([decision 138](decision-register.md#decision-138)).
+The [join engine](glossary.md#join-engine) asks such a discipline which records a query makes eligible, and in which order.
+The discipline answers through the steps of the trait `QueryWindow`.
+VectorDB is the one built-in discipline with this window, and section [3.9](#39-vectordb) states its rules.
+
+**Rule QW-1: the window of a discipline.** Each discipline names one of five windows: `Head`, `Lanes`, `Scan`, `Classes` or `Query` (`rholang/src/rust/interpreter/spaces/generic.rs:837-855`).
+The set of the windows is closed, so a kind selects a window and cannot add one.
+A PathMap space has no query window.
+The join source of the PathMap store refuses a discipline with the window `Query` (`rholang/src/rust/interpreter/spaces/pathmap/join.rs:753-755`).
+So an operation of such a family that passes its checks fails with `Inconsistent`.
+
+**Rule QW-2: the steps.** A discipline with the window `Query` must give four types and the steps of the trait `QueryWindow` (`rholang/src/rust/interpreter/spaces/disciplines/query.rs:132-273`).
+The types are the config of a space, the key of a record, a checked query and the rank of an eligible record.
+The trait has 14 steps, and a kind must write the 12 steps that have no default body.
+The join engine holds the values of the four types, and it reads no field of them.
+It calls the step `config` at the start of each operation, and once more for the record of a send (`rholang/src/rust/interpreter/spaces/join.rs:3982-3985`, `4277-4280`).
+
+Each step must be a deterministic function of its arguments, and the staged view is one of these arguments (rules KR-1 and KR-2).
+A step draws a random pick only through the order `EligibleOrder::Pick`, which the engine gives to the step `eligible` (`rholang/src/rust/interpreter/spaces/disciplines/query.rs:95-103`).
+A kind keeps the plain [record envelope](glossary.md#record-envelope), so a query kind computes the key of a record from its payload.
+The engine reads the order, the payload and the key of a stored record only through the steps `record_ord`, `payload` and `record_key`.
+
+The step `policy_of_query` has a default body, which keeps the named params and the first positional value of a query.
+A kind with this default must refuse a query with more than one positional value in `Discipline::check_values`.
+The step `list_offer` has a default body too, which rule QW-5 states.
+A discipline without the window sets the type `NoQueryWindow`, whose steps fail closed (`rholang/src/rust/interpreter/spaces/disciplines/query.rs:278-375`).
+A discipline that names the window `Query` and sets `NoQueryWindow` builds, and each operation that the join engine runs for it fails with `Inconsistent`.
+
+**Rule QW-3: the value check of a query.** The step `policy_query` turns the policy of a waiter into a checked query, and it is the value check of a query ([decision 148](decision-register.md#decision-148)).
+The join engine calls the step for the query of each bind before a waiter parks (`rholang/src/rust/interpreter/spaces/join.rs:4404-4415`, `6296-6298`).
+So a value that the step refuses fails the operation before any staging of its waiter.
+A parked waiter then holds only a query that the step accepts, and no later send on its collections fails for a refused value.
+
+**Rule QW-4: single mode.** A bind in single mode binds one record.
+The step `eligible` gives the eligible records of its query in selection order, each with its rank.
+The engine searches these records in that order for a record whose data the pattern binds.
+The step `single_data` gives the data of a record, and the step `flight_eligibility` answers for the element in flight of a send.
+A bind without a query sees each stored record, in the order of the window `Scan`.
+
+**Rule QW-5: list mode.** The steps `is_list_query` and `mode` decide whether a query is in [list mode](glossary.md#list-mode).
+A bind in list mode stands alone, so a join with such a bind fails with `ListModeInJoin` before any staging (`rholang/src/rust/interpreter/spaces/join.rs:375-425`).
+A list-mode bind binds one value, which is the list of the values of its members in delivery order.
+The step `list_selection` gives the members of the list and the values that the pattern binds.
+The step gets no pick order, so the list must be a deterministic function of the view and of the query.
+
+A kind builds the data of a list with the shared function `list_data`, so each kind builds a list in the same way (`rholang/src/rust/interpreter/spaces/disciplines/query.rs:555-583`).
+A list of one member keeps the random state of that member, and a longer list merges the random states in delivery order.
+The data of a list has no cost authority and no cost stack.
+The step `list_offer` gives the list that the element in flight of a send completes for a parked list waiter.
+Its default body is the list of `list_selection` with that element, kept only when the element is a member.
+A kind that writes this step itself must give the same list.
+
+**Rule QW-6: the members of a list fire.** Four shared functions test and retire the members of a fire in list mode (`rholang/src/rust/interpreter/spaces/disciplines/query.rs:381-498`).
+Their names are `list_pairs`, `members_admit`, `member_failures` and `retire_list_members`.
+None of them is a step of the trait, so a kind cannot replace them.
+
+The fire binds the element in flight of a send, or else the first member of the list.
+When the list waiter does not peek, each other non-persistent stored member leaves through a `K_retire` COMM in the same transaction.
+A persistent member stays in its collection.
+
+### 12.3 The engine route
+
+**Rule ER-1: the route.** A discipline with `ENGINE_ROUTE = true` has the [engine route](glossary.md#engine-route) ([decision 142](decision-register.md#decision-142)).
+The [join engine](glossary.md#join-engine) then runs each send, each receive, each join and each settle job of the discipline (`rholang/src/rust/interpreter/spaces/join.rs:344-367`).
+Such a discipline writes the steps of its window, and it writes no plan of its own.
+
+The default of the constant is false, and no built-in discipline sets it (`rholang/src/rust/interpreter/spaces/generic.rs:939`).
+Without the engine route, an operation on the `Single` route runs in the driver of its discipline.
+An operation on the `Join` route runs in the join engine (section [3.8](#38-joins)).
+
+**Rule ER-2: one route in play and in replay.** The route of an operation is a function of the discipline, the operation and the join groups of its data channel.
+The route does not depend on the mode of the store, so play and native replay take the same route.
+The PathMap store sends each operation of its families to the join engine, with the constant or without it (`rholang/src/rust/interpreter/spaces/pathmap/join.rs:125-132`).
+
+### 12.4 The commit capture and the commit effect
+
+A [commit capture](glossary.md#commit-capture) lets a kind derive a value from each commit of its spaces ([decision 138](decision-register.md#decision-138)).
+The value is the [commit effect](glossary.md#commit-effect), for example the writes that feed a search index outside the node.
+The [mirror](glossary.md#mirror) of the VectorDB family is the one built-in capture (section [10](#10-the-chromadb-mirror)).
+
+**Rule CC-1: the calls of a capture.** The function `Discipline::commit_capture` gives the capture of a space, or none (`rholang/src/rust/interpreter/spaces/generic.rs:1072`).
+The shared code asks for one new capture for each plan, and the default gives none.
+It tells the capture each store of a record that the plan stages, the datum of a fire included.
+It tells the capture each restart of the plan, and the capture must then forget its stores.
+After the commit, it asks the capture one time for the effect, with the receipt of the transaction (`rholang/src/rust/interpreter/spaces/agent.rs:440-453`).
+
+**Rule CC-2: no influence on the transaction.** No function of a capture and no function of an effect returns an error (`rholang/src/rust/interpreter/spaces/agent.rs:440-467`).
+So a capture cannot change the outcome, the events or the charges of its transaction.
+An effect is a derived value outside consensus, and two nodes can hold different derived values.
+
+**Rule CC-3: publication.** In [play](glossary.md#play), the runtime publishes the effect of a commit one time (`rholang/src/rust/interpreter/reified/runtime.rs:304-307`).
+It publishes after the commit and before the transaction releases its [lock stripes](glossary.md#lock-stripe).
+So the effects of one space leave in commit order.
+[Native replay](glossary.md#native-replay) derives the effect of each commit again, and the runtime never publishes it.
+
+A publication runs under these lock stripes, so an operation that needs one of them waits until the publication returns.
+For this reason, the publication of the mirror never waits (rule MR-4).
+
+**Rule CC-4: a derived value is not state.** An effect is not a part of the state of a space, and no state root covers it.
+So a plan must read no value that a capture or an effect wrote (rule KR-1).
+A program must read a derived index only through a [recorded process](glossary.md#recorded-process) (rules KR-5 and KH-3).
+The index can propose records, and a plan must decide only over the stored records of its space.
+
+### 12.5 The system processes of a kind
+
+A kind can bring [system processes](glossary.md#system-process), each with a channel and a [kind handler](glossary.md#kind-handler) ([decision 145](decision-register.md#decision-145)).
+The kind writes only the body of a process.
+The form of the handler tells whether the process is a [recorded process](glossary.md#recorded-process) (`rholang/src/rust/interpreter/reified/system_processes.rs:258-264`).
+
+**Rule KH-1: the call.** The channel of a kind process has a URN, an op byte of rule RG-2 and an arity.
+The arity counts the reply channel, which is the first argument of each call, so the arity must be at least 1.
+The pattern of the process has exactly this arity (`rholang/src/rust/interpreter/reified/system_processes.rs:411-420`).
+So a call with another argument count never reaches the process, and its datum stays on the op channel ([agent API, section 2](agent-api.md#2-system-processes)).
+
+The shared code reads the call and gives the handler the arguments after the reply channel.
+It then produces the reply of the handler on the reply channel (`rholang/src/rust/interpreter/reified/system_processes.rs:872-888`).
+It also checks the argument count before the handler runs, and a count that is not the arity fails with `IllegalArgumentError` (`rholang/src/rust/interpreter/reified/system_processes.rs:858-867`).
+The pattern accepts only the arity, so no call of a program reaches this failure.
+
+**Rule KH-2: a plain process.** A process with the handler form `KindHandler::Plain` runs its handler in play and in replay.
+So a plain handler must be deterministic, because replay must compute the reply of play.
+An error of the handler fails the call.
+A persistent send to a plain process aborts the deploy with `PersistentOpCall` (`rholang/src/rust/interpreter/reified/system_channels.rs:142-160`).
+
+**Rule KH-3: a recorded process.** A process with the handler form `KindHandler::Recorded` is a recorded process (`rholang/src/rust/interpreter/reified/system_processes.rs:896-926`).
+Play calls the service of the process, and it records the reply, a failure reply included.
+Replay delivers the record, and it never calls the service.
+So a service can be non-deterministic, and two nodes with other services compute the same state.
+The service gets no `RuntimeBudget`, so it cannot charge [phlo](glossary.md#phlo).
+
+The shared code builds each reply with the reply helpers of the base, and the URN of the channel is the process name.
+A reply of the service that is not plain data becomes `EXT_FAILED` (`native_played_reply`, `rholang/src/rust/interpreter/system_processes.rs:731-753`).
+A reply that does not fit the record room of the deploy becomes `EXT_OUTPUT_TOO_LARGE`.
+The failure `ServiceFailure::BadArgument` gives `EXT_BAD_ARG` with the message `<urn>: invalid argument`.
+The failure `ServiceFailure::Failed` gives `EXT_FAILED` with the message `<urn>: external service failed`.
+So a failure reply never carries the text of a provider.
+
+Replay rejects an empty record or a record that is not plain data with `BugFoundError` (`native_replayed_reply`, `rholang/src/rust/interpreter/system_processes.rs:758-776`).
+The body reference of each recorded kind process is in `non_deterministic_ops()`, and `is_native_recorded_op` holds it (`rholang/src/rust/interpreter/system_processes.rs:603-626`, `632-652`).
+In native execution, a persistent send to a recorded process fails at its fire with `SystemProcessShapeError`, by rule P2 of DR-114.
+
+### 12.6 The rules for a space kind
+
+A kind is consensus code, because each validator computes the plans of the kind again in replay.
+The host is the RSpace of the node, as the glossary entry [host operation](glossary.md#host-operation) defines it.
+Each kind must obey the nine rules KR-1 to KR-9.
+Each rule below is the normative text, and its heading in the kind author guide gives the reason and the tests.
+No test can show that a kind obeys rule KR-1, KR-2 or KR-5 in each case, so a review protects them.
+
+<a id="rule-kr-1"></a>**Rule KR-1: keep all state in host records.** A kind must keep all state of a space in host records on the [storage channels](glossary.md#storage-channel) of the space ([kind author guide, KR-1](kind-author-guide.md#kr-1-keep-all-state-in-host-records)).
+No state root covers a value in a static, in a file or in a service, so a plan must read no such value.
+A derived index is not state of a space when no plan reads it (rule CC-4).
+
+<a id="rule-kr-2"></a>**Rule KR-2: make each plan a deterministic function.** A plan must be a deterministic function of the [staged view](glossary.md#staged-view), the operation and the picks of the host ([kind author guide, KR-2](kind-author-guide.md#kr-2-make-each-plan-a-deterministic-function)).
+A kind must draw a random pick only through the pick helpers of the host.
+These helpers are `Cx::pick_data_order` and the order `EligibleOrder::Pick` of the query window (rule QW-2).
+
+<a id="rule-kr-3"></a>**Rule KR-3: lock every channel that a plan reads or writes.** A transaction must hold the lock of each channel that its plan reads or writes ([kind author guide, KR-3](kind-author-guide.md#kr-3-lock-every-channel-that-a-plan-reads-or-writes)).
+The lock keys are the keys of phase A and the keys of the scope of phase B ([decision 94](decision-register.md#decision-94)).
+The shared code computes the lock keys, so a kind writes no lock code.
+The host refuses a staged operation on a channel outside the lock keys with `UnlockedChannel` (`rspace++/src/rspace/space_store_handle.rs:1526-1531`).
+
+<a id="rule-kr-4"></a>**Rule KR-4: meter through the accounting observer and bound the work.** A space operation must meter only its COMMs and its stored bytes ([kind author guide, KR-4](kind-author-guide.md#kr-4-meter-through-the-accounting-observer-and-bound-the-work)).
+It must meter them only through the calls of the [accounting observer](glossary.md#accounting-observer) of the host.
+The commit of the host makes these calls, and no trait of a kind has a cost item (rule DT-4).
+A kind must bound the work of one transaction, because the work of a plan has no meter.
+
+<a id="rule-kr-5"></a>**Rule KR-5: record the answer of a non-deterministic service.** A non-deterministic service of a kind must answer only through a [recorded process](glossary.md#recorded-process) ([kind author guide, KR-5](kind-author-guide.md#kr-5-record-the-answer-of-a-non-deterministic-service)).
+Such a service must never decide a COMM, and a plan must call no service.
+Rule KH-3 states the contract of a recorded process of a kind.
+
+<a id="rule-kr-6"></a>**Rule KR-6: add no protobuf field.** A kind must add no field to a protobuf message ([kind author guide, KR-6](kind-author-guide.md#kr-6-add-no-protobuf-field)).
+A kind must build each record from the present forms of a `Par`.
+
+<a id="rule-kr-7"></a>**Rule KR-7: ship a kind as consensus code.** A kind must ship in a coordinated release of the node, and each validator must link the same kinds ([kind author guide, KR-7](kind-author-guide.md#kr-7-ship-a-kind-as-consensus-code)).
+The registry reads no setting of the node, so no setting turns a kind on or off (section [12.1](#121-the-registry-of-space-kinds)).
+
+<a id="rule-kr-8"></a>**Rule KR-8: keep each op byte and each name stable.** A kind must take each op byte from the ranges of rule RG-2 ([kind author guide, KR-8](kind-author-guide.md#kr-8-keep-each-op-byte-and-each-name-stable)).
+After its first release, a kind must keep each op byte, each `NAME` of a store or of a discipline, and each alias.
+The op byte gives a channel its id, and the config record of each stored space holds the two names (rule FA-2).
+
+<a id="rule-kr-9"></a>**Rule KR-9: state the merge rule with the counter.** A discipline must state with `USES_COUNTER` whether two writes to one collection commute ([kind author guide, KR-9](kind-author-guide.md#kr-9-state-the-merge-rule-with-the-counter)).
+A discipline whose result depends on the order of arrival must set `USES_COUNTER = true`.
+Each of its operations then bumps the [collection counter](glossary.md#collection-counter) of its collection (rule OC-1).
 
 ## References
 

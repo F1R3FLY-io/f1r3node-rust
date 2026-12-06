@@ -32,6 +32,7 @@ Table 1 defines the other terms of this document.
 | Control | A check of the node at a trust boundary, with the input that it rejects and the code of the rejection. |
 | Capability | A name whose possession gives an authority, for example a [handle capability](glossary.md#handle-capability) [[DV66](#ref-dv66)]. |
 | Fail closed | A check fails closed when an input that it cannot decide is rejected, never admitted [[SS75](#ref-ss75)]. |
+| KR-1 to KR-9 | The nine rules for a space kind of [section 12.6 of the specification](specification.md#126-the-rules-for-a-space-kind). The register entry [Labels of decisions 138 to 152](decision-register.md#terms-used-in-this-register) defines the label KR. |
 
 ## 1. Assets
 
@@ -70,6 +71,18 @@ Figure 1 shows the boundaries and the control at each of them.
 ![Trust boundaries of Reified RSpaces as a component diagram, from the left to the right. A package of untrusted inputs holds the program of a deploy (arbitrary Rholang of a deploy author), the code of a user agent (the Rholang of an agent author), a peer node (blocks, journals, LFS pages), and an external service (ChromaDB answers, embeddings). The program boundary of the node holds the normalizer and decoders (fields of a construct: exactly the canonical image, SC-1), the reducer hooks (routing and space references SC-2 and SC-3, persistent calls and params SC-5 and SC-6, seq rules, dangling ids and joins SC-10 to SC-12), the system processes (factory gates SC-7, bare handle SC-4, reply names SC-8, internal ops SC-15 and SC-16), the space agents (theories fail closed SC-9, bounds of each operation SC-13, deterministic choices SC-18), and the substrate (prefix-atomic commit and deploy revert SC-14). The program flows as source text into the normalizer, as normalized Par into the hooks, as calls on op channels and handles into the system processes, as space jobs and routed operations into the space agents, and as staged operations with one commit into the substrate. The agent boundary holds the capabilities of a translation (matchers, bodies and the sink, built by the node, decoded strictly SC-15, no persistent send SC-16) and the obligations ASO-1 to ASO-3 (not checked by the node, checked by the conformance kit SC-17); the code of a user agent calls the capabilities, which reach the system processes through the matcher op, the sink and the handle consume. The consensus boundary holds native replay (fails closed on a forged row SC-19), the merger (counter races and event coverage SC-20), and the LFS importer (validates each page SC-21); the peer sends blocks and journals to replay, sibling blocks to the merger, and LFS pages to the importer, and replay and the importer reach the substrate. The service boundary (advisory ids and recorded outputs, the exact engine decides SC-22) receives the answers of the service and passes ids to the space agents as hints only. A legend gives the colors of untrusted input, the node, the syntax layer, the system processes, the agents, the capabilities, the substrate and consensus parts, and the services, and the arrows of inputs or calls, effects on the stored state, and checks or rules.](diagrams/55-security-trust-boundaries.svg)
 
 *Figure 1. Source: [diagrams/55-security-trust-boundaries.puml](diagrams/55-security-trust-boundaries.puml), rendered by [diagrams/render.sh](diagrams/render.sh).*
+
+A [space kind](glossary.md#space-kind) is inside these boundaries, because a kind is code of the node and not an input of an adversary ([specification 12.6](specification.md#126-the-rules-for-a-space-kind)).
+So the node trusts the author of a kind as it trusts its own code, and Table 3 lists no kind author.
+Three facts state this trust:
+
+- **A kind is consensus code.** The code of a kind decides which COMMs of its spaces fire, and each validator runs this code again in replay. So each validator must link the same kinds. A kind ships in a coordinated release of the node, and no setting turns a kind on or off ([kind author guide, KR-7](kind-author-guide.md#kr-7-ship-a-kind-as-consensus-code)).
+- **A recorded handler gets no budget.** A [kind handler](glossary.md#kind-handler) of a [recorded process](glossary.md#recorded-process) gets no `RuntimeBudget`, so it cannot charge [phlo](glossary.md#phlo). Play records its answer, and replay delivers the record and calls no service. So a non-deterministic service of a kind must answer only through a recorded process ([kind author guide, KR-5](kind-author-guide.md#kr-5-record-the-answer-of-a-non-deterministic-service)).
+- **A commit effect is a derived value outside consensus.** A [commit effect](glossary.md#commit-effect) is not a part of the state of a space, and no state root covers it. Play publishes the effect after the commit, and [native replay](glossary.md#native-replay) publishes nothing ([specification 12.4](specification.md#124-the-commit-capture-and-the-commit-effect)). Two nodes can hold different derived values, so a kind must decide no operation from such a value.
+
+No test can show that a kind obeys the rules KR-1, KR-2 and KR-5 in each case.
+So a review of the kind protects these rules ([specification 12.6](specification.md#126-the-rules-for-a-space-kind)).
+Section 10 of the [kind author guide](kind-author-guide.md#10-limits) states what a kind cannot do.
 
 ## 4. Controls
 

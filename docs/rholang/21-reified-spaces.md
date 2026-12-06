@@ -86,6 +86,13 @@ The call `factory!?("default")` creates a space with the qualifier `"default"`, 
 The call `queue!?("produce", "jobs", ["A"])` stores the record `"A"` on the channel `"jobs"` of the space, and the `;` waits for the reply.
 So the records arrive in the order `"A"`, `"B"`, `"C"`.
 
+The operator `!?` is the synchronous send of Rholang.
+It adds a fresh reply name as the first argument of the send, and it waits for one reply on that name.
+In `for (queue <- factory!?("default"))`, the receive binds the reply.
+In `queue!?("produce", "jobs", ["A"]); P`, the process `P` starts after the reply, and no name binds the value of the reply.
+The string `"produce"` is the name of a method of the handle, and `queue!produce("jobs", ["A"]); P` is the same process in the method-call form.
+A handle replies an error value to a wrong call, so use the receive form when the program must read the reply.
+
 In the block `use queue { … }`, the forged name `@"jobs"` routes to the collection of `"jobs"` in the space.
 A queue gives back its records in the order of their arrival, so the three receives take `"A"`, `"B"` and `"C"`.
 The name `out` comes from a `new` outside the `use` block, so it stays in the default space.
@@ -1345,10 +1352,13 @@ The window of a discipline decides which records a bind of a join can see:
 - `Lanes`: for each level, the first records that the lane of the bind sees, for a priority queue.
 - `Scan`: every stored record, for a bag.
 - `Classes`: every stored record, for a set. A bind claims the whole class of the record that it binds.
-- `Similarity`: the records that the query of the bind makes eligible, in its selection order, for VectorDB.
+- `Query`: the records that the query of the bind makes eligible, in its selection order, for VectorDB.
 
 A new kind chooses one of these windows.
-Only a new window type or a new bound type (`JoinWindow`, `SideBound`) edits the shared layer.
+A kind that chooses `Query` gives its own selection rule through the trait `QueryWindow` ([decision 138](../rspace/reified-rspaces/decision-register.md#decision-138)).
+The set of the windows and the set of the bound types are closed (`JoinWindow`, `SideBound`).
+So a new window type or a new bound type still needs an edit of the shared layer.
+The [kind author guide](../rspace/reified-rspaces/kind-author-guide.md) gives the procedure for a new kind, and its section 10.1 lists each limit.
 
 ## Writing your own space
 

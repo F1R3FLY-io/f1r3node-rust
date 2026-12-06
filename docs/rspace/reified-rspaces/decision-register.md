@@ -50,6 +50,8 @@ The minimal-footprint revision (M-1 to M-5) overrides the target architecture of
 - **Machinery continuation:** a continuation that the Reified agent synthesizes to keep the protocol state of a space. `K(v)` takes the counter record (`spaces/counter.rs`), and `K_anchor` consumes the config record (`spaces/anchor.rs`, [decision 92](#decision-92)). `K_lift` lifts a stored record for a settle (`spaces/settle.rs`), and `K_retire` retires one stored record (`spaces/disciplines/scan.rs`).
 - **Positional failure:** an error of a staging that depends on the state of the space at the place of its transaction. A later state can remove it. The errors are `CellOccupied`, `CapacityExceeded` and `NestedCommitGuard` (`spaces/errors.rs:315-319`). Such a transaction commits only its anchor ([decision 92](#decision-92)).
 - **Oracle mode:** the mode of the File I/O FIPS in which each node owns its external store. Play calls the service once for each call and records the reply, and replay delivers the record. Nothing undoes an external write (DR-114).
+- **Kind seams plan:** the plan "Reified RSpaces: review of reuse and extension, and a refinement plan" [[KSPLAN](#ref-ksplan)], which the user approved on 2026-12-01. A seam is a place where a [space kind](glossary.md#space-kind) gives its own behavior: a trait item or a row of the registry ([decision 127](#decision-127)). The kind seams plan reviews how a new space kind plugs into the node, and it refines the seams. The kind seams work is the work of this plan, and its epic in the pgmcp tracker is `reified-rspaces-kind-seams` (pgmcp id 14747).
+- **Labels of decisions 138 to 152:** the labels of the kind seams plan collide with earlier labels, so each document adds a prefix. KP-0 to KP-7 are its packages P0 to P7, with the parts KP-1a, KP-1b, KP-5a, KP-5b, KP-5c, KP-7a and KP-7b. KF-1 to KF-22 are its findings F1 to F22, and KR-1 to KR-9 are its rules K1 to K9 for a space kind. KM-1 to KM-13 are the needs M1 to M13 of a MeTTaTron space. A code comment names a finding without the prefix, for example "finding F11" beside its decision number. The kind seams plan and the pgmcp notes also write the labels without the prefix.
 - **Acronyms:** API is application programming interface, ABI is application binary interface, AST is abstract syntax tree, and CLI is command-line interface. TLA+ is the specification language of the TLA model checks.
 
 ## Index
@@ -116,7 +118,7 @@ The minimal-footprint revision (M-1 to M-5) overrides the target architecture of
 | [Decision 58](#decision-58) | The ChromaDB mirror is a hint index | 2026-10-07 | In force. Implementation in P6. Decisions [98](#decision-98), [105](#decision-105) and [114](#decision-114) replace its publication, its failure code and its reconciler |
 | [Decision 59](#decision-59) | The test policy for live services | 2026-10-07 | In force. Implementation in P6 |
 | [Decision 60](#decision-60) | The VectorDB tie-break follows decision 41 | 2026-10-07 | Superseded by [decision 102](#decision-102) on 2026-10-27 |
-| [Decision 61](#decision-61) | Footprint exceptions for the ChromaDB mirror | 2026-10-07 | In force. Implementation in P6. [Decision 114](#decision-114) retires its reconciler spawn, and [decision 109](#decision-109) amends the environment of the nodes |
+| [Decision 61](#decision-61) | Footprint exceptions for the ChromaDB mirror | 2026-10-07 | In force. Implementation in P6. [Decision 114](#decision-114) retires its reconciler spawn, and [decision 109](#decision-109) amends the environment of the nodes. [Decision 141](#decision-141) removes the commented spawn |
 | [Decision 62](#decision-62) | Tensor-logic equations are FLT terms of a TensorLogic GSLT | 2026-10-07 | In force. Implementation at P12, after SIG-F |
 | [Decision 63](#decision-63) | The TensorLogic GSLT has an index-notation core and familiar sugar | 2026-10-07 | In force. Implementation at P12 |
 | [Decision 64](#decision-64) | The TensorLogic surface is paper-first, functional and Rholang-flavored | 2026-10-07 | In force. Implementation at P12 |
@@ -153,7 +155,7 @@ The minimal-footprint revision (M-1 to M-5) overrides the target architecture of
 | [Decision 95](#decision-95) | The space readiness check reaches the replay journal through the native epoch trait | 2026-10-26 | In force. [Decision 99](#decision-99) replaces its related correction |
 | [Decision 96](#decision-96) | `AgentReadCoverage.v` is deleted, as the base deleted its host-work theories | 2026-10-27 | In force |
 | [Decision 97](#decision-97) | The base branch decides the design, also for the earlier decisions | 2026-10-27 | In force |
-| [Decision 98](#decision-98) | The mirror follows the oracle mode of the base (DR-114) | 2026-10-27 | In force |
+| [Decision 98](#decision-98) | The mirror follows the oracle mode of the base (DR-114) | 2026-10-27 | In force. [Decision 141](#decision-141) removes the commented calls |
 | [Decision 99](#decision-99) | The machinery of a space runs as system work, and the firing deployment pays | 2026-10-27 | In force |
 | [Decision 100](#decision-100) | A refused lift or retire parks inert | 2026-10-27 | In force |
 | [Decision 101](#decision-101) | A receive with several members runs the item test of each member during the search, as the base does | 2026-10-27 | In force |
@@ -176,14 +178,14 @@ The minimal-footprint revision (M-1 to M-5) overrides the target architecture of
 | [Decision 118](#decision-118) | The throughput rule of decision 117 also decides the join rules of decision 103 | 2026-10-28 | In force |
 | [Decision 119](#decision-119) | The design of decisions 102, 103 and C4 takes the changes of the arbiter | 2026-10-28 | In force |
 | [Decision 120](#decision-120) | The open points of decision 112 follow the base | 2026-10-28 | In force |
-| [Decision 121](#decision-121) | Decision 112 also changes two Casper source files beyond the constant | 2026-10-28 | In force |
+| [Decision 121](#decision-121) | Decision 112 also changes two Casper source files beyond the constant | 2026-10-28 | In force. [Decision 141](#decision-141) removes the old text of its edits |
 | [Decision 122](#decision-122) | The open points U1, U4 and U5 of C4 follow the base and dev | 2026-10-29 | In force |
 | [Decision 123](#decision-123) | Consensus behavior that Reified needs comes from dev and base code behind traits | 2026-10-29 | In force |
 | [Decision 124](#decision-124) | The determinism rules state record and replay, as the base does | 2026-10-29 | In force |
-| [Decision 125](#decision-125) | A legacy replay test that fails is restated at the step where it fails | 2026-11-01 | In force |
+| [Decision 125](#decision-125) | A legacy replay test that fails is restated at the step where it fails | 2026-11-01 | In force. [Decision 141](#decision-141) removes the commented test |
 | [Decision 126](#decision-126) | Behavior that varies by space kind goes through trait interfaces | 2026-11-01 | In force |
-| [Decision 127](#decision-127) | The registry of space kinds and the VectorDB services generalize to arbitrary Reified RSpaces | 2026-11-01 | In force |
-| [Decision 128](#decision-128) | The shared engine reaches kind-specific behavior through the existing traits | 2026-11-01 | In force |
+| [Decision 127](#decision-127) | The registry of space kinds and the VectorDB services generalize to arbitrary Reified RSpaces | 2026-11-01 | In force. [Decision 145](#decision-145) adds three checks to the registry check |
+| [Decision 128](#decision-128) | The shared engine reaches kind-specific behavior through the existing traits | 2026-11-01 | In force. [Decision 138](#decision-138) amends the steps and the types of the similarity window |
 | [Decision 129](#decision-129) | The finish after a deviating row follows the rule of the base for a refused tuple | 2026-11-03 | In force |
 | [Decision 132](#decision-132) | Plan item C7.12 is withdrawn, so decision 43 stays in every kind | 2026-11-04 | In force |
 | [Decision 133](#decision-133) | The unit loop commits the finish rows of a cut row, and native replay follows them | 2026-11-04 | In force |
@@ -191,6 +193,21 @@ The minimal-footprint revision (M-1 to M-5) overrides the target architecture of
 | [Decision 135](#decision-135) | Three divergent SCAN chain cases leave the run | 2026-11-08 | In force |
 | [Decision 136](#decision-136) | The node command line runs the examples, and an exploratory deploy reads their results | 2026-11-10 | In force |
 | [Decision 137](#decision-137) | The campaign closes at claimed_done on the host verification, with no pgmcp run | 2026-11-10 | In force |
+| [Decision 138](#decision-138) | The join engine opens its query window to any space kind, and the set of join windows stays closed | 2026-12-01 | In force. [Decision 148](#decision-148) amends its steps |
+| [Decision 139](#decision-139) | The commits of the kind seams work go on `feature/reified-rspaces` | 2026-12-01 | In force |
+| [Decision 140](#decision-140) | The kind seams work gets one kind author guide and updates of the present documents | 2026-12-01 | In force |
+| [Decision 141](#decision-141) | Retired text leaves the Rust files, and the commit history keeps it | 2026-12-01 | In force. [Decision 143](#decision-143) sets its classes |
+| [Decision 142](#decision-142) | The join engine runs every operation of a discipline that opts in | 2026-12-01 | In force |
+| [Decision 143](#decision-143) | The removal takes all three classes of retired text | 2026-12-01 | In force |
+| [Decision 144](#decision-144) | The formal models change in names and citations only | 2026-12-01 | In force |
+| [Decision 145](#decision-145) | The built-in family table stays, and a kind writes its registry rows in its own code | 2026-12-01 | In force |
+| [Decision 146](#decision-146) | The user approves the kind seams plan | 2026-12-01 | In force |
+| [Decision 147](#decision-147) | The embed replay test accepts both fail-closed verdicts of native replay | 2026-12-02 | In force |
+| [Decision 148](#decision-148) | The join engine reads each query of a join, and the query window shares its list value and two default steps | 2026-12-05 | In force |
+| [Decision 149](#decision-149) | Four doc comments of the join engine and of the query window state the present code | 2026-12-05 | In force |
+| [Decision 150](#decision-150) | The user guide explains the operator `!?` at its first use | 2026-12-05 | In force |
+| [Decision 151](#decision-151) | The principle of decision 126 judges where code names a space kind, and no count does | 2026-12-05 | In force |
+| [Decision 152](#decision-152) | Each fail-closed fact of the kind seams gets a test | 2026-12-05 | In force |
 | [M-1](#m-1) | Counter meta-channels and merge check #1 | 2026-10-04 | In force, scope widened by decision 31 |
 | [M-2](#m-2) | Space-owned record envelope | 2026-10-04 | In force |
 | [M-3](#m-3) | Charging through the accounting observer | 2026-10-04 | In force, revised 2026-10-04. [Decision 89](#decision-89) retires its host-work clauses, and [decision 90](#decision-90) retires its legacy charges |
@@ -1816,7 +1833,7 @@ Its main terms are these:
 | Field | Value |
 |---|---|
 | Date | 2026-10-07 |
-| Status | In force. Implementation in P6. [Decision 114](#decision-114) retires its reconciler spawn, and [decision 109](#decision-109) amends the environment of the nodes |
+| Status | In force. Implementation in P6. [Decision 114](#decision-114) retires its reconciler spawn, and [decision 109](#decision-109) amends the environment of the nodes. [Decision 141](#decision-141) removes the commented spawn |
 | Amends | The plan statement "node: no change expected" |
 | Related | [Decision 58](#decision-58) |
 
@@ -3054,7 +3071,7 @@ A mechanism of the base needs no second design, and one rule on both sides keeps
 | Field | Value |
 |---|---|
 | Date | 2026-10-27 |
-| Status | In force |
+| Status | In force. [Decision 141](#decision-141) removes the commented calls |
 | Replaces | The M1 answer of [decision 66](#decision-66), the publication sentence of [decision 58](#decision-58), the mirror item of the required changes of [decision 90](#decision-90), and the former rules MR-2 (the journal) and MR-3 (the settle, and the publication of native replay) of the [specification](specification.md#10-the-chromadb-mirror) |
 | Related | [Decision 97](#decision-97), [decision 114](#decision-114), DR-114 of the base |
 
@@ -3718,7 +3735,7 @@ Before that block, a change that alters a vector captures it again in place, as 
 | Field | Value |
 |---|---|
 | Date | 2026-10-28 |
-| Status | In force |
+| Status | In force. [Decision 141](#decision-141) removes the old text of its edits |
 | Amends | [Decision 112](#decision-112), which approved only the change of `empty_state_hash_fixed` in `casper/src` |
 | Related | [Decision 70](#decision-70), [decision 120](#decision-120) |
 
@@ -3841,7 +3858,7 @@ The evidence is in pgmcp notes 25608, 25618 and 25622.
 | Field | Value |
 |---|---|
 | Date | 2026-11-01 |
-| Status | In force |
+| Status | In force. [Decision 141](#decision-141) removes the commented test |
 | Amends | None. It sets when a legacy test moves to native replay under [decision 90](#decision-90) |
 | Related | [Decision 69](#decision-69), [decision 90](#decision-90), [decision 118](#decision-118) |
 
@@ -3891,7 +3908,7 @@ The golden vector and the stored logs of `join_seams_keyed_differential` predate
 | Field | Value |
 |---|---|
 | Date | 2026-11-01 |
-| Status | In force |
+| Status | In force. [Decision 145](#decision-145) adds three checks to the registry check |
 | Amends | None |
 | Related | [Decision 109](#decision-109), [decision 126](#decision-126), [decision 128](#decision-128) |
 
@@ -3919,7 +3936,7 @@ The base and dev register their FS handlers through a distributed slice (`FS_HAN
 | Field | Value |
 |---|---|
 | Date | 2026-11-01 |
-| Status | In force |
+| Status | In force. [Decision 138](#decision-138) amends the steps and the types of the similarity window |
 | Amends | None |
 | Related | [Decision 126](#decision-126), [decision 127](#decision-127), [decision 134](#decision-134) |
 
@@ -4114,6 +4131,463 @@ The verifier builds in a RAM-backed `/tmp`.
 Its snapshot holds no git-ignored file, so the checkers that stay on the development host cannot run in it.
 The route through the verifier needed about 245 runs and the relays VPI-1 and AAI-1.
 The host gates run the same commands once, on the same candidate.
+
+## User decisions 138 to 152
+
+Decisions 138 to 152 record the answers of the user of 2026-12-01, 2026-12-02 and 2026-12-05 for the kind seams work.
+The kind seams work follows the kind seams plan [[KSPLAN](#ref-ksplan)], and its epic in the pgmcp tracker is `reified-rspaces-kind-seams` (pgmcp id 14747).
+The entry "Labels of decisions 138 to 152" of the [terms](#terms-used-in-this-register) defines the labels KP, KF, KR and KM of these entries.
+These decisions override the earlier decisions where they conflict.
+Each entry names the decisions and the clauses that it amends, and the earlier entries keep their text.
+The other answers order the work or consent to a commit and change no design, so the register has no entry for them.
+
+### <a id="decision-138"></a>Decision 138: The join engine opens its query window to any space kind, and the set of join windows stays closed
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-01 |
+| Status | In force. [Decision 148](#decision-148) amends its steps |
+| Amends | [Decision 128](#decision-128) (the steps and the types of the similarity window) |
+| Related | [Decision 2](#decision-2), [decision 57](#decision-57), [decision 98](#decision-98), [decision 126](#decision-126), [decision 127](#decision-127), [decision 134](#decision-134), [decision 142](#decision-142), [decision 146](#decision-146), [query window](glossary.md#query-window), [commit capture](glossary.md#commit-capture), [commit effect](glossary.md#commit-effect) |
+
+**Statement.**
+
+- The window of a join bind that selects records by a query is the [query window](glossary.md#query-window). The variant `JoinWindow::Similarity` has the name `JoinWindow::Query` now.
+- The trait `QueryWindow` of `spaces/disciplines/query.rs` holds the 14 steps of the query window. `Discipline` no longer holds the steps of the similarity window.
+- A [space kind](glossary.md#space-kind) gives its config, its key, its query and its rank as the associated types `Config`, `Key`, `Query` and `Rank`. So the join engine names no space kind ([decision 126](#decision-126)).
+- `Discipline::Window` names the query window of a discipline. A discipline without the window sets `NoQueryWindow`, whose steps fail closed.
+- The module `query.rs` owns the types of the window that name no vector: `Mode`, `Flight`, `Eligible`, `EligibleOrder` and `ListFire`. The module `similarity.rs` keeps the types `SimilarityConfig` and `SimilarityQuery` of VectorDB.
+- The four guards of a list fire are shared functions of `query.rs`: `list_pairs`, `members_admit`, `member_failures` and `retire_list_members`. They are not steps, so a kind cannot weaken a guard.
+- `JoinWindow` stays a closed enum with the 5 variants `Head`, `Lanes`, `Scan`, `Classes` and `Query`. A new join window still needs an edit of the engine ([decision 128](#decision-128)).
+- A neutral [commit capture](glossary.md#commit-capture) replaces the mirror fields of shared code. The traits `CommitCapture` and `CommitEffect` of `spaces/agent.rs` carry it, and `Discipline::commit_capture` gives the capture of a kind.
+- The field `effect` of `SpaceOutcome` holds the [commit effect](glossary.md#commit-effect) of a transaction. `ReifiedRuntime::run_op` calls `CommitEffect::publish` in play only, before the hold of the commit drops ([decision 98](#decision-98)).
+- `MirrorCapture` and `MirrorWrites` of `spaces/mirror.rs` implement the two traits for the mirror of VectorDB.
+- `non_deterministic_ops` also holds each recorded process of a registered kind (`SpaceProcess::is_recorded`). Without a plug-in, no registered kind has a process, so the set does not change ([decision 57](#decision-57)).
+- The MeTTaTron space stays held ([decision 2](#decision-2)). The test kind `PlugRange` of `rholang/tests/reified_query_kind_plugin.rs` proves the seams with the key `i64` and the rank `u64`.
+- The commits `284405983` and `a9d05378b` hold the change. They change files of `rholang` only.
+
+**User's words.** "Open query window (Recommended)".
+The question asked how far to open the join engine.
+
+**Reason.** The steps of the similarity window named the vector types, so a kind with another key or another rank could not use the window.
+`Discipline` cannot require a group of methods from one kind only, so the steps have a trait of their own (decisions [126](#decision-126) and [134](#decision-134)).
+The capture is state of one transaction, and the effect is a value that leaves the agent, so each has one trait.
+The kind seams plan keeps the enum closed, because a window from outside the engine can change the row order.
+
+### <a id="decision-139"></a>Decision 139: The commits of the kind seams work go on `feature/reified-rspaces`
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-01 |
+| Status | In force |
+| Amends | None. It keeps [decision 6](#decision-6) |
+| Related | [Decision 6](#decision-6), [decision 146](#decision-146) |
+
+**Statement.**
+
+- The commits of the kind seams work go on the branch `feature/reified-rspaces`, after the commit `df25662c3` of the closed campaign.
+- Each commit has the prefix `[agent]`, and it needs the consent of the user for that commit.
+- No package pushes a commit, and no package merges ([decision 6](#decision-6)).
+
+**User's words.** "Same branch".
+The question asked where the refactor lands.
+
+**Reason.** The kind seams plan states no separate reason.
+
+### <a id="decision-140"></a>Decision 140: The kind seams work gets one kind author guide and updates of the present documents
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-01 |
+| Status | In force |
+| Amends | None |
+| Related | [Decision 146](#decision-146), [README](README.md), [space kind](glossary.md#space-kind) |
+
+**Statement.**
+
+- The kind seams work writes one new document, the [kind author guide](kind-author-guide.md) of this directory. The guide tells the author of a [space kind](glossary.md#space-kind) how to add the kind.
+- The work updates [design.md](design.md), [specification.md](specification.md), the [FIPS conformance matrix](fips-conformance-matrix.md) and `docs/rholang/21-reified-spaces.md`.
+- The kind seams plan adds the glossary, this register, [verification.md](verification.md), the README and each document that names a renamed item.
+- The pgmcp documentation guidelines are the rules of pgmcp for the documents of a project. Each document of the work follows them, as the [README](README.md) states for the campaign documents.
+
+**User's words.** "Go with (1.), and align with the pgmcp documentation guidelines."
+The question asked which documentation the work writes.
+Option 1 was one kind author guide and updates of `design.md`, `specification.md`, the FIPS conformance matrix and `docs/rholang/21-reified-spaces.md`.
+
+**Reason.** The kind seams plan states no separate reason.
+The guide is the one new file that the user requested.
+
+### <a id="decision-141"></a>Decision 141: Retired text leaves the Rust files, and the commit history keeps it
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-01 |
+| Status | In force. [Decision 143](#decision-143) sets its classes |
+| Amends | The clauses of [decision 61](#decision-61), [decision 98](#decision-98), [decision 121](#decision-121) and [decision 125](#decision-125) that keep retired text as a comment |
+| Related | [Decision 114](#decision-114), [decision 120](#decision-120), [decision 143](#decision-143), [decision 146](#decision-146), [M-4](#m-4) |
+
+**Statement.**
+
+- Retired text is a comment that holds earlier text: the text before a change, or an item that the campaign removed or turned off.
+- One mechanical commit, `7cd704a65`, removed the retired text of the Rust files before the code packages started.
+- Each doc comment stays, and each comment that explains the present code stays.
+- The commit changed no code. It rewrote 5 doc strings and 20 plain comment sentences that pointed at removed text, and it applied rustfmt.
+- A later package replaces a line and adds no comment with the text before. The commit history holds the earlier text.
+- No package turns code off. If a package must, it comments the code out and gives the reason.
+- The removal took the commented spawn of the reconciler ([decision 61](#decision-61)) and the commented journal and settle calls of the mirror ([decision 98](#decision-98)).
+- It took the old text of the Casper edit of `vault_payer.rs` ([decision 121](#decision-121)) and the commented test `join_seams_keyed_differential` ([decision 125](#decision-125)).
+- The commented line `pub mod mirror_reconciler;` of `reified/mod.rs` stays with its reason, because its file stays ([decision 114](#decision-114), [decision 120](#decision-120)).
+- The commented line `mod space_replay;` of `replay_rspace.rs` stays with its reason, because the file `space_replay.rs` stays ([M-4](#m-4)). The removal took this line, and the commit `966811367` put it back.
+- The documents no longer say that retired Rust code stays in the source as a comment. The commit `bd1fa7f33` corrected 11 such sentences of `design.md` and `verification.md`, and each names the commit history now.
+- The text of an earlier decision in this register is history, so it keeps its clause.
+
+**User's words.** "Remove retired text (Recommended)".
+The question asked what to do with retired text.
+
+The user gave two more answers on 2026-12-02.
+On the place to correct the 11 sentences: "In commit 1b (Recommended)". Commit 1b is `bd1fa7f33`.
+On the retired file `reified/mirror_reconciler.rs`, whose commented module line the removal took: "Put the module line back (Recommended)".
+
+The user gave one more answer on 2026-12-05.
+On the retired file `replay_rspace/space_replay.rs`, whose commented module line the removal took: "Put the line back, one commit (Recommended)".
+
+**Measured.** The parse tree of each file equals the tree of the parent commit, except 5 doc strings and the rustfmt layout of 6 files.
+`rustc -Zunpretty=ast-tree` prints the tree, and the check compares the trees without their source positions.
+The evidence is in pgmcp notes 31575 and 31583.
+The commit `966811367` adds five comment lines to `replay_rspace.rs`.
+The parse tree of this file also equals the tree of the parent commit (pgmcp note 32199).
+
+**Reason.** The retired text hid the code (finding KF-22).
+The commit history holds each earlier text, so the removal loses no information.
+
+### <a id="decision-142"></a>Decision 142: The join engine runs every operation of a discipline that opts in
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-01 |
+| Status | In force |
+| Amends | None. It keeps the route of each built-in discipline |
+| Related | [Decision 29](#decision-29), [decision 128](#decision-128), [decision 138](#decision-138), [decision 146](#decision-146), [engine route](glossary.md#engine-route), [join engine](glossary.md#join-engine) |
+
+**Statement.**
+
+- `Discipline` gains the constant `ENGINE_ROUTE`, whose default is false. A discipline that sets it has the [engine route](glossary.md#engine-route).
+- `classify` of `spaces/join.rs` sends every operation of such a discipline to the [join engine](glossary.md#join-engine).
+- Without the constant, the engine runs each receive with two or more binds and each [settle](glossary.md#settle) job of a [cascade](glossary.md#cascade). It runs another operation only when the collection has a join group of other channels. Otherwise the discipline stages the operation with its own functions, such as `offer` and `receive`.
+- A kind with the [query window](glossary.md#query-window) and the engine route writes the steps of its window, and it writes no `offer` and no `receive`.
+- No built-in discipline sets the constant, so no present route changes.
+- `classify` has no branch on the mode of the store, so play and native replay take the same route.
+- The PathMap store has its own `classify` in `spaces/pathmap/join.rs`. It already sends every operation of its families to the join engine.
+
+**User's words.** "Engine runs opt-in kinds (Recommended)".
+The question asked whether the engine runs every operation of a new query kind.
+
+**Reason.** Before, a kind with the query window needed its own `offer` and `receive` for each operation that the engine did not run.
+VectorDB writes such functions.
+With the engine route, a new kind writes the steps of its window and no such function.
+
+### <a id="decision-143"></a>Decision 143: The removal takes all three classes of retired text
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-01 |
+| Status | In force |
+| Amends | None. It sets the classes of [decision 141](#decision-141) |
+| Related | [Decision 141](#decision-141), [decision 146](#decision-146) |
+
+**Statement.**
+
+- The removal of [decision 141](#decision-141) takes three classes of blocks that this branch added. A block is a marker paragraph and the earlier text that follows it.
+- The marker "Changed by" starts the earlier text of a changed line.
+- The marker "Retired by" starts an item that the campaign removed.
+- The marker "Disabled by" starts an item that the campaign turned off and replaced.
+- The removal also takes the old lines that the branch commented out with no marker of their own.
+- A paragraph that starts with a marker but holds no earlier text is a note. A note explains the present code, so it stays.
+- The scope is the plain comment lines that this branch added after the merge base `702496775`. The comment blocks of the base stay.
+- The commit `7cd704a65` removed 33,461 comment lines in 167 Rust files. They are 2,683 blocks with a marker and 745 old lines without a marker.
+
+**User's words.** "All three classes (Recommended)".
+The question asked which classes of retired text go.
+The question "Should the same commit remove them?" named 843 commented-out old lines with no marker of their own: "Remove them too (Recommended)".
+The question "Which rule applies to these paragraphs?" named 268 comment paragraphs that start with a marker but hold no earlier text: "Keep the notes (Recommended)".
+
+**Measured.** The kind seams plan counted 2,776 blocks with 32,570 lines, each from its marker to the end of its comment run.
+The 843 lines of the question are the 745 lines of the commit and 98 lines of earlier text above a marker.
+The evidence is in pgmcp notes 31573 to 31575 and 31583.
+
+**Reason.** The commit history holds the text of each class, so no class needs a copy in the source.
+A note holds no earlier text, so the rule for a comment that explains the present code keeps it.
+
+### <a id="decision-144"></a>Decision 144: The formal models change in names and citations only
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-01 |
+| Status | In force |
+| Amends | None. It keeps the formal scope of the closed campaign |
+| Related | [Decision 137](#decision-137), [decision 146](#decision-146), [verification.md](verification.md) |
+
+**Statement.**
+
+- The kind seams work adds no formal record of the obligations of a [space kind](glossary.md#space-kind).
+- The formal files keep the scope of the closed campaign.
+- A formal file changes only where a code package made a name or a citation of that file stale.
+- The commit `bd1fa7f33` is such a change. It shifted the Rust line citations of 20 Rocq files and 12 TLA+ modules after the removal of [decision 141](#decision-141).
+- Package KP-7a updates the names and the citations that the later code packages made stale.
+- That package rebuilds each changed Rocq file, and it checks each changed TLA+ module again with its present configurations.
+
+**User's words.** "Update models only (Recommended)".
+The question asked whether to add a formal record of the obligations of a kind.
+
+**Reason.** The kind seams plan keeps the behavior of each built-in family equal, so each model states the behavior that it stated before.
+
+### <a id="decision-145"></a>Decision 145: The built-in family table stays, and a kind writes its registry rows in its own code
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-01 |
+| Status | In force |
+| Amends | [Decision 127](#decision-127) (the checks of `check_space_kinds`, which gain three) |
+| Related | [Decision 126](#decision-126), [decision 138](#decision-138), [decision 146](#decision-146), [kind handler](glossary.md#kind-handler), [creation rule](glossary.md#creation-rule), [kind prelude](glossary.md#kind-prelude) |
+
+**Statement.**
+
+- The table of the 32 built-in families, `Family::WIRED`, keeps its rows. The kind seams work does not rewrite it.
+- `Family::channel` derives the factory channel of a kind family from the names of its store and its discipline. A [space kind](glossary.md#space-kind) that calls it writes no URN literal.
+- `Family::aliased` gives a kind family its alias URNs. An alias has the factory of its family.
+- A process of a kind is a `SpaceProcess` with a channel and a [kind handler](glossary.md#kind-handler). The handler is `KindHandler::Plain` or `KindHandler::Recorded`, so its form tells whether the process is recorded.
+- Shared code makes each step around the handler. For a recorded process, play records the reply of the service of the kind, and replay delivers the record.
+- The service of a recorded process gets no `RuntimeBudget`, so it cannot charge phlo.
+- Each param rule of a constructor param is in `param_rule` of its store or of its discipline. The constructor asks the family for the rule and reads no built-in table, and a built-in rule calls the rule table `ParamRule`.
+- `Discipline::check_creation` is the [creation rule](glossary.md#creation-rule) of a discipline. `Discipline::config_entries` gives the derived entries of the `config` reply.
+- So the constructor of a factory and the handle of a space name no space kind ([decision 126](#decision-126)).
+- `check_space_kinds` gains three checks. The alias URNs are among the unique URNs, each alias starts with `rho:space:`, and each key of a constructor schema has a param rule.
+- The [kind prelude](glossary.md#kind-prelude) `spaces/kind.rs` exports the names that the declaration of a kind uses. It names no built-in store and no built-in discipline.
+- The commit `d4cdbcb3a` holds the change. It changes files of `rholang` only.
+
+**User's words.** "Leave the table (Recommended)".
+The question asked whether to rewrite the built-in family table.
+
+**Reason.** The 32 built-in rows and the two FIPS aliases keep their text.
+Before, shared files held the creation rule and the config entry of VectorDB.
+A kind also wrote its factory URN and the definition of its process by hand.
+Now a kind writes each such row in its own code.
+
+### <a id="decision-146"></a>Decision 146: The user approves the kind seams plan
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-01 |
+| Status | In force |
+| Amends | None |
+| Related | [Decision 2](#decision-2), [decision 126](#decision-126), [decision 134](#decision-134), [decision 137](#decision-137), decisions [138](#decision-138) to [145](#decision-145), [kind kit](glossary.md#kind-kit), [kind profile](glossary.md#kind-profile) |
+
+**Statement.**
+
+- The user approved the kind seams plan as a whole [[KSPLAN](#ref-ksplan)]. Its packages are KP-0 to KP-7.
+- KP-0 tracks the work, KP-1 removes the retired text, and KP-2 adds the commit capture.
+- KP-3 opens the query window and adds the engine route. KP-4 adds the registry seams of a kind.
+- KP-5 adds the kind kit and the proof kind, and KP-6 writes the documents.
+- KP-7 updates the pins and runs the final verification one time, as decision 131 of the realignment plan orders.
+- The kind seams plan holds what no single answer holds. The [kind kit](glossary.md#kind-kit) of finding KF-11 gives a kind the checks of every space family from one call, `kind_kit::run`.
+- The kit is the file `rholang/tests/support/kind_kit.rs`. It reads the texts of a family from its [kind profile](glossary.md#kind-profile), and it reads the family from the registry of space kinds.
+- The kind seams plan also holds the upkeep of the pins. A pin is a line citation, a name or a policy value that a checker compares with the code.
+- The kind seams plan changes no record, no protobuf message, no event and no Casper code.
+- Each step of the kind seams plan obeys decisions [126](#decision-126) and [134](#decision-134) and the minimal scope. The MeTTaTron space stays held ([decision 2](#decision-2)).
+
+**User's words.** The user approved the kind seams plan in the plan dialog and typed no words.
+
+**Reason.** Decisions 138 to 145 record the eight answers that decide single points of the kind seams plan.
+The approval covers each other part of that plan, so the register records it as one decision.
+
+### <a id="decision-147"></a>Decision 147: The embed replay test accepts both fail-closed verdicts of native replay
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | In force |
+| Amends | None. It is an approved exception to acceptance line 2 of the kind seams plan |
+| Related | [Decision 68](#decision-68), [decision 113](#decision-113), [decision 116](#decision-116), [decision 124](#decision-124), [decision 146](#decision-146) |
+
+**Statement.**
+
+- The test `vectordb_replay_rejects_a_call_without_its_record` of `rholang/tests/reified_vectordb_chroma.rs` replays a block that holds a call of `embed` without its record.
+- Native replay never produces the reply, so it rejects the block with one of two verdicts.
+- When play recorded the receive of the reply first, the operations of play stay incomplete. The verdict text is "native replay has incomplete operations".
+- When racing play recorded the reply first, the receive waits for it, and the stall rule of DR-132 ends the wait. The verdict text is "native replay stalled".
+- The assertion of the test accepts both texts, and the doc comment of the test names both verdicts.
+- The test `n4_tampered_space_block_rejected` of `casper/tests/reified/n4.rs` accepts the same two texts for a forged space row ([decision 124](#decision-124)).
+- Acceptance line 2 of the kind seams plan says that no VectorDB test changes its assertions. This change is an approved exception.
+- The commit `e468cada4` holds the change. It changes this one test file and no production code.
+
+**User's words.** "Accept both texts (Recommended)". The user also typed: "I approve the second proposal as well".
+The question asked what to do with the test, which failed in some interleavings.
+The second proposal was the proposed change of this test.
+The report of the gate of package KP-3 named it after the commit of that package.
+
+**Measured.** Before the change, the test alone passed 0 of 100 runs on one CPU core and 134 of 140 runs without a CPU pin.
+After the change, it passed 100 of 100 runs in each of the two setups.
+The evidence is in pgmcp note 31724 and in the message of the commit.
+
+**Reason.** Each verdict rejects the block, so each is a correct result of the test.
+The earlier assertion accepted the first text only, so the test failed when play recorded the reply first.
+
+### <a id="decision-148"></a>Decision 148: The join engine reads each query of a join, and the query window shares its list value and two default steps
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-05 |
+| Status | In force |
+| Amends | [Decision 138](#decision-138) (the steps that a kind writes) |
+| Related | [Decision 126](#decision-126), [decision 142](#decision-142), [decision 146](#decision-146), [query window](glossary.md#query-window) |
+
+**Statement.**
+
+- The proof kind of package KP-5b showed three refinements, and the user approved each one. They are package KP-5c.
+- The join engine reads the query of each bind of a join before the waiter of the join parks. `Engine::join_waiter` of `spaces/join.rs` calls `QueryWindow::policy_query` for it, as the lanes window reads its lane there.
+- So `policy_query` is the value check of a query. A refused value fails the operation before any staging of its waiter.
+- Without the read, a join with a refused query value could park when its kind had no value check of its own. Each later send on the collections of the join then failed.
+- VectorDB checks each query in its `check_values` before any staging, so no built-in family had the fault.
+- The functions of the data of a list are shared functions of `spaces/disciplines/query.rs`: `payload_value`, `list_of` and `list_data`. The VectorDB discipline calls them.
+- A list-mode bind sees one value, the list of the values of its members. The shared `list_data` merges the random states of the members in delivery order.
+- The steps `policy_of_query` and `list_offer` of `QueryWindow` have default bodies. So a kind writes 12 of the 14 steps.
+- The test `a_join_with_a_refused_query_value_parks_no_waiter` of `rholang/tests/reified_query_kind_plugin.rs` proves the read of the engine.
+- The commit `cdca703d2` holds the change. It changes five files of `rholang` and no file of another crate.
+
+**User's words.** "Engine reads join queries (Recommended), Share the list value (Recommended), Default two window steps (Recommended)".
+The question was a multiple choice of the three refinements of this entry, and the user selected each one.
+
+**Reason.** The engine read closes a gap that only a kind without its own value check could reach.
+The proof kind repeated the list value code and the two step bodies of VectorDB, so shared code holds one copy now.
+
+### <a id="decision-149"></a>Decision 149: Four doc comments of the join engine and of the query window state the present code
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-05 |
+| Status | In force |
+| Amends | None |
+| Related | [Decision 94](#decision-94), [decision 138](#decision-138), [decision 142](#decision-142), [decision 148](#decision-148), [query window](glossary.md#query-window), [engine route](glossary.md#engine-route) |
+
+**Statement.**
+
+- The review of the documents of package KP-6 found four doc comments of the Rust code that did not agree with the code. The user approved the correction of each one.
+- The doc comment of `QueryWindow::Config` in `spaces/disciplines/query.rs` says that the engine reads the config when it starts, and again for the record of a send. Before, it said "once".
+- The doc comment of `NoQueryWindow` in that file says that the steps `is_list_query` and `policy_of_query` find no query. Before, it said that each such step fails with `NO_QUERY_WINDOW`.
+- The module comment of `spaces/join.rs` now names the engine route. An operation on a collection without a join group keeps its driver, unless its discipline sets `Discipline::ENGINE_ROUTE` ([decision 142](#decision-142)).
+- The pseudocode of that module comment and the paragraph after it state the two-phase lock of [decision 94](#decision-94). Before, they showed the escalation that decision 94 replaced.
+- Each comment block keeps its line count, so no line citation moves.
+- The commit `c1fad2499` holds the change. It changes comment lines of these two files and no code.
+
+**User's words.** "Correct all four (Recommended)".
+The question asked whether to correct the four comments in one commit of comment lines only.
+
+**Measured.** The parse tree of each file differs from its tree at the parent commit only in the text of doc comment lines.
+These lines are 10 lines of `spaces/join.rs` and 5 lines of `spaces/disciplines/query.rs`.
+The format check passes on the tree of the commit.
+The evidence is in pgmcp note 32254 and in the message of the commit.
+
+**Reason.** A doc comment is the first description of the code that a kind author reads.
+The kind seams work wrote three of the comments or made them false.
+The fourth comment was out of date since decision 94.
+
+### <a id="decision-150"></a>Decision 150: The user guide explains the operator `!?` at its first use
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-05 |
+| Status | In force |
+| Amends | None |
+| Related | [Decision 140](#decision-140), [decision 146](#decision-146) |
+
+**Statement.**
+
+- Chapter 21 of the Rholang guide, `docs/rholang/21-reified-spaces.md`, uses the operator `!?` from its first example. Before, the chapter explained the reply name of the operator only in its section on the handle.
+- The chapter gains one paragraph after its first example. The paragraph says that `!?` is the synchronous send of Rholang.
+- The send adds a fresh reply name as its first argument, and it waits for one reply on that name.
+- In `for (queue <- factory!?("default"))`, the receive binds the reply.
+- In `queue!?("produce", "jobs", ["A"]); P`, the process `P` starts after the reply, and no name binds the value of the reply.
+- The string `"produce"` is the name of a method of the handle. The process `queue!produce("jobs", ["A"]); P` is the same process in the method-call form.
+- A handle replies an error value to a wrong call. So a program that must read the reply uses the receive form.
+- The kind seams plan lists only the limit text of the section "Kinds and join windows" for this file, so the paragraph needed this answer.
+- The paragraph is in the commit of the documents of package KP-6.
+
+**User's words.** "Add the paragraph (Recommended)".
+The question asked whether to add one paragraph that explains the operator.
+On 2026-11-24 the user had asked whether `!?` in this chapter is the send-and-receive operator.
+
+**Reason.** A reader meets the operator in the first example of the chapter, so the explanation belongs there.
+The tests of `rholang/tests/sugar_regression.rs` show that the method-call form and the form with `!?` compile to the same process.
+
+### <a id="decision-151"></a>Decision 151: The principle of decision 126 judges where code names a space kind, and no count does
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-05 |
+| Status | In force |
+| Amends | None. It replaces the class list of acceptance line 4 of the kind seams plan as the measure |
+| Related | [Decision 126](#decision-126), [decision 127](#decision-127), [decision 134](#decision-134), [decision 145](#decision-145), [decision 146](#decision-146) |
+
+**Statement.**
+
+- Acceptance line 4 of the kind seams plan lists three classes of shared code that name VectorDB. A search found code lines that name VectorDB outside these classes.
+- The user never imposed a number of such references. So neither a count of references nor a list of classes is the measure.
+- The measure is the principle of [decision 126](#decision-126). New code in a shared layer names no space kind and adds no branch on a kind.
+- The reason of that decision is the test of the principle. A kind that does not exist yet needs no edit of a shared layer.
+- A built-in kind keeps its declarations and its table rows. They are its registry rows, its module lines, its op bytes, its param names with their rules, and its error variants.
+- No shared code branches on such a row, and a new kind edits none of them ([decision 127](#decision-127), [decision 145](#decision-145)).
+- Three places keep code of VectorDB in a shared file, each with a reason of the kind seams plan. They are the process handlers `embed` and `ann` with their body refs, and the record codecs of `spaces/record.rs`.
+- No code moves for this decision.
+- The final verification of package KP-7 checks the principle on the final tree. It searches the shared layers for the names of VectorDB, and it gives the reason of each place that it finds.
+
+**User's words.** "I never imposed a specific number of references, that's a little absurd! Go with the most principled approach."
+The question asked how the final verification counts 26 code lines that name VectorDB outside the three classes.
+
+**Measured.** A search at the commit `c1fad2499` read the 565 Rust files of the shared layers that decision 126 lists.
+Outside test code, only `spaces/record.rs` names the VectorDB kind, in its record codecs, which are older than decision 126.
+One match arm of the accounting names `ChromaDBError`, an error variant that the base branch already had.
+
+The search also read eight more shared files.
+They are the PathMap join engine, the agent, the kind prelude, the query window, the constructor, the handle, the runtime and the reducer hooks.
+These eight files name VectorDB in no code line outside their tests.
+The commits of the kind seams work added no code line that names VectorDB to a file of the two lists.
+The evidence is in pgmcp note 32261.
+
+**Reason.** A count measures how often a name occurs, and the principle asks where a new kind must edit.
+The two test kinds of the kind seams work edit no present file, so the principle holds where it matters.
+A move of the rows of one built-in kind would split the built-in tables, against [decision 145](#decision-145) and the minimal scope of [decision 127](#decision-127).
+
+### <a id="decision-152"></a>Decision 152: Each fail-closed fact of the kind seams gets a test
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-05 |
+| Status | In force |
+| Amends | None |
+| Related | [Decision 127](#decision-127), [decision 138](#decision-138), [decision 145](#decision-145), [decision 146](#decision-146), [kind handler](glossary.md#kind-handler), [recorded process](glossary.md#recorded-process) |
+
+**Statement.**
+
+- The review of the documents of package KP-6 found five fail-closed facts of the kind seams that no test checked. The user approved a test for each fact.
+- Fact 1 is the registry check of rule RG-1. Three unit tests of `spaces/families.rs` show that it refuses a factory with another URN, a reserved op byte, and two channels with one op byte.
+- Fact 2 is the refusal of rule QW-1. The unit test `pathmap_source_refuses_the_query_window` of `spaces/pathmap/join.rs` shows that the PathMap source refuses a discipline with the window `Query`.
+- Fact 3 is the argument count of rule KH-1. The test `a_call_with_a_wrong_argument_count_gets_no_reply` shows that such a call gets no reply, and that its datum stays on the op channel.
+- Fact 4 is the persistent send of rule KH-2. The test `a_persistent_send_to_the_plain_process_aborts_the_deploy` shows the abort with `PersistentOpCall`.
+- Fact 5 is the failure reply of rule KH-3. The test `a_recorded_process_replies_and_replays_a_failure` shows both failure replies in play, and native replay delivers them without a call of the service.
+- A new test kind of `rholang/tests/reified_query_kind_plugin.rs` brings the recorded process of fact 5. The kind registers no family.
+- Each addition is at the end of its test module or of its test file, so no cited line moves. No production code changes.
+- The commit `4db76675f` holds the tests. It adds 378 lines to four files of `rholang`.
+
+**User's words.** "Add all the tests (Recommended)".
+The question asked whether to add tests for these five facts.
+
+**Measured.** The gate of the commit ran the format check, the library tests of `spaces::` and the two plug-in test binaries.
+491 library tests passed, and the two binaries passed 6 and 21 tests.
+Twenty repeated runs of the two binaries passed, and ten runs on one CPU core passed.
+The evidence is in pgmcp note 32271 and in the message of the commit.
+
+**Reason.** A fail-closed rule without a test can break, and no gate then fails.
+The facts 1 and 2 are code from before the kind seams work, and the facts 3 to 5 are code of this work.
 
 ## Minimal-footprint revision: M-1 to M-5
 
@@ -4654,5 +5128,7 @@ A second creation of the same `sid` aborts with `SpaceAlreadyExists`.
 <a id="ref-fips-agents"></a>[FIPS-AGENTS] M. Stay, "Agents," F1r3fly Improvement Proposal, 2025-08-20. [FIPS repository, approved/2025-08-20-Agents/Agents.md](https://github.com/F1R3FLY-io/FIPS/blob/main/approved/2025-08-20-Agents/Agents.md)
 
 <a id="ref-fips-rrs"></a>[FIPS-RRS] M. Stay and L. G. Meredith, "Reifying RSpaces," F1r3fly Improvement Proposal, 2025-09-26. [FIPS repository, approved/2025-09-26-Reifying-RSpaces](https://github.com/F1R3FLY-io/FIPS/blob/main/approved/2025-09-26-Reifying-RSpaces/Reifying%20RSpaces.md)
+
+<a id="ref-ksplan"></a>[KSPLAN] "Reified RSpaces: review of reuse and extension, and a refinement plan," approved by the user on 2026-12-01. Session plan file `vectorized-imagining-dragonfly.md` in `[HOME]/.claude/plans/`, outside the repository. The epic `reified-rspaces-kind-seams` (pgmcp id 14747) tracks its packages.
 
 <a id="ref-plan"></a>[PLAN] "Reified RSpaces: realignment and completion plan (takeover from codex)," approved by the user on 2026-10-04. Session plan file `review-pgmcp-epic-rrs-realignment-twinkly-wind.md` in `[HOME]/.claude/plans/`, outside the repository. The epic `reified-rspaces-mettatron-migration` (pgmcp id 5582) cites it in each leaf.

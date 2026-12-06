@@ -678,12 +678,12 @@ A row may cover more lines than the clause needs, and two rows may share a line.
 | Lines | 563–716 |
 | Status | `implemented` |
 | Clause | Layer 5 of the proposal: the bag, queue, set and cell collections, the HashMap and PathMap stores, and a generic RSpace over a store and a matcher. |
-| Code | `rholang/src/rust/interpreter/spaces/disciplines/set.rs:204-255`, `rholang/src/rust/interpreter/spaces/generic.rs:2260-2269`, `rholang/src/rust/interpreter/spaces/pathmap/path_codec.rs:283-288`, `rholang/src/rust/interpreter/spaces/generic.rs:1233-1268` |
+| Code | `rholang/src/rust/interpreter/spaces/disciplines/set.rs:189-222`, `rholang/src/rust/interpreter/spaces/generic.rs:2153-2162`, `rholang/src/rust/interpreter/spaces/pathmap/path_codec.rs:263-267`, `rholang/src/rust/interpreter/spaces/generic.rs:1124-1159` |
 | Formal | `bag_visit_order_canonical` (`DataCollection.v:251`), `waiter_visit_order_canonical` (`ContinuationCollection.v:338`), `queue_head_is_min_ord` (`HeadOnlyDisciplines.v:530`), `set_key_injective` (`SetDiscipline.v:303`), `cell_capacity_one` (`CellDiscipline.v:672`), the TLA+ invariant `CellCapacity` of `GenericRSpace.tla`, `canon_respects_par_eq` (`Namespace.v:1043`), `prefix_key_iff_prefix` (`PathMapPrefix.v:586`), `candidate_order_total` (`PathMapPrefix.v:1016`) |
 | Tests | `prop_bag_visit_order_canonical` in `rholang/tests/reified_bag.rs`, `prop_bag_waiter_visit_order_canonical` in `rholang/tests/reified_bag.rs`, `prop_queue_candidates_head_only` in `rholang/tests/reified_p4_props.rs`, `prop_set_key_injective` in `rholang/tests/reified_set.rs`, `space_set_discipline_key_length_prefix_no_collision` in `rholang/tests/reified_set.rs`, `prop_cell_capacity_one` in `rholang/tests/reified_cell.rs`, `space_disciplines_cell_second_produce_occupied` in `rholang/tests/reified_cell.rs`, `prop_canonical_inner_bytes_respects_par_eq` in `rholang/tests/reified_p4_props.rs`, `prop_prefix_key_iff_prefix` in `rholang/src/rust/interpreter/spaces/pathmap/path_codec.rs`, `prop_candidate_order_total` in `rholang/src/rust/interpreter/spaces/pathmap/path_codec.rs`, `example_bag_basics` in `rholang/tests/reified_examples_execute.rs`, `example_queue_fifo` in `rholang/tests/reified_examples_execute.rs`, `example_set_idempotent` in `rholang/tests/reified_examples_execute.rs`, `example_cell_exactly_once` in `rholang/tests/reified_examples_execute.rs`, `example_pathmap_prefix_aggregation` in `rholang/tests/reified_examples_execute.rs` |
-| Documents | [design.md#n4-genericspace-and-the-queue-discipline](design.md#n4-genericspace-and-the-queue-discipline), [design.md#n111-family-dispatch-and-registration](design.md#n111-family-dispatch-and-registration) |
-| Decisions | [decision 19](decision-register.md#decision-19), [M-1](decision-register.md#m-1) |
-| Note | GenericSpace takes the injected matcher of the runtime. A space keeps its counters in records and its state in the one history of the node, not in a history repository of its own. |
+| Documents | [design.md#n4-genericspace-and-the-queue-discipline](design.md#n4-genericspace-and-the-queue-discipline), [design.md#n111-family-dispatch-and-registration](design.md#n111-family-dispatch-and-registration), [design.md#n21-the-seams-of-a-space-kind](design.md#n21-the-seams-of-a-space-kind) |
+| Decisions | [decision 19](decision-register.md#decision-19), [M-1](decision-register.md#m-1), [decision 127](decision-register.md#decision-127) |
+| Note | GenericSpace takes the injected matcher of the runtime. A space keeps its counters in records and its state in the one history of the node, not in a history repository of its own. A registered space kind can give another store or another discipline through the traits OuterStore and Discipline. |
 
 ### RR-48
 
@@ -692,10 +692,12 @@ A row may cover more lines than the clause needs, and two rows may share a line.
 | Lines | 718–770 |
 | Status | `implemented` |
 | Clause | Layer 6 of the proposal: a factory for each kind of space that creates a space from a qualifier, a theory and more arguments. |
-| Code | `rholang/src/rust/interpreter/spaces/factory/urn.rs:202`, `rholang/src/rust/interpreter/spaces/factory/urn.rs:241-248`, `rholang/src/rust/interpreter/spaces/families.rs:652-661`, `rholang/src/rust/interpreter/spaces/families.rs:379-412`, `rholang/src/rust/interpreter/spaces/factory/defaults.rs:117-119`, `rholang/src/rust/interpreter/spaces/factory/constructor.rs:74-123`, `rholang/src/rust/interpreter/spaces/factory/constructor.rs:212-234`, `rholang/src/rust/interpreter/reified/factory.rs:58-118` |
+| Code | `rholang/src/rust/interpreter/spaces/factory/urn.rs:206`, `rholang/src/rust/interpreter/spaces/factory/urn.rs:266-273`, `rholang/src/rust/interpreter/spaces/families.rs:817-826`, `rholang/src/rust/interpreter/spaces/families.rs:394-427`, `rholang/src/rust/interpreter/spaces/families.rs:566-568`, `rholang/src/rust/interpreter/spaces/factory/defaults.rs:117-119`, `rholang/src/rust/interpreter/spaces/factory/constructor.rs:74-124`, `rholang/src/rust/interpreter/spaces/factory/constructor.rs:179-196`, `rholang/src/rust/interpreter/reified/factory.rs:58-118` |
 | Formal | `registered_families_complete` (`SpaceFactory.v:1571`), `space_match_is_injected_match` (`Match.v:644`), `constructor_params_validated` (`SpaceFactory.v:2065`), `array_size_validated` (`SpaceFactory.v:2315`) |
-| Tests | `prop_registered_families_complete` in `rholang/tests/reified_families.rs`, `space_factory_families_registered` in `rholang/tests/reified_families.rs`, `space_families_dispatch_by_config` in `rholang/src/rust/interpreter/spaces/families.rs`, `space_family_dispatch_by_config` in `rholang/tests/reified_families.rs`, `prop_constructor_params_validated` in `rholang/tests/reified_families.rs`, `space_factory_kwargs_unknown_param_with_suggestion` in `rholang/tests/reified_families.rs`, `space_factory_kwargs_are_stored_canonical` in `rholang/tests/reified_families.rs`, `example_queue_fifo` in `rholang/tests/reified_examples_execute.rs`, `example_factory_rejects_an_unknown_param` in `rholang/tests/reified_examples_execute.rs` |
-| Documents | [agent-api.md#3-factories](agent-api.md#3-factories), [design.md#n7-factories-and-handles](design.md#n7-factories-and-handles) |
+| Tests | `prop_registered_families_complete` in `rholang/tests/reified_families.rs`, `space_factory_families_registered` in `rholang/tests/reified_families.rs`, `space_families_dispatch_by_config` in `rholang/src/rust/interpreter/spaces/families.rs`, `space_family_dispatch_by_config` in `rholang/tests/reified_families.rs`, `prop_constructor_params_validated` in `rholang/tests/reified_families.rs`, `space_factory_kwargs_unknown_param_with_suggestion` in `rholang/tests/reified_families.rs`, `space_factory_kwargs_are_stored_canonical` in `rholang/tests/reified_families.rs`, `example_queue_fifo` in `rholang/tests/reified_examples_execute.rs`, `example_factory_rejects_an_unknown_param` in `rholang/tests/reified_examples_execute.rs`, `a_kind_registered_in_a_test_plugs_into_the_registry` in `rholang/tests/reified_kind_plugin.rs`, `a_kind_registered_in_a_test_runs_its_spaces` in `rholang/tests/reified_kind_plugin.rs` |
+| Documents | [agent-api.md#3-factories](agent-api.md#3-factories), [design.md#n7-factories-and-handles](design.md#n7-factories-and-handles), [specification.md#121-the-registry-of-space-kinds](specification.md#121-the-registry-of-space-kinds) |
+| Decisions | [decision 127](decision-register.md#decision-127), [decision 145](decision-register.md#decision-145) |
+| Note | The registry of space kinds gives the factory of each registered family: the built-in families first, then the families of each registered kind. The constructor checks a family through its param rules and its creation rule. |
 
 ### RR-49
 
@@ -704,8 +706,9 @@ A row may cover more lines than the clause needs, and two rows may share a line.
 | Lines | 771–815 |
 | Status | `future` |
 | Clause | Layer 6 of the proposal: a registry that registers space factories at run time and creates spaces by name. |
-| Decisions | [decision 17](decision-register.md#decision-17) |
-| Note | The fixed URN table registers the builtin families (rule FA-1). Decision 17 postpones the registration of custom spaces at run time to the follow-up rrs-fu-runtime-space-registration. |
+| Documents | [specification.md#121-the-registry-of-space-kinds](specification.md#121-the-registry-of-space-kinds) |
+| Decisions | [decision 17](decision-register.md#decision-17), [decision 127](decision-register.md#decision-127) |
+| Note | The registry of space kinds holds the built-in families and the families of each kind that the node binary links (rule FA-1). A kind registers itself when the node binary links it, and the registry takes no factory at run time. Decision 17 postpones the registration of custom spaces at run time to the follow-up rrs-fu-runtime-space-registration. |
 
 ### RR-50
 

@@ -99,8 +99,13 @@ The URN map binds each URN to the write bundle of its op channel. So a program c
 | `rho:space:HashMapBagSpace` | `[0xE0, 0x00]` | 2 | 200 | none: the alias of `hashmap:bag` |
 | `rho:space:PathMapSpace` | `[0xE0, 0x07]` | 2 | 207 | none: the alias of `pathmap:bag` |
 
-A row of Table 2a is active only when its family is registered, which is exactly when the family dispatch has its arm ([specification FA-1](specification.md#15-families)).
+A row of Table 2a is active only when its family is registered ([specification FA-1](specification.md#15-families)).
+A built-in family is registered exactly when it has a factory row and the registry of [space kinds](glossary.md#space-kind) holds it (`spaces/factory/urn.rs:206`).
 Every row of Table 2a is active.
+
+A registered space kind can add factories, aliases and processes of its own, and [section 12 of the specification](specification.md#12-space-kinds) states their rules.
+The node registers one kind, the VectorDB kind, and this kind adds none of them (`reified/vectordb_services.rs:476-481`).
+So the tables of this section list each system process of Reified RSpaces in the node.
 
 Three rules hold for every process of Table 2 and Table 2a:
 
@@ -182,7 +187,7 @@ The first gate that fails aborts the deploy with its code, and the later gates d
 | 6 | Each named param is in the schema of the family, in the bytewise order of the keys. | `UnknownParam` |
 | 7 | Each required param is present, for example the `size` of an Array space. | `MissingParam` |
 | 8 | Each param value is in the range of its rule, in the bytewise order of the keys. | `InvalidParam` |
-| 9 | A space with `mirror` has the qualifier `"default"` and a metric that ChromaDB indexes ([specification 3.9](specification.md#39-vectordb), rule VD-1). | `InvalidParam` |
+| 9 | The [creation rule](glossary.md#creation-rule) of the discipline of the family accepts the qualifier with the params. The default rule accepts every creation. The rule of a VectorDB family requires the qualifier `"default"` and a metric that ChromaDB indexes for a space with `mirror` ([specification 3.9](specification.md#39-vectordb), rule VD-1). | The error of the rule, which is `InvalidParam` for a VectorDB family |
 
 The code `UnknownParam` of a factory has a suggestion in its message when a schema key is at most two edits away.
 For example, the constructor `("default", "seq", "temp")` fails at gate 2.
@@ -334,9 +339,11 @@ The tail $`t`$ of a random-tail name has 32 bytes, from the random state of the 
 Each call has its own random state, so two calls give two names.
 The name routes to the space by itself (rule R3), so a send or a receive on it reaches the space in every context.
 
-**`config`.** The reply is the map that the config record holds, with the six keys of the [specification](specification.md#11-spaces).
+**`config`.** The reply holds the entries of the config record, with the six keys of the [specification](specification.md#11-spaces).
 The record holds the identity of a theory as bytes, and the reply shows it as the identity map of rule TH-2a ([decision 74](decision-register.md#decision-74)).
 For example, `config.get("outer")` gives `"hashmap"`, and `config.get("theory")` gives `Nil` for a space without a theory.
+A discipline can add derived entries to the reply ([specification RG-4](specification.md#121-the-registry-of-space-kinds), `reified/handle.rs:680-709`).
+The VectorDB discipline adds the entry `"mirror"` for a space with a mirror, and no other built-in discipline adds an entry.
 
 **`produce`.** The method removes `persistent` and passes the other named params to the agent of the space, which checks their values before the bump.
 The method runs one collection operation on the space of the handle, as a send does (`reified/handle.rs:406-445`).

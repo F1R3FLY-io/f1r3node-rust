@@ -1,0 +1,140 @@
+' 59 Decision procedure for a new space: whether the space needs a native
+' kind, which join window its discipline selects, and which other seams the
+' kind adds.
+'
+' Source of Figure 2 in ../kind-author-guide.md (section 4.1). The figure
+' restates the procedure of section 4 of that document: each selection rule
+' of its first table, and five questions of its second table. It adds no
+' new fact.
+'
+' Reading order, from the top to the bottom:
+'   1. The author writes the selection rule of the space: which record does
+'      a receive meet?
+'   2. Two questions come first. A protocol that a Rholang program can
+'      express leads to a user agent-backed space. A space that only
+'      restricts the data of a built-in family leads to a theory. Neither
+'      route needs a kind.
+'   3. Each other space is a native kind. Its selection rule selects the
+'      join window of its discipline: head, lanes, classes, scan or query.
+'      A rule by time and a rule that changes the merge are not supported.
+'   4. Five questions add the other seams: the commit capture, a kind
+'      handler, the constructor rules and an alias. A store with a layout
+'      of keys of its own is not supported.
+'   5. The author registers the kind with one static and runs the kind kit.
+'
+' Colors: the shared palette and concept-colors.iuml. A seam has the color
+' that it has in 58-kind-seams-components.puml. The aliases $ks_* below give
+' the two other concepts of this figure a color. Each alias names a palette
+' variable, so this file holds no hexadecimal color code.
+' Render: ./render.sh 59-kind-seam-decision.puml   Check: ./render.sh --check
+
+@startuml 59-kind-seam-decision
+!include ../../../casper/theory/diagrams/palette.iuml
+!include concept-colors.iuml
+
+' Concept of this figure and of 58-kind-seams-components.puml: the tests of
+' a kind, which are the kind kit and its rows. No campaign alias names them.
+!$ks_test = $ca_supply
+' Concept of this figure: the selection rule that the author writes before
+' any seam.
+!$ks_rule = $ca_note_grey
+
+$ca_base_skin()
+skinparam ArrowColor $rrs_relation
+skinparam ActivityBorderColor $rrs_relation
+skinparam ActivityDiamondBorderColor $rrs_relation
+skinparam ActivityDiamondBackgroundColor $ca_note_amber
+skinparam PartitionBorderColor $rrs_relation
+skinparam NoteBorderColor $rrs_relation
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+title Decision procedure: which seam a space kind needs
+
+start
+:Write the selection rule of the new space:
+which record does a receive meet?; <<$ks_rule>>
+if (Can a Rholang program express the protocol?) then (yes)
+  :Write a user agent-backed space.
+  The space needs no kind; <<$rrs_agent>>
+  stop
+(no) elseif (Does the space only restrict the data of a built-in family?) then (yes)
+  :Name a theory in the factory call.
+  The space needs no kind; <<$rrs_checker>>
+  stop
+else (no: a native kind)
+endif
+partition "The join window of the discipline: how does a receive select a record?" {
+  switch (Selection rule?)
+  case (by order)
+    :**Head window**
+    ""head"", ""reaches_head"",
+    ""precedes""; <<$rrs_agent>>
+  case (by level)
+    :**Lanes window**
+    head functions,
+    ""send_level"",
+    ""receive_lane""; <<$rrs_agent>>
+  case (by class)
+    :**Classes window**
+    a scan discipline,
+    ""join_class_key""; <<$rrs_agent>>
+  case (each record)
+    :**Scan window**
+    a scan discipline; <<$rrs_agent>>
+  case (by a query)
+    :**Query window**
+    ""ENGINE_ROUTE"" and the
+    steps of ""QueryWindow""; <<$rrs_agent>>
+  case (by time)
+    :**Not supported**
+    a plan gets no clock; <<$rrs_reject>>
+    stop
+  case (by a merge rule of its own)
+    :**Not supported**
+    merge stays with the host; <<$rrs_reject>>
+    stop
+  endswitch
+}
+partition "The other seams" {
+  if (Does the kind keep a derived index?) then (yes)
+    :Commit capture, and a recorded
+    process for each read of the index; <<$rrs_service>>
+  else (no)
+  endif
+  if (Does a program call a function of the kind?) then (yes)
+    :Kind handler: ""KindHandler::Plain"" for a
+    deterministic function, ""KindHandler::Recorded""
+    for a value from outside the host; <<$rrs_system>>
+  else (no)
+  endif
+  if (Does the factory take named params?) then (yes)
+    :Param rules, and the creation rule
+    for a wrong combination; <<$rrs_factory>>
+  else (no)
+  endif
+  if (Does the factory need a second URN?) then (yes)
+    :Alias: ""Family::aliased""; <<$rrs_factory>>
+  else (no)
+  endif
+  if (Does the store need a layout of keys of its own?) then (yes)
+    :**Not supported**
+    the join source is not open; <<$rrs_reject>>
+    stop
+  else (no)
+  endif
+}
+:Register the kind with one ""SPACE_KINDS"" static; <<$rrs_factory>>
+:Run the kind kit over each family of the kind; <<$ks_test>>
+stop
+
+legend bottom
+**Concept colors**
+|<$ks_rule>        | the selection rule that the author writes: no seam yet |
+|<$rrs_agent>      | space agents: a user agent, or a join window of the discipline of a native kind |
+|<$rrs_system>     | compiled-in code that decides values: the checker of a theory, and a kind handler |
+|<$rrs_service>    | the feed of a node service outside consensus |
+|<$rrs_factory>    | factories: the constructor rules, an alias and the registry |
+|<$ks_test>        | tests: the kind kit |
+|<$rrs_reject>     | not supported: the procedure stops |
+endlegend
+@enduml

@@ -1,0 +1,194 @@
+' 60 The flow of the kind seams work: the edits of each package, the evidence
+' of each edit, the gates and the commits.
+'
+' Source of Figure V4 in ../verification.md (section 36). The figure restates
+' Tables 263 to 277 of that section: the order of the commits, the packages
+' of each gate, and the place of each proof and of each run. It adds no new
+' fact.
+'
+' Reading order, from the top to the bottom. The figure follows the order of
+' the commits of Table 263. A split shows edits or checks that do not depend
+' on each other, and it gives no order in time between its branches.
+'   1. Package KP-1 removes the retired comment text and shifts the line
+'      citations. A parse-tree check and two checks of the shift are its
+'      evidence.
+'   2. Gate A serves the packages KP-2 and KP-4.
+'   3. Gate B serves package KP-3. It finds one test with two valid
+'      verdicts.
+'   4. Gate C serves package KP-5a, the test change and package KP-5b. A
+'      text equality test and a run over the built-in families are the
+'      evidence of the kind kit.
+'   5. Package KP-5c has a red run on the engine before the change and a
+'      green run on the changed engine.
+'   6. One commit puts a commented module line back.
+'   7. One commit corrects four doc comments (decision 149), and one commit
+'      adds the tests of five fail-closed facts (decision 152).
+'   8. The packages KP-6 and KP-7 follow. Section 36 holds no result of
+'      package KP-7.
+'
+' Colors: the shared palette and concept-colors.iuml. The aliases $kv_*
+' below give the concepts of this figure the colors that Figure V1
+' (13-verification-pipeline.puml) gives them. Each alias names a palette
+' variable, so this file holds no hexadecimal color code.
+' Render: ./render.sh 60-kind-seams-evidence.puml   Check: ./render.sh --check
+
+@startuml 60-kind-seams-evidence
+!include ../../../casper/theory/diagrams/palette.iuml
+!include concept-colors.iuml
+
+' Concepts of this figure.
+' An edit of a Rust file: code, a test or a comment.
+!$kv_code = $rrs_substrate
+' An edit of documents and of comments of formal files.
+!$kv_doc = $ca_surface
+' A check, a proof or a run that must pass.
+!$kv_check = $ca_gate
+' A run that fails: a finding, or a negative control.
+!$kv_control = $rrs_reject
+' A gate.
+!$kv_gate = $ca_control
+' A commit on the branch.
+!$kv_commit = $rrs_storage
+' A later package, with no result in section 36.
+!$kv_later = $rrs_reserved
+
+$ca_base_skin()
+skinparam ArrowColor $rrs_relation
+skinparam ActivityBorderColor $rrs_relation
+skinparam PartitionBorderColor $rrs_relation
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+title The kind seams work: the edits, the evidence, the gates and the commits
+
+start
+partition "Package KP-1: the comments and the citations (section 36.1)" {
+  :KP-1a: remove the retired comment text
+  in five steps, 167 Rust files; <<$kv_code>>
+  split
+    :parse-tree check after each step:
+    equal tree hash of each file, except 5 doc strings
+    and the rustfmt layout of 6 files; <<$kv_check>>
+  split again
+    :the format check and ""cargo check""
+    of the workspace exit with 0; <<$kv_check>>
+  end split
+  :commit ""7cd704a65""; <<$kv_commit>>
+  :KP-1b: shift the Rust line citations
+  15 documents, 1 JSON file, 20 Rocq files, 12 TLA+ modules; <<$kv_doc>>
+  split
+    :32 formal files equal their text
+    at ""df25662c3"" outside their comments; <<$kv_check>>
+  split again
+    :48 checker commands
+    exit with 0; <<$kv_check>>
+  end split
+  :commit ""bd1fa7f33""; <<$kv_commit>>
+}
+partition "Gate A: the packages KP-2 and KP-4 (section 36.2)" {
+  split
+    :KP-2: the commit capture
+    and the commit effect; <<$kv_code>>
+  split again
+    :KP-4: the registry seams
+    of a kind; <<$kv_code>>
+  end split
+  :gate A: the format check, 597 library tests,
+  6 test binaries, the tests of ""models"",
+  the ""chromadb"" leg; <<$kv_gate>>
+  :commits ""284405983"" (KP-2) and ""d4cdbcb3a"" (KP-4); <<$kv_commit>>
+}
+partition "Gate B: package KP-3 (sections 36.2 and 36.3)" {
+  :KP-3: the trait ""QueryWindow""
+  and the engine route; <<$kv_code>>
+  :gate B: the format check, 582 library tests,
+  7 test binaries with 151 tests, the ""chromadb"" leg; <<$kv_gate>>
+  :finding: the embed replay test has two valid verdicts
+  run 1 of the ""chromadb"" leg fails it, and run 2 passes
+  the test alone passes 37 of 40 runs and 97 of 100 runs,
+  and 0 of 100 runs on one CPU core; <<$kv_control>>
+  :commit ""a9d05378b""; <<$kv_commit>>
+}
+partition "Gate C: package KP-5a, the test change and package KP-5b (sections 36.3 to 36.6)" {
+  split
+    :KP-5a: the kind kit and the kind profiles; <<$kv_code>>
+    split
+      :text equality test: 3,234 comparisons
+      and no difference, in each of two runs; <<$kv_check>>
+    split again
+      :scratch run over the 32 built-in families:
+      17 of 290 checks fail; <<$kv_control>>
+      :three fixes: a field of a row,
+      or a function over the rows; <<$kv_code>>
+      :the permanent test passes 20 of 20 runs,
+      and 10 of 10 runs on one CPU core; <<$kv_check>>
+    end split
+    :KP-5b: the proof kind with 18 tests; <<$kv_code>>
+    :20 repeated runs of the two plug-in binaries
+    pass their 23 tests; <<$kv_check>>
+  split again
+    :the test change of decision 147:
+    the embed replay test accepts both verdicts; <<$kv_code>>
+    :the test alone passes 100 of 100 runs,
+    and 100 of 100 runs on one CPU core; <<$kv_check>>
+  end split
+  :gate C: the format check, 18 test binaries
+  with 327 tests, the ""chromadb"" leg; <<$kv_gate>>
+  :commits ""27f389cd1"" (KP-5a), ""e468cada4"" (the test change)
+  and ""8c0b4ec0e"" (KP-5b); <<$kv_commit>>
+}
+partition "Package KP-5c (sections 36.2 and 36.7)" {
+  :the test file of KP-5c,
+  with two tests of the engine read; <<$kv_code>>
+  :red run on the engine of ""8c0b4ec0e"":
+  0 passed and 2 failed, as a negative control must; <<$kv_control>>
+  :the engine of KP-5c reads each query of a join; <<$kv_code>>
+  :green run with the same test file and the same command:
+  2 passed and 0 failed; <<$kv_check>>
+  :gate of KP-5c: the format check, 582 library tests,
+  28 test binaries with 684 tests, the ""chromadb"" leg; <<$kv_gate>>
+  :commit ""cdca703d2"": the engine read, the shared list value
+  and two default steps of the query window; <<$kv_commit>>
+}
+partition "A comment line (section 36.1)" {
+  :the commented module line ""mod space_replay""
+  returns with its reason; <<$kv_code>>
+  :the tree hash of the file equals
+  the hash at the parent commit; <<$kv_check>>
+  :commit ""966811367""; <<$kv_commit>>
+}
+partition "Decision 149: four doc comments (section 36.8)" {
+  :correct four doc comments
+  of ""join.rs"" and ""query.rs""; <<$kv_code>>
+  :the parse trees differ only in the text
+  of 15 doc comment lines; <<$kv_check>>
+  :commit ""c1fad2499""; <<$kv_commit>>
+}
+partition "Decision 152: the fail-closed tests (section 36.8)" {
+  :seven tests of five fail-closed facts
+  in four files, test code only; <<$kv_code>>
+  split
+    :the format check passes, and
+    491 library tests of the module ""spaces"" pass; <<$kv_check>>
+  split again
+    :the two plug-in binaries pass 6 and 21 tests,
+    in 20 repeated runs and in 10 runs on one CPU core; <<$kv_check>>
+  end split
+  :commit ""4db76675f""; <<$kv_commit>>
+}
+partition "After section 36" {
+  :KP-6: the documents; <<$kv_later>>
+  :KP-7: the pins, and the final verification one time; <<$kv_later>>
+}
+stop
+
+legend bottom
+**Concept colors**
+|<$kv_code>     | an edit of a Rust file: code, a test or a comment |
+|<$kv_doc>      | an edit of documents and of comments of formal files |
+|<$kv_check>    | a check, a proof or a run that must pass |
+|<$kv_control>  | a run that fails: a finding, or a negative control |
+|<$kv_gate>     | a gate |
+|<$kv_commit>   | a commit on the branch ""feature/reified-rspaces"" |
+|<$kv_later>    | a later package, with no result in section 36 |
+endlegend
+@enduml

@@ -28,10 +28,11 @@ This README is the index and the reading order of the documents.
 2. Read the [decision register](decision-register.md) for the normative decisions and their reasons.
 3. Read the [specification](specification.md), the [syntax contract](syntax-contract.md), and the [agent API](agent-api.md) for the behavior of spaces.
 4. Read the [design](design.md), the [PathMap delivery](pathmap-prefix-delivery.md), and the [theory seam](theory-seam.md) for the structure of the implementation.
-5. Read the [security](security.md), [performance](performance.md), and [verification](verification.md) documents and the [FIPS matrix](fips-conformance-matrix.md) for the evidence.
-6. Read the [F1r3lang integration](f1r3lang-integration.md) document for the merge path of phase P12.
-7. Read the [TensorLogic design](tensor-logic/README.md) for the tensor language that P12 installs.
-8. Read the [design record](design-record/README.md) last, as history of the early design.
+5. Read the [kind author guide](kind-author-guide.md) before you add a space kind.
+6. Read the [security](security.md), [performance](performance.md), and [verification](verification.md) documents and the [FIPS matrix](fips-conformance-matrix.md) for the evidence.
+7. Read the [F1r3lang integration](f1r3lang-integration.md) document for the merge path of phase P12.
+8. Read the [TensorLogic design](tensor-logic/README.md) for the tensor language that P12 installs.
+9. Read the [design record](design-record/README.md) last, as history of the early design.
 
 ## Documents
 
@@ -42,10 +43,11 @@ A document that a later step of P10 writes shows the step as "planned in P10" wi
 |---|---|---|
 | [README.md](README.md) | This index: scope, reading order, documents, diagrams, phases, and the checking procedure. | Written |
 | [glossary.md](glossary.md) | Every campaign term with a stable anchor, in dependency order, with the background terms of Rholang, RSpace, and the verification tools. | Written |
-| [decision-register.md](decision-register.md) | The normative register: decisions 1 to 137, M-1 to M-5, and I-1 to I-21, with dates, words of the user, reasons, and supersession links. | Written, with every decision up to decision 137 |
+| [decision-register.md](decision-register.md) | The normative register: decisions 1 to 152, M-1 to M-5, and I-1 to I-21, with dates, words of the user, reasons, and supersession links. | Written, with every decision up to decision 152 |
 | [specification.md](specification.md) | The normative behavior of spaces: outer stores, disciplines, qualifiers, the sweep, the VectorDB bounds, and the vector operations. | Written. P4 to P8 wrote the sections of their phases (Table 1 of the document). P10 step S5 added the final scope and the determinism of section 11 (`rrs-perf-docs-final-spec-design-security`). |
 | [fips-conformance-matrix.md](fips-conformance-matrix.md) and [its JSON source](fips-conformance-matrix.json) | One row for each normative clause of the FIPS and of the agent section of the Agents FIPS, with code, proof, test, and document evidence. | Written in P10 step S4 (`rrs-fips-clause-matrix`). `check-fips-matrix.py` checks it and renders the Markdown from the JSON. P11 runs it on the frozen candidate. |
 | [design.md](design.md) | The module structure: types, the agent traits, the generic space algorithm, and the space transaction. | Written. P1 wrote the substrate, and P4 to P9 wrote the parts N1 to N19 of the native spaces. P10 step S5 added part N20 on the persistence and the recovery of space state. |
+| [kind-author-guide.md](kind-author-guide.md) | How to add a space kind: the storage rule, the seams of a kind, the decision procedure, two worked examples in literate form, the rules for a kind, the kind kit, the release procedure, and the limits. | Written for the kind seams work ([decision 140](decision-register.md#decision-140)) |
 | [agent-api.md](agent-api.md) | Factories, handles, methods, replies, errors, `getSpaceAgent`, space references, and user agent-backed spaces. | Written. P4 wrote the native calls, and P8 wrote the user agent-backed spaces. P10 step S5 added every family, the nine gates, an example or a test of each abort, and the current limits (`rrs-doc-agent-api`). |
 | [theory-seam.md](theory-seam.md) | Admission verdicts, builtin theories, theory identity and its bytes, resolution, the admission of a send, the check at a match, charging, leases, and the evidence. | Written in P7 step 4 (`rrs-theory-seam`, `rrs-reducer-theory-admission`), and checked in P10 step S5 (`rrs-doc-theory-seam`) |
 | [pathmap-prefix-delivery.md](pathmap-prefix-delivery.md) | Paths, prefix keys, re-rooting, path markers, waiters, and the merge behavior of PathMap spaces. | Written in P5 wave W3. Phase 1 gives the store, the markers, the vehicle, the delivery plans, and the formal models. Phase 2 gives the prefix source of the join engine, the joins over prefixes, and the integration tests (`rrs-pathmap-prefix-delivery`). |
@@ -146,6 +148,9 @@ Update `fonts.lock`, render every diagram again, and review the images.
 | 55 | [Trust boundaries and their controls](diagrams/55-security-trust-boundaries.svg) (component) | Drawn in P10 step S5 for `security.md` |
 | 56 | [The path of one benchmark case](diagrams/56-benchmark-case-path.svg) (activity) | Drawn in P10 step S8 for `performance.md` |
 | 57 | [The VerificationBytes of one receive against its collection](diagrams/57-receive-host-work.svg) (chart) | Drawn in P10 step S8 for `performance.md`, from the contract of the benchmarks |
+| 58 | [The seams of a space kind and the shared layers that call them](diagrams/58-kind-seams-components.svg) (component) | Drawn for `kind-author-guide.md` in the kind seams work ([decision 140](decision-register.md#decision-140)) |
+| 59 | [The decision procedure for the seams of a space kind](diagrams/59-kind-seam-decision.svg) (activity) | Drawn for `kind-author-guide.md` in the kind seams work ([decision 140](decision-register.md#decision-140)) |
+| 60 | [The flow of the kind seams work: the edits, the evidence, the gates and the commits](diagrams/60-kind-seams-evidence.svg) (activity) | Drawn for section 36 of `verification.md` in the kind seams work ([decision 140](decision-register.md#decision-140)) |
 
 ## Campaign phases
 

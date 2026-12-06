@@ -1,0 +1,212 @@
+' 58 Seams of a space kind: the code that a kind author writes, the shared
+' layers that call it, the substrate, and the host that owns consensus.
+'
+' Source of Figure 1 in ../kind-author-guide.md (section 3.1). The figure
+' restates the seam tables of that section. It adds no new fact.
+'
+' Reading order, from the left to the right:
+'   1. The package at the left holds the code of a kind author: the outer
+'      store, the discipline, the query window, the commit capture, the
+'      constructor rules, the kind handlers, the one registry static, and
+'      the rows of the kind kit.
+'   2. The package in the middle holds the shared layers. Each arrow from a
+'      shared layer to the left names the seam that the layer calls.
+'   3. The generic space and the join engine stage the plan of an operation
+'      in the space transaction of the substrate.
+'   4. The commit of the substrate applies the staged operations to the
+'      host, which owns the event log, replay, merge, the checkpoint with
+'      the state root, and the accounting observer.
+'   5. The node start checks the registry and installs the services of each
+'      kind. The kind kit runs test programs against each registered family.
+'   6. No arrow goes from the host to the code of a kind.
+'
+' Colors: the shared palette and concept-colors.iuml. A seam has the color
+' of the shared layer that calls it. The alias $ks_test below gives the
+' tests a color. It names a palette variable, so this file holds no
+' hexadecimal color code.
+' Render: ./render.sh 58-kind-seams-components.puml   Check: ./render.sh --check
+
+@startuml 58-kind-seams-components
+!include ../../../casper/theory/diagrams/palette.iuml
+!include concept-colors.iuml
+
+' Concept of this figure and of 59-kind-seam-decision.puml: the tests of a
+' kind, which are the kind kit and its rows. No campaign alias names them.
+!$ks_test = $ca_supply
+
+$ca_base_skin()
+skinparam ArrowColor $rrs_relation
+skinparam ArrowThickness 1.3
+skinparam PackageBorderColor $rrs_relation
+skinparam ComponentBorderColor $rrs_relation
+skinparam DatabaseBorderColor $rrs_relation
+skinparam NoteBorderColor $rrs_relation
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+skinparam nodesep 25
+skinparam ranksep 70
+left to right direction
+title Seams of a space kind and the shared layers that call them
+
+package "Code of a kind author" as KIND {
+  component STORE $rrs_agent [
+  **Outer store**
+  ""impl OuterStore""
+  name, qualifiers, checks of keys,
+  payloads and patterns, channels
+  ]
+  component DISC $rrs_agent [
+  **Discipline**
+  ""impl Discipline""
+  constants, head functions,
+  steps of its join window
+  ]
+  component WINDOW $rrs_agent [
+  **Query window**
+  ""impl QueryWindow""
+  4 types, 12 steps,
+  2 steps with a default
+  ]
+  component CAPTURE $rrs_service [
+  **Commit capture and commit effect**
+  ""CommitCapture"", ""CommitEffect""
+  feed of a derived index
+  ]
+  component RULES $rrs_factory [
+  **Constructor rules**
+  ""param_rule"", ""check_creation""
+  ""config_entries""
+  ]
+  component HANDLERS $rrs_system [
+  **Kind handlers**
+  ""KindHandler::Plain""
+  ""KindHandler::Recorded""
+  ]
+  component STATIC $rrs_factory [
+  **Registry static**
+  ""SPACE_KINDS""
+  families, aliases, processes, installer
+  ]
+  component ROWS $ks_test [
+  **Rows of the kind kit**
+  ""StoreProfile""
+  ""DisciplineProfile""
+  ]
+}
+
+package "Shared layers: code that names no kind" as SHARED {
+  component CTOR $rrs_factory [
+  **Factory constructor**
+  ""FactoryConstructor::validate""
+  ]
+  component REG $rrs_factory [
+  **Registry**
+  ""Family::registered""
+  ""check_space_kinds""
+  ]
+  component FAMILY $rrs_agent [
+  **Family agent**
+  finds the family that
+  the config record names
+  ]
+  component GENERIC $rrs_agent [
+  **Generic space**
+  ""GenericSpace<S, D>""
+  head driver, scan driver
+  ]
+  component ENGINE $rrs_agent [
+  **Join engine**
+  joins, cascades, and each
+  operation of the engine route
+  ]
+  component DISPATCH $rrs_system [
+  **Dispatch of system processes**
+  records a reply in play,
+  delivers the record in replay
+  ]
+  component RUNTIME $rrs_agent [
+  **Runtime and handle**
+  ""ReifiedRuntime::run_op""
+  handle method ""config""
+  ]
+}
+
+database SUBSTRATE $rrs_substrate [
+**Space transaction**
+""SpaceTxn""
+staged view, staged host
+operations, one commit
+]
+
+package "Host: the RSpace of the node" as HOST $rrs_host {
+  component LOG $rrs_host [
+  **Event log**
+  Produce, Consume, COMM
+  ]
+  component REPLAY $rrs_host [
+  **Replay**
+  each staged row meets
+  its recorded row
+  ]
+  component MERGE $rrs_host [
+  **Merge**
+  three conflict checks
+  ]
+  component CHECKPOINT $rrs_host [
+  **Checkpoint and state root**
+  <latex>\mathrm{root}(\sigma)</latex>
+  ]
+  component COST $rrs_host [
+  **Accounting observer**
+  COMMs and stored bytes
+  ]
+}
+
+component NODE $rrs_host [
+**Node start**
+before the node opens a store
+]
+
+component KIT $ks_test [
+**Kind kit**
+""kind_kit::run""
+six checks for each family
+]
+
+STORE <-[$rrs_flow]- CTOR : qualifiers
+RULES <-[$rrs_flow]- CTOR : value rules, creation rule
+STATIC <-[$rrs_flow]- REG : rows of each kind, installer
+STATIC <-[$rrs_flow]- FAMILY : agent of a family
+STORE <-[$rrs_flow]- GENERIC : classify, checks, channels
+DISC <-[$rrs_flow]- GENERIC : head, reaches_head, precedes, bound
+CAPTURE <-[$rrs_flow]- GENERIC : capture of a commit
+DISC <-[$rrs_flow]- ENGINE : head functions, lanes and classes steps
+WINDOW <-[$rrs_flow]- ENGINE : steps of the query window
+HANDLERS <-[$rrs_flow]- DISPATCH : call of a handler
+CAPTURE <-[$rrs_flow]- RUNTIME : publish, in play only
+RULES <-[$rrs_flow]- RUNTIME : config entries
+
+GENERIC -[$rrs_effect]-> SUBSTRATE : stage <latex>\mathrm{plan}_{\kappa}(\sigma, o, \pi)</latex>
+ENGINE -[$rrs_effect]-> SUBSTRATE : stage the plan of a join
+SUBSTRATE -[$rrs_effect]-> HOST : commit applies each staged operation
+
+REG <-[$rrs_relation]- NODE : check, then install services
+ROWS <-[$rrs_relation]- KIT : test texts
+REG <-[$rrs_relation]- KIT : each registered family
+RUNTIME <-[$rrs_relation]- KIT : plays and replays test programs
+
+legend bottom
+**Concept colors**
+|<$rrs_agent>      | space agent code: stores, disciplines, windows, drivers and the join engine |
+|<$rrs_factory>    | factories: the registry, the constructor and their rules |
+|<$rrs_system>     | system processes and their handlers |
+|<$rrs_service>    | the feed of a node service outside consensus |
+|<$rrs_substrate>  | substrate: the space transaction |
+|<$rrs_host>       | host code that a kind never changes |
+|<$ks_test>        | tests: the kind kit and its rows |
+**Arrows**
+|<$rrs_flow>       | call of a seam, from the caller to the seam |
+|<$rrs_effect>     | staged or committed effect on the host |
+|<$rrs_relation>   | use or check |
+endlegend
+@enduml

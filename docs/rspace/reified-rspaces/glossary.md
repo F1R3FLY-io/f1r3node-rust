@@ -15,48 +15,52 @@ The [decision register](decision-register.md) records the decisions that fix the
 
 | Term | Part | Term | Part |
 |---|---|---|---|
-| [Acceptance category](#acceptance-category) | 2 | [Name](#name) | 1 |
-| [Accounting observer](#accounting-observer) | 1 | [Namespace tag](#namespace-tag) | 2 |
-| [Admission verdict](#admission-verdict) | 2 | [Native backend](#native-backend) | 2 |
-| [Advisory query](#advisory-query) | 2 | [Native play](#native-play) | 2 |
-| [Agent](#agent) | 1 | [Native replay](#native-replay) | 2 |
-| [Agent route](#agent-route) | 2 | [Native space](#native-space) | 2 |
-| [Agent-minted name](#agent-minted-name) | 2 | [Negative control](#negative-control) | 2 |
-| [Allocation job](#allocation-job) | 2 | [Net write](#net-write) | 2 |
-| [Allocator](#allocator) | 2 | [Op channel](#op-channel) | 2 |
-| [Binding](#binding) | 2 | [Operation order](#operation-order) | 2 |
-| [Block](#block) | 1 | [Outcome](#outcome) | 2 |
-| [Body capability](#body-capability) | 2 | [Outer store](#outer-store) | 2 |
-| [Body channel](#body-channel) | 2 | [Pairing](#pairing) | 2 |
-| [Bundle](#bundle) | 1 | [Par](#par) | 1 |
-| [Canonical form](#canonical-form) | 2 | [Param rule](#param-rule) | 2 |
-| [Canonical group](#canonical-group) | 2 | [Path](#path) | 2 |
-| [Canonical order](#canonical-order) | 2 | [Path marker](#path-marker) | 2 |
-| [Capacity](#capacity) | 2 | [Pattern](#pattern) | 1 |
-| [Cascade](#cascade) | 2 | [Peek](#peek) | 1 |
-| [Cell](#cell) | 2 | [Persistent](#persistent) | 1 |
-| [Channel](#channel) | 1 | [pgmcp](#pgmcp) | 1 |
-| [Checkpoint](#checkpoint) | 1 | [Phlo](#phlo) | 1 |
-| [Class fire](#class-fire) | 2 | [Play](#play) | 1 |
-| [Class key](#class-key) | 2 | [Prefix atomicity](#prefix-atomicity) | 2 |
-| [Collection](#collection) | 2 | [Prefix source](#prefix-source) | 2 |
-| [Collection counter](#collection-counter) | 2 | [Process](#process) | 1 |
-| [Collection key](#collection-key) | 2 | [Produce counter](#produce-counter) | 2 |
-| [COMM event](#comm-event) | 1 | [Property-based test](#property-based-test) | 1 |
-| [Config record](#config-record) | 2 | [Qualifier](#qualifier) | 2 |
-| [Conformance kit](#conformance-kit) | 2 | [Random state](#random-state) | 1 |
-| [Consensus-preservation checklist](#consensus-preservation-checklist) | 2 | [Re-issue](#re-issue) | 2 |
-| [Conservative extension](#conservative-extension) | 2 | [Re-offer](#re-offer) | 2 |
-| [Constructor schema](#constructor-schema) | 2 | [Re-rooting](#re-rooting) | 2 |
-| [Continuation](#continuation) | 1 | [Re-store](#re-store) | 2 |
-| [Counter meta-channel](#counter-meta-channel) | 2 | [Receive](#receive) | 1 |
-| [Crossed stacks](#crossed-stacks) | 2 | [Recognized position](#recognized-position) | 2 |
-| [Datum](#datum) | 1 | [Reconciler](#reconciler) | 2 |
-| [Deploy](#deploy) | 1 | [Record envelope](#record-envelope) | 2 |
-| [Dirty collection](#dirty-collection) | 2 | [Record id](#record-id) | 2 |
-| [Dyadic number](#dyadic-number) | 2 | [Recorded process](#recorded-process) | 2 |
-| [Eligible set](#eligible-set) | 2 | [Reduction participant](#reduction-participant) | 2 |
-| [Embedding](#embedding) | 2 | [Reference agent](#reference-agent) | 2 |
+| [Acceptance category](#acceptance-category) | 2 | [Mirror journal](#mirror-journal) | 2 |
+| [Accounting observer](#accounting-observer) | 1 | [Mirror writer](#mirror-writer) | 2 |
+| [Admission verdict](#admission-verdict) | 2 | [Model map](#model-map) | 2 |
+| [Advisory query](#advisory-query) | 2 | [Name](#name) | 1 |
+| [Agent](#agent) | 1 | [Namespace tag](#namespace-tag) | 2 |
+| [Agent route](#agent-route) | 2 | [Native backend](#native-backend) | 2 |
+| [Agent-minted name](#agent-minted-name) | 2 | [Native play](#native-play) | 2 |
+| [Allocation job](#allocation-job) | 2 | [Native replay](#native-replay) | 2 |
+| [Allocator](#allocator) | 2 | [Native space](#native-space) | 2 |
+| [Binding](#binding) | 2 | [Negative control](#negative-control) | 2 |
+| [Block](#block) | 1 | [Net write](#net-write) | 2 |
+| [Body capability](#body-capability) | 2 | [Op channel](#op-channel) | 2 |
+| [Body channel](#body-channel) | 2 | [Operation order](#operation-order) | 2 |
+| [Bundle](#bundle) | 1 | [Outcome](#outcome) | 2 |
+| [Canonical form](#canonical-form) | 2 | [Outer store](#outer-store) | 2 |
+| [Canonical group](#canonical-group) | 2 | [Pairing](#pairing) | 2 |
+| [Canonical order](#canonical-order) | 2 | [Par](#par) | 1 |
+| [Capacity](#capacity) | 2 | [Param rule](#param-rule) | 2 |
+| [Cascade](#cascade) | 2 | [Path](#path) | 2 |
+| [Cell](#cell) | 2 | [Path marker](#path-marker) | 2 |
+| [Channel](#channel) | 1 | [Pattern](#pattern) | 1 |
+| [Checkpoint](#checkpoint) | 1 | [Peek](#peek) | 1 |
+| [Class fire](#class-fire) | 2 | [Persistent](#persistent) | 1 |
+| [Class key](#class-key) | 2 | [pgmcp](#pgmcp) | 1 |
+| [Collection](#collection) | 2 | [Phlo](#phlo) | 1 |
+| [Collection counter](#collection-counter) | 2 | [Play](#play) | 1 |
+| [Collection key](#collection-key) | 2 | [Prefix atomicity](#prefix-atomicity) | 2 |
+| [COMM event](#comm-event) | 1 | [Prefix source](#prefix-source) | 2 |
+| [Commit capture](#commit-capture) | 2 | [Process](#process) | 1 |
+| [Commit effect](#commit-effect) | 2 | [Produce counter](#produce-counter) | 2 |
+| [Config record](#config-record) | 2 | [Property-based test](#property-based-test) | 1 |
+| [Conformance kit](#conformance-kit) | 2 | [Qualifier](#qualifier) | 2 |
+| [Consensus-preservation checklist](#consensus-preservation-checklist) | 2 | [Query window](#query-window) | 2 |
+| [Conservative extension](#conservative-extension) | 2 | [Random state](#random-state) | 1 |
+| [Constructor schema](#constructor-schema) | 2 | [Re-issue](#re-issue) | 2 |
+| [Continuation](#continuation) | 1 | [Re-offer](#re-offer) | 2 |
+| [Counter meta-channel](#counter-meta-channel) | 2 | [Re-rooting](#re-rooting) | 2 |
+| [Creation rule](#creation-rule) | 2 | [Re-store](#re-store) | 2 |
+| [Crossed stacks](#crossed-stacks) | 2 | [Receive](#receive) | 1 |
+| [Datum](#datum) | 1 | [Recognized position](#recognized-position) | 2 |
+| [Deploy](#deploy) | 1 | [Reconciler](#reconciler) | 2 |
+| [Dirty collection](#dirty-collection) | 2 | [Record envelope](#record-envelope) | 2 |
+| [Dyadic number](#dyadic-number) | 2 | [Record id](#record-id) | 2 |
+| [Eligible set](#eligible-set) | 2 | [Recorded process](#recorded-process) | 2 |
+| [Embedding](#embedding) | 2 | [Reduction participant](#reduction-participant) | 2 |
+| [Engine route](#engine-route) | 2 | [Reference agent](#reference-agent) | 2 |
 | [Epoch closure](#epoch-closure) | 2 | [Registered family](#registered-family) | 2 |
 | [Evaluation scope](#evaluation-scope) | 2 | [Regression corpus](#regression-corpus) | 2 |
 | [Event coverage](#event-coverage) | 2 | [Reified RSpace](#reified-rspace) | 2 |
@@ -83,41 +87,42 @@ The [decision register](decision-register.md) records the decisions that fix the
 | [Headline](#headline) | 2 | [Space family](#space-family) | 2 |
 | [History trie](#history-trie) | 1 | [Space id](#space-id) | 2 |
 | [Host operation](#host-operation) | 2 | [Space intent](#space-intent) | 2 |
-| [Host work](#host-work) | 1 | [Space name](#space-name) | 2 |
-| [Hot store](#hot-store) | 1 | [Space reference](#space-reference) | 2 |
-| [Index channel](#index-channel) | 2 | [Space transaction](#space-transaction) | 2 |
-| [Index name](#index-name) | 2 | [Staged view](#staged-view) | 2 |
-| [Inductive invariant](#inductive-invariant) | 1 | [Storage channel](#storage-channel) | 2 |
-| [Inert](#inert) | 2 | [Store identity](#store-identity) | 2 |
-| [Inner collection](#inner-collection) | 2 | [Sub-order](#sub-order) | 2 |
-| [Internal operation](#internal-operation) | 2 | [Sweep](#sweep) | 2 |
-| [Invariant map](#invariant-map) | 2 | [System process](#system-process) | 1 |
-| [Join](#join) | 1 | [Tested prefix](#tested-prefix) | 2 |
-| [Join engine](#join-engine) | 2 | [Theory](#theory) | 2 |
-| [Join scope](#join-scope) | 2 | [Theory identity](#theory-identity) | 2 |
-| [Join slot](#join-slot) | 2 | [Ticket](#ticket) | 2 |
-| [Journal row](#journal-row) | 2 | [Times-repeated](#times-repeated) | 2 |
-| [KIND](#kind) | 2 | [TLA+](#tla) | 1 |
-| [Lane](#lane) | 2 | [Token](#token) | 2 |
-| [Legacy charge](#legacy-charge) | 2 | [Trigger event](#trigger-event) | 2 |
-| [Level](#level) | 2 | [Tuple space](#tuple-space) | 1 |
-| [LFS](#lfs) | 2 | [Typed reply](#typed-reply) | 2 |
-| [Lift](#lift) | 2 | [Unforgeable name](#unforgeable-name) | 1 |
-| [List mode](#list-mode) | 2 | [Unit](#unit) | 2 |
-| [List order](#list-order) | 2 | [Unpaired fire](#unpaired-fire) | 2 |
-| [LIST-CASCADE](#list-cascade) | 2 | [URN](#urn) | 1 |
-| [Lock coverage](#lock-coverage) | 2 | [Use context](#use-context) | 2 |
-| [Lock stripe](#lock-stripe) | 1 | [User agent-backed space](#user-agent-backed-space) | 2 |
-| [Marker](#marker) | 2 | [VectorDB collection](#vectordb-collection) | 2 |
-| [Marker tuple](#marker-tuple) | 2 | [Vehicle](#vehicle) | 2 |
-| [Matcher](#matcher) | 2 | [Verification recipe](#verification-recipe) | 2 |
-| [Matcher capability](#matcher-capability) | 2 | [Volatile channel](#volatile-channel) | 2 |
-| [Merge](#merge) | 1 | [Volatile registry](#volatile-registry) | 2 |
-| [Metered view read](#metered-view-read) | 2 | [Waiter](#waiter) | 2 |
-| [Mirror](#mirror) | 2 | [Watermark](#watermark) | 2 |
-| [Mirror journal](#mirror-journal) | 2 | [Widest kind](#widest-kind) | 2 |
-| [Mirror writer](#mirror-writer) | 2 | [Witness test](#witness-test) | 2 |
-| [Model map](#model-map) | 2 | [Write skew](#write-skew) | 2 |
+| [Host work](#host-work) | 1 | [Space kind](#space-kind) | 2 |
+| [Hot store](#hot-store) | 1 | [Space name](#space-name) | 2 |
+| [Index channel](#index-channel) | 2 | [Space reference](#space-reference) | 2 |
+| [Index name](#index-name) | 2 | [Space transaction](#space-transaction) | 2 |
+| [Inductive invariant](#inductive-invariant) | 1 | [Staged view](#staged-view) | 2 |
+| [Inert](#inert) | 2 | [Storage channel](#storage-channel) | 2 |
+| [Inner collection](#inner-collection) | 2 | [Store identity](#store-identity) | 2 |
+| [Internal operation](#internal-operation) | 2 | [Sub-order](#sub-order) | 2 |
+| [Invariant map](#invariant-map) | 2 | [Sweep](#sweep) | 2 |
+| [Join](#join) | 1 | [System process](#system-process) | 1 |
+| [Join engine](#join-engine) | 2 | [Tested prefix](#tested-prefix) | 2 |
+| [Join scope](#join-scope) | 2 | [Theory](#theory) | 2 |
+| [Join slot](#join-slot) | 2 | [Theory identity](#theory-identity) | 2 |
+| [Journal row](#journal-row) | 2 | [Ticket](#ticket) | 2 |
+| [KIND](#kind) | 2 | [Times-repeated](#times-repeated) | 2 |
+| [Kind handler](#kind-handler) | 2 | [TLA+](#tla) | 1 |
+| [Kind kit](#kind-kit) | 2 | [Token](#token) | 2 |
+| [Kind prelude](#kind-prelude) | 2 | [Trigger event](#trigger-event) | 2 |
+| [Kind profile](#kind-profile) | 2 | [Tuple space](#tuple-space) | 1 |
+| [Lane](#lane) | 2 | [Typed reply](#typed-reply) | 2 |
+| [Legacy charge](#legacy-charge) | 2 | [Unforgeable name](#unforgeable-name) | 1 |
+| [Level](#level) | 2 | [Unit](#unit) | 2 |
+| [LFS](#lfs) | 2 | [Unpaired fire](#unpaired-fire) | 2 |
+| [Lift](#lift) | 2 | [URN](#urn) | 1 |
+| [List mode](#list-mode) | 2 | [Use context](#use-context) | 2 |
+| [List order](#list-order) | 2 | [User agent-backed space](#user-agent-backed-space) | 2 |
+| [LIST-CASCADE](#list-cascade) | 2 | [VectorDB collection](#vectordb-collection) | 2 |
+| [Lock coverage](#lock-coverage) | 2 | [Vehicle](#vehicle) | 2 |
+| [Lock stripe](#lock-stripe) | 1 | [Verification recipe](#verification-recipe) | 2 |
+| [Marker](#marker) | 2 | [Volatile channel](#volatile-channel) | 2 |
+| [Marker tuple](#marker-tuple) | 2 | [Volatile registry](#volatile-registry) | 2 |
+| [Matcher](#matcher) | 2 | [Waiter](#waiter) | 2 |
+| [Matcher capability](#matcher-capability) | 2 | [Watermark](#watermark) | 2 |
+| [Merge](#merge) | 1 | [Widest kind](#widest-kind) | 2 |
+| [Metered view read](#metered-view-read) | 2 | [Witness test](#witness-test) | 2 |
+| [Mirror](#mirror) | 2 | [Write skew](#write-skew) | 2 |
 
 ## Part 1: background terms
 
@@ -626,6 +631,9 @@ They are the config record (KIND C), a counter (KIND S), and a forwarding receiv
 It then replies with the write-only bundle `bundle+{*this}`.
 A space that a factory creates is a native space.
 
+**Note (decision 127).** The indexes `0x00` to `0x1F` belong to the factories of the 32 built-in families.
+The factory of a family of a [space kind](#space-kind) has the op byte that the kind takes for it ([op channel](#op-channel)).
+
 ### Op channel
 
 An op channel is a channel whose unforgeable id has the two bytes $`[\mathtt{0xE0}, \mathit{op}]`$.
@@ -637,6 +645,9 @@ The node finds the native code of the process of an op channel by the number $`2
 A persistent send `!!` to an op channel that takes calls aborts the deploy ([decision 32](decision-register.md#decision-32), item A21).
 The syntax markers and `AGENT_TAG` have the same id layout, but they take no calls.
 
+**Note (decision 127).** A [space kind](#space-kind) takes a free op byte for each of its factories and each of its [system processes](#system-process).
+The function `is_kind_op` allows the bytes `0x26` to `0x2F`, `0x33` to `0xCF` and `0xE0` to `0xFE` ([decision 127](decision-register.md#decision-127)).
+
 ### Space family
 
 A space family is a pair of an outer store and an inner collection, such as `hashmap:queue`.
@@ -644,6 +655,25 @@ The 32 supported pairs are the families, and family $`i`$ has its factory on the
 The factory URN names the family outer first, as `rho:space:<outer>:<inner>`.
 The FIPS aliases `rho:space:HashMapBagSpace` and `rho:space:PathMapSpace` name the families `hashmap:bag` and `pathmap:bag`.
 Phase P4 registers only the family `hashmap:queue`. Phases P5 and P6 register the other families.
+
+**Note (decisions 127 and 145).** The 32 pairs are the built-in families.
+A [space kind](#space-kind) can bring more families, each with its factory on a free [op channel](#op-channel) ([decision 127](decision-register.md#decision-127)).
+`Family::channel` derives the factory URN of such a family in the same form, and `Family::aliased` adds alias URNs of that factory ([decision 145](decision-register.md#decision-145)).
+
+### Space kind
+
+A space kind is an [outer store](#outer-store), an [inner collection](#inner-collection), or both, with the [space families](#space-family) that they make.
+A kind can also bring [system processes](#system-process) and an installer of its services.
+The built-in kinds are the FIPS outer stores and the FIPS inner collections, which make the 32 built-in families.
+[Decision 126](decision-register.md#decision-126) puts each behavior that varies by kind behind a trait, so that a shared layer names no kind.
+
+The author of a new kind implements the trait `OuterStore`, the trait `Discipline`, or both.
+The kind registers one `SpaceKind` value in the list `SPACE_KINDS` at link time ([decision 127](decision-register.md#decision-127)).
+The registry of space kinds holds the built-in families and each registered kind.
+The node checks the registry at its start (`check_space_kinds`), and a broken registry stops the start.
+
+**Preferred usage.** Write "space kind" at the first use in a section, and "kind" after it.
+*Distinguish from* the [KIND](#kind), which is one byte of a namespaced id.
 
 ### Factory capability
 
@@ -1393,6 +1423,9 @@ The constructor schema of a [space family](#space-family) lists the named params
 A factory row pairs a [space family](#space-family) with its factory URN and its [op channel](#op-channel) $`[\mathtt{0xE0}, i]`$.
 A row is active only for a [registered family](#registered-family).
 
+**Note (decision 127).** The index $`i`$ is the number of a built-in family.
+The row of a family of a [space kind](#space-kind) has the op byte that the kind takes for its factory.
+
 ### Fire count
 
 The fire count of a [space transaction](#space-transaction) counts its fires, the fires of its settles included ([decision 49](decision-register.md#decision-49)).
@@ -1422,6 +1455,11 @@ A param rule accepts the value of one constructor param and gives its canonical 
 
 A registered family is a [space family](#space-family) with a [factory row](#factory-row) and a dispatch arm.
 Only a registered family has a URN binding and an installed factory.
+
+**Note (decisions 127 and 145).** A registered family is now a family of the registry of space kinds, and no family has a dispatch arm ([decision 127](decision-register.md#decision-127)).
+The registry holds the 32 built-in families and the families of each registered [space kind](#space-kind).
+The dispatch asks the registry for the family that the [config record](#config-record) of a space names (`Family::of_config`).
+A family of a kind has its factory channel and its alias URNs in the code of the kind ([decision 145](decision-register.md#decision-145)).
 
 ### Scan discipline
 
@@ -1475,6 +1513,8 @@ The join engine runs every space operation that a [join](#join) can reach ([deci
 These are the receives with two or more binds on one space and the operations on a collection with a join group of other channels.
 The engine searches the windows of every collection of a group.
 It stages the fires, the [second sends](#second-send), and the [cascade](#cascade) on one [fire count](#fire-count).
+
+**Note (decision 142).** The join engine also runs each operation of a discipline with the [engine route](#engine-route), with or without a join ([decision 142](decision-register.md#decision-142)).
 
 ### Cascade
 
@@ -1565,7 +1605,11 @@ A record without an embedding is never selected by a query with a vector.
 
 ### Selection order
 
-The selection order puts the better exact score first.
+The selection order of a query is the order of the records that the query makes eligible.
+A single-mode bind of the [query window](#query-window) reads the records in this order.
+The [space kind](#space-kind) gives the order in the steps `eligible` and `list_selection` of its query window.
+
+For a [VectorDB collection](#vectordb-collection), the selection order puts the better exact score first.
 Equal scores keep the pick order of the operation in single mode and the [canonical order](#canonical-order) in list mode ([specification VD-4](specification.md#39-vectordb)).
 A higher similarity and a lower distance are better.
 A query without a vector takes the pick order of the operation in single mode and the canonical order in list mode.
@@ -1573,14 +1617,18 @@ A query without a vector takes the pick order of the operation in single mode an
 ### Eligible set
 
 The eligible set of a query is the list of the records that the query can select, in the [selection order](#selection-order).
-A record is eligible when its id is among the ids of the query and its score is defined.
+The [space kind](#space-kind) decides which records are eligible, in the steps of its [query window](#query-window).
+For a [VectorDB collection](#vectordb-collection), a record is eligible when its id is among the ids of the query and its score is defined.
 Its score must also pass the threshold or the radius of the query.
 
 ### List mode
 
-A receive is in list mode when its query has `k` or `results = "all"`.
+A receive is in list mode when its query asks for a list of records.
 Its one bind binds the list of the first eligible records, and the receive fires in one COMM over all of them.
-A receive without these keys is in single mode, and it binds one record.
+A receive that is not in list mode is in single mode, and it binds one record.
+
+The steps `is_list_query` and `mode` of the [query window](#query-window) of a [space kind](#space-kind) decide the mode of a query.
+A VectorDB query is in list mode when it has `k` or `results = "all"`.
 
 ### LIST-CASCADE
 
@@ -1678,6 +1726,95 @@ The test `space_event_coverage_debug_assert` runs the check for each family prog
 The Rocq headline `coverage_commit` (H28 of `EventCorrelation.v`) proves the channel part for each commit of the substrate ([verification §34.9](verification.md#349-step-8-the-formal-models-the-maps-and-the-documents)).
 A Produce of the log names the channel of each changed data leaf.
 A Consume names the group of each changed continuation leaf and of each changed join.
+
+### Query window
+
+The window of a [collection](#collection) holds the entries that one bind can bind in the [join engine](#join-engine).
+A discipline whose receives select records by a query gives its collections the query window.
+For each bind, it holds the records that the query of the bind makes eligible, in the order in which the query selects them.
+A bind without a query sees every record.
+For a [VectorDB collection](#vectordb-collection), these records are the [eligible set](#eligible-set) of the query.
+
+The trait `QueryWindow` holds the 14 steps of the window, which are the functions that the join engine calls ([decision 138](decision-register.md#decision-138)).
+A [space kind](#space-kind) gives its config, its key, its query and its rank as associated types, so the join engine names no kind.
+A kind writes 12 steps, because the steps `policy_of_query` and `list_offer` have default bodies ([decision 148](decision-register.md#decision-148)).
+Four shared functions test and retire the members of a fire in [list mode](#list-mode).
+A kind cannot weaken them, because they are not steps.
+A discipline without the query window sets `NoQueryWindow`, whose steps fail closed.
+
+### Engine route
+
+A discipline has the engine route when the [join engine](#join-engine) runs each of its operations ([decision 142](decision-register.md#decision-142)).
+The constant `Discipline::ENGINE_ROUTE` sets the route, and its default is false.
+No built-in discipline sets the constant.
+A [space kind](#space-kind) with the [query window](#query-window) and the engine route writes the steps of its window, and the join engine stages each operation.
+The PathMap store also sends each operation of its families to the join engine, through its own function `classify`.
+
+### Commit capture
+
+A commit capture lets a [space kind](#space-kind) derive a value from the commit of a [space transaction](#space-transaction) ([decision 138](decision-register.md#decision-138)).
+The capture notes each record that the transaction stores.
+The commit returns a receipt, which holds the result of each staged operation.
+The capture turns the receipt into at most one [commit effect](#commit-effect).
+No function of a capture can fail, so a capture never changes the result of its transaction.
+
+A discipline gives its capture through `Discipline::commit_capture`, and the default gives none.
+The VectorDB discipline gives a capture only for a space with a [mirror](#mirror).
+
+### Commit effect
+
+A commit effect is the value that a [commit capture](#commit-capture) derives from the receipt of one committed transaction ([decision 138](decision-register.md#decision-138)).
+An effect is a derived value outside consensus.
+[Play](#play) publishes the effect one time after the commit, before the transaction releases its [lock stripes](#lock-stripe).
+So the effects of one space leave in commit order.
+[Native replay](#native-replay) publishes nothing.
+
+The effect of VectorDB holds the [net writes](#net-write) of one transaction.
+Its publication hands them as one batch to the [mirror writer](#mirror-writer) of the node.
+A node without a mirror writer drops the batch.
+
+### Kind handler
+
+A kind handler is the function that a [space kind](#space-kind) gives for one of its [system processes](#system-process) ([decision 145](decision-register.md#decision-145)).
+Shared code reads the call, checks its arity and produces the reply, so the handler sees only the arguments after the reply channel.
+A plain handler is deterministic, and play and replay both run it.
+A recorded handler is the service of a [recorded process](#recorded-process): play records its reply, and replay delivers the record.
+A recorded handler gets no `RuntimeBudget`, so it cannot charge [phlo](#phlo).
+The form of the handler tells whether the process is recorded (`KindHandler::Plain` or `KindHandler::Recorded`).
+
+### Creation rule
+
+The creation rule of a discipline checks the [qualifier](#qualifier) of a new space together with the canonical forms of its params ([decision 145](decision-register.md#decision-145)).
+The [factory](#factory) runs the rule after each param has passed its [param rule](#param-rule).
+The default rule accepts every creation, and a discipline that limits a combination writes `Discipline::check_creation`.
+The creation rule of VectorDB accepts a [mirror](#mirror) only with the default qualifier and a metric that ChromaDB indexes.
+
+### Kind prelude
+
+The kind prelude is the module `spaces::kind` (`rholang/src/rust/interpreter/spaces/kind.rs`), which exports the names that the declaration of a [space kind](#space-kind) uses ([decision 145](decision-register.md#decision-145)).
+It holds export lines only.
+It exports the traits and the registry types of a declaration, and each public type of the crate that their signatures name.
+The prelude names no built-in store and no built-in discipline ([decision 126](decision-register.md#decision-126)).
+So a kind on a built-in store imports that store from the module of the store.
+
+### Kind profile
+
+A kind profile holds the Rholang test texts of one [registered family](#registered-family) ([decision 146](decision-register.md#decision-146)).
+It composes the row of the [outer store](#outer-store) of the family with the row of its discipline, as `GenericSpace<S, D>` composes a family.
+The registry of space kinds gives the family of a profile and the [qualifiers](#qualifier) of the family.
+A [space kind](#space-kind) adds one row for a new store and one row for a new discipline (`Profiles::with`).
+The file `rholang/tests/support/family_programs.rs` holds the profiles and the rows of the built-in kinds.
+
+### Kind kit
+
+The kind kit holds the checks that apply to every [space family](#space-family), each in one copy ([decision 146](decision-register.md#decision-146)).
+A check reads the texts of a family from its [kind profile](#kind-profile), and it reads the family from the registry of space kinds.
+The six checks are `check_registry`, `check_play_replay`, `check_qualifiers`, `check_checkpoint_reset`, `check_merge` and `check_cost`.
+The test of a [space kind](#space-kind) calls `kind_kit::run` with the built-in rows, the rows of the kind and its registered families.
+The call runs the registry check, and then each other check for each of these families.
+The kit is the test file `rholang/tests/support/kind_kit.rs`.
+
+**Preferred usage.** *Distinguish from* the [conformance kit](#conformance-kit), which checks a user agent.
 
 ## References
 

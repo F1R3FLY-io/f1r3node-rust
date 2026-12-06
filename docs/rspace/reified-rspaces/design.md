@@ -5,6 +5,7 @@ Each phase of the campaign added a part, and the [README](README.md#campaign-pha
 Phase P1 wrote the [substrate](#substrate) section, which describes the storage layer of spaces in `rspace++`.
 Phase P4 wrote the first parts of the section [Native spaces](#native-spaces), for the family `hashmap:queue`.
 Phases P5 to P9 added the parts N11 to N19, and part N20 describes the persistence and the recovery of space state.
+Part N21 describes the seams of a [space kind](glossary.md#space-kind), which decisions [138](decision-register.md#decision-138) to [148](decision-register.md#decision-148) fixed after the phases.
 
 Read the [glossary](glossary.md) first, because this document uses its terms and links to its entries.
 The [decision register](decision-register.md) is normative, and this document follows it.
@@ -1469,7 +1470,7 @@ So the events, the charges, the replay, and the merge of a space operation are t
 
 The [specification](specification.md) states the required behavior of the queue, of the HashMap outer store, and of the default qualifier.
 The [agent API](agent-api.md) states the calls, the replies, and the errors that a program sees.
-This section explains how the code meets them, in twenty parts.
+This section explains how the code meets them, in twenty-one parts.
 The first fourteen parts follow the life of one space operation:
 
 1. [N1](#n1-module-map-and-hook-lines): the new modules and the hook lines in the three hot files of the reducer.
@@ -1492,6 +1493,7 @@ The first fourteen parts follow the life of one space operation:
 18. [N18](#n18-phase-p8-user-agent-backed-spaces): the user agent-backed spaces of P8.
 19. [N19](#n19-phase-p9-consensus-integration): the consensus integration of P9.
 20. [N20](#n20-persistence-and-recovery): the persistence and the recovery of space state.
+21. [N21](#n21-the-seams-of-a-space-kind): the seams of a space kind ([decision 146](decision-register.md#decision-146)).
 
 The pseudocode of this section uses the notation of [Table S5.0](#s5-algorithms), in the literate form of Knuth [[Knu84](#ref-knu84)].
 
@@ -2678,21 +2680,30 @@ Every new family runs on the engine of S1. A discipline and an outer store plug 
 
 #### N11.1 Family dispatch and registration
 
-`Family` lists the wired families, and `FamilyAgent` runs the agent of the family that the config of the space names (`spaces/families.rs:379-412`, `spaces/families.rs:652-661`).
-The dispatch tries the arms in the order of `Family::WIRED`: `hashmap:queue` first, then ascending family index, then the PathMap families of P5e.
+`Family::WIRED` lists the 32 built-in families, and `FamilyAgent` runs the agent of the family that the config of the space names (`spaces/families.rs:394-427`, `spaces/families.rs:817-826`).
+`Family::of_config` finds that family in the registry of [space kinds](glossary.md#space-kind) (`spaces/families.rs:491-493`).
+The registry holds the built-in families in the order of `Family::WIRED`, and then the families of each registered kind (`spaces/families.rs:566-568`).
+The order of `Family::WIRED` is `hashmap:queue` first, then ascending family index, then the PathMap families of P5e.
 The VectorDB families of P6 and the HashSet families of P7 follow them.
+Section [N21.2](#n212-the-registry-seams-of-a-kind) describes the registry and the rows that a kind writes.
 
 At the end of P5, twenty-four families are wired.
 They are the bag, queue, stack, set, cell and priority queue families of four stores: `hashmap`, `pathmap`, `array` and `vector`.
-The PathMap arms come last among them.
+The PathMap families come last among them.
 
-The registration reads the family dispatch (`spaces/factory/urn.rs:202`).
-A factory row is registered exactly when its family has an arm.
+The registration reads the registry (`spaces/factory/urn.rs:206`).
+A factory row is registered exactly when the registry holds its family.
 So no manual step can register a family without an agent or forget a wired family.
 
-`definitions` installs the four P4 processes, then the factory of each registered P5 family in family-index order, then the factory of each registered alias (`reified/system_processes.rs:113-204`).
-The VectorDB factories and the processes of P6 come next, and the HashSet factories of P7 come last.
+`definitions` installs the four P4 processes, then the factory of each registered P5 family in family-index order, then the factory of each registered alias (`reified/system_processes.rs:124-224`).
+The VectorDB factories and the processes of P6 come next, then the HashSet factories of P7 and the two processes of P8.
+The factories of the registered kinds follow in op order, and then the factory of each alias of a kind family.
+The kind processes come last, in op order ([decision 127](decision-register.md#decision-127), [decision 145](decision-register.md#decision-145)).
 An alias has the channel, the arity, the body reference and the handler of its family. So the second install of a shared channel changes nothing.
+
+`VALIDATE` reads two seams of the family ([decision 145](decision-register.md#decision-145)).
+`RULE` gives the [param rule](glossary.md#param-rule) of a key: the rule of the discipline, or else the rule of the outer store (`spaces/families.rs:585-587`).
+`CHECK-CREATION` is the [creation rule](glossary.md#creation-rule) of the discipline of the family, which is gate 9 of the constructor (`spaces/factory/constructor.rs:115-117`).
 
 ```text
 VALIDATE(family, ctor):                          ▷ factory/constructor.rs, FactoryConstructor::validate
@@ -2703,8 +2714,11 @@ VALIDATE(family, ctor):                          ▷ factory/constructor.rs, Fac
   if params.positional ≠ []: PositionalParamsUnsupported
   for k in keys(params.named), bytewise: if k ∉ schema: UnknownParam(k, SUGGEST(k, schema))
   for k in required: if k ∉ keys(params.named): MissingParam(k)
-  for (k, v) in params.named, bytewise: v′ ← RULE(k).canonical(v), else InvalidParam(k)
+  for (k, v) in params.named, bytewise: v′ ← RULE(family, k)(v), else InvalidParam(k)
+  CHECK-CREATION(family, q, {k ↦ v′})            ▷ gate 9: the error of the creation rule
   return (family, q, identity, {k ↦ v′})
+RULE(family, k):                                 ▷ families.rs, family_param_rule
+  the rule of the discipline of the family for k, or else the rule of its outer store
 SUGGEST(k, schema):                              ▷ factory/defaults.rs, suggestion
   the least (distance(k, c), c) over c ∈ schema with distance ≤ 2, else none
 ```
@@ -2987,13 +3001,16 @@ Any other mix of routes fails with `CrossSpaceJoin`.
 
 A collection operation opens one transaction over its own collections and reads the config once.
 A join opens it with `begin_join`, over the distinct collections of its binds (`spaces/generic.rs:4784-4812`).
-`prepare_collection_op` then lets `classify` decide the route (`spaces/generic.rs:4018-4034`, `spaces/join.rs:343-365`).
-An operation that no join reaches keeps the driver of its collection.
-The classification reads only the join groups of the data channel.
+`prepare_collection_op` then lets `classify` decide the route (`spaces/generic.rs:3905-3921`, `spaces/join.rs:344-367`).
+
+A discipline with the [engine route](glossary.md#engine-route) sends each of its operations to the join engine ([decision 142](decision-register.md#decision-142)).
+Without the engine route, an operation that no join reaches keeps the driver of its collection.
+The classification of such an operation reads only the join groups of the data channel.
 So such an operation stages what it staged before the join engine, and the queue parity golden does not change.
 
 ```text
 CLASSIFY(op):                                    ▷ join.rs, classify
+  if the discipline sets ENGINE_ROUTE: return JOIN-SCOPE(op)   ▷ decision 142
   if op is a JoinOp or a settle job with a cascade: return JOIN-SCOPE(op)
   match the join groups of D(op.key):
     []                         → Single
@@ -3024,9 +3041,19 @@ Four facts make this "plan, then lock" step sound:
 3. **Safety.** If the premise of fact 2 failed, a staging outside the lock keys would fail with `UnlockedChannel`, which is deterministic.
 4. **One escalation.** The closure is complete, so the transaction takes phase B once.
 
+The constant `Discipline::ENGINE_ROUTE` gives the engine route, and its default is `false` (`spaces/generic.rs:939`).
+A discipline that sets it gets the route `Join` for each produce, each consume and each settle job.
+The join engine then stages each operation, so such a kind writes the steps of its window and no plan of its own.
+`classify` has no branch on the mode of the store, so play and native replay take the same route.
+
+No built-in discipline sets the constant, so decision 142 changes no route of a built-in family.
+Without the constant, a discipline runs a `Single` operation in its own driver and a `Join` operation in the join engine.
+VectorDB has this form: it writes `offer` and `receive` for its driver, and the steps of its window for the engine.
+The engine route removes this double work for a new kind with the [query window](glossary.md#query-window).
+
 #### N12.3 Windows and searches
 
-Each discipline declares the shape of its windows with `Discipline::JOIN_WINDOW` (`spaces/generic.rs:842-859`).
+Each discipline declares the shape of its windows with `Discipline::JOIN_WINDOW`, one of the five variants of `JoinWindow` (`spaces/generic.rs:837-855`, `spaces/generic.rs:927`).
 Table N12.3 gives the window of the $`m`$ positions of a waiter on one collection.
 
 *Table N12.3. The windows of the disciplines.*
@@ -3037,6 +3064,11 @@ Table N12.3 gives the window of the $`m`$ positions of a waiter on one collectio
 | `Lanes` | priority queue | For each level, the first $`m`$ records of the level that the lane of the position sees ([decision 38](decision-register.md#decision-38)). |
 | `Scan` | bag | Every stored record, in the pick order of the operation when the group names the collection once and the discipline picks at random, and in the canonical order of DR-75 otherwise ([decision 102](decision-register.md#decision-102)). |
 | `Classes` | set | Every record, as `Scan`. A position claims the whole class of the record that it binds. |
+| `Query` | VectorDB | For each position, the records that the query of its bind makes eligible, in the selection order of the query. A position without a query sees every record, as `Scan` ([decision 138](decision-register.md#decision-138)). |
+
+`JoinWindow` is a closed enum, so a new window needs an edit of the join engine ([decision 128](decision-register.md#decision-128), [decision 138](decision-register.md#decision-138)).
+A [space kind](glossary.md#space-kind) selects one of the five windows.
+Section [N21.1](#n211-the-query-window) describes the steps of the window `Query`, which a kind writes for its own records.
 
 An element in flight takes its place in the window of its collection.
 A fresh element takes the place of a new entry, and a re-issued element takes the place of its carried order ([decision 43](decision-register.md#decision-43)).
@@ -3676,9 +3708,14 @@ The theorem `vdb_no_pending_match` (S22) proves that no parked waiter without a 
 #### N15.4 The join engine
 
 A VectorDB collection that a join reaches runs on the join engine ([N12](#n12-wave-w3-of-p5-joins-of-one-space)).
-The discipline names the window shape `JoinWindow::Similarity`, so each bind of a join sees its own eligible records in its own order.
-`Engine::similarity_bind` searches them for a single-mode bind, and a bind without a query reads the order of `Scan` (`rholang/src/rust/interpreter/spaces/join.rs:2872-2938`).
+The discipline names the window shape `JoinWindow::Query`, so each bind of a join sees its own eligible records in its own order.
+`Engine::query_bind` searches them for a single-mode bind, and a bind without a query reads the order of `Scan` (`rholang/src/rust/interpreter/spaces/join.rs:5025-5108`).
 A receive with one bind on a joined collection takes the list paths of the engine in list mode.
+
+The window `Query` is the [query window](glossary.md#query-window), and its steps name no vector ([decision 138](decision-register.md#decision-138)).
+`VectorDbDiscipline` implements the steps in the trait `QueryWindow` (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:439-518`).
+Its four types are the VectorDB config, the exact vector of a record, the checked query and the exact score.
+Section [N21.1](#n211-the-query-window) describes the trait and the calls of the engine.
 
 A multi-bind join with a bind in list mode fails with `ListModeInJoin`, because a list is one value of one bind (`rholang/src/rust/interpreter/spaces/join.rs:373-423`).
 A removal never makes a single-mode join waiter without a guard fireable, because eligibility is a property of each record.
@@ -3688,7 +3725,8 @@ The engine runs LIST-CASCADE for its list waiters, and a settle job of a VectorD
 #### N15.5 The factory, the config and merges
 
 The factory rows of both families take `capacity`, `dimensions`, `metric` and `mirror` (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:65-112`).
-Gate 9 of `FactoryConstructor::validate` refuses `mirror` unless the qualifier is the default one and the metric is `cosine`, `dot` or `euclidean` (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:174-205`).
+Gate 9 of `FactoryConstructor::validate` is the [creation rule](glossary.md#creation-rule) of the family ([decision 145](decision-register.md#decision-145)).
+The rule of `VectorDbDiscipline` refuses `mirror` unless the qualifier is the default one and the metric is `cosine`, `dot` or `euclidean` (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:248-279`, `418-423`).
 `vdb_config` reads the params of each operation from the config record (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:447-461`).
 
 The family has no counter (`USES_COUNTER = false`), so two branches that write one collection merge with no conflict ([M-1](decision-register.md#m-1)).
@@ -3757,17 +3795,47 @@ Each step runs outside the consensus transition: no step charges phlo, logs an e
 A play publishes the net writes of each commit at the commit ([decision 98](decision-register.md#decision-98)).
 The base runs its external writes in the same way, in play only ([DR-114](../../casper/theory/cost-accounting-decision-records.md#dr-114--native-funded-execution-records-and-replays-external-service-replies)).
 
+The first two steps run through the [commit capture](glossary.md#commit-capture), a seam of shared code that names no mirror ([decision 138](decision-register.md#decision-138)).
+A [space kind](glossary.md#space-kind) that derives a value from its commits gives a capture, and the mirror is the one built-in use.
+Two traits make the seam (`spaces/agent.rs:440-467`).
+`CommitCapture` is state of one transaction, and it notes each store that the plan stages.
+`CommitEffect` is the value that leaves the agent after the commit, the [commit effect](glossary.md#commit-effect).
+Table N16.2 lists the functions of the seam and their callers.
+
+*Table N16.2. The functions of the commit capture and of the commit effect.*
+
+| Function | Caller | What it does |
+|---|---|---|
+| `Discipline::commit_capture(config)` | `run_with` for the driver of a discipline, and `run_join_with` for the join engine (`spaces/generic.rs:5012`, `spaces/join.rs:630`) | It gives the capture of one plan over the space, or `None`. The default gives `None` (`spaces/generic.rs:1072`). |
+| `CommitCapture::store(index, channel, record, persistent)` | The staging functions of the plan (`spaces/generic.rs:2253-2255`, `2460-2462`, `2909-2911`) | It notes the store of a record at its staged index. A plan also notes the datum of a fire, because a fire whose row deviates can store its datum. |
+| `CommitCapture::restart()` | `Plan::restart` (`spaces/generic.rs:1417-1433`) | It forgets the noted stores, because the plan stages its operation again. |
+| `CommitCapture::effect(receipt)` | The finish of the transaction, after the commit (`spaces/generic.rs:4642-4644`, `5077-5079`) | It gives the effect of the committed transaction, or `None`. The receipt tells what each noted row did. |
+| `CommitEffect::publish()` | `ReifiedRuntime::run_op`, in play only (`reified/runtime.rs:304-307`) | The kind applies the effect outside the host. |
+| `CommitEffect::same(other)` | The equality of two outcomes (`spaces/agent.rs:471-473`) | It is true when `other` is an effect of the same type with an equal value. |
+
+The seam has this form for three reasons.
+No function of a capture returns an error, so a capture cannot change the outcome of its transaction.
+The capture and the effect are two traits, because the capture stays in the plan and the effect leaves with the outcome (`spaces/agent.rs:478-485`).
+The runtime calls `publish` and names no kind, so a new kind edits no shared layer ([decision 126](decision-register.md#decision-126)).
+
+`VectorDbDiscipline::commit_capture` gives a `MirrorCapture` only for a space with a mirror (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:407-413`).
+`MirrorCapture` implements `CommitCapture`, and its effect is the net writes of the transaction, a `MirrorWrites` value (`spaces/mirror.rs:387-407`).
+`MirrorWrites` implements `CommitEffect`, and its `publish` hands one batch to the VectorDB services of the node (`spaces/mirror.rs:196-211`).
+The [kind author guide, section 3.6](kind-author-guide.md#36-the-commit-capture) gives the contract for the author of a kind.
+
 ```text
-CAPTURE(receipt):                                 ▷ spaces/mirror.rs, MirrorCapture::writes
+CAPTURE(receipt):                                 ▷ spaces/mirror.rs, MirrorCapture::effect and MirrorCapture::writes
     for each record id in the receipt, by its first and its last event:
         (store, store)   → upsert, when the record has a vector finite as f32
         (remove, remove) → delete
         (store, remove), (remove, store) → nothing   ▷ a record that comes and goes, and Rule E
+    return the writes as the effect of the commit, or none without a write
 
-PUBLISH(writes, mode):                            ▷ reified/runtime.rs, ReifiedRuntime::run_op
-    if mode = Play: try_send the batch of the writes to the queue   ▷ before the hold drops
-    a full queue drops the batch, and the commit never waits
-    Replay, Reporting and NativeReplay publish nothing
+PUBLISH(effect, mode):                            ▷ reified/runtime.rs, ReifiedRuntime::run_op
+    if mode = Play: effect.publish()              ▷ before the hold drops
+        MirrorWrites::publish: try_send the batch of the writes to the queue
+        a full queue drops the batch, and the commit never waits
+    if mode = NativeReplay: publish nothing       ▷ the runtime drops the effect
 
 APPLY(batch):                                     ▷ the task of the writer, in queue order
     up to 3 attempts: make the collection, upsert, delete
@@ -3779,6 +3847,11 @@ The final result of the deploy does not change the publication.
 So a failed deploy, a dry run and the play of a block that consensus does not keep leave their writes in the mirror.
 DR-114 states the same rule for the external writes of the base: "Nothing external is undone on rejection or orphaning".
 A mirror write gives no reply to the program, so nothing is recorded, as with a print.
+
+Native replay derives the effect of each commit, and the runtime never publishes it (`reified/runtime.rs:304-307`).
+An effect is a derived value outside consensus, and a replay repeats no external write of its play (DR-114).
+So the mirror of a node holds only the writes of the deploys that the node plays.
+The test `a_commit_publishes_once_in_play_and_never_in_native_replay` checks both modes with a capture of a test kind (`rholang/tests/reified_query_kind_plugin.rs:1574`).
 
 ![Activity diagram of the ChromaDB mirror of a VectorDB space. CAPTURE runs after each commit of a VectorDB transaction, only for a space with mirror chroma: the net writes take the first and the last event of each record id, so a record that is stored and stays is an upsert when it has an embedding, a non-persistent removed record is a delete, and a record that is stored and removed, or removed and stored again by Rule E, writes nothing. The capture has no meter, no error path and no await. PUBLISH, decision 98: when the store mode is Play, run_op hands the batch of the commit to the bounded queue of 1,024 batches with try_send before the hold of the commit drops, whatever the final result of the deploy. A full queue drops the batch, and the commit never waits. Replay, reporting and native replay publish nothing. WRITER TASK: one batch at a time in publication order, APPLY makes the collection with the distance of the metric, upserts and deletes. When an attempt of three succeeds, with pauses of 100 ms and 200 ms, the mirror holds the writes, and otherwise the batch is dropped and a part of it can stay applied. Decision 114: nothing repairs the mirror, so the writes of failed deploys, dry runs and dropped blocks stay, and the records of other proposers never arrive.](diagrams/30-mirror-journal-reconciler.svg)
 
@@ -4078,6 +4151,216 @@ Figure N20.1 shows the export and the import.
 ![LFS export and import as a sequence over the source node, its store, the exporter of the history repository, the importer of the new node, the new store and the new node. The source node plays block 1 natively: durable spaces of every family, records, waiters, VectorDB records and an agent space. The sweep of each deploy leaves no volatile channel (QF-8), and the checkpoint gives the root R1. In a loop until a page holds fewer than 64 history items, the exporter calls get_history_and_data with the start path and 64 on the source store, sends one page of history items and data items to the importer, and the importer runs validate_state_items on the page and the start path; a note states that a page with one changed data byte fails there. The importer then calls set_history_items and set_data_items, and set_root(R1), on the new store, and every space channel of block 1 holds the records and the waiters of the source. The new node resets to R1 and plays block 2, gets the same deploy records as on the source (roots, cost vectors, evidence bytes and event logs), and native replay certifies each deploy of block 2 on the imported store. A legend gives the concept colors of the hosts, the exporter and the importer, and the stored state, and the arrows of calls, effects on the stored state, and reads or checks.](diagrams/07b-lfs-export-import.svg)
 
 *Figure N20.1. Source: [diagrams/07b-lfs-export-import.puml](diagrams/07b-lfs-export-import.puml), rendered by [diagrams/render.sh](diagrams/render.sh).*
+
+### N21. The seams of a space kind
+
+A [space kind](glossary.md#space-kind) plugs into the node through its seams.
+A seam is a place where a kind gives its own behavior: an item of a trait or a row of the registry ([decision 127](decision-register.md#decision-127)).
+The [kind seams plan](decision-register.md#terms-used-in-this-register) reviewed the seams and refined them [[KSPLAN](decision-register.md#ref-ksplan)].
+Decisions [138](decision-register.md#decision-138) to [148](decision-register.md#decision-148) record this work, and [decision 146](decision-register.md#decision-146) approves the kind seams plan.
+This part gives the design of each seam: what it is, why it has its form, and which decision fixed it.
+
+Each seam obeys two earlier decisions.
+Behavior that varies by kind is behind a trait, and a shared layer names no kind ([decision 126](decision-register.md#decision-126)).
+A new trait needs evidence that no present trait can carry the behavior ([decision 134](decision-register.md#decision-134)).
+So a kind writes its own code and one registration, and it edits no shared file for a behavior that a seam covers.
+
+Table N21 lists the seams with the sections that describe them.
+Figure 1 of the kind author guide shows the seams and the shared layers that call them ([kind author guide, section 3.1](kind-author-guide.md#31-the-parts-and-the-calls)).
+The guide gives the procedure for the author of a kind, with two worked examples.
+Its [section 10.1](kind-author-guide.md#101-limits-of-the-seams) lists the limits of the seams.
+
+*Table N21. The seams of a space kind.*
+
+| Seam | Item of the code | Decisions | Section of this design | Section of the guide |
+|---|---|---|---|---|
+| [Outer store](glossary.md#outer-store) | The trait `OuterStore` (`spaces/generic.rs:691-813`) | [126](decision-register.md#decision-126), [128](decision-register.md#decision-128) | [N4](#n4-genericspace-and-the-queue-discipline), [N12.11](#n1211-the-seam-of-a-store) | [3.3](kind-author-guide.md#33-the-outer-store) |
+| [Inner collection](glossary.md#inner-collection) | The trait `Discipline` (`spaces/generic.rs:894-1109`) | [126](decision-register.md#decision-126), [128](decision-register.md#decision-128) | [N4](#n4-genericspace-and-the-queue-discipline), [N11](#n11-wave-w2-of-p5-the-drivers-the-stores-and-the-hooks) | [3.4](kind-author-guide.md#34-the-inner-collection) |
+| [Query window](glossary.md#query-window) | The trait `QueryWindow` (`spaces/disciplines/query.rs:132-273`) | [138](decision-register.md#decision-138), [148](decision-register.md#decision-148) | [N21.1](#n211-the-query-window) | [3.5](kind-author-guide.md#35-the-windows-of-a-join), [6.5](kind-author-guide.md#65-the-query-window) |
+| [Engine route](glossary.md#engine-route) | The constant `Discipline::ENGINE_ROUTE` (`spaces/generic.rs:939`) | [142](decision-register.md#decision-142) | [N12.2](#n122-classification-and-the-scope) | [3.5](kind-author-guide.md#35-the-windows-of-a-join) |
+| [Commit capture](glossary.md#commit-capture) | The traits `CommitCapture` and `CommitEffect` (`spaces/agent.rs:440-467`) | [138](decision-register.md#decision-138) | [N16.2](#n162-the-mirror-path) | [3.6](kind-author-guide.md#36-the-commit-capture) |
+| Registry | The type `SpaceKind` and the slice `SPACE_KINDS` (`spaces/families.rs:640-649`, `653-654`) | [127](decision-register.md#decision-127), [145](decision-register.md#decision-145) | [N11.1](#n111-family-dispatch-and-registration), [N21.2](#n212-the-registry-seams-of-a-kind) | [3.7](kind-author-guide.md#37-the-registry) to [3.10](kind-author-guide.md#310-the-kind-prelude) |
+| [Kind kit](glossary.md#kind-kit) | The function `kind_kit::run` (`rholang/tests/support/kind_kit.rs:1445-1459`) | [146](decision-register.md#decision-146) | [N21.3](#n213-the-kind-kit-and-the-kind-profiles) | [8](kind-author-guide.md#8-the-kind-kit) |
+
+#### N21.1 The query window
+
+The [query window](glossary.md#query-window) is the window `Query` of Table N12.3 ([N12.3](#n123-windows-and-searches)).
+The [join engine](glossary.md#join-engine) holds the complete plan of this window: the search, the fire, the list, the park and the cascade.
+The plan asks the kind about its data, for example for the key of a record and for the records that a query accepts.
+The trait `QueryWindow` holds these questions as its steps (`spaces/disciplines/query.rs:132-273`).
+A discipline names its steps with the associated type `Discipline::Window` (`spaces/generic.rs:933`).
+
+The trait has four associated types.
+The engine holds values of these types, and it reads no field of them.
+
+- `Config` is the params of a space of the window, and its bound is `Clone`.
+- `Key` is the key of a record, by which a query selects the record. Its bound is `Clone + Send + Sync + 'static`, because a row search keeps the key of its element.
+- `Query` is the checked query of a receive.
+- `Rank` is the rank of an eligible record under a query.
+
+The trait has 14 steps, and Table N21.1 lists them.
+A kind writes the 12 steps without a default body, so the build of a kind that forgets a step fails.
+The join engine calls the steps from functions of `spaces/join.rs`.
+The [kind author guide, section 6.5](kind-author-guide.md#65-the-query-window) names the engine function of each call.
+
+*Table N21.1. The steps of the trait `QueryWindow`.*
+
+| Step | Default body | What the step gives |
+|---|---|---|
+| `config(config)` | No | The params of a space with the config `config` |
+| `record(cfg, params, data)` | No | The record of a send, and its key |
+| `record_key(record, cfg)` | No | The key of a stored record |
+| `record_ord(record)` | No | The order of a stored record, from its envelope |
+| `payload(record)` | No | The payload of a stored record |
+| `is_list_query(query)` | No | True for a query in [list mode](glossary.md#list-mode) |
+| `policy_of_query(query)` | Yes | The policy that a parked waiter keeps for the query of its receive |
+| `policy_query(cfg, policy)` | No | The checked query of a policy, or the error of a refused value |
+| `mode(query)` | No | The mode of a checked query: one record, or a list |
+| `eligible(view, cfg, query, channel, flight, order)` | No | The eligible records of a query on a channel, in selection order |
+| `flight_eligibility(query, flight)` | No | The eligibility of the element in flight, with its rank |
+| `single_data(query, payload, rank)` | No | The data that a single-mode bind binds |
+| `list_selection(view, cfg, query, k, pattern, channel, flight)` | No | The list that a list-mode bind binds, or none |
+| `list_offer(view, cfg, query, k, pattern, channel, flight)` | Yes | The list that the element in flight completes for a list-mode waiter, or none |
+
+`Engine::new` calls the step `config` for each operation (`spaces/join.rs:3982-3985`).
+`own_datum` calls it once more for the record of a send (`spaces/join.rs:4277-4280`).
+The engine reads the order and the payload of a record through steps too, so it names no envelope of a kind.
+
+Two steps have a default body ([decision 148](decision-register.md#decision-148)).
+The default of `policy_of_query` keeps the map of the named params, with the first positional value under the key `q`.
+A kind with another policy format writes this step itself.
+The default of `list_offer` takes the list of `list_selection` with the element in flight.
+It keeps that list only when the list holds the element.
+A test kind repeated these two bodies of VectorDB, so shared code holds one copy now.
+
+The join engine reads the query of each bind before a waiter parks ([decision 148](decision-register.md#decision-148)).
+`Engine::join_waiter` calls `policy_query` for each bind of a join, as the lanes window reads its lane there (`spaces/join.rs:4404-4415`).
+A receive with one bind reads its query before the park too (`spaces/join.rs:6296-6298`).
+
+This read makes `policy_query` the value check of a query.
+A refused value fails the operation before any staging of its waiter.
+Without the read, a join could park with a refused value when its kind had no value check of its own.
+Each later send on the collections of the join then failed.
+VectorDB checks each query in its `check_values`, so no built-in family had the fault.
+The test `a_join_with_a_refused_query_value_parks_no_waiter` proves the read (`rholang/tests/reified_query_kind_plugin.rs:1095`).
+
+Four shared functions test and retire the members of a fire in list mode (`spaces/disciplines/query.rs:381-498`).
+`list_pairs` gives the record and the payload of each member, and `members_admit` runs the item test of each member.
+`member_failures` names the members that a waiter may not take.
+`retire_list_members` retires the stored members that are not persistent.
+The join engine and the VectorDB driver call these functions, and none of them is a step of the trait.
+So a kind cannot weaken them ([decision 138](decision-register.md#decision-138)).
+
+Three more shared functions build the data of a list ([decision 148](decision-register.md#decision-148)).
+`payload_value` gives the value of one payload, and `list_of` builds a list with the bit sets of the normalizer (`spaces/disciplines/query.rs:502-537`).
+`list_data` gives the data that a list-mode bind sees: one value, the list of the values of the members in delivery order (`spaces/disciplines/query.rs:555-583`).
+It merges the random states of the members in delivery order, and the list owns no cost authority and no cost stack.
+So each kind builds the value of a list in the same way.
+
+A discipline without the query window sets `type Window = NoQueryWindow` (`spaces/disciplines/query.rs:278-375`).
+Each associated type of `NoQueryWindow` has no value, so such a discipline has no config and no query.
+The steps `config`, `record_ord` and `payload` fail with the error `Inconsistent`, and a step that takes a config or a query cannot run.
+The two other steps answer as for a receive without a query.
+A discipline that names the window `Query` with `NoQueryWindow` builds, and each of its operations in the engine fails at the step `config`.
+The test `a_query_window_without_steps_fails_closed` shows this (`rholang/tests/reified_query_kind_plugin.rs:1703`).
+
+The window has this form for three reasons ([decision 138](decision-register.md#decision-138)).
+The steps of the similarity window named the vector types, so a kind with another key or another rank could not use the window.
+The four associated types remove these names, so the join engine names no kind ([decision 126](decision-register.md#decision-126)).
+The trait `Discipline` cannot require a group of functions from one kind only, so the steps have a trait of their own ([decision 134](decision-register.md#decision-134)).
+The set of windows stays closed, because a window from outside the engine can change the row order ([decision 138](decision-register.md#decision-138)).
+The test kind `PlugRange` proves the seam with the key `i64` and the rank `u64` (`rholang/tests/reified_query_kind_plugin.rs:442-446`).
+
+The window has limits, and the [kind author guide, section 10.1](kind-author-guide.md#101-limits-of-the-seams) lists each one with its reason.
+A bind in list mode stands alone: `validate` refuses such a bind in a join with `ListModeInJoin` (`spaces/join.rs:375-425`).
+A PathMap space has no query window, so its join source fails closed for such a discipline (`spaces/pathmap/join.rs:753-755`).
+A kind keeps the plain record envelope, so a query kind computes the key of a record from its payload.
+
+#### N21.2 The registry seams of a kind
+
+A [space kind](glossary.md#space-kind) registers itself with one static of the type `SpaceKind` in the slice `SPACE_KINDS` (`spaces/families.rs:640-649`, `653-654`).
+The value holds the families of the kind, its system processes and the installer of its services.
+The built-in families stay out of the slice, and the registry holds them before the families of the kinds ([N11.1](#n111-family-dispatch-and-registration)).
+[Decision 127](decision-register.md#decision-127) made the registry.
+[Decision 145](decision-register.md#decision-145) lets a kind write each row of its registration in its own code.
+Table N21.2 lists these rows.
+
+*Table N21.2. The registry seams of a kind.*
+
+| Seam | Item of the code | What the kind writes | What the shared code does |
+|---|---|---|---|
+| Factory channel | `Family::channel::<S, D>(op)` (`spaces/families.rs:477-483`) | The op byte | It derives the URN `rho:space:<S::NAME>:<D::NAME>` at compile time, with the arity 2. Names that do not fit a buffer of 64 bytes stop the build (`spaces/families.rs:591`). |
+| Alias URNs | `Family::aliased(aliases)` (`spaces/families.rs:468-470`) | The alias texts | The registration gives each alias the factory of its family (`spaces/factory/urn.rs:247-261`). |
+| [Kind handler](glossary.md#kind-handler) | `SpaceProcess` with `KindHandler` (`reified/system_processes.rs:235-264`) | The channel and a handler in one of two forms | It builds the definition, unapplies the call, checks the arity and produces the reply (`reified/system_processes.rs:411-420`, `872-888`, `896-926`). |
+| [Param rule](glossary.md#param-rule) | `OuterStore::param_rule` and `Discipline::param_rule` (`spaces/generic.rs:731`, `911`) | The rule of each constructor param that the kind brings | Gate 8 of the constructor asks the discipline first, and then the store (`spaces/families.rs:585-587`). |
+| [Creation rule](glossary.md#creation-rule) | `Discipline::check_creation` (`spaces/generic.rs:1079-1084`) | A check of the qualifier with the canonical params | Gate 9 calls it after each param passed its param rule (`spaces/factory/constructor.rs:115-117`). |
+| Derived config entries | `Discipline::config_entries` (`spaces/generic.rs:1091-1093`) | The derived entries of the `config` reply of a space | The handle method `config` adds them to the entries of its reply, and the stored config record does not change (`reified/handle.rs:680-709`). |
+| [Kind prelude](glossary.md#kind-prelude) | The module `spaces/kind.rs` (`spaces/kind.rs:38-64`) | One import | The module exports the names that the declaration of a kind uses. It names no built-in store and no built-in discipline. |
+
+The node checks the registry once at its start, before it opens a store (`node/src/rust/runtime/setup.rs:352-354`).
+`check_space_kinds` names each broken entry, and a broken registry stops the start (`spaces/families.rs:700`, `705-796`).
+The check refuses six faults:
+
+- A family has a factory with another URN than the URN of the family.
+- A channel of a kind takes a reserved op byte.
+- Two channels of the kinds share one op byte.
+- Two system channels have one URN, and an alias counts as a URN.
+- An alias does not start with the prefix of the space URNs.
+- A key of a constructor schema has no param rule.
+
+A kind takes each op byte from the ranges that `is_kind_op` allows (`reified/system_channels.rs:132-134`).
+The ranges are `0x26` to `0x2F`, `0x33` to `0xCF` and `0xE0` to `0xFE`.
+
+A kind process has one of two handler forms (`reified/system_processes.rs:258-264`).
+A plain handler is deterministic, and play and replay both run it (`reified/system_processes.rs:872-888`).
+A recorded handler is a service: play calls it and records its reply, and replay delivers the record and never calls it (`reified/system_processes.rs:896-926`).
+`non_deterministic_ops` adds each recorded kind process to the recorded set of the base (`rholang/src/rust/interpreter/system_processes.rs:603-626`).
+A recorded service gets no budget, so it cannot charge phlo.
+The shared code turns a failure of the service into a fixed failure reply, so a failure never carries the text of a provider.
+
+The registry seams have this form for three reasons ([decision 145](decision-register.md#decision-145)).
+The 32 built-in rows and the two FIPS aliases keep their text, so no built-in URN and no built-in op changes.
+A kind writes each row in its own code.
+So the constructor of a factory and the handle of a space name no kind ([decision 126](decision-register.md#decision-126)).
+The shared code makes each step around a handler, so a kind cannot change the record contract of the base ([DR-114](../../casper/theory/cost-accounting-decision-records.md#dr-114--native-funded-execution-records-and-replays-external-service-replies)).
+The kind author guide gives the procedure of each row in its sections [3.7](kind-author-guide.md#37-the-registry) to [3.10](kind-author-guide.md#310-the-kind-prelude).
+
+#### N21.3 The kind kit and the kind profiles
+
+The [kind kit](glossary.md#kind-kit) holds the cross-cutting checks of a space family, each in one copy ([decision 146](decision-register.md#decision-146)).
+A check reads the texts of a family from its [kind profile](glossary.md#kind-profile), and it reads the family and its qualifiers from the registry.
+So the module of the kit names no built-in store and no built-in discipline.
+The pinned tests of the suites call the checks for the built-in families.
+A kind calls `kind_kit::run` with its rows and its families, and so it gets each check with one line (`rholang/tests/support/kind_kit.rs:1445-1459`).
+Table N21.3 lists the six checks.
+
+*Table N21.3. The six checks of the kind kit.*
+
+| Check | Property |
+|---|---|
+| `check_registry` | The registry passes its check. Its URNs, ops and body refs are unique, and each registered family has a profile. |
+| `check_play_replay` | The family program plays without error and delivers each part, and native replay reproduces the play. |
+| `check_qualifiers` | The factory takes exactly the qualifiers that the registry gives the family, and a `temp` space leaves no channel. |
+| `check_checkpoint_reset` | A reset and a restart restore the stored state, and block 2 has one outcome and one cost, warm and cold. |
+| `check_merge` | The log of each deploy covers its writes. On a store with the routed layout, two branches merge or race as the counter of the discipline says. |
+| `check_cost` | Replay gives the cost of play, each COMM has one record, and warm equals cold. |
+
+A profile has two rows: the row of a store (`StoreProfile`) and the row of a discipline (`DisciplineProfile`).
+`Profiles::built_in` holds five store rows and seven discipline rows (`rholang/tests/support/family_programs.rs:434-453`).
+`Profiles::of` composes the profile of a family from the two rows that its URN names (`rholang/tests/support/family_programs.rs:469-486`).
+So 12 rows give the profiles of the 32 built-in families.
+A kind adds one row for each store and each discipline that it brings (`rholang/tests/support/family_programs.rs:457-465`).
+
+Three tests show that the kit is complete and that a kind can use it.
+`space_kind_profiles_cover_the_registry` checks that each registered family has a profile, and it pins the count of the families (`rholang/tests/reified_families.rs:907`).
+`space_kind_kit_runs_over_each_registered_family` runs the kit over each registered family (`rholang/tests/reified_families.rs:929`).
+`a_kind_registered_in_a_test_passes_the_kind_kit` runs the kit over the families of a kind that the test registers (`rholang/tests/reified_kind_plugin.rs:386`).
+
+The kit has this form because a new kind owes the checks of each space family ([decision 146](decision-register.md#decision-146)).
+One copy of a check cannot differ between two suites, and a new family gets each check without a new test body.
+The rules of a space kind are KR-1 to KR-9, and the [register](decision-register.md#terms-used-in-this-register) defines these labels.
+The [specification, section 12](specification.md#12-space-kinds) states the rules, and each check of the kit tests one or more of them.
+The [kind author guide, section 8](kind-author-guide.md#8-the-kind-kit) gives the fields of a row and the one call.
 
 ## References
 
