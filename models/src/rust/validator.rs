@@ -30,3 +30,17 @@ impl<'de> Deserialize<'de> for ValidatorSerde {
         Ok(ValidatorSerde(serde_bytes::deserialize(deserializer)?))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stored_form_of_a_validator_is_pinned() {
+        let wrapper = ValidatorSerde::from(Validator::from(vec![0x04, 0xf7, 0x00, 0xa4]));
+        let stored = bincode::serialize(&wrapper).unwrap();
+        assert_eq!(hex::encode(&stored), "040000000000000004f700a4");
+        let back: ValidatorSerde = bincode::deserialize(&stored).unwrap();
+        assert_eq!(back, wrapper);
+    }
+}

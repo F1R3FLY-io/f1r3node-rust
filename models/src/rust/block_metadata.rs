@@ -216,6 +216,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_stored_form_is_pinned() {
+        let stored = bincode::serialize(&sample()).unwrap();
+        assert_eq!(hex::encode(&stored), "0600000000000000686173682d6102000000000000000800000000000000706172656e742d310800000000000000706172656e742d32060000000000000073656e6465720100000000000000090000000000000076616c696461746f7206000000000000006c61746573740200000000000000020000000000000076310200000000000000313002000000000000007632020000000000000032300700000000000000030000000107000000000000007369626c696e6701010000003f040000000000000062617365");
+        let back: BlockMetadata = bincode::deserialize(&stored).unwrap();
+        assert_eq!(back, sample());
+        assert_eq!(back.weight_map, sample().weight_map);
+        assert_eq!(back.justifications, sample().justifications);
+    }
+
+    #[test]
+    fn the_stored_form_of_a_justification_is_pinned() {
+        let stored = bincode::serialize(&sample().justifications[0]).unwrap();
+        assert_eq!(hex::encode(&stored), "090000000000000076616c696461746f7206000000000000006c6174657374");
+    }
+
+    #[test]
+    fn the_wire_form_is_pinned() {
+        use prost::Message;
+        assert_eq!(hex::encode(sample().to_proto().encode_to_vec()), "0a06686173682d611208706172656e742d311208706172656e742d321a0673656e64657222130a0976616c696461746f7212066c61746573742a260a0276311a20000000000000000000000000000000000000000000000000000000000000000a2a260a0276321a20000000000000000000000000000000000000000000000000000000000000001430073803480150015d0000003f6204626173656a077369626c696e67");
+    }
+
     fn hash_of(m: &BlockMetadata) -> u64 {
         let mut hasher = DefaultHasher::new();
         m.hash(&mut hasher);
