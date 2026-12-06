@@ -8,6 +8,9 @@ use std::time::Duration;
 
 use casper::rust::casper_conf::{de_duration, CasperConf};
 use clap::Subcommand;
+use comm::rust::transport::tls_provider;
+use crypto::rust::suite::ids::BackendId;
+use crypto::rust::suite::transport::TransportProfile;
 use serde::{Deserialize, Serialize};
 use shared::rust::tracing_init::LoggingConfig;
 
@@ -263,6 +266,56 @@ pub struct TlsConf {
     pub custom_certificate_location: bool,
     #[serde(rename = "custom-key-location")]
     pub custom_key_location: bool,
+    #[serde(rename = "transport-profile", default = "default_transport_profile")]
+    pub transport_profile: String,
+    #[serde(rename = "crypto-backend", default = "default_crypto_backend")]
+    pub crypto_backend: String,
+}
+
+pub fn default_transport_profile() -> String { TransportProfile::TRANSITIONAL.name.to_string() }
+
+pub fn default_crypto_backend() -> String { BackendId::AwsLc.name().to_string() }
+
+impl TlsConf {
+    pub fn transport_profile(&self) -> eyre::Result<TransportProfile> {
+        TransportProfile::from_name(&self.transport_profile).ok_or_else(|| {
+            eyre::eyre!(
+                "tls.transport-profile: unknown profile '{}'; expected one of: {}",
+                self.transport_profile,
+                TransportProfile::ALL
+                    .iter()
+                    .map(|profile| profile.name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+    }
+
+    pub fn crypto_backend(&self) -> eyre::Result<BackendId> {
+        BackendId::from_name(&self.crypto_backend).ok_or_else(|| {
+            eyre::eyre!(
+                "tls.crypto-backend: unknown backend '{}'; expected one of: {}",
+                self.crypto_backend,
+                BackendId::ALL
+                    .iter()
+                    .map(|backend| backend.name())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+    }
+
+    pub fn transport_settings(&self) -> eyre::Result<(TransportProfile, BackendId)> {
+        let profile = self.transport_profile()?;
+        let backend = self.crypto_backend()?;
+        if !tls_provider::has_transport_provider(backend) {
+            return Err(eyre::eyre!(
+                "tls.crypto-backend: backend '{}' has no transport provider",
+                backend.name()
+            ));
+        }
+        Ok((profile, backend))
+    }
 }
 
 impl From<TlsConf> for comm::rust::transport::tls_conf::TlsConf {
@@ -513,4 +566,88 @@ where D: serde::Deserializer<'de> {
             u32::MAX
         ))
     })
+}
+
+#[cfg(test)]
+mod transport_settings_tests {
+    use super::*;
+
+    fn parse_tls(extra: &str) -> Result<TlsConf, String> {
+        let text = format!(
+            r#"
+            certificate-path = "/tmp/node.certificate.pem"
+            key-path = "/tmp/node.key.pem"
+            custom-certificate-location = false
+            custom-key-location = false
+            {extra}
+            "#
+        );
+        hocon::HoconLoader::new()
+            .load_str(&text)
+            .map_err(|e| format!("hocon load: {e}"))?
+            .resolve()
+            .map_err(|e| format!("hocon resolve: {e}"))
+    }
+
+    #[test]
+    fn a_file_without_the_keys_gets_the_transitional_profile_and_aws_lc() {
+        let tls = parse_tls("").expect("the block parses");
+        assert_eq!(tls.transport_profile, "transitional");
+        assert_eq!(tls.crypto_backend, "aws-lc");
+        assert_eq!(
+            tls.transport_settings().expect("the defaults are valid"),
+            (TransportProfile::TRANSITIONAL, BackendId::AwsLc)
+        );
+    }
+
+    #[test]
+    fn every_profile_name_is_accepted() {
+        for profile in TransportProfile::ALL {
+            let tls = parse_tls(&format!("transport-profile = {}", profile.name))
+                .expect("the block parses");
+            assert_eq!(tls.transport_profile().expect("a known profile"), *profile);
+        }
+    }
+
+    #[test]
+    fn an_unknown_profile_is_refused_with_the_valid_names() {
+        let tls = parse_tls("transport-profile = quantum").expect("the block parses");
+        let message = tls.transport_settings().expect_err("refused").to_string();
+        assert_eq!(
+            message,
+            "tls.transport-profile: unknown profile 'quantum'; expected one of: classical, \
+             transitional, post-quantum, cnsa2, hybrid"
+        );
+    }
+
+    #[test]
+    fn an_unknown_backend_is_refused_with_the_valid_names() {
+        let tls = parse_tls("crypto-backend = openssl").expect("the block parses");
+        let message = tls.transport_settings().expect_err("refused").to_string();
+        assert_eq!(
+            message,
+            "tls.crypto-backend: unknown backend 'openssl'; expected one of: aws-lc, rustcrypto"
+        );
+    }
+
+    #[test]
+    fn a_backend_without_a_transport_provider_is_refused() {
+        let tls = parse_tls("crypto-backend = rustcrypto").expect("the block parses");
+        assert_eq!(
+            tls.crypto_backend().expect("a known backend"),
+            BackendId::RustCrypto
+        );
+        let message = tls.transport_settings().expect_err("refused").to_string();
+        assert_eq!(
+            message,
+            "tls.crypto-backend: backend 'rustcrypto' has no transport provider"
+        );
+    }
+
+    #[test]
+    fn the_embedded_defaults_name_a_valid_profile_and_backend() {
+        let defaults = include_str!("../../main/resources/defaults.conf");
+        assert!(defaults.contains("transport-profile = transitional"));
+        assert!(defaults.contains("crypto-backend = aws-lc"));
+    }
 }

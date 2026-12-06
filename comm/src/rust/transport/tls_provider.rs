@@ -1,6 +1,6 @@
 use std::sync::RwLock;
 
-use crypto::rust::suite::ids::{CipherSuite, KeyExchangeGroup};
+use crypto::rust::suite::ids::{BackendId, CipherSuite, KeyExchangeGroup};
 use crypto::rust::suite::transport::TransportProfile;
 use rustls::crypto::aws_lc_rs::{cipher_suite, default_provider, kx_group};
 use rustls::crypto::{CryptoProvider, SupportedKxGroup, WebPkiSupportedAlgorithms};
@@ -55,6 +55,8 @@ pub fn crypto_provider(profile: &TransportProfile) -> CryptoProvider {
         ..default_provider()
     }
 }
+
+pub fn has_transport_provider(backend: BackendId) -> bool { backend == BackendId::AwsLc }
 
 pub fn signature_verification_algorithms() -> WebPkiSupportedAlgorithms {
     default_provider().signature_verification_algorithms
@@ -121,5 +123,36 @@ mod tests {
         assert_eq!(node_transport_profile(), TransportProfile::TRANSITIONAL);
         set_node_transport_profile(TransportProfile::TRANSITIONAL);
         assert_eq!(node_transport_profile(), TransportProfile::TRANSITIONAL);
+    }
+
+    #[test]
+    fn only_aws_lc_has_a_transport_provider() {
+        assert!(has_transport_provider(BackendId::AwsLc));
+        assert!(!has_transport_provider(BackendId::RustCrypto));
+    }
+
+    #[test]
+    fn the_classical_profile_offers_what_a_node_before_the_profiles_offered() {
+        let classical = crypto_provider(&TransportProfile::CLASSICAL);
+        let groups: Vec<NamedGroup> = classical
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect();
+        assert_eq!(groups, vec![
+            NamedGroup::X25519,
+            NamedGroup::secp256r1,
+            NamedGroup::secp384r1
+        ]);
+        let suites: Vec<rustls::CipherSuite> = classical
+            .cipher_suites
+            .iter()
+            .map(|suite| suite.suite())
+            .collect();
+        assert_eq!(suites, vec![
+            rustls::CipherSuite::TLS13_AES_256_GCM_SHA384,
+            rustls::CipherSuite::TLS13_AES_128_GCM_SHA256,
+            rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256
+        ]);
     }
 }

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use comm::rust::peer_node::NodeIdentifier;
-use comm::rust::transport::generate_certificate_if_absent;
+use comm::rust::transport::{generate_certificate_if_absent, tls_provider};
 use crypto::rust::util::certificate_helper::CertificateHelper;
 use tokio::{fs, io};
 use tracing::{error, info};
@@ -24,6 +24,8 @@ pub async fn create(conf: &NodeConf) -> eyre::Result<NodeIdentifier> {
     have_access_to_data_dir(data_dir).await?;
     info!("Using data dir: {}", data_dir.display());
 
+    apply_transport_settings(&conf.tls)?;
+
     generate_certificate_if_absent::create(&conf.tls.clone().into()).await?;
 
     has_certificate(&conf.tls)?;
@@ -32,6 +34,17 @@ pub async fn create(conf: &NodeConf) -> eyre::Result<NodeIdentifier> {
     let name = name(conf)?;
     NodeIdentifier::new(&name)
         .map_err(|e| eyre::eyre!("Certificate does not yield a valid node ID: {}", e))
+}
+
+pub fn apply_transport_settings(tls: &TlsConf) -> eyre::Result<()> {
+    let (profile, backend) = tls.transport_settings()?;
+    tls_provider::set_node_transport_profile(profile);
+    info!(
+        "Transport profile: {}; crypto backend: {}",
+        profile.name,
+        backend.name()
+    );
+    Ok(())
 }
 
 fn is_valid(pred: bool, msg: &str) -> eyre::Result<()> {

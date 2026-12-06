@@ -823,6 +823,8 @@ mod tests {
                 key_path: PathBuf::from("/var/lib/rnode/node.key.pem"),
                 custom_certificate_location: false,
                 custom_key_location: false,
+                transport_profile: crate::rust::configuration::model::default_transport_profile(),
+                crypto_backend: crate::rust::configuration::model::default_crypto_backend(),
             },
             casper: casper::rust::casper_conf::CasperConf {
                 fault_tolerance_threshold: 0.1,

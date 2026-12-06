@@ -195,6 +195,8 @@ mod tests {
                 key_path: PathBuf::from("/tmp/key.pem"),
                 custom_certificate_location: false,
                 custom_key_location: false,
+                transport_profile: crate::rust::configuration::model::default_transport_profile(),
+                crypto_backend: crate::rust::configuration::model::default_crypto_backend(),
             },
             casper: create_minimal_casper_conf(),
             metrics: Metrics {
