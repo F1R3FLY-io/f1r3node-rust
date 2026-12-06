@@ -7,3 +7,5 @@ pub mod ids;
 pub mod registry;
 pub mod scheme;
 pub mod transport;
+#[cfg(test)]
+mod vectors;
