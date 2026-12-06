@@ -66,6 +66,14 @@ pub enum CheckProposeConstraintsFailure {
     /// there is nothing to propose from. Distinct from the constraints above:
     /// those are decided FROM a snapshot, and this one is why there isn't one.
     HistoryIncomplete,
+    /// Validators holding more than the fault-tolerance threshold of the
+    /// stake have signed blocks at or above `network_height`, more than the
+    /// parent depth above `local_tip`: a block built here could not be cited
+    /// from there.
+    BehindNetwork {
+        local_tip: i64,
+        network_height: i64,
+    },
 }
 
 /// Block creator result
@@ -174,6 +182,15 @@ impl ProposeResult {
             ))
         )
     }
+
+    pub fn is_behind_network(&self) -> bool {
+        matches!(
+            self.propose_status,
+            ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
+                CheckProposeConstraintsFailure::BehindNetwork { .. }
+            ))
+        )
+    }
 }
 
 impl BlockCreatorResult {
@@ -221,6 +238,18 @@ impl fmt::Display for ProposeStatus {
                             f,
                             "Proposal failed: this node's history does not reach far enough to \
                              build a snapshot; it is still catching up"
+                        )
+                    }
+                    CheckProposeConstraintsFailure::BehindNetwork {
+                        local_tip,
+                        network_height,
+                    } => {
+                        write!(
+                            f,
+                            "Proposal held: this node's DAG ends at height {local_tip} while \
+                             validators holding more than the fault-tolerance threshold of \
+                             the stake have signed blocks at height {network_height}; it is \
+                             still catching up"
                         )
                     }
                 },

@@ -12,3 +12,4 @@ mod search_charge_merge;
 mod foreign_genesis_rejection;
 mod store_items_flood_resilience;
 mod twin_arrival_order_spec;
+mod restored_validator_catch_up_spec;

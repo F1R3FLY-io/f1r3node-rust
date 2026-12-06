@@ -62,6 +62,8 @@ impl Casper for AnchorCasper {
         Ok(false)
     }
 
+    fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> { Vec::new() }
+
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> { Ok(&self.anchor) }
 
     fn deploy(

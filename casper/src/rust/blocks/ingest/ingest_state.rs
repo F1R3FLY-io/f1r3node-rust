@@ -427,6 +427,9 @@ impl IngestState {
         effects: &mut Vec<Effect>,
     ) {
         let hash = meta.hash.clone();
+        if meta.trusted {
+            self.view.record_signed_height(&meta.sender, meta.height);
+        }
         if self.tracker.contains(&hash) {
             return;
         }
