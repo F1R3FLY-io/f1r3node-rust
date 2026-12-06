@@ -1,0 +1,6 @@
+# Sites that the crypto boundary check does not count.
+# Format: <category> <path prefix> <reason>
+# Categories: algorithm, library, digest, length.
+# Each line needs a reason and the tranche that removes it.
+
+library comm/src/rust/transport/ TLS configuration uses rustls and p256 until node identity moves behind the crypto crate (T16).
