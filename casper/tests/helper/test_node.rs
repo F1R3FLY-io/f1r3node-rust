@@ -1184,6 +1184,9 @@ impl TestNode {
                 ),
             ),
             committee_exit_proofs: std::sync::Arc::new(dashmap::DashMap::new()),
+            parent_coverage_proofs: casper::rust::util::bounded_cache::BoundedCache::new(
+                MultiParentCasperImpl::MAX_PARENT_COVERAGE_PROOFS,
+            ),
         };
 
         let casper = Arc::new(casper_impl);

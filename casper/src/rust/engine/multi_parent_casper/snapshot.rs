@@ -20,7 +20,7 @@ use prost::bytes::Bytes;
 use shared::rust::blocking::in_blocking;
 use shared::rust::store::key_value_store::KvStoreError;
 
-use super::types::{CommitteeExitProof, MultiParentCasperImpl};
+use super::types::{CommitteeExitProof, MultiParentCasperImpl, ParentCoverageProofs};
 use crate::rust::casper::{CasperSnapshot, OnChainCasperState};
 use crate::rust::errors::CasperError;
 use crate::rust::finality::floor::{active_latest_messages, Floor};
@@ -49,6 +49,7 @@ const DEPLOY_SIG_BYTES_ESTIMATE: f64 = 65.0;
 fn prune_dag_covered_parents(
     dag: &KeyValueDagRepresentation,
     parents: Vec<BlockMessage>,
+    proofs: Option<&ParentCoverageProofs>,
 ) -> Result<Vec<BlockMessage>, CasperError> {
     if parents.len() <= 1 {
         return Ok(parents);
@@ -66,11 +67,12 @@ fn prune_dag_covered_parents(
             // Collapsing is an optimisation, so coverage must be PROVEN: a walk
             // that runs out of held history has not proven it and must not fail
             // the snapshot.
-            let covers = match dag.is_dag_ancestor(&other.block_hash, &candidate.block_hash) {
-                Ok(covers) => covers,
-                Err(KvStoreError::MissingBlock { .. }) => false,
-                Err(error) => return Err(error.into()),
-            };
+            let covers =
+                match parent_is_covered(dag, &other.block_hash, &candidate.block_hash, proofs) {
+                    Ok(covers) => covers,
+                    Err(KvStoreError::MissingBlock { .. }) => false,
+                    Err(error) => return Err(error.into()),
+                };
             if !covers {
                 covers_all = false;
                 break;
@@ -87,6 +89,35 @@ fn prune_dag_covered_parents(
         }
     }
     Ok(parents)
+}
+
+fn parent_is_covered(
+    dag: &KeyValueDagRepresentation,
+    ancestor: &BlockHash,
+    descendant: &BlockHash,
+    proofs: Option<&ParentCoverageProofs>,
+) -> Result<bool, KvStoreError> {
+    let (Some(proofs), Some((sequence, cutoff))) = (proofs, dag.ancestry_proof_position()) else {
+        return dag.is_dag_ancestor(ancestor, descendant);
+    };
+
+    let mut exact_hit = false;
+    let covered = dag.is_dag_ancestor_with_proven_prefix(ancestor, descendant, |current| {
+        let proven = proofs
+            .get(&(ancestor.clone(), current.clone(), cutoff))
+            .is_some_and(|proven_at| {
+                *proven_at <= sequence && dag.ancestry_proof_position() == Some((sequence, cutoff))
+            });
+        exact_hit = proven && current == descendant;
+        proven
+    })?;
+    if covered && !exact_hit && dag.ancestry_proof_position() == Some((sequence, cutoff)) {
+        proofs.insert(
+            (ancestor.clone(), descendant.clone(), cutoff),
+            Arc::new(sequence),
+        );
+    }
+    Ok(covered)
 }
 
 fn deploy_scope_cache_key_matches(
@@ -395,7 +426,8 @@ pub(crate) async fn compute_snapshot(
     };
 
     let unfiltered_parents_count = unfiltered_parents.len();
-    let compacted_parents = prune_dag_covered_parents(&dag, unfiltered_parents)?;
+    let compacted_parents =
+        prune_dag_covered_parents(&dag, unfiltered_parents, Some(&this.parent_coverage_proofs))?;
 
     // The proposer's OWN latest message, so the caps below can protect it or
     // report dropping it. Dropping it is self-orphaning: this validator's own
@@ -745,6 +777,30 @@ pub(crate) async fn compute_snapshot(
         on_chain_state,
     };
     cite_no_twins(&mut snapshot)?;
+    if tracing::enabled!(target: "f1r3fly.casper.snapshot_selection", tracing::Level::TRACE) {
+        let parents = snapshot
+            .parents
+            .iter()
+            .map(|block| hex::encode(&block.block_hash))
+            .collect::<Vec<_>>();
+        let mut justifications = snapshot
+            .justifications
+            .iter()
+            .map(|item| {
+                (
+                    hex::encode(&item.validator),
+                    hex::encode(&item.latest_block_hash),
+                )
+            })
+            .collect::<Vec<_>>();
+        justifications.sort_unstable();
+        tracing::trace!(
+            target: "f1r3fly.casper.snapshot_selection",
+            ?parents,
+            ?justifications,
+            "Selected snapshot parents and justifications"
+        );
+    }
     Ok(snapshot)
 }
 
@@ -891,8 +947,9 @@ mod tests {
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
     use super::{
-        committee_exit_proof_matches, deploy_scope_cache_key_matches, prune_dag_covered_parents,
-        CommitteeExitProof,
+        committee_exit_proof_matches, deploy_scope_cache_key_matches, parent_is_covered,
+        prune_dag_covered_parents, BlockHash, BlockMessage, CommitteeExitProof, KvStoreError,
+        ParentCoverageProofs,
     };
 
     #[test]
@@ -1142,12 +1199,12 @@ mod tests {
 
         let dag = dag_storage.get_representation().expect("dag");
         let pruned =
-            prune_dag_covered_parents(&dag, vec![left.clone(), seal.clone(), right.clone()])
+            prune_dag_covered_parents(&dag, vec![left.clone(), seal.clone(), right.clone()], None)
                 .expect("prune parents");
         assert_eq!(pruned.len(), 1);
         assert_eq!(pruned[0].block_hash, seal.block_hash);
 
-        let siblings = prune_dag_covered_parents(&dag, vec![left.clone(), right.clone()])
+        let siblings = prune_dag_covered_parents(&dag, vec![left.clone(), right.clone()], None)
             .expect("keep siblings");
         assert_eq!(
             siblings
@@ -1157,9 +1214,12 @@ mod tests {
             vec![left.block_hash.clone(), right.block_hash.clone()]
         );
 
-        let diverged_from_seal =
-            prune_dag_covered_parents(&dag, vec![left_child.clone(), right_child.clone(), seal])
-                .expect("keep common anchor without single covering parent");
+        let diverged_from_seal = prune_dag_covered_parents(
+            &dag,
+            vec![left_child.clone(), right_child.clone(), seal],
+            None,
+        )
+        .expect("keep common anchor without single covering parent");
         assert_eq!(diverged_from_seal.len(), 3);
         assert_eq!(diverged_from_seal[0].block_hash, left_child.block_hash);
         assert_eq!(diverged_from_seal[1].block_hash, right_child.block_hash);
@@ -1189,12 +1249,117 @@ mod tests {
             .expect("insert block whose parent is not held");
         let dag = dag_storage.get_representation().expect("dag");
 
-        let unprovable = prune_dag_covered_parents(&dag, vec![unheld.clone(), left.clone()])
+        let unprovable = prune_dag_covered_parents(&dag, vec![unheld.clone(), left.clone()], None)
             .expect("an unprovable coverage walk must not fail the snapshot");
         assert_eq!(
             unprovable.len(),
             2,
             "neither parent proves coverage, so the set is kept whole"
+        );
+    }
+
+    fn coverage_block(height: i64, parents: Vec<BlockHash>) -> BlockMessage {
+        let mut block = block_implicits::get_random_block_default();
+        block.body.state.block_number = height;
+        block.header.parents_hash_list = parents;
+        block.body.deploys.clear();
+        block
+    }
+
+    #[tokio::test]
+    async fn parent_coverage_proofs_survive_appends_without_skipping_a_missing_sibling() {
+        let mut kvm = InMemoryStoreManager::new();
+        let storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
+        let root = coverage_block(0, vec![]);
+        let bridge = coverage_block(1, vec![root.block_hash.clone()]);
+        let tip = coverage_block(2, vec![bridge.block_hash.clone()]);
+        let extension = coverage_block(3, vec![tip.block_hash.clone()]);
+        let missing = coverage_block(2, vec![bridge.block_hash.clone()]);
+        let fork = coverage_block(3, vec![tip.block_hash.clone(), missing.block_hash.clone()]);
+        storage.insert(&root, InsertMode::Approved).unwrap();
+        for block in [&bridge, &tip] {
+            storage.insert(block, InsertMode::Normal).unwrap();
+        }
+
+        let proofs = ParentCoverageProofs::new(8);
+        let before_append = storage.get_representation().unwrap();
+        let candidates = vec![tip.clone(), root.clone()];
+        assert_eq!(
+            prune_dag_covered_parents(&before_append, candidates.clone(), Some(&proofs)).unwrap(),
+            prune_dag_covered_parents(&before_append, candidates, None).unwrap()
+        );
+        assert_eq!(proofs.len(), 1);
+        for block in [&extension, &fork] {
+            storage.insert(block, InsertMode::Normal).unwrap();
+        }
+        let before_repair = storage.get_representation().unwrap();
+        let mut queried = Vec::new();
+        assert!(before_repair
+            .is_dag_ancestor_with_proven_prefix(
+                &root.block_hash,
+                &extension.block_hash,
+                |current| {
+                    queried.push(current.clone());
+                    *current == tip.block_hash
+                },
+            )
+            .unwrap());
+        assert_eq!(queried, vec![
+            extension.block_hash.clone(),
+            tip.block_hash.clone()
+        ]);
+        assert!(parent_is_covered(
+            &before_repair,
+            &root.block_hash,
+            &extension.block_hash,
+            Some(&proofs)
+        )
+        .unwrap());
+        assert_eq!(proofs.len(), 2);
+
+        let candidates = vec![fork.clone(), root.clone()];
+        assert!(matches!(
+            parent_is_covered(
+                &before_repair,
+                &root.block_hash,
+                &fork.block_hash,
+                Some(&proofs)
+            ),
+            Err(KvStoreError::MissingBlock { .. })
+        ));
+        assert_eq!(
+            prune_dag_covered_parents(&before_repair, candidates.clone(), Some(&proofs)).unwrap(),
+            candidates
+        );
+
+        storage
+            .insert(&missing, InsertMode::SettledHistory)
+            .unwrap();
+        let repaired = storage.get_representation().unwrap();
+        assert!(
+            parent_is_covered(&repaired, &root.block_hash, &fork.block_hash, Some(&proofs))
+                .unwrap()
+        );
+        assert!(matches!(
+            parent_is_covered(
+                &before_repair,
+                &root.block_hash,
+                &fork.block_hash,
+                Some(&proofs)
+            ),
+            Err(KvStoreError::MissingBlock { .. })
+        ));
+
+        storage.advance_pruning_cutoff(1).unwrap();
+        assert!(repaired.ancestry_proof_position().is_none());
+        assert_eq!(
+            storage
+                .get_representation()
+                .unwrap()
+                .ancestry_proof_position()
+                .unwrap()
+                .1,
+            1
         );
     }
 }

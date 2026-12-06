@@ -105,11 +105,6 @@ pub struct KeyValueDagRepresentation {
     pub(crate) history: Option<Arc<DagHistoryIndex>>,
     pub(crate) view_sequence: u64,
     pub(crate) view_max_height: Option<i64>,
-    /// Snapshot of the DAG's pruning cutoff carried from `DagState`.
-    /// Informational right now — no reader on this type — but kept so a
-    /// future walk-termination change can consult it without reaching
-    /// through the metadata-store lock.
-    #[allow(dead_code)]
     pub(crate) pruning_cutoff: i64,
     pub(crate) dag_set: imbl::HashSet<BlockHash>,
     pub(crate) latest_messages_map: imbl::HashMap<Validator, BlockHash>,
@@ -1065,6 +1060,21 @@ impl KeyValueDagRepresentation {
         self.is_dag_ancestor_metered(&NoopWork, ancestor, descendant)
     }
 
+    pub fn ancestry_proof_position(&self) -> Option<(u64, i64)> {
+        self.history.as_ref()?;
+        (self.block_metadata_index.read().pruning_cutoff() == self.pruning_cutoff)
+            .then_some((self.view_sequence, self.pruning_cutoff))
+    }
+
+    pub fn is_dag_ancestor_with_proven_prefix(
+        &self,
+        ancestor: &BlockHash,
+        descendant: &BlockHash,
+        is_proven: impl FnMut(&BlockHash) -> bool,
+    ) -> Result<bool, KvStoreError> {
+        self.walk_dag_ancestry(&NoopWork, ancestor, descendant, is_proven)
+    }
+
     pub fn main_parent_chain_metered<W: WorkMeter>(
         &self,
         meter: &W,
@@ -1134,11 +1144,22 @@ impl KeyValueDagRepresentation {
         ancestor: &BlockHash,
         descendant: &BlockHash,
     ) -> Result<bool, KvStoreError> {
+        self.walk_dag_ancestry(meter, ancestor, descendant, |_| false)
+    }
+
+    fn walk_dag_ancestry<W: WorkMeter>(
+        &self,
+        meter: &W,
+        ancestor: &BlockHash,
+        descendant: &BlockHash,
+        mut is_proven: impl FnMut(&BlockHash) -> bool,
+    ) -> Result<bool, KvStoreError> {
         if ancestor == descendant {
             return Ok(true);
         }
 
         let stop_height = self.block_number_unsafe(ancestor)?;
+        let mut single_path = true;
         let mut visited: HashSet<BlockHash> = HashSet::new();
         let mut queue: VecDeque<BlockHash> = VecDeque::new();
         meter.allocate(2, 128)?;
@@ -1153,7 +1174,12 @@ impl KeyValueDagRepresentation {
             if self.block_number_unsafe(&current)? <= stop_height {
                 continue;
             }
-            for parent in self.lookup_unsafe_metered(meter, &current)?.parents {
+            let parents = self.lookup_unsafe_metered(meter, &current)?.parents;
+            if single_path && is_proven(&current) {
+                return Ok(true);
+            }
+            single_path &= parents.len() == 1;
+            for parent in parents {
                 meter.step(WorkKind::Traversal)?;
                 meter.allocate(2, 128)?;
                 if visited.insert(parent.clone()) {
