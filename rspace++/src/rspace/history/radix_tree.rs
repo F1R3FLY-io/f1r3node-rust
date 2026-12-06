@@ -1444,7 +1444,10 @@ mod golden_vectors {
     #[test]
     fn the_empty_node_and_its_hash_are_pinned() {
         assert!(encode(&empty_node()).is_empty());
-        assert_eq!(hex::encode(hash_node(&empty_node()).0), "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8");
+        assert_eq!(
+            hex::encode(hash_node(&empty_node()).0),
+            "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8"
+        );
     }
 
     #[test]
@@ -1455,6 +1458,9 @@ mod golden_vectors {
 
     #[test]
     fn the_node_hash_is_pinned() {
-        assert_eq!(hex::encode(hash_node(&sample_node()).0), "63834244623966113fe7e60fc35ea0c503ffd88be61f5024140edfb228cf6fea");
+        assert_eq!(
+            hex::encode(hash_node(&sample_node()).0),
+            "63834244623966113fe7e60fc35ea0c503ffd88be61f5024140edfb228cf6fea"
+        );
     }
 }

@@ -1089,10 +1089,20 @@ mod tests {
                 .unwrap()
                 .name()
         );
-        let suite = client.get_ref().1.negotiated_cipher_suite().unwrap().suite();
+        let suite = client
+            .get_ref()
+            .1
+            .negotiated_cipher_suite()
+            .unwrap()
+            .suite();
         assert_eq!(
             suite,
-            server.get_ref().1.negotiated_cipher_suite().unwrap().suite()
+            server
+                .get_ref()
+                .1
+                .negotiated_cipher_suite()
+                .unwrap()
+                .suite()
         );
         Ok((group, suite))
     }
@@ -1138,7 +1148,11 @@ mod tests {
         let earlier = rustls::crypto::ring::default_provider();
         let classical = tls_provider::crypto_provider(&TransportProfile::CLASSICAL);
         let groups = |provider: &rustls::crypto::CryptoProvider| -> Vec<rustls::NamedGroup> {
-            provider.kx_groups.iter().map(|group| group.name()).collect()
+            provider
+                .kx_groups
+                .iter()
+                .map(|group| group.name())
+                .collect()
         };
         let tls13_suites = |provider: &rustls::crypto::CryptoProvider| -> Vec<rustls::CipherSuite> {
             provider

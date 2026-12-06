@@ -229,7 +229,10 @@ mod tests {
     #[test]
     fn the_stored_form_of_a_justification_is_pinned() {
         let stored = bincode::serialize(&sample().justifications[0]).unwrap();
-        assert_eq!(hex::encode(&stored), "090000000000000076616c696461746f7206000000000000006c6174657374");
+        assert_eq!(
+            hex::encode(&stored),
+            "090000000000000076616c696461746f7206000000000000006c6174657374"
+        );
     }
 
     #[test]
