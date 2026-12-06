@@ -1423,3 +1423,38 @@ mod load_node_arc_tests {
         assert_eq!(node.as_ref(), &empty_node(), "no_assert=true must synthesize an empty node");
     }
 }
+
+#[cfg(test)]
+mod golden_vectors {
+    use super::*;
+
+    fn sample_node() -> Node {
+        let mut node = empty_node();
+        node[0x01] = Item::Leaf {
+            prefix: vec![0x0A, 0x0B],
+            value: (0u8..32).collect(),
+        };
+        node[0xFE] = Item::NodePtr {
+            prefix: Vec::new(),
+            ptr: (32u8..64).collect(),
+        };
+        node
+    }
+
+    #[test]
+    fn the_empty_node_and_its_hash_are_pinned() {
+        assert!(encode(&empty_node()).is_empty());
+        assert_eq!(hex::encode(hash_node(&empty_node()).0), "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8");
+    }
+
+    #[test]
+    fn the_node_encoding_is_pinned() {
+        assert_eq!(hex::encode(encode(&sample_node())), "01020a0b000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1ffe80202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f");
+        assert_eq!(decode(encode(&sample_node())), sample_node());
+    }
+
+    #[test]
+    fn the_node_hash_is_pinned() {
+        assert_eq!(hex::encode(hash_node(&sample_node()).0), "63834244623966113fe7e60fc35ea0c503ffd88be61f5024140edfb228cf6fea");
+    }
+}
