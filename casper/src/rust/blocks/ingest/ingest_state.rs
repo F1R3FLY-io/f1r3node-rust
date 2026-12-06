@@ -38,6 +38,7 @@ enum EvictReason {
     DiskBound,
     /// Its validation kept failing.
     GiveUp,
+    BodyMissing,
 }
 
 impl EvictReason {
@@ -48,6 +49,7 @@ impl EvictReason {
             EvictReason::RoomForRequested => "room-for-requested",
             EvictReason::DiskBound => "disk-bound",
             EvictReason::GiveUp => "give-up",
+            EvictReason::BodyMissing => "body-missing",
         }
     }
 }
@@ -118,6 +120,7 @@ pub enum WorkOutcome {
     NotSettledHistory,
     /// No verdict: the attempt failed.
     Failed,
+    BodyMissing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -781,6 +784,7 @@ impl IngestState {
                 self.tracker.reclassify(hash, missing.clone());
                 self.cite(&missing, &facts, now_ms);
             }
+            WorkOutcome::BodyMissing => self.lost_body(hash, now_ms),
             WorkOutcome::Failed => match self.tracker.failed(hash, now_ms) {
                 FailureVerdict::GiveUp => self.give_up(hash, now_ms, effects),
                 FailureVerdict::Retry => tracing::debug!(
@@ -1008,6 +1012,56 @@ impl IngestState {
                 .need_block(hash, NeedOrigin::Requested, facts, now_ms);
         }
         self.departed(departure, effects);
+    }
+
+    fn lost_body(&mut self, hash: &BlockHash, now_ms: u64) {
+        let loss = self.tracker.lost_body(hash, now_ms);
+        let departure = self.tracker.evict(hash);
+        let meta = departure
+            .removed
+            .first()
+            .cloned()
+            .expect("an eviction removes exactly its own entry");
+        let waited_on = self.tracker.is_waited_on(hash);
+        let origin = if waited_on {
+            Some(NeedOrigin::Cited)
+        } else if meta.solicited || loss.vouched {
+            Some(NeedOrigin::Requested)
+        } else if meta.pushed_by.is_some() {
+            Some(NeedOrigin::Announced)
+        } else {
+            None
+        };
+        metrics::counter!(
+            BLOCK_INGEST_EVICTIONS_METRIC,
+            "source" => BLOCK_INGEST_METRICS_SOURCE,
+            "reason" => EvictReason::BodyMissing.label()
+        )
+        .increment(1);
+        tracing::warn!(
+            target: LOG_TARGET,
+            block = %short(hash),
+            height = meta.height,
+            sender = %short(&meta.sender),
+            reason = EvictReason::BodyMissing.label(),
+            misses = loss.misses,
+            fetched_again = origin.is_some(),
+            retry_in_ms = loss.retry_at_ms.saturating_sub(now_ms),
+            "Block evicted: its stored body was gone when it was dispatched"
+        );
+        if let Some(origin) = origin {
+            let facts = NeedFacts {
+                height_hint: Some(meta.height),
+                trusted: meta.trusted,
+                vouched: loss.vouched,
+            };
+            self.scheduler.need_block(hash, origin, facts, now_ms);
+            if let Some(pusher) = meta.pushed_by {
+                self.scheduler.carry_pusher(hash, pusher);
+            }
+            self.scheduler.defer_until(hash, loss.retry_at_ms);
+        }
+        self.released(departure);
     }
 
     fn enforce_disk_bound(&mut self, now_ms: u64, effects: &mut Vec<Effect>) {
