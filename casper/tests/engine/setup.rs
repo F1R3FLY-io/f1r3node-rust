@@ -115,7 +115,13 @@ pub struct TestFixture {
 }
 
 impl TestFixture {
-    pub async fn new() -> Self {
+    pub async fn new() -> Self { Self::build(false).await }
+
+    /// A fixture whose genesis state lives in an RSpace scope no other test
+    /// shares, for tests that prune history.
+    pub async fn with_own_rspace() -> Self { Self::build(true).await }
+
+    async fn build(own_rspace: bool) -> Self {
         // Scala: val params @ (_, _, genesisParams) = GenesisBuilder.buildGenesisParameters()
         let mut genesis_builder = GenesisBuilder::new();
         let genesis_parameters_tuple =
@@ -123,10 +129,16 @@ impl TestFixture {
         let (_, _, genesis_params) = genesis_parameters_tuple.clone();
 
         // Scala: val context = GenesisBuilder.buildGenesis(params)
-        let context = genesis_builder
-            .build_genesis_with_parameters(Some(genesis_parameters_tuple.clone()))
-            .await
-            .expect("Failed to build genesis context");
+        let context = if own_rspace {
+            genesis_builder
+                .build_genesis_in_own_scope(genesis_parameters_tuple.clone())
+                .await
+        } else {
+            genesis_builder
+                .build_genesis_with_parameters(Some(genesis_parameters_tuple.clone()))
+                .await
+        }
+        .expect("Failed to build genesis context");
 
         // Scala: val genesis: BlockMessage = context.genesisBlock
         let genesis = context.genesis_block.clone();

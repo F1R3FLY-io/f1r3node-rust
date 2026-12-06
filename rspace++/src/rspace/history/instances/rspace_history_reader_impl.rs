@@ -15,9 +15,8 @@ use crate::rspace::history::history_repository_impl::prepend_bytes;
 use crate::rspace::internal::{Datum, WaitingContinuation};
 use crate::rspace::metrics_constants::{
     HISTORY_FETCH_DATA_CALLS_METRIC, HISTORY_FETCH_DATA_DESERIALIZE_NS_METRIC,
-    HISTORY_FETCH_DATA_LEAF_GET_NS_METRIC, HISTORY_FETCH_DATA_LEGACY_FALLBACK_METRIC,
-    HISTORY_FETCH_DATA_TIME_NS_METRIC, HISTORY_FETCH_DATA_TRIE_READ_NS_METRIC,
-    RSPACE_METRICS_SOURCE,
+    HISTORY_FETCH_DATA_LEAF_GET_NS_METRIC, HISTORY_FETCH_DATA_TIME_NS_METRIC,
+    HISTORY_FETCH_DATA_TRIE_READ_NS_METRIC, RSPACE_METRICS_SOURCE,
 };
 use crate::rspace::serializers::serializers::{decode_continuations, decode_datums, decode_joins};
 
@@ -67,24 +66,8 @@ impl<C, P, A, K> RSpaceHistoryReaderImpl<C, P, A, K> {
 
         let result = match read_bytes {
             Some(ref bytes) => {
-                // Two leaf-store key shapes are supported: raw hash bytes
-                // (modern path) and the bincode-serialized hash bytes (the
-                // legacy_fallback below). Some staging-resident persisted
-                // leaves still live under the bincode key; the fallback is
-                // required to read them without `ConsumeFailed`.
                 let __leaf_start = std::time::Instant::now();
-                let mut get_opt = self.leaf_store.get_one(bytes)?;
-                if get_opt.is_none() {
-                    metrics::counter!(HISTORY_FETCH_DATA_LEGACY_FALLBACK_METRIC, "source" => RSPACE_METRICS_SOURCE)
-                        .increment(1);
-                    let serialized_read_hash = bincode::serialize(bytes).map_err(|e| {
-                        HistoryError::ActionError(format!(
-                            "RSpace History Reader Impl: Unable to serialize read hash bytes: {}",
-                            e
-                        ))
-                    })?;
-                    get_opt = self.leaf_store.get_one(&serialized_read_hash)?;
-                }
+                let get_opt = self.leaf_store.get_one(bytes)?;
                 metrics::counter!(HISTORY_FETCH_DATA_LEAF_GET_NS_METRIC, "source" => RSPACE_METRICS_SOURCE)
                     .increment(__leaf_start.elapsed().as_nanos() as u64);
 

@@ -39,6 +39,7 @@ use crate::rust::engine::engine_cell::EngineCell;
 use crate::rust::errors::CasperError;
 use crate::rust::genesis::contracts::standard_deploys;
 use crate::rust::reporting_proto_transformer::ReportingProtoTransformer;
+use crate::rust::rholang::runtime::ExploratoryCost;
 use crate::rust::safety_oracle::{CliqueOracleImpl, SafetyOracle, MIN_FAULT_TOLERANCE};
 use crate::rust::state::instances::proposer_state::ProposerState;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
@@ -2459,7 +2460,7 @@ impl BlockAPI {
         dev_mode: bool,
         deployer: Option<PublicKey>,
         parameters: Vec<DeployParameter>,
-    ) -> ApiErr<(Vec<Par>, LightBlockInfo, u64)> {
+    ) -> ApiErr<(Vec<Par>, LightBlockInfo, ExploratoryCost)> {
         let error_message =
             "Could not execute exploratory deploy, casper instance was not available yet.";
         let eng = engine_cell.get().await;
