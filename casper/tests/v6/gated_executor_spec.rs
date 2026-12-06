@@ -449,7 +449,7 @@ async fn a_user_transfer_and_bond_survive_play_and_replay() {
     use rholang::rust::interpreter::rho_type::RhoBoolean;
 
     let (alice, bob, proposer) = (party(), party(), party());
-    let (rm, pre) = shard(&[(&alice, 100_000)]).await;
+    let (rm, pre) = shard(&[(&alice, 200_000)]).await;
     let executor = BlockExecutor::new(rm.clone(), 2);
     let term = format!(
         r#"new w(`rho:rev:wallet`), rb(`rho:rev:bond`), deployerId(`rho:system:deployerId`),
@@ -481,7 +481,7 @@ async fn a_user_transfer_and_bond_survive_play_and_replay() {
                 block_number: 1,
             },
             deploys: vec![ProcessedDeploy::empty(envelope(
-                &term, 1, &alice, 48_000, 1,
+                &term, 1, &alice, 96_000, 1,
             ))],
             rejected_deploys: vec![],
             system_deploys: vec![],
@@ -525,7 +525,7 @@ async fn a_user_transfer_and_bond_survive_play_and_replay() {
     );
     assert_eq!(
         balance(&rm, &post, &alice).await,
-        100_000 - 7_000 - settlement.debited() - in_close
+        200_000 - 7_000 - settlement.debited() - in_close
     );
     let users: Vec<_> = transfers(&record)
         .into_iter()

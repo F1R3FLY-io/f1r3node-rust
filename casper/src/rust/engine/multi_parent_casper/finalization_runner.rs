@@ -768,7 +768,12 @@ async fn commit_state_floor(
                         .to_string(),
                 ));
             }
-            Ok(())
+            require_bodies_above_anchor(
+                dag_now,
+                &ctx.block_store,
+                &state,
+                ctx.effective_anchor.load(Ordering::Acquire),
+            )
         })
         .map_err(CasperError::KvStoreError)?;
     match outcome {
@@ -927,7 +932,6 @@ async fn adopt(
                 OrderOutcome::Refused(refusal) => Some(CommitOutcome::Refused(refusal)),
             })
     } else {
-        let effective_anchor = ctx.effective_anchor.load(Ordering::Acquire);
         ctx.block_dag_storage
             .commit_lfb(new_lfb.hash.clone(), ft_value, |dag_now| {
                 validate_commit(
@@ -944,7 +948,7 @@ async fn adopt(
                         dag_now,
                         &ctx.block_store,
                         &new_lfb.hash,
-                        effective_anchor,
+                        ctx.effective_anchor.load(Ordering::Acquire),
                     )
                 })
             })
@@ -1024,7 +1028,7 @@ fn require_bodies_above_anchor(
                 "cannot list the blocks the commit finalizes: {error}"
             ))
         })?;
-    for hash in &finalizing {
+    for hash in std::iter::once(candidate).chain(finalizing.iter()) {
         let number = dag_now.block_number_unsafe(hash).map_err(|error| {
             CommitRefusal::StateChanged(format!("cannot read a finalized block height: {error}"))
         })?;

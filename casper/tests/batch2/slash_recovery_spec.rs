@@ -887,6 +887,7 @@ async fn a_slashed_validator_stays_out_of_the_floor_committee_after_an_epoch_cha
         .compute_bonds(&epoch_state)
         .await
         .expect("bonds after the epoch change");
+    assert!(!bonds.is_empty(), "the epoch change keeps the bonds");
     assert!(
         bonds
             .iter()

@@ -835,7 +835,7 @@ async fn data_sent_to_an_owners_contract_runs_under_the_owners_membrane_and_is_p
     let second = executor
         .execute(
             &first.settled_root,
-            vec![envelope(sent, 2, &mallory, 1_000, 1)],
+            vec![envelope(sent, 2, &mallory, 1_500, 1)],
             block_data(&proposer),
         )
         .await
