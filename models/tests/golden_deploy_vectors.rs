@@ -3,10 +3,17 @@ use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::signatures_alg::SignaturesAlgFactory;
 use crypto::rust::signatures::signed::{Signed, ToMessage};
 use models::casper::DeployDataProto;
-use models::rust::casper::protocol::casper_message::DeployData;
+use models::rust::casper::protocol::casper_message::{Cosignature, DeployData};
 use prost::Message;
 
 const SECRET_KEY: &str = "a68a6e6cca30f81bd24a719f3145d20e8424bd7b396309b0708a16c7d8000b76";
+const COSIGNER_SECRET_KEY: &str =
+    "5a0bde2f5857124b1379c78535b07a278e3b9cefbcacc02e62ab3294c02765a1";
+
+const SECP256K1_COSIGNATURE: &str = "304402201a7bbb27ac04862342eaf40c8a3bdf60585362258daf465673c213a31d71ee2702205f9fa826f42755febe5ef89948fdc13c65da9225a4c3a57f3f1c5397b679e370";
+const SECP256K1_ETH_COSIGNATURE: &str = "0a74f95a6fb63292ae284df4e9ff2da50460302a2f03524eb1fd0eba031ba0df424c7a42343d7090a1f6e0087fd51b84e930d2a83097e22b6f69030ac7e8b2eb";
+const SECP256K1_UNBOUND_SIGNATURE: &str = "30440220221868bc990cfbb12e1e73982cbaab5ba97b37a3aa5030fda144fae2f790571102200e90daa050d4801e948f32082cef099a0cf8665deb69faaa8a98aaf5e6305fa6";
+const SECP256K1_ETH_UNBOUND_SIGNATURE: &str = "c5dedfe2325c97bbd9074a878c169380e95b9fd56b793c7aa410f8a43ec8938e6a3914da3f5f159863c7a3806ae29a4fe8d28dc89cea825b181e1e8fa30646b8";
 
 const SECP256K1_SIGNATURE: &str = "3045022100b9591e07f4cdd0d4c9335441e88fe38a2c8a2b2625234b94317a35133d61a0f902203b6ba0a9d3d27deabdb391df841049d96ad1c77f42ed3fdf09d9678ffdcf510e";
 const SECP256K1_WIRE_DIGEST: &str =
@@ -106,4 +113,43 @@ fn a_deploy_with_an_altered_term_is_rejected() {
     let mut proto = DeployData::to_proto_ref(&signed("secp256k1"));
     proto.term.push(' ');
     assert!(DeployData::from_proto(proto).is_err());
+}
+
+fn cosigner_secret_key() -> PrivateKey {
+    PrivateKey::from_bytes(&hex::decode(COSIGNER_SECRET_KEY).expect("the secret key is valid hex"))
+}
+
+#[test]
+fn cosignatures_are_unchanged() {
+    let envelope = signed("secp256k1");
+    for (algorithm, expected) in [
+        ("secp256k1", SECP256K1_COSIGNATURE),
+        ("secp256k1:eth", SECP256K1_ETH_COSIGNATURE),
+    ] {
+        let cosignature = Cosignature::sign(&envelope, &cosigner_secret_key(), algorithm)
+            .expect("the cosigner signs");
+        assert_eq!(cosignature.sig_algorithm, algorithm);
+        assert_eq!(hex::encode(&cosignature.sig), expected, "{algorithm}");
+        assert!(cosignature.verify(&envelope), "{algorithm}");
+        let mut other = signed("secp256k1");
+        other.data.term.push(' ');
+        assert!(!cosignature.verify(&other), "{algorithm}");
+    }
+}
+
+#[test]
+fn unbound_signatures_are_unchanged() {
+    let secret_key =
+        PrivateKey::from_bytes(&hex::decode(SECRET_KEY).expect("the secret key is valid hex"));
+    for (algorithm, expected) in [
+        ("secp256k1", SECP256K1_UNBOUND_SIGNATURE),
+        ("secp256k1:eth", SECP256K1_ETH_UNBOUND_SIGNATURE),
+    ] {
+        let scheme = SignaturesAlgFactory::apply(algorithm).expect("the algorithm is registered");
+        let carried = scheme.to_public(&cosigner_secret_key());
+        let unbound = Signed::create_unbound(deploy_data(), carried, secret_key.clone(), scheme)
+            .expect("the unbound deploy signs");
+        assert_eq!(hex::encode(&unbound.sig), expected, "{algorithm}");
+        assert!(!unbound.verify(), "{algorithm}");
+    }
 }
