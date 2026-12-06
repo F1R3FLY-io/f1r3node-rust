@@ -654,6 +654,27 @@ fn a_rejected_block_drops_what_waits_on_it_and_strikes_an_unsolicited_pusher() {
 }
 
 #[test]
+fn a_block_whose_body_is_gone_at_dispatch_is_asked_for_when_a_block_cites_it() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(received(meta(1, 1, &[0])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(1),
+            outcome: WorkOutcome::BodyMissing,
+        },
+        0,
+        &dag,
+    );
+    s.handle(received(meta(2, 2, &[1])), 0, &dag);
+    assert!(
+        s.is_needed(&hash(1)),
+        "a block cites a block whose body is gone, so the node asks for it"
+    );
+}
+
+#[test]
 fn a_requested_block_rejected_for_an_invalid_sender_strikes_nobody() {
     let (mut s, _) = state();
     let dag = dag_with(&[0]);

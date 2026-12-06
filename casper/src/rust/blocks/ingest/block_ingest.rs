@@ -619,7 +619,7 @@ async fn run_validation<T: TransportLayer + Send + Sync + 'static>(
                     hash = %PrettyPrinter::build_string_bytes(&hash),
                     "a dispatched block has no stored body"
                 );
-                super::ingest_state::WorkOutcome::Failed
+                super::ingest_state::WorkOutcome::BodyMissing
             }
             (_, Err(error)) => {
                 tracing::error!(

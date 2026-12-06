@@ -38,6 +38,7 @@ enum EvictReason {
     DiskBound,
     /// Its validation kept failing.
     GiveUp,
+    BodyMissing,
 }
 
 impl EvictReason {
@@ -48,6 +49,7 @@ impl EvictReason {
             EvictReason::RoomForRequested => "room-for-requested",
             EvictReason::DiskBound => "disk-bound",
             EvictReason::GiveUp => "give-up",
+            EvictReason::BodyMissing => "body-missing",
         }
     }
 }
@@ -118,6 +120,7 @@ pub enum WorkOutcome {
     NotSettledHistory,
     /// No verdict: the attempt failed.
     Failed,
+    BodyMissing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -780,6 +783,15 @@ impl IngestState {
                 );
                 self.tracker.reclassify(hash, missing.clone());
                 self.cite(&missing, &facts, now_ms);
+            }
+            WorkOutcome::BodyMissing => {
+                tracing::warn!(
+                    target: LOG_TARGET,
+                    block = %short(hash),
+                    "A dispatched block has no stored body; it is evicted and asked for when needed"
+                );
+                self.tracker.lost_body(hash);
+                self.evict(hash, EvictReason::BodyMissing, now_ms, effects);
             }
             WorkOutcome::Failed => match self.tracker.failed(hash, now_ms) {
                 FailureVerdict::GiveUp => self.give_up(hash, now_ms, effects),

@@ -459,6 +459,11 @@ impl DependencyTracker {
         self.record_failure(hash, now_ms, false)
     }
 
+    pub fn lost_body(&mut self, hash: &BlockHash) {
+        self.failures.remove(hash);
+        self.working(hash).stage = Stage::Waiting;
+    }
+
     fn record_failure(&mut self, hash: &BlockHash, now_ms: u64, paced: bool) -> FailureVerdict {
         let failures = {
             let failures = self.failures.entry(hash.clone()).or_insert(0);
