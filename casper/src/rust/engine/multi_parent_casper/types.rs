@@ -59,6 +59,8 @@ pub struct CommitteeExitProof {
     pub floor_number: i64,
 }
 
+pub type ParentCoverageProofs = BoundedCache<(BlockHash, BlockHash, i64), u64>;
+
 pub struct MultiParentCasperImpl {
     pub observer: Arc<std::sync::OnceLock<crate::rust::soak_observer::ObserverBinding>>,
     pub ingest: IngestHandle,
@@ -134,8 +136,10 @@ pub struct MultiParentCasperImpl {
     /// validator's latest-message hash and is reused until that message
     /// changes or the proof floor is no longer finalized.
     pub committee_exit_proofs: Arc<dashmap::DashMap<Validator, CommitteeExitProof>>,
+    pub parent_coverage_proofs: ParentCoverageProofs,
 }
 
 impl MultiParentCasperImpl {
     pub const MAX_JUDGED_TWINS: usize = 1024;
+    pub const MAX_PARENT_COVERAGE_PROOFS: usize = 1024;
 }
