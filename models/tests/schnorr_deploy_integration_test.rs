@@ -16,6 +16,8 @@ fn sample_deploy() -> DeployData {
         shard_id: "root".to_string(),
         expiration_timestamp: Some(1_773_865_060_000),
         parameters: Vec::new(),
+        cosignatures: Vec::new(),
+        required_cosigners: Vec::new(),
     }
 }
 
