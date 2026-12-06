@@ -129,6 +129,8 @@ This pull request comes from the temporary branch \`$branch\`, $creator. GitHub 
 	exit 1
 fi
 
+git fetch --quiet "$remote" "$target_branch" ||
+	echo "WARNING: $target_branch was not fetched again. The update check uses the earlier fetch." >&2
 behind="$(git rev-list --count "$sha..$remote/$target_branch")"
 if [ "$behind" -gt 0 ]; then
 	if gh pr comment "$branch" --repo "$repo" --body "@Mergifyio update"; then

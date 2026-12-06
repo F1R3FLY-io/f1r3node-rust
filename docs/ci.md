@@ -403,6 +403,12 @@ The rulesets require an up-to-date head. When `dev` has commits that `master` do
 
 The `mergify[bot]` merge commit already has a ratified identity. The promotion app identity does not, so the script does not create the merge commit itself. If the comment fails, the script prints a warning. Post the comment by hand.
 
+By default, Mergify accepts `update` only from a sender with write permission. The promotion app has no repository role. The `commands_restrictions` rule in `.mergify.yml` therefore also accepts `update` from the promotion app on its own pull requests. The head must be a `backmerge/master-*`, `backmerge/ca-release-*`, or `ca/sync-dev-*` branch. Mergify reads this rule from `master`.
+
+A posted comment does not prove that Mergify did the update. If the pull request stays behind, read the Mergify reply on the pull request.
+
+The `opened` event starts CI on the first head. The Mergify update then starts CI on the new head, and the concurrency group cancels the first run.
+
 You can also run the **Promote and Back-merge** workflow from `master` with **operation** set to `backmerge`. It runs the same script with the promotion app token. The pull request body then names the user who started the workflow and asks a different member of `@F1R3FLY-io/ci-maintainers` to approve.
 
 If a `backmerge/*` pull request to `dev` is open, the command names it and does nothing. Merge or close that pull request first. The branch name contains the `master` commit. A second run for the same commit therefore fails at branch creation, also when both runs are concurrent.

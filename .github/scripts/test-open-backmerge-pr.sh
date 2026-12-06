@@ -27,6 +27,7 @@ cat >"$TMP/bin/gh" <<'SH'
 printf '%s\n' "$*" >>"$GH_LOG"
 if [ "$1 $2" = "pr list" ]; then printf '%s\n' "${GH_OPEN_BACKMERGE:-}"; exit "${GH_FAIL_PR_LIST:-0}"; fi
 if [ "${GH_FAIL_REF:-0}" = 1 ] && [ "$1" = api ] && [ "$2" != -X ]; then exit 1; fi
+if [ "$1 $2" = "pr create" ] && [ -n "${GH_ON_PR_CREATE:-}" ]; then eval "$GH_ON_PR_CREATE" >/dev/null 2>&1; fi
 if [ "${GH_FAIL_PR_CREATE:-0}" = 1 ] && [ "$1 $2" = "pr create" ]; then exit 1; fi
 if [ "${GH_FAIL_PR_COMMENT:-0}" = 1 ] && [ "$1 $2" = "pr comment" ]; then exit 1; fi
 SH
@@ -298,4 +299,17 @@ for scheduled in master:dev dev:ca-canary; do
 	[[ ! -s "$TMP/gh.log" ]] || fail "a scheduled $scheduled run still called gh: $(cat "$TMP/gh.log")"
 done
 
-printf 'PASS: just backmerge opens the dev pull request from backmerge/master-<sha> at the master commit, just ca-backmerge opens the ca-canary pull request from backmerge/ca-release-<sha> at the ca-release commit, just ca-sync opens the ca-canary pull request from ca/sync-dev-<sha> at the dev commit with ci-heavy and without ca-soak, marks the scheduled ca-release back-merge for Mergify and refuses any other scheduled pair, other branch pairs are refused, skips when the target contains the source, refuses a second open pull request of the same kind, reports a failed branch creation for the same master commit, names the user who started the workflow, and deletes the branch when the pull request fails, and asks Mergify to update a branch that is behind its target.\n'
+git_quiet -C "$TMP/seed" fetch --quiet origin
+git_quiet -C "$TMP/seed" checkout --quiet -B race-release origin/ca-release
+git_quiet -C "$TMP/seed" commit --allow-empty -m race-release
+git_quiet -C "$TMP/seed" push --quiet origin HEAD:refs/heads/ca-release
+race_sha="$(git -C "$TMP/seed" rev-parse HEAD)"
+git_quiet -C "$TMP/seed" checkout --quiet -B race-canary origin/ca-canary
+git_quiet -C "$TMP/seed" commit --allow-empty -m race-canary
+
+: >"$TMP/gh.log"
+out="$(GH_ON_PR_CREATE="git -C '$TMP/seed' push --quiet origin HEAD:refs/heads/ca-canary" run_ca_tool 20261020-1406)"
+grep -Fxq "pr comment backmerge/ca-release-${race_sha:0:12} --repo example/repo --body @Mergifyio update" "$TMP/gh.log" ||
+	fail "a target that advanced during pull request creation did not get the Mergify update request: $out"
+
+printf 'PASS: just backmerge opens the dev pull request from backmerge/master-<sha> at the master commit, just ca-backmerge opens the ca-canary pull request from backmerge/ca-release-<sha> at the ca-release commit, just ca-sync opens the ca-canary pull request from ca/sync-dev-<sha> at the dev commit with ci-heavy and without ca-soak, marks the scheduled ca-release back-merge for Mergify and refuses any other scheduled pair, other branch pairs are refused, skips when the target contains the source, refuses a second open pull request of the same kind, reports a failed branch creation for the same master commit, names the user who started the workflow, and deletes the branch when the pull request fails, and asks Mergify to update a branch that is behind its target, also when the target advances while the pull request opens.\n'
