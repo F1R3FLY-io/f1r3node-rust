@@ -91,6 +91,25 @@ I want an expiry outcome for an accepted deploy that no block includes.
 
 ---
 
+#### US-015: Exact token amounts
+
+> As a node operator, I want all token amount paths to support unsigned 256-bit values so that large balances, bonds, and fees remain exact.
+
+**Implemented in:** EPIC-031
+
+**Value Stream:** Node reliability
+
+**Status:** In Progress
+
+**Acceptance Criteria:**
+
+- [ ] Genesis, transfers, bonds, fees, APIs, and persistence retain exact amounts.
+- [ ] Consensus and replay agree for amounts above the 64-bit range.
+- [ ] The default maximum bond is 2^256-1 and invalid amounts are rejected.
+- [ ] The Integration gates pass with clients that send the new encoding.
+
+---
+
 ## Completed Stories
 
 ---
@@ -134,6 +153,48 @@ I want an expiry outcome for an accepted deploy that no block includes.
 ---
 
 ## Planned Stories
+
+#### US-018: DePIN as the primary CI runner infrastructure
+
+> As a **CI maintainer**, I want **the ephemeral CI runners to use DePIN infrastructure first and OCI as the fallback, selected through a GitHub repository variable** so that **CI capacity does not depend on one cloud provider and its daily instance quota**.
+
+**Implemented in:** EPIC-034
+
+**Value Stream:** Release Assurance
+
+**Status:** In Progress
+
+**Acceptance Criteria:**
+- [ ] A repository variable selects the primary runner provider for the CI workflows that launch ephemeral runners. DePIN is the primary provider when the variable is not set. The value for OCI makes these workflows use OCI only.
+- [ ] With DePIN as the primary provider, the heavy Integration Pipeline runs on DePIN runners and publishes the same checks and evidence as on OCI.
+- [ ] If DePIN provisioning fails, the run falls back to OCI runners automatically. The run summary records the fallback, the failed provider, and the reason.
+- [ ] The merge recovery soaks continue to run on OCI runners. The variable does not change the soak provider.
+- [ ] A change of the variable takes effect on the next run, with no workflow edit.
+- [ ] A `ci-DePIN` label on a pull request selects DePIN runners for that pull request, whatever the variable says. When the label is removed, the next run uses the provider of the variable.
+- [ ] Runner cleanup and cost limits apply to DePIN runners in the same way as to OCI runners.
+- [ ] docs/ci.md describes the variable, its values, and the credentials that each provider needs.
+
+---
+
+#### US-017: Traceable cost-accounting direction
+
+> As a **protocol reviewer**, I want **traceable accounting rules** so that **I can distinguish resource authorization from execution, validation, and finality**.
+
+**Implemented in:** [EPIC-028](ToDos.md#epic-028-cost-accounting-direction-and-reference-authority).
+
+**Status:** Planned
+
+**Reference plan:** [Cost-Accounting Direction and Reference Plan](plans/cost-accounting-direction.md).
+
+**Acceptance Criteria:**
+
+- [ ] The reference registry identifies exact source versions, document owners, authority scope, and unresolved evidence.
+- [ ] The comparison separates the original proposal, recorded requirements, and the pinned current candidate.
+- [ ] The contract distinguishes funding units, signature roles, evaluation completion, and physical work bounds.
+- [ ] D-12's extension or successor has recorded dispositions without silently replacing the existing decision.
+- [ ] Canonical documentation and glossary links reflect accepted rules and explicit deferred questions.
+
+---
 
 #### US-011: Pluggable state machine replication per shard
 
@@ -320,19 +381,3 @@ Use this template when adding new user stories:
 **Completed:** [Date or "Planned"]
 ```
 
----
-
-#### US-015: Exact token amounts
-
-> As a node operator, I want all token amount paths to support unsigned 256-bit values so that large balances, bonds, and fees remain exact.
-
-**Implemented in:** EPIC-031
-
-**Value Stream:** Node reliability
-
-**Acceptance Criteria:**
-
-- [ ] Genesis, transfers, bonds, fees, APIs, and persistence retain exact amounts.
-- [ ] Consensus and replay agree for amounts above the 64-bit range.
-- [ ] The default maximum bond is 2^256-1 and invalid amounts are rejected.
-- [ ] The Integration gates pass with clients that send the new encoding.

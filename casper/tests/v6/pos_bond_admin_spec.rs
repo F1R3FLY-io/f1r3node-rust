@@ -837,7 +837,7 @@ async fn move_native(
     use rholang::rust::interpreter::rho_runtime::RhoRuntime;
     use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 
-    let mut runtime = rm.spawn_runtime().await.unwrap();
+    let mut runtime = rm.spawn_runtime(root).await.unwrap();
     runtime
         .reset(&Blake2b256Hash::from_bytes_prost(root))
         .await
@@ -1053,8 +1053,9 @@ async fn the_active_set_expression_picks_what_the_old_loop_picked() {
                  }}
                }}"#
         );
-        let mut ops =
-            casper::rust::rholang::runtime::RuntimeOps::new(rm.spawn_runtime().await.unwrap());
+        let mut ops = casper::rust::rholang::runtime::RuntimeOps::new(
+            rm.spawn_runtime(&genesis).await.unwrap(),
+        );
         let (answer, _) = ops
             .play_exploratory_deploy_with_phlo_limit(
                 query,

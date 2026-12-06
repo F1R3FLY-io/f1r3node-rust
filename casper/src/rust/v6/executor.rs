@@ -201,8 +201,12 @@ impl Runs {
             Some(pooled) => pooled,
             None => Pooled {
                 runtime: match replay {
-                    true => self.runtime_manager.spawn_replay_runtime().await?,
-                    false => self.runtime_manager.spawn_runtime().await?,
+                    true => {
+                        self.runtime_manager
+                            .spawn_replay_runtime(pre_root, false)
+                            .await?
+                    }
+                    false => self.runtime_manager.spawn_runtime(pre_root).await?,
                 },
                 base: None,
             },

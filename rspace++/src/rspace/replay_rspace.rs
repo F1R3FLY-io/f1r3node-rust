@@ -1201,13 +1201,13 @@ where
     }
 
     // This function may need to clear 'replay_data'
-    pub fn spawn(&self) -> Result<Self, RSpaceError> {
+    pub fn spawn(&self, root: &Blake2b256Hash) -> Result<Self, RSpaceError> {
         // Span[F].withMarks("spawn") from Scala - works because this is NOT async
         let _span = tracing::info_span!(target: "f1r3fly.rspace", "spawn").entered();
         tracing::trace!(target: "f1r3fly.rspace.ops", mark = "started-spawn", "spawn");
 
         let history_repo = self.get_history_repository();
-        let next_history = history_repo.reset(&history_repo.root())?;
+        let next_history = history_repo.reset(root)?;
         let history_reader = next_history.get_history_reader(&next_history.root())?;
         let hot_store = HotStoreInstances::create_from_hr(history_reader.base());
         let rspace = Self::apply(Arc::new(next_history), Arc::new(hot_store), self.matcher.clone());
