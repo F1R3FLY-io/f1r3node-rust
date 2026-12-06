@@ -529,19 +529,21 @@ impl Sortable<Expr> for ExprSortMatcher {
                 }
 
                 ExprInstance::EPathmapBody(pathmap) => {
-                    // Similar to EListBody - sort all Par elements in the pathmap
-                    let pars: Vec<ScoredTerm<Par>> = pathmap
+                    let (terms, scores): (Vec<Par>, Vec<Tree<ScoreAtom>>) = pathmap
                         .ps
                         .iter()
-                        .map(|p| ParSortMatcher::sort_match(p))
-                        .collect();
+                        .map(|p| {
+                            let s = ParSortMatcher::sort_match(p);
+                            (s.term, s.score)
+                        })
+                        .unzip();
 
                     let remainder_score = remainder_score(&pathmap.remainder);
                     let connective_used_score: i64 = if pathmap.connective_used { 1 } else { 0 };
 
                     construct_expr(
                         ExprInstance::EPathmapBody(EPathMap {
-                            ps: pars.clone().into_iter().map(|p| p.term).collect(),
+                            ps: terms,
                             locally_free: pathmap.locally_free.clone(),
                             connective_used: pathmap.connective_used,
                             remainder: pathmap.remainder.clone(),
@@ -552,7 +554,7 @@ impl Sortable<Expr> for ExprSortMatcher {
                                 remainder_score,
                             ]
                             .into_iter()
-                            .chain(pars.into_iter().map(|p| p.score))
+                            .chain(scores)
                             .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                                 connective_used_score,
                             )])
@@ -562,18 +564,21 @@ impl Sortable<Expr> for ExprSortMatcher {
                 }
 
                 ExprInstance::EListBody(list) => {
-                    let pars: Vec<ScoredTerm<Par>> = list
+                    let (terms, scores): (Vec<Par>, Vec<Tree<ScoreAtom>>) = list
                         .ps
                         .iter()
-                        .map(|p| ParSortMatcher::sort_match(p))
-                        .collect();
+                        .map(|p| {
+                            let s = ParSortMatcher::sort_match(p);
+                            (s.term, s.score)
+                        })
+                        .unzip();
 
                     let remainder_score = remainder_score(&list.remainder);
                     let connective_used_score: i64 = if list.connective_used { 1 } else { 0 };
 
                     construct_expr(
                         ExprInstance::EListBody(EList {
-                            ps: pars.clone().into_iter().map(|p| p.term).collect(),
+                            ps: terms,
                             locally_free: list.locally_free.clone(),
                             connective_used: list.connective_used,
                             remainder: list.remainder.clone(),
@@ -584,7 +589,7 @@ impl Sortable<Expr> for ExprSortMatcher {
                                 remainder_score,
                             ]
                             .into_iter()
-                            .chain(pars.into_iter().map(|p| p.score))
+                            .chain(scores)
                             .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                                 connective_used_score,
                             )])
@@ -594,20 +599,22 @@ impl Sortable<Expr> for ExprSortMatcher {
                 }
 
                 ExprInstance::EZipperBody(zipper) => {
-                    // Sort the zipper's PathMap and maintain zipper metadata
                     let pathmap = zipper.pathmap.as_ref().expect("zipper pathmap was None");
-                    let pars: Vec<ScoredTerm<Par>> = pathmap
+                    let (terms, scores): (Vec<Par>, Vec<Tree<ScoreAtom>>) = pathmap
                         .ps
                         .iter()
-                        .map(|p| ParSortMatcher::sort_match(p))
-                        .collect();
+                        .map(|p| {
+                            let s = ParSortMatcher::sort_match(p);
+                            (s.term, s.score)
+                        })
+                        .unzip();
 
                     let connective_used_score: i64 = if zipper.connective_used { 1 } else { 0 };
 
                     construct_expr(
                         ExprInstance::EZipperBody(EZipper {
                             pathmap: Some(EPathMap {
-                                ps: pars.clone().into_iter().map(|p| p.term).collect(),
+                                ps: terms,
                                 locally_free: pathmap.locally_free.clone(),
                                 connective_used: pathmap.connective_used,
                                 remainder: pathmap.remainder.clone(),
@@ -618,11 +625,11 @@ impl Sortable<Expr> for ExprSortMatcher {
                             connective_used: zipper.connective_used,
                         }),
                         Tree::Node(
-                            vec![
-                                Tree::<ScoreAtom>::create_leaf_from_i64(Score::EPATHMAP as i64 + 1), // Use EPATHMAP + 1 for zipper
-                            ]
+                            vec![Tree::<ScoreAtom>::create_leaf_from_i64(
+                                Score::EPATHMAP as i64 + 1,
+                            )]
                             .into_iter()
-                            .chain(pars.into_iter().map(|p| p.score))
+                            .chain(scores)
                             .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                                 connective_used_score,
                             )])
@@ -632,24 +639,29 @@ impl Sortable<Expr> for ExprSortMatcher {
                 }
 
                 ExprInstance::ETupleBody(tuple) => {
-                    let sorted_pars: Vec<ScoredTerm<Par>> = tuple
+                    let (terms, scores): (Vec<Par>, Vec<Tree<ScoreAtom>>) = tuple
                         .ps
                         .iter()
-                        .map(|p| ParSortMatcher::sort_match(p))
-                        .collect();
+                        .map(|p| {
+                            let s = ParSortMatcher::sort_match(p);
+                            (s.term, s.score)
+                        })
+                        .unzip();
 
                     let connective_used_score: i64 = if tuple.connective_used { 1 } else { 0 };
-                    let mut tuple_cloned = tuple.clone();
-                    tuple_cloned.ps = sorted_pars.clone().into_iter().map(|p| p.term).collect();
 
                     construct_expr(
-                        ExprInstance::ETupleBody(tuple_cloned),
+                        ExprInstance::ETupleBody(crate::rhoapi::ETuple {
+                            ps: terms,
+                            locally_free: tuple.locally_free.clone(),
+                            connective_used: tuple.connective_used,
+                        }),
                         Tree::Node(
                             vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                                 Score::ETUPLE as i64,
                             )]
                             .into_iter()
-                            .chain(sorted_pars.into_iter().map(|p| p.score))
+                            .chain(scores)
                             .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                                 connective_used_score,
                             )])
@@ -659,11 +671,14 @@ impl Sortable<Expr> for ExprSortMatcher {
                 }
 
                 ExprInstance::EMethodBody(em) => {
-                    let args: Vec<ScoredTerm<Par>> = em
+                    let (arg_terms, arg_scores): (Vec<Par>, Vec<Tree<ScoreAtom>>) = em
                         .arguments
                         .iter()
-                        .map(|p| ParSortMatcher::sort_match(p))
-                        .collect();
+                        .map(|p| {
+                            let s = ParSortMatcher::sort_match(p);
+                            (s.term, s.score)
+                        })
+                        .unzip();
 
                     let sorted_target = ParSortMatcher::sort_match(
                         em.target
@@ -672,12 +687,14 @@ impl Sortable<Expr> for ExprSortMatcher {
                     );
                     let connective_used_score: i64 = if em.connective_used { 1 } else { 0 };
 
-                    let mut em_cloned = em.clone();
-                    em_cloned.arguments = args.clone().into_iter().map(|p| p.term).collect();
-                    em_cloned.target = Some(sorted_target.term);
-
                     construct_expr(
-                        ExprInstance::EMethodBody(em_cloned),
+                        ExprInstance::EMethodBody(crate::rhoapi::EMethod {
+                            method_name: em.method_name.clone(),
+                            target: Some(sorted_target.term),
+                            arguments: arg_terms,
+                            locally_free: em.locally_free.clone(),
+                            connective_used: em.connective_used,
+                        }),
                         Tree::Node(
                             vec![
                                 Tree::<ScoreAtom>::create_leaf_from_i64(Score::EMETHOD as i64),
@@ -685,7 +702,7 @@ impl Sortable<Expr> for ExprSortMatcher {
                                 sorted_target.score,
                             ]
                             .into_iter()
-                            .chain(args.into_iter().map(|p| p.score))
+                            .chain(arg_scores)
                             .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                                 connective_used_score,
                             )])
@@ -850,17 +867,20 @@ impl Sortable<Expr> for ExprSortMatcher {
                     let sorted_fun = ParSortMatcher::sort_match(
                         ea.fun.as_ref().expect("fun field on EApp was None"),
                     );
-                    let sorted_args: Vec<ScoredTerm<Par>> = ea
+                    let (arg_terms, arg_scores): (Vec<Par>, Vec<Tree<ScoreAtom>>) = ea
                         .args
                         .iter()
-                        .map(|p| ParSortMatcher::sort_match(p))
-                        .collect();
+                        .map(|p| {
+                            let s = ParSortMatcher::sort_match(p);
+                            (s.term, s.score)
+                        })
+                        .unzip();
                     let connective_used_score: i64 = if ea.connective_used { 1 } else { 0 };
 
                     construct_expr(
                         ExprInstance::EAppBody(crate::rhoapi::EApp {
                             fun: Some(sorted_fun.term),
-                            args: sorted_args.iter().map(|a| a.term.clone()).collect(),
+                            args: arg_terms,
                             locally_free: ea.locally_free.clone(),
                             connective_used: ea.connective_used,
                         }),
@@ -870,7 +890,7 @@ impl Sortable<Expr> for ExprSortMatcher {
                                 sorted_fun.score,
                             ]
                             .into_iter()
-                            .chain(sorted_args.into_iter().map(|a| a.score))
+                            .chain(arg_scores)
                             .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                                 connective_used_score,
                             )])
@@ -880,11 +900,14 @@ impl Sortable<Expr> for ExprSortMatcher {
                 }
 
                 ExprInstance::EPiBody(ep) => {
-                    let sorted_param_types: Vec<ScoredTerm<Par>> = ep
+                    let (param_terms, param_scores): (Vec<Par>, Vec<Tree<ScoreAtom>>) = ep
                         .param_types
                         .iter()
-                        .map(|p| ParSortMatcher::sort_match(p))
-                        .collect();
+                        .map(|p| {
+                            let s = ParSortMatcher::sort_match(p);
+                            (s.term, s.score)
+                        })
+                        .unzip();
                     let sorted_codomain = ParSortMatcher::sort_match(
                         ep.codomain
                             .as_ref()
@@ -895,10 +918,7 @@ impl Sortable<Expr> for ExprSortMatcher {
                     construct_expr(
                         ExprInstance::EPiBody(crate::rhoapi::EPi {
                             bind_count: ep.bind_count,
-                            param_types: sorted_param_types
-                                .iter()
-                                .map(|a| a.term.clone())
-                                .collect(),
+                            param_types: param_terms,
                             codomain: Some(sorted_codomain.term),
                             locally_free: ep.locally_free.clone(),
                             connective_used: ep.connective_used,
@@ -909,7 +929,7 @@ impl Sortable<Expr> for ExprSortMatcher {
                                 Tree::<ScoreAtom>::create_leaf_from_i64(ep.bind_count as i64),
                             ]
                             .into_iter()
-                            .chain(sorted_param_types.into_iter().map(|a| a.score))
+                            .chain(param_scores)
                             .chain(vec![sorted_codomain.score])
                             .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                                 connective_used_score,

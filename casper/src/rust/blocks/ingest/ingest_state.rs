@@ -19,7 +19,8 @@ use super::LOG_TARGET;
 // dashboard reads.
 use crate::rust::metrics_constants::{
     BLOCK_DOWNLOAD_END_TO_END_TIME_METRIC, BLOCK_INGEST_BELOW_HORIZON_METRIC,
-    BLOCK_INGEST_DROPPED_METRIC, BLOCK_INGEST_EVICTIONS_METRIC, BLOCK_INGEST_METRICS_SOURCE,
+    BLOCK_INGEST_DROPPED_METRIC, BLOCK_INGEST_EVICTIONS_METRIC,
+    BLOCK_INGEST_LOCAL_BODY_MISSING_METRIC, BLOCK_INGEST_METRICS_SOURCE,
     BLOCK_INGEST_PRUNED_RESPONSES_METRIC, BLOCK_RETRIEVER_METRICS_SOURCE,
 };
 
@@ -115,6 +116,13 @@ pub enum WorkOutcome {
         invalid_sender: bool,
     },
     AwaitingBlock(BlockHash),
+    /// Validation named a dependency the local DAG retains metadata for but
+    /// whose body this node does not hold (locally pruned, or never fetched
+    /// after an LFS restore). Retrying validation re-reads the same absent
+    /// body and loops until quarantine (#1176), so this outcome is routed to
+    /// the same cascade-evict path a peer-reported `BlockPrunedResponse`
+    /// takes.
+    AwaitingPrunedBody(BlockHash),
     AwaitingState(Blake2b256Hash),
     /// A settled-history admission declined the block.
     NotSettledHistory,
@@ -236,6 +244,12 @@ pub trait StoreReads {
 
     /// The pending area holds a body for `hash`.
     fn holds_pending(&self, hash: &BlockHash) -> bool;
+
+    /// The DAG metadata's height for `hash`, if the node retains it. Used by
+    /// the `AwaitingPrunedBody` handler to record a local below-horizon floor
+    /// (#1176). Defaulted to `None` so test mocks that do not care about this
+    /// signal need not override.
+    fn block_height(&self, _hash: &BlockHash) -> Option<i64> { None }
 
     /// The validators with stake in `hash`, or `None` if the DAG does not
     /// hold it.
@@ -763,6 +777,13 @@ impl IngestState {
                     self.cite(std::slice::from_ref(&missing), &facts, now_ms);
                 }
             }
+            WorkOutcome::AwaitingPrunedBody(missing) => {
+                // Register the citation so the cascade drops this candidate
+                // alongside any peer-sibling the walk already pointed at the
+                // same hash.
+                self.tracker.wait_on_block(hash, &missing);
+                self.local_body_pruned(&missing, stores, effects);
+            }
             WorkOutcome::AwaitingState(root) => {
                 tracing::debug!(
                     target: LOG_TARGET,
@@ -1276,6 +1297,80 @@ impl IngestState {
         // fills and refuses incoming tips (1825/10min AreaFull drops in
         // the soak #1059 evidence).
         self.drop_with_dependents(&hash, DropReason::BelowPruneHorizon, effects);
+    }
+
+    /// Validation named a dependency whose DAG metadata this node retains but
+    /// whose body it does not hold — locally pruned past the candidate's
+    /// deploy-scan scope, or never fetched after an LFS restore. Retrying
+    /// validation re-reads the same absent body: before #1176 that produced
+    /// the quarantine loop (`stale_snapshot` → `MAX_VALIDATION_FAILURES` →
+    /// 120 s cool-down → repeat), with no network request going out because
+    /// `is_satisfied` reports the metadata-present hash as held.
+    ///
+    /// The recovery mirrors `block_pruned`: record a local below-horizon
+    /// floor so a launch probe or operator restart can route to the LFS
+    /// path (#1059), drop any outstanding need, and cascade-evict the held
+    /// candidates whose walk reaches this hash. A distinct metric keeps the
+    /// local discovery distinguishable from a peer-reported response.
+    fn local_body_pruned(
+        &mut self,
+        missing: &BlockHash,
+        stores: &dyn StoreReads,
+        effects: &mut Vec<Effect>,
+    ) {
+        metrics::counter!(
+            BLOCK_INGEST_LOCAL_BODY_MISSING_METRIC,
+            "source" => BLOCK_INGEST_METRICS_SOURCE
+        )
+        .increment(1);
+        let block_height = stores.block_height(missing);
+        // The local prune floor is strictly above the highest pruned body
+        // we have seen. An unknown height leaves the view untouched; the
+        // cascade still runs so the pending area does not accumulate.
+        if let Some(height) = block_height {
+            let prune_floor = height.saturating_add(1);
+            let was_below = self.view.below_horizon_floor().is_some();
+            self.view.record_below_horizon(prune_floor);
+            if !was_below {
+                metrics::counter!(
+                    BLOCK_INGEST_BELOW_HORIZON_METRIC,
+                    "source" => BLOCK_INGEST_METRICS_SOURCE
+                )
+                .increment(1);
+                tracing::warn!(
+                    target: LOG_TARGET,
+                    block = %short(missing),
+                    block_height = height,
+                    prune_floor,
+                    "Validation named a dependency whose DAG metadata this node \
+                     retains but whose body this node does not hold (locally \
+                     pruned past the candidate's deploy-scan scope, or never \
+                     fetched after an LFS restore). This node has fallen past \
+                     its own block-store GC horizon for the candidate's scope \
+                     and cannot catch up by re-running validation. Restart this \
+                     node; the launch-time horizon probe will route to the \
+                     last-finalized-state path (#1059)."
+                );
+            } else {
+                tracing::debug!(
+                    target: LOG_TARGET,
+                    block = %short(missing),
+                    block_height = height,
+                    prune_floor,
+                    "additional local-body-missing observation while below-horizon flag already set"
+                );
+            }
+        } else {
+            tracing::warn!(
+                target: LOG_TARGET,
+                block = %short(missing),
+                "Validation named a dependency whose body this node does not hold \
+                 and whose DAG metadata does not report a height; cascade-evicting \
+                 dependents without updating the local below-horizon floor."
+            );
+        }
+        self.scheduler.remove_block(missing);
+        self.drop_with_dependents(missing, DropReason::BelowPruneHorizon, effects);
     }
 }
 
