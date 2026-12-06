@@ -399,11 +399,11 @@ Do not open a promotion with head `dev`. The repository deletes the head branch 
 
 After a `hotfix/` pull request merges into `master`, merge `master` back into `dev`. Run `just backmerge` to open the back-merge pull request. The command runs `.github/scripts/open-backmerge-pr.sh`. It creates a temporary `backmerge/master-<12-character SHA>` branch at the `origin/master` commit. It then opens the pull request to `dev` with your `gh` login. If `dev` already contains `master`, the command does nothing.
 
-The rulesets require an up-to-date head. When `dev` has commits that `master` does not have, the script comments `@Mergifyio update` on the new pull request. Mergify then merges `dev` into the branch. The required checks thus run on the merged result before the queue, and the queue does not run them again. The `ca-backmerge` and `ca-sync` commands use the same script and do the same.
+The rulesets require an up-to-date head. After the script opens the pull request, it comments `@Mergifyio update` on the URL that `gh pr create` printed. When `dev` has commits that `master` does not have, Mergify merges `dev` into the branch. The required checks thus run on the merged result before the queue. The queue runs them again only if `dev` changes before the merge. The `ca-backmerge` and `ca-sync` commands use the same script and do the same.
 
 The `mergify[bot]` merge commit already has a ratified identity. The promotion app identity does not, so the script does not create the merge commit itself. If the comment fails, the script prints a warning. Post the comment by hand.
 
-By default, Mergify accepts `update` only from a sender with write permission. The promotion app has no repository role. The `commands_restrictions` rule in `.mergify.yml` therefore also accepts `update` from the promotion app on its own pull requests. The head must be a `backmerge/master-*`, `backmerge/ca-release-*`, or `ca/sync-dev-*` branch. Mergify reads this rule from `master`.
+By default, Mergify accepts `update` from a sender with write permission, or from the author of a fork pull request. The promotion app has no repository role, and its pull requests do not come from a fork. The `commands_restrictions` rule in `.mergify.yml` therefore also accepts `update` from the promotion app on its own pull requests. The head must be a `backmerge/master-*`, `backmerge/ca-release-*`, or `ca/sync-dev-*` branch. Mergify reads this rule from `master`.
 
 A posted comment does not prove that Mergify did the update. If the pull request stays behind, read the Mergify reply on the pull request.
 

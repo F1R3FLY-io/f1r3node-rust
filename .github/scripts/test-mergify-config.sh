@@ -50,7 +50,9 @@ CODEOWNERS="$ROOT/.github/CODEOWNERS" DEV_REQUIRED="$DEV_REQUIRED" MASTER_REQUIR
 
   restrictions = doc.fetch("commands_restrictions", {})
   errors << "only the update command has a restriction" unless restrictions.keys == ["update"]
-  update_or = Array(restrictions.dig("update", "conditions")).first
+  update_conditions = Array(restrictions.dig("update", "conditions"))
+  errors << "the update restriction has #{update_conditions.size} top-level conditions, not 1" unless update_conditions.size == 1
+  update_or = update_conditions.first
   update_or = update_or.is_a?(Hash) ? Array(update_or["or"]) : []
   errors << "the update restriction drops the Mergify default" unless update_or.first(2) == [
     "sender-permission>=write", {"and" => ["sender={{author}}", "from-fork"]}]
