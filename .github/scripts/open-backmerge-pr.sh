@@ -128,3 +128,12 @@ This pull request comes from the temporary branch \`$branch\`, $creator. GitHub 
 		echo "WARNING: delete $branch by hand." >&2
 	exit 1
 fi
+
+behind="$(git rev-list --count "$sha..$remote/$target_branch")"
+if [ "$behind" -gt 0 ]; then
+	if gh pr comment "$branch" --repo "$repo" --body "@Mergifyio update"; then
+		echo "Asked Mergify to merge $target_branch into $branch ($behind commits not on $source_branch)."
+	else
+		echo "WARNING: Mergify was not asked to update $branch. Comment '@Mergifyio update' on the pull request." >&2
+	fi
+fi

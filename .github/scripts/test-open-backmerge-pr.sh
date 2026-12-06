@@ -28,6 +28,7 @@ printf '%s\n' "$*" >>"$GH_LOG"
 if [ "$1 $2" = "pr list" ]; then printf '%s\n' "${GH_OPEN_BACKMERGE:-}"; exit "${GH_FAIL_PR_LIST:-0}"; fi
 if [ "${GH_FAIL_REF:-0}" = 1 ] && [ "$1" = api ] && [ "$2" != -X ]; then exit 1; fi
 if [ "${GH_FAIL_PR_CREATE:-0}" = 1 ] && [ "$1 $2" = "pr create" ]; then exit 1; fi
+if [ "${GH_FAIL_PR_COMMENT:-0}" = 1 ] && [ "$1 $2" = "pr comment" ]; then exit 1; fi
 SH
 chmod +x "$TMP/bin/gh"
 
@@ -63,6 +64,10 @@ grep -Fxq "api repos/example/repo/git/refs -f ref=refs/heads/$branch -f sha=$mas
 grep -q "^pr create --repo example/repo --base dev --head $branch --title Back-merge master into dev (20261016-1602) " "$TMP/gh.log" ||
 	fail "the pull request was not opened from the backmerge branch to dev: $(cat "$TMP/gh.log")"
 grep -Fq '@Mergifyio queue' "$TMP/gh.log" || fail 'the manual back-merge does not explain the explicit merge request'
+grep -Fxq "pr comment $branch --repo example/repo --body @Mergifyio update" "$TMP/gh.log" ||
+	fail "a back-merge behind dev did not ask Mergify to update its branch: $(cat "$TMP/gh.log")"
+[[ "$out" == *"Asked Mergify to merge dev into $branch (1 commits not on master)"* ]] ||
+	fail "the Mergify update request was not reported: $out"
 if grep -q -- '--head master' "$TMP/gh.log"; then
 	fail "the pull request used master as its head branch"
 fi
@@ -79,6 +84,14 @@ grep -Fq 'created by the Promote and Back-merge workflow for @octo-cat.' "$TMP/g
 	fail "the workflow body does not name the user who started it: $(cat "$TMP/gh.log")"
 grep -Fxq '@octo-cat started this back-merge. A different member of @F1R3FLY-io/ci-maintainers approves it.' "$TMP/gh.log" ||
 	fail "the workflow body does not ask a different maintainer to approve: $(cat "$TMP/gh.log")"
+
+: >"$TMP/gh.log"
+if ! out="$(cd "$TMP/work" && PATH="$TMP/bin:$PATH" GH_LOG="$TMP/gh.log" GH_FAIL_PR_COMMENT=1 BACKMERGE_REPOSITORY=example/repo \
+	BACKMERGE_TIMESTAMP=20261016-1609 bash "$TOOL" 2>"$TMP/err")"; then
+	fail "a failed Mergify update request failed the command: $(cat "$TMP/err")"
+fi
+grep -Fq "WARNING: Mergify was not asked to update $branch." "$TMP/err" ||
+	fail "a failed Mergify update request was not reported: $(cat "$TMP/err")"
 
 # GitHub logins have at most 39 characters.
 for login in 'x; rm' octo- -octo a--b "$(printf 'a%.0s' {1..40})"; do
@@ -166,6 +179,9 @@ grep -Fq 'created by `just ca-backmerge`.' "$TMP/gh.log" ||
 grep -Fq 'so that `ca-canary` keeps the `ca-release` history.' "$TMP/gh.log" ||
 	fail "the just ca-backmerge body does not ask for a merge commit into ca-canary: $(cat "$TMP/gh.log")"
 grep -Fq '@Mergifyio queue' "$TMP/gh.log" || fail 'the manual release back-merge does not request the queue'
+if grep -q '^pr comment' "$TMP/gh.log"; then
+	fail "a back-merge that is not behind ca-canary asked Mergify to update: $(cat "$TMP/gh.log")"
+fi
 if grep -Fq 'created by the scheduled Release Train Daily Back-merge workflow' "$TMP/gh.log"; then
 	fail 'the manual release back-merge identifies itself as scheduled'
 fi
@@ -282,4 +298,4 @@ for scheduled in master:dev dev:ca-canary; do
 	[[ ! -s "$TMP/gh.log" ]] || fail "a scheduled $scheduled run still called gh: $(cat "$TMP/gh.log")"
 done
 
-printf 'PASS: just backmerge opens the dev pull request from backmerge/master-<sha> at the master commit, just ca-backmerge opens the ca-canary pull request from backmerge/ca-release-<sha> at the ca-release commit, just ca-sync opens the ca-canary pull request from ca/sync-dev-<sha> at the dev commit with ci-heavy and without ca-soak, marks the scheduled ca-release back-merge for Mergify and refuses any other scheduled pair, other branch pairs are refused, skips when the target contains the source, refuses a second open pull request of the same kind, reports a failed branch creation for the same master commit, names the user who started the workflow, and deletes the branch when the pull request fails.\n'
+printf 'PASS: just backmerge opens the dev pull request from backmerge/master-<sha> at the master commit, just ca-backmerge opens the ca-canary pull request from backmerge/ca-release-<sha> at the ca-release commit, just ca-sync opens the ca-canary pull request from ca/sync-dev-<sha> at the dev commit with ci-heavy and without ca-soak, marks the scheduled ca-release back-merge for Mergify and refuses any other scheduled pair, other branch pairs are refused, skips when the target contains the source, refuses a second open pull request of the same kind, reports a failed branch creation for the same master commit, names the user who started the workflow, and deletes the branch when the pull request fails, and asks Mergify to update a branch that is behind its target.\n'

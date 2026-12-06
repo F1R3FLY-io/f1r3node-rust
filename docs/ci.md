@@ -399,6 +399,10 @@ Do not open a promotion with head `dev`. The repository deletes the head branch 
 
 After a `hotfix/` pull request merges into `master`, merge `master` back into `dev`. Run `just backmerge` to open the back-merge pull request. The command runs `.github/scripts/open-backmerge-pr.sh`. It creates a temporary `backmerge/master-<12-character SHA>` branch at the `origin/master` commit. It then opens the pull request to `dev` with your `gh` login. If `dev` already contains `master`, the command does nothing.
 
+The rulesets require an up-to-date head. When `dev` has commits that `master` does not have, the script comments `@Mergifyio update` on the new pull request. Mergify then merges `dev` into the branch. The required checks thus run on the merged result before the queue, and the queue does not run them again. The `ca-backmerge` and `ca-sync` commands use the same script and do the same.
+
+The `mergify[bot]` merge commit already has a ratified identity. The promotion app identity does not, so the script does not create the merge commit itself. If the comment fails, the script prints a warning. Post the comment by hand.
+
 You can also run the **Promote and Back-merge** workflow from `master` with **operation** set to `backmerge`. It runs the same script with the promotion app token. The pull request body then names the user who started the workflow and asks a different member of `@F1R3FLY-io/ci-maintainers` to approve.
 
 If a `backmerge/*` pull request to `dev` is open, the command names it and does nothing. Merge or close that pull request first. The branch name contains the `master` commit. A second run for the same commit therefore fails at branch creation, also when both runs are concurrent.
