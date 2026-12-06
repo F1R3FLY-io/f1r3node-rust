@@ -25,8 +25,6 @@ const SECP256K1_PREIMAGE_DIGEST: &str =
     "343734aa5daef6cd8d73e4343e42cc47bd219faa472e9b5c8c40900ceb35a168";
 const SECP256K1_ETH_PREIMAGE_DIGEST: &str =
     "7229f9131d56cf83416d1ac856163a3dcdede1b338ed1775242442c6e0aca414";
-const UNKNOWN_NAME_PREIMAGE_DIGEST: &str =
-    "343734aa5daef6cd8d73e4343e42cc47bd219faa472e9b5c8c40900ceb35a168";
 
 fn deploy_data() -> DeployData {
     DeployData {
@@ -91,10 +89,11 @@ fn signing_preimage_digests_are_unchanged() {
     for (name, expected) in [
         ("secp256k1", SECP256K1_PREIMAGE_DIGEST),
         ("secp256k1:eth", SECP256K1_ETH_PREIMAGE_DIGEST),
-        ("no-such-algorithm", UNKNOWN_NAME_PREIMAGE_DIGEST),
+        ("secp256k1-eth", SECP256K1_ETH_PREIMAGE_DIGEST),
     ] {
+        let algorithm = SignaturesAlgFactory::apply(name).expect("the algorithm is registered");
         assert_eq!(
-            hex::encode(Signed::<DeployData>::signature_hash(name, payload.clone())),
+            hex::encode(algorithm.signing_digest(payload.clone())),
             expected,
             "{name}"
         );

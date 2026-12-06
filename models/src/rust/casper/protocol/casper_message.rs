@@ -1564,7 +1564,7 @@ impl Cosignature {
     ) -> Result<Self, String> {
         let alg = SignaturesAlgFactory::apply(algorithm)
             .ok_or_else(|| format!("Unknown signature algorithm: {algorithm}"))?;
-        let hash = Signed::<DeployData>::signature_hash(&alg.name(), Self::preimage(envelope));
+        let hash = alg.signing_digest(Self::preimage(envelope));
         Ok(Cosignature {
             cosigner: alg.to_public(sk).bytes.to_vec(),
             sig: alg.sign(&hash, &sk.bytes),
@@ -1618,8 +1618,7 @@ impl Cosignature {
     pub fn verify(&self, envelope: &Signed<DeployData>) -> bool {
         match SignaturesAlgFactory::apply(&self.sig_algorithm) {
             Some(alg) => {
-                let hash =
-                    Signed::<DeployData>::signature_hash(&alg.name(), Self::preimage(envelope));
+                let hash = alg.signing_digest(Self::preimage(envelope));
                 alg.verify(&hash, &self.sig, &self.cosigner)
             }
             None => false,

@@ -50,6 +50,10 @@ impl SignaturesAlg for FrostSecp256k1 {
 
     fn sig_length(&self) -> usize { SchnorrSecp256k1.sig_length() }
 
+    fn signing_digest(&self, serialized_data: Vec<u8>) -> Vec<u8> {
+        Self::domain_separated_hash(&serialized_data)
+    }
+
     fn eq(&self, other: &dyn SignaturesAlg) -> bool { self.name() == other.name() }
 
     fn box_clone(&self) -> Box<dyn SignaturesAlg> { Box::new(self.clone()) }

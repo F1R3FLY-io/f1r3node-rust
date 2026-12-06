@@ -1,5 +1,6 @@
 use num_bigint::BigUint;
 
+use crate::rust::hash::keccak256::Keccak256;
 use crate::rust::private_key::PrivateKey;
 use crate::rust::public_key::PublicKey;
 use crate::rust::signatures::secp256k1::Secp256k1;
@@ -37,6 +38,16 @@ impl SignaturesAlg for Secp256k1Eth {
     fn name(&self) -> String { format!("{}:eth", Secp256k1.name()) }
 
     fn sig_length(&self) -> usize { Secp256k1.sig_length() }
+
+    fn signing_digest(&self, serialized_data: Vec<u8>) -> Vec<u8> {
+        let mut combined = format!(
+            "\u{0019}Ethereum Signed Message:\n{}",
+            serialized_data.len()
+        )
+        .into_bytes();
+        combined.extend(serialized_data);
+        Keccak256::hash(combined)
+    }
 
     fn eq(&self, other: &dyn SignaturesAlg) -> bool { self.name() == other.name() }
 

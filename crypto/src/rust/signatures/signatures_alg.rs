@@ -6,6 +6,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::registry;
+use crate::rust::hash::blake2b256::Blake2b256;
 use crate::rust::private_key::PrivateKey;
 use crate::rust::public_key::PublicKey;
 
@@ -29,6 +30,10 @@ pub trait SignaturesAlg: std::fmt::Debug + Send + Sync {
     }
 
     fn sig_length(&self) -> usize;
+
+    fn signing_digest(&self, serialized_data: Vec<u8>) -> Vec<u8> {
+        Blake2b256::hash(serialized_data)
+    }
 
     fn eq(&self, other: &dyn SignaturesAlg) -> bool;
 

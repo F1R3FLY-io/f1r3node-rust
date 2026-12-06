@@ -9,8 +9,6 @@ use super::{
         SCHNORR_SIGNATURE_LENGTH,
     },
 };
-use crate::rust::hash::blake2b256::Blake2b256;
-use crate::rust::hash::keccak256::Keccak256;
 
 pub const SECP256K1: &str = "secp256k1";
 pub const SECP256K1_ETH: &str = "secp256k1:eth";
@@ -29,7 +27,6 @@ pub struct AlgorithmEntry {
     key_files: bool,
     public_key_length: usize,
     signature_size_estimate: usize,
-    signing_digest: fn(Vec<u8>) -> Vec<u8>,
 }
 
 impl AlgorithmEntry {
@@ -49,10 +46,6 @@ impl AlgorithmEntry {
 
     pub fn signature_size_estimate(&self) -> usize { self.signature_size_estimate }
 
-    pub fn signing_digest(&self, serialized_data: Vec<u8>) -> Vec<u8> {
-        (self.signing_digest)(serialized_data)
-    }
-
     fn answers_to(&self, name: &str) -> bool { self.name == name || self.aliases.contains(&name) }
 }
 
@@ -65,7 +58,6 @@ static ENTRIES: &[AlgorithmEntry] = &[
         key_files: true,
         public_key_length: SECP256K1_PUBLIC_KEY_LENGTH,
         signature_size_estimate: SECP256K1_SIGNATURE_SIZE_ESTIMATE,
-        signing_digest: Blake2b256::hash,
     },
     AlgorithmEntry {
         name: SECP256K1_ETH,
@@ -75,7 +67,6 @@ static ENTRIES: &[AlgorithmEntry] = &[
         key_files: false,
         public_key_length: SECP256K1_PUBLIC_KEY_LENGTH,
         signature_size_estimate: SECP256K1_ETH_SIGNATURE_LENGTH,
-        signing_digest: eth_signed_message_digest,
     },
     #[cfg(feature = "schnorr_secp256k1_experimental")]
     AlgorithmEntry {
@@ -86,7 +77,6 @@ static ENTRIES: &[AlgorithmEntry] = &[
         key_files: false,
         public_key_length: SCHNORR_PUBLIC_KEY_LENGTH,
         signature_size_estimate: SCHNORR_SIGNATURE_LENGTH,
-        signing_digest: schnorr_signing_digest,
     },
     #[cfg(feature = "schnorr_secp256k1_experimental")]
     AlgorithmEntry {
@@ -97,29 +87,8 @@ static ENTRIES: &[AlgorithmEntry] = &[
         key_files: false,
         public_key_length: SCHNORR_PUBLIC_KEY_LENGTH,
         signature_size_estimate: SCHNORR_SIGNATURE_LENGTH,
-        signing_digest: frost_signing_digest,
     },
 ];
-
-fn eth_signed_message_digest(serialized_data: Vec<u8>) -> Vec<u8> {
-    let mut combined = format!(
-        "\u{0019}Ethereum Signed Message:\n{}",
-        serialized_data.len()
-    )
-    .into_bytes();
-    combined.extend(serialized_data);
-    Keccak256::hash(combined)
-}
-
-#[cfg(feature = "schnorr_secp256k1_experimental")]
-fn schnorr_signing_digest(serialized_data: Vec<u8>) -> Vec<u8> {
-    SchnorrSecp256k1::domain_separated_hash(&serialized_data)
-}
-
-#[cfg(feature = "schnorr_secp256k1_experimental")]
-fn frost_signing_digest(serialized_data: Vec<u8>) -> Vec<u8> {
-    FrostSecp256k1::domain_separated_hash(&serialized_data)
-}
 
 pub fn entries() -> &'static [AlgorithmEntry] { ENTRIES }
 
@@ -140,13 +109,6 @@ pub fn consensus_algorithm(name: &str) -> Option<&'static dyn SignaturesAlg> {
         .iter()
         .find(|entry| entry.consensus && entry.name == name)
         .map(AlgorithmEntry::algorithm)
-}
-
-pub fn signing_digest(name: &str, serialized_data: Vec<u8>) -> Vec<u8> {
-    match ENTRIES.iter().find(|entry| entry.name == name) {
-        Some(entry) => entry.signing_digest(serialized_data),
-        None => Blake2b256::hash(serialized_data),
-    }
 }
 
 pub fn is_consensus_public_key_length(length: usize) -> bool {
@@ -281,12 +243,31 @@ mod tests {
     }
 
     #[test]
-    fn the_signing_digest_follows_the_canonical_name_only() {
+    fn secp256k1_declares_the_plain_blake2b_digest() {
+        use crate::rust::hash::blake2b256::Blake2b256;
         let data = b"payload".to_vec();
         let blake = Blake2b256::hash(data.clone());
-        assert_eq!(signing_digest(SECP256K1, data.clone()), blake);
-        assert_eq!(signing_digest("no-such-algorithm", data.clone()), blake);
-        assert_eq!(signing_digest("secp256k1-eth", data.clone()), blake);
-        assert_ne!(signing_digest(SECP256K1_ETH, data), blake);
+        assert_eq!(default_algorithm().signing_digest(data.clone()), blake);
+        for entry in entries() {
+            if entry.name() != SECP256K1 {
+                assert_ne!(
+                    entry.algorithm().signing_digest(data.clone()),
+                    blake,
+                    "{}",
+                    entry.name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_alias_gets_the_digest_of_its_entry() {
+        let data = b"payload".to_vec();
+        let by_name = algorithm(SECP256K1_ETH).expect("registered");
+        let by_alias = algorithm("secp256k1-eth").expect("registered");
+        assert_eq!(
+            by_alias.signing_digest(data.clone()),
+            by_name.signing_digest(data)
+        );
     }
 }
