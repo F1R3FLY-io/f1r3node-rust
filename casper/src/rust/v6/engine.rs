@@ -711,7 +711,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         selection: DeploySelection,
     ) -> Result<BlockCreatorResult, CasperError> {
         let conf = &snapshot.on_chain_state.shard_conf;
-        let self_key: Bytes = validator.public_key.bytes.clone();
+        let self_key: Bytes = validator.validator_id();
         let next_block_number = snapshot.max_block_num + 1;
         let seq_num = snapshot
             .max_seq_nums

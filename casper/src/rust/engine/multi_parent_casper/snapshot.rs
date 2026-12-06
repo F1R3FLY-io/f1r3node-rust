@@ -401,11 +401,10 @@ pub(crate) async fn compute_snapshot(
     // The proposer's OWN latest message, so the caps below can protect it or
     // report dropping it. Dropping it is self-orphaning: this validator's own
     // work leaves its own cone, and nothing else will put it back.
-    let own_latest_message: Option<BlockHash> = this.validator_id.as_ref().and_then(|id| {
-        valid_latest_msgs
-            .get(&Bytes::from(id.public_key.bytes.clone()))
-            .cloned()
-    });
+    let own_latest_message: Option<BlockHash> = this
+        .validator_id
+        .as_ref()
+        .and_then(|id| valid_latest_msgs.get(&id.validator_id()).cloned());
 
     // C15 / Smell-3: shared wire-convention constant — see
     // `crate::rust::casper::UNLIMITED_PARENTS`.

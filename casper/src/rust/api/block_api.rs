@@ -2687,8 +2687,7 @@ impl BlockAPI {
             let validator = validator_opt
                 .ok_or_else(|| eyre::Report::new(LatestBlockMessageError::NodeReadOnlyError))?;
             let dag = casper.block_dag().await?;
-            let latest_message_opt =
-                dag.latest_message(&validator.public_key.bytes.clone().into())?;
+            let latest_message_opt = dag.latest_message(&validator.validator_id())?;
             let latest_message = latest_message_opt
                 .ok_or_else(|| eyre::Report::new(LatestBlockMessageError::NoBlockMessageError))?;
             Ok(latest_message)

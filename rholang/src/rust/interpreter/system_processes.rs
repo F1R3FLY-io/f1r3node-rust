@@ -18,6 +18,7 @@ use models::rhoapi::g_unforgeable::UnfInstance::GPrivateBody;
 use models::rhoapi::{Bundle, ETuple, Expr, GPrivate, GUnforgeable, ListParWithRandom, Par, Var};
 use models::rust::casper::protocol::casper_message;
 use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::identifier;
 use models::rust::rholang::implicits::single_expr;
 use models::rust::utils::{new_gbool_par, new_gbytearray_par, new_gsys_auth_token_par};
 use prost::Message;
@@ -818,7 +819,7 @@ impl BlockData {
         BlockData {
             time_stamp: template.header.timestamp,
             block_number: template.body.state.block_number,
-            sender: PublicKey::from_bytes(&template.sender),
+            sender: identifier::validator_public_key(&template.sender),
             seq_num: template.seq_num,
         }
     }

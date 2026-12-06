@@ -32,7 +32,7 @@ impl FinalizedBondCache {
         validator: Option<&ValidatorIdentity>,
     ) -> Result<Self, CasperError> {
         let dag = storage.get_representation()?;
-        let validator = validator.map(|id| id.public_key.bytes.clone());
+        let validator = validator.map(|id| id.validator_id());
         let bonded = Self::read(&dag, validator.as_ref())?;
         Ok(Self {
             validator,

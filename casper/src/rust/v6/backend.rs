@@ -1,6 +1,6 @@
 use async_trait::async_trait;
-use crypto::rust::public_key::PublicKey;
 use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::identifier;
 use rholang::rust::interpreter::system_processes::BlockData;
 
 use super::body::StateHash;
@@ -48,7 +48,7 @@ pub(super) fn block_data(block: &BlockMessage) -> BlockData {
     BlockData {
         time_stamp: block.header.timestamp,
         block_number: block.body.state.block_number,
-        sender: PublicKey::from_bytes(&block.sender),
+        sender: identifier::validator_public_key(&block.sender),
         seq_num: block.seq_num,
     }
 }
@@ -56,7 +56,7 @@ pub(super) fn block_data(block: &BlockMessage) -> BlockData {
 pub(super) fn close_block(block: &BlockMessage) -> SystemDeployEnum {
     SystemDeployEnum::Close(CloseBlockDeploy {
         initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
-            PublicKey::from_bytes(&block.sender),
+            identifier::validator_public_key(&block.sender),
             block.seq_num,
         ),
     })
@@ -124,7 +124,7 @@ mod tests {
         assert_eq!(
             seed(&block),
             system_deploy_util::generate_close_deploy_random_seed_from_pk(
-                PublicKey::from_bytes(&block.sender),
+                identifier::validator_public_key(&block.sender),
                 7,
             )
         );

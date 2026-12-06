@@ -340,7 +340,7 @@ pub async fn check(
     snapshot: &CasperSnapshot,
     validator_identity: &ValidatorIdentity,
 ) -> Result<CheckProposeConstraintsResult, CasperError> {
-    let validator = validator_identity.public_key.bytes.clone();
+    let validator = validator_identity.validator_id();
     let main_parent_opt = snapshot.parents.first();
     let shard_conf = &snapshot.on_chain_state.shard_conf;
     let synchrony_constraint_threshold = shard_conf.synchrony_constraint_threshold as f64;

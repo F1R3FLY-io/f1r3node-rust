@@ -414,7 +414,7 @@ async fn do_heartbeat_check(
                 .state
                 .bonds
                 .iter()
-                .any(|bond| bond.validator == validator_identity.public_key.bytes)
+                .any(|bond| bond.validator == validator_identity.validator_id())
         })
         .unwrap_or(false);
 

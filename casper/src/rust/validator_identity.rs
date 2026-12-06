@@ -5,6 +5,7 @@ use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::registry;
 use models::casper::Signature;
 use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::identifier::{self, ValidatorId};
 
 use super::util::proto_util;
 
@@ -27,13 +28,15 @@ impl ValidatorIdentity {
         }
     }
 
+    pub fn validator_id(&self) -> ValidatorId { identifier::validator_id(&self.public_key) }
+
     pub fn signature(&self, data: &[u8]) -> Signature {
         let signature = registry::algorithm(&self.signature_algorithm)
             .expect("Failed to apply signature algorithm")
             .sign_with_private_key(data, &self.private_key);
 
         Signature {
-            public_key: self.public_key.bytes.clone(),
+            public_key: self.validator_id(),
             algorithm: self.signature_algorithm.clone(),
             sig: signature.into(),
         }
@@ -42,7 +45,7 @@ impl ValidatorIdentity {
     pub fn sign_block(&self, block: &BlockMessage) -> BlockMessage {
         let mut new_block = block.clone();
         new_block.sig_algorithm = self.signature_algorithm.clone();
-        new_block.sender = self.public_key.bytes.clone();
+        new_block.sender = self.validator_id();
         new_block
             .justifications
             .sort_by(|a, b| a.validator.cmp(&b.validator));
@@ -69,7 +72,7 @@ impl ValidatorIdentity {
     ) -> BlockMessage {
         let mut new_block = block.clone();
         new_block.sig_algorithm = self.signature_algorithm.clone();
-        new_block.sender = self.public_key.bytes.clone();
+        new_block.sender = self.validator_id();
         new_block
             .justifications
             .sort_by(|a, b| a.validator.cmp(&b.validator));

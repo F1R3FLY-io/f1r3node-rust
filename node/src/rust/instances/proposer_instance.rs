@@ -186,7 +186,7 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposerInstance<T> {
                     }
 
                     let mut proposer_guard = proposer_clone.lock().await;
-                    let validator_public_key = proposer_guard.validator.public_key.bytes.clone();
+                    let validator_public_key = proposer_guard.validator.validator_id();
                     // Await propose directly to avoid canceling in-flight block creation/replay
                     // through timeout-driven future drops.
                     let res = proposer_guard.propose(casper.clone(), is_async).await;

@@ -324,7 +324,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                         }
                     };
                     if let Some(id) = self.casper.get_validator() {
-                        if checked.block().sender == id.public_key.bytes {
+                        if checked.block().sender == id.validator_id() {
                             tracing::warn!(
                                 "There is another node {} proposing using the same private key as you. Or did you restart your node?",
                                 peer

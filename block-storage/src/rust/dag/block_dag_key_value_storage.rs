@@ -64,7 +64,7 @@ use super::deploy_lifecycle_types::{
 
 pub const V6_EXECUTOR_STATE_DB: &str = "v6-executor-state";
 
-pub type DeployId = shared::rust::ByteString;
+pub use models::rust::identifier::DeployId;
 
 pub struct DagResidentCounts {
     pub blocks: usize,

@@ -9,6 +9,7 @@ pub mod deploy_request;
 pub mod deploy_seed;
 pub mod deploy_window;
 pub mod host_work;
+pub mod identifier;
 pub mod normalizer_env;
 pub mod par_ext;
 pub mod par_map;

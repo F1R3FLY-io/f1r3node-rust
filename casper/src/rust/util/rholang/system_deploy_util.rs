@@ -6,6 +6,7 @@ use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::DeployData;
+use models::rust::identifier;
 use models::rust::validator::Validator;
 
 use super::tools::Tools;
@@ -55,7 +56,7 @@ pub fn generate_close_deploy_random_seed_from_validator(
 }
 
 pub fn generate_close_deploy_random_seed_from_pk(pk: PublicKey, seq_num: i32) -> Blake2b512Random {
-    let sender = pk.bytes;
+    let sender = identifier::validator_id(&pk);
     generate_close_deploy_random_seed_from_validator(sender, seq_num)
 }
 

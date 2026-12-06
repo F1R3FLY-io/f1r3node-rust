@@ -16,6 +16,7 @@ use crate::casper::system_deploy_data_proto::SystemDeploy;
 use crate::casper::*;
 use crate::rhoapi::PCost;
 use crate::rust::casper::pretty_printer::PrettyPrinter;
+use crate::rust::identifier::ValidatorId;
 
 // TODO: Use type ByteString from models crate
 type ByteString = prost::bytes::Bytes;
@@ -1158,7 +1159,7 @@ impl Body {
 )]
 pub struct Justification {
     #[serde(with = "shared::rust::serde_bytes")]
-    pub validator: ByteString,
+    pub validator: ValidatorId,
     #[serde(with = "shared::rust::serde_bytes")]
     pub latest_block_hash: ByteString,
 }
@@ -1972,7 +1973,7 @@ impl CommEvent {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bond {
-    pub validator: ByteString,
+    pub validator: ValidatorId,
     pub stake: TokenAmount,
 }
 

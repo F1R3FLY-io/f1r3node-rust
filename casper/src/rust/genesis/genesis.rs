@@ -9,6 +9,7 @@ use models::rust::block::state_hash::StateHash;
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, Body, Bond, DeployData, F1r3flyState, ProcessedDeploy,
 };
+use models::rust::identifier;
 use prost::bytes::Bytes;
 use rholang::rust::interpreter::merging::mergeable_tags;
 use rspace_plus_plus::rspace::merger::merging_logic::MergeType;
@@ -413,7 +414,7 @@ impl Genesis {
         bonds
             .into_iter()
             .map(|(pk, stake)| Bond {
-                validator: pk.bytes.into(),
+                validator: identifier::validator_id(&pk),
                 stake,
             })
             .collect()
