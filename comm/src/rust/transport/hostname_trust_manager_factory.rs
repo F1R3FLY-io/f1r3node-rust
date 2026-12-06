@@ -1020,6 +1020,190 @@ mod tests {
         Ok(client_group)
     }
 
+    fn earlier_release_client_config(cert_pem: &str, key_pem: &str) -> rustls::ClientConfig {
+        let mut config = rustls::ClientConfig::builder_with_provider(
+            rustls::crypto::ring::default_provider().into(),
+        )
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(
+            HostnameTrustManagerFactory::instance().create_trust_manager(),
+        )
+        .with_client_auth_cert(
+            vec![HostnameTrustManagerFactory::parse_pem_certificate(cert_pem).unwrap()],
+            HostnameTrustManagerFactory::parse_pem_private_key(key_pem).unwrap(),
+        )
+        .unwrap();
+        config.alpn_protocols = vec![b"h2".to_vec()];
+        config
+    }
+
+    fn earlier_release_server_config(cert_pem: &str, key_pem: &str) -> rustls::ServerConfig {
+        let mut config = rustls::ServerConfig::builder_with_provider(
+            rustls::crypto::ring::default_provider().into(),
+        )
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_client_cert_verifier(
+            HostnameTrustManagerFactory::instance().create_client_cert_verifier(),
+        )
+        .with_single_cert(
+            vec![HostnameTrustManagerFactory::parse_pem_certificate(cert_pem).unwrap()],
+            HostnameTrustManagerFactory::parse_pem_private_key(key_pem).unwrap(),
+        )
+        .unwrap();
+        config.alpn_protocols = vec![b"h2".to_vec()];
+        config
+    }
+
+    async fn handshake(
+        client_config: rustls::ClientConfig,
+        server_config: rustls::ServerConfig,
+        server_cert: &str,
+    ) -> Result<(rustls::NamedGroup, rustls::CipherSuite), String> {
+        let server_der = HostnameTrustManagerFactory::parse_pem_certificate(server_cert).unwrap();
+        let server_address = HostnameTrustManager::new()
+            .check_client_trusted(&server_der, "RSA")
+            .unwrap();
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let (client_result, server_result) = tokio::join!(
+            tokio_rustls::TlsConnector::from(Arc::new(client_config))
+                .connect(ServerName::try_from(server_address).unwrap(), client_io),
+            tokio_rustls::TlsAcceptor::from(Arc::new(server_config)).accept(server_io)
+        );
+        let client = client_result.map_err(|error| error.to_string())?;
+        let server = server_result.map_err(|error| error.to_string())?;
+        let group = client
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .unwrap()
+            .name();
+        assert_eq!(
+            group,
+            server
+                .get_ref()
+                .1
+                .negotiated_key_exchange_group()
+                .unwrap()
+                .name()
+        );
+        let suite = client.get_ref().1.negotiated_cipher_suite().unwrap().suite();
+        assert_eq!(
+            suite,
+            server.get_ref().1.negotiated_cipher_suite().unwrap().suite()
+        );
+        Ok((group, suite))
+    }
+
+    async fn earlier_release_as_client(
+        server_profile: &TransportProfile,
+    ) -> Result<(rustls::NamedGroup, rustls::CipherSuite), String> {
+        let (client_cert, client_key) = generated_pem_pair();
+        let (server_cert, server_key) = generated_pem_pair();
+        handshake(
+            earlier_release_client_config(&client_cert, &client_key),
+            HostnameTrustManagerFactory::server_config_with_profile(
+                &server_cert,
+                &server_key,
+                server_profile,
+            )
+            .unwrap(),
+            &server_cert,
+        )
+        .await
+    }
+
+    async fn earlier_release_as_server(
+        client_profile: &TransportProfile,
+    ) -> Result<(rustls::NamedGroup, rustls::CipherSuite), String> {
+        let (client_cert, client_key) = generated_pem_pair();
+        let (server_cert, server_key) = generated_pem_pair();
+        handshake(
+            HostnameTrustManagerFactory::client_config_with_profile(
+                &client_cert,
+                &client_key,
+                client_profile,
+            )
+            .unwrap(),
+            earlier_release_server_config(&server_cert, &server_key),
+            &server_cert,
+        )
+        .await
+    }
+
+    #[test]
+    fn the_classical_profile_offers_what_the_earlier_release_offered() {
+        let earlier = rustls::crypto::ring::default_provider();
+        let classical = tls_provider::crypto_provider(&TransportProfile::CLASSICAL);
+        let groups = |provider: &rustls::crypto::CryptoProvider| -> Vec<rustls::NamedGroup> {
+            provider.kx_groups.iter().map(|group| group.name()).collect()
+        };
+        let tls13_suites = |provider: &rustls::crypto::CryptoProvider| -> Vec<rustls::CipherSuite> {
+            provider
+                .cipher_suites
+                .iter()
+                .filter(|suite| suite.tls13().is_some())
+                .map(|suite| suite.suite())
+                .collect()
+        };
+        assert_eq!(groups(&classical), groups(&earlier));
+        assert_eq!(tls13_suites(&classical), tls13_suites(&earlier));
+    }
+
+    #[tokio::test]
+    async fn the_earlier_release_connects_to_the_default_profile_in_both_directions() {
+        let expected = Ok((
+            rustls::NamedGroup::X25519,
+            rustls::CipherSuite::TLS13_AES_256_GCM_SHA384,
+        ));
+        assert_eq!(
+            earlier_release_as_client(&TransportProfile::TRANSITIONAL).await,
+            expected
+        );
+        assert_eq!(
+            earlier_release_as_server(&TransportProfile::TRANSITIONAL).await,
+            expected
+        );
+    }
+
+    #[tokio::test]
+    async fn the_earlier_release_connects_to_the_classical_profile_in_both_directions() {
+        assert_eq!(
+            earlier_release_as_client(&TransportProfile::CLASSICAL)
+                .await
+                .map(|(group, _)| group),
+            Ok(rustls::NamedGroup::X25519)
+        );
+        assert_eq!(
+            earlier_release_as_server(&TransportProfile::CLASSICAL)
+                .await
+                .map(|(group, _)| group),
+            Ok(rustls::NamedGroup::X25519)
+        );
+    }
+
+    #[tokio::test]
+    async fn every_strict_profile_refuses_the_earlier_release_in_both_directions() {
+        for profile in [
+            TransportProfile::POST_QUANTUM,
+            TransportProfile::CNSA2,
+            TransportProfile::HYBRID,
+        ] {
+            assert!(
+                earlier_release_as_client(&profile).await.is_err(),
+                "{} accepted an earlier client",
+                profile.name
+            );
+            assert!(
+                earlier_release_as_server(&profile).await.is_err(),
+                "{} connected to an earlier server",
+                profile.name
+            );
+        }
+    }
+
     #[tokio::test]
     async fn two_transitional_nodes_negotiate_ml_kem_1024() {
         assert_eq!(

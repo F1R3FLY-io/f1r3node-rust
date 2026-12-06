@@ -49,6 +49,7 @@ metrics = { workspace = true }
 [dev-dependencies]
 comm = { path = ".", features = ["test-utils"] }
 paste = "1.0"
+rustls = { version = "0.23", features = ["aws_lc_rs", "ring"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
