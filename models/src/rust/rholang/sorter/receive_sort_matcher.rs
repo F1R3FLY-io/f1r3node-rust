@@ -1,5 +1,6 @@
 // See models/src/main/scala/coop/rchain/models/rholang/sorter/ReceiveSortMatcher.scala
 
+use super::cost_accounting_sorter::sort_signature;
 use super::par_sort_matcher::ParSortMatcher;
 use super::score_tree::{Score, ScoreAtom, ScoredTerm, Tree};
 use super::sortable::Sortable;
@@ -38,18 +39,21 @@ impl ReceiveSortMatcher {
             },
         };
 
+        let sorted_signature = bind.cost_signature.as_ref().map(sort_signature);
         ScoredTerm {
             term: ReceiveBind {
                 patterns: pattern_terms,
                 source: Some(sorted_channel.term),
                 remainder: bind.remainder.clone(),
                 free_count: bind.free_count,
+                cost_signature: sorted_signature.as_ref().map(|s| s.term.clone()),
             },
             score: Tree::Node(
                 vec![sorted_channel.score]
                     .into_iter()
                     .chain(pattern_scores)
                     .chain(vec![sorted_remainder.score].into_iter())
+                    .chain(sorted_signature.map(|s| s.score))
                     .collect(),
             ),
         }

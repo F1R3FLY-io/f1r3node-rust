@@ -362,3 +362,23 @@ async fn finalization_does_not_pass_a_block_above_the_effective_anchor_whose_bod
         lfb.body.state.block_number
     );
 }
+
+#[tokio::test]
+async fn finalization_does_not_pass_a_directly_finalized_block_above_the_effective_anchor_whose_body_is_not_held(
+) {
+    let (node, chain) = unfinalized_standalone_chain().await;
+    let candidate = chain.last().expect("chain tip");
+    assert!(
+        node.block_store
+            .remove_if_matches(candidate)
+            .expect("block store delete"),
+        "the directly finalized block keeps its metadata but loses its body"
+    );
+
+    let lfb = node.casper.finalize().await.expect("finalizer cycle");
+    assert!(
+        lfb.body.state.block_number < candidate.body.state.block_number,
+        "the LFB stays below a directly finalized block whose body is missing above the anchor, got height {}",
+        lfb.body.state.block_number
+    );
+}

@@ -271,10 +271,10 @@ async fn slash_for_equivocator_survives_multi_parent_merge() {
         "merge_block parents must include block_2"
     );
 
-    // Post-merge bonds: equivocator must be at the bond floor
-    // (<=1; tests currently use floor 0). Catches a regression where
-    // the slash effect failed to land in canonical state through the
-    // multi-parent merge.
+    // Post-merge bonds: equivocator must be at the bond floor. A slashed
+    // validator may be removed from the effective bonds map, which is stake 0.
+    // Catches a regression where the slash effect failed to land in canonical
+    // state through the multi-parent merge.
     let post_merge_bonds = nodes[1]
         .runtime_manager
         .compute_bonds(&casper::rust::util::proto_util::post_state_hash(
@@ -286,7 +286,7 @@ async fn slash_for_equivocator_survives_multi_parent_merge() {
         .iter()
         .find(|b| b.validator == equivocator_pk.bytes)
         .map(|b| b.stake.clone())
-        .expect("equivocator must still appear in bonds map");
+        .unwrap_or_else(shared::rust::token_amount::TokenAmount::zero);
     assert!(
         equivocator_stake <= 1.into(),
         "post-merge equivocator stake must be at the bond floor (<=1); got {}",
@@ -475,7 +475,7 @@ async fn slash_survives_merge_with_pre_slash_sibling() {
         .iter()
         .find(|b| b.validator == equivocator)
         .map(|b| b.stake.clone())
-        .expect("equivocator must still appear in bonds map");
+        .unwrap_or_else(shared::rust::token_amount::TokenAmount::zero);
     assert!(
         equivocator_stake <= 1.into(),
         "post-merge equivocator stake must be at the bond floor (<=1) even when a \
@@ -805,8 +805,8 @@ async fn a_slash_lost_to_the_merge_is_issued_again_by_the_merge_proposer() {
         .await
         .expect("post-state bonds");
     assert_eq!(
-        stake(&post_state_bonds),
-        Some(shared::rust::token_amount::TokenAmount::zero()),
+        stake(&post_state_bonds).unwrap_or_else(shared::rust::token_amount::TokenAmount::zero),
+        shared::rust::token_amount::TokenAmount::zero(),
         "a block whose own slash succeeded leaves the offender at stake 0"
     );
 }
@@ -887,11 +887,12 @@ async fn a_slashed_validator_stays_out_of_the_floor_committee_after_an_epoch_cha
         .compute_bonds(&epoch_state)
         .await
         .expect("bonds after the epoch change");
+    assert!(!bonds.is_empty(), "the epoch change keeps the bonds");
     assert!(
         bonds
             .iter()
-            .any(|bond| bond.validator == equivocator && bond.stake == 0.into()),
-        "the equivocator's bond stays 0 after the epoch change"
+            .all(|bond| bond.validator != equivocator || bond.stake == 0.into()),
+        "the equivocator has no bond above 0 after the epoch change"
     );
     let committee_after = floor_committee(runtime_manager, &epoch_state)
         .await
