@@ -251,7 +251,7 @@ pub fn registered_kind_aliases() -> impl Iterator<Item = (SystemChannel, SpaceFa
         let factory = family.factory();
         family.aliases().iter().map(move |alias| {
             let channel = SystemChannel {
-                urn: *alias,
+                urn: alias,
                 op: factory.op,
                 arity: factory.arity,
             };

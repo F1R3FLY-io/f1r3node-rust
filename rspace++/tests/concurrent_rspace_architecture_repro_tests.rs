@@ -57,9 +57,11 @@ fn concurrent_rspace_architecture_repro_ispace_mutations_must_use_shared_access(
 #[test]
 fn concurrent_rspace_architecture_repro_play_candidate_order_is_devs_random_shuffle() {
     let produce = source("src/rspace/rspace/ops_produce.rs");
+    let order = source("src/rspace/candidate_order.rs");
 
     assert!(
-        produce.contains("indexed_vec.shuffle(&mut rand::rng());"),
+        produce.contains("crate::rspace::candidate_order::shuffle_with_index(t)") &&
+            order.contains("indexed_vec.shuffle(&mut rand::rng());"),
         "play no longer shuffles its candidates at random as dev does (DR-129)"
     );
 }
