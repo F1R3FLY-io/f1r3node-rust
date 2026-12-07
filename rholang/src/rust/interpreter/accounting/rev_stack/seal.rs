@@ -204,23 +204,15 @@ pub use crate::rust::interpreter::accounting::membrane::{Funding, MembraneMeter}
 tokio::task_local! {
     static SEAL: Option<SealRecord>;
     static FUNDING: Option<Arc<MembraneMeter>>;
-    static TABLE: Arc<SealTable>;
+    static TABLE: Option<Arc<SealTable>>;
 }
 
-fn table() -> Option<Arc<SealTable>> { TABLE.try_with(Arc::clone).ok() }
+fn table() -> Option<Arc<SealTable>> { TABLE.try_with(Clone::clone).ok().flatten() }
 
-async fn tabled<F: Future>(table: Arc<SealTable>, future: F) -> F::Output {
-    TABLE.scope(table, future).await
-}
-
+// A plain scope, not an async block: an async block that awaits the future it
+// captured holds that future twice, which would double every spawned task.
 fn keep_table<F: Future>(future: F) -> impl Future<Output = F::Output> {
-    let table = table();
-    async move {
-        match table {
-            Some(table) => TABLE.scope(table, future).await,
-            None => future.await,
-        }
-    }
+    TABLE.scope(table(), future)
 }
 
 /// The owners a continuation body names and the owner of its own seal,
@@ -346,7 +338,10 @@ pub(crate) async fn funded_by<F: Future>(
     future: F,
 ) -> F::Output {
     FUNDING
-        .scope(meter, tabled(Arc::new(SealTable::default()), future))
+        .scope(
+            meter,
+            TABLE.scope(Some(Arc::new(SealTable::default())), future),
+        )
         .await
 }
 
@@ -728,6 +723,33 @@ mod tests {
         assert!(
             !Arc::ptr_eq(&bare.0, &outside.0),
             "without a table nothing is shared"
+        );
+    }
+
+    #[tokio::test]
+    async fn carrying_the_table_to_a_task_does_not_copy_the_tasks_future() {
+        use crate::rust::interpreter::accounting::membrane::inherit_firing;
+        async fn work(payload: [u8; 4096]) -> u8 {
+            tokio::task::yield_now().await;
+            payload[0]
+        }
+        let bare = std::mem::size_of_val(&work([0; 4096]));
+        let funded = std::mem::size_of_val(&FUNDING.scope(meter(), work([0; 4096])));
+        let kept = std::mem::size_of_val(&keep_funding(work([0; 4096])));
+        assert!(funded >= bare);
+        assert!(
+            kept <= funded + 64,
+            "the table grew a {funded}-byte funded future to {kept}"
+        );
+        // `inherit` as it was before the table, against `inherit` with it.
+        let before = std::mem::size_of_val(&SEAL.scope(
+            current(),
+            FUNDING.scope(meter(), inherit_firing(work([0; 4096]))),
+        ));
+        let inherited = std::mem::size_of_val(&inherit(work([0; 4096])));
+        assert!(
+            inherited <= before + 64,
+            "the table grew a {before}-byte inherited future to {inherited}"
         );
     }
 
