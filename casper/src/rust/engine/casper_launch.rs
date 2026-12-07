@@ -593,6 +593,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             let runtime_manager = self.runtime_manager.clone();
             let estimator = self.estimator.clone();
             let heartbeat_signal_ref = self.heartbeat_signal_ref.clone();
+            let state_items_tx = self.state_items_tx.clone();
 
             async move {
                 if let Err(e) = GenesisCeremonyMaster::waiting_for_approved_block_loop(
@@ -613,6 +614,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
                     validator_id,
                     disable_state_exporter,
                     heartbeat_signal_ref,
+                    state_items_tx,
                 )
                 .await
                 {

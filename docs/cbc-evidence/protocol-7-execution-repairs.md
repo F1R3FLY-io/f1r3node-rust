@@ -70,6 +70,17 @@ All 118 block-ingest unit tests pass, including the missing-root decision,
 conflicting-root rejection, legacy corruption guard, storage failures and
 bounded fetch/retry regressions. Fresh network verification remains separate.
 
+The genesis ceremony now passes the existing state-response channel into the
+running engine, as the other startup paths do. The bootstrap previously passed
+`None`, so it discarded responses to its own runtime state requests. In the
+2026-12-07 live run it served a requested root at 15:19:16 UTC, but the fetch
+expired at 15:21:06 UTC. This delayed bootstrap progress and prevented a late
+validator from catching up. The transition regression checks that the requester
+receives state responses after the ceremony. The change preserves peer checks, request bounds, timeouts,
+execution rules and finality. All 35 focused startup, running-engine and
+state-recovery integration tests pass, including the ceremony transition and
+rejection of state chunks from an unsolicited peer.
+
 ## Verification
 
 The tests use the default Cargo feature set and the existing build cache.
