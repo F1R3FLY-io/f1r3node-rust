@@ -7,8 +7,8 @@ use parking_lot::Mutex;
 /// A least-recently-used cache holding at most `capacity` entries.
 ///
 /// Entries and their recency order live under one lock, and every operation
-/// takes it once and calls nothing else while holding it. Values are shared
-/// through `Arc`, so a hit clones a pointer under the lock and the caller
+/// takes it once. Values are shared through `Arc`, so a hit clones a
+/// pointer under the lock and the caller
 /// clones the value, if it needs to, after the lock is released.
 pub struct BoundedCache<K, V> {
     entries: Mutex<LruCache<K, Arc<V>>>,
@@ -24,6 +24,18 @@ impl<K: Eq + Hash, V> BoundedCache<K, V> {
 
     /// Returns the entry and marks it most recently used.
     pub fn get(&self, key: &K) -> Option<Arc<V>> { self.entries.lock().get(key).cloned() }
+
+    /// Runs the constructor under the lock so concurrent inserts share a value.
+    pub(crate) fn get_or_insert_with(&self, key: &K, make: impl FnOnce() -> V) -> Arc<V>
+    where K: Clone {
+        let mut entries = self.entries.lock();
+        if let Some(value) = entries.get(key) {
+            return value.clone();
+        }
+        let value = Arc::new(make());
+        entries.insert(key.clone(), value.clone());
+        value
+    }
 
     /// Inserts the entry as most recently used, evicting the least recently
     /// used one when the cache is full.

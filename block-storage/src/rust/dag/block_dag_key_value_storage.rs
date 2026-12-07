@@ -1066,15 +1066,6 @@ impl KeyValueDagRepresentation {
             .then_some((self.view_sequence, self.pruning_cutoff))
     }
 
-    pub fn is_dag_ancestor_with_proven_prefix(
-        &self,
-        ancestor: &BlockHash,
-        descendant: &BlockHash,
-        is_proven: impl FnMut(&BlockHash) -> bool,
-    ) -> Result<bool, KvStoreError> {
-        self.walk_dag_ancestry(&NoopWork, ancestor, descendant, is_proven)
-    }
-
     pub fn main_parent_chain_metered<W: WorkMeter>(
         &self,
         meter: &W,
@@ -1144,22 +1135,11 @@ impl KeyValueDagRepresentation {
         ancestor: &BlockHash,
         descendant: &BlockHash,
     ) -> Result<bool, KvStoreError> {
-        self.walk_dag_ancestry(meter, ancestor, descendant, |_| false)
-    }
-
-    fn walk_dag_ancestry<W: WorkMeter>(
-        &self,
-        meter: &W,
-        ancestor: &BlockHash,
-        descendant: &BlockHash,
-        mut is_proven: impl FnMut(&BlockHash) -> bool,
-    ) -> Result<bool, KvStoreError> {
         if ancestor == descendant {
             return Ok(true);
         }
 
         let stop_height = self.block_number_unsafe(ancestor)?;
-        let mut single_path = true;
         let mut visited: HashSet<BlockHash> = HashSet::new();
         let mut queue: VecDeque<BlockHash> = VecDeque::new();
         meter.allocate(2, 128)?;
@@ -1174,12 +1154,7 @@ impl KeyValueDagRepresentation {
             if self.block_number_unsafe(&current)? <= stop_height {
                 continue;
             }
-            let parents = self.lookup_unsafe_metered(meter, &current)?.parents;
-            if single_path && is_proven(&current) {
-                return Ok(true);
-            }
-            single_path &= parents.len() == 1;
-            for parent in parents {
+            for parent in self.lookup_unsafe_metered(meter, &current)?.parents {
                 meter.step(WorkKind::Traversal)?;
                 meter.allocate(2, 128)?;
                 if visited.insert(parent.clone()) {
@@ -1797,10 +1772,9 @@ impl BlockDagKeyValueStorage {
         self.persistence.as_ref().map(|p| p.gc.clone())
     }
 
-    /// Evict DAG metadata below `cutoff`. Called by block-store GC so
-    /// walks cannot descend into pruned bodies. Also persists the new
-    /// anchor via the GC store, so the cutoff survives restart and is
-    /// re-applied by `open_windowed`.
+    /// Explicitly evict metadata below `cutoff` and persist the anchor
+    /// used when reopening the metadata window. Body GC advances its
+    /// own anchor without applying this in-memory metadata cutoff.
     pub fn advance_pruning_cutoff(&self, cutoff: i64) -> Result<(), KvStoreError> {
         let _lock_guard = self.timed_write("advance_pruning_cutoff");
         self.block_metadata_index

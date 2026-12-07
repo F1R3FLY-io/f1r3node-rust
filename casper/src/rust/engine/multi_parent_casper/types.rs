@@ -59,7 +59,23 @@ pub struct CommitteeExitProof {
     pub floor_number: i64,
 }
 
-pub type ParentCoverageProofs = BoundedCache<(BlockHash, BlockHash, i64), u64>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CoverageEvidence {
+    /// Ordered traversal reached the ancestor, but other branches may be missing.
+    Exact,
+    /// Every visited branch has metadata down to the ancestor's height.
+    HeldCone,
+    /// The cone is held and contains the ancestor.
+    CoveredCone,
+}
+
+pub struct ParentCoverageProof {
+    pub position: (u64, i64),
+    pub evidence: CoverageEvidence,
+}
+
+pub type ParentCoverageProofs =
+    BoundedCache<BlockHash, BoundedCache<BlockHash, ParentCoverageProof>>;
 
 pub struct MultiParentCasperImpl {
     pub observer: Arc<std::sync::OnceLock<crate::rust::soak_observer::ObserverBinding>>,
@@ -141,5 +157,5 @@ pub struct MultiParentCasperImpl {
 
 impl MultiParentCasperImpl {
     pub const MAX_JUDGED_TWINS: usize = 1024;
-    pub const MAX_PARENT_COVERAGE_PROOFS: usize = 1024;
+    pub const MAX_PARENT_COVERAGE_ANCESTORS: usize = 32;
 }
