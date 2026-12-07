@@ -68,7 +68,7 @@ Figure 1 shows the creation of a space and one handle call, from the send of the
 
 ## 2. System processes
 
-The node installs the system processes of Tables 2, 2a, 2b and 2c (`reified/system_processes.rs:113-204`).
+The node installs the system processes of Tables 2, 2a, 2b and 2c (`reified/system_processes.rs:124-224`).
 Each one listens on an [op channel](glossary.md#op-channel) $`[\mathtt{0xE0}, \mathit{op}]`$ and has the body reference $`200 + \mathit{op}`$.
 The URN map binds each URN to the write bundle of its op channel. So a program can call each process, but it cannot receive on its channel.
 
@@ -116,7 +116,7 @@ Three rules hold for every process of Table 2 and Table 2a:
 A URN that names no family has no binding.
 A program that names such a URN fails with the baseline error `No value set for <urn>`, before any space operation.
 
-*Table 2c. The processes of the VectorDB family (`reified/system_channels.rs:420-478`).*
+*Table 2c. The processes of the VectorDB family (`reified/system_channels.rs:420-481`).*
 
 | URN | Op channel | Arity | Body reference | Call | Reply |
 |---|---|---|---|---|---|
@@ -131,7 +131,7 @@ A persistent send to `embed` or `ann` passes A21.
 Base rule P2 of the recorded external services fails it at its fire with `SystemProcessShapeError` ([decision 106](decision-register.md#decision-106)).
 A failure reply of `embed` or `ann` is the base reply `[false, code, message]`, with the code `EXT_BAD_ARG`, `EXT_FAILED` or `EXT_OUTPUT_TOO_LARGE` ([decision 105](decision-register.md#decision-105)).
 
-*Table 2b. The internal processes of P8 (`reified/system_channels.rs:545-569`).*
+*Table 2b. The internal processes of P8 (`reified/system_channels.rs:548-572`).*
 
 | URN | Op channel | Arity | Body reference | Call | Reply |
 |---|---|---|---|---|---|
@@ -171,7 +171,7 @@ The constructor must be the canonical sequence $`[q?]\,[\mathrm{FREE}?]\,[\mathr
 
 ### 3.2 The gates
 
-The factory checks the constructor with nine gates, in the order of Table 3 (`spaces/factory/constructor.rs:74-123`).
+The factory checks the constructor with nine gates, in the order of Table 3 (`spaces/factory/constructor.rs:74-124`).
 The gates have the numbers of rule FA-6 of the [specification](specification.md#15-families).
 The first gate that fails aborts the deploy with its code, and the later gates do not run.
 
@@ -249,7 +249,7 @@ So a program that binds the URN `rho:reified:internal:handleOp` gains no capabil
 
 ### 4.3 The steps of a call
 
-`HANDLE_OP` processes a call `(this, message)` in this order (`reified/handle.rs:226-375`):
+`HANDLE_OP` processes a call `(this, message)` in this order (`reified/handle.rs:227-376`):
 
 1. When `this` is not a bare handle id, the process drops the call.
 2. The process reads the config record in a read-only space job, which commits nothing. A missing record aborts with `DanglingHandle`, also when the message is malformed.
@@ -270,7 +270,7 @@ So a program that binds the URN `rho:reified:internal:handleOp` gains no capabil
 - The second element is not exactly one string.
 - The first element is not a reply name, by the name rule below.
 
-**The name rule.** A value is a reply name when it is exactly one unforgeable name, or exactly one bundle with the write flag (`reified/handle.rs:187-196`).
+**The name rule.** A value is a reply name when it is exactly one unforgeable name, or exactly one bundle with the write flag (`reified/handle.rs:188-197`).
 A typed reply goes only to a reply name, so the process never sends a reply on a forged channel.
 A dropped message changes no space, but the COMMs of the forwarder and of `HANDLE_OP` stay in the log with their charges.
 
@@ -331,7 +331,7 @@ new factory(`rho:space:hashmap:bag`), out in {
 | `produce` | `h!(ret, "produce", ch, msg)` | 2 | `persistent`: a Boolean, `false` when absent, and the send params of the discipline | `Nil`, after the operation | One produce on the collection of `ch` |
 | `consume` | `h!(ret, "consume", pairs, arrow, body)` | 3 | None | `Nil`, after the operation | One consume on the collection of the channel of one pair, or one join over the collections of two or more pairs |
 
-**`gensym`.** The method runs one allocation job with the random state and the cost authority of the call (`reified/handle.rs:348-375`).
+**`gensym`.** The method runs one allocation job with the random state and the cost authority of the call (`reified/handle.rs:349-376`).
 An Array or a Vector space gives its next index name $`N(\mathit{sid} \Vert \mathrm{u64\_be}(i))`$ ([specification AL-2](specification.md#24-the-allocator-of-array-and-vector-spaces)).
 Every other store answers `Baseline`, and the method gives the random-tail name of the store.
 
@@ -346,7 +346,7 @@ A discipline can add derived entries to the reply ([specification RG-4](specific
 The VectorDB discipline adds the entry `"mirror"` for a space with a mirror, and no other built-in discipline adds an entry.
 
 **`produce`.** The method removes `persistent` and passes the other named params to the agent of the space, which checks their values before the bump.
-The method runs one collection operation on the space of the handle, as a send does (`reified/handle.rs:406-445`).
+The method runs one collection operation on the space of the handle, as a send does (`reified/handle.rs:407-446`).
 The key of `ch` names the collection by rule HM-1 of the specification, also when `ch` is a name of another space.
 The record gets the elements of the list `msg` as its payload, and the random state and the cost authority of the call.
 
@@ -360,7 +360,7 @@ So the reply and the fired bodies are parallel processes, as in the equivalent R
 So a wrapper agent can forward the calls of its translations to a native space.
 The call is `h!(ret, "consume", pairs, arrow, body)`, where `body` is the body capability.
 `pairs` is the list $`[(m_0, c_0), \ldots, (m_{n-1}, c_{n-1})]`$ of the matcher capability and the channel of each bind.
-The method makes these checks in this order (`reified/handle.rs:447-580`):
+The method makes these checks in this order (`reified/handle.rs:448-581`):
 
 1. The arrow is `"<-"`, `"<="`, or `"<<-"` (`InvalidArrow`).
 2. `pairs` is a non-empty list of tuples with two elements, and `body` is a body id of KIND B, bare or under one bundle (`BadArgument`).
@@ -425,7 +425,7 @@ For this reason, the code builds each reply value in canonical form, with the bi
 
 A typed reply is the reply of a call with a protocol error ([decision 34](decision-register.md#decision-34), item A23).
 The call does not abort, and the deploy continues.
-The reply is one datum, the tuple of three elements that `typed_error` builds (`reified/handle.rs:199-209`):
+The reply is one datum, the tuple of three elements that `typed_error` builds (`reified/handle.rs:200-210`):
 
 ```text
 ("rho:space:error", code, detail)
@@ -462,7 +462,7 @@ The values of the detail keys have these meanings:
 - `"param"` is the unknown key exactly as the call gave it.
 - `"index"` is the position of the first foreign matcher in `pairs`, from 0.
 
-*Table 7. The values of `"argument"` in a `BadArgument` reply (`reified/handle.rs:406-632`).*
+*Table 7. The values of `"argument"` in a `BadArgument` reply (`reified/handle.rs:407-633`).*
 
 | `"argument"` | Method | Trigger |
 |---|---|---|
@@ -489,7 +489,7 @@ A typed reply never changes a space: a `produce` call with a typed reply stores 
 
 ## 8. getSpaceAgent
 
-The call `getSpaceAgent!(ret, s)` gives the factory capability of the family of the space `s` (`reified/system_processes.rs:313-350`).
+The call `getSpaceAgent!(ret, s)` gives the factory capability of the family of the space `s` (`reified/system_processes.rs:422-459`).
 The process classifies `s` with the five rules of `classify_space_ref` (`reified/scope.rs:134-173`):
 
 1. The empty `Par` gives the typed reply `EmptySpaceRef`.
@@ -527,7 +527,7 @@ new HMB(`rho:space:HashMapBagSpace`), bag(`rho:space:hashmap:bag`),
 ## 9. assertEqual
 
 The call `assertEqual!(ret, a, b)` has the arity 3 ([decision 33](decision-register.md#decision-33)).
-It replies `true` when the sorted forms of `a` and `b` are equal, and `false` in every other case (`reified/system_processes.rs:379-393`).
+It replies `true` when the sorted forms of `a` and `b` are equal, and `false` in every other case (`reified/system_processes.rs:488-502`).
 The sort is the one of `ParSortMatcher`, so the order of parallel processes, of map entries, and of set elements does not count.
 The order of list elements and of tuple elements counts.
 

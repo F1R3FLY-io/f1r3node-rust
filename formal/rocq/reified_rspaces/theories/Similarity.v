@@ -90,7 +90,7 @@
                              within: by the signs, and otherwise by the
                              squares, with N = ‖q‖²·‖e‖² from Query::new at
                              tensor/exact.rs:148-163)
-   cosine_le                 tensor/exact.rs:428-445 (the cosine arm of
+   cosine_le                 tensor/exact.rs:428-446 (the cosine arm of
                              better, COSINE-BETTER: a pair is cosine_le
                              exactly when better is not Greater)
    euclidean_within          tensor/exact.rs:496-503 (the euclidean arm of

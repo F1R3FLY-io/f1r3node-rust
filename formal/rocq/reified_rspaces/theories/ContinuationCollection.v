@@ -22,7 +22,7 @@
    - Code: rholang/src/rust/interpreter/spaces/disciplines/scan.rs of the BAG
      batch of P5 wave W2, and the substrate rspace++/src/rspace/
      space_store_handle.rs. The line numbers below are the line numbers of
-     that batch.
+     commit c99568756.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
@@ -39,11 +39,11 @@
    park                     space_store_handle.rs put_continuation: no
                             insert when a waiter with the same identity is
                             parked (F14)
-   fits, offer_choice       scan.rs:420-450 (first_admitting_waiter: the
-                            pattern copy and the metered match of each
+   fits, offer_choice       scan.rs:704-744 (first_admitting_waiter: the
+                            pattern copy and the spatial match of each
                             tested waiter, the guard of a waiter that
                             binds, and the next waiter on a refusal)
-   candidates               scan.rs:334-386 (Scan: every waiter in
+   candidates               scan.rs:505-587 (Scan: every waiter in
                             canonical order) and generic.rs offer_head
                             with Cx::head_waiter (Head: the head waiter
                             only, decision 11)

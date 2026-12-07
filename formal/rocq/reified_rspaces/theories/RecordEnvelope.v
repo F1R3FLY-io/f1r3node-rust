@@ -28,12 +28,12 @@
      record.rs), and plan decision 38 (the lanes of a priority queue).
      Headline 11: the joins plan (.reified-rspaces-work/p5/joins-plan.md),
      sections 2.2 and 8.3 (the version 2 record of a join waiter).
-   - Code: the P4 commit of this repository, with the PQ slots of the PQ
-     batch of wave W2 of P5. The line numbers below are the line numbers
-     after the PQ batch, which moved the P4 lines of record.rs by 14. The
-     rows of headline 11 cite the version 2 items of record.rs in the
-     working tree of the P5c step S1 (not yet committed when this model
-     was written). The alignment pass of P5c confirms them.
+   - Code: the tree of commit c99568756, with the PQ slots of the PQ
+     batch of wave W2 of P5. The PQ batch moved the P4 lines of record.rs
+     by 14. The line numbers below are the line numbers of commit
+     c99568756. The rows of headline 11 cite the version 2 items of
+     record.rs. When this model was written, these items were in the
+     working tree of the P5c step S1. The alignment pass of P5c confirms them.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
@@ -63,14 +63,14 @@
    priority_slot,           spaces/record.rs:615-620, 624-629
    level_of_slot            (priority_slot, level_of_slot)
    pq_datum_envelope,       spaces/record.rs:634-641, 646-660, 665-678,
-   wrap_pq_datum,           770-786 (pq_datum_envelope, wrap_pq_datum,
+   wrap_pq_datum,           694-710 (pq_datum_envelope, wrap_pq_datum,
    pq_datum_slots,          pq_datum_slots, unwrap_pq_datum)
    unwrap_pq_datum
    pq_policy,               spaces/record.rs:716-729, 735-762 (pq_policy,
    level_of_policy          level_of_policy)
    pq_continuation_envelope,
    wrap_pq_continuation,    spaces/record.rs:766-773, 778-799,
-   pq_continuation_parts,   880-897, 921-937
+   pq_continuation_parts,   804-821, 845-861
    unwrap_pq_continuation   (pq_continuation_envelope, wrap_pq_continuation,
                             pq_continuation_parts, unwrap_pq_continuation)
    into_continuation        spaces/record.rs:572-605 (into_continuation, the
@@ -123,14 +123,14 @@
    - α maps Par::default() to PNil and every other Par to POther with an
      injective code and its flag.
    α is injective. The Rust Par equality ignores only locally_free
-   (models/src/lib.rs:210-225), and the decoders ignore locally_free, so the
+   (models/src/lib.rs:244-260), and the decoders ignore locally_free, so the
    model has no locally_free.
    - A ListParWithRandom is its pars, its random state and two opaque codes
      for the cost authority and the cost stack. A TaggedContinuation is its
      ParBody (an optional body and a random state), a ScalaBodyRef, or no
      body, with an optional guard and an opaque cost authority.
    - An ord is a Z. The code stores an i64. The counters stop at i64::MAX
-     with CounterOverflow (spaces/counter.rs:188, 221), so every stored
+     with CounterOverflow (spaces/counter.rs:167, 358), so every stored
      ord is a natural number below 2^63.
    - A bind index is a nat. The code stores a usize and writes it as a
      GInt (join_slot_par). A valid slot list has its indices below its
@@ -808,7 +808,7 @@ Qed.
 
 (* map_par: one map whose entries ParMap::create_from_vec sorts by key. The
    keys are strings. The flags of the map and the Par are the disjunction
-   of the key and value flags (par_map.rs:67-70). A string key has the flag
+   of the key and value flags (par_map.rs:51-54). A string key has the flag
    false. *)
 Definition map_par (kvs : entries) : rpar :=
   let sorted := sort_entries kvs in

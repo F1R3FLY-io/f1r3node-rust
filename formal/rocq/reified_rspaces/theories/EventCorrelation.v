@@ -49,18 +49,18 @@
    design v2). Changed by decision 89 (DR-131): H27 is disabled, because
    no view load is metered.
 
-   Code base: the campaign tree after the merge of feature/cost-accounted-rho
-   at 4d67b5ccc. Every host file that this header cites with a line range
-   equals that file at 4d67b5ccc, except the Reified hooks that footprint
-   policy p4 approves. Before the merge, the code base was HEAD 6f7a80da3
-   (e748426 for the cited host files).
+   Code base: the tree of commit c99568756. Each Rust line range of this
+   file names lines of that tree, except the ranges of
+   deterministic_reduction.rs, a file of the base 4d67b5ccc. The campaign
+   merged feature/cost-accounted-rho at 4d67b5ccc. Before that merge, the
+   code base was HEAD 6f7a80da3 (e748426 for the cited host files).
    The P1 files space_store_handle.rs, rspace/space_play.rs and
    replay_rspace/space_replay.rs are new. This header cites their items by
    name, because their line numbers change often. Decision 36 changes
    TxnCore::verify, StagedConsumeFire and the replay commit of a fire
    (ReplayBackend::produce_fire and consume_observed). The rows of decision
-   45 also cite lines. These lines are those of the tree of decision 45:
-   HEAD bc7783417 with the Rule E change of the substrate and the agent.
+   45 also cite lines of commit c99568756. Decision 45 made the Rule E
+   change of the substrate and the agent on HEAD bc7783417.
    Design: p1-design-report §1.3-§1.4 (staging rules), §2.1-§2.4 (host call
    order and replay pairing), §5(a). Plan decision 19 (D1-D7). Fix rules
    FR-1 to FR-9 (prompts/p1-fix-rules.md), which close the defects D1-D8 of
@@ -79,57 +79,57 @@
    rs/space_store_handle.rs as ssh)
    ─────────────────────────────────────────────────────────────────────────
    produce_id, consume_id    rs/trace/event.rs:155-166, 221-236 (create)
-   pid_leb, comm_sort        rs/trace/event.rs:57-65 (COMM produce sort)
-   mk_comm                   rs/trace/event.rs:37-78 (COMM::new)
+   pid_leb, comm_sort        rs/trace/event.rs:53-61 (COMM produce sort)
+   mk_comm                   rs/trace/event.rs:33-74 (COMM::new)
    counters_of               rs/rspace/trace_log.rs:69-86 (produce_counters),
-                             rs/replay_rspace.rs:808-824
-   play_counters_closure     rs/rspace/ops_produce.rs:185-191
+                             rs/replay_rspace.rs:686-702
+   play_counters_closure     rs/rspace/ops_produce.rs:521-530
    incr, bump                rs/rspace/trace_log.rs:158-172 (log_produce
-                             counter), rs/replay_rspace.rs:1579-1585
-   rollback, unbump          rs/replay_rspace.rs:1488-1501, 1146-1148
-   Store                     rs/hot_store.rs:202-349 (HotStore view with
+                             counter), rs/replay_rspace.rs:1485-1491
+   rollback, unbump          rs/replay_rspace.rs:1493-1506, 1151-1153
+   Store                     rs/hot_store.rs:217-251 (HotStore view with
                              history read-through)
-   put_datum                 rs/hot_store.rs:879-897
-   host_remove_datum         rs/hot_store.rs:912-945
-   put_continuation,         rs/hot_store.rs:720-783, 1315-1317
+   put_datum                 rs/hot_store.rs:684-702
+   host_remove_datum         rs/hot_store.rs:704-737
+   put_continuation,         rs/hot_store.rs:546-609, 1044-1046
      wk_ident
-   host_remove_continuation  rs/hot_store.rs:818-861
-   put_join, remove_join     rs/hot_store.rs:1029-1052, 1069-1113
-   store_waiting_continuation rs/rspace/ops_consume.rs:179-190,
-                             rs/replay_rspace.rs:1651-1667
-   host_rm_loop              rs/rspace/ops_produce.rs:228-248,
-                             rs/replay_rspace.rs:1798-1818
-   host_spd_loop             rs/rspace/ops_consume.rs:192-202,
-                             rs/replay_rspace.rs:1686-1696
-   hkey, sort_desc           rs/rspace/ops_produce.rs:233-234,
+   host_remove_continuation  rs/hot_store.rs:616-659
+   put_join, remove_join     rs/hot_store.rs:771-794, 811-855
+   store_waiting_continuation rs/rspace/ops_consume.rs:217-225,
+                             rs/replay_rspace.rs:1558-1574
+   host_rm_loop              rs/rspace/ops_produce.rs:562-586,
+                             rs/replay_rspace.rs:1704-1724
+   host_spd_loop             rs/rspace/ops_consume.rs:308-324,
+                             rs/replay_rspace.rs:1592-1602
+   hkey, sort_desc           rs/rspace/ops_produce.rs:572-573,
                              rs/rspace/ops_consume.rs:317-318,
-                             rs/replay_rspace.rs:1687-1688, 1803-1804
+                             rs/replay_rspace.rs:1593-1594, 1709-1710
                              (stable sort_by_key(Reverse(datum_index)))
-   host_prelude              rs/rspace/accounting.rs:20-87,
-                             rs/rspace/ops_produce.rs:32-78,
-                             rs/rspace/ops_consume.rs:31-81,
-                             rs/replay_rspace.rs:835-904, 1133-1192,
+   host_prelude              rs/rspace/accounting.rs:39-152,
+                             rs/rspace/ops_produce.rs:45-95,
+                             rs/rspace/ops_consume.rs:37-87,
+                             rs/replay_rspace.rs:714-791, 1019-1089,
                              rholang/src/rust/interpreter/reduce.rs:1087-1092,
-                             1229-1234 (register_introduction_authority)
+                             1229-1234 (register_introduction)
    host_play_produce         rs/rspace/ops_produce.rs:45-162, 237-299
    host_play_consume         rs/rspace/ops_consume.rs:37-192
-   host_replay_produce       rs/replay_rspace.rs:1014-1159, 1255-1317
-   host_replay_consume       rs/replay_rspace.rs:836-1067
-   Ev, Obs                   rs/trace/event.rs:16-26 (Event, IOEvent),
-                             rs/rspace_interface.rs:42-122 (observer)
-   IOKey, Bindings, unbind   rs/replay_rspace.rs:71, 1498-1526
-                             (remove_bindings_for), rs/internal.rs:116-164
-   bound                     rs/replay_rspace.rs:1026-1033, 1396-1401 (assert)
-   rig                       rs/replay_rspace.rs:480-540 (the binding loop
-                             at 398-446)
+   host_replay_produce       rs/replay_rspace.rs:1019-1164, 1260-1322
+   host_replay_consume       rs/replay_rspace.rs:714-953
+   Ev, Obs                   rs/trace/event.rs:12-22 (Event, IOEvent),
+                             rs/rspace_interface.rs:40-164 (observer)
+   IOKey, Bindings, unbind   rs/replay_rspace.rs:68, 1404-1432
+                             (remove_bindings_for), rs/internal.rs:110-158
+   bound                     rs/replay_rspace.rs:912-919, 1293-1298 (assert)
+   rig                       rs/replay_rspace.rs:412-472 (the binding loop
+                             at 420-468)
    View, vdata .. vcount     design §1.3 (TxnView overlay, κ_v = κ_host + δ),
                              ssh TxnView
    stage, pfire_ok, ...      design §1.4 rules 1-4, ssh TxnCore::stage_produce
                              and TxnCore::stage_consume
    verify, trigger_key       ssh TxnCore::verify and binding_multiplicity
                              (FR-3): only the trigger key, as host replay
-                             looks it up (rs/replay_rspace.rs:830-838 for a
-                             consume, 1095-1103 for a produce)
+                             looks it up (rs/replay_rspace.rs:835-843 for a
+                             consume, 1100-1108 for a produce)
    available                 ssh SpaceTxn::recorded_comms (FR-3: the trigger
                              key of the queried source)
    stage_without_trigger_    ssh TxnCore::verify (decision 36: an unpaired
@@ -154,9 +154,9 @@
      dir_always_none         production RhoCommObserver gives no directive
                              for a space operation (H19 covers one)
    replay_reproduces_play_   play keeps the log of a failed deploy and
-     run, replay_sim_gen     reverts it (casper/src/rust/rholang/runtime.rs:934-958).
+     run, replay_sim_gen     reverts it (casper/src/rust/rholang/runtime.rs:602-628).
                              Replay compares the status, then the cost
-                             (casper/src/rust/rholang/replay_runtime.rs:581-594)
+                             (casper/src/rust/rholang/replay_runtime.rs:556-569)
    space_prelude, commit_*   design §2.1 (play) and §2.2 (replay) tables,
                              ssh commit_operation and commit_staged
    space_pf_loop,            design §2.1 row 6 (record removal by equality).
@@ -164,17 +164,17 @@
      vpf_loop, vcf_loop      so a peek fire removes its stored
                              non-persistent records. Each commit of a fire
                              calls remove_matched_datum_and_join
-                             (rs/rspace/space_play.rs:150,
-                             rs/replay_rspace/space_replay.rs:300) or
+                             (rs/rspace/ops_produce.rs:333,
+                             rs/replay_rspace/space_replay.rs:284) or
                              store_persistent_data
-                             (rs/rspace/space_play.rs:208,
-                             rs/replay_rspace/space_replay.rs:442). ssh
-                             removed_records (rs/space_store_handle.rs:1595)
+                             (rs/rspace/ops_consume.rs:249,
+                             rs/replay_rspace/space_replay.rs:419). ssh
+                             removed_records (rs/space_store_handle.rs:1645)
                              stages the same records
    backend                   design §2.3 (ReportingRspace delegates)
    sub_order, sched_part     base 4d67b5ccc (decision 90 removed it): rholang/src/
                              rust/interpreter/deterministic_reduction.rs, lines 84-135,
-                             rs/operation_context.rs:177-214, ssh sub_order
+                             rs/operation_context.rs:180-217, ssh sub_order
    covered                   ssh check_event_correlation (FR-7: it runs in
                              every build profile. FR-7': it reads the staged
                              effects of one operation)
@@ -191,19 +191,19 @@
    op_groups, access,        ssh TxnCore::admit_group, read_continuations,
      session                 read_joins (TxnView::load_joins checks each
                              returned group), stage_produce, stage_consume
-   CKey, touch, stage_keys   rs/hot_store.rs:671-718 (get_continuations
-                             caches the history value), 805-817
-                             (get_data), 927-955 (get_joins), ssh
+   CKey, touch, stage_keys   rs/hot_store.rs:497-544 (get_continuations
+                             caches the history value), 663-675
+                             (get_data), 741-769 (get_joins), ssh
                              TxnView::load_data, load_continuations,
                              load_joins
-   leaf_at, ck_actions       rs/hot_store.rs:1127-1182 (changes)
-   hkey                      rs/history/history_repository_impl.rs:307-349
+   leaf_at, ck_actions       rs/hot_store.rs:857-912 (changes)
+   hkey                      rs/history/history_repository_impl.rs:399-441
                              (transform: hash, hash_from_vec), rs/hashing/
                              stable_hash_provider.rs (hash_from_hashes sorts
                              the channel hashes)
-   checkpoint, dup_free      rs/history/history_repository_impl.rs:467-490
+   checkpoint, dup_free      rs/history/history_repository_impl.rs:569-592
                              (checkpoint), rs/history/instances/
-                             radix_history.rs:100-105 (process rejects two
+                             radix_history.rs:61-72 (process rejects two
                              actions on one key)
    txn_lifecycle, aborts     ssh SpaceStoreHandle::begin, HostTxn::commit,
                              TxnRegistration (drop), commit_staged
@@ -224,27 +224,27 @@
    sid, view_get, overlay,   ssh channel_key, group_identity, the TxnView
      installed_by_sid        maps keyed by Blake2b256Hash, and the installed
                              set of TxnCore (FR-2)
-   peeks_ok                  ssh check_peeks (rs/space_store_handle.rs:1524):
+   peeks_ok                  ssh check_peeks (rs/space_store_handle.rs:1588):
                              no peeks, or every bind peeks, else
                              MixedArrowJoin. Decision 45: it only checks the
                              peek set (peek_retention is disabled)
    vpf_effects, vcf_effects, FR-10 and decision 45: ssh TxnCore::stage_produce
-     commit_play_produce,    (rs/space_store_handle.rs:2405),
-     commit_replay_produce,  apply_fire_to_view (rs/space_store_handle.rs:2559)
+     commit_play_produce,    (rs/space_store_handle.rs:3189),
+     commit_replay_produce,  apply_fire_to_view (rs/space_store_handle.rs:2077)
      commit_play_consume,    and TxnCore::stage_consume
-     commit_replay_consume   (rs/space_store_handle.rs:2620), PlayBackend::
+     commit_replay_consume   (rs/space_store_handle.rs:3353), PlayBackend::
                              produce_fire and consume_observed
                              (rs/rspace/space_play.rs:401 and 486), and
                              ReplayBackend::produce_fire and consume_observed
-                             (rs/replay_rspace/space_replay.rs:226 and 341).
+                             (rs/replay_rspace/space_replay.rs:226 and 332).
                              A fire never stores its incoming datum, and a
                              peek fire removes the records of any fire
    fire_stores_no_datum,     FR-10 after decision 45 (design report §C.10):
      fire_view_removes       a fire removes exactly what the host removes,
                              and it never stores a datum
-   wrap_flags,               ssh fired_receipt (rs/space_store_handle.rs:3206)
+   wrap_flags,               ssh fired_receipt (rs/space_store_handle.rs:4109)
      fired_receipt           keeps the flags of wrap_result
-                             (rs/rspace/ops_consume.rs:204-229). It fails
+                             (rs/rspace/ops_consume.rs:252-277). It fails
                              with Inconsistent when the results do not line
                              up with the candidates. wrap_result gives one
                              result per candidate, and the model maps each
@@ -254,38 +254,38 @@
                              with the same Produce::create identity
                              (decision 30)
    restore_of,               decision 45: receive_head
-     restores_after          (rholang/src/rust/interpreter/spaces/generic.rs:3675)
+     restores_after          (rholang/src/rust/interpreter/spaces/generic.rs:3479)
                              copies the head record when a peek fires on a
                              non-persistent record
-                             (rholang/src/rust/interpreter/spaces/generic.rs:1765).
+                             (rholang/src/rust/interpreter/spaces/generic.rs:3535).
                              restore_peeked and Cx::restore
-                             (rholang/src/rust/interpreter/spaces/generic.rs:1808
-                             and 1164) stage a Store of that record with
+                             (rholang/src/rust/interpreter/spaces/generic.rs:3583
+                             and 2400) stage a Store of that record with
                              persist = false right after the fire. The model
                              does not include the record authority that the
                              re-store registers (Introduction::for_record,
-                             rholang/src/rust/interpreter/spaces/record.rs:2149)
+                             rholang/src/rust/interpreter/spaces/record.rs:1524)
    host_produce_peeks,       produce_peeks
-     head_reproduces,        (rholang/src/rust/interpreter/reduce.rs:986-1021)
+     head_reproduces,        (rholang/src/rust/interpreter/reduce.rs:1616-1678)
      restore_reproduces      produces the removed value of each result whose
                              persist flag is false, not persistent. The
                              reducer calls it after a consume with a peek
-                             fires (rholang/src/rust/interpreter/reduce.rs:914-941),
+                             fires (rholang/src/rust/interpreter/reduce.rs:1528-1566),
                              after a non-persistent produce fires a peek
-                             waiter (rholang/src/rust/interpreter/reduce.rs:789-816)
+                             waiter (rholang/src/rust/interpreter/reduce.rs:1382-1420)
                              and after a persistent produce
-                             (rholang/src/rust/interpreter/reduce.rs:781-786).
-                             rs/util.rs:57-70 and rs/rspace/ops_consume.rs:204-229
+                             (rholang/src/rust/interpreter/reduce.rs:1374-1379).
+                             rs/util.rs:57-70 and rs/rspace/ops_consume.rs:252-277
                              give the data_list tuples, and
-                             rs/space_matcher.rs:72-90 gives removed_datum
+                             rs/space_matcher.rs:452-470 gives removed_datum
    stored_sources,           Produce::create (rs/trace/event.rs:155-166)
      restore_same_identity   hashes the channel, the data and the persist
                              flag. ssh stage_produce gives a staged produce
-                             that identity (rs/space_store_handle.rs:2422). So
+                             that identity (rs/space_store_handle.rs:3209). So
                              a re-store of the bytes of a record has the
                              identity of the source produce of the record
    restore_store_staged,     a re-store is a staged Store. put_datum inserts
-     restores_stage,         at index 0 (rs/hot_store.rs:879-897), so the
+     restores_stage,         at index 0 (rs/hot_store.rs:684-702), so the
      peek_restore_keeps_data record moves to the front, and each data list
                              keeps its multiset (design report §C.7)
    peek_restores_sim         the transaction of a peek with its re-stores
@@ -323,7 +323,7 @@
      patterns, the continuation, the persist flag and the peeks.
    - The observer is deterministic. Its decision is a function of the full
      history of its calls. before_observe is a fallible call at the position
-     of register_introduction_authority.
+     of the register_introduction call of the reducer.
    - A Produce identity stands for the Produce hash. Produce metadata
      (is_deterministic, output_value, failed) is not modeled.
    - The store is a set of total functions: the hot store view with history
@@ -382,7 +382,7 @@
      operation of the transaction (reoffers): a produce with the same
      channel, value and persist flag. So the re-offer has the produce
      identity, the observer calls and the counter step of HEAD's re-produce
-     (reduce.rs:986-1021). The re-offer fires the next waiter or stores the
+     (reduce.rs:1616-1678). The re-offer fires the next waiter or stores the
      datum. When the fired waiter is persistent, it stays at the head, and
      the P4 plan re-issues the datum in a new transaction (p4-design-report
      A10, a divergent pair). The model does not include the authority value
@@ -912,7 +912,7 @@ Variable produce_id : Chan -> Val -> bool -> PId.
 Variable consume_id : list Chan -> list Pat -> Kont -> bool -> CId.
 
 (* The comparison that COMM::new uses to sort the produce identities
-   (event.rs:60-65).  Any comparison function is allowed. *)
+   (event.rs:56-61).  Any comparison function is allowed. *)
 Variable pid_leb : PId -> PId -> bool.
 
 (* ── Records ─────────────────────────────────────────────────────────── *)
@@ -1011,7 +1011,7 @@ Inductive Fx :=
 | FxPutJoin (c : Chan) (g : list Chan)
 | FxRemoveJoin (c : Chan) (g : list Chan).
 
-(* ── Replay bindings (replay_rspace.rs:71, 480-540, 1498-1526) ─────────── *)
+(* ── Replay bindings (replay_rspace.rs:68, 412-472, 1404-1432) ─────────── *)
 
 Inductive IOKey := KConsume (c : CId) | KProduce (p : PId).
 
@@ -1090,8 +1090,8 @@ Definition upd_joins (S : Store) (c : Chan) (l : list (list Chan)) : Store :=
 Definition upd_count (S : Store) (k : PId -> nat) : Store :=
   mkStore (s_data S) (s_conts S) (s_joins S) k.
 
-(* ── Counters (trace_log.rs:69-86, 158-172 and replay_rspace.rs:808-834,
-      1579-1600) ────────────────────────────────────────────────────────── *)
+(* ── Counters (trace_log.rs:69-86, 158-172 and replay_rspace.rs:686-712,
+      1485-1506) ────────────────────────────────────────────────────────── *)
 
 Definition pid_eqb (a b : PId) : bool := if pid_eq_dec a b then true else false.
 
@@ -1107,17 +1107,17 @@ Definition bump (S : Store) (src : PId) (persist : bool) : Store :=
 Definition unbump (S : Store) (src : PId) (persist : bool) : Store :=
   upd_count S (rollback (s_count S) src persist).
 
-(* produce_counters (trace_log.rs:69-86 and replay_rspace.rs:808-824). *)
+(* produce_counters (trace_log.rs:69-86 and replay_rspace.rs:686-702). *)
 Definition counters_of (k : PId -> nat) (ps : list PId) : list (PId * nat) :=
   map (fun p => (p, k p)) ps.
 
-(* The play produce closure (ops_produce.rs:185-191). *)
+(* The play produce closure (ops_produce.rs:521-530). *)
 Definition play_counters_closure (k : PId -> nat) (src : PId) (persist : bool)
     (ps : list PId) : list (PId * nat) :=
   map (fun p => (p, k p + (if negb persist && existsb (pid_eqb src) ps && pid_eqb p src
                            then 1 else 0))) ps.
 
-(* ── COMM::new (event.rs:37-78) ───────────────────────────────────────── *)
+(* ── COMM::new (event.rs:33-74) ───────────────────────────────────────── *)
 
 Fixpoint pins (x : PId) (l : list PId) : list PId :=
   match l with
@@ -1140,7 +1140,7 @@ Definition comm_data (cands : list Cand) : list (Val * bool) :=
 
 (* ── Hot-store primitives (hot_store.rs) ──────────────────────────────── *)
 
-(* The continuation dedup identity (hot_store.rs:1315-1317). *)
+(* The continuation dedup identity (hot_store.rs:1044-1046). *)
 Definition wk_ident (w : WK) : list Pat * Kont * bool * list nat :=
   (w_pats w, w_kont w, w_persist w, w_peeks w).
 
@@ -1154,11 +1154,11 @@ Defined.
 Definition ident_eqb (w1 w2 : WK) : bool :=
   if ident_eq_dec (wk_ident w1) (wk_ident w2) then true else false.
 
-(* put_datum inserts at index 0 (hot_store.rs:879-897). *)
+(* put_datum inserts at index 0 (hot_store.rs:684-702). *)
 Definition put_datum (S : Store) (c : Chan) (d : Datum) : Store * list Fx :=
   (upd_data S c (d :: s_data S c), [FxPutDatum c d]).
 
-(* Host remove_datum by index (hot_store.rs:912-945). None is the
+(* Host remove_datum by index (hot_store.rs:704-737). None is the
    out-of-bounds error. *)
 Definition host_remove_datum (S : Store) (c : Chan) (i : nat) : option (Store * list Fx) :=
   match nth_error (s_data S c) i with
@@ -1173,13 +1173,13 @@ Definition space_remove_datum (S : Store) (c : Chan) (d : Datum) : Store * list 
   else (S, []).
 
 (* put_continuation: insert at index 0 unless the identity is present
-   (hot_store.rs:720-783). *)
+   (hot_store.rs:546-609). *)
 Definition put_continuation (S : Store) (g : list Chan) (w : WK) : Store * list Fx :=
   if existsb (ident_eqb w) (s_conts S g)
   then (S, [])
   else (upd_conts S g (w :: s_conts S g), [FxPutCont g w]).
 
-(* Host remove_continuation by index (hot_store.rs:818-861), for channels
+(* Host remove_continuation by index (hot_store.rs:616-659), for channels
    without an installed continuation. *)
 Definition host_remove_continuation (S : Store) (g : list Chan) (i : nat) : Store * list Fx :=
   match nth_error (s_conts S g) i with
@@ -1192,14 +1192,14 @@ Definition space_remove_continuation (S : Store) (g : list Chan) (w : WK) : Stor
   then (upd_conts S g (remove_first wk_eq_dec w (s_conts S g)), [FxRemoveCont g w])
   else (S, []).
 
-(* put_join inserts at index 0 only if absent (hot_store.rs:1029-1052). *)
+(* put_join inserts at index 0 only if absent (hot_store.rs:771-794). *)
 Definition put_join (S : Store) (c : Chan) (g : list Chan) : Store * list Fx :=
   if in_dec lc_eq_dec g (s_joins S c)
   then (S, [])
   else (upd_joins S c (g :: s_joins S c), [FxPutJoin c g]).
 
 (* remove_join removes only if the continuation list of the join is empty
-   (hot_store.rs:1069-1113). *)
+   (hot_store.rs:811-855). *)
 Definition remove_join (S : Store) (c : Chan) (g : list Chan) : Store * list Fx :=
   match s_conts S g with
   | [] =>
@@ -1217,8 +1217,8 @@ Fixpoint put_joins (S : Store) (cs : list Chan) (g : list Chan) : Store * list F
       let p2 := put_joins (fst p1) rest g in (fst p2, snd p1 ++ snd p2)
   end.
 
-(* store_waiting_continuation (ops_consume.rs:179-190 and
-   replay_rspace.rs:1651-1667). *)
+(* store_waiting_continuation (ops_consume.rs:217-225 and
+   replay_rspace.rs:1558-1574). *)
 Definition store_waiting_continuation (S : Store) (chs : list Chan) (w : WK) : Store * list Fx :=
   let p1 := put_continuation S chs w in
   let p2 := put_joins (fst p1) chs chs in (fst p2, snd p1 ++ snd p2).
@@ -1245,8 +1245,8 @@ Definition removable (cd : Cand) : bool :=
 Definition hkey (cd : Cand) : nat := if cd_incoming cd then 0 else S (cd_hidx cd).
 Definition vkey (cd : Cand) : nat := if cd_incoming cd then 0 else S (cd_vidx cd).
 
-(* Host remove_matched_datum_and_join (ops_produce.rs:228-248 and
-   replay_rspace.rs:1798-1818). On a remove_datum error, the loop continues
+(* Host remove_matched_datum_and_join (ops_produce.rs:562-586 and
+   replay_rspace.rs:1704-1724). On a remove_datum error, the loop continues
    and skips remove_join. *)
 Fixpoint host_rm_loop (S : Store) (chs : list Chan) (cs : list Cand) : Store * list Fx :=
   match cs with
@@ -1262,8 +1262,8 @@ Fixpoint host_rm_loop (S : Store) (chs : list Chan) (cs : list Cand) : Store * l
       let p2 := host_rm_loop (fst p1) chs rest in (fst p2, snd p1 ++ snd p2)
   end.
 
-(* Host store_persistent_data (ops_consume.rs:192-202 and
-   replay_rspace.rs:1686-1696). The loop ignores errors. *)
+(* Host store_persistent_data (ops_consume.rs:308-324 and
+   replay_rspace.rs:1592-1602). The loop ignores errors. *)
 Fixpoint host_spd_loop (S : Store) (cs : list Cand) : Store * list Fx :=
   match cs with
   | [] => (S, [])
@@ -1321,9 +1321,9 @@ Record Res := mkRes {
 
 Inductive Pre := PreStop (obs : list Obs) (st : Status) | PreGo (obs : list Obs).
 
-(* Host call prefix (accounting.rs:20-31, ops_produce.rs:54-92,
-   ops_consume.rs:45-81 and replay_rspace.rs:850-904, 1144-1192). The first
-   call is the register_introduction_authority call of the reducer
+(* Host call prefix (accounting.rs:39-50, ops_produce.rs:57-95,
+   ops_consume.rs:54-87 and replay_rspace.rs:729-791, 1030-1089). The first
+   call is the register_introduction call of the reducer
    (reduce.rs:1087-1092, 1229-1234). The substrate calls before_observe at the
    same position. *)
 Definition host_prelude (m : Mode) (H : list Obs) (s : Src) (start observe : Obs) : Pre :=
@@ -1423,8 +1423,8 @@ Definition host_play_consume (H : list Obs) (S : Store) (rd : Bindings)
       end
   end.
 
-(* Replay produce: replay_rspace.rs:1014-1159 and 1255-1317.  The assert!
-   at 1288 is StPanic. *)
+(* Replay produce: replay_rspace.rs:1019-1164 and 1260-1322.  The assert!
+   at 1293 is StPanic. *)
 Definition host_replay_produce (H : list Obs) (S : Store) (rd : Bindings)
     (ch : Chan) (v : Val) (persist : bool) (out : POut) : Res :=
   let src := produce_id ch v persist in
@@ -1451,7 +1451,7 @@ Definition host_replay_produce (H : list Obs) (S : Store) (rd : Bindings)
       end
   end.
 
-(* Replay consume: replay_rspace.rs:836-1067. *)
+(* Replay consume: replay_rspace.rs:714-953. *)
 Definition host_replay_consume (H : list Obs) (S : Store) (rd : Bindings)
     (chs : list Chan) (pats : list Pat) (k : Kont) (persist : bool) (peeks : list nat)
     (out : COut) : Res :=
@@ -1654,7 +1654,7 @@ Definition available (rd : Bindings) (paired : list Comm) (k : IOKey) (cm : Comm
 (* Verify (design §2.4, FR-3): TxnCore::verify looks up only the trigger
    key [k] of the fire. [k] is KProduce source for a produce-side fire and
    KConsume source for a consume-side fire, exactly as host replay does
-   (replay_rspace.rs:830-838, 1095-1103). The COMM pairs while an unpaired
+   (replay_rspace.rs:835-843, 1100-1108). The COMM pairs while an unpaired
    recorded copy remains under [k]: paired < count / binding_multiplicity.
    The normalization by the multiplicity makes the rule sound: a key that
    occurs [mult k cm] times in the COMM carries [mult k cm] bindings per
@@ -3397,7 +3397,7 @@ Definition reoffer_due (op : Op) : bool :=
 (* [next] re-offers the datum of [op]: a produce with the same channel,
    value and persist flag. So it has the Produce::create identity, the
    trigger key and the counter step of HEAD's re-produce
-   (reduce.rs:982-1017). Its outcome is the agent's decision: it fires the
+   (reduce.rs:1616-1678). Its outcome is the agent's decision: it fires the
    next waiter or stores the datum. *)
 Definition reoffer_of (op next : Op) : Prop :=
   match op, next with
@@ -3449,8 +3449,8 @@ Qed.
 
 (* FR-10: staging accepts the re-offer, a second produce with the same
    identity in the transaction. The accounting layer also accepts a second
-   registration of an identity with an equal authority
-   (accounting/mod.rs:1041-1046). Each produce steps the counter of the
+   registration of an identity with an equal authority and agreeing measurements
+   (register_introduction, accounting/mod.rs:736-743). Each produce steps the counter of the
    identity by one, as log_produce does for HEAD's produce and re-produce.
    With no next waiter, the re-offer stores the datum at the head of the
    list of its channel. *)
@@ -3488,12 +3488,12 @@ Definition retained_result (retain : bool) (cd : Cand) : bool := retain && negb 
 (* Disabled by decision 45 (Rule E): the receipt keeps the host flag of each result and rewrites none.
 (* ssh fired_receipt: the receipt reports a retained result as persistent,
    because the store keeps its record. Every other result keeps the flag of
-   its record, as wrap_result reports it (rs/rspace/ops_consume.rs:204-229). *)
+   its record, as wrap_result reports it (rs/rspace/ops_consume.rs:252-277). *)
 Definition receipt_persistent (retain : bool) (cd : Cand) : bool :=
   retained_result retain cd || d_persist (cd_rec cd).
 *)
 
-(* wrap_result (rs/rspace/ops_consume.rs:204-229, rs/util.rs:57-70) gives one
+(* wrap_result (rs/rspace/ops_consume.rs:252-277, rs/util.rs:57-70) gives one
    result for each candidate. The persist flag of a result is the persist
    flag of its record (persistent = datum.persist): the stored record, or
    the incoming datum of a produce-side fire. *)
@@ -3586,15 +3586,15 @@ Qed.
 
 (* head_reproduces lists the channel and the value of each produce that HEAD
    re-produces after a fire whose waiter peeks. The function produce_peeks
-   (rholang/src/rust/interpreter/reduce.rs:986-1021) takes each result of
+   (rholang/src/rust/interpreter/reduce.rs:1616-1678) takes each result of
    wrap_result whose persist flag is false (rs/util.rs:57-70, wrap_flags).
-   It re-produces the removed value of that result (rs/space_matcher.rs:72-90)
+   It re-produces the removed value of that result (rs/space_matcher.rs:452-470)
    on its channel, as a non-persistent produce. The reducer calls
    produce_peeks after a non-persistent produce fires a peek waiter
-   (rholang/src/rust/interpreter/reduce.rs:789-816) and after a consume with
-   a peek fires (rholang/src/rust/interpreter/reduce.rs:914-941). After a
+   (rholang/src/rust/interpreter/reduce.rs:1382-1420) and after a consume with
+   a peek fires (rholang/src/rust/interpreter/reduce.rs:1528-1566). After a
    persistent produce, the reducer calls it too
-   (rholang/src/rust/interpreter/reduce.rs:781-786). *)
+   (rholang/src/rust/interpreter/reduce.rs:1374-1379). *)
 Definition head_reproduces (cands : list Cand) : list (Chan * Val) :=
   map (fun cd => (cd_chan cd, d_val (cd_rec cd)))
       (filter (fun cd => negb (d_persist (cd_rec cd))) cands).
@@ -3805,7 +3805,7 @@ Qed.
    of each record that the fire removes is a staged Store. Staging accepts
    it, also when the transaction already holds a produce of that identity.
    It stores the record itself at the head of the list of its channel
-   (put_datum inserts at index 0, rs/hot_store.rs:879-897). It steps the
+   (put_datum inserts at index 0, rs/hot_store.rs:684-702). It steps the
    counter of the identity by one, as log_produce does for HEAD's
    re-produce. *)
 Lemma restore_store_staged :
@@ -4631,7 +4631,7 @@ Definition kept_after (op : Op) (kept : Chan -> list Datum) : Chan -> list Datum
 *)
 
 (* In replay, the host asserts that the recorded bindings contain the COMM
-   (replay_rspace.rs:1026-1033, 1396-1401).  The run-level theorems discharge
+   (replay_rspace.rs:912-919, 1293-1298).  The run-level theorems discharge
    this from the binding invariant. *)
 Definition bound_ok (T : Txn) (op : Op) (rd : Bindings) : Prop :=
   backend (t_mode T) <> Play ->
@@ -5091,7 +5091,7 @@ Definition add_binding (rd : Bindings) (k : IOKey) (c : Comm) : Bindings :=
   fun k' c' => if iokey_eq_dec k' k then (if comm_eq_dec c' c then S (rd k' c') else rd k' c')
                else rd k' c'.
 
-(* rig (replay_rspace.rs:480-540): every COMM event of the log is bound under
+(* rig (replay_rspace.rs:412-472): every COMM event of the log is bound under
    each of its IO events (consume first, then produces) that the log
    contains. *)
 Definition rig_comm (io : list IOKey) (rd : Bindings) (c : Comm) : Bindings :=
@@ -6588,7 +6588,7 @@ Definition op_groups (op : Op) : list (list Chan) :=
   | OConsume chs _ _ _ _ _ => [chs]
   end.
 
-(* ── Hot-store read cache (hot_store.rs:671-718, 865-877, 999-1027) ────── *)
+(* ── Hot-store read cache (hot_store.rs:497-544, 663-675, 741-769) ────── *)
 
 (* The keys of the three hot-store maps. *)
 Inductive CKey := CData (c : Chan) | CCont (g : list Chan) | CJoins (c : Chan).
@@ -6600,8 +6600,8 @@ Definition key_canonical (k : CKey) : bool :=
   match k with CCont g => canonical g | _ => true end.
 
 (* A first read of a key caches it: get_continuations, get_data and
-   get_joins insert the history value into the map (hot_store.rs:671-718,
-   865-877, 999-1027). The list stands for the cached keys in the iteration
+   get_joins insert the history value into the map (hot_store.rs:497-544,
+   663-675, 741-769). The list stands for the cached keys in the iteration
    order of changes(). *)
 Definition touch (k : CKey) (cache : list CKey) : list CKey :=
   if in_dec ckey_eq_dec k cache then cache else cache ++ [k].
@@ -6691,7 +6691,7 @@ Fixpoint session_ops (cache : list CKey) (T : Txn) (accs : list Access) : list O
 (* ── Checkpoint of the hot store ───────────────────────────────────────── *)
 
 (* [hkey] is the prefixed Blake2b history key of a cached key
-   (history_repository_impl.rs:307-349). hash_from_vec sorts the channel
+   (history_repository_impl.rs:399-441). hash_from_vec sorts the channel
    hashes, so a permuted group has the history key of its canonical group.
    The encoders stand for the serializers of the three leaf kinds. *)
 Variable HKey : Type.
@@ -6702,7 +6702,7 @@ Variable encode_data : list Datum -> Leaf.
 Variable encode_conts : list WK -> Leaf.
 Variable encode_joins : list (list Chan) -> Leaf.
 
-(* changes() (hot_store.rs:1127-1182): an empty cached list becomes a
+(* changes() (hot_store.rs:857-912): an empty cached list becomes a
    Delete (None), a non-empty list an Insert of its leaf. *)
 Definition leaf_at (S : Store) (k : CKey) : option Leaf :=
   match k with
@@ -6732,7 +6732,7 @@ Definition apply_actions (h : History) (acts : list (HKey * option Leaf)) : Hist
            end.
 
 (* The checkpoint: changes(), then RadixHistory::process, which rejects two
-   actions on one history key (radix_history.rs:100-105). *)
+   actions on one history key (radix_history.rs:61-72). *)
 Definition checkpoint (h : History) (S : Store) (cache : list CKey) : option History :=
   let acts := ck_actions S cache in
   if dup_free (map fst acts) then Some (apply_actions h acts) else None.
@@ -7847,7 +7847,7 @@ Qed.
    erased), the events of play, the status of play and the store of play.
    So an operation that play rejects (an out-of-phlo charge) fails replay
    at the same call, after the same prefix (D6). The second conjunct rigs
-   replay with the commit log of play (replay_rspace.rs:480-540). *)
+   replay with the commit log of play (replay_rspace.rs:412-472). *)
 Theorem replay_reproduces_play_run :
   ob_ignores_directive -> dir_always_none ->
   (forall ops Tp0 Tp Tr0 Hp Hr S rdp rdr io rem,
@@ -7925,7 +7925,7 @@ Qed.
    of the log names the channel of each changed data leaf, and a Consume of
    the log names the group of each changed continuation or join leaf. The
    merger reads a subset of these events (produces_affected and
-   consumes_affected, merging_logic.rs:526-637), so H28 is a necessary
+   consumes_affected, merging_logic.rs:562-673), so H28 is a necessary
    condition of a correct merge, not a sufficient one. The merge-level test
    space_event_coverage_debug_assert checks the rest (amendment A4). *)
 
@@ -8285,7 +8285,7 @@ End Substrate.
 (* The model compares a causal path through its Vec projection (to_vec).
    That order is the lexicographic order on (u64, u64) segments. The
    persistent CausalPath comparison agrees with it (operation_context.rs
-   138-159 and the HEAD proptests at 193-275). *)
+   180-201 and the HEAD proptests at 308-416). *)
 Definition seg_lt (x y : nat * nat) : Prop := fst x < fst y \/ (fst x = fst y /\ snd x < snd y).
 
 Fixpoint path_lt (a b : list (nat * nat)) : Prop :=
@@ -8296,19 +8296,19 @@ Fixpoint path_lt (a b : list (nat * nat)) : Prop :=
   | x :: a', y :: b' => seg_lt x y \/ (x = y /\ path_lt a' b')
   end.
 
-(* Paths that the deterministic scheduler creates (deterministic_reduction.rs
-   84-135: next_operation and split). The root participant is []. Child i of a
-   split at step s appends the one segment (s, i + 1): the compacted split of
-   feature/cost-accounted-rho (C9, DR-84), which this campaign merged at
-   4d67b5ccc. An operation appends (step, 0) to its participant. A participant
-   uses one step counter for its operations and its splits. *)
+(* Paths that the deterministic scheduler created (next_operation and split, lines 81 to 132 of
+   rholang/src/rust/interpreter/deterministic_reduction.rs in commit 6bf10a721). Merge 30dbcea11
+   (DR-132) removed that scheduler. The root participant was []. Child i of a split at step s
+   appended the one segment (s, i + 1). That was the compacted split of feature/cost-accounted-rho
+   (C9, DR-84), which this campaign merged at 4d67b5ccc. An operation appended (step, 0) to its
+   participant, and a participant used one step counter for its operations and its splits. *)
 Inductive sched_part : list (nat * nat) -> Prop :=
 | sp_root : sched_part []
 | sp_split : forall p s i, sched_part p -> sched_part (p ++ [(s, Datatypes.S i)]).
 (* Disabled by the merge of feature/cost-accounted-rho at 4d67b5ccc (DR-84):
-   the legacy splitter appended the two segments (s, 1) and (i, 0). The Rust
-   program keeps that splitter only as the test oracle split_legacy, so the
-   model describes the compacted split.
+   the legacy splitter appended the two segments (s, 1) and (i, 0). The model describes the
+   compacted split. Merge 30dbcea11 (DR-132) removed both splitters, split and split_legacy
+   (lines 91 to 164 of rholang/src/rust/interpreter/deterministic_reduction.rs in commit 6bf10a721).
 | sp_split : forall p s i, sched_part p -> sched_part (p ++ [(s, 1); (i, 0)]).
 *)
 
@@ -8322,7 +8322,7 @@ Definition sub_order (parent : list (nat * nat)) (i : nat) : list (nat * nat) :=
   parent ++ [(i, SUB_OPERATION_TAG)].
 
 (* OperationOrder derives Ord: the session first, then the path
-   (operation_context.rs:200-204). *)
+   (operation_context.rs:203-207). *)
 Definition order_lt (a b : nat * list (nat * nat)) : Prop :=
   fst a < fst b \/ (fst a = fst b /\ path_lt (snd a) (snd b)).
 

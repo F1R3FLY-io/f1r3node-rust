@@ -28,30 +28,30 @@
      effects), A.12 (the set row), A.13 (this module: 8 headlines), C.1. The P5
      design v2, 2.3 (the set key and the set waiters) and 2.8.1 (F6 to F10).
    - Plan: decisions 37, 39 (F3, F5, F14, F20), 41, 42, 43 and 45.
-   - Code: rholang/src/rust/interpreter/spaces/disciplines/set.rs and scan.rs
-     at the P5 wave W2 checkpoint bc43b8653 (scan.rs) and the SET batch
-     (set.rs). The line numbers below are the line numbers of those files.
+   - Code: rholang/src/rust/interpreter/spaces/disciplines/set.rs (the SET
+     batch) and scan.rs (the P5 wave W2 checkpoint), in the tree of commit
+     c99568756. The line numbers below are the line numbers of that tree.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
    ─────────────────────────────────────────────────────────────────────────
-   be, u64_be, LENGTH_BYTES set.rs:74 and 223-227 (u64_be, the 8 big-endian
+   be, u64_be, LENGTH_BYTES set.rs:92 and 218-222 (u64_be, the 8 big-endian
                             bytes of u64::to_be_bytes)
    frame, key_of_encodings,
-   canonical_bytes, set_key set.rs:204-222 (set_key: the count field, then
+   canonical_bytes, set_key set.rs:189-204 (set_key: the count field, then
                             the length field and the bytes of each element)
-                            and 188-208 (canonical_bytes: bincode of the
-                            sorted Par, metered sort and encode)
-   rkey, same, class_val    set.rs:160-165 (ScanDiscipline::class_key) and
+                            and 208-215 (canonical_bytes: bincode of the
+                            sorted Par from sorted_par)
+   rkey, same, class_val    set.rs:174-179 (ScanDiscipline::class_key) and
                             scan.rs:1219-1229 (same_class)
    canon, first_match       space_store_handle.rs canonical_data_order
-                            (DR-75) and scan.rs:453-471 (first_bound_record)
+                            (DR-75) and scan.rs:751-772 (first_bound_record)
    view, dedup              the classes in the order of their first members:
-                            scan.rs:478-522 (class_of: the representative
+                            scan.rs:788-864 (class_of: the representative
                             is the first member in canonical order)
-   receive_choice           scan.rs:229-321 (receive: the first spatial
+   receive_choice           scan.rs:263-388 (receive: the first spatial
                             match, Cx::admits once, then park)
-   class_of, remove_all     scan.rs:478-522 (class_of) and 643-670
+   class_of, remove_all     scan.rs:788-864 (class_of) and 1007-1047
                             (fire_class: the consume over [D; n] that
                             removes each non-persistent member)
    staged, class_fire,
@@ -59,22 +59,22 @@
                             staging rules of space_store_handle.rs
                             (check_arity, canonical_group_key,
                             check_lined_up, check_stored_candidates,
-                            claim_positions); scan.rs:527-551 and 658-735
+                            claim_positions); scan.rs:1007-1047 and 1131-1146
    op, on_records           the staged operations of the driver (Cx::store_on,
                             Cx::park, Cx::fire_offer_on,
                             Cx::fire_receive_group, Cx::retire)
-   retire_class             scan.rs:658-735 (retire_class: K_retire of each
+   retire_class             scan.rs:1131-1146 (retire_class: K_retire of each
                             stored non-persistent member in canonical order)
-   fits, offer_pass         scan.rs:334-386 (offer_scan with
-                            first_admitting_waiter at 519-550 and
-                            retiring_of at 491-513)
-   peek_group, peek_plan    scan.rs:229-321 (receive: a peek binds [r]),
-                            694-704 (restore_in) and 715-747 (restore_scan)
-   same_class               scan.rs:1219-1229 (same_class: metered_hash, then
+   fits, offer_pass         scan.rs:505-587 (offer_scan with
+                            first_admitting_waiter at 704-744 and
+                            retiring_of at 593-610)
+   peek_group, peek_plan    scan.rs:263-388 (receive: a peek binds [r]),
+                            1071-1081 (restore_in) and 1092-1126 (restore_scan)
+   same_class               scan.rs:1219-1229 (same_class: bincode_digest, then
                             the full compare only on equal hashes)
-   key_trace                set.rs:204-248 (the reserved buffers, the
-                            metered sort and encode) and scan.rs:1219-1229
-                            (the reserved hash and comparisons)
+   key_trace                set.rs:189-215 (the buffers, the sort and the
+                            encode) and scan.rs:1219-1229 (the hash and the
+                            comparisons), with no reservation since decision 89
 
    ─────────────────────────────────────────────────────────────────────────
    Abstraction
@@ -1258,7 +1258,7 @@ End Classes.
 (* ── 7. Membership: the hashes first, the full keys only on equal hashes (DR-90) ── *)
 
 Section Membership.
-  (* The metered hash of a key (space_store_handle.rs metered_hash: blake2b-256 of the
+  (* The hash of a key (record.rs bincode_digest, which same_class calls: blake2b-256 of the
      bincode bytes of the key). The model takes any function: no property of the hash is
      assumed. *)
   Variable h : list nat -> list nat.
@@ -1378,11 +1378,11 @@ Record key_work := {
   comparisons : list nat
 }.
 
-(* set.rs set_key: meter.buffer reserves the buffer of the encodings before it allocates
-   it; the metered sorter and the metered writer reserve each read and write of an element
-   before they make it; meter.buffer reserves the key buffer before it is allocated and
-   filled. scan.rs same_class: metered_hash reserves each write, and each comparison is
-   reserved before it is made. *)
+(* The meter that decision 89 removed reserved this work in commit 71c10078c. In set.rs
+   (lines 176 to 220 there), meter.buffer reserved the buffer of the encodings and the key
+   buffer. The metered sorter and writer reserved each read and write of an element. In
+   scan.rs (lines 884 to 899 there), same_class reserved the writes of metered_hash and each
+   comparison. Each reservation came before its work. *)
 Definition key_trace (kw : key_work) : list event :=
   step (elements_buffer kw)
   ++ flat_map (fun se => step (fst se) ++ step (snd se)) (element_work kw)

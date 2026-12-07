@@ -59,7 +59,7 @@ For a host operation, native play reads continuations and joins through the plai
 Native replay reads them through the native history reader, which stops a record decode at nesting depth 128 (`rspace++/src/rspace/history/native_reader/typed.rs` at the date of this record).
 A continuation nested deeper than that limit could therefore load in play and fail in replay.
 This item was not checked for reachability.
-Decision 47 removes the difference for space transactions: both backends load a cold view through one native-reader helper (`history_records`, `rspace++/src/rspace/space_store_handle.rs:1577`).
+Decision 47 removes the difference for space transactions: both backends load a cold view through one native-reader helper (`history_records`, line 1117 of `rspace++/src/rspace/space_store_handle.rs`, commit `71c10078c`).
 
 ## 6. F-47-4: a failed host operation leaves its waiters waiting
 

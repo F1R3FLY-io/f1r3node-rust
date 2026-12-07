@@ -6,20 +6,20 @@
 //! loom explores only the interleavings of `loom::sync`. So each model restates one protocol
 //! with loom types, and it keeps every step that orders a shared write.
 //!
-//! The models do not claim a race in native execution. There, every intent carries the
-//! footprint key `[2, 0]` (`deterministic_reduction.rs:1049-1051`). So all intents of a frontier
-//! fall into one conflict component (`:1069-1099`), and a component runs its intents one at a
-//! time, in order (`:1004-1011`). The models assume less: the footprint `[2]‖sid` of a space job
-//! (`reified/schedule.rs:84-97`). Under that footprint, the jobs of two spaces run at the same
-//! time, and the jobs of one space run one at a time. The routing, ord and dispatch models also
-//! let the operations on one space run at the same time, which is a weaker assumption still.
+//! Merge `30dbcea11` (DR-132) removed the scheduler of commit `6bf10a721`. There, every intent carried the
+//! footprint key `[2, 0]` (lines 1035 to 1037 of `deterministic_reduction.rs` in that commit), and one
+//! conflict component ran the intents of a frontier one at a time (lines 1055 to 1085 and 990 to 997 of
+//! that file). The models assume less: the footprint `[2]‖sid` of a space job (lines 81 to 94 of
+//! `reified/schedule.rs` in that commit). Now a space job runs inline in the counted task of its caller,
+//! and only the stripes order the jobs of one space. The routing, ord and dispatch models let the jobs of
+//! one space run at the same time, as racing evaluation does. The seq model keeps the footprint.
 //!
 //! | Test | Protocol | Properties |
 //! |---|---|---|
-//! | `loom_space_routing` | Two jobs of one space, a job of a second space and a host produce take the stripes of their channels. A job takes its stripes in phase A and then in phase B, each set sorted and deduplicated (`striped_locks.rs:41-82`). A host produce takes the stripe of its channel in phase A, and the stripes of its joins in phase B (`rspace/locks.rs:33-57`). | No deadlock. No two jobs update one space at the same time. Each space holds the updates of its own jobs only. |
-//! | `loom_seq_guard` | Jobs of a `seq` space check their claim on a channel under the stripe of the space. The commit releases the stripe, and then the job stores its claim (`ephemeral.rs:251-289`, `generic.rs:2267-2270`). The footprint of the space keeps the check and the store together. | Each stored claim descends from the claim that it replaces. One of two sibling lineages uses the channel. A job of another space is not disturbed. |
-//! | `loom_ord_assignment` | Operations on one queue read the counter, write the next value and commit their record in one transaction under the stripes of the collection (`counter.rs:165-245`, `generic.rs:644-647`). | Each operation gets a different `ord`. The order of the `ord` values is the commit order (FIFO). |
-//! | `loom_handle_dispatch` | Calls are sends on the handle channel `H(sid)`, which a persistent receive serves. A fire on a stored call removes the call in its COMM under the stripe, and the body and the re-issued receive then run at the same time (`ops_consume.rs:124-143`, `reduce.rs:848-913`). | Each call is dispatched once, and its reply reaches its own return channel. The receive waits at the end, and no call stays stored. |
+//! | `loom_space_routing` | Two jobs of one space, a job of a second space and a host produce take the stripes of their channels. A job takes its stripes in phase A and then in phase B, each set sorted and deduplicated (`striped_locks.rs:41-82`). A host produce takes the stripe of its channel in phase A, and the stripes of its joins in phase B, as in lines 33 to 57 of `rspace/locks.rs` in commit `6bf10a721`. Since DR-132 F1, phase B also takes the stripe of its channel (`rspace/locks.rs:33-66`). | No deadlock. No two jobs update one space at the same time. Each space holds the updates of its own jobs only. |
+//! | `loom_seq_guard` | Jobs of a `seq` space check their claim on a channel under the stripe of the space. The model follows commit `6bf10a721`: the commit releases the stripe, and then the job stores its claim, a path. The footprint of the space keeps the check and the store together. Now a claim is a use number, and the finish stores it under the stripes of the commit (`ephemeral.rs:392-409, 457-487`, `spaces/agent.rs:553-562`, `generic.rs:4666-4669`). | Each stored claim descends from the claim that it replaces. One of two sibling lineages uses the channel. A job of another space is not disturbed. |
+//! | `loom_ord_assignment` | Operations on one queue read the counter, write the next value and commit their record in one transaction under the stripes of the collection (`counter.rs:150-211`, `generic.rs:1224-1227`). | Each operation gets a different `ord`. The order of the `ord` values is the commit order (FIFO). |
+//! | `loom_handle_dispatch` | Calls are sends on the handle channel `H(sid)`, which a persistent receive serves. A fire on a stored call removes the call in its COMM under the stripe, and the body and the re-issued receive then run at the same time (`ops_consume.rs:150-181`, `reduce.rs:1458-1527`). | Each call is dispatched once, and its reply reaches its own return channel. The receive waits at the end, and no call stays stored. |
 //!
 //! Each property has a negative control: the same model with one protocol step changed. Loom
 //! finds an interleaving that fails with the named message. The two routing controls detect the
@@ -78,7 +78,7 @@ fn explore(name: &str, model: impl Fn() + Sync + Send + 'static) -> usize {
 /// three stripes, the lock keys of two spaces and of a host channel collide.
 const STRIPES: usize = 3;
 
-/// The stripes of one RSpace: phase A and phase B (`rspace.rs:98-99`).
+/// The stripes of one RSpace: phase A and phase B (`rspace.rs:101-102`).
 struct Stripes {
     phase_a: Vec<Mutex<()>>,
     phase_b: Vec<Mutex<()>>,
@@ -111,7 +111,7 @@ enum Phase {
 #[derive(Clone, Copy)]
 enum Acquisition {
     /// The stripe indices sorted and deduplicated (`striped_locks.rs:47-49`, native
-    /// `striped_locks/native.rs:48-55`).
+    /// `striped_locks/native.rs:22-27`).
     Sorted,
     /// The stripe indices deduplicated in the order of the keys: the negative control.
     KeyOrder,
@@ -120,7 +120,7 @@ enum Acquisition {
 /// The phase in which a host produce takes the stripes of its joins.
 #[derive(Clone, Copy)]
 enum Escalation {
-    /// Phase B (`rspace/locks.rs:52`, `replay_rspace.rs:130`).
+    /// Phase B (`rspace/locks.rs:61`, `replay_rspace.rs:136`).
     PhaseB,
     /// Phase A, after the stripe of its own channel: the negative control.
     PhaseA,
@@ -144,7 +144,7 @@ fn stripe_indices(keys: &[u64], acquisition: Acquisition) -> Vec<usize> {
 
 /// The stripes of a space job, in the order in which it takes them: every lock key in phase A,
 /// and then every lock key in phase B (`striped_locks.rs:74-82`, native
-/// `native_session/locks.rs:85-93`).
+/// `native_session/locks.rs:68-75`).
 fn space_job_order(keys: &[u64], acquisition: Acquisition) -> Vec<(Phase, usize)> {
     let indices = stripe_indices(keys, acquisition);
     let mut order = Vec::with_capacity(2 * indices.len());
@@ -153,10 +153,10 @@ fn space_job_order(keys: &[u64], acquisition: Acquisition) -> Vec<(Phase, usize)
     order
 }
 
-/// The stripes of a host produce on `channel`, which has a join with the channels `join`, in
-/// the order in which it takes them (`rspace/locks.rs:33-57`, `replay_rspace.rs:118-132`): the
-/// stripe of its channel in phase A, and then the stripes of the join. The joins of the model
-/// do not change, so the order is known before the first stripe.
+/// The stripes of a host produce on `channel`, which has a join with the channels `join`, in the
+/// order of lines 33 to 57 of `rspace/locks.rs` in commit `6bf10a721`: its channel in phase A, then
+/// the join in phase B. Since DR-132 F1, phase B also takes its channel (`rspace/locks.rs:33-66`,
+/// `replay_rspace.rs:115-138`). The model joins are fixed, so the order is known before any stripe.
 fn host_produce_order(channel: u64, join: &[u64], escalation: Escalation) -> Vec<(Phase, usize)> {
     let own = stripe_indices(&[channel], Acquisition::Sorted);
     let joined = stripe_indices(join, Acquisition::Sorted);
@@ -308,8 +308,8 @@ impl Region {
 }
 
 /// A job that takes the stripes of `order`, updates `region`, and releases the stripes. A
-/// space job releases its stripes at its commit (`space_play.rs:327-338`, native
-/// `native_session/space.rs:234-274`, `space_store_handle.rs:918-919`).
+/// space job releases its stripes at its commit (`space_play.rs:776-785`, native
+/// `native_session/space.rs:434-463`, `space_store_handle.rs:1354-1355`).
 fn locked_update(stripes: &Stripes, order: &[(Phase, usize)], region: &Region, job: usize) {
     let held = take_in_order(stripes, order);
     region.update(job);
@@ -438,7 +438,7 @@ fn loom_space_routing_one_phase_escalation_deadlocks() {
 /// A participant path, one segment for each split (`PathSegment` in production).
 type Path = Vec<u8>;
 
-/// The claim book of a deploy (`VolatileRegistry`, `ephemeral.rs:76-95`): the claim of each
+/// The claim book of a deploy (`VolatileRegistry`, `ephemeral.rs:85-114`): the claim of each
 /// channel behind the lock of the book.
 struct ClaimBook {
     claims: Mutex<BTreeMap<u8, Path>>,
@@ -451,7 +451,7 @@ impl ClaimBook {
         }
     }
 
-    /// The claim of `channel` (`claim_of`, `ephemeral.rs:168-170`).
+    /// The claim of `channel` (`claim_of`, `ephemeral.rs:184`).
     fn claim_of(&self, channel: u8) -> Option<Path> {
         self.claims
             .lock()
@@ -460,8 +460,8 @@ impl ClaimBook {
             .cloned()
     }
 
-    /// Sets the claim of `channel` to `path` (`store_claims`, `ephemeral.rs:173-178`). Returns
-    /// whether `path` descends from the claim that it replaces.
+    /// Sets the claim of `channel` to `path`, as in commit `6bf10a721`. Now `store_claims` stores
+    /// a use number (`ephemeral.rs:188-197`). Returns whether `path` descends from the old claim.
     fn store(&self, channel: u8, path: &[u8]) -> bool {
         let replaced = self
             .claims
@@ -475,9 +475,9 @@ impl ClaimBook {
     }
 }
 
-/// One `seq` space: the footprint key `[2]‖sid` of its jobs, which makes its jobs run one at a
-/// time, and the stripe of its anchor `C(sid)`, which every job of the space takes
-/// (`generic.rs:644-647`).
+/// One `seq` space: the footprint key `[2]‖sid`, with which the scheduler of commit `6bf10a721` ran
+/// its jobs one at a time until merge `30dbcea11` (DR-132) removed it, and the stripe of its anchor
+/// `C(sid)`, which every job of the space takes (`generic.rs:1224-1227`).
 struct SeqSpace {
     footprint: Mutex<()>,
     stripe: Mutex<()>,
@@ -510,12 +510,12 @@ enum SeqUse {
     Concurrent,
 }
 
-/// One program job that uses `channel` of `space` from the participant path `path`. It checks
-/// its claim under the stripe of the space (`SeqClaims::claim`, `ephemeral.rs:251-284`): the
-/// claim is admitted when the channel has no claim or its claim is a prefix of `path`
-/// (`:277-278`). The commit releases the stripe (`space_store_handle.rs:918-919`), and then the
-/// finish closure stores the claim (`SeqClaims::store`, `ephemeral.rs:289`;
-/// `generic.rs:2267-2270`).
+/// One program job that uses `channel` of `space` from the participant path `path`. It checks its
+/// claim under the stripe of the space, as in commit `6bf10a721`: the claim is admitted when the
+/// channel has no claim or its claim is a prefix of `path` (lines 253 to 257 of `ephemeral.rs`
+/// there), and the commit releases the stripe before the finish stores the claim (lines 433 to 437
+/// of `spaces/agent.rs` there). Now the causal history admits a claim (`ephemeral.rs:301-310`),
+/// and the finish stores it under the stripes (`spaces/agent.rs:553-562`, `generic.rs:4666-4669`).
 fn seq_job(
     space: &SeqSpace,
     book: &ClaimBook,
@@ -651,7 +651,7 @@ struct Record {
 }
 
 /// One queue collection: the counter record `S(sid,k)`, and, behind the stripe of the lock keys
-/// of the collection, its records in commit order (`generic.rs:644-647`).
+/// of the collection, its records in commit order (`generic.rs:1224-1227`).
 struct Collection {
     counter: AtomicU64,
     records: Mutex<Vec<Record>>,
@@ -669,7 +669,7 @@ impl Collection {
 /// Where an operation bumps the counter.
 #[derive(Clone, Copy)]
 enum Bump {
-    /// In its transaction, under the stripes (`counter::bump`, `counter.rs:165-245`).
+    /// In its transaction, under the stripes (`counter::bump`, `counter.rs:150-211`).
     UnderStripe,
     /// Before it takes the stripes: the negative control.
     BeforeStripe,
@@ -859,7 +859,7 @@ impl Handle {
 /// Where a fire on a stored call removes the call.
 #[derive(Clone, Copy)]
 enum Removal {
-    /// In the COMM, under the stripe (`ops_consume.rs:138, 192-202`).
+    /// In the COMM, under the stripe (`ops_consume.rs:249, 308-324`).
     InComm,
     /// In the body, after the stripe is released: the negative control.
     InBody,
@@ -874,8 +874,8 @@ fn dispatch(handle: &Handle, call: Call) {
         .push(call);
 }
 
-/// A call: a send on `H(sid)` (`ops_produce.rs:69-112`). When the receive waits, the COMM fires
-/// the body at once and keeps the persistent receive (`ops_produce.rs:202-205`). Otherwise the
+/// A call: a send on `H(sid)` (`ops_produce.rs:86-161`). When the receive waits, the COMM fires
+/// the body at once and keeps the persistent receive (`ops_produce.rs:330-332`). Otherwise the
 /// call is stored.
 fn send_call(handle: &Handle, call: Call) {
     let fired = {
@@ -894,8 +894,8 @@ fn send_call(handle: &Handle, call: Call) {
 }
 
 /// The persistent receive on `H(sid)`. A fire on a stored call runs the body, and the
-/// re-issued receive runs at the same time (`reduce.rs:848-913`). With no stored call, the
-/// receive waits (`ops_consume.rs:144-152`). The receive fires at most `CALLS` times, which
+/// re-issued receive runs at the same time (`reduce.rs:1458-1527`). With no stored call, the
+/// receive waits (`ops_consume.rs:182-190`). The receive fires at most `CALLS` times, which
 /// bounds the threads of the negative control. With the removal in the COMM, the bound never
 /// applies: each fire removes one of the `CALLS` calls.
 fn handle_receive(handle: &Arc<Handle>, removal: Removal) {

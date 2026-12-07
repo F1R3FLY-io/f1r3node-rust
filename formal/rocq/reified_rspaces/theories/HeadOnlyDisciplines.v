@@ -48,69 +48,69 @@
      (FIRE_ROUND_CAP = 64). Decision 45 (Rule E): a peek fire removes each
      non-persistent record that it binds, and the agent stores the record
      again.
-   - Code: the commit of decision 45 (Rule E) in this repository, which
-     keeps the plans of decision 43 and adds the re-store of a peeked
-     record. The line numbers below are the line numbers of that commit.
+   - Code: the tree of commit c99568756. The commit of decision 45 (Rule E)
+     in this repository keeps the plans of decision 43 and adds the re-store
+     of a peeked record. The line numbers below are those of commit c99568756.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
    ─────────────────────────────────────────────────────────────────────────
    precedes, head_from, head
-                            spaces/disciplines/queue.rs:41-59, 88-123
-                            (head_metered: the least (ord, bytes), the
+                            spaces/disciplines/queue.rs:38-55, 76-104
+                            (head: the least (ord, bytes), the
                             earlier index on a tie, and Best::challenge)
-   reaches_head             spaces/disciplines/queue.rs:62 (queued == 0)
+   reaches_head             spaces/disciplines/queue.rs:58 (queued == 0)
    fire_round_cap, after_fire
                             reified/costs.rs:15, 67-78 (FIRE_ROUND_CAP =
                             64, FireRounds::after_fire)
-   offer, offer_loop        spaces/generic.rs:3502-3583 (offer_head, the
+   offer, offer_loop        spaces/generic.rs:3389-3470 (offer_head, the
                             head driver of Discipline::offer)
-   receive, receive_loop    spaces/generic.rs:3592-3693 (receive_head, the
+   receive, receive_loop    spaces/generic.rs:3479-3580 (receive_head, the
                             head driver of Discipline::receive. The row of
                             code_ops covers its re-store of decision 45.)
-   head_waiter, head_record spaces/generic.rs:2220-2236, 2240-2253, 969-980
+   head_waiter, head_record spaces/generic.rs:2049-2064, 2068-2076, 2080-2090
                             (Cx::scan_head, Cx::head_waiter, Cx::head_datum)
    bump                     spaces/counter.rs:150-211 (the ord is the
                             counter value, and the first operation takes 0
                             and opens the counter at 1)
-   produce, consume         spaces/generic.rs:5017-5218 (run_with of
+   produce, consume         spaces/generic.rs:4912-5116 (run_with of
                             FamilySpace: bump, then plan)
    legacy_offer             the legacy waiter scan (the legacy
                             GenericRSpace find_fireable_continuation_with_
                             similarity scans every waiter, commit ff479042)
-   in_flight, flight_ord    spaces/agent.rs:151, 194
+   in_flight, flight_ord    spaces/agent.rs:204, 247
                             (ProduceOp::reissued_ord and
                             ConsumeOp::reissued_ord: the first-round ord of
                             a re-issued persistent operation)
-   operation_ord            spaces/generic.rs:1836-1864 (the check
+   operation_ord            spaces/generic.rs:3637-3654 (the check
                             0 <= reissued_ord < bump.ord, else
                             Inconsistent, and the bump value for a fresh
                             operation)
-   ord_precedes             spaces/disciplines/queue.rs:65-74
+   ord_precedes             spaces/disciplines/queue.rs:61-63
                             (QueueDiscipline::precedes: ord < head)
-   reentry_at_head          spaces/generic.rs:1021-1042, 984-1004
+   reentry_at_head          spaces/generic.rs:2127-2146, 2094-2110
                             (Cx::at_head and Cx::head_ord: an empty side,
                             or an ord that precedes the head, and
                             Inconsistent on an equal ord)
    reenter_offer, reenter_receive
-                            spaces/generic.rs:3502-3583, 3592-3693
+                            spaces/generic.rs:3389-3470, 3479-3580
                             (offer_head and receive_head: store or park at
                             its place when not at the head, else the loop)
    reenter_produce, reenter_consume
-                            spaces/generic.rs:5017-5218 (run_with of
+                            spaces/generic.rs:4912-5116 (run_with of
                             FamilySpace with a reissued_ord: bump, then
                             operation_ord, then the plan)
    reissued_ord, flight_after
-                            spaces/generic.rs:1704, 1797 (offer_head and
+                            spaces/generic.rs:3462, 3572 (offer_head and
                             receive_head: the re-issue sets
                             reissued_ord: op.persistent.then_some(ord))
-   round, run_rounds        reified/reducer_hooks.rs:1240-1296
+   round, run_rounds        reified/reducer_hooks.rs:1191-1243
                             (dispatch_space_outcome: a re-issue is a new
                             Intent::Space, the last dispatch branch of the
                             same deploy)
    code_staged, code_of, code_ops
-                            spaces/generic.rs:1197-1208, 1841-1850, 3778-3783
-                            and 1742-1771 (Cx::restore and Cx::restore_on
+                            spaces/generic.rs:2400-2414, 3583-3592, 3533-3538
+                            and 3550-3578 (Cx::restore and Cx::restore_on
                             stage a Store of the same record bytes with
                             persist = false, and restore_peeked calls
                             Discipline::restore, whose default is
@@ -120,9 +120,9 @@
                             restore_peeked.)
    remove_key, sub_step, sub_records
                             rspace/space_play.rs:238, 430, 538,
-                            space_store_handle.rs:3248-3265, 3268-3292, 3339-3355,
+                            rspace/ops_produce.rs:538-555, 562-586, rspace/ops_consume.rs:308-324,
                             replay_rspace/space_replay.rs:197, 283-284 and
-                            419, and hot_store.rs:879-897 (a Store calls
+                            419, and hot_store.rs:684-702 (a Store calls
                             store_data, which calls put_datum. put_datum
                             inserts at index 0 with no deduplication. A
                             fire always calls remove_matched_datum_and_join
@@ -131,17 +131,17 @@
                             The incoming datum of a produce-side fire has
                             no index, so no stored record leaves.)
    retention_step, retention_records
-                            rspace/space_play.rs:140-149, 199-207 and
-                            replay_rspace/space_replay.rs:283-298, 433-441
-                            (the retention before decision 45, kept as
-                            comments: a peek fire kept its records)
+                            lines 512 to 521 and 663 to 671 of rspace/space_play.rs
+                            and lines 315 to 330 and 477 to 485 of replay_rspace/
+                            space_replay.rs in commit df25662c3 (comments of the
+                            retention before decision 45: a peek fire kept its records)
 
    ─────────────────────────────────────────────────────────────────────────
    Abstraction
    ─────────────────────────────────────────────────────────────────────────
    - fits w d is the metered match of the payload of d against the pattern
      of w followed by the guard of w (SpaceMatcher::matches,
-     spaces/matching.rs:107-121). The model takes it as a section variable:
+     spaces/matching.rs:67-78). The model takes it as a section variable:
      every theorem holds for every matcher.
    - The bincode bytes of an entry give a strict total order on distinct
      entries. The model writes rank for the position of those bytes in that
@@ -162,7 +162,7 @@
      shows that the list order does not change a plan. EventCorrelation.v
      (H11) models the removal and the re-store in the substrate.
    - The ord is a nat. The code checks i64 overflow with CounterOverflow
-     (spaces/counter.rs:188, 221), so every ord of the code is a nat.
+     (spaces/counter.rs:167, 358), so every ord of the code is a nat.
    - An element in flight is a record or a waiter with the ord of its first
      round. The list F of the elements in flight belongs to one collection.
      The re-issue of a non-persistent element is a fresh operation, so F

@@ -1315,6 +1315,7 @@
         "rholang/src/rust/interpreter/tensor/exact.rs",
         "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
         "rholang/src/rust/interpreter/spaces/disciplines/similarity.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/query.rs",
         "rholang/src/rust/interpreter/spaces/families.rs",
         "rholang/src/rust/interpreter/spaces/factory/defaults.rs",
         "rholang/src/rust/interpreter/spaces/factory/constructor.rs",
@@ -1439,12 +1440,12 @@
           "pattern": "pub fn list_selection<V: StoreView>("
         },
         {
-          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
-          "pattern": "pub fn list_offer<V: StoreView>("
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/query.rs",
+          "pattern": "    fn list_offer<V: StoreView>("
         },
         {
-          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
-          "pattern": "pub fn retire_members("
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/query.rs",
+          "pattern": "pub fn retire_list_members<D: Discipline>("
         },
         {
           "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
@@ -1464,7 +1465,7 @@
         },
         {
           "file": "rholang/src/rust/interpreter/spaces/join.rs",
-          "pattern": "    fn similarity_bind<V: StoreView>("
+          "pattern": "    fn query_bind<V: StoreView>("
         },
         {
           "file": "rholang/src/rust/interpreter/spaces/join.rs",
@@ -1484,7 +1485,7 @@
         },
         {
           "file": "rholang/src/rust/interpreter/spaces/generic.rs",
-          "pattern": "    Similarity,"
+          "pattern": "    Query,"
         },
         {
           "file": "rholang/src/rust/interpreter/spaces/errors.rs",
@@ -1607,7 +1608,7 @@
           "pattern": "fn config_reply("
         },
         {
-          "file": "rholang/src/rust/interpreter/reified/handle.rs",
+          "file": "rholang/src/rust/interpreter/spaces/mirror.rs",
           "pattern": "pub const MIRROR_ENTRY: &str = \"mirror\";"
         },
         {
@@ -1660,11 +1661,11 @@
         },
         {
           "file": "rholang/src/rust/interpreter/spaces/generic.rs",
-          "pattern": "    mirror: MirrorCapture,"
+          "pattern": "    capture: Option<Box<dyn CommitCapture>>,"
         },
         {
           "file": "rholang/src/rust/interpreter/spaces/agent.rs",
-          "pattern": "    pub mirror: Option<MirrorWrites>,"
+          "pattern": "    pub effect: Option<Arc<dyn CommitEffect>>,"
         },
         {
           "file": "rholang/src/rust/interpreter/spaces/mirror.rs",
@@ -1723,6 +1724,7 @@
         "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs",
         "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
         "rholang/src/rust/interpreter/spaces/disciplines/similarity.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/query.rs",
         "rholang/src/rust/interpreter/spaces/disciplines/lanes.rs",
         "rholang/src/rust/interpreter/reified/handle.rs"
       ],
@@ -1984,6 +1986,7 @@
         "rholang/tests/reified_volatile_sweep.rs",
         "rholang/tests/support/native.rs",
         "rholang/tests/support/family_programs.rs",
+        "rholang/tests/support/kind_kit.rs",
         "rholang/tests/support/props.rs",
         "rholang/tests/reified_seq.rs",
         "rholang/src/rust/interpreter/reified/seq.rs",
@@ -2178,6 +2181,7 @@
         "rholang/tests/support/blocks.rs",
         "rholang/tests/support/coverage.rs",
         "rholang/tests/support/family_programs.rs",
+        "rholang/tests/support/kind_kit.rs",
         "rholang/tests/support/merge.rs",
         "rholang/tests/support/native.rs",
         "rholang/tests/support/process.rs",

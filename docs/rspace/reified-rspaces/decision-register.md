@@ -2856,7 +2856,7 @@ The hypothesis to test is that the existing seq tests keep their verdicts.
 **Question and answer.** The user asked "what is the most Casper-faithful mechanism? I do not want to turn Casper into a new protocol, how does it handle similar replay semantics on dev and feature/cost-accounted-rho?".
 The answer was this:
 
-- Dev rigs the replay space with the event log of the block, so a COMM fires only as recorded (`replay_rspace.rs:407-484`).
+- Dev rigs the replay space with the event log of the block, so a COMM fires only as recorded (`replay_rspace.rs:412-489`).
 - Every order-dependent choice of a Rholang program is a COMM, and every read of shared state is a consume or a peek.
 - The base adds the operation journal of DR-132, with rows by source and predecessors by channel.
 - The base also adds native records for choices that are not RSpace events: G3 refusals, DR-114 calls and DR-113 grants.
@@ -3092,7 +3092,7 @@ A mechanism of the base needs no second design, and one rule on both sides keeps
 - `embed` and `ann` stay recorded processes (rule SP-5), and replay produces their recorded replies.
 - A failed deploy, a dry run and the play of a block that consensus does not keep leave their writes in the mirror. The mirror of a node gets only the writes of the deploys that the node plays. [Decision 114](#decision-114) decides that nothing repairs these effects.
 
-**Code.** `ReifiedRuntime::run_op` publishes the batch of a commit in play, before it drops the hold of the commit (`reified/runtime.rs:285-311`).
+**Code.** `ReifiedRuntime::run_op` publishes the batch of a commit in play, before it drops the hold of the commit (`reified/runtime.rs:286-310`).
 The journal, `settle_mirror_journal`, the clear of `begin_evaluation_scope` and the two settle calls of `interpreter.rs` and `rho_runtime.rs` stay as comments with their restore notes.
 
 **Model.** `ChromaMirror.tla` retires `PublishOnlyOnSuccess` with its controls `PublishFailedDeployUnsafe` and `BeginScopeKeepsJournalUnsafe`.
@@ -3244,7 +3244,7 @@ The consume clause of the FIPS does not say this (`Reifying RSpaces.md:131-143`)
 | Replaces | [Decision 67](#decision-67) |
 | Related | [Decision 57](#decision-57), [decision 105](#decision-105), [recorded process](glossary.md#recorded-process), DR-114 and DR-135 item 10 of the base |
 
-**Base facts.** `native_recorded_call` checks the arity (`interpreter/system_processes.rs:1341-1406`).
+**Base facts.** `native_recorded_call` checks the arity (`interpreter/system_processes.rs:1351-1416`).
 Replay then rejects an empty record with `BugFoundError`, and a reply that is not plain data (DR-135 item 10), and it delivers the record.
 Replay makes no check against consensus state.
 
@@ -3269,9 +3269,9 @@ The base replays a recorded reply with no check, so two nodes with other service
 
 **Base facts.**
 
-- DR-114 item 4 gives the codes `EXT_BAD_ARG`, `EXT_FAILED` and `EXT_OUTPUT_TOO_LARGE` (DR file, lines 12840-12852, `interpreter/system_processes.rs:663-668`).
-- Their messages are fixed: "<process>: invalid argument", "<process>: external service failed" and "<process>: external output exceeds the record room" (`interpreter/system_processes.rs:707-713`).
-- DR-135 item 10 applies always (DR file, lines 17706-17715). Play replaces a reply that is not plain data with the paid `EXT_FAILED` reply (`native_played_reply`, `interpreter/system_processes.rs:721-743`).
+- DR-114 item 4 gives the codes `EXT_BAD_ARG`, `EXT_FAILED` and `EXT_OUTPUT_TOO_LARGE` (DR file, lines 12840-12852, `interpreter/system_processes.rs:673-678`).
+- Their messages are fixed: "<process>: invalid argument", "<process>: external service failed" and "<process>: external output exceeds the record room" (`interpreter/system_processes.rs:717-723`).
+- DR-135 item 10 applies always (DR file, lines 17706-17715). Play replaces a reply that is not plain data with the paid `EXT_FAILED` reply (`native_played_reply`, `interpreter/system_processes.rs:731-753`).
 
 **Statement.**
 
@@ -3283,7 +3283,7 @@ The base replays a recorded reply with no check, so two nodes with other service
 **Basis.** [Decision 97](#decision-97).
 
 **Reason.** One failure vocabulary serves every external service of the node.
-A fixed message never carries the text of the provider, because "provider errors can echo masked keys" (`interpreter/system_processes.rs:660-662`).
+A fixed message never carries the text of the provider, because "provider errors can echo masked keys" (`interpreter/system_processes.rs:670-672`).
 
 ### <a id="decision-106"></a>Decision 106: A persistent send to `embed` or `ann` fails at the fire, as rule P2 of the base does
 
@@ -3296,7 +3296,7 @@ A fixed message never carries the text of the provider, because "provider errors
 
 **Base facts.** Rule P2 raises `SystemProcessShapeError` for a persistent send to a recorded process (`interpreter/reduce.rs:1295-1311`, DR file, line 12892).
 It runs at the fire in native execution, before any service call.
-`is_native_recorded_op` already holds the body references 236 and 237 (`interpreter/system_processes.rs:622-642`).
+`is_native_recorded_op` already holds the body references 236 and 237 (`interpreter/system_processes.rs:632-652`).
 
 **Statement.**
 
@@ -3399,7 +3399,7 @@ The planned retirement of I-7 at the final parser pin is dropped.
 |---|---|
 | Date | 2026-10-27 |
 | Status | In force |
-| Amends | [Decision 93](#decision-93) (`RACING_WORKERS`, `rholang/tests/reified_native_spaces.rs:1724-1726`), and the restatements of the rules DT-3 and DT-5 and the row N9 |
+| Amends | [Decision 93](#decision-93) (`RACING_WORKERS`, `rholang/tests/reified_native_spaces.rs:1689`), and the restatements of the rules DT-3 and DT-5 and the row N9 |
 | Related | DR-132 of the base |
 
 **Base facts.** The properties P-1 and P-6 run on a current-thread runtime and on runtimes with 2 and 8 workers.
@@ -3460,7 +3460,7 @@ These reasons do not justify a divergence from the base.
 
 **Statement.**
 
-- The registration of `embed` and `ann` and their channel rows depend on the feature (`P6_PROCESSES`, `reified/system_channels.rs:473-478`).
+- The registration of `embed` and `ann` and their channel rows depend on the feature (`P6_PROCESSES`, `reified/system_channels.rs:476-481`).
 - The VectorDB factory, its exact queries, the query param `ids=` and its config stay in every build.
 - The tests of `embed` and `ann` need `--features chromadb`.
 
@@ -3549,7 +3549,7 @@ Those forms put the reply channel first.
 - The File I/O handlers keep state (`FsProcesses`), their own closures and their own dispatcher (`fs_handlers_to_definitions`, `interpreter/rho_runtime.rs:1637-1644`).
 - They are not in `is_native_external_process`.
 - `embed` and `ann` keep state in the same way.
-- The checks of `ann` in play need the Reified runtime and its agent, and `SystemProcesses` has no Reified runtime (`interpreter/system_processes.rs:1084-1099`).
+- The checks of `ann` in play need the Reified runtime and its agent, and `SystemProcesses` has no Reified runtime (`interpreter/system_processes.rs:1094-1109`).
 - So the driver `native_recorded_call` of the base cannot serve them.
 
 **Statement.** The two processes keep their closures and take the contract of DR-114:
@@ -3559,10 +3559,10 @@ Those forms put the reply channel first.
 - in replay, the delivery of any other record, with no check of consensus state
 - in play, the checks, the service call, `native_played_reply` and the codes of [decision 105](#decision-105).
 
-**Mechanism (option A1).** A new helper of the base, `native_replayed_reply`, holds the two checks of replay (`interpreter/system_processes.rs:748-766`).
+**Mechanism (option A1).** A new helper of the base, `native_replayed_reply`, holds the two checks of replay (`interpreter/system_processes.rs:758-776`).
 `native_recorded_call` and the two Reified handlers call it.
 The codes `EXT_BAD_ARG` and `EXT_FAILED` and the helper `native_failure_reply` become `pub(crate)`.
-`is_native_external_process` keeps its Reified exclusion, with a new reason (`interpreter/system_processes.rs:646-658`).
+`is_native_external_process` keeps its Reified exclusion, with a new reason (`interpreter/system_processes.rs:656-668`).
 
 **User's words.** The directive of [decision 115](#decision-115), with [decision 97](#decision-97).
 
@@ -3593,7 +3593,7 @@ One shared helper gives the two Reified handlers the exact replay checks of the 
 **Reified facts.**
 
 - Bounded collections (the VectorDB capacity and the cell) and theory leases (TH-9) can fail a staging.
-- [Decision 92](#decision-92) then commits only the anchor (`prepare_failure`, `spaces/generic.rs:4550-4575`).
+- [Decision 92](#decision-92) then commits only the anchor (`prepare_failure`, `spaces/generic.rs:4437-4462`).
 - In production, only a guarded join in a bounded VectorDB space can fail in this way, after a pick among tied scores.
 
 **Statement.**
@@ -3647,7 +3647,7 @@ The base rule for persistent entries also adds fires.
 
 **Fix of the blocking defect G1.**
 
-- `class_candidates` puts the representative first (`join.rs`), and a fire of width 1 dispatches only the first result (`spaces/generic.rs:2635-2708`).
+- `class_candidates` puts the representative first (`join.rs`), and a fire of width 1 dispatches only the first result (`spaces/generic.rs:2524-2597`).
 - A COMM names its produces as a sorted set (`event.rs:56-61`), so replay cannot find a random representative.
 - Rule: every member, the representative included, takes its place in DR-75 order, and the fire dispatches the first.
 - The rule goes into `join.rs`, so the PathMap store gets it too. Rule ST-5 is restated.
@@ -3743,7 +3743,7 @@ Before that block, a change that alters a vector captures it again in place, as 
 
 - `casper/src/rust/util/rholang/costacc/vault_payer.rs`: `single_private_name` adds `&& par.use_blocks.is_empty()`.
 - The test of the base lists every field of `Par`, its own new fields included (`cost_signed_terms`, `cost_stacks` and `conditionals`). Without the line, a `Par` with one private name and a use block would become a valid payer.
-- `casper/src/rust/util/rholang/costacc/direct_wallet_funding/execution/gate/tests.rs`: the literals of `Send` (line 910), `ReceiveBind` (lines 920-926) and `New` (lines 935-941 and 1088-1094) name the new empty fields. Then the Casper tests compile.
+- `casper/src/rust/util/rholang/costacc/direct_wallet_funding/execution/gate/tests.rs`: the literals of `Send` (line 910), `ReceiveBind` (lines 922-930) and `New` (lines 939-947 and 1094-1102) name the new empty fields. Then the Casper tests compile.
 - No other file of `casper/src` changes, except for `empty_state_hash_fixed` ([decision 112](#decision-112)).
 - Each edit keeps the old text as a comment with a "Changed by decision 112" note.
 

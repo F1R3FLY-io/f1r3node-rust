@@ -15,11 +15,11 @@
    FR-9' sends the sweep through the handle, which refuses a sweep under an
    open transaction of the same task (H13).
 
-   Code base: the campaign tree after the merge of feature/cost-accounted-rho
-   at 4d67b5ccc. Every host file that this header cites with a line range
-   equals that file at 4d67b5ccc, except the Reified hooks that footprint
-   policy p4 approves. Before the merge, the code base was HEAD 6f7a80da3
-   (e748426 for the cited host files).
+   Code base: the tree of commit c99568756. Each Rust line range of this
+   file names lines of that tree.
+   The campaign merged feature/cost-accounted-rho at 4d67b5ccc. Before that
+   merge, the code base was HEAD 6f7a80da3 (e748426 for the cited host
+   files).
    The P1 file space_store_handle.rs is new. This header cites its items by
    name, because its line numbers change often.
    Design: p1-design-report §3.1 (algorithm and root neutrality), §5(a).
@@ -32,11 +32,11 @@
    (rspace++/src/rspace/ is abbreviated as rs/, and
    rs/space_store_handle.rs as ssh)
    ─────────────────────────────────────────────────────────────────────────
-   HKey, key_data, key_cont,  rs/history/history_repository_impl.rs:307-349
+   HKey, key_data, key_cont,  rs/history/history_repository_impl.rs:399-441
      key_joins                (transform: hash(channel), hash_from_vec),
-                              184-300 (prepend PREFIX_DATUM, PREFIX_KONT,
+                              277-393 (prepend PREFIX_DATUM, PREFIX_KONT,
                               PREFIX_JOINS), rs/history/
-                              history_repository.rs:93-95, rs/hashing/
+                              history_repository.rs:99-101, rs/hashing/
                               stable_hash_provider.rs (hash_from_hashes
                               sorts the channel hashes and keeps a repeated
                               hash)
@@ -44,24 +44,24 @@
      ser_join, bytes_leb      69-77 (encode_*: bincode each record, sort
                               with compare_byte_vectors)
    Leaf, data_leaf, ...       the outer frame of DataLeaf, ContinuationsLeaf,
-                              JoinsLeaf (history_repository_impl.rs:169-304,
+                              JoinsLeaf (history_repository_impl.rs:262-397,
                               calculate_storage_actions)
-   tlookup, tinsert, tdelete  rs/history/radix_tree.rs:1557-1608 (delete:
+   tlookup, tinsert, tdelete  rs/history/radix_tree.rs:1423-1474 (delete:
                               "Not found" is None)
-   apply_action, make_actions rs/history/radix_tree.rs:1619-1663
+   apply_action, make_actions rs/history/radix_tree.rs:1485-1529
                               (make_actions, clearing_delete_actions)
-   checkpoint, dup_free       rs/history/instances/radix_history.rs:100-105
+   checkpoint, dup_free       rs/history/instances/radix_history.rs:61-72
                               (process rejects two actions on one key with
                               "Cannot process duplicate actions on one
                               key."), rs/history/history_repository_impl.rs:
-                              467-490 (checkpoint), rs/rspace/ispace_impl.rs:
-                              60-95
-   HotStore, touch            rs/hot_store.rs:661-718, 865-877, 999-1027
+                              569-592 (checkpoint), rs/rspace/ispace_impl.rs:
+                              53-88
+   HotStore, touch            rs/hot_store.rs:487-544, 663-675, 741-769
                               (a first read caches the key)
-   remove_datum_at            rs/hot_store.rs:912-945
-   remove_cont_at             rs/hot_store.rs:818-861
-   remove_join                rs/hot_store.rs:1069-1113
-   changes, action_of         rs/hot_store.rs:1127-1182
+   remove_datum_at            rs/hot_store.rs:704-737
+   remove_cont_at             rs/hot_store.rs:616-659
+   remove_join                rs/hot_store.rs:811-855
+   changes, action_of         rs/hot_store.rs:857-912
    chan_leb, nondecreasing,   ssh require_canonical, group_identity (FR-1':
      canonical, ck_canonical  the keys of a group must be non-decreasing,
                               else SpaceTxnError::NonCanonicalChannelOrder)
@@ -156,7 +156,7 @@
                                    checkpoint root
    H22 checkpoint_rejects_duplicate_key_actions
                                    the checkpoint refuses two actions on one
-                                   key (radix_history.rs:100-105). Under
+                                   key (radix_history.rs:61-72). Under
                                    FR-1' the sorted list is the unique
                                    canonical member of its permutation class,
                                    also with repeated channels
@@ -310,7 +310,7 @@ Definition hkey_neqb (k : HKey) (e : HKey * Leaf) : bool :=
   if hkey_eq_dec (fst e) k then false else true.
 
 (* RadixTree::delete returns None ("Not found") for an absent key
-   (radix_tree.rs:1584-1608). The caller then leaves the node unchanged. *)
+   (radix_tree.rs:1450-1474). The caller then leaves the node unchanged. *)
 Definition tdelete (k : HKey) (t : Trie) : option Trie :=
   match tlookup k t with
   | None => None
@@ -342,7 +342,7 @@ Fixpoint dup_free (l : list HKey) : bool :=
 
 (* The checkpoint: RadixHistory::process sorts the action keys and rejects
    two actions on one key with "Cannot process duplicate actions on one
-   key." (radix_history.rs:100-105). The checkpoint then fails (None).
+   key." (radix_history.rs:61-72). The checkpoint then fails (None).
    Otherwise make_actions applies the actions. *)
 Definition checkpoint (t : Trie) (acts : list Action) : option Trie :=
   if dup_free (map action_key acts) then Some (make_actions t acts) else None.
@@ -360,7 +360,7 @@ Record HotStore := mkHS {
   hs_joins : Chan -> list (list Chan);
   hs_cache : list CKey }.
 
-(* A first read or write caches the key (hot_store.rs:713, 874, 1006). *)
+(* A first read or write caches the key (hot_store.rs:539, 672, 760). *)
 Definition touch (k : CKey) (S : HotStore) : HotStore :=
   if in_dec ckey_eq_dec k (hs_cache S) then S
   else mkHS (hs_data S) (hs_conts S) (hs_joins S) (hs_cache S ++ [k]).
@@ -375,9 +375,9 @@ Definition set_joins (S : HotStore) (c : Chan) (l : list (list Chan)) : HotStore
   let S0 := touch (CJoins c) S in
   mkHS (hs_data S0) (hs_conts S0) (fun c' => if chan_eq_dec c' c then l else hs_joins S0 c') (hs_cache S0).
 
-(* remove_datum and remove_continuation by index (hot_store.rs:912-945,
-   818-861). remove_join removes a join only when the continuation list of
-   the join is empty (hot_store.rs:1069-1113). *)
+(* remove_datum and remove_continuation by index (hot_store.rs:704-737,
+   616-659). remove_join removes a join only when the continuation list of
+   the join is empty (hot_store.rs:811-855). *)
 Definition remove_datum_at (S : HotStore) (c : Chan) (i : nat) : HotStore :=
   set_data S c (remove_nth i (hs_data S c)).
 Definition remove_cont_at (S : HotStore) (g : list Chan) (i : nat) : HotStore :=
@@ -483,7 +483,7 @@ Definition data_leaf (l : list Datum) : Leaf := (isort bytes_leb (map ser_datum 
 Definition cont_leaf (l : list WK) : Leaf := (isort bytes_leb (map ser_wk l), 1).
 Definition joins_leaf (l : list (list Chan)) : Leaf := (isort bytes_leb (map ser_join l), 2).
 
-(* hot_store.rs:1127-1182: an empty cached list becomes a Delete, a
+(* hot_store.rs:857-912: an empty cached list becomes a Delete, a
    non-empty one an Insert of the sorted leaf (serializers.rs). *)
 Definition action_of (S : HotStore) (k : CKey) : Action :=
   match k with
@@ -966,7 +966,7 @@ Qed.
 
 (* H14: deleting a key that the trie does not contain is "Not found", and
    the history update then leaves the trie exactly unchanged
-   (radix_tree.rs:1584-1608, clearing_delete_actions at 1646-1663). The
+   (radix_tree.rs:1450-1474, clearing_delete_actions at 1512-1529). The
    checkpoint is unchanged too, when no other action targets the key. *)
 Theorem delete_absent_identity :
   forall t k, tlookup k t = None ->
@@ -1616,7 +1616,7 @@ Proof.
 Qed.
 
 (* H22: the checkpoint refuses two actions on one history key, as
-   RadixHistory::process does (radix_history.rs:100-105), and it applies the
+   RadixHistory::process does (radix_history.rs:61-72), and it applies the
    actions otherwise. hash_from_vec sorts the channel hashes, so two cached
    continuation keys that are permutations of one group make the checkpoint
    fail, and so does a read of a permuted key next to its cached group

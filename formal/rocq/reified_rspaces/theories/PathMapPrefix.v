@@ -25,7 +25,7 @@
      11c92e7cc on feature/mettail (the tag table, write_uv, zigzag64, the
      stable arms and the escape arm), read only.
    - Code: rholang/src/rust/interpreter/spaces/pathmap/ of this tree. The
-     line numbers below are the line numbers of the files of wave W2.
+     line numbers below are the line numbers of commit c99568756.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code (spaces/pathmap/…)
@@ -34,37 +34,37 @@
    read_uv, read_bytes, parse_ser, parse_seg
                       none: the readers exist for the proof. EPM1 has them
                       (read_uv and the trie decoder).
-   zigzag             path_codec.rs:1143 (zigzag)
+   zigzag             path_codec.rs:1065 (zigzag)
    term               the closed Par that a path holds, as structural_arm
-                      and expression_arm classify it (path_codec.rs:988-1091).
+                      and expression_arm classify it (path_codec.rs:919-1031).
                       TList is a plain list (plain_list_elements,
-                      path_codec.rs:153-196).
-   structural         scan_element (path_codec.rs:514-544) with
+                      path_codec.rs:142-187).
+   structural         scan_element (path_codec.rs:471-496) with
                       structural_arm and expression_arm
    ser                Arm::write and write_structural (path_codec.rs:856-896,
                       1035-1048). The arm of TOther stands for the canonical
                       bytes and never starts a Rust segment.
    seg                segment, plan_segment, write_segment and SegmentPlan
-                      (path_codec.rs:369-371, 390-408, 460-493). The escape
-                      payload is escape_payload (path_codec.rs:1148-1161).
+                      (path_codec.rs:349-351, 362-377, 423-450). The escape
+                      payload is escape_payload (path_codec.rs:1051-1059).
    prefix_key, path_key
                       prefix_key, path_key, entry_key, encode_elements
-                      (path_codec.rs:350-366, 413-456)
-   is_prefix          is_prefix_key (path_codec.rs:376-379)
-   lex_cmp            compare_keys (path_codec.rs:384-387), the Ord of Vec<u8>
+                      (path_codec.rs:330-346, 382-419)
+   is_prefix          is_prefix_key (path_codec.rs:355)
+   lex_cmp            compare_keys (path_codec.rs:359), the Ord of Vec<u8>
    elems              path_elements, into_path_elements, channel_path
-                      (path_codec.rs:200-226, 283-288)
+                      (path_codec.rs:191-217, 263-267)
    canon              canonical_entry (adapter.rs:231-242) with plain_list
                       (path_codec.rs:241-259)
    insert_path, sort_dedup
-                      sorted_unique and LogicalPathMap::set (adapter.rs:138-149,
-                      213-262)
+                      sorted_unique and LogicalPathMap::set (adapter.rs:125-136,
+                      199-226)
    head_decode, head_encode
                       HeadEPathMapAdapter::decode and ::encode
-                      (adapter.rs:296-336)
+                      (adapter.rs:260-300)
    rl                 LogicalPathMap::prefixed, LogicalPath::prefixed and
                       LogicalPathMap::singleton (adapter.rs:77-93, 153-160, 181-193)
-   pval, reroot       reroot, is_pathmap (reroot.rs:51-75, 93-95)
+   pval, reroot       reroot, is_pathmap (reroot.rs:48-71, 88-90)
    cand_lt            compare_keys and the order of a discipline inside one
                       path (the consume scan of the engine, wave W3)
 
@@ -1071,56 +1071,56 @@ Qed.
    Traceability: Rocq definition → Rust code (wave W3)
    ─────────────────────────────────────────────────────────────────────────
    cand_lt            candidate_cmp (delivery.rs:598-600) and the order of
-                      consume_candidates (delivery.rs:175-182, 190-249)
+                      consume_candidates (delivery.rs:169-175, 182-240)
    rpar, marker_tag, record_tag, envelope, marker_pars
                       MARKER_TAG, marker_tag, marker_envelope, envelope_of
-                      and marker_record (markers.rs:61, 98-118, 152-165)
+                      and marker_record (markers.rs:55, 89-109, 138-150)
    decode_marker, marker_part, elems_of
                       decode_marker, marker_parts, strict_list
-                      (markers.rs:278-284, 344-392)
+                      (markers.rs:201-207, 223-271)
    vehicle_pars, decode_vehicle
                       vehicle and decode_vehicle (markers.rs:155-170,
                       210-219)
    size_pars          the introduction bytes of a record: the observer
                       charges the size of the record of each produce
    pelem, holds_map, check_path
-                      check_key of PathMapOuter (pathmap.rs:201-210) with
-                      channel_path and encode_path (path_codec.rs:283-288,
-                      345-349)
-   prefixes           EncodedPath::prefix_keys (path_codec.rs:330-336) and
-                      PathMapOuter::path_channels (pathmap.rs:127-142)
-   bprefix, prefixb   is_prefix_key (path_codec.rs:376-379)
+                      check_key of PathMapOuter (pathmap.rs:146-154) with
+                      channel_path and encode_path (path_codec.rs:263-267,
+                      323-327)
+   prefixes           EncodedPath::prefix_keys (path_codec.rs:308-314) and
+                      PathMapOuter::path_channels (pathmap.rs:95-106)
+   bprefix, prefixb   is_prefix_key (path_codec.rs:355)
    path_eqb           the byte equality of path keys
    datum, waiter, marker, state
                       the records of D(p), the waiters and the markers of
                       I(q), and the token S(sid) of the staged view
    marker_at, markers_of
                       store_markers (delivery.rs:455-472) with
-                      marker_record_metered (markers.rs:170-192)
+                      marker_record (markers.rs:138-150)
    MI                 the marker invariant of the module docs of delivery.rs
    retired_depths     retire_plan (delivery.rs:518-527)
    store_datum, deliver_remove, take_marker, put_marker, spend_after_peek
                       the stagings of the prefix source of the join engine
                       (Phase 2, see the addendum before section 18)
    chan, ev, *_events the channels D, I and S (PathMapOuter::path_data,
-                      ::index, ::token, pathmap.rs:85-96) and the events of
+                      ::index, ::token, pathmap.rs:80-91) and the events of
                       the substrate
    send_prefixes, offer_list
-                      produce_waiters (delivery.rs:430-472)
-   candidates         consume_candidates (delivery.rs:175-182, 190-249)
+                      produce_waiters (delivery.rs:350-394)
+   candidates         consume_candidates (delivery.rs:169-175, 182-240)
    offer_loop, receive_loop
                       OFFER and RECEIVE of the scan shapes on prefixes
    window, fireable, inv_head, clean, change, dirty_of, cascade
                       the windows, FIREABLE, NEXT-FIRE and DRAIN-AND-CASCADE
                       of the join engine on prefixes (joins plan 3.2, 4.9)
-   oldest             Discipline::head_metered with head_order
-                      (delivery.rs:577-610)
+   oldest             Discipline::head with head_order
+                      (delivery.rs:547-579)
    bump, operation_ord, operation_ord_scan, at_head_queue
                       the token bump, generic.rs operation_ord and
                       Cx::at_head with QueueDiscipline::precedes
    tev, covered, prefix_scan_trace
-                      the reservations of consume_candidates and of the plan
-                      around it (decision 42)
+                      the reservations of consume_candidates and of the plan around
+                      it (decision 42) in commit 71c10078c. Decision 89 removed them.
 
    ─────────────────────────────────────────────────────────────────────────
    Abstraction (wave W3)
@@ -3090,7 +3090,7 @@ Definition operation_ord_scan (reissued : option nat) : option nat :=
    the token. *)
 Definition ords_ok (t : nat) (os : list nat) : Prop := NoDup os /\ forall o, In o os -> o < t.
 
-(* The head of a side of a queue: the least order (head_metered). *)
+(* The head of a side of a queue: the least order (QueueDiscipline::head). *)
 Fixpoint least (os : list nat) : option nat :=
   match os with
   | [] => None
@@ -3222,7 +3222,7 @@ Proof.
 Qed.
 
 (* The parts of the scan of a receive on a prefix, in their units
-   (consume_candidates and the plan around it): the decode and the path-key
+   (consume_candidates and the plan around it in commit 71c10078c): the decode and the path-key
    encode of each marker of I(q), each key comparison of the sort and of
    the grouping, for each path the joined key, each comparison of the
    pairing of records and markers, the order of the discipline and the
@@ -3301,28 +3301,28 @@ Qed.
 
    Traceability: Rocq definition → Rust code (Phase 2)
    store_datum        land of the prefix source (STORE-MARKERS,
-                      pathmap/join.rs:2809-2848) with datum_markers
-                      (delivery.rs:494-508)
+                      pathmap/join.rs:2966-3007) with datum_markers
+                      (delivery.rs:479-486)
    deliver_remove, take_marker
                       before_fire and retire_spent (pathmap/join.rs:
-                      3011-3051, 3056-3074) with retire_datum
-                      (RETIRE-PLAN, pathmap/join.rs:2058-2083)
-   put_marker         restore_marker (pathmap/join.rs:1843-1862) with
-                      datum_marker (delivery.rs:515-534)
-   spend_after_peek   spent_element (pathmap/join.rs:2043-2064)
+                      3012-3052, 3057-3075) with retire_datum
+                      (RETIRE-PLAN, pathmap/join.rs:2059-2084)
+   put_marker         restore_marker (pathmap/join.rs:1671-1682) with
+                      datum_marker (delivery.rs:493-510)
+   spend_after_peek   spent_element (pathmap/join.rs:2158-2173)
    send_prefixes, offer_list
                       offer_order of the prefix source (pathmap/join.rs:
-                      2817-2847), the most specific prefix first
+                      2409-2449), the most specific prefix first
    window, fireable   window and path_window of the prefix source
-                      (pathmap/join.rs:2240-2300, 1279-1399): for each path
+                      (pathmap/join.rs:2325-2390, 1140-1240): for each path
                       p under q in path-key order, the window of the
                       discipline on D(p), without the datums in flight
    bump               touch and finish of the prefix source
-                      (pathmap/join.rs:2116-2132, 2766-2787)
+                      (pathmap/join.rs:2219-2235, 2923-2944)
 
    Abstraction (Phase 2)
    - A marker carries the cost authority of the record of its datum
-     (marker_authority, markers.rs:130-132). The store of the markers and
+     (marker_authority, markers.rs:116-118). The store of the markers and
      the restore of a marker take the authority from this one function, so
      a restored marker has the bytes and the produce identity of the stored
      one. The model keeps the pars of a record. The Rust test

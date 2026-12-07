@@ -24,27 +24,27 @@
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
    ─────────────────────────────────────────────────────────────────────────
-   kind, krank            tensor/ops.rs:95-99 (Kind: Integer, Rational and
+   kind, krank            tensor/ops.rs:89-93 (Kind: Integer, Rational and
                           Float in the order of their width)
-   kind_of                tensor/ops.rs:103-115 (kind_of: GInt, GBigInt and
+   kind_of                tensor/ops.rs:97-109 (kind_of: GInt, GBigInt and
                           GBool are integers, GBigRat and GFixedPoint are
                           rationals, GDouble and GFloat32 are floats)
-   kjoin, widest          tensor/ops.rs:331-343, 368-380, 383-397
+   kjoin, widest          tensor/ops.rs:311-322, 343-351, 354-363
                           (vector_operand: the widest kind of the elements,
                           Integer without elements; add and scale: the
                           wider kind of the two operands)
-   val                    tensor/num.rs:243-292 (number_of: the exact value
+   val                    tensor/num.rs:224-263 (number_of: the exact value
                           of each numeric expression)
    encode                 tensor/ops.rs:366-387 (number_par: GInt or GBigInt,
                           GBigRat, or the GDouble of round_to_f64)
-   rnd                    tensor/num.rs:465-480 (round_to_f64, RN_53)
-   qsum                   tensor/exact.rs:265-291 (dot: the exact sum of the
+   rnd                    tensor/num.rs:424-437 (round_to_f64, RN_53)
+   qsum                   tensor/exact.rs:241-263 (dot: the exact sum of the
                           products, with no rounding)
    add_reply, scale_reply,
-   dot_reply              tensor/ops.rs:234-272 (evaluate: the operations),
-                          reified/system_processes.rs:365-389 (the process
+   dot_reply              tensor/ops.rs:221-259 (evaluate: the operations),
+                          reified/system_processes.rs:506-526 (the process
                           rho:lang:vector replies the value)
-   root_midpoint_nearest  tensor/num.rs:484-511 (sqrt_to_f64: the mantissa
+   root_midpoint_nearest  tensor/num.rs:441-466 (sqrt_to_f64: the mantissa
                           is rounded by the square of the odd midpoint)
 
    ─────────────────────────────────────────────────────────────────────────

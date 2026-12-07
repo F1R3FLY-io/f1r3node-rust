@@ -51,8 +51,8 @@
      query_bind_routes_its_channel. SyntaxFields.v is the model of the fields.
    - P8 design v2 (plan decision 77): AG-1 (the route data), AG-2 (the
      use-context), AG-3 (agent identity) and AG-4 (the write rule).
-   - Code: the current tree (P5). The line numbers below are the line
-     numbers of that tree.
+   - Code: the tree of commit c99568756. The line numbers below are the
+     line numbers of that tree, except the ranges of commit df25662c3.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
@@ -65,11 +65,11 @@
    space_scoped_id, handle_channel, name_id, op_channel
                             rholang/src/rust/interpreter/spaces/namespace.rs:
                             229-236, 255, 276-281, 284
-   is_empty                 rholang/src/rust/interpreter/reified/scope.rs:103-130
+   is_empty                 rholang/src/rust/interpreter/reified/scope.rs:94-123
    sole_unforgeable, sole_gprivate_id, reified_id_of
                             rholang/src/rust/interpreter/spaces/namespace.rs:
-                            374-404, 409-416, 419-421
-   single_bundle            models/src/rust/rholang/implicits.rs:65-81
+                            374-406, 409-416, 419-421
+   single_bundle            models/src/rust/rholang/implicits.rs:67-84
    sole_expr                rholang/src/rust/interpreter/reified/route.rs:57-94
    is_agent_tagged          rholang/src/rust/interpreter/reified/route.rs:96-106
    classify_channel         rholang/src/rust/interpreter/reified/route.rs:
@@ -84,40 +84,40 @@
    r7_agent_bundle          rholang/src/rust/interpreter/reified/execution.rs:
                             132-147 (r7_route, R7A-1)
    routes_to_default_       rholang/src/rust/interpreter/reified/
-     without_context        reducer_hooks.rs:1333-1338
+     without_context        reducer_hooks.rs:1260-1265
    classify_space_ref, unbundle
                             rholang/src/rust/interpreter/reified/scope.rs:
-                            141-180
+                            134-173
    wrap_body                rholang/src/rust/interpreter/reified/scope.rs:
-                            185-193
+                            178-186
    enter_use, fire_step     rholang/src/rust/interpreter/reified/
-                            reducer_hooks.rs:257-274, 284-314, 440-455
+                            reducer_hooks.rs:239-250, 276-296, 374-389
                             Changed by decision 112: eval_use_block reads the
                             use_blocks field. The text before:
                             (eval_marker, eval_use, space_ref),
                             (eval_use_block, eval_use, space_ref),
-                            rholang/src/rust/interpreter/dispatch.rs:62-71
+                            rholang/src/rust/interpreter/dispatch.rs:69-104
                             (a fired body runs on the root reducer).
                             enter_use models eval_use of P8 step 4: a
                             reference of a user agent passes the write
                             rule and enters the context of the agent
    use_kind, target, ctx_key
                             rholang/src/rust/interpreter/reified/scope.rs:
-                            34-59 (UseKind, UseTarget and its native)
+                            25-50 (UseKind, UseTarget and its native)
    agent_parts              rholang/src/rust/interpreter/reified/route.rs:
                             108-122
    call_channel             rholang/src/rust/interpreter/reified/scope.rs:
-                            166-180
+                            159-173
    handle_of                rholang/src/rust/interpreter/reified/
                             system_channels.rs:98-103
    parse_message            rholang/src/rust/interpreter/reified/handle.rs:
-                            144-173, 187-196, 795-833, 835-840, 842-847,
-                            849-858, 867-872 (ParsedMessage::parse,
+                            145-174, 188-197, 793-831, 833-838, 840-845,
+                            847-856, 865-870 (ParsedMessage::parse,
                             is_reply_name and the sole readers)
    method_of, arity         rholang/src/rust/interpreter/reified/handle.rs:
-                            104-113, 116-122
+                            98-107, 110-116
    call, run                rholang/src/rust/interpreter/reified/handle.rs:
-                            233-288, 290-347
+                            227-287, 289-338
    ensure_available, space_entry
                             rholang/src/rust/interpreter/reified/runtime.rs
                             (ReifiedRuntime::host, ensure_available, and
@@ -131,19 +131,19 @@
    retire and the read rule of unbundle_receive covers every bind. The text
    before:
    marker_of, sole_marker_tuple
-                            models/src/rust/reified/encoding.rs:346-356,
-                            369-374 (marker_of, sole_marker_tuple)
-   decode_source, h4_passes rholang/src/rust/interpreter/reified/
-                            reducer_hooks.rs:1318-1329 (reject_query_source),
-                            models/src/rust/reified/encoding.rs
-                            (decode_query_source)
-   takes_fast_path          rholang/src/rust/interpreter/reified/
-                            reducer_hooks.rs:1345-1347
-   read_channel             rholang/src/rust/interpreter/reified/
-                            reducer_hooks.rs:1377-1385 (readable_channel)
+                            lines 390 to 400 and 413 to 418 of models/src/rust/reified/
+                            encoding.rs in commit df25662c3 (marker_of, sole_marker_tuple)
+   decode_source, h4_passes lines 1625 to 1636 of rholang/src/rust/interpreter/
+                            reified/reducer_hooks.rs in commit df25662c3
+                            (reject_query_source), models/src/rust/reified/
+                            encoding.rs (decode_query_source)
+   takes_fast_path          lines 1664 to 1666 of rholang/src/rust/interpreter/
+                            reified/reducer_hooks.rs in commit df25662c3
+   read_channel             lines 1700 to 1715 of rholang/src/rust/interpreter/reified/
+                            reducer_hooks.rs in commit df25662c3 (readable_channel)
    read_bind, route_bind    rholang/src/rust/interpreter/reified/
-                            reducer_hooks.rs:1358-1372, 868-888 (query_bind,
-                            route_receive)
+                            reducer_hooks.rs:866-886 (route_receive) and lines
+                            1681 to 1695 of that file in commit df25662c3 (query_bind)
 
    h4_passes                rholang/src/rust/interpreter/reified/
                             reducer_hooks.rs (reject_query_source),
@@ -160,11 +160,11 @@
                             rholang/src/rust/interpreter/reified/
                             reducer_hooks.rs (route_receive)
    single_target            rholang/src/rust/interpreter/reified/
-                            reducer_hooks.rs:1390-1435 (single_bind_route)
+                            reducer_hooks.rs:1270-1310 (single_bind_route)
    Changed by decision 112: receive_one starts at H4 and the read rule. The
    text before:
    receive_one              rholang/src/rust/interpreter/reified/
-                            reducer_hooks.rs:704-791 (reified_consume)
+                            reducer_hooks.rs:682-787 (reified_consume)
 
    receive_one              rholang/src/rust/interpreter/reduce.rs
                             (unbundle_receive),
@@ -1228,7 +1228,7 @@ Section UseWrapper.
 
   (* The first step of a fired body: the dispatcher evaluates it on the
      root reducer, whose context is None
-     (rholang/src/rust/interpreter/dispatch.rs:62-71). Inside a reduction,
+     (rholang/src/rust/interpreter/dispatch.rs:69-104). Inside a reduction,
      eval_continuation runs the body in a detached task of that root
      reducer, so the context is None there as well. A use block enters its
      context (eval_use_block).

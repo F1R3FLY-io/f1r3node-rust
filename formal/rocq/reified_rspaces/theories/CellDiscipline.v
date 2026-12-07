@@ -64,62 +64,62 @@
      39 (F15: a cell holds one record and one waiter), 43 (a re-issued
      persistent operation keeps its first-round ord) and 45 (Rule E).
    - Code: the P5 W2 cell batch over the engine spine S1 (21b2b27fd). The
-     line numbers below are the line numbers of that tree.
+     line numbers below are the line numbers of commit c99568756.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
    ─────────────────────────────────────────────────────────────────────────
-   cell_capacity            spaces/disciplines/cell.rs:56
+   cell_capacity            spaces/disciplines/cell.rs:58
                             (CellDiscipline::CAPACITY = Some(1))
-   has_room                 spaces/generic.rs:2260-2269 (Cx::check_capacity:
+   has_room                 spaces/generic.rs:2153-2162 (Cx::check_capacity:
                             no bound does no work, and a side that holds
                             capacity entries fails with CellOccupied)
-   cell_reaches_head        spaces/disciplines/cell.rs:71
+   cell_reaches_head        spaces/disciplines/cell.rs:75
                             (CellDiscipline::reaches_head is true)
-   cell_precedes            spaces/disciplines/cell.rs:76
+   cell_precedes            spaces/disciplines/cell.rs:80
                             (CellDiscipline::precedes is true)
    precedes_key, head_from, head_index
-                            spaces/disciplines/cell.rs:59-70, which calls
-                            spaces/disciplines/queue.rs:41-59, 88-123 (the
+                            spaces/disciplines/cell.rs:65-71, which calls
+                            spaces/disciplines/queue.rs:38-55, 76-104 (the
                             least (ord, bincode bytes), the earlier index
                             on a tie)
    fire_round_cap, after_fire
                             reified/costs.rs:15, 67-78 (FIRE_ROUND_CAP =
                             64, FireRounds::after_fire)
    store_checked, park_checked
-                            spaces/generic.rs:3513-3514, 3520-3521, 3530-3531,
-                            3542-3543, 3609-3610, 3618-3619, 3628-3629, 3635-3636
+                            spaces/generic.rs:3400-3401, 3407-3408, 3417-3418,
+                            3429-3430, 3496-3497, 3505-3506, 3515-3516, 3522-3523
                             (check_capacity, then store or park)
-   offer, offer_loop        spaces/generic.rs:3502-3583 (offer_head, the
+   offer, offer_loop        spaces/generic.rs:3389-3470 (offer_head, the
                             default Discipline::offer)
-   receive, receive_loop    spaces/generic.rs:3592-3693 (receive_head, the
+   receive, receive_loop    spaces/generic.rs:3479-3580 (receive_head, the
                             default Discipline::receive)
    fire_view, restores, receive_ops, receive_fired
-                            spaces/generic.rs:3778-3783, 1774-1803 and
-                            1775-1785 (the copy of a peeked non-persistent
+                            spaces/generic.rs:3535-3538, 3549-3578 and
+                            3583-3592 (the copy of a peeked non-persistent
                             record, the fire, and restore_peeked), the
                             default Discipline::restore at
-                            spaces/generic.rs:410-423 and Cx::restore at
-                            869-880 (a plain store_on with no capacity
+                            spaces/generic.rs:1010-1017 and Cx::restore at
+                            2400-2414 (a plain store_on with no capacity
                             check). The substrate removes a peeked
                             non-persistent record (decision 45).
    bump_ord, bumped, produce, consume
-                            spaces/generic.rs:5017-5218 (run_with: bump
+                            spaces/generic.rs:4912-5116 (run_with: bump
                             the counter, then the plan with the ord of the
                             bump) and spaces/counter.rs (the ord is the
                             value of the counter, and the first operation
                             takes 0)
-   operation_ord            spaces/generic.rs:1830-1864 (a re-issued ord
+   operation_ord            spaces/generic.rs:3637-3654 (a re-issued ord
                             lies below the value of the counter, else
                             Inconsistent)
    reentry_at_head, record_head_ord, waiter_head_ord
-                            spaces/generic.rs:1015-1042 and 982-1004
+                            spaces/generic.rs:2127-2146 and 2094-2110
                             (Cx::at_head and Cx::head_ord: an empty side,
                             or the rule precedes, and Inconsistent on an
                             equal ord)
    reenter_offer, reenter_receive, reenter_produce, reenter_consume
-                            spaces/generic.rs:3502-3583, 3592-3693 and
-                            4960-5006 (the plans with a reissued_ord)
+                            spaces/generic.rs:3389-3470, 3479-3580 and
+                            4855-4901 (the plans with a reissued_ord)
    step_view, replay_view   the substrate applies each staged operation to
                             the staged view: a store and a re-store put a
                             record at the front of its list, a park puts a
@@ -134,9 +134,9 @@
    ─────────────────────────────────────────────────────────────────────────
    Abstraction
    ─────────────────────────────────────────────────────────────────────────
-   - fits w d is the metered match of the payload of d against the pattern
+   - fits w d is the spatial match of the payload of d against the pattern
      of w, followed by the guard of w (SpaceMatcher::matches,
-     spaces/matching.rs:107-121). The model takes it as a section variable:
+     spaces/matching.rs:67-78). The model takes it as a section variable:
      every theorem holds for every matcher.
    - The bincode bytes of an entry give a strict total order on distinct
      entries. The model writes rank for the position of those bytes in that
@@ -238,7 +238,7 @@ Section Cell.
     Variable ord : E -> nat.
     Variable rank : E -> nat.
 
-    (* QueueDiscipline::head_metered, which the cell calls: the first entry
+    (* QueueDiscipline::head, which the cell calls: the first entry
        with the least key in list order. A later entry replaces the best
        only when it precedes it. *)
     Fixpoint head_from (best : option (nat * E)) (idx : nat) (l : list E)

@@ -129,7 +129,7 @@
       "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
       "kind": "fn",
       "name": "ephemeral_space",
-      "line": 40,
+      "line": 63,
       "role": "The space of a space-scoped id with an ephemeral KIND.",
       "rocq": [
         "book",
@@ -147,7 +147,7 @@
       "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
       "kind": "struct",
       "name": "VolatileRegistry",
-      "line": 63,
+      "line": 86,
       "role": "The book of one root evaluation: its ephemeral spaces and the volatile channels that its transactions locked.",
       "rocq": [
         "book"
@@ -165,7 +165,7 @@
       "scope": "VolatileRegistry",
       "kind": "fn",
       "name": "record_locked",
-      "line": 81,
+      "line": 117,
       "role": "Records the volatile lock keys of a transaction (VR-2).",
       "rocq": [
         "book"
@@ -182,7 +182,7 @@
       "scope": "VolatileRegistry",
       "kind": "fn",
       "name": "record_space",
-      "line": 96,
+      "line": 132,
       "role": "Records an ephemeral space after its creation commits.",
       "rocq": [
         "check_live"
@@ -199,7 +199,7 @@
       "scope": "VolatileRegistry",
       "kind": "fn",
       "name": "take_channels",
-      "line": 113,
+      "line": 159,
       "role": "Takes the volatile channels of the evaluation for its sweep.",
       "rocq": [
         "book"
@@ -216,7 +216,7 @@
       "scope": "SpaceEnv",
       "kind": "fn",
       "name": "begin",
-      "line": 96,
+      "line": 120,
       "role": "Opens each transaction and records its volatile lock keys first.",
       "rocq": [
         "covers",
@@ -234,7 +234,7 @@
       "scope": "ReifiedRuntime",
       "kind": "fn",
       "name": "sweep_volatile",
-      "line": 168,
+      "line": 163,
       "role": "Sweeps the book under the boundary guard at the end of a root evaluation (VR-4 to VR-8).",
       "rocq": [
         "sweep_volatile"
@@ -251,7 +251,7 @@
       "scope": "ReifiedRuntime",
       "kind": "fn",
       "name": "check_live",
-      "line": 142,
+      "line": 134,
       "role": "DG-1 for a routed channel.",
       "rocq": [
         "check_live"
@@ -268,7 +268,7 @@
       "scope": "ReifiedRuntime",
       "kind": "fn",
       "name": "check_live_space",
-      "line": 130,
+      "line": 120,
       "role": "DG-1 for a space reference.",
       "rocq": [
         "check_live"
@@ -285,7 +285,7 @@
       "scope": "ReifiedRuntime",
       "kind": "fn",
       "name": "record_ephemeral_space",
-      "line": 121,
+      "line": 113,
       "role": "Records an ephemeral space in the book through the registry helper that the creation job uses. Since decision 83 only the unit tests that build the book directly call it; the factory no longer does.",
       "rocq": [
         "check_live"
@@ -302,7 +302,7 @@
       "scope": "GenericSpace",
       "kind": "fn",
       "name": "prepare_create",
-      "line": 2904,
+      "line": 5334,
       "role": "The creation job: its finish closure records an ephemeral space in the book after the commit, as its last step (decision 83, design v3 VR-2), so the book changes only inside a job.",
       "rocq": [
         "check_live"
@@ -321,7 +321,7 @@
       "scope": "ReducerCore",
       "kind": "fn",
       "name": "begin_root_evaluation",
-      "line": 189,
+      "line": 200,
       "role": "The root predicate of VR-3: only a root evaluation resets the book.",
       "rocq": [
         "book"
@@ -355,7 +355,7 @@
       "scope": "ReducerCore",
       "kind": "fn",
       "name": "check_route_live",
-      "line": 379,
+      "line": 504,
       "role": "DG-1 at the send and receive hooks.",
       "rocq": [
         "check_live"

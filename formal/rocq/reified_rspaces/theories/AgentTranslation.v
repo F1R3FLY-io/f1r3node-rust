@@ -25,50 +25,50 @@
      capability), MO-2 and MO-3 (the matcher op), HC-2 and HC-3 (the
      native consume), F6 to F8 and F20 (facts checked in code).
    - P8 design v2 TN-1 to TN-4 (the translation of `new`, P8 step 4).
-   - Code: the tree of P8 step 4. The line numbers below are the line
-     numbers of that tree.
+   - Code: the tree of commit c99568756. The line numbers below are the
+     line numbers of that tree.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
    ─────────────────────────────────────────────────────────────────────────
    offsets_from, offsets, total
                             rholang/src/rust/interpreter/reified/
-                            user_agent.rs:976-986 (offsets_of, TR-3)
+                            user_agent.rs:919-929 (offsets_of, TR-3)
    owner_from, owner        rholang/src/rust/interpreter/reified/
-                            user_agent.rs:956-961 (owner_of)
+                            user_agent.rs:933-938 (owner_of)
    position, index_owners, place_guard
                             rholang/src/rust/interpreter/reified/
-                            user_agent.rs:968-993 (place_guard, TR-4)
+                            user_agent.rs:945-965 (place_guard, TR-4)
    indices                  rholang/src/rust/interpreter/reified/
-                            user_agent.rs:640-663, 669-805, 809-938
+                            user_agent.rs:584-601, 607-770, 774-915
                             (guard_indices, guard_par, guard_expr)
    env_of                   rholang/src/rust/interpreter/reified/
-                            user_agent.rs:468-486 (env_reply, MO-3)
+                            user_agent.rs:430-446 (env_reply, MO-3)
    union_env, body_binding  rholang/src/rust/interpreter/reified/
-                            user_agent.rs:1000-1022 (body_pattern, TR-6);
+                            user_agent.rs:971-990 (body_pattern, TR-6);
                             rholang/src/rust/interpreter/reified/
-                            handle.rs:697-725 (env_forwarder, HC-3)
+                            handle.rs:636-661 (env_forwarder, HC-3)
    placeholders, guard_ok   rholang/src/rust/interpreter/reified/
-                            user_agent.rs:428-463 (guard_passes)
+                            user_agent.rs:396-426 (guard_passes)
    matcher_reply            rholang/src/rust/interpreter/reified/
-                            user_agent.rs:363-391, 394-420
+                            user_agent.rs:339-364, 367-388
                             (MatcherProcess::call and answer, MO-3)
    to_sp, from_sp, consistent, encode, decode
                             rholang/src/rust/interpreter/reified/
-                            user_agent.rs:153-173, 177-212, 217-229,
-                            235-246 (MatcherState::to_par, from_par,
+                            user_agent.rs:141-160, 164-199, 202-209,
+                            214-223 (MatcherState::to_par, from_par,
                             encode and decode, TR-5, MO-2)
    matcher_id, state_of_id  rholang/src/rust/interpreter/reified/
-                            user_agent.rs:259-264 (matcher_state_of),
-                            1088-1202 (translate_receive builds the id)
+                            user_agent.rs:235-240 (matcher_state_of),
+                            1057-1160 (translate_receive builds the id)
    binder, agents           rholang/src/rust/interpreter/reified/
-                            reducer_hooks.rs:896-928, 945-992
+                            reducer_hooks.rs:894-924, 941-981
                             (reified_new and agent_new: the agent
                             binders of a new, TN-1)
    targets_from, targets, tag
                             rholang/src/rust/interpreter/reified/
-                            user_agent.rs:1307-1426 (translate_new, TN-2
-                            to TN-4), 1220-1227 (agent_minted_name)
+                            user_agent.rs:1228-1338 (translate_new, TN-2
+                            to TN-4), 1178-1185 (agent_minted_name)
    resume_env, eval_target  the nested resume receives of translate_new
                             and the match of reduce.rs eval_match, whose
                             target the substitution evaluates

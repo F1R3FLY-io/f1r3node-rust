@@ -52,7 +52,7 @@
       "file": "rspace++/src/rspace/replay_rspace/native_session/space.rs",
       "kind": "struct",
       "name": "NativeSpaceHost",
-      "line": 76,
+      "line": 236,
       "role": "The native replay host of space transactions over the native replay session.",
       "rocq": [
         "native_replay"
@@ -73,7 +73,7 @@
       "scope": "NativeBackend",
       "kind": "fn",
       "name": "apply_op",
-      "line": 398,
+      "line": 658,
       "role": "Replays one staged operation against its journal row and closes the epoch when it fails, except after a published denial.",
       "rocq": [
         "native_replay"
@@ -96,7 +96,7 @@
       "scope": "NativeBackend",
       "kind": "fn",
       "name": "begin_row",
-      "line": 484,
+      "line": 793,
       "role": "The authority and the journal row of an operation; a row that is not ready fails closed (P1).",
       "rocq": [
         "native_replay"
@@ -113,7 +113,7 @@
       "scope": "NativeReplaySession",
       "kind": "fn",
       "name": "publish_denial",
-      "line": 155,
+      "line": 109,
       "role": "Publishes a recorded denial and fails the operation as play fails it, with the epoch open.",
       "rocq": [
         "native_replay"
@@ -132,7 +132,7 @@
       "scope": "NativeBackend",
       "kind": "fn",
       "name": "apply_produce",
-      "line": 530,
+      "line": 1153,
       "role": "The R4 steps of a staged produce: the row, the footprint, the outcome fit, the observations, the candidate, then the effects of play.",
       "rocq": [
         "native_replay",
@@ -156,7 +156,7 @@
       "scope": "NativeBackend",
       "kind": "fn",
       "name": "apply_consume",
-      "line": 660,
+      "line": 1377,
       "role": "The R4 steps of a staged consume.",
       "rocq": [
         "native_replay",
@@ -180,7 +180,7 @@
       "scope": "SpaceEnv",
       "kind": "fn",
       "name": "begin",
-      "line": 140,
+      "line": 120,
       "role": "Opens a space transaction over the lock keys: phase A, then phase B over the same keys (decision 94).",
       "unmodeled": "Decision 89 retired its only headline, view_charge_cache_independent (N4, H27), with the metered view reads. No live headline models this begin."
     }

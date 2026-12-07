@@ -31,22 +31,22 @@
    Traceability: Rocq definition → Rust code
    (paths under rholang/src/rust/interpreter/spaces/ unless stated)
    ─────────────────────────────────────────────────────────────────────────
-   shape, contains, table   theory/builtin.rs:59-67 (BuiltinKind::contains),
-                            69-81 (admits_expr), 86-118 (sole) and 122-127
+   shape, contains, table   theory/builtin.rs:57-65 (BuiltinKind::contains),
+                            67-79 (admits_expr), 84-118 (sole) and 122-127
                             (non_negative: the sign of a GBigInt)
-   usage, verdict           theory/mod.rs:37-42 (TheoryUsage) and 66-79
+   usage, verdict           theory/mod.rs:35-40 (TheoryUsage) and 64-77
                             (TheoryVerdict)
-   builtin_check            theory/builtin.rs:159-179 (BuiltinTheory::check:
+   builtin_check            theory/builtin.rs:160-179 (BuiltinTheory::check:
                             a limit profile below one unit is Undetermined
                             before any reservation or read, else one
                             reserved unit and the shape decides)
-   builtin_check_match      theory/builtin.rs:192-219 (check_match: every
+   builtin_check_match      theory/builtin.rs:190-215 (check_match: every
                             value of the stored payload, one unit)
-   admit_from, admit_values theory/mod.rs:144-168 (admit_values: the values
+   admit_from, admit_values theory/mod.rs:140-163 (admit_values: the values
                             in order, the first verdict that is not Proven
                             aborts with its index, the leases of the Proven
                             verdicts in order)
-   commit_allowed           generic.rs:2096-2101 (check_leases: two or more
+   commit_allowed           generic.rs:3988-3993 (check_leases: two or more
                             leases abort with NestedCommitGuard)
    cached_check, consistent the cache-free runtime (design v3 RH-1, F18):
                             no cache exists, and a cache that a later build
@@ -63,9 +63,9 @@
    from_bytes               theory/identity.rs:169-202 (from_bytes: the
                             parse, no trailing byte, and the re-encoded
                             bytes equal to the input)
-   play_send, replay_send   types/config.rs:170-176 (from_par_metered: each
+   play_send, replay_send   types/config.rs:170-176 (from_par_with_theory: each
                             config read decodes the slot and resolves the
-                            identity) and generic.rs:2073-2091
+                            identity) and generic.rs:3936-3950
                             (Admission::of: the admission of the values of
                             a send)
 

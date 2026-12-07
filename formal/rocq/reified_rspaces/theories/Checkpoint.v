@@ -19,8 +19,8 @@
    replay_from_equal_parent_states and replay_replay are the first and the
    last conjunct of C3 here, stated for the hot store of this module.
 
-   Code base: the campaign tree after the merge of feature/cost-accounted-rho
-   at 4d67b5ccc. The host files that this header cites equal that commit.
+   Code base: the tree of commit c99568756, after the merge of
+   feature/cost-accounted-rho at 4d67b5ccc. This header cites lines of that tree.
    Design: P10 design v2, section 2.2 (plan decision 85), and leaf
    rrs-fv-port-checkpoint (plan:989).
 
@@ -41,33 +41,33 @@
    leaf_of, action_of,       rs/hot_store.rs changes() (an empty list
      changes                 becomes a delete action, any other list an
                              insert action of its sorted encodings),
-                             rs/history/history_repository_impl.rs:169-304
+                             rs/history/history_repository_impl.rs:262-397
                              (calculate_storage_actions)
    Trie, tlookup, tinsert,   rs/history/radix_tree.rs (the key-to-leaf map
      tdelete, make_actions   of the radix tree), rs/history/
-                             history_repository_impl.rs:467-490 (checkpoint)
+                             history_repository_impl.rs:569-592 (checkpoint)
    History, lookup_root      the content-addressed store of the history: a
                              root names the trie that it was computed from
-                             (history_repository_impl.rs:569, reset)
+                             (history_repository_impl.rs:705, reset)
    HotStore, touch, view     rs/hot_store.rs (a first access caches the key;
                              an uncached key reads through to the history)
-   reset_view, reset         rs/rspace/ispace_impl.rs:97-110 (reset:
+   reset_view, reset         rs/rspace/ispace_impl.rs:90-103 (reset:
                              create_new_hot_store over the reader of the
-                             root), :60-95 (create_checkpoint: changes, the
+                             root), :53-88 (create_checkpoint: changes, the
                              history checkpoint, then a new hot store over
                              the new root)
    decode_*                  rs/history/history_reader.rs (get_data,
                              get_continuations, get_joins decode a leaf)
    Op, apply_operation       the store steps of a produce, a consume, a COMM
-                             and the volatile sweep: rs/rspace/rspace.rs
-                             store_data, store_waiting_continuation,
-                             remove_matched_datum_and_join, and
-                             rs/space_store_handle.rs sweep_volatile
+                             and the volatile sweep: rs/rspace/ops_produce.rs
+                             store_data and remove_matched_datum_and_join,
+                             rs/rspace/ops_consume.rs store_waiting_continuation,
+                             and rs/space_store_handle.rs sweep_volatile
    snapshot, revert          rs/rspace/ispace_impl.rs:197-207, 215-239
                              (create_soft_checkpoint: the cache snapshot;
                              revert_to_soft_checkpoint:
                              create_from_hs_and_hr(cache_snapshot, base))
-   Rig, rig_and_reset,       rs/replay_rspace.rs:475-560 (rig_and_reset,
+   Rig, rig_and_reset,       rs/replay_rspace.rs:407-490 (rig_and_reset,
      replay_step, complete   rig, check_replay_data)
 
    ─────────────────────────────────────────────────────────────────────────

@@ -84,7 +84,7 @@
 \*              candidate whose pattern does not bind or whose pair is in
 \*              the book. A produce stages the first candidate whose guard
 \*              passes. A consume picks the first candidate and runs the
-\*              guard once on it. A veto stages a park (vectordb.rs:41).
+\*              guard once on it. A veto stages a park (vectordb.rs:53).
 \*              When TailOf(staged outcome) = stop, the plan stages N.
 \*   <start>  = S_r := ledger, budget_start := |attempts|.
 \*   <try>    = only for a staged fire (V4-4):
@@ -302,7 +302,7 @@
 \*                   bind count. On a recorded Stored row Engine::offer
 \*                   skips every waiter whose commit may veto
 \*                   (Cx::recorded_stored and Cx::may_veto at
-\*                   generic.rs:903-907). waiter_may_veto retires (C4.1).
+\*                   generic.rs:1808-1810 and 1840-1844). waiter_may_veto retires (C4.1).
 \*   MayVetoW, MayVetoK  added by decision 124 (L3, X7): the base
 \*                   commit_may_veto (match.rs:135-140) and Cx::may_veto
 \*   StoredRuleOk    R15: RowSearch::may_veto through the shared rule
@@ -497,7 +497,7 @@ WideW == IF Wide /\ Op = "produce" THEN {"c1"} ELSE {}
 \* may veto (MayVetoW), and the flag that the receive K of a consume may
 \* veto (MayVetoK). They are the model form of the base commit_may_veto (a
 \* guard that is present and not empty, match.rs:135-140) and of
-\* Cx::may_veto (a guard or a theory, generic.rs:903-907). w.mayVeto[c] is
+\* Cx::may_veto (a guard or a theory, generic.rs:1840-1844). w.mayVeto[c] is
 \* the base predicate of candidate c, and Init chooses it. A continuation
 \* whose commit cannot veto has no guard and no theory, so its verdict is
 \* TRUE. A wide waiter has a guard, so its commit may veto. At a consume,
@@ -739,7 +739,7 @@ Filtered(o, bk) ==
 
 \* The staged candidate c0. A produce stages the first candidate whose
 \* guard passes. A consume picks the first candidate and runs its guard
-\* once. A veto stages a park (vectordb.rs:41, ops_consume.rs:202-210).
+\* once. A veto stages a park (vectordb.rs:53, ops_consume.rs:182-190).
 \* Changed by plan v4 errata (V4-18): StagePickBy reads the guard verdicts g
 \* in place of w.grd. StagePick(cs) is StagePickBy(cs, w.grd).
 StagePickBy(cs, g) ==

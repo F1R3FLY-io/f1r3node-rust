@@ -258,36 +258,36 @@
 (*                           also changes the spec search. Added by        *)
 (*                           decision 103 (decision 118, C6 arbitration).  *)
 (*                                                                         *)
-(* Code (under rholang/src/rust/interpreter, the working tree of the model *)
-(* alignment pass of 2026-10-07, spaces/join.rs with 4329 lines):          *)
-(*   Win, AtHead, HeadsAll   spaces/join.rs:1580-1658                      *)
-(*                           (KeyedSource::window), 1489-1585 (at_head,    *)
-(*                           at_head_incoming) and 2284-2303 (all_at_head) *)
-(*   Tag, PickIdx, Greedy,   spaces/join.rs:2870-2983 (search), 1392-1411  *)
-(*   Fill, GuardOk           (claim), 3516-3535 (is_claimed) and 2407-2432 *)
+(* Code (under rholang/src/rust/interpreter, the model alignment pass of   *)
+(* 2026-10-07, in the tree of commit c99568756):                           *)
+(*   Win, AtHead, HeadsAll   spaces/join.rs:1713-1803                      *)
+(*                           (KeyedSource::window), 1914-2009 (at_head,    *)
+(*                           at_head_incoming) and 4492-4511 (all_at_head) *)
+(*   Tag, PickIdx, Greedy,   spaces/join.rs:4520-4740 (search), 1805-1823  *)
+(*   Fill, GuardOk           (claim), 7877-7895 (is_claimed) and 4801-4860 *)
 (*                           (admits)                                      *)
-(*   SearchProduce, InWin    spaces/join.rs:3059-3171 (search_produce)     *)
-(*   Cascades                spaces/join.rs:2396-2401 (Engine::cascades)   *)
-(*   Touch                   spaces/join.rs:2410-2447 (touch, touch_all)   *)
-(*   Offer, OfferCands,      spaces/join.rs:3486-3644 (offer), 1807-1841   *)
-(*   Store                   (offer_order), 2312-2391 (union_order) and    *)
-(*                           3687-3707 (store)                             *)
-(*   Receive, RcvStays       spaces/join.rs:3786-3979 and 4092-4142        *)
-(*                           (receive, after_receive, park) and 2843-2907  *)
-(*                           (class_candidates)                            *)
-(*   PushSends               spaces/join.rs:3367-3416 (second_sends,       *)
+(*   SearchProduce, InWin    spaces/join.rs:4890-5016 (search_produce)     *)
+(*   Cascades                spaces/join.rs:4035-4040 (Engine::cascades)   *)
+(*   Touch                   spaces/join.rs:4049-4093 (touch, touch_all)   *)
+(*   Offer, OfferCands,      spaces/join.rs:5355-5656 (offer), 1825-1867   *)
+(*   Store                   (offer_order), 2431-2512 (union_order) and    *)
+(*                           5325-5349 (store)                             *)
+(*   Receive, RcvStays       spaces/join.rs:6288-6578 and 6775-6797        *)
+(*                           (receive, after_receive, park) and 6223-6281  *)
+(*                           (class_first)                                 *)
+(*   PushSends               spaces/join.rs:5234-5284 (second_sends,       *)
 (*                           push_work)                                    *)
 (*   Retire, ClassDead       spaces/join.rs:2305-2352 (retire_classes,     *)
 (*                           class_claims)                                 *)
-(*   CascadeFire             spaces/join.rs:4352-4499 (lift_and_reoffer,   *)
+(*   CascadeFire             spaces/join.rs:7464-7668 (lift_and_reoffer,   *)
 (*                           lift)                                         *)
-(*   NextFireIn, Drain       spaces/join.rs:4146-4188 and 4231-4263        *)
-(*                           (next_fire, drain_and_cascade) and 1447-1487  *)
+(*   NextFireIn, Drain       spaces/join.rs:7089-7138 and 7259-7299        *)
+(*                           (next_fire, drain_and_cascade) and 1869-1912  *)
 (*                           (cascade_order)                               *)
-(*   RunJoinOwn, OpenPlan    spaces/join.rs:2463-2550 (Engine::run)        *)
-(*   Pending, ResumeOf,      spaces/join.rs:4504-4627 (commit,             *)
-(*   CommitWith, ReissueOp   settle_fields, resume)                        *)
-(*   Scope                   spaces/join.rs:371-404 and 500-610 (classify, *)
+(*   RunJoinOwn, OpenPlan    spaces/join.rs:4109-4212 (Engine::run)        *)
+(*   Pending, ResumeOf,      spaces/join.rs:7673-7683 and 7762-7852        *)
+(*   CommitWith, ReissueOp   (commit, settle_fields, resume)               *)
+(*   Scope                   spaces/join.rs:344-367 and 450-554 (classify, *)
 (*                           join_scope)                                   *)
 (* The alignment points with join.rs (DV-1 to DV-5, A1 to A5) are in the   *)
 (* header of JoinCascade.v.                                                *)
@@ -849,7 +849,7 @@ FireAt(J0, J, W, seq, inc, xid) ==
 Fire(J, W, seq, inc, xid, own) == FireAt(Touch(J, Range(W.colls), own), J, W, seq, inc, xid)
 
 \* Added by decision 102 (decision 119 G1): a single-bind fire of W on a set that does not
-\* peek dispatches the member of its class with the least identity (class_candidates in DR-75
+\* peek dispatches the member of its class with the least identity (class_first in DR-75
 \* order). A peek binds the representative alone (Rule E). R is the store before the fire.
 ClassOf(R, e) == {r \in R : Tag(r) = Tag(e)}
 LeastOf(S) == CHOOSE m \in S : \A r \in S : m.id <= r.id
@@ -880,7 +880,7 @@ Retire(J1, W, seq) == IF IsSet /\ ~W.peek THEN RetireDead(J1, ClassDead(J1.recs,
 \* The partner of a consume-side fire stays (FireRounds::after_fire): the
 \* waiter peeks, or every bound record is persistent. A single-bind fire on
 \* a set binds the class of its representative, so its partner stays when a
-\* member of the class is persistent (class_candidates). R is the store
+\* member of the class is persistent (class_first). R is the store
 \* before the fire.
 RcvStays(W, seq, R) ==
     W.peek \/ IF IsSet /\ Len(seq) = 1

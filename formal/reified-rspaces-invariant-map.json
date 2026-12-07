@@ -6845,7 +6845,7 @@
           "kind": "rocq",
           "name": "vdb_join_removal_exposes_nothing",
           "file": "formal/rocq/reified_rspaces/theories/VectorDbDiscipline.v",
-          "statement": "A removal keeps the order of each similarity window, so a greedy search of single-mode binds that fails before a removal fails after it. The search of one bind is the selection of the driver (design v3 4.6).",
+          "statement": "A removal keeps the order of each query window, so a greedy search of single-mode binds that fails before a removal fails after it. The search of one bind is the selection of the driver (design v3 4.6).",
           "tests": [
             "prop_vectordb_no_pending_match"
           ]

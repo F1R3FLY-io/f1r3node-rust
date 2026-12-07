@@ -226,7 +226,7 @@ The design pass compared other options:
 ### 7.1 Host replay skips a rejected COMM charge
 
 Host replay has the same mismatch when play rejects a COMM charge.
-It stores the produce, or parks the consume, and it skips the rejected charge (`rspace++/src/rspace/replay_rspace.rs:1106-1111`).
+It stores the produce, or parks the consume, and it skips the rejected charge (`rspace++/src/rspace/replay_rspace.rs:1111-1116`).
 A COMM is charged only when its cost authority has a non-Unit signature (`rholang/src/rust/interpreter/accounting/mod.rs:1358-1384`).
 So only deploys with cost-signed syntax reach this case.
 The pgmcp finding 9921 records it for the RSpace and cost-accounting owners.
@@ -234,7 +234,7 @@ The pgmcp finding 9921 records it for the RSpace and cost-accounting owners.
 ### 7.2 A log that omits a COMM
 
 Replay follows the log as the schedule of the deploy.
-Host replay stores a datum whose COMM the log omits, and it does not look for a waiting match (`rspace++/src/rspace/replay_rspace.rs:1106-1111`).
+Host replay stores a datum whose COMM the log omits, and it does not look for a waiting match (`rspace++/src/rspace/replay_rspace.rs:1111-1116`).
 Space replay instead fails the deploy with `ReplayDivergence`, at commit since decision 36.
 Casper compares only the failed flag and the cost, so in both cases validators accept a log that omits a COMM.
 At the baseline, a proposer can thus suppress a COMM, and with spaces it can make a space deploy fail.

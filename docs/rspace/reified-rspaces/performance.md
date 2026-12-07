@@ -831,7 +831,7 @@ Its verdict is accepted. The 95th percentile of the 700 runs is 53.5 ms.
 ### 8.1 F1: each space operation loads the whole record list of its channel
 
 Each space operation loads the whole record list of its channel into its staged view (Section 3.4).
-A receive that fires reads that list again for the check of its commit (`committed_candidates`, `rspace++/src/rspace/space_store_handle.rs:2875-2911`).
+A receive that fires reads that list again for the check of its commit (`committed_candidates`, `rspace++/src/rspace/space_store_handle.rs:3613-3647`).
 
 ### 8.2 F2: a deploy held fewer space operations than host operations
 

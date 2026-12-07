@@ -26,7 +26,7 @@
      (reserve before each read) and 45 (Rule E).
    - Code: rholang/src/rust/interpreter/spaces/disciplines/scan.rs and
      bag.rs of the BAG batch of P5 wave W2. The line numbers below are the
-     line numbers of that batch.
+     line numbers of commit c99568756.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
@@ -38,8 +38,8 @@
                             hashes are byte-identical records, so a sort of
                             the keys is the canonical order.
    first_match,
-   receive_choice           scan.rs:229-321 (receive: first_bound_record at
-                            533-553, then Cx::admits once, then park)
+   receive_choice           scan.rs:263-388 (receive: first_bound_record at
+                            751-772, then Cx::admits once, then park)
    op, on_records           the staged operations of the driver and the
                             effect of each one on the records of D:
                             Store (Cx::store_on), Park (Cx::park), FireIn
@@ -47,8 +47,8 @@
                             stored) and FireSt (Cx::fire_receive_group: the
                             bound record leaves unless it is persistent,
                             space_store_handle.rs removed_records)
-   fits, offer_pass, offer  scan.rs:334-386 (offer_scan with
-                            first_admitting_waiter at 497-528: one pass
+   fits, offer_pass, offer  scan.rs:505-587 (offer_scan with
+                            first_admitting_waiter at 704-744: one pass
                             over the waiters in canonical order, a guard
                             refusal moves on, after_fire of FireRounds)
    host_send                the host program of one send: the produce of
@@ -59,16 +59,16 @@
                             persistent datum or of a peek waiter
                             (reduce.rs continue_produce_process,
                             produce_peeks)
-   peek_plan                scan.rs:229-321, 573-583 and 594-626 (receive
+   peek_plan                scan.rs:263-388, 1071-1081 and 1092-1126 (receive
                             with restore_in and restore_scan: the second
                             send of the removed record with
-                            Introduction::for_record), and 723-744
+                            Introduction::for_record), and settle.rs:787-804
                             (restored_send: the re-issue at the cap)
    host_peek                the host program of a peek receive: the COMM,
                             then produce_peeks with the authority of the
                             removed record (reduce.rs produce_peeks)
-   scan_trace               the reservations of the driver: the canonical
-                            order (canonical_data_order), one payload decode
+   scan_trace               the reservations of the driver in commit 71c10078c, which decision 89
+                            removed: the canonical order (canonical_data_order), one payload decode
                             for each tested record (unwrap_datum_metered),
                             one metered match for each tested record, the
                             guard, the copy of the selection, the copies of
@@ -843,8 +843,8 @@ Record scan := {
   outcome : nat
 }.
 
-(* record::unwrap_datum_metered reserves the read of the envelope and the
-   copy of the payload, then decodes. *)
+(* Until decision 89, record::unwrap_datum_metered reserved the read of the envelope and the copy
+   of the payload, then decoded (lines 660 to 674 of spaces/record.rs in commit 71c10078c). *)
 Definition decode (units : nat) : list event := step units.
 
 (* The metered matcher reserves each read before it makes it (DR-88). *)

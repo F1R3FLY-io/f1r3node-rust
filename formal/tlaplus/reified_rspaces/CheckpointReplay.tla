@@ -87,36 +87,36 @@
 (* T2 and T6 are checked by TLC on the full state space. The model claims  *)
 (* no inductive form of them.                                              *)
 (*                                                                         *)
-(* Code at the merge of feature/cost-accounted-rho 4d67b5ccc. Before       *)
-(* the merge, the code was HEAD 6f7a80da3 (rs = rspace++/src/rspace):      *)
-(*   play produce/consume   rs/rspace/ops_produce.rs:32-248,               *)
-(*                          rs/rspace/ops_consume.rs:31-202                *)
-(*   play counter rule      rs/rspace/ops_produce.rs:185-191,              *)
+(* Code: the tree of commit c99568756, after the merge of                  *)
+(* feature/cost-accounted-rho at 4d67b5ccc (rs = rspace++/src/rspace):     *)
+(*   play produce/consume   rs/rspace/ops_produce.rs:45-368,               *)
+(*                          rs/rspace/ops_consume.rs:37-250                *)
+(*   play counter rule      rs/rspace/ops_produce.rs:521-530,              *)
 (*                          rs/rspace/trace_log.rs:158-172                 *)
-(*   replay counter rule    rs/replay_rspace.rs:1194, 1388, 1579-1600      *)
-(*   rig, check_replay_data rs/replay_rspace.rs:480-558                    *)
-(*   remove_bindings_for    rs/replay_rspace.rs:1498-1526                  *)
-(*   checkpoint, reset      rs/rspace/ispace_impl.rs:60-114                *)
-(*   hot store primitives   rs/hot_store.rs:720-783, 879-945, 1029-1125    *)
-(*   failed deploy (play)   casper/src/rust/rholang/runtime.rs:934-958     *)
-(*   status, cost (replay)  casper/src/rust/rholang/replay_runtime.rs:581-594 *)
+(*   replay counter rule    rs/replay_rspace.rs:1091, 1285, 1485-1506      *)
+(*   rig, check_replay_data rs/replay_rspace.rs:412-490                    *)
+(*   remove_bindings_for    rs/replay_rspace.rs:1404-1432                  *)
+(*   checkpoint, reset      rs/rspace/ispace_impl.rs:53-107                *)
+(*   hot store primitives   rs/hot_store.rs:546-609, 684-737, 771-855      *)
+(*   failed genesis (play)  casper/src/rust/rholang/runtime.rs:602-628     *)
+(*   genesis status/cost casper/src/rust/rholang/replay_runtime.rs:556-569 *)
 (*   sweep, verify          p1-design-report §3.1, §2.4                    *)
 (*   sweep guard (FR-9')    SpaceStoreHandle::sweep_volatile, HandleState  *)
 (*   unpaired fire (D36)    TxnCore::verify, StagedFire.recorded,          *)
 (*                          StagedConsumeFire.recorded, ReplayBackend::    *)
 (*                          produce_fire and consume_observed              *)
 (*                                                                         *)
-(* Decision 45 at HEAD e9b082454 and its working tree of 2026-10-06. A     *)
-(* path of rholang/src/rust/interpreter/ is given without that prefix,     *)
-(* and the generic.rs lines are those of the working tree:                 *)
-(*   peek removal (Rule E)  rs/rspace/ops_consume.rs:192-202               *)
+(* Decision 45 (HEAD e9b082454 and its working tree of 2026-10-06). The    *)
+(* lines are those of the tree of commit c99568756. A path of              *)
+(* rholang/src/rust/interpreter/ is given without that prefix:             *)
+(*   peek removal (Rule E)  rs/rspace/ops_consume.rs:308-324               *)
 (*                          (store_persistent_data removes every           *)
 (*                          non-persistent candidate, peeks included)      *)
-(*   re-store (Rule E)      spaces/generic.rs:1184-1199 (Cx::restore and    *)
-(*                          Cx::restore_on), 1887-1896 (restore_peeked),   *)
-(*                          1800-1884 (receive_head)                       *)
-(*   produce_peeks          reduce.rs:986-1021, called at 780, 809, 934    *)
-(*   peek continuation      rs/hot_store.rs:1315-1317                      *)
+(*   re-store (Rule E)      spaces/generic.rs:2400-2414 (Cx::restore and    *)
+(*                          Cx::restore_on), 3583-3592 (restore_peeked),   *)
+(*                          3479-3580 (receive_head)                       *)
+(*   produce_peeks          reduce.rs:1616-1678, called at 1378, 1418, 1564*)
+(*   peek continuation      rs/hot_store.rs:1044-1046                      *)
 (*                          (continuation_identity includes the peeks)     *)
 (*                                                                         *)
 (* The operations use single-channel joins, so every COMM has one produce. *)
@@ -285,7 +285,7 @@ Nonces == IF UseUuid THEN {1, 2} ELSE {0}
 
 \* The continuation names of peeks (Rule E). A peek continuation is a hot
 \* store entry of its own (continuation_identity includes the peeks,
-\* hot_store.rs:1315-1317), so the model gives it a name of its own.
+\* hot_store.rs:1044-1046), so the model gives it a name of its own.
 \* @type: Set(Str);
 PeekKonts == IF Peeks THEN {"kp"} ELSE {}
 \* @type: Set(Str);
@@ -316,7 +316,7 @@ Times == 0..MaxCnt
 Comms == {<<<<c, k, n1>>, <<c, v, n2>>, t>> :
             c \in Chans, k \in AllKonts, n1 \in Nonces, v \in Vals, n2 \in Nonces, t \in Times}
 
-\* replay_data keys: the IO events (replay_rspace.rs:71).
+\* replay_data keys: the IO events (replay_rspace.rs:68).
 \* @type: Set($iokey);
 IOKeys == {<<"C", q>> : q \in CIds} \cup {<<"P", p>> : p \in PIds}
 
@@ -420,7 +420,7 @@ PlainWaiting(st, c, n) == {q \in Waiting(st, c, n) : q[2] \notin PeekKonts}
 \* @type: ($store, Str, Int) => Set($id);
 PeekWaiting(st, c, n) == {q \in Waiting(st, c, n) : q[2] \in PeekKonts}
 
-\* remove_join after a non-persistent fire (hot_store.rs:1069-1113): the
+\* remove_join after a non-persistent fire (hot_store.rs:811-855): the
 \* join entry goes when the continuation list of the group becomes empty.
 \* @type: (Str -> Bool, Str -> ($id -> Int), Str) => (Str -> Bool);
 JoinsAfter(joins, conts, c) ==
@@ -433,7 +433,7 @@ FireCont(st, c, q) ==
     IN [data |-> st.data, conts |-> conts1, joins |-> JoinsAfter(st.joins, conts1, c)]
 
 \* The store after a park: put_continuation (dedup by identity) and put_join
-\* (ops_consume.rs:179-190, hot_store.rs:720-783, 1029-1052).
+\* (ops_consume.rs:286-302, hot_store.rs:546-609, 771-794).
 \* @type: ($store, Str, $id) => $store;
 Park(st, c, q) ==
     [data |-> st.data, conts |-> [st.conts EXCEPT ![c][q] = 1], joins |-> [st.joins EXCEPT ![c] = TRUE]]
@@ -464,9 +464,9 @@ Plan(fire1, m1, v1, two, v2) ==
 \* nonce of the run. Changed by decision 90: a plan has no kind of its first
 \* HostStep, because only the legacy charges read that kind.
 \*
-\* The counter rules give the same values. Play (ops_produce.rs:185-191,
+\* The counter rules give the same values. Play (ops_produce.rs:521-530,
 \* trace_log.rs:158-172) counts an incoming produce as κ(p) + 1 in its COMM
-\* and bumps κ(p) afterwards. Replay (replay_rspace.rs:1194, 1297) bumps
+\* and bumps κ(p) afterwards. Replay (replay_rspace.rs:1091, 1285) bumps
 \* first and then counts. A consume COMM counts κ(p) in both runs, and every
 \* produce that logs an event bumps κ(p) once.
 
@@ -497,9 +497,9 @@ PlanProduceFire(op, n, q, restore) ==
             ELSE v1)
 
 \* A consume or a peek of op that fires the stored record p. Its COMM
-\* removes the record (store_persistent_data, ops_consume.rs:192-202), and
+\* removes the record (store_persistent_data, ops_consume.rs:308-324), and
 \* for a peek (restore, Rule E) the re-store puts the same record back with
-\* its identity (produce_peeks, reduce.rs:986-1021).
+\* its identity (produce_peeks, reduce.rs:1616-1678).
 \* @type: ($op, Int, $id, Bool) => $plan;
 PlanConsumeFire(op, n, p, restore) ==
     LET c == op.ch
@@ -544,8 +544,8 @@ StageDone == IF pos > MaxTxnOps THEN TRUE ELSE txn[pos] = Nop
 \* analysis over named stop points, so that Apalache keeps one transition
 \* for each shape of HostSteps.
 
-\* The play HostSteps of one agent operation (ops_produce.rs:32-248,
-\* ops_consume.rs:31-202), with their charges. stop1: a charge of the
+\* The play HostSteps of one agent operation (ops_produce.rs:45-368,
+\* ops_consume.rs:37-250), with their charges. stop1: a charge of the
 \* first HostStep fails, and no HostStep runs. stop2: a charge of the
 \* re-store fails, and only the first HostStep runs.
 \* @type: $plan => Bool;
@@ -667,7 +667,7 @@ Sweep(st) ==
           joins |-> [c \in Chans |-> IF c \in Vol /\ ~JoinResidue THEN FALSE ELSE st.joins[c]]]
 
 \* Checkpoint: the hot store changes become the history trie
-\* (ispace_impl.rs:60-95). RootIgnoresVolatile drops the volatile keys.
+\* (ispace_impl.rs:53-88). RootIgnoresVolatile drops the volatile keys.
 \* @type: Str => Bool;
 Persisted(c) == ~(RootIgnoresVolatile /\ c \in Vol)
 \* @type: $store => $store;
@@ -680,7 +680,7 @@ Persist(st) ==
 \* @type: $store => $store;
 RootOf(t) == IF SpacesInBlockHash THEN t ELSE EmptyStore
 
-\* rig (replay_rspace.rs:480-540): every COMM of the log is bound under each
+\* rig (replay_rspace.rs:412-472): every COMM of the log is bound under each
 \* of its IO events that the log contains. The ranges run over 1..MaxLog
 \* with the filter i <= pLen, because Apalache accepts only constant range
 \* bounds. TypeOK gives pLen <= MaxLog, so the sets equal those over 1..pLen.
@@ -759,9 +759,9 @@ PlayBegin ==
     /\ UNCHANGED deployVars
 
 \* play TxnCommit: the commit applies the fold of the staged HostSteps up to
-\* the stop. At a rejected charge the deploy fails, and the attempt counts,
-\* so the spending equals the limit (casper/src/rust/rholang/runtime.rs:
-\* 934-958 keeps the log of the failed deploy).
+\* the stop. At a rejected charge the deploy fails, and the attempt counts, so the spending
+\* equals the limit. Lines 700 to 724 of casper/src/rust/rholang/runtime.rs in commit 6bf10a721
+\* kept the log of the failed deploy. Since DR-134, only genesis deploys reach that code.
 PlayCommit ==
     /\ phase = "play"
     /\ pos >= 1
@@ -796,7 +796,7 @@ PlayDeployEnd ==
     /\ UNCHANGED deployVars
 
 \* Checkpoint of the proposer: persist, reset the counters, reload the
-\* hot store from the history reader (ispace_impl.rs:60-95). The proposer
+\* hot store from the history reader (ispace_impl.rs:53-88). The proposer
 \* publishes its log. With Forge, it can omit the COMM of its last fire
 \* (risk R1 of decision 36).
 PlayCheckpoint ==
@@ -819,7 +819,7 @@ PlayCheckpoint ==
     /\ UNCHANGED viewVars
 
 \* Rig: the validator resets to the root before the block (reset,
-\* ispace_impl.rs:97-114) and binds the play log (replay_rspace.rs:480-540).
+\* ispace_impl.rs:90-107) and binds the play log (replay_rspace.rs:412-472).
 \* rigIO' and rigCount' get their values first, and rd' reads them. Thus
 \* the model computes LogIO and each LogCount(m) once. The replayed deploy
 \* starts with the full limit.
@@ -868,7 +868,7 @@ ReplayBegin ==
 \* under StagingDivergence) is dropped and fails the replay. Otherwise the
 \* commit applies the fold of the staged HostSteps up to the stop, and it
 \* removes the bindings of every pairing (remove_bindings_for,
-\* replay_rspace.rs:1498-1526, saturating). A rejected charge fails the
+\* replay_rspace.rs:1404-1432, saturating). A rejected charge fails the
 \* deploy as in play. An unpaired fire fails the replay with
 \* ReplayDivergence after the operations before it.
 ReplayCommit ==
@@ -1028,8 +1028,12 @@ NoVolatileResidue == NoResidue(trie) /\ NoResidue(rTrie)
 
 \* T6 (decision 36): an honest block (its log is the commit log of play) is
 \* never rejected, and the replayed deploy ends with the failure and the
-\* spending of play. Casper compares the status, then the cost
-\* (casper/src/rust/rholang/replay_runtime.rs:581-594).
+\* spending of play. For a genesis deploy, Casper compares the status, then
+\* the cost (casper/src/rust/rholang/replay_runtime.rs:556-569). For an
+\* offered deploy, it compares the post-state root, the wallet settlement and
+\* the two revenues with the cost evidence of the deploy. Then it checks that
+\* the replay used the whole settlement log
+\* (casper/src/rust/rholang/replay_runtime.rs:100-151).
 ReplayOutcomeEqual ==
     ~forged =>
         /\ rOk

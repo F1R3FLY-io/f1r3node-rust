@@ -32,7 +32,7 @@ Each staged space operation now pays the [legacy charges](../glossary.md#legacy-
 
 ## 3. Mechanism and measurement
 
-The runtime wraps the host RSpace twice: in `DeterministicRSpace`, and then in `ChargingRSpace` (`rholang/src/rust/interpreter/rho_runtime.rs:2010-2013`).
+The runtime wraps the host RSpace twice: in `DeterministicRSpace`, and then in `ChargingRSpace` (lines 1856 to 1859 of `rholang/src/rust/interpreter/rho_runtime.rs` in commit `6bf10a721`).
 The reducer calls the outer wrapper, so every host operation pays its legacy charges.
 The space runtime takes the concrete RSpace before these wrappers (`rholang/src/rust/interpreter/rho_runtime.rs:2644`), as decision 19 requires.
 So the commit of a space transaction reaches the host store directly, and no legacy charge runs.
@@ -43,8 +43,8 @@ Before Option P it made none of them, and its legacy cost was only the 305 phlo 
 
 ## 4. Reach and effect
 
-Casper evaluates deploys in the legacy scope through `RuntimeOps::evaluate` (`casper/src/rust/rholang/runtime.rs:1594-1600`).
-Its callers include `process_deploy`, which plays a user deploy, and `run_user_deploy`, which replays one (`casper/src/rust/rholang/replay_runtime.rs:597`).
+Casper evaluates deploys in the legacy scope through `RuntimeOps::evaluate` (lines 1300 to 1306 of `casper/src/rust/rholang/runtime.rs` in commit `6bf10a721`).
+Its callers include `process_deploy`, which plays a user deploy, and `run_user_deploy`, which replays one (line 572 of `casper/src/rust/rholang/replay_runtime.rs` in commit `6bf10a721`).
 So the gap reached the user deploys of blocks.
 Play and replay made the same charges, so the gap caused no replay mismatch and no fork.
 The effect was economic: a space operation cost almost nothing.

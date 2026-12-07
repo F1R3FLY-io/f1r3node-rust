@@ -22,7 +22,7 @@
      space_already_exists_is_deterministic_abort.
    - Plan: decisions 7, 18, 21 and 32, A13, A21 and I-19.
    - Code: this repository. The line numbers below are the lines of the tree
-     of the P5 FACTORY batch (wave W2).
+     of commit c99568756.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
@@ -40,33 +40,33 @@
                             models/src/rust/space_factory_urn.rs:306-315,
                             318-320, 323-330
    urn_prefix, aliases, parse_urn
-                            models/src/rust/space_factory_urn.rs:38, 35, 38,
+                            models/src/rust/space_factory_urn.rs:32, 35, 38,
                             233-271
    family_of_names          rholang/src/rust/interpreter/spaces/factory/
-                            constructor.rs:201-216 (family_of)
+                            constructor.rs:199-214 (family_of)
    factory_op               rholang/src/rust/interpreter/spaces/factory/urn.rs:
-                            255-259, 263-265 (the factory channel and the
+                            291-293, 297-299 (the factory channel and the
                             capability that getSpaceAgent replies)
    validate_qualifier, durability_of
                             rholang/src/rust/interpreter/spaces/factory/
-                            constructor.rs:74-123, 126-131
+                            constructor.rs:74-124, 127-132
    parse_elements, to_elements, qual_of
                             models/src/rust/space_factory_urn.rs:385-415,
                             422-434, 445-455 (parse_elements, to_elements,
                             qualifier_of)
    derive_space_id          rholang/src/rust/interpreter/spaces/types/id.rs:
                             13-22, rholang/src/rust/interpreter/spaces/
-                            namespace.rs:425-450, 459-461 (RandomPurpose and
+                            namespace.rs:427-455, 459-461 (RandomPurpose and
                             derive)
    check_persistent_send, is_recorded_op
                             rholang/src/rust/interpreter/reified/
                             system_channels.rs:142-160, with the arm of
-                            is_recorded_process at 162 (is_recorded_op in
+                            is_recorded_process at 152 (is_recorded_op in
                             the model). Changed by decision 106: a
                             persistent send to a recorded process passes
                             here. Decision 127 names the process.
    prepare_create           rholang/src/rust/interpreter/spaces/generic.rs:
-                            5436-5586
+                            5334-5484
 
    ─────────────────────────────────────────────────────────────────────────
    Abstraction
@@ -84,7 +84,7 @@
    - The FREE and PARAMS decoders compare under Par equality, which
      ignores locally_free (Encoding.v), so their elements carry no bit set
      in the model. qualifier_of
-     (models/src/rust/space_factory_urn.rs:428-438) also checks the
+     (models/src/rust/space_factory_urn.rs:445-455) also checks the
      locally_free bits of the qualifier element: a string has no free
      variables, so its canonical element has none. The model states the
      bit check as the definition qual_of over the section variable clean
@@ -996,7 +996,7 @@ Print Assumptions space_already_exists_is_deterministic_abort.
    - Plan: decisions 7, 9.4, 33, 52, 57 and 58, I-10 and the P5 choice F7.
    - Design (P7): design v3 section 6, HS-7 (the HashSet families, their
      schemas and their factories).
-   - Code: the tree of P7 step 3. The line numbers below are its lines.
+   - Code: the tree of commit c99568756. The line numbers below are its lines.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
@@ -1004,57 +1004,57 @@ Print Assumptions space_already_exists_is_deterministic_abort.
    sys_channel, body_ref    rholang/src/rust/interpreter/reified/
                             system_channels.rs:35, 39-43, 47
    p4_rows, p4_others       rholang/src/rust/interpreter/spaces/factory/
-                            urn.rs:37-38 (REGISTERED_FAMILIES),
+                            urn.rs:41-42 (REGISTERED_FAMILIES),
                             rholang/src/rust/interpreter/reified/
                             system_channels.rs:54-58, 61-65, 68-72, 75-79,
                             82-87 (P4_SYSTEM_CHANNELS)
    p5_rows                  rholang/src/rust/interpreter/spaces/factory/
-                            urn.rs:49-142 (P5_FAMILY_ROWS),
+                            urn.rs:53-146 (P5_FAMILY_ROWS),
                             rholang/src/rust/interpreter/reified/
-                            system_channels.rs:158-316 (the factories)
+                            system_channels.rs:163-321 (the factories)
    alias_rows               rholang/src/rust/interpreter/spaces/factory/
-                            urn.rs:190-199 (P5_ALIAS_ROWS),
+                            urn.rs:194-203 (P5_ALIAS_ROWS),
                             rholang/src/rust/interpreter/reified/
-                            system_channels.rs:310-314, 344-348, 345-371
+                            system_channels.rs:341-345, 349-353, 376-402
    p6_rows, p6_others       rholang/src/rust/interpreter/spaces/factory/
-                            urn.rs:147-156 (P6_FAMILY_ROWS),
+                            urn.rs:151-160 (P6_FAMILY_ROWS),
                             rholang/src/rust/interpreter/reified/
-                            system_channels.rs:319-323, 326-330, 383-384
+                            system_channels.rs:324-328, 331-335, 414-415
                             (the VectorDB factories, P6_SYSTEM_CHANNELS),
-                            384-388, 392-396, 407-411, 421 (P6_PROCESSES).
+                            420-424, 428-432, 459-463, 477 (P6_PROCESSES).
                             Changed by decision 113: P6_PROCESSES is a cfg
-                            pair (system_channels.rs:473-478 in the tree
+                            pair (system_channels.rs:488-493 in the tree
                             of the decision). p6_rows states the build with
                             the feature chromadb. The default build
                             registers the row of rho:lang:vector alone.
    p7_rows                  rholang/src/rust/interpreter/spaces/factory/
-                            urn.rs:161-186 (P7_FAMILY_ROWS),
+                            urn.rs:165-190 (P7_FAMILY_ROWS),
                             rholang/src/rust/interpreter/reified/
-                            system_channels.rs:429-468 (the HashSet
-                            factories), 479-486 (P7_SYSTEM_CHANNELS)
+                            system_channels.rs:484-523 (the HashSet
+                            factories), 539-546 (P7_SYSTEM_CHANNELS)
    schema_of, required_of, vectordb_params, vectordb_required
                             rholang/src/rust/interpreter/spaces/factory/
                             defaults.rs:108-109, 112, 117-119, 123-125, 130-132
    wired                    families::Family::of_urn, through
                             rholang/src/rust/interpreter/spaces/factory/
-                            urn.rs:202 (is_wired)
+                            urn.rs:206 (is_wired)
    registered, is_registered, registered_aliases
                             rholang/src/rust/interpreter/spaces/factory/
-                            urn.rs:206-210, 214-218, 222-226, 241-248,
-                            252-256, 259-263
+                            urn.rs:210-214, 218-222, 226-230, 266-273,
+                            277-281, 284-288
    definitions, binds       rholang/src/rust/interpreter/
-                            reified/system_processes.rs:101-172 (definitions),
+                            reified/system_processes.rs:124-224 (definitions),
                             rholang/src/rust/
-                            interpreter/system_processes.rs:515-523 (to_urn_map)
+                            interpreter/system_processes.rs:948-956 (to_urn_map)
    get_space_agent_of       rholang/src/rust/interpreter/
-                            reified/system_processes.rs:260-298 (get_space_agent),
+                            reified/system_processes.rs:423-460 (get_space_agent),
                             rholang/src/rust/interpreter/spaces/factory/
-                            constructor.rs:201-216 (family_of), urn.rs:263-265
+                            constructor.rs:199-214 (family_of), urn.rs:297-299
                             (factory_capability)
    rule, rule_of, canonical, max_capacity, max_dimensions
                             rholang/src/rust/interpreter/spaces/factory/
                             defaults.rs:65-83 (the names and the bounds),
-                            153-168, 172-183, 188-228 (ParamRule)
+                            136-151, 155-166, 171-211 (ParamRule)
    metric_names             rholang/src/rust/interpreter/tensor/exact.rs:
                             74-81, 84-86, 89-98 (Metric::ALL, parse, name)
    suggest, least, within, suggestion_bound
@@ -1062,17 +1062,17 @@ Print Assumptions space_already_exists_is_deterministic_abort.
                             defaults.rs:53, 216-225, 230-257
    validate_params, canonical_all
                             rholang/src/rust/interpreter/spaces/factory/
-                            constructor.rs:74-123 (validate), 212-234
+                            constructor.rs:74-124 (validate), 179-196
                             (canonical_params)
    lookup, mirror_metric, indexed_metrics, check_mirror, validate_factory
                             rholang/src/rust/interpreter/spaces/factory/
-                            constructor.rs:93 (the call of gate 9 in
-                            validate), 238-269 (check_mirror)
+                            constructor.rs:117 (the call of gate 9 in validate),
+                            spaces/disciplines/vectordb.rs:248-279 (check_mirror)
    builtin_theories, theory_gate (P7 step 4, TH-4)
                             rholang/src/rust/interpreter/spaces/theory/
-                            builtin.rs:30 (BUILTIN_NAMES), and
+                            builtin.rs:28 (BUILTIN_NAMES), and
                             rholang/src/rust/interpreter/spaces/factory/
-                            constructor.rs:150-161 (theory_gate)
+                            constructor.rs:151-162 (theory_gate)
    validate_from_gate3      rholang/src/rust/interpreter/spaces/factory/
                             constructor.rs:93-96 (gate 4 after gate 3 and
                             before the params gates)
@@ -1791,7 +1791,7 @@ Definition mirror_metric (ps : list (bytes * pvalue)) : option bytes :=
 (* The metrics that a ChromaDB mirror indexes. *)
 Definition indexed_metrics : list bytes := [StrP6.cosine; StrP6.dot; StrP6.euclidean].
 
-(* constructor.rs check_mirror, gate 9: without mirror the gate passes. With
+(* vectordb.rs check_mirror, gate 9: without mirror the gate passes. With
    mirror, the qualifier is default and the metric of the space is one that
    ChromaDB indexes. *)
 Definition check_mirror (q : qualifier) (ps : list (bytes * pvalue)) : bool :=

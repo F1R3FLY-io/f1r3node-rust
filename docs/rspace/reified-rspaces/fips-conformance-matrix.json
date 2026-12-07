@@ -182,8 +182,8 @@
       "clause": "An RSpace is a key-value store: a channel or a group of channels is a key, a data bag and a continuation bag are the value, and a channel exists on its first use.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/generic.rs:696-818",
-        "rholang/src/rust/interpreter/spaces/generic.rs:903-1218"
+        "rholang/src/rust/interpreter/spaces/generic.rs:691-813",
+        "rholang/src/rust/interpreter/spaces/generic.rs:894-1109"
       ],
       "formal": [
         {
@@ -233,10 +233,10 @@
       "clause": "The invariant: after each produce or consume, no data and no continuation match, and every generalization keeps the invariant.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:242-268",
-        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:1018-1119",
+        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:263-289",
+        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:1039-1140",
         "rholang/src/rust/interpreter/spaces/settle.rs:449-454",
-        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:3246-3396",
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:3114-3270",
         "rholang/src/rust/interpreter/spaces/disciplines/scan.rs:1131-1215",
         "rholang/src/rust/interpreter/spaces/settle.rs:431-546"
       ],
@@ -404,7 +404,7 @@
       "clause": "Every agent with the behavioral type of a space can be an RSpace, and every RSpace can be reified into an agent.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/reified/handle.rs:218-376",
+        "rholang/src/rust/interpreter/reified/handle.rs:219-377",
         "rholang/src/rust/interpreter/reified/user_agent.rs:488-511"
       ],
       "formal": [
@@ -525,14 +525,14 @@
       "clause": "The constructor takes a qualifier (default, temp or seq), a theory and more arguments, and it may abort when it does not support the qualifier.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/factory/urn.rs:202",
-        "rholang/src/rust/interpreter/spaces/factory/urn.rs:241-248",
-        "rholang/src/rust/interpreter/spaces/families.rs:652-661",
-        "rholang/src/rust/interpreter/spaces/families.rs:379-412",
+        "rholang/src/rust/interpreter/spaces/factory/urn.rs:206",
+        "rholang/src/rust/interpreter/spaces/factory/urn.rs:266-273",
+        "rholang/src/rust/interpreter/spaces/families.rs:817-826",
+        "rholang/src/rust/interpreter/spaces/families.rs:394-427",
         "rholang/src/rust/interpreter/spaces/factory/defaults.rs:117-119",
         "rholang/src/rust/interpreter/spaces/factory/defaults.rs:136-151",
-        "rholang/src/rust/interpreter/spaces/factory/constructor.rs:74-123",
-        "rholang/src/rust/interpreter/spaces/factory/constructor.rs:212-234",
+        "rholang/src/rust/interpreter/spaces/factory/constructor.rs:74-124",
+        "rholang/src/rust/interpreter/spaces/factory/constructor.rs:179-196",
         "rholang/src/rust/interpreter/reified/factory.rs:58-118"
       ],
       "formal": [
@@ -649,7 +649,7 @@
       "code": [
         "rholang/src/rust/interpreter/spaces/allocator.rs:240-253",
         "rholang/src/rust/interpreter/spaces/allocator.rs:87-131",
-        "rholang/src/rust/interpreter/reified/handle.rs:348-375"
+        "rholang/src/rust/interpreter/reified/handle.rs:349-376"
       ],
       "formal": [
         {
@@ -728,7 +728,7 @@
       "clause": "The method produce sends a process on a channel, and it may abort, for example when the process holds a Seq name.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/reified/handle.rs:406-445",
+        "rholang/src/rust/interpreter/reified/handle.rs:407-446",
         "rholang/src/rust/interpreter/reified/seq.rs:94-113"
       ],
       "formal": [
@@ -785,7 +785,7 @@
       "clause": "The method consume receives on a join: pairs of a matcher and a channel, the arrow <-, <= or <<-, and a body that takes a map of the bindings.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/reified/handle.rs:465-580",
+        "rholang/src/rust/interpreter/reified/handle.rs:466-581",
         "rholang/src/rust/interpreter/reified/user_agent.rs:319-389"
       ],
       "formal": [
@@ -886,8 +886,8 @@
       "clause": "The namespace rho:space holds combinations of stores and collections, and developers can write their own spaces.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/factory/urn.rs:202",
-        "rholang/src/rust/interpreter/spaces/factory/urn.rs:241-248",
+        "rholang/src/rust/interpreter/spaces/factory/urn.rs:206",
+        "rholang/src/rust/interpreter/spaces/factory/urn.rs:266-273",
         "rholang/src/rust/interpreter/reified/system_channels.rs:341-345",
         "rholang/src/rust/interpreter/reified/system_channels.rs:349-353",
         "models/src/rust/space_factory_urn.rs:225-331"
@@ -986,7 +986,7 @@
         "rholang/src/rust/interpreter/spaces/pathmap/adapter.rs:257-301",
         "rholang/src/rust/interpreter/spaces/outer/pathmap.rs:80-91",
         "rholang/src/rust/interpreter/spaces/outer/pathmap.rs:146-154",
-        "rholang/src/rust/interpreter/spaces/pathmap/markers.rs:137-165",
+        "rholang/src/rust/interpreter/spaces/pathmap/markers.rs:123-150",
         "rholang/src/rust/interpreter/spaces/pathmap/markers.rs:116-118",
         "rholang/src/rust/interpreter/spaces/pathmap/markers.rs:152-170",
         "rholang/src/rust/interpreter/spaces/pathmap/delivery.rs:169-240",
@@ -1159,8 +1159,8 @@
       "clause": "The outer store Array of fixed length: new gives the next index up to the maximum, then aborts with an out-of-names error, and indices can be unforgeable.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/outer/array.rs:108-172",
-        "rholang/src/rust/interpreter/spaces/outer/array.rs:119-128",
+        "rholang/src/rust/interpreter/spaces/outer/array.rs:118-192",
+        "rholang/src/rust/interpreter/spaces/outer/array.rs:139-148",
         "rholang/src/rust/interpreter/spaces/allocator.rs:220-234",
         "rholang/src/rust/interpreter/spaces/allocator.rs:240-253",
         "rholang/src/rust/interpreter/spaces/allocator.rs:87-131",
@@ -1263,7 +1263,7 @@
       "clause": "The outer store Array with reuse: new gives the next index modulo the size.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/outer/array.rs:55-83"
+        "rholang/src/rust/interpreter/spaces/outer/array.rs:57-85"
       ],
       "formal": [
         {
@@ -1410,8 +1410,8 @@
       "clause": "The outer store HashSet of channels: a send adds the channel to the set, a receive uses only the empty pattern, and joins are allowed.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/generic.rs:5028-5033",
-        "rholang/src/rust/interpreter/spaces/join.rs:373-423"
+        "rholang/src/rust/interpreter/spaces/generic.rs:4923-4928",
+        "rholang/src/rust/interpreter/spaces/join.rs:375-425"
       ],
       "formal": [
         {
@@ -1675,7 +1675,7 @@
       "clause": "Sets: each datum or continuation appears at most once, and a second equal send is idempotent.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/disciplines/set.rs:204-255",
+        "rholang/src/rust/interpreter/spaces/disciplines/set.rs:208-259",
         "rholang/src/rust/interpreter/spaces/disciplines/scan.rs:788-1047",
         "rholang/src/rust/interpreter/spaces/disciplines/scan.rs:1131-1215",
         "rholang/src/rust/interpreter/spaces/disciplines/scan.rs:523-585",
@@ -1785,7 +1785,7 @@
       "clause": "Cells: at most one datum or continuation on a channel, and a second send is an error.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/generic.rs:2260-2269",
+        "rholang/src/rust/interpreter/spaces/generic.rs:2153-2162",
         "rholang/tests/reified_merge_p5.rs:599-647"
       ],
       "formal": [
@@ -1843,7 +1843,7 @@
       "clause": "Queues: FIFO semantics, only the heads interact, one queue is empty or the heads do not match, and nodes agree on the arrival order.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/disciplines/queue.rs:28-60"
+        "rholang/src/rust/interpreter/spaces/disciplines/queue.rs:30-64"
       ],
       "formal": [
         {
@@ -1962,13 +1962,13 @@
         "rholang/src/rust/interpreter/spaces/disciplines/lanes.rs:7-44",
         "rholang/src/rust/interpreter/spaces/disciplines/lanes.rs:46-82",
         "rholang/src/rust/interpreter/spaces/record.rs:803-1159",
-        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:300-338",
+        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:321-359",
         "rholang/src/rust/interpreter/spaces/disciplines/lanes.rs:75-81",
-        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:468-493",
-        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:501-564",
-        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:842-970",
-        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:975-984",
-        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:702-709"
+        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:489-514",
+        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:522-585",
+        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:863-991",
+        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:996-1005",
+        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:723-730"
       ],
       "formal": [
         {
@@ -2137,7 +2137,7 @@
       "status": "implemented",
       "code": [
         "rholang/src/rust/interpreter/spaces/settle.rs:431-546",
-        "rholang/src/rust/interpreter/spaces/generic.rs:3481-3494"
+        "rholang/src/rust/interpreter/spaces/generic.rs:3368-3381"
       ],
       "formal": [
         {
@@ -2229,20 +2229,20 @@
       "status": "implemented",
       "code": [
         "rholang/src/rust/interpreter/spaces/factory/defaults.rs:65-112",
-        "rholang/src/rust/interpreter/spaces/factory/constructor.rs:174-205",
-        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:717-738",
-        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:511-611",
-        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:914-948",
-        "rholang/src/rust/interpreter/tensor/exact.rs:478-521",
-        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1829-1897",
-        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1169-1186",
-        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:870-905",
-        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1523-1586",
-        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1225-1263",
-        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:2990-3031",
-        "rholang/src/rust/interpreter/spaces/join.rs:373-423",
-        "rholang/src/rust/interpreter/spaces/generic.rs:2260-2269",
-        "rholang/src/rust/interpreter/tensor/exact.rs:578-599"
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:248-279",
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:778-799",
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:588-688",
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:913-947",
+        "rholang/src/rust/interpreter/tensor/exact.rs:426-465",
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1757-1825",
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1168-1185",
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:886-904",
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1447-1510",
+        "rholang/src/rust/interpreter/spaces/disciplines/query.rs:460-498",
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:2858-2899",
+        "rholang/src/rust/interpreter/spaces/join.rs:375-425",
+        "rholang/src/rust/interpreter/spaces/generic.rs:2153-2162",
+        "rholang/src/rust/interpreter/tensor/exact.rs:517-536"
       ],
       "formal": [
         {
@@ -2920,8 +2920,8 @@
       "clause": "Joins are permitted in one space and prohibited across spaces.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/join.rs:343-365",
-        "rholang/src/rust/interpreter/spaces/join.rs:566-578"
+        "rholang/src/rust/interpreter/spaces/join.rs:344-367",
+        "rholang/src/rust/interpreter/spaces/join.rs:568-580"
       ],
       "formal": [
         {
@@ -3163,8 +3163,8 @@
       "clause": "getSpaceAgent returns the agent of a space, and assertEqual compares it with the factory.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/reified/system_processes.rs:314-351",
-        "rholang/src/rust/interpreter/reified/system_processes.rs:380-394"
+        "rholang/src/rust/interpreter/reified/system_processes.rs:423-460",
+        "rholang/src/rust/interpreter/reified/system_processes.rs:489-503"
       ],
       "formal": [
         {
@@ -3224,8 +3224,8 @@
       "clause": "Layers 1 and 2 of the proposal: the traits DataCollection, ContinuationCollection and ChannelStore.",
       "status": "deviation",
       "code": [
-        "rholang/src/rust/interpreter/spaces/generic.rs:696-818",
-        "rholang/src/rust/interpreter/spaces/generic.rs:903-1218"
+        "rholang/src/rust/interpreter/spaces/generic.rs:691-813",
+        "rholang/src/rust/interpreter/spaces/generic.rs:894-1109"
       ],
       "formal": [],
       "no_model": null,
@@ -3253,7 +3253,7 @@
       "clause": "Layers 3 and 4 of the proposal: the qualifier enum, the trait SpaceAgent, and the extension traits for checkpoints and replay.",
       "status": "deviation",
       "code": [
-        "rholang/src/rust/interpreter/spaces/agent.rs:521-574",
+        "rholang/src/rust/interpreter/spaces/agent.rs:567-620",
         "rholang/src/rust/interpreter/spaces/types/qualifier.rs:23-31"
       ],
       "formal": [],
@@ -3496,8 +3496,8 @@
       "clause": "Agents emulate objects: a constructor sets up the state of a new instance and returns a reference to it.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/spaces/families.rs:652-661",
-        "rholang/src/rust/interpreter/spaces/families.rs:379-412",
+        "rholang/src/rust/interpreter/spaces/families.rs:817-826",
+        "rholang/src/rust/interpreter/spaces/families.rs:394-427",
         "rholang/src/rust/interpreter/reified/factory.rs:160-166"
       ],
       "formal": [
@@ -3567,8 +3567,8 @@
       "clause": "The agent block: a replicated receive on the constructor creates this and private, dispatches each message [return, method, args] to its method or to default, and replies bundle+{*this}.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/reified/handle.rs:218-376",
-        "rholang/src/rust/interpreter/reified/handle.rs:142-174",
+        "rholang/src/rust/interpreter/reified/handle.rs:219-377",
+        "rholang/src/rust/interpreter/reified/handle.rs:143-175",
         "rholang/src/rust/interpreter/reified/factory.rs:132-157"
       ],
       "formal": [
@@ -3611,7 +3611,7 @@
       "clause": "The method-call sugar: x!y(args) means x!?(\"y\", args) as a receive source, before a continuation and as a final send.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/reified/handle.rs:95-116"
+        "rholang/src/rust/interpreter/reified/handle.rs:96-117"
       ],
       "formal": [],
       "no_model": {
@@ -3645,7 +3645,7 @@
       "clause": "The constructor channel r is fresh, this and return are bound in the method bodies, default sees only this, and a return channel is the first element of args.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/reified/handle.rs:187-196"
+        "rholang/src/rust/interpreter/reified/handle.rs:188-197"
       ],
       "formal": [],
       "no_model": {
@@ -3678,8 +3678,8 @@
       "clause": "Every agent has a default clause, because messages of an unexpected shape can arrive on this.",
       "status": "implemented",
       "code": [
-        "rholang/src/rust/interpreter/reified/handle.rs:199-209",
-        "rholang/src/rust/interpreter/reified/handle.rs:713-718"
+        "rholang/src/rust/interpreter/reified/handle.rs:200-210",
+        "rholang/src/rust/interpreter/reified/handle.rs:711-716"
       ],
       "formal": [],
       "no_model": {

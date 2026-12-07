@@ -5,7 +5,7 @@
    OFFER-VDB and the TAIL with LIST-CASCADE, as one transaction of a space
    job. It proves five claims:
    - a removal exposes no join waiter whose binds are in single mode and
-     that has no guard, because the similarity window of a bind commutes
+     that has no guard, because the query window of a bind commutes
      with every removal (the analog of slots_cons_filter of JoinCascade.v,
      with its ref_fill_mono restated here);
    - a transaction that ends leaves no pending match for a waiter without a
@@ -25,44 +25,44 @@
      again), 37 (one guard check), 45 (Rule E), 49 (one fire count for each
      transaction), 50 (the cascade of a joined set, the precedent of
      LIST-CASCADE), 66 (LM-b) and I-21 (FIRE_ROUND_CAP).
-   - Code: this repository, P6 step 8. The line numbers below are its
-     lines.
+   - Code: this repository, P6 step 8. The line numbers below are the
+     lines of commit c99568756.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
    ─────────────────────────────────────────────────────────────────────────
    rec, wtr, vst            rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1490-1503 (Element: a record, its
+                            vectordb.rs:1226-1239 (Element: a record, its
                             source and its persistence), the records and the
                             waiters of the staged view of a collection
    elig, esort              rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:914-948 (eligible: the score, the
+                            vectordb.rs:913-947 (eligible: the score, the
                             bound and the ids, then the selection order of
                             tensor/exact.rs, Similarity.v S13 to S15)
    sel, fires               rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1829-1897, 1169-1186
+                            vectordb.rs:1757-1825, 1168-1185
                             (receive_selection, list_selection)
    osel, ofires             rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1603-1672, 1195-1211
-                            (first_offer_target, list_offer)
+                            vectordb.rs:1527-1599 (first_offer_target) and
+                            query.rs:255-272 (QueryWindow::list_offer)
    after_fire               rholang/src/rust/interpreter/reified/costs.rs:
                             67-78 (FireRounds::after_fire)
    retired                  rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:966-1009 (retire_members)
+                            query.rs:460-498 (retire_list_members)
    offer                    rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1523-1586 (offer_vdb)
+                            vectordb.rs:1447-1510 (offer_vdb)
    receive                  rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1285-1372 (receive_plan)
+                            vectordb.rs:1615-1743 (receive_plan)
    first_cascade, tail      rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:2990-3031, 3246-3316, 3323-3396
+                            vectordb.rs:2858-2899, 3114-3184, 3191-3270
                             (run_tail, first_cascade_target,
                             lift_and_reoffer)
    jfill, first_fit         rholang/src/rust/interpreter/spaces/join.rs:
-                            2870-2983, 3178-3246, 1580-1658 (search: the
-                            greedy search of the engine; similarity_bind:
+                            4520-4740, 5025-5108, 1713-1803 (search: the
+                            greedy search of the engine; query_bind:
                             the first record of the selection order of a
                             bind that its pattern binds, without the claimed
-                            records; window: JoinWindow::Similarity)
+                            records; window: JoinWindow::Query)
 
    ─────────────────────────────────────────────────────────────────────────
    Abstraction
@@ -103,7 +103,7 @@
 
    Headline theorems (each one has a Print Assumptions line at the end)
     1. vdb_join_removal_exposes_nothing  a removal keeps the order of each
-                                          similarity window, so a greedy
+                                          query window, so a greedy
                                           search of single-mode binds that
                                           fails before a removal fails
                                           after it; one window is the
@@ -153,7 +153,7 @@
    - A control that drops the claims of first_fit keeps every statement of
      this module true: without claims first_fit is find, and find fails on
      a filtered list when it fails on the list. The control vdb-window-top1
-     cuts the similarity window instead, which makes the removal claim of
+     cuts the query window instead, which makes the removal claim of
      headline 1 false.
    ═══════════════════════════════════════════════════════════════════════ *)
 
@@ -378,7 +378,7 @@ Section VectorDb.
   Definition after_w (W : wtr) (ws : list wtr) : list wtr :=
     if w_pers W then ws else filter (fun W' => negb (w_id W' =? w_id W)) ws.
 
-  (* retire_members: the stored members that a fire of W with x retires,
+  (* retire_list_members: the stored members that a fire of W with x retires,
      the members other than x that are not persistent, unless W peeks. *)
   Definition retired (W : wtr) (L : list rec) (x : rec) : list rec :=
     if w_peek W then [] else filter (fun r => negb (r_pers r) && negb (r_id r =? r_id x)) L.
@@ -681,7 +681,7 @@ Section VectorDb.
       exact (tail_inv _ t1 t H1 Ht).
   Qed.
 
-  (* ── 7. Joins of single-mode binds: the similarity windows ─────────── *)
+  (* ── 7. Joins of single-mode binds: the query windows ──────────────── *)
 
   (* The claim of a record: its id. A record that an earlier bind of the
      same fire claimed is not a candidate of a later bind. *)
@@ -698,7 +698,7 @@ Section VectorDb.
     end.
 
   (* GREEDY of the join engine over the binds in group order: each bind
-     picks from its own similarity window (JoinWindow::Similarity: the
+     picks from its own query window (JoinWindow::Query: the
      eligible records of its query in its selection order) and claims the
      record. *)
   Fixpoint jfill (C : list nat) (bs : list (Qy * P)) (R : list rec) : option (list rec) :=
@@ -740,7 +740,7 @@ Section VectorDb.
       destruct (first_fit C' p (filter keep more)) as [e' |]; [left; exact Ek | exact I].
   Qed.
 
-  (* JoinCascade.v ref_fill_mono over the similarity windows: a greedy
+  (* JoinCascade.v ref_fill_mono over the query windows: a greedy
      search that fails before a removal fails after it. The windows after a
      removal are the windows before it, filtered (esort_filter). *)
   Lemma jfill_mono :
@@ -772,7 +772,7 @@ Section VectorDb.
   Qed.
 
   (* Headline 1 (design v3 4.6, the similarity analog of slots_cons_filter of
-     JoinCascade.v). A removal keeps the order of each similarity window: the
+     JoinCascade.v). A removal keeps the order of each query window: the
      window after a removal is the window before it, filtered. So a greedy
      search of single-mode binds that fails before a removal fails after it
      (ref_fill_mono), and a removal exposes no join waiter in single mode

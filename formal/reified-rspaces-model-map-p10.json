@@ -69,7 +69,7 @@
       "scope": "RSpace",
       "kind": "fn",
       "name": "create_checkpoint",
-      "line": 60,
+      "line": 53,
       "role": "Writes the changes of the hot store into the history, then makes a new hot store over the new root.",
       "rocq": [
         "checkpoint",
@@ -90,7 +90,7 @@
       "scope": "RSpace",
       "kind": "fn",
       "name": "reset",
-      "line": 97,
+      "line": 90,
       "role": "Resets the history to a root and makes a new hot store over the reader of that root.",
       "rocq": [
         "reset",
@@ -110,7 +110,7 @@
       "scope": "RSpace",
       "kind": "fn",
       "name": "create_soft_checkpoint",
-      "line": 278,
+      "line": 197,
       "role": "Takes the cache snapshot of the hot store (with the event log and the produce counter).",
       "rocq": [
         "snapshot"
@@ -127,7 +127,7 @@
       "scope": "RSpace",
       "kind": "fn",
       "name": "revert_to_soft_checkpoint",
-      "line": 296,
+      "line": 215,
       "role": "Makes a hot store from the cache snapshot over the base of the current history.",
       "rocq": [
         "revert"
@@ -144,7 +144,7 @@
       "scope": "HotStoreInstances",
       "kind": "fn",
       "name": "create_from_hs_and_hr",
-      "line": 1487,
+      "line": 1216,
       "role": "The hot store of a revert: the cached keys take the snapshot, the other keys read through to the base.",
       "rocq": [
         "revert",
@@ -162,7 +162,7 @@
       "scope": "InMemHotStore",
       "kind": "fn",
       "name": "snapshot",
-      "line": 648,
+      "line": 474,
       "role": "The cache of the hot store, which a soft checkpoint keeps.",
       "rocq": [
         "snapshot"
@@ -179,7 +179,7 @@
       "scope": "InMemHotStore",
       "kind": "fn",
       "name": "changes",
-      "line": 1115,
+      "line": 857,
       "role": "One action for each cached key: a delete for an empty list, an insert of the records otherwise.",
       "rocq": [
         "changes",
@@ -201,7 +201,7 @@
       "scope": "HistoryRepositoryImpl",
       "kind": "fn",
       "name": "checkpoint",
-      "line": 467,
+      "line": 569,
       "role": "Applies the actions of the hot store to the radix tree and gives the new root.",
       "rocq": [
         "make_actions",
@@ -222,7 +222,7 @@
       "scope": "HistoryRepositoryImpl",
       "kind": "fn",
       "name": "reset",
-      "line": 569,
+      "line": 705,
       "role": "A history at a root of the content-addressed store.",
       "rocq": [
         "lookup_root",
@@ -317,7 +317,7 @@
       "file": "rspace++/src/rspace/rspace/ops_produce.rs",
       "kind": "fn",
       "name": "store_data",
-      "line": 712,
+      "line": 538,
       "role": "The store step of a produce that stores its datum.",
       "rocq": [
         "set_data",
@@ -334,7 +334,7 @@
       "file": "rspace++/src/rspace/rspace/ops_produce.rs",
       "kind": "fn",
       "name": "remove_matched_datum_and_join",
-      "line": 736,
+      "line": 562,
       "role": "The store step of a COMM: removes each matched record unless it is persistent, and the join entries of a group whose last waiter leaves.",
       "rocq": [
         "take_datum",
@@ -354,7 +354,7 @@
       "file": "rspace++/src/rspace/rspace/ops_consume.rs",
       "kind": "fn",
       "name": "store_waiting_continuation",
-      "line": 430,
+      "line": 286,
       "role": "The store step of a consume that parks: appends the waiter and adds its group to the joins of each channel.",
       "rocq": [
         "set_conts",
@@ -371,7 +371,7 @@
       "file": "rspace++/src/rspace/space_store_handle.rs",
       "kind": "fn",
       "name": "sweep_volatile_channels",
-      "line": 3682,
+      "line": 5209,
       "role": "Clears the data, the joins and the continuations of the volatile channels and of their groups.",
       "rocq": [
         "clear_channel",
@@ -390,7 +390,7 @@
       "scope": "ReplayRSpace",
       "kind": "fn",
       "name": "rig_and_reset",
-      "line": 475,
+      "line": 407,
       "role": "Resets the replay space to the parent root and rigs it with the log of play.",
       "rocq": [
         "rig_and_reset",
@@ -408,7 +408,7 @@
       "scope": "ReplayRSpace",
       "kind": "fn",
       "name": "rig",
-      "line": 480,
+      "line": 412,
       "role": "Records the events of the log, which the replayed operations must meet.",
       "rocq": [
         "replay_step",
@@ -426,7 +426,7 @@
       "scope": "ReplayRSpace",
       "kind": "fn",
       "name": "check_replay_data",
-      "line": 542,
+      "line": 474,
       "role": "Fails when an event of the log was not met: the replay is complete.",
       "rocq": [
         "complete"

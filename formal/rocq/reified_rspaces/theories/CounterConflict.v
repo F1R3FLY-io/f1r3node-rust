@@ -65,74 +65,74 @@
      two A2 counterexamples), D.3 (one block, one chain) and E.1 (the
      headlines of this module).
    - Plan: revision M-1 ("How M-1 works"), decisions 31 and 34 (A25).
-   - Code: the P4 commit of this repository. The line numbers below are the
-     line numbers of that commit. The merger files are HEAD files that the
+   - Code: the tree of commit c99568756. The line numbers below are the
+     line numbers of that tree. The merger files are HEAD files that the
      campaign does not change.
    - P5: the P5 design v3 (A.7, A.8, A.13), v2 (F23, section 3.1) and the
      M-1 arbitration of the plan ("Why removals must touch it"). The P5
-     rows below cite the lines of the W2 checkpoint commit bc43b8653.
+     rows below cite the lines of commit c99568756.
    - P5e: the PathMap engine (rholang/src/rust/interpreter/spaces/pathmap/
      join.rs), decision 51 and item 7 of the arbitration of the seams of
-     the join engine. The P5e rows cite the lines of the working tree of
-     Phase 2 of the PathMap engine (2026-10-07).
+     the join engine. The P5e rows of Phase 2 of the PathMap engine
+     (2026-10-07) cite the lines of commit c99568756.
    - P5c: the joins plan (.reified-rspaces-work/p5/joins-plan.md),
      sections 4.3 (TOUCH) and 8.3, and the join engine
-     (rholang/src/rust/interpreter/spaces/join.rs) in the working tree of
-     the model alignment pass of 2026-10-07 (4329 lines). The P5c rows cite
+     (rholang/src/rust/interpreter/spaces/join.rs) of the model alignment
+     pass of 2026-10-07, in the tree of commit c99568756. The P5c rows cite
      the lines of that tree.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
    ─────────────────────────────────────────────────────────────────────────
-   produce, consume, event  rspace++/src/rspace/trace/event.rs:207-217,
-                            315-319, 29-34 (Produce: channel_hash, hash,
+   produce, consume, event  rspace++/src/rspace/trace/event.rs:124-134,
+                            214-218, 25-30 (Produce: channel_hash, hash,
                             persistent. Consume: channel_hashes, hash,
                             persistent. COMM: consume, produces, peeks)
    index sets               rspace++/src/rspace/merger/event_log_index.rs:
-                            148-381, 253-272 (EventLogIndex::new. A COMM
+                            88-321, 193-212 (EventLogIndex::new. A COMM
                             files its produces under produces_peeked when
                             it has peeks, else under produces_consumed)
    check1                   rspace++/src/rspace/merger/merging_logic.rs:
-                            279-386 (check #1: the shared non-persistent
+                            315-422 (check #1: the shared non-persistent
                             IO events minus those mergeable in both)
    check2, potential_comms  rspace++/src/rspace/merger/merging_logic.rs:
-                            388-429 (check #2: a produce created and not
+                            424-465 (check #2: a produce created and not
                             destroyed in one branch on a channel of a
                             consume created and not destroyed in the
                             other)
    produces_created_and_not_destroyed, consumes_created_and_not_destroyed
                             rspace++/src/rspace/merger/merging_logic.rs:
-                            526-553, 557-579
+                            562-589, 593-615
    depends                  rspace++/src/rspace/merger/merging_logic.rs:
-                            67-138
-   in_pre_state             casper/src/rust/merging/block_index.rs:61-65
+                            103-174
+   in_pre_state             casper/src/rust/merging/block_index.rs:87-91
                             (produce_exists_in_pre_state)
    exec (the bump)          rholang/src/rust/interpreter/spaces/counter.rs:
                             150-211, 217-237 (bump, and take: the COMM has
                             no peeks)
    exec (the plan)          rholang/src/rust/interpreter/spaces/generic.rs:
-                            5017-5218 (run_with: bump, then plan)
+                            4912-5116 (run_with: bump, then plan)
    list_diff                rspace++/src/rspace/merger/channel_change.rs:
-                            74-82 (vec_diff), rspace++/src/rspace/merger/
+                            47-55 (vec_diff), rspace++/src/rspace/merger/
                             state_change.rs:318-357 (multiset_diff gives
                             the same list)
    vec_union, cancel_common rspace++/src/rspace/merger/channel_change.rs:
-                            52-59, 34-45
+                            25-32, 34-45
    combine                  rspace++/src/rspace/merger/channel_change.rs:
-                            17-20, 22-28, 36-42 (combine is join, then
-                            normalized)
+                            17-23 (combine is vec_union, then
+                            cancel_common)
    diff_change              rspace++/src/rspace/merger/state_change.rs:
-                            359-392 (compute_value_change)
+                            359-393 (compute_value_change)
    entry_of                 rspace++/src/rspace/merger/state_change.rs:
                             294-295 (StateChange::new drops no-op changes)
    combine_entry            rspace++/src/rspace/merger/state_change.rs:
-                            436-622 (merge: a channel of one side is kept
+                            422-575 (combine: a channel of one side is kept
                             as it is, and a channel of both sides gets
                             ChannelChange::combine),
                             casper/src/rust/merging/conflict_set_merger.rs:
-                            473-505 (the fold from the empty change)
+                            480-512 (the fold from the empty change)
    outcome, apply_change    rspace++/src/rspace/merger/
-                            state_change_merger.rs:236-247, 389-509 (a
+                            state_change_merger.rs:236-247, 389-510 (a
                             netted change is a no-op. make_trie_action
                             gives the base minus removed, plus added. A
                             removal that the base does not hold, and an
@@ -140,65 +140,65 @@
    bag_run                  HEAD's default produce: no counter
    exec_cf, run_cf          the counter-free peek that decision 31 rejects
                             (no code)
-   failed deploys (P5)      casper/src/rust/merging/block_index.rs:127-131
-                            (the block index skips a failed user deploy,
-                            so a CellOccupied abort never reaches check #1)
+   failed deploys (P5)      casper/src/rust/merging/block_index.rs:36-42, 64-74, 176-180 (the
+                            index skips a failed legacy deploy and keeps only the settlement events
+                            of a failed offered deploy, so no CellOccupied abort reaches check #1)
    the cell abort (P5)      rholang/src/rust/interpreter/spaces/generic.rs:
-                            2480-2503 (Cx::check_capacity: CellOccupied
+                            2153-2162 (Cx::check_capacity: CellOccupied
                             before any staging), rholang/src/rust/
-                            interpreter/spaces/disciplines/cell.rs:56
+                            interpreter/spaces/disciplines/cell.rs:58
                             (CAPACITY = Some 1)
    exec_rf, run_rf (P5)     the removal without a counter bump that the
                             M-1 arbitration rejects (no code)
    capped_pass (P6)         rholang/src/rust/interpreter/spaces/generic.rs:
-                            2480-2503 (Cx::check_capacity: a store fails when
+                            2153-2162 (Cx::check_capacity: a store fails when
                             its view holds the bound or more), rholang/src/
                             rust/interpreter/spaces/disciplines/
-                            vectordb.rs:162-166 (the bound of a VectorDB
+                            vectordb.rs:317-322 (the bound of a VectorDB
                             collection: its capacity, records only)
    CrossedStacks.splan (P5) rholang/src/rust/interpreter/spaces/disciplines/
-                            stack.rs:77-99 (a counter, and the head is the
+                            stack.rs:73-98 (a counter, and the head is the
                             entry with the greatest ord: a pop takes the
                             last push)
    bump, bump_all (P5c)     rholang/src/rust/interpreter/spaces/counter.rs:
                             150-211 (bump, as in exec), one for each
                             collection of the group: Engine::touch and
-                            Engine::touch_all of spaces/join.rs:2410-2447
+                            Engine::touch_all of spaces/join.rs:4049-4093
                             (TOUCH, joins plan 4.3)
-   jstep, exec_join,        the join step: spaces/join.rs:2463-2550
+   jstep, exec_join,        the join step: spaces/join.rs:4109-4212
    run_jsteps, join_bumps   (Engine::run: TOUCH of each own collection,
    (P5c)                    then the settle before the plan and the plan),
-                            1913-1925 (touch_all of the distinct
+                            4081-4093 (touch_all of the distinct
                             collections of a group before a fire).
                             join_plan and join_events are section
                             variables
    retires (W3)             a COMM without peeks that consumes a stored
                             member: the class fire over [D; n] of a set
                             receive (rholang/src/rust/interpreter/spaces/
-                            disciplines/scan.rs:478-522, class_of), and the
-                            K_retire COMMs of RETIRE-CLASS (scan.rs:658-673,
-                            683-735) and of RETIRE-SET-BINDS in a join
+                            disciplines/scan.rs:788-864, class_of), and the
+                            K_retire COMMs of RETIRE-CLASS (scan.rs:1131-1146,
+                            1156-1215) and of RETIRE-SET-BINDS in a join
                             (rholang/src/rust/interpreter/spaces/join.rs:
-                            2079-2111)
+                            2305-2338)
    set_view (W3)            the class view of a set: one representative of
                             each class in the canonical order of DR-75
                             (decision 41), a parameter of headline 14
    token_bump, exec_pmap    the token of a PathMap space: TOUCH of the
    (P5e)                    prefix source, spaces/pathmap/join.rs:
-                            2116-2132 (an ordered discipline bumps S(sid)
+                            2219-2235 (an ordered discipline bumps S(sid)
                             as both counter channels of counter.rs bump),
-                            FINISH, spaces/pathmap/join.rs:2766-2787 (a bag
+                            FINISH, spaces/pathmap/join.rs:2923-2944 (a bag
                             or a set bumps S(sid) once when the transaction
                             changed the state), and the shared bump of the
-                            engine, spaces/join.rs:2410-2435 (once in a
+                            engine, spaces/join.rs:4049-4078 (once in a
                             transaction)
    peffect, pstep_changes   the changed flag of a transaction: spaces/
-   (P5e)                    join.rs:3472-3474 (a store that is not a
-                            restore), 3333-3341 (an offer fire), 3581-3583
-                            and 3625-3628 (the fires of a receive), 3738-
-                            3739 (a park), 3832-3834 (a cascade fire), and
+   (P5e)                    join.rs:5340-5342 (a store that is not a
+                            restore), 5507-5515 (an offer fire), 6406-6408
+                            and 6479-6482 (the fires of a receive), 7081-
+                            7082 (a park), 7491-7493 (a cascade fire), and
                             the class retire of the prefix source,
-                            spaces/pathmap/join.rs:2942-2943
+                            spaces/pathmap/join.rs:2079-2082
 
    ─────────────────────────────────────────────────────────────────────────
    Abstraction

@@ -162,7 +162,7 @@ async fn create_with(env: &SpaceEnv, inner: SpaceInner, config: Par) -> Result<(
 }
 
 /// Added by decision 124 (L6): the config map of a VectorDB space whose theory is `identity`,
-/// with the two count params that every VectorDB operation reads (vectordb.rs:314-316).
+/// with the two count params that every VectorDB operation reads (vectordb.rs:524-526).
 fn vdb_config_of(identity: Option<TheoryIdentity>) -> Par {
     let mut params = BTreeMap::<String, Par>::new();
     params.insert(CAPACITY_PARAM.to_string(), int(64));
@@ -501,7 +501,7 @@ async fn park_peeks(env: &SpaceEnv, channel: &Par, value: i64, count: usize, pre
 }
 
 /// Added by decision 124 (L6): `op` with the one named param `key = value`, by struct update of
-/// the params of a send or of the query of a receive (agent.rs:208, 221-226, 251).
+/// the params of a send or of the query of a receive (agent.rs:197, 210-215, 240).
 fn with_param(op: SpaceOp, key: &str, value: Par) -> SpaceOp {
     use crate::rust::interpreter::spaces::agent::QueryParams;
     let mut named = BTreeMap::<String, Par>::new();

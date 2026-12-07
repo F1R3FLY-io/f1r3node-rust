@@ -62,7 +62,7 @@ Each part has one job, and the next sections explain them.
 | Checker | The code of this build that decides the values of a theory: the trait `SpaceTheory` | `spaces/theory/mod.rs:101-118` |
 | [Admission verdict](glossary.md#admission-verdict) | The result of one check: `Proven`, `Refuted`, or `Undetermined`, with its usage | `spaces/theory/mod.rs:64-77` |
 | Admission | The check of each value of a send, before any staging | `spaces/theory/mod.rs:140-163` |
-| Check at a match | The check of each stored datum of a match, after the `where` guard | `spaces/generic.rs:2137-2139` |
+| Check at a match | The check of each stored datum of a match, after the `where` guard | `spaces/generic.rs:2030-2032` |
 
 The shapes follow the neutral theorem channel of F1r3lang, so the merge of phase P12 maps an installed theory onto the same trait [[F1R3LANG-THEOREM](#ref-f1r3lang-theorem)].
 F1r3lang calls the verdict `AdmissionDecision`, the usage `AdmissionUsage`, and the limit profile `AdmissionBudget`.
@@ -169,7 +169,7 @@ A test build also resolves the test checkers of section [10](#10-leases-and-test
 
 On a space with a theory, the checker admits each value of a send in order (rule TH-5).
 The admission runs after the config read and the gates of the send: the key, the payload, and the params.
-It runs before any staging or counter bump, so a refused send changes no state and emits no event (`spaces/generic.rs:4569-4662`).
+It runs before any staging or counter bump, so a refused send changes no state and emits no event (`spaces/generic.rs:4456-4553`).
 
 ```text
 ADMIT(theory, values):                             ▷ theory/mod.rs, admit_values
@@ -200,7 +200,7 @@ A scan receive parks, the head of an ordered collection blocks, and a join keeps
 **Stored data and data in flight.** The checker checks only stored data.
 The datum of a send is in flight, and so is a record that a cascade, a lift, or a re-offer carries.
 Its send admitted it, so a check would add only work.
-The enum `Held` names the two cases at each site that matches one datum (`spaces/generic.rs:2113-2131`).
+The enum `Held` names the two cases at each site that matches one datum (`spaces/generic.rs:2006-2024`).
 
 *Table 4. The sites of the check at a match.*
 
@@ -247,7 +247,7 @@ A theory may give a commit lease (`SpaceTheory::commit_lease`).
 The fire of a match takes one lease for each stored datum that the check proved.
 The commit must revalidate each lease under the authority of its language (rule TH-9).
 The acquire, the revalidation, and the release of a lease belong to the guard composition of phase P12 ([F1r3lang integration](f1r3lang-integration.md)).
-Until then, a transaction with two or more leases aborts with `NestedCommitGuard` before its commit (`spaces/generic.rs:4101-4106`).
+Until then, a transaction with two or more leases aborts with `NestedCommitGuard` before its commit (`spaces/generic.rs:3988-3993`).
 The builtins attach no lease, so no program of this build reaches that abort.
 
 The checkers that test the lease, the refusal at a match, and the starved limit profile exist only in test builds (rule TH-10).

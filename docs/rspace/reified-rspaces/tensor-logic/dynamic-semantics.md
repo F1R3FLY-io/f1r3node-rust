@@ -211,7 +211,7 @@ TL reuses the exact numbers of the P6 tensor module ([decision 54](../decision-r
 - **Ingress.** `number_of` (`rholang/src/rust/interpreter/tensor/num.rs:224-263`) and `vector_of` (`rholang/src/rust/interpreter/tensor/num.rs:291-321`) read the numbers of a `Par`. Integers, floats and Booleans become dyadic numbers, and `GBigRat` and `GFixedPoint` become reduced rationals. NaN and the infinities fail with `NonFiniteValue`, and the negative zero becomes 0.
 - **Representation.** A value is a dyadic number or a reduced rational. A sum of dyadic products uses the long accumulator DYADIC-SUM (`rholang/src/rust/interpreter/tensor/exact.rs:44-52`), whose unit is the least exponent so far, so the sum never rounds.
 - **Exact operations.** Division is exact, and so are `avg` and comparisons, which cross-multiply. `%` takes integer operands, and another operand gives $`\bot`$ ([section 2.6](#26-built-in-functions)).
-- **Delivery.** A delivered score is $`\mathrm{RN}_{53}`$ of the exact score, by `round_to_f64` (`rholang/src/rust/interpreter/tensor/num.rs:465-482`).
+- **Delivery.** A delivered score is $`\mathrm{RN}_{53}`$ of the exact score, by `round_to_f64` (`rholang/src/rust/interpreter/tensor/num.rs:424-437`).
 
 ## 5. The evaluation algorithm
 

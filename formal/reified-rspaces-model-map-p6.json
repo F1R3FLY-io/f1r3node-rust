@@ -142,7 +142,7 @@
       "kind": "rocq",
       "name": "vdb_join_removal_exposes_nothing",
       "file": "formal/rocq/reified_rspaces/theories/VectorDbDiscipline.v",
-      "statement": "A removal keeps the order of each similarity window, so a greedy search of single-mode binds that fails before a removal fails after it. The search of one bind is the selection of the driver (design v3 4.6)."
+      "statement": "A removal keeps the order of each query window, so a greedy search of single-mode binds that fails before a removal fails after it. The search of one bind is the selection of the driver (design v3 4.6)."
     },
     "S22": {
       "kind": "rocq",
@@ -255,7 +255,7 @@
       "scope": "Query",
       "kind": "fn",
       "name": "new",
-      "line": 151,
+      "line": 148,
       "role": "The query of a receive: ‖q‖² for cosine (a zero query has no direction and is refused), and the bits for hamming and jaccard.",
       "rocq": [
         "cosine_within"
@@ -273,7 +273,7 @@
       "scope": "DyadicSum",
       "kind": "fn",
       "name": "add",
-      "line": 189,
+      "line": 182,
       "role": "The exact sum of dyadic terms with the least exponent as its unit: no rounding, so the sum does not depend on the order of the terms.",
       "rocq": [
         "dot",
@@ -290,7 +290,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "dot",
-      "line": 265,
+      "line": 241,
       "role": "The exact dot product, by DYADIC-SUM or by reduced rationals.",
       "rocq": [
         "dot",
@@ -309,7 +309,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "distance2",
-      "line": 294,
+      "line": 266,
       "role": "The exact squared euclidean distance.",
       "rocq": [
         "dist2"
@@ -325,7 +325,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "manhattan",
-      "line": 322,
+      "line": 290,
       "role": "The exact manhattan distance.",
       "rocq": [
         "manhattan",
@@ -342,7 +342,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "bits",
-      "line": 378,
+      "line": 343,
       "role": "The bits of a binary vector, or None when an element is not 0 or 1 (decision 66).",
       "rocq": [
         "hamming",
@@ -360,7 +360,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "hamming",
-      "line": 402,
+      "line": 365,
       "role": "The hamming distance of two bit vectors.",
       "rocq": [
         "hamming"
@@ -376,7 +376,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "jaccard",
-      "line": 409,
+      "line": 371,
       "role": "The intersection and the union of two bit vectors, or None for an empty union.",
       "rocq": [
         "inter_count",
@@ -393,7 +393,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "score",
-      "line": 429,
+      "line": 386,
       "role": "The exact score of a record for a query, or None when it is undefined.",
       "rocq": [
         "cosine_within",
@@ -412,7 +412,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "better",
-      "line": 478,
+      "line": 426,
       "role": "The exact order of two scores of one query: COSINE-BETTER, the values, and the cross-multiplied jaccard ratios.",
       "rocq": [
         "cosine_le",
@@ -432,7 +432,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "within",
-      "line": 525,
+      "line": 469,
       "role": "The exact bound decisions: the squared forms of cosine and euclidean, and the other thresholds and radii.",
       "rocq": [
         "cosine_within",
@@ -454,7 +454,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "struct",
       "name": "Candidate",
-      "line": 605,
+      "line": 542,
       "role": "A candidate of a selection: its score and its rank in the canonical order of DR-75.",
       "rocq": [
         "candidate"
@@ -470,7 +470,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "selection_order",
-      "line": 616,
+      "line": 553,
       "role": "The selection order: the better score, then the lower rank (decisions 41 and 60).",
       "rocq": [
         "precedes"
@@ -488,7 +488,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "rank",
-      "line": 635,
+      "line": 565,
       "role": "The metered heap sort of the candidates in the selection order.",
       "rocq": [
         "insertion_sort",
@@ -507,7 +507,7 @@
       "file": "rholang/src/rust/interpreter/tensor/num.rs",
       "kind": "type",
       "name": "Exact",
-      "line": 85,
+      "line": 72,
       "role": "The exact numbers of the core: reduced rationals (num_rational::BigRational), which Qc models; the property test checks the ordered ring laws that Part 5 discharges for Qc.",
       "rocq": [],
       "tla": [],
@@ -522,7 +522,7 @@
       "file": "rholang/src/rust/interpreter/tensor/num.rs",
       "kind": "fn",
       "name": "number_of",
-      "line": 243,
+      "line": 224,
       "role": "The exact value of every number kind: a dyadic number or a reduced rational, so every decision is a decision of the rationals.",
       "rocq": [
         "val"
@@ -540,7 +540,7 @@
       "file": "rholang/src/rust/interpreter/tensor/num.rs",
       "kind": "fn",
       "name": "vector_of",
-      "line": 325,
+      "line": 291,
       "role": "The exact vector of a list of numbers, with its dimension checked.",
       "rocq": [],
       "tla": [],
@@ -555,7 +555,7 @@
       "file": "rholang/src/rust/interpreter/tensor/exact.rs",
       "kind": "fn",
       "name": "delivered",
-      "line": 578,
+      "line": 517,
       "role": "The delivered value RN_53 of an exact score.",
       "rocq": [],
       "tla": [],
@@ -568,7 +568,7 @@
       "file": "rholang/src/rust/interpreter/tensor/num.rs",
       "kind": "fn",
       "name": "round_to_f64",
-      "line": 465,
+      "line": 424,
       "role": "RN_53 of a rational.",
       "rocq": [],
       "tla": [],
@@ -581,7 +581,7 @@
       "file": "rholang/src/rust/interpreter/tensor/num.rs",
       "kind": "fn",
       "name": "sqrt_to_f64",
-      "line": 484,
+      "line": 441,
       "role": "RN_53 of the square root of a rational. S28 states what the midpoint check of its reply proves: no f64 is nearer to the root. The IEEE quotient and square root oracles, the Sage leg and the Python receipt check the encoding.",
       "rocq": [],
       "tla": [],
@@ -595,7 +595,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "struct",
       "name": "Element",
-      "line": 1239,
+      "line": 1226,
       "role": "The element in flight of an offer: a datum, a second send of Rule E or a lifted record, with the identity of its produce and its persistence.",
       "rocq": [
         "rec"
@@ -614,7 +614,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "fn",
       "name": "eligible",
-      "line": 881,
+      "line": 913,
       "role": "The eligibility of a record for a query (its score, the bound and the ids), which orders the eligible records by the selection order of tensor/exact.rs.",
       "rocq": [
         "elist"
@@ -637,7 +637,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "fn",
       "name": "list_selection",
-      "line": 1068,
+      "line": 1168,
       "role": "List mode: the first k eligible records in the selection order, bound as one list when the pattern binds it.",
       "rocq": [
         "sel",
@@ -655,12 +655,13 @@
       ]
     },
     {
-      "item": "list_offer",
+      "item": "QueryWindow::list_offer",
       "required": true,
-      "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+      "file": "rholang/src/rust/interpreter/spaces/disciplines/query.rs",
+      "scope": "QueryWindow",
       "kind": "fn",
       "name": "list_offer",
-      "line": 1123,
+      "line": 255,
       "role": "The list of a list waiter with the element in flight at its place: the waiter fires when the list holds the element.",
       "rocq": [
         "osel",
@@ -675,12 +676,12 @@
       ]
     },
     {
-      "item": "retire_members",
+      "item": "retire_list_members",
       "required": true,
-      "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+      "file": "rholang/src/rust/interpreter/spaces/disciplines/query.rs",
       "kind": "fn",
-      "name": "retire_members",
-      "line": 1151,
+      "name": "retire_list_members",
+      "line": 460,
       "role": "K_retire: the other non-persistent members of a list that a fire of a waiter without a peek spends.",
       "rocq": [
         "retired"
@@ -700,7 +701,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "fn",
       "name": "offer_vdb",
-      "line": 1422,
+      "line": 1447,
       "role": "OFFER-VDB: the element fires the first waiter that it fires, or it is stored, and a fire that does not spend it offers it again (decision 30).",
       "rocq": [
         "offer",
@@ -727,7 +728,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "fn",
       "name": "first_offer_target",
-      "line": 1484,
+      "line": 1527,
       "role": "The first parked waiter in DR-75 order that the element fires.",
       "rocq": [
         "first_offer",
@@ -747,7 +748,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "fn",
       "name": "receive_plan",
-      "line": 1546,
+      "line": 1615,
       "role": "RECEIVE-VDB: the receive fires on its selection or parks, a persistent receive fires again, and a peek owes its removed members as second sends (Rule E). Then the tail runs.",
       "rocq": [
         "receive",
@@ -772,7 +773,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "fn",
       "name": "receive_selection",
-      "line": 1637,
+      "line": 1757,
       "role": "The selection of a receive: plain, single mode or list mode.",
       "rocq": [
         "sel",
@@ -793,7 +794,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "fn",
       "name": "run_tail",
-      "line": 1773,
+      "line": 2858,
       "role": "The tail: the owed second sends first, then LIST-CASCADE, with the round cap checked before each fire.",
       "rocq": [
         "tail",
@@ -818,7 +819,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "fn",
       "name": "first_cascade_target",
-      "line": 1860,
+      "line": 3114,
       "role": "The first parked list waiter in DR-75 order whose list is acceptable now.",
       "rocq": [
         "first_cascade",
@@ -839,7 +840,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "fn",
       "name": "lift_and_reoffer",
-      "line": 1909,
+      "line": 3191,
       "role": "LIFT-AND-REOFFER of a list target: the first member is lifted (K_lift), the waiter fires, the other members retire without a peek, and a peek owes the lifted member again.",
       "rocq": [
         "tail"
@@ -863,7 +864,7 @@
       "scope": "FireRounds",
       "kind": "fn",
       "name": "after_fire",
-      "line": 322,
+      "line": 67,
       "role": "The step after one fire: Done when the incoming side is spent, a divergent-pair stop when its partner stays, a round-cap stop at FIRE_ROUND_CAP, else Continue.",
       "rocq": [
         "after_fire"
@@ -883,8 +884,8 @@
       "scope": "KeyedSource",
       "kind": "fn",
       "name": "window",
-      "line": 1625,
-      "role": "The window of a bind: for JoinWindow::Similarity, the eligible records of the query of the bind in its selection order.",
+      "line": 1713,
+      "role": "The window of a bind: for JoinWindow::Query, the eligible records of the query of the bind in its selection order.",
       "rocq": [
         "elist"
       ],
@@ -900,7 +901,7 @@
       "scope": "Engine",
       "kind": "fn",
       "name": "search",
-      "line": 3011,
+      "line": 4520,
       "role": "The greedy search of the engine over the positions of a join, each over its own window.",
       "rocq": [
         "jfill"
@@ -911,13 +912,13 @@
       ]
     },
     {
-      "item": "Engine::similarity_bind",
+      "item": "Engine::query_bind",
       "required": true,
       "file": "rholang/src/rust/interpreter/spaces/join.rs",
       "scope": "Engine",
       "kind": "fn",
-      "name": "similarity_bind",
-      "line": 3277,
+      "name": "query_bind",
+      "line": 5025,
       "role": "The first record of the selection order of a bind that its pattern binds, without the records that earlier binds claimed.",
       "rocq": [
         "first_fit",
@@ -934,7 +935,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "fn",
       "name": "finish_tail",
-      "line": 1754,
+      "line": 2834,
       "role": "The tail of a plan: an element of the operation that stopped at the round cap stops the transaction when work is owed, and otherwise only re-issues; after a divergent pair, or when the element settled, the tail runs.",
       "rocq": [],
       "tla": [
@@ -951,7 +952,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
       "kind": "fn",
       "name": "conclude",
-      "line": 1814,
+      "line": 3073,
       "role": "The re-issue at the end of a plan: one settle job with the pending second sends and the resume operation, or the re-issue of the operation alone.",
       "rocq": [],
       "tla": [
@@ -967,7 +968,7 @@
       "file": "rholang/src/rust/interpreter/spaces/join.rs",
       "kind": "fn",
       "name": "classify",
-      "line": 370,
+      "line": 344,
       "role": "A settle job with a cascade state always runs in the join engine.",
       "rocq": [],
       "tla": [
@@ -985,7 +986,7 @@
       "scope": "Engine",
       "kind": "fn",
       "name": "commit",
-      "line": 4620,
+      "line": 7673,
       "role": "COMMIT of the engine: a stop with owed work re-issues one settle job with the pending sends and the resume operation, and otherwise the resume operation.",
       "rocq": [],
       "tla": [
@@ -1002,7 +1003,7 @@
       "scope": "Engine",
       "kind": "fn",
       "name": "drain_and_cascade",
-      "line": 4318,
+      "line": 7259,
       "role": "DRAIN-AND-CASCADE of a settle job: the pending second sends first, then the cascade, with the round cap checked before each fire.",
       "rocq": [],
       "tla": [
@@ -1020,7 +1021,7 @@
       "file": "rholang/src/rust/interpreter/tensor/ops.rs",
       "kind": "struct",
       "name": "Kind",
-      "line": 95,
+      "line": 89,
       "role": "The kinds of a number of rho:lang:vector, ordered by width: Integer, Rational, Float.",
       "rocq": [
         "kind",
@@ -1037,7 +1038,7 @@
       "file": "rholang/src/rust/interpreter/tensor/ops.rs",
       "kind": "fn",
       "name": "kind_of",
-      "line": 103,
+      "line": 97,
       "role": "The kind of a numeric Par: GInt, GBigInt and GBool are integers, GBigRat and GFixedPoint are rationals, GDouble and GFloat32 are floats.",
       "rocq": [
         "kind_of"
@@ -1053,7 +1054,7 @@
       "file": "rholang/src/rust/interpreter/tensor/ops.rs",
       "kind": "fn",
       "name": "vector_operand",
-      "line": 331,
+      "line": 311,
       "role": "A vector operand and the widest kind of its elements (Integer for no element).",
       "rocq": [
         "widest",
@@ -1070,7 +1071,7 @@
       "file": "rholang/src/rust/interpreter/tensor/ops.rs",
       "kind": "fn",
       "name": "add",
-      "line": 368,
+      "line": 343,
       "role": "a + b, exact, encoded in the wider kind of the two vectors.",
       "rocq": [
         "add_reply",
@@ -1087,7 +1088,7 @@
       "file": "rholang/src/rust/interpreter/tensor/ops.rs",
       "kind": "fn",
       "name": "scale",
-      "line": 383,
+      "line": 354,
       "role": "s * v, exact, encoded in the wider kind of the vector and the factor.",
       "rocq": [
         "scale_reply",
@@ -1104,7 +1105,7 @@
       "file": "rholang/src/rust/interpreter/tensor/ops.rs",
       "kind": "fn",
       "name": "evaluate",
-      "line": 234,
+      "line": 221,
       "role": "The value of a call of rho:lang:vector: add, scale and dot in the widest kind, norm and distance as the correctly rounded root of an exact square.",
       "rocq": [
         "add_reply",
@@ -1123,7 +1124,7 @@
       "file": "rholang/src/rust/interpreter/tensor/ops.rs",
       "kind": "fn",
       "name": "number_par",
-      "line": 401,
+      "line": 366,
       "role": "The exact value encoded in a kind: GInt or GBigInt, GBigRat, or one rounding to a GDouble.",
       "rocq": [
         "encode"
@@ -1139,7 +1140,7 @@
       "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
       "kind": "fn",
       "name": "vector",
-      "line": 316,
+      "line": 506,
       "role": "The process rho:lang:vector: it replies the value of evaluate on the return channel.",
       "rocq": [
         "add_reply",
@@ -1159,7 +1160,7 @@
       "scope": "MirrorCapture",
       "kind": "fn",
       "name": "writes",
-      "line": 265,
+      "line": 303,
       "role": "The net writes of one committed transaction: the first and the last event of each record id decide an upsert, a delete or nothing.",
       "rocq": [],
       "tla": [
@@ -1178,7 +1179,7 @@
       "scope": "MirrorBatch",
       "kind": "fn",
       "name": "from",
-      "line": 155,
+      "line": 175,
       "role": "The batch of the net writes of one commit, with the upserts and the deletes in record-id order (decision 98).",
       "rocq": [],
       "tla": [
@@ -1197,7 +1198,7 @@
       "scope": "ReifiedRuntime",
       "kind": "fn",
       "name": "run_op",
-      "line": 347,
+      "line": 286,
       "role": "A space job: one transaction and one commit. In play it publishes the net writes of the commit to the writer of the node before the hold drops, whatever the final result of the deploy, and its transaction never writes the mirror (decision 98). Replay, reporting and native replay publish nothing.",
       "rocq": [],
       "tla": [
@@ -1220,7 +1221,7 @@
       "scope": "MirrorWriter",
       "kind": "fn",
       "name": "publish",
-      "line": 538,
+      "line": 313,
       "role": "Hands the batches to the bounded queue with try_send and never waits: a batch that the queue does not take is dropped (decision 114).",
       "rocq": [],
       "tla": [
@@ -1237,7 +1238,7 @@
       "scope": "MirrorWriter",
       "kind": "fn",
       "name": "spawn_with",
-      "line": 506,
+      "line": 288,
       "role": "The writer task: it applies the batches in order with bounded attempts, and a batch that still fails is dropped (decision 114).",
       "rocq": [],
       "tla": [
@@ -1253,7 +1254,7 @@
       "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
       "kind": "fn",
       "name": "apply",
-      "line": 410,
+      "line": 238,
       "role": "The writes of one batch in order: the collection, the upserts, the deletes. A batch registers no channels (decision 114).",
       "rocq": [],
       "tla": [
@@ -1269,7 +1270,7 @@
       "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
       "kind": "fn",
       "name": "ann",
-      "line": 588,
+      "line": 645,
       "role": "The process rho:vectordb:ann: play makes the checks of the call and asks the services, and the dispatcher records the reply; replay makes no check and delivers the record through native_replayed_reply (decisions 104 and 105).",
       "rocq": [],
       "tla": [
@@ -1287,7 +1288,7 @@
       "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
       "kind": "fn",
       "name": "ann_request",
-      "line": 687,
+      "line": 713,
       "role": "The checks of an ann call, in play only (decision 104): a mirrored VectorDB space, a query of its dimensions, and k in [1, capacity]. A failed check gives EXT_BAD_ARG (decision 105).",
       "rocq": [],
       "tla": [
@@ -1303,7 +1304,7 @@
       "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
       "kind": "fn",
       "name": "ann_answer",
-      "line": 795,
+      "line": 798,
       "role": "The answer of the services in play: the neighbours of the mirror and their distances, which the dispatcher records. A failure gives no answer, and the reply carries no watermark (decisions 105 and 114).",
       "rocq": [],
       "tla": [
@@ -1320,7 +1321,7 @@
       "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
       "kind": "fn",
       "name": "produce_recorded",
-      "line": 855,
+      "line": 841,
       "role": "Produces the output of a recorded process and keeps it on a failed produce, so the dispatcher records it.",
       "rocq": [],
       "tla": [
@@ -1337,7 +1338,7 @@
       "file": "rholang/src/rust/interpreter/system_processes.rs",
       "kind": "fn",
       "name": "native_replayed_reply",
-      "line": 763,
+      "line": 758,
       "role": "The reply that native replay delivers for a recorded output: the record itself, or BugFound when the record is missing or is not plain data. The driver of native_recorded_call and the handlers of embed and ann share it (DR-114, decision 116).",
       "rocq": [],
       "tla": [

@@ -585,7 +585,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "const",
       "name": "HANDLE_OP",
-      "line": 68,
+      "line": 74,
       "role": "The op of the handle process.",
       "rocq": [
         "handle_op"
@@ -601,7 +601,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "const",
       "name": "AGENT_TAG",
-      "line": 77,
+      "line": 83,
       "role": "The op of the agent tag of agent-minted names.",
       "rocq": [
         "agent_tag"
@@ -617,7 +617,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "struct",
       "name": "Kind",
-      "line": 82,
+      "line": 88,
       "role": "The KIND of an id: its uppercase ASCII letter.",
       "rocq": [
         "kind",
@@ -635,7 +635,7 @@
       "scope": "Kind",
       "kind": "fn",
       "name": "has_ephemeral_form",
-      "line": 115,
+      "line": 121,
       "role": "M and T have no ephemeral form.",
       "rocq": [
         "has_ephemeral_form"
@@ -652,7 +652,7 @@
       "scope": "Kind",
       "kind": "fn",
       "name": "byte",
-      "line": 119,
+      "line": 125,
       "role": "The KIND byte of a kind and a durability.",
       "rocq": [
         "kind_byte"
@@ -669,7 +669,7 @@
       "scope": "Kind",
       "kind": "fn",
       "name": "from_byte",
-      "line": 128,
+      "line": 134,
       "role": "The kind and durability of a KIND byte.",
       "rocq": [
         "kind_of_byte",
@@ -686,7 +686,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "struct",
       "name": "Durability",
-      "line": 154,
+      "line": 160,
       "role": "Durable or ephemeral.",
       "rocq": [
         "durability"
@@ -701,7 +701,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "struct",
       "name": "NativeSpace",
-      "line": 161,
+      "line": 167,
       "role": "A sid and its durability.",
       "rocq": [
         "native_space"
@@ -717,7 +717,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "struct",
       "name": "NameTail",
-      "line": 168,
+      "line": 174,
       "role": "The tail of a name id: 32 random bytes or an 8-byte index.",
       "rocq": [
         "name_tail",
@@ -734,7 +734,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "struct",
       "name": "CollectionKey",
-      "line": 176,
+      "line": 182,
       "role": "The canonical bytes of the inner channel of a collection (A5).",
       "rocq": [
         "canon"
@@ -750,7 +750,7 @@
       "scope": "CollectionKey",
       "kind": "fn",
       "name": "of_channel",
-      "line": 180,
+      "line": 186,
       "role": "The key of a channel. It fails only when the channel has no canonical bytes.",
       "rocq": [
         "canon",
@@ -767,7 +767,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "canonical_inner_channel_bytes",
-      "line": 200,
+      "line": 206,
       "role": "bincode of the sorted channel.",
       "rocq": [
         "canon",
@@ -783,7 +783,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "gprivate",
-      "line": 210,
+      "line": 216,
       "role": "The Par of exactly one GPrivate.",
       "rocq": [
         "gprivate"
@@ -798,7 +798,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "kind_byte",
-      "line": 216,
+      "line": 222,
       "role": "The KIND byte of the constructors.",
       "rocq": [
         "scoped_kind_byte"
@@ -814,7 +814,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "space_scoped_id",
-      "line": 223,
+      "line": 229,
       "role": "E0‖KIND‖sid‖tail.",
       "rocq": [
         "space_scoped_id"
@@ -830,7 +830,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "config_channel",
-      "line": 233,
+      "line": 239,
       "role": "C(sid).",
       "rocq": [
         "config_channel"
@@ -845,7 +845,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "space_counter",
-      "line": 236,
+      "line": 242,
       "role": "S(sid).",
       "rocq": [
         "space_counter"
@@ -861,7 +861,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "collection_counter",
-      "line": 239,
+      "line": 245,
       "role": "S(sid,k).",
       "rocq": [
         "collection_counter"
@@ -877,7 +877,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "data_channel",
-      "line": 244,
+      "line": 250,
       "role": "D(sid,k).",
       "rocq": [
         "data_channel"
@@ -892,7 +892,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "handle_channel",
-      "line": 249,
+      "line": 255,
       "role": "H(sid).",
       "rocq": [
         "handle_channel"
@@ -907,7 +907,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "name_id",
-      "line": 270,
+      "line": 276,
       "role": "N(sid‖tail).",
       "rocq": [
         "name_id"
@@ -923,7 +923,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "op_channel",
-      "line": 278,
+      "line": 284,
       "role": "[E0, op].",
       "rocq": [
         "op_channel"
@@ -938,7 +938,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "struct",
       "name": "ReifiedId",
-      "line": 282,
+      "line": 310,
       "role": "A decoded Reified id.",
       "rocq": [
         "reified_id"
@@ -953,7 +953,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "name_tail",
-      "line": 299,
+      "line": 327,
       "role": "The tail of a name id by its length.",
       "rocq": [
         "decode_name_tail"
@@ -968,7 +968,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "decode_reified_id",
-      "line": 312,
+      "line": 340,
       "role": "The total decoder of GPrivate ids.",
       "rocq": [
         "decode_reified_id",
@@ -987,7 +987,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "sole_unforgeable",
-      "line": 346,
+      "line": 374,
       "role": "The unforgeable of a Par that holds only it.",
       "rocq": [
         "sole_unforgeable"
@@ -1003,7 +1003,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "sole_gprivate_id",
-      "line": 379,
+      "line": 409,
       "role": "The id of a Par that is exactly one GPrivate.",
       "rocq": [
         "sole_gprivate_id"
@@ -1018,7 +1018,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "fn",
       "name": "reified_id_of",
-      "line": 389,
+      "line": 419,
       "role": "The decoded id of a Par that is exactly one GPrivate.",
       "rocq": [
         "reified_id_of"
@@ -1034,7 +1034,7 @@
       "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
       "kind": "struct",
       "name": "RandomPurpose",
-      "line": 397,
+      "line": 427,
       "role": "The purpose bytes of the derived random states.",
       "rocq": [
         "purpose_state"
@@ -1050,7 +1050,7 @@
       "scope": "RandomPurpose",
       "kind": "fn",
       "name": "derive",
-      "line": 426,
+      "line": 459,
       "role": "random.split_byte(0xE0).split_byte(purpose).",
       "rocq": [
         "purpose_state"
@@ -1065,7 +1065,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "const",
       "name": "RECORD_TAG_MARK",
-      "line": 84,
+      "line": 100,
       "role": "The R of a record tag.",
       "rocq": [
         "record_tag_mark"
@@ -1081,7 +1081,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "const",
       "name": "RECORD_VERSION",
-      "line": 87,
+      "line": 103,
       "role": "Version 1 of the envelope.",
       "rocq": [
         "record_version"
@@ -1096,7 +1096,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "struct",
       "name": "RecordKind",
-      "line": 92,
+      "line": 108,
       "role": "D, K, S and C.",
       "rocq": [
         "record_kind",
@@ -1113,7 +1113,7 @@
       "scope": "RecordKind",
       "kind": "fn",
       "name": "tag_bytes",
-      "line": 109,
+      "line": 125,
       "role": "[E0, R, kind, version].",
       "rocq": [
         "tag_bytes"
@@ -1130,7 +1130,7 @@
       "scope": "RecordKind",
       "kind": "fn",
       "name": "tag",
-      "line": 114,
+      "line": 130,
       "role": "The GByteArray tag.",
       "rocq": [
         "tag"
@@ -1145,7 +1145,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "list_par",
-      "line": 185,
+      "line": 203,
       "role": "A list with the derived bit sets.",
       "rocq": [
         "list_par"
@@ -1161,7 +1161,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "list_elements",
-      "line": 213,
+      "line": 231,
       "role": "The strict list reader: the flags must be the derived ones.",
       "rocq": [
         "list_elements"
@@ -1176,7 +1176,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "is_tag",
-      "line": 234,
+      "line": 252,
       "role": "Exactly the tag of a kind.",
       "rocq": [
         "is_tag"
@@ -1192,7 +1192,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "natural_of",
-      "line": 243,
+      "line": 261,
       "role": "A GInt of at least 0.",
       "rocq": [
         "natural_of"
@@ -1207,7 +1207,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "datum_envelope",
-      "line": 253,
+      "line": 271,
       "role": "[tag D, ord, Nil, Nil].",
       "rocq": [
         "datum_envelope"
@@ -1222,7 +1222,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "wrap_datum",
-      "line": 264,
+      "line": 282,
       "role": "The envelope in front of the payload.",
       "rocq": [
         "wrap_datum"
@@ -1239,7 +1239,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "datum_ord",
-      "line": 277,
+      "line": 295,
       "role": "The order of a datum record.",
       "rocq": [
         "datum_ord"
@@ -1255,7 +1255,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "unwrap_datum",
-      "line": 300,
+      "line": 318,
       "role": "The order and the datum as the program sent it.",
       "rocq": [
         "unwrap_datum"
@@ -1271,7 +1271,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "continuation_envelope",
-      "line": 318,
+      "line": 336,
       "role": "[tag K, ord, Nil, body].",
       "rocq": [
         "continuation_envelope"
@@ -1286,7 +1286,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "wrap_continuation",
-      "line": 330,
+      "line": 348,
       "role": "The envelope around a body.",
       "rocq": [
         "wrap_continuation"
@@ -1301,7 +1301,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "continuation_parts",
-      "line": 353,
+      "line": 371,
       "role": "The order, the body and the random state.",
       "rocq": [
         "continuation_parts"
@@ -1316,7 +1316,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "unwrap_continuation",
-      "line": 388,
+      "line": 416,
       "role": "The continuation as the program parked it.",
       "rocq": [
         "unwrap_continuation"
@@ -1331,7 +1331,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "counter_record",
-      "line": 412,
+      "line": 440,
       "role": "[[tag S], value].",
       "rocq": [
         "counter_record"
@@ -1346,7 +1346,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "counter_value",
-      "line": 426,
+      "line": 454,
       "role": "The value of a counter record.",
       "rocq": [
         "counter_value"
@@ -1361,7 +1361,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "config_record",
-      "line": 442,
+      "line": 470,
       "role": "The config map behind the C tag.",
       "rocq": [
         "config_record"
@@ -1376,7 +1376,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "config_map",
-      "line": 452,
+      "line": 480,
       "role": "The config map of a config record.",
       "rocq": [
         "config_map"
@@ -1392,7 +1392,7 @@
       "scope": "SpaceConfig",
       "kind": "fn",
       "name": "to_par",
-      "line": 85,
+      "line": 92,
       "role": "The canonical config map (I-17).",
       "rocq": [
         "to_par"
@@ -1408,7 +1408,7 @@
       "scope": "SpaceConfig",
       "kind": "fn",
       "name": "from_par",
-      "line": 112,
+      "line": 124,
       "role": "The strict config reader.",
       "rocq": [
         "from_par"
@@ -1423,7 +1423,7 @@
       "file": "rholang/src/rust/interpreter/spaces/counter.rs",
       "kind": "fn",
       "name": "bump",
-      "line": 165,
+      "line": 150,
       "role": "The counter COMM of every operation. The first operation consumes S(sid) and opens S(sid,k) at 1 (M-1, A25).",
       "rocq": [
         "exec",
@@ -1454,7 +1454,7 @@
       "file": "rholang/src/rust/interpreter/spaces/counter.rs",
       "kind": "fn",
       "name": "take",
-      "line": 251,
+      "line": 217,
       "role": "Consumes the only counter record. The COMM has no peeks.",
       "rocq": [
         "exec"
@@ -1474,7 +1474,7 @@
       "file": "rholang/src/rust/interpreter/spaces/counter.rs",
       "kind": "fn",
       "name": "put",
-      "line": 313,
+      "line": 241,
       "role": "Stores the next counter record, which the next operation consumes.",
       "rocq": [
         "exec"
@@ -1492,7 +1492,7 @@
       "file": "rholang/src/rust/interpreter/spaces/counter.rs",
       "kind": "fn",
       "name": "counter_continuation",
-      "line": 69,
+      "line": 63,
       "role": "The counter continuation of one bump, new for each value.",
       "rocq": [
         "exec"
@@ -1508,7 +1508,7 @@
       "scope": "QueueDiscipline",
       "kind": "const",
       "name": "USES_COUNTER",
-      "line": 34,
+      "line": 32,
       "role": "Every queue operation bumps the counter. An unordered discipline needs none.",
       "rocq": [
         "exec",
@@ -1527,7 +1527,7 @@
       "scope": "QueueDiscipline",
       "kind": "fn",
       "name": "head",
-      "line": 37,
+      "line": 38,
       "role": "The least (ord, bincode bytes), on both sides. Each comparison and each tie-break encode is reserved first (decision 42).",
       "rocq": [
         "head",
@@ -1550,7 +1550,7 @@
       "scope": "QueueDiscipline",
       "kind": "fn",
       "name": "reaches_head",
-      "line": 62,
+      "line": 58,
       "role": "An incoming element joins the tail.",
       "rocq": [
         "offer",
@@ -1571,7 +1571,7 @@
       "file": "rholang/src/rust/interpreter/spaces/disciplines/queue.rs",
       "kind": "fn",
       "name": "challenge",
-      "line": 88,
+      "line": 76,
       "role": "A lesser ord, or an equal ord and lesser bytes. The comparison of the orders is reserved first, and a tie encodes each entry at most once.",
       "rocq": [
         "precedes",
@@ -1589,7 +1589,7 @@
       "scope": "Cx",
       "kind": "fn",
       "name": "head_waiter",
-      "line": 840,
+      "line": 2068,
       "role": "The head of the waiting continuations.",
       "rocq": [
         "waiter_head"
@@ -1609,7 +1609,7 @@
       "scope": "Cx",
       "kind": "fn",
       "name": "head_datum",
-      "line": 857,
+      "line": 2080,
       "role": "The head of the records.",
       "rocq": [
         "record_head"
@@ -1628,7 +1628,7 @@
       "file": "rholang/src/rust/interpreter/spaces/generic.rs",
       "kind": "fn",
       "name": "offer_head",
-      "line": 1511,
+      "line": 3389,
       "role": "The head driver of the produce plan, the default of Discipline::offer (S1): a fresh datum joins the tail and a re-issued persistent datum re-enters at its place (decision 43), head-only fires, re-offer, the round cap.",
       "rocq": [
         "offer",
@@ -1669,7 +1669,7 @@
       "file": "rholang/src/rust/interpreter/spaces/generic.rs",
       "kind": "fn",
       "name": "receive_head",
-      "line": 1587,
+      "line": 3479,
       "role": "The head driver of the consume plan, the default of Discipline::receive (S1): a fresh waiter joins the tail and a re-issued persistent waiter re-enters at its place (decision 43). After a peek fire of a non-persistent head record it calls Discipline::restore, whose default stages the re-store (decision 45).",
       "rocq": [
         "receive",
@@ -1711,7 +1711,7 @@
       "file": "rholang/src/rust/interpreter/spaces/generic.rs",
       "kind": "fn",
       "name": "operation_ord",
-      "line": 1702,
+      "line": 3637,
       "role": "Decision 43: the kept first-round ord of a re-issued persistent operation, checked against the counter, or the bump value.",
       "rocq": [
         "operation_ord"
@@ -1733,7 +1733,7 @@
       "scope": "Cx",
       "kind": "fn",
       "name": "scan_head",
-      "line": 820,
+      "line": 2049,
       "role": "The head of one side and its ord: the buffer and one envelope decode for each entry are reserved first, and nothing is copied.",
       "rocq": [
         "record_head",
@@ -1754,7 +1754,7 @@
       "scope": "Cx",
       "kind": "fn",
       "name": "head_ord",
-      "line": 872,
+      "line": 2094,
       "role": "Decision 43: the ord of the head of one side, with no copy.",
       "rocq": [
         "reentry_at_head"
@@ -1774,7 +1774,7 @@
       "scope": "Cx",
       "kind": "fn",
       "name": "at_head",
-      "line": 909,
+      "line": 2127,
       "role": "Decision 43: a fresh element reaches the head only of an empty side; a re-issued persistent element re-enters at the head when its side is empty or its ord precedes the head; an equal ord is Inconsistent.",
       "rocq": [
         "reentry_at_head"
@@ -1796,7 +1796,7 @@
       "scope": "QueueDiscipline",
       "kind": "fn",
       "name": "precedes",
-      "line": 65,
+      "line": 61,
       "role": "Decision 43: the least ord interacts first; the comparison is reserved first.",
       "rocq": [
         "ord_precedes"
@@ -1816,7 +1816,7 @@
       "file": "rholang/src/rust/interpreter/spaces/agent.rs",
       "kind": "struct",
       "name": "ProduceOp",
-      "line": 101,
+      "line": 180,
       "role": "A produce on a collection; reissued_ord carries the first-round ord of a re-issued persistent send (decision 43).",
       "rocq": [
         "in_flight",
@@ -1839,7 +1839,7 @@
       "file": "rholang/src/rust/interpreter/spaces/agent.rs",
       "kind": "struct",
       "name": "ConsumeOp",
-      "line": 140,
+      "line": 219,
       "role": "A receive on a collection; reissued_ord carries the first-round ord of a re-issued persistent receive (decision 43).",
       "rocq": [
         "in_flight",
@@ -1863,7 +1863,7 @@
       "scope": "GenericSpace",
       "kind": "fn",
       "name": "prepare_produce",
-      "line": 2517,
+      "line": 5252,
       "role": "Steps 1 and 2 (begin_collection), the family check, then run_with: bump, then the produce plan.",
       "rocq": [
         "produce",
@@ -1888,7 +1888,7 @@
       "scope": "GenericSpace",
       "kind": "fn",
       "name": "prepare_consume",
-      "line": 2533,
+      "line": 5268,
       "role": "Steps 1 and 2 (begin_collection), the family check, then run_with: bump, then the consume plan. A peek bumps too (A2).",
       "rocq": [
         "consume",
@@ -1916,7 +1916,7 @@
       "scope": "GenericSpace",
       "kind": "fn",
       "name": "run_with",
-      "line": 2268,
+      "line": 4912,
       "role": "Steps 3 to 8 of every collection operation (S1, RUN-WITH): the join check, the key, param and query checks before the bump, the bump (decision 31), the plan of the discipline, the prepay of the outcome and the commit closure with the chain tail (decision 45).",
       "rocq": [
         "produce",
@@ -1947,7 +1947,7 @@
       "file": "rholang/src/rust/interpreter/reified/costs.rs",
       "kind": "const",
       "name": "FIRE_ROUND_CAP",
-      "line": 44,
+      "line": 15,
       "role": "64 fires per transaction (I-21).",
       "rocq": [
         "fire_round_cap"
@@ -1963,7 +1963,7 @@
       "scope": "FireRounds",
       "kind": "fn",
       "name": "after_fire",
-      "line": 322,
+      "line": 67,
       "role": "Done, continue, divergent re-issue (A10) or the round cap.",
       "rocq": [
         "after_fire"
@@ -1979,7 +1979,7 @@
       "scope": "GenericSpace",
       "kind": "fn",
       "name": "prepare_create",
-      "line": 2591,
+      "line": 5334,
       "role": "SpaceAlreadyExists, then the config, S(sid) = 0 and the handle (one atomic commit).",
       "rocq": [
         "prepare_create",
@@ -2001,7 +2001,7 @@
       "scope": "GenericSpace",
       "kind": "fn",
       "name": "read_config",
-      "line": 2711,
+      "line": 5486,
       "role": "A missing config record is DanglingHandle.",
       "tla": [
         "Call"
@@ -2016,7 +2016,7 @@
       "file": "rholang/src/rust/interpreter/reified/route.rs",
       "kind": "struct",
       "name": "ChannelClass",
-      "line": 21,
+      "line": 25,
       "role": "The classes of a channel.",
       "rocq": [
         "chan_class"
@@ -2032,7 +2032,7 @@
       "file": "rholang/src/rust/interpreter/reified/route.rs",
       "kind": "struct",
       "name": "Route",
-      "line": 40,
+      "line": 44,
       "role": "Default, a native space with a key, or an agent.",
       "rocq": [
         "route_t"
@@ -2048,7 +2048,7 @@
       "file": "rholang/src/rust/interpreter/reified/route.rs",
       "kind": "fn",
       "name": "sole_expr",
-      "line": 52,
+      "line": 57,
       "role": "One expression and nothing else.",
       "rocq": [
         "sole_expr"
@@ -2063,7 +2063,7 @@
       "file": "rholang/src/rust/interpreter/reified/route.rs",
       "kind": "fn",
       "name": "is_agent_tagged",
-      "line": 89,
+      "line": 96,
       "role": "(AGENT_TAG, A, raw).",
       "rocq": [
         "is_agent_tagged"
@@ -2079,7 +2079,7 @@
       "file": "rholang/src/rust/interpreter/reified/route.rs",
       "kind": "fn",
       "name": "agent_parts",
-      "line": 111,
+      "line": 110,
       "role": "The parts (A, raw) of an agent-tagged tuple, the data of an agent route (P8 AG-1).",
       "rocq": [
         "agent_parts",
@@ -2096,7 +2096,7 @@
       "file": "rholang/src/rust/interpreter/reified/route.rs",
       "kind": "fn",
       "name": "classify_channel",
-      "line": 102,
+      "line": 125,
       "role": "The total class of a channel.",
       "rocq": [
         "classify_channel",
@@ -2115,7 +2115,7 @@
       "file": "rholang/src/rust/interpreter/reified/route.rs",
       "kind": "fn",
       "name": "route",
-      "line": 173,
+      "line": 172,
       "role": "R1 to R5, with the agent routes of P8 (AG-1): R4 carries the parts of the tag, and R5 routes to the agent of an agent context.",
       "rocq": [
         "route",
@@ -2137,7 +2137,7 @@
       "scope": "ReducerCore",
       "kind": "fn",
       "name": "route_channel",
-      "line": 174,
+      "line": 221,
       "role": "route under the use-context of the reducer.",
       "rocq": [
         "route"
@@ -2152,7 +2152,7 @@
       "file": "rholang/src/rust/interpreter/reified/scope.rs",
       "kind": "struct",
       "name": "UseKind",
-      "line": 36,
+      "line": 27,
       "role": "What a use block names: a native space or a user agent (P8 AG-2).",
       "rocq": [
         "use_kind",
@@ -2169,7 +2169,7 @@
       "file": "rholang/src/rust/interpreter/reified/scope.rs",
       "kind": "struct",
       "name": "UseTarget",
-      "line": 46,
+      "line": 37,
       "role": "The evaluated reference and what it names: a native space or a user agent (P8 AG-2).",
       "rocq": [
         "target",
@@ -2185,7 +2185,7 @@
       "file": "rholang/src/rust/interpreter/reified/scope.rs",
       "kind": "type",
       "name": "SpaceCtx",
-      "line": 62,
+      "line": 53,
       "role": "None outside every use block.",
       "rocq": [
         "ctx",
@@ -2202,7 +2202,7 @@
       "file": "rholang/src/rust/interpreter/reified/scope.rs",
       "kind": "struct",
       "name": "SpaceRef",
-      "line": 31,
+      "line": 57,
       "role": "A native space or an agent.",
       "rocq": [
         "space_ref"
@@ -2217,7 +2217,7 @@
       "file": "rholang/src/rust/interpreter/reified/scope.rs",
       "kind": "struct",
       "name": "SpaceRefError",
-      "line": 41,
+      "line": 67,
       "role": "EmptySpaceRef, HandleNotWritable, NotASpaceRef.",
       "rocq": [
         "ref_error"
@@ -2234,7 +2234,7 @@
       "file": "rholang/src/rust/interpreter/reified/scope.rs",
       "kind": "fn",
       "name": "is_empty",
-      "line": 68,
+      "line": 94,
       "role": "The empty Par.",
       "rocq": [
         "is_empty"
@@ -2249,7 +2249,7 @@
       "file": "rholang/src/rust/interpreter/reified/scope.rs",
       "kind": "fn",
       "name": "classify_space_ref",
-      "line": 106,
+      "line": 134,
       "role": "The five rules of a space reference.",
       "rocq": [
         "classify_space_ref",
@@ -2268,7 +2268,7 @@
       "file": "rholang/src/rust/interpreter/reified/scope.rs",
       "kind": "fn",
       "name": "wrap_body",
-      "line": 134,
+      "line": 178,
       "role": "The USE wrapper of a stored body.",
       "rocq": [
         "wrap_body",
@@ -2284,7 +2284,7 @@
       "file": "rholang/src/rust/interpreter/reified/execution.rs",
       "kind": "fn",
       "name": "wrap",
-      "line": 44,
+      "line": 48,
       "role": "The R7 backend of the system processes.",
       "rocq": [
         "r7_produce"
@@ -2300,7 +2300,7 @@
       "scope": "RoutingExecution",
       "kind": "fn",
       "name": "produce",
-      "line": 175,
+      "line": 168,
       "role": "r7_route(channel): no context (P8 step 2 adds R7A-1 for the bundle of an agent-minted name).",
       "rocq": [
         "r7_produce",
@@ -2317,7 +2317,7 @@
       "scope": "ReducerCore",
       "kind": "fn",
       "name": "eval_use_block",
-      "line": 349,
+      "line": 239,
       "role": "H2: decodes the use block of a process, and evaluates it (decision 112). A block without its space or its body fails with Malformed.",
       "rocq": [
         "fire_step",
@@ -2335,7 +2335,7 @@
       "scope": "ReducerCore",
       "kind": "fn",
       "name": "eval_use",
-      "line": 275,
+      "line": 276,
       "role": "use s { P }: P under the context of s.",
       "rocq": [
         "enter_use"
@@ -2351,7 +2351,7 @@
       "scope": "ReducerCore",
       "kind": "fn",
       "name": "space_ref",
-      "line": 390,
+      "line": 374,
       "role": "Evaluate, substitute and classify a space reference. P8 step 1 replaced native_space_ref: the reference of a user agent passes the write rule of AG-4 (call_channel).",
       "rocq": [
         "enter_use",
@@ -2369,7 +2369,7 @@
       "scope": "ReducerCore",
       "kind": "fn",
       "name": "reified_produce",
-      "line": 305,
+      "line": 454,
       "role": "H3: params, route, the persistent-send rule.",
       "rocq": [
         "route",
@@ -2389,7 +2389,7 @@
       "scope": "ReducerCore",
       "kind": "fn",
       "name": "reified_consume",
-      "line": 395,
+      "line": 682,
       "role": "H4/H5: the fast path, the USE wrapper, the route.",
       "rocq": [
         "routes_to_default_without_context",
@@ -2406,7 +2406,7 @@
       "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
       "kind": "fn",
       "name": "routes_to_default_without_context",
-      "line": 749,
+      "line": 1260,
       "role": "Every class but a space name and an agent name.",
       "rocq": [
         "routes_to_default_without_context"
@@ -2421,7 +2421,7 @@
       "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
       "kind": "fn",
       "name": "op_of",
-      "line": 85,
+      "line": 90,
       "role": "The op of exactly [E0, op].",
       "rocq": [
         "reified_id_of"
@@ -2436,7 +2436,7 @@
       "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
       "kind": "fn",
       "name": "handle_of",
-      "line": 93,
+      "line": 98,
       "role": "The space of exactly a handle id (A6).",
       "rocq": [
         "handle_of"
@@ -2451,7 +2451,7 @@
       "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
       "kind": "fn",
       "name": "is_factory_op",
-      "line": 101,
+      "line": 109,
       "role": "0x00..=0x20.",
       "rocq": [
         "is_factory_op"
@@ -2466,7 +2466,7 @@
       "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
       "kind": "fn",
       "name": "is_call_op",
-      "line": 105,
+      "line": 121,
       "role": "0x00..=0x23 and 0x30..=0x32.",
       "rocq": [
         "is_call_op"
@@ -2481,7 +2481,7 @@
       "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
       "kind": "fn",
       "name": "check_persistent_send",
-      "line": 116,
+      "line": 142,
       "role": "A21: `!!` aborts on every call op and every handle, but not on a recorded op (embed or ann), which base rule P2 fails at its fire (decision 106).",
       "rocq": [
         "check_persistent_send",
@@ -2497,7 +2497,7 @@
       "file": "rholang/src/rust/interpreter/reified/handle.rs",
       "kind": "struct",
       "name": "HandleMethod",
-      "line": 81,
+      "line": 88,
       "role": "The five methods of a handle.",
       "rocq": [
         "method"
@@ -2513,7 +2513,7 @@
       "scope": "HandleMethod",
       "kind": "fn",
       "name": "parse",
-      "line": 91,
+      "line": 98,
       "role": "The method of a name.",
       "rocq": [
         "method_of"
@@ -2529,7 +2529,7 @@
       "scope": "HandleMethod",
       "kind": "fn",
       "name": "arity",
-      "line": 103,
+      "line": 110,
       "role": "The argument count of a method.",
       "rocq": [
         "arity"
@@ -2544,7 +2544,7 @@
       "file": "rholang/src/rust/interpreter/reified/handle.rs",
       "kind": "struct",
       "name": "ParsedMessage",
-      "line": 127,
+      "line": 134,
       "role": "Dropped, Malformed or a message.",
       "rocq": [
         "parsed"
@@ -2560,7 +2560,7 @@
       "scope": "ParsedMessage",
       "kind": "fn",
       "name": "parse",
-      "line": 138,
+      "line": 145,
       "role": "[ret, method, …, (PARAMS)?] (A23).",
       "rocq": [
         "parse_message"
@@ -2575,7 +2575,7 @@
       "file": "rholang/src/rust/interpreter/reified/handle.rs",
       "kind": "fn",
       "name": "is_reply_name",
-      "line": 181,
+      "line": 188,
       "role": "One unforgeable, or one bundle with the write flag.",
       "rocq": [
         "is_reply_name"
@@ -2591,7 +2591,7 @@
       "scope": "HandleProcess",
       "kind": "fn",
       "name": "call",
-      "line": 220,
+      "line": 227,
       "role": "A6, DanglingHandle, the parse, the reply.",
       "rocq": [
         "call"
@@ -2612,7 +2612,7 @@
       "scope": "HandleProcess",
       "kind": "fn",
       "name": "run",
-      "line": 277,
+      "line": 289,
       "role": "Positional params, method, arity, named params, then the body.",
       "rocq": [
         "run"
@@ -2643,7 +2643,7 @@
       "file": "models/src/rust/space_factory_urn.rs",
       "kind": "struct",
       "name": "SpaceInner",
-      "line": 95,
+      "line": 99,
       "role": "The inner collections.",
       "rocq": [
         "inner"
@@ -2659,7 +2659,7 @@
       "file": "models/src/rust/space_factory_urn.rs",
       "kind": "struct",
       "name": "SpaceQualifier",
-      "line": 153,
+      "line": 161,
       "role": "default, temp and seq.",
       "rocq": [
         "qualifier"
@@ -2674,7 +2674,7 @@
       "file": "models/src/rust/space_factory_urn.rs",
       "kind": "struct",
       "name": "SpaceFactoryUrn",
-      "line": 196,
+      "line": 204,
       "role": "A space family.",
       "rocq": [
         "family"
@@ -2690,7 +2690,7 @@
       "scope": "SpaceFactoryUrn",
       "kind": "fn",
       "name": "parse",
-      "line": 225,
+      "line": 233,
       "role": "Outer-first URNs and the FIPS aliases.",
       "rocq": [
         "parse_urn"
@@ -2706,7 +2706,7 @@
       "scope": "SpaceFactoryUrn",
       "kind": "fn",
       "name": "is_supported_pair",
-      "line": 267,
+      "line": 275,
       "role": "VectorDB needs HashMap or Vector.",
       "rocq": [
         "is_supported_pair"
@@ -2723,7 +2723,7 @@
       "scope": "SpaceFactoryUrn",
       "kind": "fn",
       "name": "supports_qualifier",
-      "line": 280,
+      "line": 290,
       "role": "HashSet takes only seq.",
       "rocq": [
         "supports_qualifier"
@@ -2739,7 +2739,7 @@
       "scope": "SpaceFactoryUrn",
       "kind": "fn",
       "name": "family_index",
-      "line": 293,
+      "line": 306,
       "role": "The op of the factory channel.",
       "rocq": [
         "family_index",
@@ -2757,7 +2757,7 @@
       "scope": "SpaceFactoryUrn",
       "kind": "fn",
       "name": "from_family_index",
-      "line": 301,
+      "line": 318,
       "role": "The family of an index.",
       "rocq": [
         "from_family_index"
@@ -2773,7 +2773,7 @@
       "scope": "SpaceFactoryUrn",
       "kind": "fn",
       "name": "all",
-      "line": 306,
+      "line": 323,
       "role": "The 32 families in index order.",
       "rocq": [
         "all_families"
@@ -2788,7 +2788,7 @@
       "file": "models/src/rust/space_factory_urn.rs",
       "kind": "struct",
       "name": "SpaceFactoryConstructor",
-      "line": 329,
+      "line": 346,
       "role": "[q?][FREE?][PARAMS?].",
       "rocq": [
         "ctor"
@@ -2805,7 +2805,7 @@
       "scope": "SpaceFactoryConstructor",
       "kind": "fn",
       "name": "parse",
-      "line": 355,
+      "line": 372,
       "role": "One list without a remainder.",
       "rocq": [
         "parse_elements"
@@ -2821,7 +2821,7 @@
       "scope": "SpaceFactoryConstructor",
       "kind": "fn",
       "name": "parse_elements",
-      "line": 368,
+      "line": 385,
       "role": "The strict constructor parser.",
       "rocq": [
         "parse_elements"
@@ -2838,7 +2838,7 @@
       "scope": "SpaceFactoryConstructor",
       "kind": "fn",
       "name": "to_elements",
-      "line": 405,
+      "line": 422,
       "role": "The canonical elements.",
       "rocq": [
         "to_elements"
@@ -2854,7 +2854,7 @@
       "file": "models/src/rust/space_factory_urn.rs",
       "kind": "fn",
       "name": "qualifier_of",
-      "line": 428,
+      "line": 445,
       "role": "Exactly one string that names a qualifier, with no connective flag and no locally_free bits.",
       "rocq": [
         "qual_result",
@@ -2871,7 +2871,7 @@
       "scope": "FactoryConstructor",
       "kind": "fn",
       "name": "validate",
-      "line": 68,
+      "line": 74,
       "role": "The gates of a factory call in P4.",
       "rocq": [
         "validate_qualifier"
@@ -2887,7 +2887,7 @@
       "scope": "FactoryConstructor",
       "kind": "fn",
       "name": "durability",
-      "line": 125,
+      "line": 127,
       "role": "Durable for default.",
       "rocq": [
         "durability_of"
@@ -2903,7 +2903,7 @@
       "file": "rholang/src/rust/interpreter/spaces/factory/constructor.rs",
       "kind": "fn",
       "name": "family_of",
-      "line": 208,
+      "line": 199,
       "role": "The family of a stored config.",
       "rocq": [
         "family_of_names"
@@ -2918,7 +2918,7 @@
       "file": "rholang/src/rust/interpreter/spaces/factory/urn.rs",
       "kind": "fn",
       "name": "factory_channel",
-      "line": 190,
+      "line": 291,
       "role": "[E0, i].",
       "rocq": [
         "factory_op"
@@ -2933,7 +2933,7 @@
       "file": "rholang/src/rust/interpreter/spaces/factory/urn.rs",
       "kind": "fn",
       "name": "factory_capability",
-      "line": 198,
+      "line": 297,
       "role": "bundle+{[E0, i]}, the reply of getSpaceAgent.",
       "rocq": [
         "factory_op"
@@ -2964,7 +2964,7 @@
       "scope": "FactoryProcess",
       "kind": "fn",
       "name": "call",
-      "line": 73,
+      "line": 76,
       "role": "One factory call: validate, derive the sid, create, reply.",
       "rocq": [
         "derive_space_id",
@@ -2985,7 +2985,7 @@
       "file": "rholang/src/rust/interpreter/reified/factory.rs",
       "kind": "fn",
       "name": "handle_pattern",
-      "line": 117,
+      "line": 122,
       "role": "[...@args]: one channel, so the join of H is [[H]].",
       "tla": [
         "TouchesBaseJoin"
@@ -3000,7 +3000,7 @@
       "file": "rholang/src/rust/interpreter/reified/factory.rs",
       "kind": "fn",
       "name": "handle_continuation",
-      "line": 127,
+      "line": 132,
       "role": "The persistent forwarder to HANDLE_OP.",
       "tla": [
         "NonPersistentConsumes",
@@ -3016,7 +3016,7 @@
       "file": "rholang/src/rust/interpreter/reified/factory.rs",
       "kind": "fn",
       "name": "handle_capability",
-      "line": 154,
+      "line": 160,
       "role": "bundle+{H(sid)}.",
       "rocq": [
         "handle_channel"
@@ -3031,7 +3031,7 @@
       "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
       "kind": "fn",
       "name": "get_space_agent",
-      "line": 164,
+      "line": 423,
       "role": "The capability of the family of a native space.",
       "rocq": [
         "family_of_names",
@@ -3049,7 +3049,7 @@
       "scope": "ReifiedRuntime",
       "kind": "fn",
       "name": "create_space",
-      "line": 184,
+      "line": 317,
       "role": "One Intent::Space job for a creation.",
       "rocq": [
         "prepare_create",
@@ -3070,7 +3070,7 @@
       "scope": "ReifiedRuntime",
       "kind": "fn",
       "name": "read_config",
-      "line": 255,
+      "line": 376,
       "role": "The read-only config job of a handle call.",
       "tla": [
         "Call"
@@ -3089,7 +3089,7 @@
       "file": "models/src/rust/reified/encoding.rs",
       "kind": "fn",
       "name": "bits_of",
-      "line": 394,
+      "line": 321,
       "role": "The disjunction of the children flags.",
       "rocq": [],
       "covers": [
@@ -3102,7 +3102,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "into_continuation",
-      "line": 640,
+      "line": 572,
       "role": "The outcome decode: it moves the slots out of the receipt and copies nothing.",
       "unmodeled": "Decision 96 deleted its only model, AgentReadCoverage.v (Q60), because decision 89 retired the queue metering of decision 42. No live headline models this decode."
     },
@@ -3113,7 +3113,7 @@
       "scope": "Introduction",
       "kind": "fn",
       "name": "new",
-      "line": 1602,
+      "line": 1501,
       "role": "One introduction for each operation: the authority and the phlo budget, which the staged operations of the operation share through one pointer.",
       "unmodeled": "Decision 96 deleted its only model, AgentReadCoverage.v (Q59), because decision 89 retired the queue metering of decision 42. No live headline models this introduction."
     },
@@ -3123,7 +3123,7 @@
       "file": "rholang/src/rust/interpreter/spaces/record.rs",
       "kind": "fn",
       "name": "register_introduction",
-      "line": 1682,
+      "line": 1570,
       "role": "The callback of a staged operation: it copies one shared pointer and registers the introduction authority at the commit.",
       "unmodeled": "Decision 96 deleted its only model, AgentReadCoverage.v (Q59), because decision 89 retired the queue metering of decision 42. No live headline models this callback."
     },
@@ -3133,7 +3133,7 @@
       "file": "rholang/src/rust/interpreter/spaces/generic.rs",
       "kind": "fn",
       "name": "outcome",
-      "line": 4138,
+      "line": 3692,
       "role": "Step 7 after the commit: it moves each fired continuation out of its receipt and copies nothing.",
       "unmodeled": "Decision 96 deleted its only model, AgentReadCoverage.v (Q60), because decision 89 retired the queue metering of decision 42. No live headline models this step."
     },
@@ -3144,7 +3144,7 @@
       "scope": "Cx",
       "kind": "fn",
       "name": "fire_offer",
-      "line": 2734,
+      "line": 2419,
       "role": "Stages a produce-side fire on the data channel of the collection, with the introduction of the operation (Cx::fire_offer_on).",
       "unmodeled": "Decision 96 deleted its model AgentReadCoverage.v (Q59), because decision 89 retired the queue metering of decision 42. Decision 90 removed Option P with the legacy chain and its model LegacyCharges.v (Q79). No live headline models this fire."
     },
@@ -3155,7 +3155,7 @@
       "scope": "Cx",
       "kind": "fn",
       "name": "fire_receive",
-      "line": 2818,
+      "line": 2496,
       "role": "Stages a consume-side fire of one record, as a group of one bind (Cx::stage_receive_group). The record is the copy of the plan, so it moves into the candidate.",
       "unmodeled": "Decision 96 deleted its model AgentReadCoverage.v (Q59), because decision 89 retired the queue metering of decision 42. Decision 90 removed Option P with the legacy chain and its model LegacyCharges.v (Q79). No live headline models this fire."
     },
@@ -3166,7 +3166,7 @@
       "scope": "Cx",
       "kind": "fn",
       "name": "restore",
-      "line": 1053,
+      "line": 2400,
       "role": "Decision 45 (Rule E): stages the re-store of a record that a consume-side peek removed (Cx::restore_on): the same record bytes and so the same identity, the outcome Store, persist false, the record's own cost authority, and no counter bump. Its channel copy and its introduction are reserved.",
       "rocq": [
         "code_of",
@@ -3183,7 +3183,7 @@
       "file": "rholang/src/rust/interpreter/spaces/generic.rs",
       "kind": "fn",
       "name": "restore_peeked",
-      "line": 1674,
+      "line": 3583,
       "role": "Decision 45 (Rule E): calls Discipline::restore for the record that a peek fire removed, when there is one.",
       "rocq": [
         "code_of",
@@ -3200,7 +3200,7 @@
       "scope": "Introduction",
       "kind": "fn",
       "name": "for_record",
-      "line": 1625,
+      "line": 1524,
       "role": "Decision 45 (Rule E): the introduction of a re-stored record: the budget of the operation and the record's own cost authority as this deployment resolves it, or the empty authority, as produce_peeks registers it. Decision 89 (DR-101): residue that this deployment sealed resolves to the region of the payer. Decision 107 (DR-135 R4): that region carries the region price of the running native execution.",
       "unmodeled": "Decision 96 deleted its only model, AgentReadCoverage.v (Q59), because decision 89 retired the queue metering of decision 42. No live headline models this introduction."
     },
@@ -3210,7 +3210,7 @@
       "file": "rholang/src/rust/interpreter/spaces/counter.rs",
       "kind": "fn",
       "name": "only_record",
-      "line": 147,
+      "line": 129,
       "role": "The only counter record of a channel in the staged view, copied, or none. Two records are Inconsistent.",
       "unmodeled": "Decision 96 deleted its only model, AgentReadCoverage.v (Q59), because decision 89 retired the queue metering of decision 42. No live headline models this read."
     },
@@ -3221,7 +3221,7 @@
       "scope": "ReifiedRuntime",
       "kind": "fn",
       "name": "host",
-      "line": 97,
+      "line": 181,
       "role": "The availability check of every space entry: a detached runtime, native play and native replay fail before any space work (decision 46).",
       "rocq": [
         "ensure_available",
@@ -3238,7 +3238,7 @@
       "scope": "ReifiedRuntime",
       "kind": "fn",
       "name": "ensure_available",
-      "line": 118,
+      "line": 197,
       "role": "The availability check of getSpaceAgent, which reads the config without a job of its own.",
       "rocq": [
         "ensure_available"
@@ -3254,7 +3254,7 @@
       "scope": "Cx",
       "kind": "fn",
       "name": "store",
-      "line": 2501,
+      "line": 2219,
       "role": "Stages the store of a record on the data channel of the collection, with the introduction of the operation (Cx::store_on).",
       "unmodeled": "Decision 90 removed Option P with the legacy chain and its only model, LegacyCharges.v (Q79). No live headline models this store."
     },
@@ -3265,7 +3265,7 @@
       "scope": "Cx",
       "kind": "fn",
       "name": "park",
-      "line": 2565,
+      "line": 2267,
       "role": "Stages the park of the continuation of a receive on the data channel of the collection (Cx::park_on).",
       "unmodeled": "Decision 90 removed Option P with the legacy chain and its only model, LegacyCharges.v (Q79). No live headline models this park."
     }

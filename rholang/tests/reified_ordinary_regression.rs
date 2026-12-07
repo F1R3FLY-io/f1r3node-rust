@@ -3198,7 +3198,7 @@ async fn replay_with_deploy_checkpoints(
             .await
             .map_err(|error| format!("{context}: check_replay_data failed: {error:?}"))?;
         let root = replay.create_checkpoint().await.root;
-        // rrs-finding-head-replay-checkpoint-produce-counter: RSpace::create_checkpoint resets the produce counter (ispace_impl.rs:82-83), ReplayRSpace::create_checkpoint keeps it (replay_rspace.rs:166-181).
+        // rrs-finding-head-replay-checkpoint-produce-counter: RSpace::create_checkpoint resets the produce counter (ispace_impl.rs:75-76), ReplayRSpace::create_checkpoint keeps it (replay_rspace.rs:172-187).
         replay.take_event_log().await;
         if root != deploy.root {
             return Err(format!(
@@ -3217,10 +3217,10 @@ async fn replay_with_deploy_checkpoints(
     Ok(PlayReplaySummary { comms })
 }
 
-// Protocol B: Casper's block protocol, the rule that validators run. Play
-// takes the event log of each deploy (casper runtime.rs:565) and creates one
-// checkpoint for the block. Replay resets once, discards its event log after
-// each deploy (replay_runtime.rs:192-193, 599), and creates one checkpoint.
+// Protocol B: Casper's block protocol, the rule that validators run. Since DR-134, only genesis
+// deploys reach it (casper runtime.rs:597-599). Play takes the event log of each deploy
+// (casper runtime.rs:609) and creates one checkpoint for the block. Replay resets once, discards
+// its event log after each deploy (replay_runtime.rs:162-163, 536), and creates one checkpoint.
 async fn replay_with_block_checkpoint(
     sources: &[String],
     label: &str,

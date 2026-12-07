@@ -74,28 +74,28 @@
      spaces/disciplines/stack.rs, on the spine S1 commit 21b2b27fd), with
      the I-21 change: one fire count for each transaction (Plan.rounds,
      Cx::rounds and open_plan of generic.rs). The line numbers below are
-     the line numbers after that change.
+     the line numbers of commit c99568756.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code (rholang/src/rust/interpreter)
    ─────────────────────────────────────────────────────────────────────────
-   above, top_from, top      spaces/disciplines/stack.rs:77-94, 272-300
-                             (StackDiscipline::head_metered: the greatest
+   above, top_from, top      spaces/disciplines/stack.rs:81-98, 276-304
+                             (StackDiscipline::head: the greatest
                              (ord, bytes), the earlier index on equal keys,
                              and Top::challenge)
-   reenter_offer,            spaces/disciplines/stack.rs:96, 99-108
+   reenter_offer,            spaces/disciplines/stack.rs:101, 104-106
    reenter_receive           (reaches_head is true, precedes is ord > head)
-                             and spaces/generic.rs:1021-1042 (Cx::at_head)
+                             and spaces/generic.rs:2127-2146 (Cx::at_head)
    after_fire, cap           reified/costs.rs:15, 67-78 (FIRE_ROUND_CAP,
                              FireRounds::after_fire)
-   next_fire                 spaces/disciplines/stack.rs:159-218
+   next_fire                 spaces/disciplines/stack.rs:168-262
                              (StackView::next_fire: the top waiter, then
                              the top record or the record in flight, then
                              Cx::matches)
-   settle_loop, lift_ops,    spaces/settle.rs:404-498, 508-513 and 519-563
+   settle_loop, lift_ops,    spaces/settle.rs:431-546, 556-561 and 567-605
    flying, flight_after,     (settle, land and lift)
    land
-   at_cap                    spaces/settle.rs:431 (the cap check of the
+   at_cap                    spaces/settle.rs:455 (the cap check of the
                              transaction at the top of a settle round)
    settle_of, settle_at      spaces/settle.rs:611-627, 633-649 and 654-666
                              (settle_before_plan, settle_after_plan and
@@ -103,26 +103,26 @@
                              starts the count at 0 (the settle before the
                              plan and a settle job). settle_at continues
                              the count (the settle after the plan).
-   fires (the fire count)    spaces/generic.rs:682, 764 and 2429
+   fires (the fire count)    spaces/generic.rs:1351, 1582 and 5010
                              (Plan.rounds, Cx::rounds, and the new
                              FireRounds of each transaction in run_with)
-   plan_at_cap               spaces/generic.rs:3481-3494 (open_plan: the
+   plan_at_cap               spaces/generic.rs:3368-3381 (open_plan: the
                              settle before the plan, then the cap check of
                              the transaction)
-   offer_loop                spaces/generic.rs:3502-3583 (offer_head)
-   receive_loop,             spaces/generic.rs:3592-3693 and 3696-3705
+   offer_loop                spaces/generic.rs:3389-3470 (offer_head)
+   receive_loop,             spaces/generic.rs:3479-3580 and 3583-3592
    consume_fire              (receive_head and restore_peeked: the plain
                              re-store of a peeked record, Rule E)
-   with_settles              spaces/generic.rs:3481-3494, 3502-3583 and
-                             1017-1033 (open_plan and the settle hooks
+   with_settles              spaces/generic.rs:3368-3381, 3389-3470 and
+                             1021-1037 (open_plan and the settle hooks
                              around the plans) and
-                             spaces/disciplines/stack.rs:112-138
-   carried, next_round       spaces/settle.rs:643-675 and 681-705
+                             spaces/disciplines/stack.rs:110-136
+   carried, next_round       spaces/settle.rs:701-729 and 755-779
                              (reissued_operation: persistent.then(first-
                              round order), and settle_operation) and
-                             spaces/generic.rs:1704, 1797 (the re-issue of
+                             spaces/generic.rs:3462, 3572 (the re-issue of
                              a plan)
-   produce, consume,         spaces/generic.rs:5017-5218 (run_with of
+   produce, consume,         spaces/generic.rs:4912-5116 (run_with of
    bumped, bump_ord          FamilySpace: the bump, then the plan) and
                              spaces/counter.rs:150-211 (bump)
    apply, run                the staged view of the substrate
@@ -136,17 +136,17 @@
                              of space_store_handle.rs)
    produce_without_settle    the Unsafe control StackNoSettle of
                              StackDiscipline.tla (no settle hooks)
-   scan, settle_round,       spaces/disciplines/stack.rs:159-218,
-   settle_trace              spaces/settle.rs:404-498 and 519-563, and
-                             spaces/generic.rs:952-980 (the scans of the
-                             two tops, the payload decode, the metered
+   scan, settle_round,       spaces/disciplines/stack.rs:168-262,
+   settle_trace              spaces/settle.rs:431-546 and 567-605, and
+                             spaces/generic.rs:2068-2090 (the scans of the
+                             two tops, the payload decode, the spatial
                              match, the copies of the plan and of the
-                             lift, the prepaid unwrap, the re-offer)
+                             lift, the unwrap, the re-offer)
 
    ─────────────────────────────────────────────────────────────────────────
    Abstraction
    ─────────────────────────────────────────────────────────────────────────
-   - fits p v is the metered spatial match of the payload against the
+   - fits p v is the spatial match of the payload against the
      pattern followed by the guard (Cx::matches). It is a section variable,
      so every theorem holds for every matcher. A head-only stack tests only
      its tops, so the guard rule of decision 37 is the same on both sides.
@@ -167,8 +167,8 @@
    - A settle fire binds one record on one channel, as the engine stages a
      produce-side fire over one channel (Cx::fire_offer_on).
    - The identities of K_lift are not modeled. The step of a K_lift is the
-     fire count of the transaction at the lift (spaces/settle.rs:450 and
-     501-503, lift_step). The Rust tests
+     fire count of the transaction at the lift (spaces/settle.rs:478 and
+     549-551, lift_step). The Rust tests
      space_settle_lift_identity_is_unique_per_counter_and_step and
      space_stack_two_settles_of_one_round_lift_with_distinct_steps pin them.
    - One fire count runs through each transaction, as in the code (I-21).
@@ -387,7 +387,7 @@ Section Stack.
     Definition key_ge (a b : E) : Prop :=
       ord b < ord a \/ (ord a = ord b /\ rank b <= rank a).
 
-    (* StackDiscipline::head_metered: a later entry replaces the top only
+    (* StackDiscipline::head: a later entry replaces the top only
        when it is above it, so on equal keys the earlier entry stays. *)
     Fixpoint top_from (best : option (nat * E)) (idx : nat) (l : list E) : option (nat * E) :=
       match l with
@@ -2758,7 +2758,7 @@ Section SettleMetering.
   Variable buffer : nat -> nat.
   Variable compare : nat.
 
-  (* Cx::head_waiter or Cx::head_datum with StackDiscipline::head_metered:
+  (* Cx::head_waiter or Cx::head_datum with StackDiscipline::head:
      the buffer of the ordered view, the decode of each envelope, one
      comparison for each entry after the first, and the copy of the top. *)
   Definition scan (side : list entry) (top_entry : entry) : list event :=
@@ -2774,11 +2774,11 @@ Section SettleMetering.
     record_side : list entry;   (* the records that StackView scans *)
     record_head : entry;
     in_flight : bool;           (* the record of the fire is in flight: no record scan *)
-    decode : nat;               (* the payload decode of the record (unwrap_datum_metered) *)
-    matcher : list nat;         (* the reads of get_metered and check_commit_metered *)
+    decode : nat;               (* the payload decode of the record (unwrap_datum) *)
+    matcher : list nat;         (* the reads of get and check_commit *)
     plan_copies : list nat;     (* the copy of the channel and the buffers of the plan *)
     lift : list nat;            (* the match, template, random bytes, copies and buffers of K_lift *)
-    unwrap : nat;               (* the decode of the fired continuation, which the round prepays *)
+    unwrap : nat;               (* the decode of the fired continuation *)
     reoffer : list nat          (* the introduction and the copies of the re-offer *)
   }.
 

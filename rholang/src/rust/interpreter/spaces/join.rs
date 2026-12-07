@@ -8996,7 +8996,7 @@ mod tests {
     }
 
     /// Added by decision 124 (F2): a `pathmap:bag` space in which the waiter `w` peeks the path
-    /// of `s`. Its guard is the literal `true`, so its commit may veto (match.rs:403-406), and
+    /// of `s`. Its guard is the literal `true`, so its commit may veto (match.rs:404-407), and
     /// the guard admits every value in play.
     async fn pathmap_peeked(s: &Par) -> (ParRSpace, SpaceEnv) {
         let (host, env) = space_of_outer(SpaceOuter::PathMap, SpaceInner::Bag).await;
@@ -9100,7 +9100,7 @@ mod tests {
     /// commits it in the play store. Added by decision 124 (F2, base one row source for each
     /// produce, replay_rspace.rs:1058-1082): the agent has the outer store `S`. The transaction
     /// opens over the HashMap channels, as `FamilyAgent` opens it for every family
-    /// (families.rs:546), because a PathMap operation derives its keys from its channel.
+    /// (families.rs:835), because a PathMap operation derives its keys from its channel.
     async fn run_replaying_rows<S: OuterStore, D: Discipline>(
         env: &SpaceEnv,
         channel: &Par,

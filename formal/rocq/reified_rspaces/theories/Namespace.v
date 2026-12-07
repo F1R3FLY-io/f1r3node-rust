@@ -28,8 +28,8 @@
    - Plan: decisions 7 (tag 0xE0 and the KIND table), 18 (the syntax
      markers 0xD0 to 0xD4), 32 (A5: the key is the bincode of the sorted
      Par), I-3 (self-describing names) and I-4 (ephemeral KINDs).
-   - Code: the P4 commit of this repository. The line numbers below are the
-     line numbers of that commit.
+   - Code: the tree of commit c99568756. The line numbers below are the
+     line numbers of that tree.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
@@ -63,8 +63,8 @@
                             (canonical_inner_channel_bytes, then
                             CollectionKey::of_channel and from_bytes)
    byte names               rholang/src/rust/interpreter/system_processes.rs:
-                            89-93 (byte_name: a 1-byte id)
-   is_seq_name              rholang/src/rust/interpreter/reified/seq.rs:333-363
+                            91-95 (byte_name: a 1-byte id)
+   is_seq_name              rholang/src/rust/interpreter/reified/seq.rs:377-402
                             (check_unforgeable, P7 SQ-1 and SQ-2)
 
    ─────────────────────────────────────────────────────────────────────────
@@ -81,7 +81,7 @@
      the payload, as the code does with split_at_checked(SID_LEN).
    - canon_respects_par_eq abstracts the Par type: a Rust Par is a shape and
      its locally_free bit set. Par equality compares the shapes
-     (models/src/lib.rs:210-225 ignores locally_free), serde writes
+     (models/src/lib.rs:244-260 ignores locally_free), serde writes
      locally_free as empty bytes (models/build.rs), and bincode is
      injective on shapes. The section premise ser_injective is discharged by
      the instance canon_respects_par_eq_instance.

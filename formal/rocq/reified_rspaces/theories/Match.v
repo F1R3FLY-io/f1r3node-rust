@@ -32,44 +32,44 @@
      F19 and the F18 mutant "the guard checked on every candidate").
    - Plan: decision 37 (the current guard rule), decision 11 (head-only
      disciplines), decision 41 (the canonical order of bag and set).
-   - Code: the engine spine S1 at commit 21b2b27fd. The scan driver of A.7
-     is written by batch BAG in spaces/disciplines/scan.rs in the same wave,
-     so this module models the design pseudocode of A.7, which is the
-     reference.
+   - Code: the engine spine S1, in the tree of commit c99568756. The scan
+     driver of A.7 is written by batch BAG in spaces/disciplines/scan.rs in
+     the same wave, so this module models the design pseudocode of A.7,
+     which is the reference.
 
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
    (paths under rholang/src/rust/interpreter/ unless stated)
    ─────────────────────────────────────────────────────────────────────────
-   matcher, spatial, admits spaces/matching.rs:28-32, 36-44, 65-121
+   matcher, spatial, admits spaces/matching.rs:24-26, 38-44, 48-63
                             (SpaceMatcher: the injected matcher of the
                             host store, env.store.matcher(); bind and
-                            admits call get_metered and
-                            check_commit_metered, or get and check_commit)
-   matches                  spaces/matching.rs:105-120 (SpaceMatcher::matches:
+                            admits call get and
+                            check_commit)
+   matches                  spaces/matching.rs:67-78 (SpaceMatcher::matches:
                             bind, then the guard) and spaces/generic.rs:
-                            801-928 (Cx::bind, Cx::admits, Cx::matches)
+                            1907-2024 (Cx::bind, Cx::admits, Cx::matches)
    first_spatial,           the RECEIVE-SCAN step of A.7: the first record
      scan_receive           of canonical_data_order with a spatial match,
                             then admits once (spaces/disciplines/scan.rs,
                             batch BAG); the order is Cx::canonical_data_order
-                            (spaces/generic.rs:786-791)
+                            (spaces/generic.rs:1733-1735)
    first_unrefused,         the OFFER-SCAN step of A.7: the first waiter of
      scan_offer_loop,       canonical_waiter_order outside the refused set
      scan_offer             with a spatial match; a refusal joins the
                             refused set (spaces/disciplines/scan.rs, batch
                             BAG); the order is Cx::canonical_waiter_order
-                            (spaces/generic.rs:793-799)
+                            (spaces/generic.rs:1740-1744)
    head_receive, head_offer the head driver of S1: receive_head and
                             offer_head match the head with Cx::matches
-                            (spaces/generic.rs:3502-3583, 3592-3693)
+                            (spaces/generic.rs:3389-3470, 3479-3580)
    host_consume             the host consume (rspace++/src/rspace/rspace/
-                            ops_consume.rs:127-189): extract_data_candidates
+                            ops_consume.rs:127-189): consume_match
                             takes the first datum of the bind that matches
                             spatially, then check_commit runs once, and a
                             refusal parks the continuation
-   host_produce             the host produce (rspace++/src/rspace/
-                            space_matcher.rs:505-569, extract_first_match):
+   host_produce             the host produce (first_match, which run_matcher and
+                            extract_first_match call, rspace++/src/rspace/space_matcher.rs:316-378):
                             the waiters in order; a spatial match whose
                             check_commit refuses rolls back and tries the
                             next waiter
@@ -81,18 +81,18 @@
                             "Matches == TRUE"): every pattern matches
                             every payload
    th, admits_th            the theory of the space at a match (P7 step 4,
-                            TH-6): spaces/generic.rs:842-849 (Cx::admits:
+                            TH-6): spaces/generic.rs:1953-1963 (Cx::admits:
                             the guard, then theory_admits on the stored
-                            data) and 982-997 (theory_admits: check_match
+                            data) and 2030-2032 (theory_admits: check_match
                             on each stored datum; a verdict other than
                             Proven refuses)
-   scan_receive_th          spaces/disciplines/scan.rs:267-271 (the stored
+   scan_receive_th          spaces/disciplines/scan.rs:335-339 (the stored
                             record of RECEIVE-SCAN goes to the theory)
-   scan_offer_th            spaces/disciplines/scan.rs:441 (OFFER-SCAN
+   scan_offer_th            spaces/disciplines/scan.rs:739 (OFFER-SCAN
                             checks no stored datum: the element is in
                             flight)
-   head_receive_th          spaces/generic.rs:2113-2131 (Cx::matches with
-                            Held::Stored) and 3592 (receive_head)
+   head_receive_th          spaces/generic.rs:2006-2024 (Cx::matches with
+                            Held::Stored) and 3521 (receive_head)
    with_stored_theory       the guard that also runs the theory on the
                             chosen record: the claim of design v3 TH-6
                             that a non-Proven verdict is a guard refusal
@@ -249,7 +249,7 @@ Section Plans.
     end.
 
   (* The host consume: the first datum of the bind that matches spatially
-     (extract_data_candidates), then check_commit once. *)
+     (consume_match), then check_commit once. *)
   Definition host_consume (mt : matcher) (p : P) (g : G) (l : list D) : receive_choice :=
     match find (spatially_matches mt p) l with
     | Some d =>

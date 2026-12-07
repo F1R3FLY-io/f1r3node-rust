@@ -88,19 +88,19 @@
 (*   UncountedCascade = TRUE    VdbUncountedCascadeUnsafe refutes          *)
 (*                              CascadeTerminates.                         *)
 (***************************************************************************)
-\* Code (rholang/src/rust/interpreter/spaces; the line numbers are those of
-\* the commit of step 8c):
-\*   Eligible, Order       disciplines/vectordb.rs:914-948 (eligible)
-\*   Sel, FiresOn          disciplines/vectordb.rs:1829-1897, 1169-1186 (receive_selection, list_selection)
-\*   OFires                disciplines/vectordb.rs:1603-1672, 1195-1211 (first_offer_target, list_offer)
+\* Code (rholang/src/rust/interpreter/spaces). Step 8c added this model, and the line
+\* numbers are those of the tree of commit c99568756:
+\*   Eligible, Order       disciplines/vectordb.rs:913-947 (eligible)
+\*   Sel, FiresOn          disciplines/vectordb.rs:1757-1825, 1168-1185 (receive_selection, list_selection)
+\*   OFires                disciplines/vectordb.rs:1527-1599 (first_offer_target), disciplines/query.rs:255-272 (QueryWindow::list_offer)
 \*   AfterFire             reified/costs.rs:67-78 (FireRounds::after_fire)
-\*   Offer                 disciplines/vectordb.rs:1523-1586 (offer_vdb), 1225-1263 (retire_members)
-\*   Recv                  disciplines/vectordb.rs:1285-1372 (receive_plan)
-\*   Lift                  disciplines/vectordb.rs:3323-3396 (lift_and_reoffer)
-\*   RunTail               disciplines/vectordb.rs:1510-1528, 1563-1601 (run_tail, first_cascade_target)
-\*   RunOp                 disciplines/vectordb.rs:1491-1505 (finish_tail)
-\*   NewJobs               disciplines/vectordb.rs:3205-3232 (conclude), join.rs:4504-4551 (Engine::commit)
-\*   RunSettle             join.rs:371-404 (classify), 2645-2732 (Engine::run), 4362-4394 (drain_and_cascade)
+\*   Offer                 disciplines/vectordb.rs:1447-1510 (offer_vdb), disciplines/query.rs:460-498 (retire_list_members)
+\*   Recv                  disciplines/vectordb.rs:1615-1743 (receive_plan)
+\*   Lift                  disciplines/vectordb.rs:3191-3270 (lift_and_reoffer)
+\*   RunTail               disciplines/vectordb.rs:2858-2899, 3114-3184 (run_tail, first_cascade_target)
+\*   RunOp                 disciplines/vectordb.rs:2834-2853 (finish_tail)
+\*   NewJobs               disciplines/vectordb.rs:3073-3100 (conclude), join.rs:7673-7683 (Engine::commit)
+\*   RunSettle             join.rs:344-367 (classify), 4109-4212 (Engine::run), 7259-7299 (drain_and_cascade)
 
 EXTENDS Naturals, Sequences, FiniteSets
 

@@ -494,7 +494,7 @@ So TL extends that capability and adds no URN (open question K10).
 
 - **The output kind `auto`.** An integer result of integer inputs is a `GInt` or a `GBigInt`. Another result is a `GBigRat`, unless an input is a float, in which case it is a `GDouble` of $`\mathrm{RN}_{53}`$. This extends the rule of the widest kind of [decision 66](../decision-register.md#decision-66).
 - **Errors.** The codes of [static semantics 12](static-semantics.md#12-diagnostics), and `UnknownMethod` and `BadArgument`.
-- **Costs.** Every phase reserves on the budget of the deploy, as the existing operations of the capability do (`rholang/src/rust/interpreter/reified/system_processes.rs:397-417`).
+- **Costs.** Every phase reserves on the budget of the deploy, as the existing operations of the capability do (`rholang/src/rust/interpreter/reified/system_processes.rs:506-526`).
 
 ## 10. Admission theories
 

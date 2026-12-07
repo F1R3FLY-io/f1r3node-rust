@@ -70,8 +70,8 @@
      unprioritized level is the lowest) and I-10 (no storage for each
      level).
    - Code: the PQ batch of wave W2 of P5 (spaces/disciplines/priority_queue.rs)
-     on spaces/settle.rs and spaces/generic.rs with revision I-21. The line
-     numbers below are the line numbers of that batch.
+     on spaces/settle.rs and spaces/generic.rs with revision I-21, in the
+     tree of commit c99568756. The line numbers below are those of that tree.
    - The port: the legacy Collections/PriorityQueue.v gives headlines 2, 14
      and 15. It has the valid and the invalid priorities, the default level
      as a hypothesis, and the level scan.
@@ -79,77 +79,77 @@
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code (rholang/src/rust/interpreter)
    ─────────────────────────────────────────────────────────────────────────
-   below, least_from, least  spaces/disciplines/priority_queue.rs:243-250
-                             and 355-397 (lane_heads with head_metered of
+   below, least_from, least  spaces/disciplines/priority_queue.rs:196-202
+                             and 321-359 (lane_heads with head of
                              the queue on each pair: the least (ord, bytes),
                              the earlier entry on equal keys)
-   lvl_class, lvl_index,     spaces/disciplines/priority_queue.rs:119-155
+   lvl_class, lvl_index,     spaces/disciplines/lanes.rs:10-15
    lvl_le                    (Level and its derived order: Priority(p)
                              ascending, then Unprioritized)
-   sees                      spaces/disciplines/priority_queue.rs:186-192
+   sees                      spaces/disciplines/lanes.rs:75-81
                              (Lane::sees)
-   record_head, waiter_head  spaces/disciplines/priority_queue.rs:400-411
+   record_head, waiter_head  spaces/disciplines/priority_queue.rs:362-394
                              (record_heads and waiter_heads)
-   view                      spaces/disciplines/priority_queue.rs:429-489
+   view                      spaces/disciplines/priority_queue.rs:425-483
                              (record_head_list: the record in flight is the
                              head of its level when its order is the least)
-   first_match               spaces/disciplines/priority_queue.rs:513-539
+   first_match               spaces/disciplines/priority_queue.rs:489-514
                              (the first level head, in ascending level
                              order, that the lane sees and that matches)
-   fireable                  spaces/disciplines/priority_queue.rs:1010-1105
-                             (first_match, then Cx::admits once)
-   fire_candidates, oldest,  spaces/disciplines/priority_queue.rs:1010-1105
+   fireable                  spaces/disciplines/priority_queue.rs:1039-1140
+                             (first_match, then StoreView::admits_all once)
+   fire_candidates, oldest,  spaces/disciplines/priority_queue.rs:1039-1140
    next_fire                 (PriorityQueueView::next_fire: the fireable
                              waiter-lane head with the least order)
-   lands_first               spaces/settle.rs:425-430 (a fire of a stored
+   lands_first               spaces/settle.rs:449-454 (a fire of a stored
                              record while a record is in flight)
-   settle_loop, lift_ops,    spaces/settle.rs:404-498, 508-513 and 519-563
+   settle_loop, lift_ops,    spaces/settle.rs:431-546, 556-561 and 567-605
    flying, flight_after,     (settle, land and lift)
    land
-   at_cap                    spaces/settle.rs:431 (the cap check of the
+   at_cap                    spaces/settle.rs:455 (the cap check of the
                              transaction at the top of a settle round)
    settle_of, settle_at      spaces/settle.rs:611-627, 633-649 and 654-666
                              (settle_before_plan, settle_after_plan and
                              settle_job)
    after_fire, cap           reified/costs.rs:15, 67-78 (FIRE_ROUND_CAP,
                              FireRounds::after_fire)
-   cand1, cand2              spaces/disciplines/priority_queue.rs:149-154
-                             (Level::candidate_lanes) and 542-594 (the
-                             lookup of each candidate lane head)
-   offer_pick                spaces/disciplines/priority_queue.rs:545-597
+   cand1, cand2              spaces/disciplines/lanes.rs:38-43 (Level::candidate_lanes)
+                             and spaces/disciplines/priority_queue.rs:522-585
+                             (the lookup of each candidate lane head)
+   offer_pick                spaces/disciplines/priority_queue.rs:522-585
                              (offer_target: the older head first, and each
                              refusal marks its lane)
-   fits_datum                spaces/generic.rs:895-928 (Cx::matches)
-   offer_loop                spaces/disciplines/priority_queue.rs:795-854
+   fits_datum                spaces/generic.rs:2006-2024 (Cx::matches)
+   offer_loop                spaces/disciplines/priority_queue.rs:789-857
                              (offer_pq)
-   receive_loop,             spaces/disciplines/priority_queue.rs:860-965 and
-   consume_fire              929-938 (receive_pq and restore_peeked) and
-                             spaces/generic.rs:416-423 (Discipline::restore)
-   fresh_offer,              spaces/disciplines/priority_queue.rs:254-268 and
-   fresh_receive,            416-437 (reaches_head, precedes and
+   receive_loop,             spaces/disciplines/priority_queue.rs:863-991 and
+   consume_fire              996-1005 (receive_pq and restore_peeked) and
+                             spaces/generic.rs:1010-1017 (Discipline::restore)
+   fresh_offer,              spaces/disciplines/priority_queue.rs:206-213 and
+   fresh_receive,            402-419 (reaches_head, precedes and
    reenter_offer,            at_lane_head: a fresh element joins the tail of
    reenter_receive           its lane, and a re-entry precedes with <)
-   with_settles,             spaces/generic.rs:3481-3494 (open_plan) and
-   plan_at_cap               spaces/disciplines/priority_queue.rs:319-345
+   with_settles,             spaces/generic.rs:3368-3381 (open_plan) and
+   plan_at_cap               spaces/disciplines/priority_queue.rs:263-289
                              (the settle hooks)
-   carried, next_round       spaces/settle.rs:643-675 and 681-705, and
-                             spaces/disciplines/priority_queue.rs:846 and 957
+   carried, next_round       spaces/settle.rs:701-729 and 755-779, and
+                             spaces/disciplines/priority_queue.rs:849 and 983
                              (reissued_ord: persistent.then_some(ord))
-   produce, consume,         spaces/generic.rs:5017-5218 (run_with) and
+   produce, consume,         spaces/generic.rs:4912-5116 (run_with) and
    bumped, bump_ord          spaces/counter.rs:150-211 (bump)
-   fires (the fire count)    spaces/generic.rs:682, 764 and 2429 (Plan.rounds,
+   fires (the fire count)    spaces/generic.rs:1351, 1582 and 5010 (Plan.rounds,
                              Cx::rounds, and the FireRounds of a transaction)
    apply, run, drop_key      the staged view of the substrate
                              (space_store_handle.rs, stage_produce and
                              stage_consume), as in StackDiscipline.v
-   priority_admitted,        spaces/disciplines/priority_queue.rs:211-231 and
-   produce_checked           658-738 (check_values, priority_of,
+   priority_admitted,        spaces/disciplines/priority_queue.rs:220-239 and
+   produce_checked           709-771 (check_values, priority_of,
                              priorities_bound, check_priority, send_level)
    size                      the staged view: records and waiters only (I-10)
-   lane_scan, head_test,     spaces/disciplines/priority_queue.rs:355-397,
-   settle_round,             443-503, 510-536, 542-594, 756-815, 821-924 and
-   receive_round,            969-1063, and spaces/settle.rs:404-498 and
-   offer_round               519-563 (the scans, the decodes, the matches,
+   lane_scan, head_test,     spaces/disciplines/priority_queue.rs:321-359,
+   settle_round,             425-483, 489-514, 522-585, 789-857, 863-991 and
+   receive_round,            1039-1140, and spaces/settle.rs:431-546 and
+   offer_round               567-605 (the scans, the decodes, the matches,
                              the copies, the prepaid unwrap and the fires)
    produce_without_settle,   the Unsafe control PqNoSettleUnsafe of
    consume_without_settle    PriorityQueue.tla (no settle hooks)
@@ -410,7 +410,7 @@ Section Least.
   Definition key_le (a b : E) : Prop := k1 a < k1 b \/ (k1 a = k1 b /\ k2 a <= k2 b).
 
   (* The scan of a lane head is PriorityQueueDiscipline::lane_heads with
-     head_metered on each pair. A later entry replaces the best only when its
+     Discipline::head on each pair. A later entry replaces the best only when its
      key is less. So on equal keys the earlier entry stays. *)
   Fixpoint least_from (best : option E) (l : list E) : option E :=
     match l with
@@ -4269,13 +4269,13 @@ Qed.
    PriorityQueueDiscipline::lane_heads scans it. The scan decodes its envelope
    (its order and its lane). It looks up the lane of the entry in the map of
    heads. Then it grows the map, or it compares the entry with the head of its
-   lane (head_metered on the pair). *)
+   lane (Discipline::head on the pair). *)
 Record entry : Type := mkEntry { envelope : nat; lookup : nat; placed : nat }.
 
 (* The test of one waiter-lane head in PriorityQueueView::next_fire. The test
    copies the waiter and decodes the payloads of the level heads that its lane
    sees. A round decodes each level head at most once. Then the test has the
-   reads of the metered matcher and of the guard, and the comparison with the
+   reads of the matcher and of the guard, and the comparison with the
    best fire so far. *)
 Record head_test : Type :=
   mkTest { copy_waiter : nat; decodes : list nat; matches : list nat; guard : nat; versus : nat }.
