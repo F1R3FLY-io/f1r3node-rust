@@ -26,7 +26,7 @@ The existing state-transfer protocol does not carry the executor metadata needed
 for a bounded checkpoint restore. This repair requests retained block history
 from genesis and reconstructs the metadata. It can replay genesis locally when
 its state is absent. A peer that has pruned required blocks cannot supply this
-restore; initialization reports that failure explicitly. Operators need a peer
+restore; initialization can wait for those missing blocks. Operators need a peer
 with the required block history. This is not support for checkpoint transfer
 from a pruning-only peer, and recovery cost grows with retained chain history.
 
