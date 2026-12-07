@@ -16,10 +16,13 @@
 
 use casper::rust::engine::lfs_tuple_space_requester::PAGE_SIZE;
 use casper::rust::engine::running::STORE_ITEMS_REQUEST_MAX_PAGE;
-use casper::rust::engine::state_export_limiter::MAX_PENDING_REQUESTS_PER_PEER;
+use casper::rust::engine::state_export_limiter::{
+    MAX_PENDING_REQUESTS_PER_PEER, QUEUED_STREAM_BYTES_BUDGET,
+};
 use casper::rust::protocol::{casper_message_from_proto, to_casper_message_proto};
 use comm::rust::p2p::packet_handler::PacketHandler;
 use comm::rust::peer_node::{Endpoint, NodeIdentifier, PeerNode};
+use futures::stream::{FuturesUnordered, StreamExt};
 use models::routing::{Packet, Protocol};
 use models::rust::casper::protocol::casper_message::{CasperMessage, StoreItemsMessageRequest};
 use models::rust::casper::protocol::packet_type_tag::ToPacket;
@@ -158,17 +161,33 @@ async fn concurrent_store_items_flood_from_one_peer_is_bounded() {
     let root = Blake2b256Hash::from_bytes_prost(&node.genesis.body.state.post_state_hash);
     let packet = store_items_request_packet(&root, 0, PAGE_SIZE);
 
-    let flood = (0..400).map(|_| node.packet_handler.handle_packet(&attacker, &packet));
-    for result in futures::future::join_all(flood).await {
+    const FLOOD: usize = 400;
+    network.set_queued_stream_bytes(QUEUED_STREAM_BYTES_BUDGET);
+    let mut flood: FuturesUnordered<_> = (0..FLOOD)
+        .map(|_| node.packet_handler.handle_packet(&attacker, &packet))
+        .collect();
+    for _ in 0..FLOOD - MAX_PENDING_REQUESTS_PER_PEER {
+        flood
+            .next()
+            .await
+            .expect("a refused request ends while the admitted requests wait")
+            .expect("a flooded request must not error");
+    }
+    assert!(
+        network.peer_queue(&attacker).unwrap().is_empty(),
+        "no request is answered while the outgoing queue is over its budget"
+    );
+
+    network.set_queued_stream_bytes(0);
+    while let Some(result) = flood.next().await {
         result.expect("a flooded request must not error");
     }
 
     let answered = network.peer_queue(&attacker).unwrap();
-    assert!(
-        !answered.is_empty() && answered.len() <= MAX_PENDING_REQUESTS_PER_PEER,
-        "400 concurrent requests from one peer must produce between 1 and {} responses, got {}",
+    assert_eq!(
+        answered.len(),
         MAX_PENDING_REQUESTS_PER_PEER,
-        answered.len()
+        "{FLOOD} concurrent requests from one peer must produce exactly the admitted responses"
     );
     assert!(answered.iter().all(|response| matches!(
         decode_response(response),

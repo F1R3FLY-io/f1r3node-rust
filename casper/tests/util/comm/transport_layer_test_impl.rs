@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -26,6 +27,7 @@ pub mod test_network {
     #[derive(Clone)]
     pub struct TestNetwork {
         state: Arc<Mutex<NodeMessageQueues>>,
+        queued_stream_bytes: Arc<AtomicUsize>,
     }
 
     impl TestNetwork {
@@ -33,7 +35,16 @@ pub mod test_network {
         pub fn empty() -> Self {
             Self {
                 state: Arc::new(Mutex::new(HashMap::new())),
+                queued_stream_bytes: Arc::new(AtomicUsize::new(0)),
             }
+        }
+
+        pub fn queued_stream_bytes(&self) -> usize {
+            self.queued_stream_bytes.load(Ordering::SeqCst)
+        }
+
+        pub fn set_queued_stream_bytes(&self, bytes: usize) {
+            self.queued_stream_bytes.store(bytes, Ordering::SeqCst);
         }
 
         /// Add a peer to the network with an empty message queue (only if not already present)
@@ -139,7 +150,7 @@ impl TransportLayerTestImpl {
 
 #[async_trait]
 impl TransportLayer for TransportLayerTestImpl {
-    fn queued_stream_bytes(&self) -> usize { 0 }
+    fn queued_stream_bytes(&self) -> usize { self.test_network.queued_stream_bytes() }
 
     async fn send(&self, peer: &PeerNode, msg: &Protocol) -> Result<(), CommError> {
         // Add the peer if it doesn't exist
