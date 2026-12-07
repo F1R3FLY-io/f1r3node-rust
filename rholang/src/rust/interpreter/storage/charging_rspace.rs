@@ -400,18 +400,32 @@ fn handle_result(
             TriggeredBy::Produce { id, persistent, .. } => (id, 1, persistent),
         };
 
-    if let Some((cont, data_list)) = result {
-        let receive = seal::of_continuation(&cont.continuation).ok().flatten();
-        let sends: Vec<Option<seal::SealRecord>> = data_list
-            .iter()
-            .map(|data| {
-                if trigger_produce.as_ref() == Some(&data.removed_datum.random_state) {
-                    seal::current()
-                } else {
+    // The stored seals of this COMM, decoded once and shared by every charge
+    // below.
+    let receive =
+        result.and_then(|(cont, _)| seal::of_continuation(&cont.continuation).ok().flatten());
+    let stored: Vec<Option<seal::SealRecord>> = result
+        .map(|(_, data_list)| {
+            data_list
+                .iter()
+                .map(|data| {
                     data.removed_datum
                         .seal
                         .as_ref()
                         .and_then(|p| seal::SealRecord::from_proto(p).ok())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some((_, data_list)) = result {
+        let sends: Vec<Option<seal::SealRecord>> = data_list
+            .iter()
+            .zip(stored.iter())
+            .map(|(data, stored)| {
+                if trigger_produce.as_ref() == Some(&data.removed_datum.random_state) {
+                    seal::current()
+                } else {
+                    stored.clone()
                 }
             })
             .collect();
@@ -434,7 +448,7 @@ fn handle_result(
                 let payer = if triggered_by_consume {
                     seal::current()
                 } else {
-                    seal::of_continuation(&cont.continuation).ok().flatten()
+                    receive.clone()
                 };
                 seal::within_now(payer, || {
                     cost.charge(Cost::create(-refund.value, "consume storage refund"))
@@ -444,7 +458,11 @@ fn handle_result(
             }
 
             let mut refunded = false;
-            for (data, channel) in data_list.iter().zip(cont.channels.iter()) {
+            for ((data, channel), stored) in data_list
+                .iter()
+                .zip(cont.channels.iter())
+                .zip(stored.iter())
+            {
                 let triggered_by_datum = data.removed_datum.random_state == triggered_by_id_bytes;
                 if data.persistent && !triggered_by_datum {
                     continue;
@@ -453,10 +471,7 @@ fn handle_result(
                 let payer = if triggered_by_datum {
                     seal::current()
                 } else {
-                    data.removed_datum
-                        .seal
-                        .as_ref()
-                        .and_then(|p| seal::SealRecord::from_proto(p).ok())
+                    stored.clone()
                 };
                 seal::within_now(payer, || {
                     cost.charge(Cost::create(-refund.value, "produces storage refund"))
@@ -469,18 +484,15 @@ fn handle_result(
             let body_payer = if triggered_by_consume {
                 seal::current()
             } else {
-                seal::of_continuation(&cont.continuation).ok().flatten()
+                receive.clone()
             };
             let mut copies: Vec<(Option<seal::SealRecord>, usize)> =
                 vec![(body_payer, comm_body_copy_bytes(&cont.continuation))];
-            for data in data_list.iter() {
+            for (data, stored) in data_list.iter().zip(stored.iter()) {
                 let payer = if data.removed_datum.random_state == triggered_by_id_bytes {
                     seal::current()
                 } else {
-                    data.removed_datum
-                        .seal
-                        .as_ref()
-                        .and_then(|p| seal::SealRecord::from_proto(p).ok())
+                    stored.clone()
                 };
                 let bytes = comm_data_copy_bytes(&data.matched_datum);
                 match copies.iter_mut().find(|(owner, _)| *owner == payer) {
@@ -498,10 +510,9 @@ fn handle_result(
                 cost.charge(event_storage_cost(triggered_by_channels_count))?;
             }
 
-            seal::within_now(
-                seal::of_continuation(&cont.continuation).ok().flatten(),
-                || cost.charge(comm_event_storage_cost(cont.channels.len() as i64)),
-            )
+            seal::within_now(receive.clone(), || {
+                cost.charge(comm_event_storage_cost(cont.channels.len() as i64))
+            })
         }),
         None => membrane::settling(|| cost.charge(event_storage_cost(triggered_by_channels_count))),
     }
