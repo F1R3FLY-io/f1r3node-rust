@@ -1,5 +1,8 @@
 # Protocol 7 execution API and restore repairs
 
+The [design explanation and minimum viable examples](../designs/protocol-7-execution-repairs.md)
+describe the five repairs, their causes, and their compatibility boundaries.
+
 These changes started from `ca-canary` revision
 `9593b72777031d86d6d9a182da346dc136c5c389`.
 The branch also integrates merged canary
