@@ -44,7 +44,7 @@ pub const ANNOUNCE_MAX_IN_FLIGHT: usize = 128;
 ///
 /// `Undecidable` and `AwaitingState` are the absence of a verdict, so they are
 /// what an attacker would want a crafted block to induce. They are acceptable
-/// only on a node whose history is cut short: a node restored from a sync
+/// on a node whose history is cut short: a node restored from a sync
 /// anchor has nothing below it, and a genesis-rooted node past block-store GC
 /// no longer holds history beneath the pruning cutoff. The effective anchor
 /// is the greater of the approved block's height and the furthest advance
@@ -53,11 +53,12 @@ pub const ANNOUNCE_MAX_IN_FLIGHT: usize = 128;
 /// zero and records the deferral as `InvalidTransaction` — a missing block
 /// there is local corruption, not sync. History pruning cuts state history
 /// independently of the anchor, so a state root this node recorded and later
-/// pruned (`state_pruned_here`) defers at any anchor.
+/// pruned, or a checked protocol-7 attestation awaiting local state, defers at
+/// any anchor (`state_may_be_absent`).
 pub(crate) fn guard_deferral(
     status: ValidBlockProcessing,
     effective_anchor_number: i64,
-    state_pruned_here: bool,
+    state_may_be_absent: bool,
 ) -> ValidBlockProcessing {
     match status {
         Either::Left(BlockError::Undecidable(hash)) if effective_anchor_number == 0 => {
@@ -67,7 +68,7 @@ pub(crate) fn guard_deferral(
             )))
         }
         Either::Left(BlockError::AwaitingState(root))
-            if effective_anchor_number == 0 && !state_pruned_here =>
+            if effective_anchor_number == 0 && !state_may_be_absent =>
         {
             Either::Left(BlockError::BlockException(CasperError::Other(format!(
                 "state root {} missing on a genesis-rooted node — local corruption, not sync",
@@ -76,6 +77,15 @@ pub(crate) fn guard_deferral(
         }
         other => other,
     }
+}
+
+fn can_fetch_attested_state(
+    missing: &Blake2b256Hash,
+    attestation: &crate::rust::v6::body::Attestation,
+    executed_root: Option<&prost::bytes::Bytes>,
+) -> bool {
+    missing.to_bytes_prost() == attestation.root
+        && executed_root.is_none_or(|root| *root == attestation.root)
 }
 
 /// Whether a block cited by a bonded validator's block and at or below the
@@ -245,11 +255,28 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
             }
             Err(error) => return Err(error),
         };
-        let state_pruned_here = match &status {
-            Either::Left(BlockError::AwaitingState(root)) => casper.state_root_recorded(root)?,
+        let state_may_be_absent = match &status {
+            Either::Left(BlockError::AwaitingState(root)) => {
+                if casper.state_root_recorded(root)? {
+                    true
+                } else if let Some(engine) = casper.v6_engine() {
+                    match engine.check_block(block, &snapshot.dag)? {
+                        Ok((body, _)) => body.attestation.as_ref().is_some_and(|attestation| {
+                            can_fetch_attested_state(
+                                root,
+                                attestation,
+                                engine.executed(&attestation.block_hash).as_ref(),
+                            )
+                        }),
+                        Err(_) => false,
+                    }
+                } else {
+                    false
+                }
+            }
             _ => false,
         };
-        let status = match guard_deferral(status, effective_anchor_number, state_pruned_here) {
+        let status = match guard_deferral(status, effective_anchor_number, state_may_be_absent) {
             // A storage failure says nothing about the block: it is retried,
             // never recorded as a verdict.
             Either::Left(BlockError::BlockException(CasperError::KvStoreError(error))) => {
@@ -646,5 +673,48 @@ mod tests {
             guard_deferral(awaiting(), 0, true),
             Either::Left(BlockError::AwaitingState(_))
         ));
+    }
+
+    #[test]
+    fn an_unavailable_attested_root_is_not_a_verdict_against_its_proposer() {
+        let root = Blake2b256Hash::new(b"execution");
+        let attestation = crate::rust::v6::body::Attestation {
+            block_hash: Bytes::from_static(b"earlier-block"),
+            root: root.to_bytes_prost(),
+        };
+        for executed in [None, Some(attestation.root.clone())] {
+            let fetch = can_fetch_attested_state(&root, &attestation, executed.as_ref());
+            assert!(fetch);
+            assert!(matches!(
+                guard_deferral(Either::Left(BlockError::AwaitingState(root.clone())), 0, fetch),
+                Either::Left(BlockError::AwaitingState(missing)) if missing == root
+            ));
+        }
+    }
+
+    #[test]
+    fn an_attestation_does_not_excuse_an_unrelated_or_conflicting_missing_root() {
+        let root = Blake2b256Hash::new(b"execution");
+        let other = Blake2b256Hash::new(b"different-execution");
+        let attestation = crate::rust::v6::body::Attestation {
+            block_hash: Bytes::from_static(b"earlier-block"),
+            root: root.to_bytes_prost(),
+        };
+        for (missing, executed) in [
+            (&other, None),
+            (&other, Some(attestation.root.clone())),
+            (&root, Some(other.to_bytes_prost())),
+        ] {
+            let fetch = can_fetch_attested_state(missing, &attestation, executed.as_ref());
+            assert!(!fetch);
+            assert!(matches!(
+                guard_deferral(
+                    Either::Left(BlockError::AwaitingState(missing.clone())),
+                    0,
+                    fetch
+                ),
+                Either::Left(BlockError::BlockException(_))
+            ));
+        }
     }
 }

@@ -57,6 +57,19 @@ approved anchor becomes visible. The protocol-7 required-history check runs
 before that anchor is published. Exploratory calls retain the upstream separate
 cost and gross-charge values, with protocol-specific origin retention.
 
+Protocol-7 validation can receive an attestation before this node has its state
+root. The previous availability guard treated that absence at a genesis anchor
+as corruption and recorded `InvalidTransaction`. A live run rejected block 55
+for a missing root, then accepted the same block about six minutes later.
+Validation now allows the existing state fetch and retry when the block passes
+protocol-7 structural checks, the missing root equals its attested root, and
+any known canonical execution agrees with that root. This does not accept the
+block before validation. Legacy corruption checks, unrelated missing roots,
+known root mismatches, finalization rules and timeouts retain their behavior.
+All 118 block-ingest unit tests pass, including the missing-root decision,
+conflicting-root rejection, legacy corruption guard, storage failures and
+bounded fetch/retry regressions. Fresh network verification remains separate.
+
 ## Verification
 
 The tests use the default Cargo feature set and the existing build cache.
