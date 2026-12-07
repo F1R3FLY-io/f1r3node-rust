@@ -410,7 +410,7 @@ sequenceDiagram
     Requester->>Peer: Request missing root
     Peer->>Running: StoreItemsMessage
     alt Before repair: sender is None
-        Note over Running,Requester: Response is discarded; request expires
+        Note over Running,Requester: Response is discarded and the request expires
     else After repair: existing sender is retained
         Running->>Requester: Forward StoreItemsMessage
         Note over Requester: Existing peer and state checks still apply
