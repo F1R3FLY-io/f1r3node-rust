@@ -18,6 +18,7 @@ use models::rust::casper::protocol::casper_message::{
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
+use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::merging::rholang_merging_logic::{
@@ -28,6 +29,7 @@ use rholang::rust::interpreter::rho_runtime::{
 };
 use rholang::rust::interpreter::system_processes::BlockData;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::merger::merging_logic::{NumberChannelsDiff, NumberChannelsEndVal};
 use rspace_plus_plus::rspace::replay_rspace::ReplayRSpace;
 use rspace_plus_plus::rspace::rspace::{RSpace, RSpaceStore};
@@ -49,7 +51,7 @@ use crate::rust::metrics_constants::{
     RUNTIME_SPAWN_REPLAY_TIME_METRIC, RUNTIME_SPAWN_TIME_METRIC,
 };
 use crate::rust::rholang::replay_runtime::ReplayRuntimeOps;
-use crate::rust::rholang::runtime::{ConsensusParameters, RuntimeOps};
+use crate::rust::rholang::runtime::{ConsensusParameters, ExploratoryCost, RuntimeOps};
 use crate::rust::util::bounded_cache::BoundedCache;
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::interpreter_util::MAX_PARENT_MERGE_SCOPE_BLOCKS;
@@ -283,6 +285,7 @@ pub struct RuntimeManager {
     pub space: RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
     pub replay_space: ReplayRSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
     pub history_repo: RhoHistoryRepository,
+    pub(crate) state_export_leases: Arc<crate::rust::util::rspace_history_gc::StateExportLeases>,
     pub mergeable_store: MergeableStore,
     pub(crate) mergeable_tags: std::sync::Arc<
         std::collections::HashMap<Par, rspace_plus_plus::rspace::merger::merging_logic::MergeType>,
@@ -641,9 +644,12 @@ impl RuntimeManager {
         self.consensus_static_roots.read().await.clone()
     }
 
-    pub async fn spawn_runtime(&self) -> Result<RhoRuntimeImpl, CasperError> {
+    pub async fn spawn_runtime(&self, root: &StateHash) -> Result<RhoRuntimeImpl, CasperError> {
         let start = std::time::Instant::now();
-        let new_space = self.space.spawn().expect("Failed to spawn RSpace");
+        let new_space = self
+            .space
+            .spawn(&Blake2b256Hash::from_bytes_prost(root))
+            .map_err(InterpreterError::from)?;
         let runtime = rho_runtime::create_rho_runtime(
             new_space,
             self.mergeable_tags.clone(),
@@ -659,12 +665,21 @@ impl RuntimeManager {
         Ok(runtime)
     }
 
-    pub async fn spawn_replay_runtime(&self) -> Result<RhoRuntimeImpl, CasperError> {
+    pub async fn spawn_replay_runtime(
+        &self,
+        root: &StateHash,
+        is_genesis: bool,
+    ) -> Result<RhoRuntimeImpl, CasperError> {
         let start = std::time::Instant::now();
+        let spawn_root = if is_genesis {
+            RadixHistory::empty_root_node_hash()
+        } else {
+            Blake2b256Hash::from_bytes_prost(root)
+        };
         let new_replay_space = self
             .replay_space
-            .spawn()
-            .expect("Failed to spawn ReplayRSpace");
+            .spawn(&spawn_root)
+            .map_err(InterpreterError::from)?;
 
         let runtime = rho_runtime::create_replay_rho_runtime(
             new_replay_space,
@@ -685,6 +700,8 @@ impl RuntimeManager {
 
     pub(crate) async fn spawn_reporting_runtime(
         &self,
+        root: &StateHash,
+        is_genesis: bool,
     ) -> Result<
         (
             RhoRuntimeImpl,
@@ -692,10 +709,15 @@ impl RuntimeManager {
         ),
         CasperError,
     > {
+        let spawn_root = if is_genesis {
+            RadixHistory::empty_root_node_hash()
+        } else {
+            Blake2b256Hash::from_bytes_prost(root)
+        };
         let space = self
             .replay_space
-            .spawn()
-            .map_err(|e| CasperError::RuntimeError(e.to_string()))?;
+            .spawn(&spawn_root)
+            .map_err(InterpreterError::from)?;
         let reporting = crate::rust::reporting_casper::RhoReportingRspace::apply(
             space.get_history_repository(),
             space.get_store(),
@@ -808,7 +830,7 @@ impl RuntimeManager {
         gate: Option<SystemGate>,
     ) -> Result<(StateHash, Vec<ProcessedDeploy>, Vec<ProcessedSystemDeploy>), CasperError> {
         let invalid_blocks = invalid_blocks.unwrap_or_default();
-        let runtime = self.spawn_runtime().await?;
+        let runtime = self.spawn_runtime(start_hash).await?;
         let mut runtime_ops = RuntimeOps::new(runtime);
         if let Some(gate) = &gate {
             gate.apply(&mut runtime_ops);
@@ -913,7 +935,7 @@ impl RuntimeManager {
         }
 
         let invalid_blocks = invalid_blocks.unwrap_or_default();
-        let runtime = self.spawn_runtime().await?;
+        let runtime = self.spawn_runtime(start_hash).await?;
         if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
             tracing::debug!(target: "f1r3fly.casper.mem_profile", step = "after_spawn_runtime", rss_kb);
         }
@@ -1039,7 +1061,9 @@ impl RuntimeManager {
         block_time: i64,
         block_number: i64,
     ) -> Result<(StateHash, StateHash, Vec<ProcessedDeploy>), CasperError> {
-        let runtime = self.spawn_runtime().await?;
+        let runtime = self
+            .spawn_runtime(&RadixHistory::empty_root_node_hash().bytes().into())
+            .await?;
         let mut runtime_ops = RuntimeOps::new(runtime);
 
         let (pre_state, state_hash, processed) = runtime_ops
@@ -1129,7 +1153,7 @@ impl RuntimeManager {
                     tracing::info!("[CACHE] ReplayCache hit for sender seq={}", seq_num);
 
                     // Rig the replay runtime with cached event log
-                    let replay_runtime = self.spawn_replay_runtime().await?;
+                    let replay_runtime = self.spawn_replay_runtime(start_hash, is_genesis).await?;
                     let rspace_events: Vec<_> = entry
                         .event_log
                         .iter()
@@ -1167,10 +1191,10 @@ impl RuntimeManager {
             .map_err(|error| CasperError::Other(format!("Replay semaphore closed: {}", error)))?;
         let invalid_blocks = invalid_blocks.unwrap_or_default();
         let (replay_runtime, report_space) = if reporting.is_some() {
-            let (runtime, space) = self.spawn_reporting_runtime().await?;
+            let (runtime, space) = self.spawn_reporting_runtime(start_hash, is_genesis).await?;
             (runtime, Some(space))
         } else {
-            (self.spawn_replay_runtime().await?, None)
+            (self.spawn_replay_runtime(start_hash, is_genesis).await?, None)
         };
         let mut runtime_ops = RuntimeOps::new(replay_runtime);
         if let Some(gate) = &gate {
@@ -1238,7 +1262,7 @@ impl RuntimeManager {
         start: &StateHash,
         deploy: &Signed<DeployData>,
     ) -> Result<Vec<Par>, CasperError> {
-        let runtime = self.spawn_runtime().await?;
+        let runtime = self.spawn_runtime(start).await?;
         let mut runtime_ops = RuntimeOps::new(runtime);
         let computed = runtime_ops.capture_results(start, deploy).await?;
         Ok(computed)
@@ -1252,7 +1276,7 @@ impl RuntimeManager {
             return Ok((*cached).clone());
         }
 
-        let runtime = self.spawn_runtime().await?;
+        let runtime = self.spawn_runtime(start_hash).await?;
         let mut runtime_ops = RuntimeOps::new(runtime);
         let computed = runtime_ops.get_active_validators(start_hash).await?;
         self.active_validators_cache
@@ -1267,7 +1291,7 @@ impl RuntimeManager {
         &self,
         start_hash: &StateHash,
     ) -> Result<Option<i64>, CasperError> {
-        let runtime = self.spawn_runtime().await?;
+        let runtime = self.spawn_runtime(start_hash).await?;
         let mut runtime_ops = RuntimeOps::new(runtime);
         runtime_ops
             .get_fault_tolerance_threshold_ppm(start_hash)
@@ -1281,7 +1305,7 @@ impl RuntimeManager {
         &self,
         start_hash: &StateHash,
     ) -> Result<Option<ConsensusParameters>, CasperError> {
-        let runtime = self.spawn_runtime().await?;
+        let runtime = self.spawn_runtime(start_hash).await?;
         let mut runtime_ops = RuntimeOps::new(runtime);
         runtime_ops.get_consensus_parameters(start_hash).await
     }
@@ -1291,7 +1315,7 @@ impl RuntimeManager {
             return Ok((*cached).clone());
         }
 
-        let runtime = self.spawn_runtime().await?;
+        let runtime = self.spawn_runtime(hash).await?;
         let mut runtime_ops = RuntimeOps::new(runtime);
         let computed = runtime_ops.compute_bonds(hash).await?;
         self.bonds_cache
@@ -1322,7 +1346,7 @@ impl RuntimeManager {
         if let Some(cached) = self.quarantined_cache.get(hash) {
             return Ok((*cached).clone());
         }
-        let runtime = self.spawn_runtime().await?;
+        let runtime = self.spawn_runtime(hash).await?;
         let computed = RuntimeOps::new(runtime).compute_quarantined(hash).await?;
         self.quarantined_cache
             .insert(hash.clone(), Arc::new(computed.clone()));
@@ -1336,7 +1360,7 @@ impl RuntimeManager {
         hash: &StateHash,
         deployer: Option<PublicKey>,
         parameters: Vec<DeployParameter>,
-    ) -> Result<(Vec<Par>, u64), CasperError> {
+    ) -> Result<(Vec<Par>, ExploratoryCost), CasperError> {
         self.play_exploratory_deploy_for_protocol(
             term,
             hash,
@@ -1354,8 +1378,8 @@ impl RuntimeManager {
         deployer: Option<PublicKey>,
         parameters: Vec<DeployParameter>,
         protocol_version: i64,
-    ) -> Result<(Vec<Par>, u64), CasperError> {
-        let runtime = self.spawn_runtime().await?;
+    ) -> Result<(Vec<Par>, ExploratoryCost), CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
         runtime.set_seal_records(protocol_version == crate::rust::v6::resource_policy::PROTOCOL_V7);
         let mut runtime_ops = RuntimeOps::new(runtime);
         runtime_ops
@@ -1370,12 +1394,7 @@ impl RuntimeManager {
     }
 
     pub async fn get_data(&self, hash: StateHash, channel: &Par) -> Result<Vec<Par>, CasperError> {
-        let mut runtime = self.spawn_runtime().await?;
-
-        runtime
-            .reset(&Blake2b256Hash::from_bytes_prost(&hash))
-            .await?;
-
+        let runtime = self.spawn_runtime(&hash).await?;
         let runtime_ops = RuntimeOps::new(runtime);
         let computed = runtime_ops.get_data_par(channel).await;
         Ok(computed)
@@ -1386,12 +1405,7 @@ impl RuntimeManager {
         hash: StateHash,
         channels: Vec<Par>,
     ) -> Result<Vec<(Vec<BindPattern>, Par)>, CasperError> {
-        let mut runtime = self.spawn_runtime().await?;
-
-        runtime
-            .reset(&Blake2b256Hash::from_bytes_prost(&hash))
-            .await?;
-
+        let runtime = self.spawn_runtime(&hash).await?;
         let runtime_ops = RuntimeOps::new(runtime);
         let computed = runtime_ops.get_continuation_par(channels).await;
         Ok(computed)
@@ -1399,13 +1413,19 @@ impl RuntimeManager {
 
     pub fn get_history_repo(&self) -> RhoHistoryRepository { self.history_repo.clone() }
 
-    /// Check whether a post-state root is recorded in the local rspace
-    /// roots store. Used by joiner-side LFS forward-horizon sync to skip
-    /// roots that have already been imported. Pure lookup — no side effects.
+    /// Whether this node holds the state at `root`: recorded and not swept by
+    /// history pruning.
     pub fn has_root(&self, root: &Blake2b256Hash) -> Result<bool, CasperError> {
         self.history_repo
             .contains_root(root)
             .map_err(|e| CasperError::RuntimeError(format!("has_root lookup failed: {:?}", e)))
+    }
+
+    /// Whether `root` was ever recorded here, held or since pruned.
+    pub fn root_recorded(&self, root: &Blake2b256Hash) -> Result<bool, CasperError> {
+        self.history_repo
+            .root_recorded(root)
+            .map_err(|e| CasperError::RuntimeError(format!("root_recorded lookup failed: {:?}", e)))
     }
 
     pub fn cached_block_index(&self, block_hash: &BlockHash) -> Option<BlockIndex> {
@@ -1817,6 +1837,7 @@ impl RuntimeManager {
             space: rspace,
             replay_space: replay_rspace,
             history_repo,
+            state_export_leases: Arc::default(),
             mergeable_store,
             mergeable_tags,
             block_index_cache: Arc::new(BoundedCache::new(Self::MAX_BLOCK_INDEX_CACHE_ENTRIES)),
@@ -1915,17 +1936,19 @@ impl RuntimeManager {
             exploratory_deploy_config,
             replay_lock,
             Arc::new(NoopColdGc),
+            false,
         )
     }
 
     /// Variant of [`create_with_history_config`][Self::create_with_history_config]
     /// that wires an explicit cold-store GC implementation (issue
-    /// #1181). The production path reads
-    /// `casper.enable_cold_gc_bookkeeping`: when on, it opens the
-    /// refcount + retention sub-DBs via
+    /// #1181) and the issue #1225 `strict_missing_leaf` flag. The
+    /// production path reads `casper.enable_cold_gc_bookkeeping`:
+    /// when on, it opens the refcount + retention sub-DBs via
     /// `rspace_store_manager::get_or_create_cold_gc_stores` and
     /// constructs an `LmdbColdGc`; when off (the default), it passes
-    /// `NoopColdGc` and no sub-DBs are opened.
+    /// `NoopColdGc` and no sub-DBs are opened. `strict_missing_leaf`
+    /// is wired from `casper.enable_strict_missing_leaf`.
     pub fn create_with_history_config_with_cold_gc(
         store: RSpaceStore,
         mergeable_store: MergeableStore,
@@ -1939,10 +1962,15 @@ impl RuntimeManager {
         exploratory_deploy_config: ExploratoryDeployConfig,
         replay_lock: Arc<ReplayLock>,
         cold_gc: Arc<dyn rspace_plus_plus::rspace::history::cold_gc::ColdGc>,
+        strict_missing_leaf: bool,
     ) -> (RuntimeManager, RhoHistoryRepository) {
-        let (rspace, replay_rspace) =
-            RSpace::create_with_replay_and_cold_gc(store, Arc::new(Box::new(Matcher)), cold_gc)
-                .expect("Failed to create RSpaceWithReplay");
+        let (rspace, replay_rspace) = RSpace::create_with_replay_and_cold_gc(
+            store,
+            Arc::new(Box::new(Matcher)),
+            cold_gc,
+            strict_missing_leaf,
+        )
+        .expect("Failed to create RSpaceWithReplay");
 
         let history_repo = rspace.get_history_repository();
 

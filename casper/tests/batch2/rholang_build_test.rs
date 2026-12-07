@@ -42,8 +42,10 @@ in {
 }
 "#;
 
-    let deploy = construct_deploy::source_deploy_now(
+    let deploy = construct_deploy::source_deploy_now_full(
         code.to_string(),
+        Some(200_000),
+        None,
         None,
         None,
         Some(genesis.genesis_block.shard_id.clone()),

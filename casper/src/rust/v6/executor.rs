@@ -211,8 +211,12 @@ impl Runs {
             Some(pooled) => pooled,
             None => Pooled {
                 runtime: match replay {
-                    true => self.runtime_manager.spawn_replay_runtime().await?,
-                    false => self.runtime_manager.spawn_runtime().await?,
+                    true => {
+                        self.runtime_manager
+                            .spawn_replay_runtime(pre_root, false)
+                            .await?
+                    }
+                    false => self.runtime_manager.spawn_runtime(pre_root).await?,
                 },
                 base: None,
             },
@@ -343,7 +347,10 @@ impl Runs {
             None
         };
         let (Pooled { runtime, base }, report_space) = if self.reports.is_some() {
-            let (mut runtime, space) = self.runtime_manager.spawn_reporting_runtime().await?;
+            let (mut runtime, space) = self
+                .runtime_manager
+                .spawn_reporting_runtime(pre_root, false)
+                .await?;
             runtime
                 .reset(&Blake2b256Hash::from_bytes_prost(pre_root))
                 .await?;

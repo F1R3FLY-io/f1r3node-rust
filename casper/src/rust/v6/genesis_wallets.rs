@@ -66,7 +66,7 @@ pub async fn cells_at(
     runtime_manager: &RuntimeManager,
     state_hash: &StateHash,
 ) -> Result<HotStoreCells, CasperError> {
-    let mut runtime = runtime_manager.spawn_runtime().await?;
+    let mut runtime = runtime_manager.spawn_runtime(state_hash).await?;
     runtime
         .reset(&Blake2b256Hash::from_bytes_prost(state_hash))
         .await?;

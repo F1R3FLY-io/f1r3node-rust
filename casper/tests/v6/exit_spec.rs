@@ -390,7 +390,8 @@ async fn one_envelope_profile() {
 
     let rm = mk_runtime_manager("v6-profile", Some(Genesis::default_mergeable_tags_arc())).await;
     let host = launch(1).await;
-    let root = Blake2b256Hash::from_bytes_prost(&pre_root(&host));
+    let pre = pre_root(&host);
+    let root = Blake2b256Hash::from_bytes_prost(&pre);
     let n = 32u32;
     let mut spawn = Duration::ZERO;
     let mut reset = Duration::ZERO;
@@ -398,7 +399,7 @@ async fn one_envelope_profile() {
     let mut compile = Duration::ZERO;
     for i in 0..n {
         let started = Instant::now();
-        let mut runtime = rm.spawn_runtime().await.unwrap();
+        let mut runtime = rm.spawn_runtime(&pre).await.unwrap();
         spawn += started.elapsed();
         let started = Instant::now();
         let _ = runtime.reset(&root).await;

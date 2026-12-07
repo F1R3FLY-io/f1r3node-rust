@@ -1,7 +1,9 @@
 # Protocol 7 execution API and restore repairs
 
-These changes use `ca-canary` revision
-`9593b72777031d86d6d9a182da346dc136c5c389` as their base.
+These changes started from `ca-canary` revision
+`9593b72777031d86d6d9a182da346dc136c5c389`.
+The branch also integrates merged canary
+`4ae48140c34a417d7925ed1b8deb5135fadf9ec1`.
 The implementation branch is `ca/fix-execution-api-and-restore`.
 Tracking epic: `ca-execution-repairs-20261204`.
 The exploratory repair is commit `57ff2f88b`. Canonical restore and reporting
@@ -48,6 +50,13 @@ summaries unavailable. Address owners retain base58 addresses. Other native owne
 use `wallet:<hex>` with the canonical wallet-channel hash, so custody wallets are
 not confused with address wallets. The legacy summary decoder remains separate.
 
+The canary integration gives reporting runtimes the explicit replay root required
+by the updated runtime API. Genesis replay starts from the empty root. It retains
+the upstream checks that complete both state and block downloads before the
+approved anchor becomes visible. The protocol-7 required-history check runs
+before that anchor is published. Exploratory calls retain the upstream separate
+cost and gross-charge values, with protocol-specific origin retention.
+
 ## Verification
 
 The tests use the default Cargo feature set and the existing build cache.
@@ -79,11 +88,10 @@ state, altered records, deploy order, and whole-block rollback.
 
 The [decision model and proofs](../../formal/rocq/protocol7/README.md) cover the
 stated boundary decisions. They do not prove the full executor or restoration
-algorithm. The full workspace and hosted CI have not been run for this branch.
-A local client network has exercised fresh validator restoration, bonding and
-activation. Consumer acceptance remains in progress. No image or handoff pin was
-changed. Final application acceptance must use these repairs after merge into
-`ca-canary`.
+algorithm. Hosted CI has not been run for this branch. Local client networks have
+exercised fresh validator restoration, bonding, activation and withdrawal.
+No image or handoff pin was changed. Final application acceptance must use these
+repairs after merge into `ca-canary`.
 
 The targeted Rust run passed 217 tests: 8 exploratory, 20 report API,
 1 block executor, 9 conservation and restore, 19 close and rollback,
@@ -97,6 +105,28 @@ live native trace and the compact HTTP response agreed on the same successful
 transfer, participants and exact amount of 1000000. A separate consumer decoder
 also read that trace and produced the same result. The live fixture used the
 locally built binary with cached container runtimes; no image was built.
+
+At commit `90b817ff1b40d87c59b4aef518b093aa05954ba5`, the full default-feature
+workspace run selected 8159 tests across 198 binaries. It passed 8146 tests;
+13 process-control tests stopped at their explicit container requirement.
+The compiled process-control suite then passed 19 tests in its required isolated
+container, including all 13 host failures. One existing root-only fixture was
+ignored. All 8159 selected tests therefore have passing results across these
+runs; this was not a single green host invocation. The host run skipped 114
+tests. Workspace doctests passed three tests and ignored one example across
+16 members. Optional Chroma and PyTorch features were not enabled. These results
+apply to that commit, not to later merges.
+
+For the integration with `4ae48140c`, all workspace test targets compile.
+The affected node, RSpace, execution, report and restore selection ran 1480 tests:
+1479 passed and one report fixture failed. Its recorded outcome was `Exhausted`,
+with 1000 phlogiston consumed and no block rollback. Upstream now holds refunds
+until evaluation finishes, so the old fixture budget could not cover its gross
+charges. The delayed-continuation fixture now offers 10000 phlogiston; the other
+fixtures retain their existing limits. All nine conservation and report tests
+then passed, including late restore and restart; one existing benchmark remained
+ignored. The node binary also builds. This is focused merge verification, not a
+full workspace execution or final merged-canary application acceptance.
 
 TLC checked 144 distinct states in the clean decision model. Each of its eight
 negative controls failed on the intended invariant with exit 12. Rocq compiled

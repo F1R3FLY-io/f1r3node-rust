@@ -64,8 +64,8 @@ async fn a_cli_transfer_deploy_runs_on_the_node_runtime() {
         })),
     }]);
 
-    let mut runtime = node.runtime_manager.spawn_runtime().await.unwrap();
     let start = proto_util::post_state_hash(&node.genesis);
+    let mut runtime = node.runtime_manager.spawn_runtime(&start).await.unwrap();
     runtime
         .reset(&Blake2b256Hash::from_bytes_prost(&start))
         .await

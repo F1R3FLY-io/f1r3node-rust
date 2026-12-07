@@ -134,11 +134,8 @@ impl InitializingSpec {
         let start_path1 = vec![(post_state_hash, None::<u8>)];
 
         let rspace_store = &fixture.rspace_store;
-        let genesis_exporter_impl = RSpaceExporterStore::create(
-            rspace_store.history.clone(),
-            rspace_store.cold.clone(),
-            rspace_store.roots.clone(),
-        );
+        let genesis_exporter_impl =
+            RSpaceExporterStore::create(rspace_store.history.clone(), rspace_store.cold.clone());
         let genesis_exporter_arc = Arc::new(genesis_exporter_impl);
 
         // Build all StoreItems requests/responses dynamically until exporter indicates completion.
@@ -1018,11 +1015,8 @@ fn honest_store_items(
     use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporterInstance;
 
     let rspace_store = &fixture.rspace_store;
-    let exporter = RSpaceExporterStore::create(
-        rspace_store.history.clone(),
-        rspace_store.cold.clone(),
-        rspace_store.roots.clone(),
-    );
+    let exporter =
+        RSpaceExporterStore::create(rspace_store.history.clone(), rspace_store.cold.clone());
     let history_store = rspace_store.history.clone();
     let get_from_history =
         Arc::new(move |key: &ByteVector| history_store.get_one(key).ok().flatten());

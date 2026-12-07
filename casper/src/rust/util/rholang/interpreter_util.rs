@@ -1981,6 +1981,7 @@ pub async fn compute_parents_post_state(
                     &base_lineage_blocks,
                     &prior_rejection_counts,
                     &name_seeds,
+                    &parent_hashes,
                     crate::rust::merging::conflict_set_merger::RejectionSearch::for_block(
                         max_parent_block_number + 1,
                         s.on_chain_state.shard_conf.rejection_search_cap_from_height,

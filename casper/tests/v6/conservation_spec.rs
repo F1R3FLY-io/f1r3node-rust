@@ -108,11 +108,20 @@ fn transfer(from: &Party, to: &Party, amount: u64) -> ProcessedDeploy {
 }
 
 fn deploy(from: &Party, term: String, timestamp: i64) -> ProcessedDeploy {
+    deploy_with_phlo_limit(from, term, timestamp, 1_000)
+}
+
+fn deploy_with_phlo_limit(
+    from: &Party,
+    term: String,
+    timestamp: i64,
+    phlo_limit: i64,
+) -> ProcessedDeploy {
     ProcessedDeploy::empty(
         construct_deploy::source_deploy(
             term,
             timestamp,
-            Some(1_000),
+            Some(phlo_limit),
             Some(2.into()),
             Some(from.sk.clone()),
             None,
@@ -241,7 +250,11 @@ async fn canonical_reports_preserve_native_calls_results_and_delayed_continuatio
         for (_ <- @"release"; result <- @"later") {{ @"finished"!(*result) }}
     }}"#
     );
-    let start = block(&proposer, vec![deploy(&alice, term, 3)], 3);
+    let start = block(
+        &proposer,
+        vec![deploy_with_phlo_limit(&alice, term, 3, 10_000)],
+        3,
+    );
     let record = executor.execute(&root, &start).await.unwrap();
     let start_report = BlockExecutor::report(rm.clone(), &record, &start, &Default::default())
         .await
@@ -249,7 +262,11 @@ async fn canonical_reports_preserve_native_calls_results_and_delayed_continuatio
     assert!(
         !start_report.deploy_report_result[0]
             .processed_deploy
-            .is_failed
+            .is_failed,
+        "delayed continuation outcome={:?}, compute_phlo={}, void={:?}",
+        record.executed()[0].outcome,
+        record.executed()[0].compute_phlo,
+        record.void_reason(),
     );
     let finish = block(
         &proposer,

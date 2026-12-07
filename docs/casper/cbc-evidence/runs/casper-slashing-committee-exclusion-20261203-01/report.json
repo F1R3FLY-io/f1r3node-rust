@@ -1,0 +1,181 @@
+{
+  "acceptance": null,
+  "artifacts": {
+    ".github/workflows/casper-slashing.yml": {
+      "changed": false,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/ci-preinstalled-jdk-acceptance-20261023-01/report.json",
+      "previous_sha256": "99d58b578284114f6e88c6ea9cc3b188d273438df66445dfb44162ca195520fc",
+      "sha256": "99d58b578284114f6e88c6ea9cc3b188d273438df66445dfb44162ca195520fc"
+    },
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing.cfg": {
+      "changed": true,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/casper-slashing-ratification-20260919-01/report.json",
+      "previous_sha256": "ec027f41c43cfca705d91e5f872ef34e9f0f00958b15b4e3c72ffa32d36d2ed3",
+      "sha256": "3378d3e23ae8a0eb5897c5e6ece10c0f3bebc3634d5da99a82524436eaadefe0"
+    },
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_authorization_unsafe.cfg": {
+      "changed": true,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/casper-slashing-ratification-20260919-01/report.json",
+      "previous_sha256": "938955b64080a1049dd7d57da178228dec0f4ac4779557fb4415af8c8f14044f",
+      "sha256": "3286fa4a7a3bf04604513bb1ef1226f05edede7dc2b63ec32989514040f940dc"
+    },
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_committee_unsafe.cfg": {
+      "changed": true,
+      "previous_evidence": null,
+      "previous_sha256": null,
+      "sha256": "5e8eb64de04cc8690ad7361f4ad331f9342baa9fdfe58a73b32214a20ea56e70"
+    },
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_epoch_unsafe.cfg": {
+      "changed": true,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/casper-slashing-ratification-20260919-01/report.json",
+      "previous_sha256": "cdc39f894cd45a1dbd9223ac926322d7d99f6cf4d0adea959107ffdecaa9bcc6",
+      "sha256": "97eeaa86d2350b522c6dcc353c3b85bc0837ae1ee71d305f6af979c2f198b05e"
+    },
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_order_unsafe.cfg": {
+      "changed": true,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/casper-slashing-ratification-20260919-01/report.json",
+      "previous_sha256": "7ff73a5f463d6510c84f9042e816db00687c4c86203917ed8e327d0c7885e6bf",
+      "sha256": "87fd180f33624c3cdea8647a0530728f049cf2548a9a63a6ed2a18fd9942bb5e"
+    },
+    "formal/tlaplus/casper_soak/profiles/slashing/README.md": {
+      "changed": true,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/casper-slashing-ratification-20260919-01/report.json",
+      "previous_sha256": "8b2e66e36b3166079d7b502c497a4954b8a36168b69c30aaaaee3c019aaa2979",
+      "sha256": "a10f43fd082313042bef051b5f6673b3a44edf2790a819f7c979089a1ba2c435"
+    },
+    "formal/tlaplus/casper_soak/profiles/slashing/Slashing.tla": {
+      "changed": true,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/casper-slashing-ratification-20260919-01/report.json",
+      "previous_sha256": "42dcaf827385e79506bee7087323f640d3f756e60c01b684731c361f6f5c2ab3",
+      "sha256": "ad4104b162773c264315b453c5fa21c44e68c78b3d8140abec7f25419021b03e"
+    },
+    "formal/tlaplus/casper_soak/profiles/slashing/verification-plan.jsonc": {
+      "changed": true,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/casper-slashing-ratification-20260919-01/report.json",
+      "previous_sha256": "bbfdd0879243ef2f121ddade08982fae495e29d5c589b37aff574991fc7f3f31",
+      "sha256": "558a4b9e01a3482b516b17e5eade4da37e652a8a6c54ff704b3b3e6b36707bcd"
+    },
+    "scripts/casper-soak/check-slashing.sh": {
+      "changed": true,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/casper-slashing-ratification-20260919-01/report.json",
+      "previous_sha256": "9e0929400d9c4e6ff38b93e41bb046b23845bc7245c41d0768bc931506559234",
+      "sha256": "8368bbee32b687c7ac1922f60849b454f26172ce3bd137d6b06e0263cba6e612"
+    },
+    "scripts/casper-soak/src/bin/casper-slashing.rs": {
+      "changed": false,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/casper-slashing-ratification-20260919-01/report.json",
+      "previous_sha256": "fbc7cb4f303f79f57aa8bc57a6c837f2507def6388fb789ffb3aafb062996b5a",
+      "sha256": "fbc7cb4f303f79f57aa8bc57a6c837f2507def6388fb789ffb3aafb062996b5a"
+    },
+    "scripts/casper-soak/src/profiles/slashing.rs": {
+      "changed": true,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/casper-profile-review-fixes-acceptance-20261003-01/report.json",
+      "previous_sha256": "00203010bcad782b9c9631aa72e5052f4d49830ca9ba08b0f7fcaf78c5dfd4c2",
+      "sha256": "35db113d6b36b30bd0ae2018309c669a1660faa14baf20bee84c8e07b56b9d15"
+    },
+    "scripts/casper-soak/tests/slashing.rs": {
+      "changed": true,
+      "previous_evidence": "docs/casper/cbc-evidence/runs/casper-slashing-ratification-20260919-01/report.json",
+      "previous_sha256": "e013ec602c58bd291aa02b9af7a3e135581ac51d9e29f3b3f02d8d38dcc44afb",
+      "sha256": "e6cf6bec11a6eef2122c68a14ca09f78686fb8119d62d096396c05617c1b3d28"
+    }
+  },
+  "checks": [
+    {
+      "artifact": "scripts/casper-soak/src/profiles/slashing.rs",
+      "cases": 74,
+      "change": "scenario family epoch_committee_exclusion, schedule action close_epoch, committee measurement, and the failure kinds zero_stake_committee_member and slashed_offender_in_committee; the committee check now requires an ordered observed epoch close (committee_after_epoch_close) and a nonempty committee",
+      "claim_id": "CLAIM-CASPER-SOAK-006",
+      "exit": 0,
+      "invocations": 80,
+      "model_controls": {
+        "clean_distinct_states": 6561,
+        "clean_no_error": 1,
+        "negative_controls": {
+          "MC_Slashing_authorization_unsafe.cfg": "AuthorizationMismatchReported",
+          "MC_Slashing_committee_unsafe.cfg": "CommitteeExclusionReported",
+          "MC_Slashing_epoch_unsafe.cfg": "EpochCorrelationRequired",
+          "MC_Slashing_order_unsafe.cfg": "EvidenceOrderRecorded"
+        },
+        "negative_controls_violated_as_expected": 4
+      },
+      "previous_accepted_report": {
+        "path": "docs/casper/cbc-evidence/runs/casper-profile-review-fixes-acceptance-20261003-01/report.json",
+        "sha256": "5c1f90f31886844d58b9c57992ced1905eea30b62555c31d7429ee5dea0ae633"
+      },
+      "profile_check": "scripts/casper-soak/check-slashing.sh",
+      "rust_tests": 8
+    }
+  ],
+  "claim_digests": {
+    "docs/claims/casper-soak-slashing.md": "3aa565ca402bf59b758e7b6a1830b5f44b3404d72a3c76cbe833b4a3ffb80d03"
+  },
+  "claim_discharge": "pending",
+  "claim_ids": [
+    "CLAIM-CASPER-SOAK-006"
+  ],
+  "environment": {
+    "local_rustflags": "-C target-cpu=apple-m1",
+    "note": "Local runs used an explicit target CPU because target-cpu=native crashes LLVM on the review host. The hosted Linux run is authoritative.",
+    "rustc": "rustc 1.95.0-nightly (6efa357bf 2026-02-08)",
+    "tla_tools_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+  },
+  "expected_gate_state": "check-casper-claims refuses the changed discharged bytes until the maintainer accepts this package and the ledger records point to an acceptance package.",
+  "harness_models": {
+    "command": "scripts/ci/check-casper-soak-models.sh",
+    "exit": 0
+  },
+  "issue": "https://github.com/F1R3FLY-io/f1r3node-rust/issues/1248",
+  "node_execution": false,
+  "phase": "pre_pr216_merge",
+  "schema_version": 1,
+  "scope": "bounded-slashing-profile-committee-exclusion",
+  "soak": "pending",
+  "source": {
+    "origin": "issue #1248 failure 1: a slashed validator returned to the committee with stake 0 after an epoch close",
+    "pull_request": 1250,
+    "revision": "3c1051d29556d85fe4f5250b2343e520dc6026e2",
+    "revision_parent": "6be719d3c47e7a35cc909c80a642b7cc966f42f0",
+    "review_fixes": "PR #1250 review: the committee check requires an observed epoch close after every evidence delivery and before the snapshot, and an empty committee snapshot is incomplete"
+  },
+  "source_digests": {
+    ".github/workflows/casper-slashing.yml": "99d58b578284114f6e88c6ea9cc3b188d273438df66445dfb44162ca195520fc",
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing.cfg": "3378d3e23ae8a0eb5897c5e6ece10c0f3bebc3634d5da99a82524436eaadefe0",
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_authorization_unsafe.cfg": "3286fa4a7a3bf04604513bb1ef1226f05edede7dc2b63ec32989514040f940dc",
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_committee_unsafe.cfg": "5e8eb64de04cc8690ad7361f4ad331f9342baa9fdfe58a73b32214a20ea56e70",
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_epoch_unsafe.cfg": "97eeaa86d2350b522c6dcc353c3b85bc0837ae1ee71d305f6af979c2f198b05e",
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_order_unsafe.cfg": "87fd180f33624c3cdea8647a0530728f049cf2548a9a63a6ed2a18fd9942bb5e",
+    "formal/tlaplus/casper_soak/profiles/slashing/README.md": "a10f43fd082313042bef051b5f6673b3a44edf2790a819f7c979089a1ba2c435",
+    "formal/tlaplus/casper_soak/profiles/slashing/Slashing.tla": "ad4104b162773c264315b453c5fa21c44e68c78b3d8140abec7f25419021b03e",
+    "formal/tlaplus/casper_soak/profiles/slashing/verification-plan.jsonc": "558a4b9e01a3482b516b17e5eade4da37e652a8a6c54ff704b3b3e6b36707bcd",
+    "scripts/casper-soak/check-slashing.sh": "8368bbee32b687c7ac1922f60849b454f26172ce3bd137d6b06e0263cba6e612",
+    "scripts/casper-soak/src/bin/casper-slashing.rs": "fbc7cb4f303f79f57aa8bc57a6c837f2507def6388fb789ffb3aafb062996b5a",
+    "scripts/casper-soak/src/profiles/slashing.rs": "35db113d6b36b30bd0ae2018309c669a1660faa14baf20bee84c8e07b56b9d15",
+    "scripts/casper-soak/tests/slashing.rs": "e6cf6bec11a6eef2122c68a14ca09f78686fb8119d62d096396c05617c1b3d28"
+  },
+  "status": "committee-exclusion-verified-pending-acceptance",
+  "suite": {
+    "command": "cargo test --locked --no-fail-fast -p casper-soak",
+    "expected_failure": "claims::pending_claims_are_visible_and_strict_discharge_refuses (check-casper-claims refuses the changed discharged bytes before acceptance)",
+    "failed": 1,
+    "ignored": 2,
+    "passed": 151
+  },
+  "tiers": {
+    "binding": "passed",
+    "construction": "not-applicable",
+    "refutation": "bounded-safety-pass"
+  },
+  "totals": {
+    "clean_models": 1,
+    "negative_controls": 4,
+    "rust_tests": 8
+  },
+  "verified_at": "2026-12-03",
+  "waiver": null,
+  "supersedes": {
+    "path": "docs/casper/cbc-evidence/runs/casper-slashing-committee-exclusion-20261202-01/report.json",
+    "sha256": "0db10ad5c351548c7048d6a78e914d5fbda02c0be60fa9b1cdfa122a53f6984b",
+    "reason": "The profile source changed after review; the earlier package was never accepted."
+  }
+}

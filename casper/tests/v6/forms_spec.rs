@@ -578,7 +578,7 @@ async fn the_default_seal_limit_is_the_signed_limit_when_the_run_is_limited_belo
     let mut install = envelope(r#"for (_ <- @"x") { Nil }"#, 1, &bob, 1).data;
     install.phlo_limit = 50_000;
     let install = Signed::create(install, Box::new(Secp256k1), bob.sk.clone()).unwrap();
-    let mut ops = RuntimeOps::new(rm.spawn_runtime().await.unwrap());
+    let mut ops = RuntimeOps::new(rm.spawn_runtime(&pre).await.unwrap());
     ops.runtime
         .reset(&Blake2b256Hash::from_bytes_prost(&pre))
         .await
