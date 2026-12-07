@@ -17,12 +17,13 @@ use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
 use models::rust::utils::{
     new_boundvar_expr, new_boundvar_par, new_bundle_par, new_ediv_expr_gint, new_eeq_expr_gint,
-    new_egt_expr_gbool, new_egte_expr_gbool, new_elt_expr_gint, new_elte_expr_gint, new_emap_par,
-    new_emethod_expr, new_eminus_expr_gint, new_emult_expr_gint, new_eneq_expr_gint, new_eor_expr,
-    new_eplus_expr_gint, new_eplus_par, new_eplus_par_gint, new_eset_par, new_freevar_expr,
-    new_freevar_par, new_gbool_expr, new_gbool_par, new_gint32_expr, new_gint_expr, new_gint_par,
-    new_gstring_expr, new_gstring_par, new_guint64_expr, new_guint8_expr, new_guri_expr,
-    new_key_value_pair, new_new_par, new_send_par, new_wildcard_par,
+    new_egt_expr_gbool, new_egte_expr_gbool, new_elist_par, new_elt_expr_gint, new_elte_expr_gint,
+    new_emap_par, new_emethod_expr, new_eminus_expr_gint, new_emult_expr_gint, new_eneq_expr_gint,
+    new_eor_expr, new_eplus_expr_gint, new_eplus_par, new_eplus_par_gint, new_eset_par,
+    new_freevar_expr, new_freevar_par, new_gbool_expr, new_gbool_par, new_gint32_expr,
+    new_gint_expr, new_gint_par, new_gstring_expr, new_gstring_par, new_guint64_expr,
+    new_guint8_expr, new_guri_expr, new_key_value_pair, new_new_par, new_send_par,
+    new_wildcard_par,
 };
 
 #[test]
@@ -1512,4 +1513,22 @@ fn par_should_sort_entries_equal_only_after_sorting_like_their_deduplicated_form
         ParSortMatcher::sort_match(&set(vec![colliding_map, other_map.clone()])).term,
         ParSortMatcher::sort_match(&set(vec![single_map, other_map])).term,
     );
+}
+
+#[test]
+fn par_at_the_nesting_limit_should_sort_on_a_two_megabyte_stack() {
+    let mut par = new_gint_par(0, Vec::new(), false);
+    for _ in 0..shared::rust::stack::MAX_NESTING_DEPTH {
+        par = new_elist_par(vec![par], Vec::new(), false, None, Vec::new(), false);
+    }
+    let expected = par.clone();
+
+    let sorted = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || ParSortMatcher::sort_match(&par).term)
+        .unwrap()
+        .join()
+        .unwrap();
+
+    assert!(sorted == expected);
 }
