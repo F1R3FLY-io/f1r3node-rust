@@ -181,6 +181,30 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
 
     pub fn block_store(&self) -> &KeyValueBlockStore { &self.block_store }
 
+    /// Classify an `Undecidable(missing)` result from validation. The DAG
+    /// metadata is retained past body pruning (and after an LFS restore the
+    /// metadata exists for blocks whose bodies were never fetched), so a
+    /// validation walk that needs the body — the `deploy_seed_reuse` walk
+    /// and the `merge_name_seeds` walk in `interpreter_util` — surfaces as
+    /// `BlockNotHeld` → `Undecidable`. Pre-#1176 that routed through
+    /// `is_satisfied`'s metadata-level check and looped against the same
+    /// absent body until quarantine; `AwaitingPrunedBody` surfaces the
+    /// locally pruned case so `ingest_state` cascade-evicts dependents and
+    /// records a local below-horizon floor.
+    ///
+    /// A storage error during either read is conservatively treated as "do
+    /// not know": the normal `AwaitingBlock` path keeps the block held so
+    /// the condition is not falsely upgraded to a cascade.
+    fn classify_undecidable(&self, missing: BlockHash) -> WorkOutcome {
+        let dag_retains = self.dag.contains(&missing).unwrap_or(false);
+        let body_absent = !self.block_store.contains_key(&missing).unwrap_or(true);
+        if dag_retains && body_absent {
+            WorkOutcome::AwaitingPrunedBody(missing)
+        } else {
+            WorkOutcome::AwaitingBlock(missing)
+        }
+    }
+
     /// Validate `block` and carry out the verdict's effects.
     pub async fn validate(
         &self,
@@ -230,7 +254,7 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
                     PrettyPrinter::build_string_bytes(&missing),
                     site.accessor()
                 );
-                return Ok((guarded, WorkOutcome::AwaitingBlock(missing)));
+                return Ok((guarded, self.classify_undecidable(missing)));
             }
             Err(error) => return Err(error),
         };
@@ -274,7 +298,7 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
                     PrettyPrinter::build_string_bytes(&block.block_hash),
                     PrettyPrinter::build_string_bytes(missing)
                 );
-                WorkOutcome::AwaitingBlock(missing.clone())
+                self.classify_undecidable(missing.clone())
             }
             Either::Left(BlockError::AwaitingState(root)) => {
                 tracing::warn!(
@@ -648,5 +672,82 @@ mod tests {
             guard_deferral(awaiting(), 0, true),
             Either::Left(BlockError::AwaitingState(_))
         ));
+    }
+
+    /// `classify_undecidable` routes `Undecidable(missing)` to
+    /// `AwaitingPrunedBody` only when the local DAG retains metadata for
+    /// `missing` AND the local block store does not hold its body. Every
+    /// other combination — genuine missing, body present, both missing —
+    /// stays on the normal `AwaitingBlock` path (#1176).
+    #[tokio::test]
+    async fn classify_undecidable_routes_only_metadata_without_body_to_pruned() {
+        let mut manager = InMemoryStoreManager::new();
+        let dag = BlockDagKeyValueStorage::new(&mut manager).await.unwrap();
+        let block_store = KeyValueBlockStore::create_from_kvm(&mut manager)
+            .await
+            .unwrap();
+        // The approved block seeds the DAG so admissions can reference it.
+        let anchor = block(0);
+        dag.insert(&anchor, InsertMode::Approved).unwrap();
+
+        // A block whose metadata is in the DAG and whose body is on disk —
+        // the normal held-ancestor case.
+        let held = block(1);
+        dag.insert(&held, InsertMode::Normal).unwrap();
+        block_store.put_block_message(&held).unwrap();
+
+        // A block whose metadata is in the DAG but whose body is not on
+        // disk — the #1176 shape.
+        let pruned = block(2);
+        dag.insert(&pruned, InsertMode::Normal).unwrap();
+
+        // Two genuinely-missing hashes: one that shows nowhere, one whose
+        // body is on disk but whose metadata is not (an LFS artifact shape
+        // the classifier should still not treat as pruned).
+        let missing_everywhere = BlockHash::from(vec![9u8; 32]);
+        let orphan_body = block(3);
+        block_store.put_block_message(&orphan_body).unwrap();
+
+        let local = PeerNode {
+            id: NodeIdentifier {
+                key: Bytes::from_static(b"local"),
+            },
+            endpoint: Endpoint {
+                host: "host".to_string(),
+                tcp_port: 40400,
+                udp_port: 40400,
+            },
+        };
+        let validation = Validation::new(
+            block_store,
+            dag,
+            Arc::new(TransportLayerStub::new()),
+            ConnectionsCell {
+                peers: Arc::new(std::sync::Mutex::new(Connections::empty())),
+            },
+            create_rp_conf_ask(local, None, None),
+            None,
+        );
+
+        assert_eq!(
+            validation.classify_undecidable(held.block_hash.clone()),
+            WorkOutcome::AwaitingBlock(held.block_hash.clone()),
+            "metadata + body present stays on the normal path"
+        );
+        assert_eq!(
+            validation.classify_undecidable(pruned.block_hash.clone()),
+            WorkOutcome::AwaitingPrunedBody(pruned.block_hash.clone()),
+            "metadata-retained + body-absent is the #1176 shape"
+        );
+        assert_eq!(
+            validation.classify_undecidable(missing_everywhere.clone()),
+            WorkOutcome::AwaitingBlock(missing_everywhere),
+            "a hash the DAG does not hold is a genuine missing dependency, not a prune"
+        );
+        assert_eq!(
+            validation.classify_undecidable(orphan_body.block_hash.clone()),
+            WorkOutcome::AwaitingBlock(orphan_body.block_hash),
+            "a body without DAG metadata is not treated as pruned"
+        );
     }
 }
