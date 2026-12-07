@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use casper::rust::api::block_api::BlockAPI;
 use casper::rust::api::pending_deploys::{PendingDeploysSnapshot, PENDING_DEPLOYS_MAX_RESULTS};
-use casper::rust::casper::MultiParentCasper;
+use casper::rust::casper::{Casper, MultiParentCasper};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::engine_with_casper::EngineWithCasper;
 use casper::rust::util::construct_deploy;
@@ -516,4 +516,88 @@ async fn pending_check_is_false_when_only_undecodable_records_remain() {
         .await
         .expect("snapshot");
     assert!(snapshot.deploys.is_empty());
+}
+
+#[tokio::test]
+async fn an_unchanged_dag_view_reuses_the_last_snapshot() {
+    let ctx = TestContext::new().await;
+    let nodes = TestNode::create_network(ctx.genesis.clone(), 1, None, None, None, None)
+        .await
+        .unwrap();
+    let engine_cell = create_engine_cell(&nodes[0]).await;
+    let casper = nodes[0].casper.clone();
+
+    casper.get_snapshot().await.expect("snapshot");
+    let recorded = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("a snapshot records the pending-deploys view");
+
+    for _ in 0..3 {
+        BlockAPI::list_pending_deploys(&engine_cell, None)
+            .await
+            .expect("pending deploys");
+    }
+
+    let current = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("pending-deploys view");
+    assert!(
+        Arc::ptr_eq(&recorded, &current),
+        "pending deploys must not build a snapshot while the DAG view is unchanged"
+    );
+}
+
+#[tokio::test]
+async fn a_new_block_replaces_the_reused_view() {
+    let ctx = TestContext::new().await;
+    let mut nodes = TestNode::create_network(ctx.genesis.clone(), 1, None, None, None, None)
+        .await
+        .unwrap();
+    let engine_cell = create_engine_cell(&nodes[0]).await;
+    let casper = nodes[0].casper.clone();
+
+    casper.get_snapshot().await.expect("snapshot");
+    let stale = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("pending-deploys view");
+
+    let deploy = construct_deploy::source_deploy_now(
+        "@0!(0)".to_string(),
+        None,
+        None,
+        Some(ctx.genesis.genesis_block.shard_id.clone()),
+    )
+    .expect("deploy");
+    let block = nodes[0]
+        .add_block_from_deploys(&[deploy])
+        .await
+        .expect("block");
+    *casper.pending_deploys_view.lock() = Some(stale.clone());
+
+    BlockAPI::list_pending_deploys(&engine_cell, None)
+        .await
+        .expect("pending deploys");
+
+    let current = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("pending-deploys view");
+    assert!(
+        !Arc::ptr_eq(&stale, &current),
+        "a view from before the block must not be reused"
+    );
+    assert!(
+        current
+            .latest_messages
+            .values()
+            .any(|hash| *hash == block.block_hash),
+        "the refreshed view must include the new block"
+    );
 }
