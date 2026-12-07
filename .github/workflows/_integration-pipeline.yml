@@ -55,7 +55,7 @@ env:
   # MUST be kept identical to .github/oci-validation.env (the Full OCI
   # Validation workflow sources that file) — bump both in the same commit,
   # via `just repin-system-integration <sha>`.
-  SYSTEM_INTEGRATION_REF: 6347972cb66abaedad54463f85a4ae2808ee2544
+  SYSTEM_INTEGRATION_REF: 8638bc0c7dd0e491255b759eba934d7d2b49cbb5
   # Pinned OCI CLI installer (release tag + sha256) and CLI version. The
   # install.sh checksum fails closed if the tag is ever moved; OCI_CLI_VERSION
   # pins what the installer pulls from PyPI (without it the installer floats to
@@ -408,7 +408,7 @@ jobs:
           private-key: ${{ secrets.CI_GITHUB_APP_PRIVATE_KEY }}
           permission-administration: write
 
-      - name: Launch 4 amd64 + 2 arm64 ephemeral runners
+      - name: Launch 6 amd64 + 4 arm64 ephemeral runners
         shell: bash -ex {0}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -424,8 +424,8 @@ jobs:
           # API call returns (the VM continues booting in the background and
           # registers itself via cloud-init). Ephemeral runners serve exactly
           # one job, so the count must equal the job count: 4 integration
-          # matrix jobs ({docker,subprocess} × {amd64,arm64}) plus the two
-          # amd64 ucc legs = 4 amd64 + 2 arm64. Kept to one VM per job: OCI
+          # matrix jobs ({docker,subprocess} × {amd64,arm64}), 4 slash legs
+          # with the same matrix, plus the two amd64 ucc legs = 6 amd64 + 4 arm64. Kept to one VM per job: OCI
           # daily instance-creation quota is shared tenancy-wide, and the
           # previous 20-VM layout (5 identical slots per arch×provider)
           # exhausted it under normal PR traffic.
@@ -434,7 +434,7 @@ jobs:
           # keeps the shared label, and requires one pool label — run-<id> is it.
           # Keep these in step with the `runs-on` matrices below.
           pids=()
-          for _ in $(seq 1 4); do
+          for _ in $(seq 1 6); do
             RUNNER_LABELS="self-hosted,linux,x64,oracle-cloud,run-$GITHUB_RUN_ID" \
               ./launch-runner.sh amd64 & pids+=($!)
           done
@@ -446,7 +446,7 @@ jobs:
           # the observed docker-leg duration with margin. The launcher knob
           # exists from system-integration pin <pending 2026-08-28 repin>;
           # older launchers ignore the variable, so this is safe either way.
-          for _ in $(seq 1 2); do
+          for _ in $(seq 1 4); do
             RUNNER_IDLE_TIMEOUT_SECS=7200 \
               RUNNER_LABELS="self-hosted,linux,arm64,oracle-cloud,run-$GITHUB_RUN_ID" \
               ./launch-runner.sh arm64 & pids+=($!)
@@ -461,7 +461,7 @@ jobs:
             echo "At least one OCI runner launch failed."
             exit 1
           fi
-          echo "All 6 ephemeral runner VMs submitted."
+          echo "All 10 ephemeral runner VMs submitted."
 
       # Tags every VM this run created with github-run-id and github-run-key
       # (run id and attempt, the key merge-recovery-soak.yml also uses), so the
@@ -699,6 +699,8 @@ jobs:
             integration-tests/test/tests/standalone/ \
             --deselect integration-tests/test/tests/custom/test_load.py \
             --deselect integration-tests/test/tests/custom/test_user_contract_concurrency.py \
+            --deselect integration-tests/test/tests/custom/test_slash.py \
+            --deselect integration-tests/test/tests/custom/test_validator_lifecycle.py \
             --deselect integration-tests/test/tests/shared/test_convergence.py::test_network_converges_after_slow_deploy \
             --provider=${{ matrix.provider }} \
             "${NODE_CAPABILITY_ARGS[@]}" \
@@ -710,6 +712,145 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: integration-logs-${{ matrix.arch }}-${{ matrix.provider }}-run${{ github.run_id }}-attempt${{ github.run_attempt }}
+          path: system-integration/integration-tests/
+          retention-days: 7
+
+  slash_tests:
+    name: Integration Tests (${{ matrix.arch }}-${{ matrix.provider }}, slash)
+    needs: [build_docker_image, launch_ephemeral_runners, resolve_harness]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              arch: amd64,
+              provider: docker,
+              runner:
+                [
+                  self-hosted,
+                  linux,
+                  x64,
+                  oracle-cloud,
+                  "run-${{ github.run_id }}",
+                ],
+            }
+          - {
+              arch: amd64,
+              provider: subprocess,
+              runner:
+                [
+                  self-hosted,
+                  linux,
+                  x64,
+                  oracle-cloud,
+                  "run-${{ github.run_id }}",
+                ],
+            }
+          - {
+              arch: arm64,
+              provider: docker,
+              runner:
+                [
+                  self-hosted,
+                  linux,
+                  arm64,
+                  oracle-cloud,
+                  "run-${{ github.run_id }}",
+                ],
+            }
+          - {
+              arch: arm64,
+              provider: subprocess,
+              runner:
+                [
+                  self-hosted,
+                  linux,
+                  arm64,
+                  oracle-cloud,
+                  "run-${{ github.run_id }}",
+                ],
+            }
+    steps:
+      - name: Clone Repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: ${{ inputs.checkout_repository != '' && inputs.checkout_repository || github.repository }}
+          ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+          allow-unsafe-pr-checkout: true
+
+      - name: Clone system-integration
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: F1R3FLY-io/system-integration
+          ref: ${{ needs.resolve_harness.outputs.system_integration_ref }}
+          path: system-integration
+          persist-credentials: false
+
+      - name: Load Docker Image (from build_docker_image artifact)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: artifacts-docker-${{ matrix.arch }}
+          path: /tmp
+
+      - name: Import Docker Image
+        shell: bash -ex {0}
+        run: |
+          zcat /tmp/rust-node-docker.tar.gz | docker image load
+          docker tag ${{ env.DOCKER_IMAGE_NAME }}:${{ matrix.arch }} ${{ env.DOCKER_IMAGE_NAME }}:latest
+
+      - name: Extract rnode binary from image (subprocess provider only)
+        if: matrix.provider == 'subprocess'
+        shell: bash -ex {0}
+        run: |
+          docker create --name extract-rnode ${{ env.DOCKER_IMAGE_NAME }}:latest
+          docker cp extract-rnode:/opt/docker/bin/node /tmp/rnode
+          chmod +x /tmp/rnode
+          docker rm extract-rnode
+          /tmp/rnode --version 2>/dev/null || true
+          ldd /tmp/rnode
+
+      - name: Install system-integration dependencies
+        shell: bash -ex {0}
+        run: |
+          cd system-integration
+          poetry lock --no-update
+          poetry install --with integration
+
+      - name: Run Slashing and Validator Lifecycle Tests (${{ matrix.provider }} provider)
+        shell: bash -ex {0}
+        env:
+          F1R3FLY_NODE_IMAGE: ${{ env.DOCKER_IMAGE_NAME }}:latest
+          F1R3FLY_NODE_BINARY: /tmp/rnode
+          F1R3FLY_NODE_DEFAULTS_CONF: ${{ github.workspace }}/node/src/main/resources/defaults.conf
+        run: |
+          cd system-integration
+          SCALE_FLAG=""
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            SCALE_FLAG="--timeout-scale=1.5"
+          fi
+          NODE_CAPABILITIES=$(bash "$GITHUB_WORKSPACE/.github/scripts/read-system-integration-node-capabilities.sh" "$GITHUB_WORKSPACE/.github/system-integration-node-capabilities.txt")
+          NODE_CAPABILITY_ARGS=()
+          while IFS= read -r capability; do
+            [ -z "$capability" ] || NODE_CAPABILITY_ARGS+=("--node-capability=$capability")
+          done <<< "$NODE_CAPABILITIES"
+          poetry run pytest \
+            integration-tests/test/tests/custom/test_slash.py \
+            integration-tests/test/tests/custom/test_validator_lifecycle.py \
+            --provider=${{ matrix.provider }} \
+            "${NODE_CAPABILITY_ARGS[@]}" \
+            -v --tb=short --instafail --maxfail=10 \
+            --timeout=1200 $SCALE_FLAG
+
+      - name: Upload Slashing Test Logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: slash-logs-${{ matrix.arch }}-${{ matrix.provider }}-run${{ github.run_id }}-attempt${{ github.run_attempt }}
           path: system-integration/integration-tests/
           retention-days: 7
 
@@ -842,7 +983,7 @@ jobs:
   # this run's VMs; one that never registered is still the reaper's job.
   reclaim_ephemeral_runners:
     name: Reclaim Ephemeral Runners
-    needs: [launch_ephemeral_runners, integration_tests, ucc_tests]
+    needs: [launch_ephemeral_runners, integration_tests, slash_tests, ucc_tests]
     if: always() && needs.launch_ephemeral_runners.result != 'skipped'
     runs-on: ubuntu-latest
     environment: oci-credentials
