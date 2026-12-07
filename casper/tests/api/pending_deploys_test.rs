@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use casper::rust::api::block_api::BlockAPI;
-use casper::rust::api::pending_deploys::PendingDeploysSnapshot;
+use casper::rust::api::pending_deploys::{PendingDeploysSnapshot, PENDING_DEPLOYS_MAX_RESULTS};
 use casper::rust::casper::MultiParentCasper;
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::engine_with_casper::EngineWithCasper;
@@ -264,7 +264,8 @@ async fn cap_truncates_and_reports_total_available() {
         .unwrap();
     let engine_cell = create_engine_cell(&nodes[0]).await;
 
-    let total = 101;
+    assert_eq!(PENDING_DEPLOYS_MAX_RESULTS, 100, "public API response cap");
+    let total = PENDING_DEPLOYS_MAX_RESULTS + 1;
     // Insert in DESCENDING timestamp order to prove the API sorts before
     // truncating rather than relying on storage order.
     let mut deploys: Vec<_> = (0..total)
@@ -292,7 +293,7 @@ async fn cap_truncates_and_reports_total_available() {
         .await
         .expect("snapshot");
 
-    assert_eq!(snapshot.deploys.len(), 100);
+    assert_eq!(snapshot.deploys.len(), PENDING_DEPLOYS_MAX_RESULTS);
     assert_eq!(snapshot.total_available, total as u32);
 
     // The result must be sorted by (timestamp, sig): the first entry is
