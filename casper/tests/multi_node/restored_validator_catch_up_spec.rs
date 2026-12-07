@@ -7,6 +7,7 @@ use casper::rust::blocks::proposer::propose_result::{
 use casper::rust::blocks::proposer::proposer::{new_proposer, ProposeReturnType};
 use crypto::rust::public_key::PublicKey;
 use models::rust::casper::protocol::casper_message::BlockMessage;
+use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::history::Either;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
 use shared::rust::token_amount::TokenAmount;
@@ -16,15 +17,12 @@ use crate::util::genesis_builder::GenesisBuilder;
 
 const MAX_PARENT_DEPTH: i32 = 5;
 
-/// Validator 1 holds 1 of 31 stake, below the test shard's fault-tolerance
-/// threshold of 0.1; validators 2 and 3 hold 10 of 31 each, above it.
-const STAKES: [u64; 4] = [10, 1, 10, 10];
-
-fn stakes(validators: Vec<PublicKey>) -> HashMap<PublicKey, TokenAmount> {
+/// Every validator holds a quarter of the stake, more than the test shard's
+/// fault-tolerance threshold of 0.1 and less than a finality quorum.
+fn equal_stakes(validators: Vec<PublicKey>) -> HashMap<PublicKey, TokenAmount> {
     validators
         .into_iter()
-        .zip(STAKES)
-        .map(|(validator, stake)| (validator, stake.into()))
+        .map(|validator| (validator, 10u64.into()))
         .collect()
 }
 
@@ -76,16 +74,23 @@ fn tip(node: &TestNode) -> i64 {
         .get_max_height()
 }
 
-/// Four validators and a fifth node restored with validator 0's key. The
-/// restored node holds every block up to the first round, its own included;
-/// validators 1 to 3 then advance three rounds without it. Returns the
-/// network, the restored node, and every block the restored node lacks with
-/// its proposer, in the order they were produced.
-async fn restored_validator_behind_three_rounds(
-) -> (Vec<TestNode>, TestNode, Vec<(usize, BlockMessage)>) {
+async fn deliver(node: &mut TestNode, block: &BlockMessage, from: &TestNode) {
+    let _ = node
+        .receive_block(block.clone(), from.local.clone())
+        .await
+        .expect("delivery");
+    assert!(
+        !node.contains(&block.block_hash) && node.knows_about(&block.block_hash),
+        "the node knows block #{} but cannot process it yet",
+        block.body.state.block_number
+    );
+}
+
+/// Four validators of equal stake that have each proposed once.
+async fn network() -> (Vec<TestNode>, TestNode) {
     let genesis = GenesisBuilder::new()
         .build_genesis_with_parameters(Some(
-            GenesisBuilder::build_genesis_parameters_with_defaults(Some(stakes), Some(4)),
+            GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
         ))
         .await
         .expect("genesis");
@@ -107,50 +112,38 @@ async fn restored_validator_behind_three_rounds(
             .await
             .expect("restored node")
             .remove(0);
-
     for proposer in 0..4 {
         let block = propose_everywhere(&mut nodes, proposer).await;
         admit(&mut restored, &block).await;
     }
+    (nodes, restored)
+}
+
+#[tokio::test]
+async fn a_restored_validator_behind_the_network_tip_does_not_propose_until_it_catches_up() {
+    let (mut nodes, mut restored) = network().await;
     let mut missed = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..4 {
         for peer in 1..4 {
             missed.push((peer, propose_everywhere(&mut nodes, peer).await));
         }
     }
-    (nodes, restored, missed)
-}
-
-async fn deliver_latest(
-    restored: &mut TestNode,
-    nodes: &[TestNode],
-    missed: &[(usize, BlockMessage)],
-    from: &[usize],
-) {
-    for &peer in from {
+    for (peer, node) in nodes.iter().enumerate().skip(1) {
         let latest = missed
             .iter()
             .rev()
             .find(|(proposer, _)| *proposer == peer)
             .map(|(_, block)| block.clone())
             .expect("the peer advanced");
-        let _ = restored
-            .receive_block(latest.clone(), nodes[peer].local.clone())
-            .await
-            .expect("delivery");
-        assert!(
-            !restored.contains(&latest.block_hash) && restored.knows_about(&latest.block_hash),
-            "the restored node knows validator {peer}'s latest block but cannot process it yet"
-        );
+        deliver(&mut restored, &latest, node).await;
     }
-}
+    let restored_tip = tip(&restored);
 
-fn assert_held_behind_network(outcome: ProposeReturnType, restored_tip: i64) {
+    let outcome = propose(&restored).await;
     if let Some(block) = outcome.block_message_opt {
         panic!(
-            "a validator whose DAG ends at height {restored_tip} proposed block #{} while \
-             validators above the fault-tolerance threshold had signed blocks more than \
-             {MAX_PARENT_DEPTH} heights above it",
+            "a validator whose DAG ends at height {restored_tip} proposed block #{} while a \
+             finality quorum had signed blocks more than {MAX_PARENT_DEPTH} heights above it",
             block.body.state.block_number
         );
     }
@@ -164,15 +157,6 @@ fn assert_held_behind_network(outcome: ProposeReturnType, restored_tip: i64) {
         "the proposal is held as behind the network, got {}",
         outcome.propose_result.propose_status
     );
-}
-
-#[tokio::test]
-async fn a_restored_validator_behind_the_network_tip_does_not_propose_until_it_catches_up() {
-    let (nodes, mut restored, missed) = restored_validator_behind_three_rounds().await;
-    deliver_latest(&mut restored, &nodes, &missed, &[1, 2, 3]).await;
-    let restored_tip = tip(&restored);
-
-    assert_held_behind_network(propose(&restored).await, restored_tip);
 
     for (_, block) in &missed {
         if !restored.contains(&block.block_hash) {
@@ -188,25 +172,37 @@ async fn a_restored_validator_behind_the_network_tip_does_not_propose_until_it_c
 }
 
 #[tokio::test]
-async fn one_validator_above_the_fault_tolerance_threshold_signing_far_ahead_holds_proposals() {
-    let (nodes, mut restored, missed) = restored_validator_behind_three_rounds().await;
-    deliver_latest(&mut restored, &nodes, &missed, &[3]).await;
-    let restored_tip = tip(&restored);
+async fn one_validator_forging_a_far_height_does_not_stop_a_caught_up_peer_proposing() {
+    let (mut nodes, _) = network().await;
+    let mut forged = nodes[3]
+        .create_block_unsafe(&[])
+        .await
+        .expect("block creation");
+    forged.body.state.block_number = 1_000;
+    forged.header.parents_hash_list = vec![Bytes::from(vec![0xAB; 32])];
+    let forged = nodes[3]
+        .validator_id_opt
+        .as_ref()
+        .expect("validator")
+        .sign_block(&forged);
+    let (caught_up, forger) = nodes.split_at_mut(3);
+    deliver(&mut caught_up[0], &forged, &forger[0]).await;
 
-    assert_held_behind_network(propose(&restored).await, restored_tip);
-}
-
-#[tokio::test]
-async fn one_validator_below_the_fault_tolerance_threshold_signing_far_ahead_does_not_hold_proposals(
-) {
-    let (nodes, mut restored, missed) = restored_validator_behind_three_rounds().await;
-    deliver_latest(&mut restored, &nodes, &missed, &[1]).await;
-
-    let outcome = propose(&restored).await;
-    assert!(
-        outcome.block_message_opt.is_some(),
-        "validator 1 holds less stake than the shard tolerates being Byzantine, so its \
-         signature alone proves nothing about the network, got {}",
-        outcome.propose_result.propose_status
-    );
+    for _ in 0..3 {
+        let outcome = propose(&nodes[0]).await;
+        let block = outcome.block_message_opt.unwrap_or_else(|| {
+            panic!(
+                "a caught-up validator at tip {} stopped proposing after one validator signed \
+                 a block declaring height 1000, got {}",
+                tip(&nodes[0]),
+                outcome.propose_result.propose_status
+            )
+        });
+        for node in nodes.iter_mut().skip(1) {
+            admit(node, &block).await;
+        }
+        for peer in 1..3 {
+            propose_everywhere(&mut nodes, peer).await;
+        }
+    }
 }

@@ -29,19 +29,19 @@ use crate::rust::blocks::proposer::propose_result::{
 use crate::rust::casper::{Casper, CasperSnapshot};
 use crate::rust::engine::multi_parent_casper::created_event;
 use crate::rust::errors::CasperError;
-use crate::rust::safety::clique_oracle::FtThreshold;
+use crate::rust::safety::clique_oracle::{ft_decides_exact, FtThreshold};
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validator_identity::ValidatorIdentity;
 use crate::rust::{
     last_finalized_height_constraint_checker, synchrony_constraint_checker, ValidBlockProcessing,
 };
 
-/// The highest height that validators holding more than the fault-tolerance
-/// threshold of the bonded stake have each signed at or above, when it is more
-/// than `max_parent_depth` above this node's tip. The threshold is the stake
-/// fraction the shard tolerates being Byzantine, so such a set includes an
-/// honest validator: the height is real, and a block built from this tip could
-/// not be cited from there.
+/// The highest height that a finality quorum of the bonded stake, more than
+/// `(1 + FTT) / 2`, has each signed at or above, when it is more than
+/// `max_parent_depth` above this node's tip. A declared height is recorded
+/// before its block is validated, so only a quorum a Byzantine minority cannot
+/// reach makes it evidence that the network is there and that a block built
+/// from this tip could not be cited from it.
 fn behind_network(
     snapshot: &CasperSnapshot,
     signed_heights: &[(Validator, i64)],
@@ -59,7 +59,6 @@ fn behind_network(
     );
     let bonds = &snapshot.on_chain_state.bonds_map;
     let total_stake: BigInt = bonds.values().sum();
-    let tolerated_stake = &total_stake * tolerated.num;
     let mut signers: Vec<(i64, &BigInt)> = signed_heights
         .iter()
         .filter(|(validator, _)| validator != own)
@@ -75,7 +74,14 @@ fn behind_network(
     let mut stake = BigInt::zero();
     for (height, weight) in signers {
         stake += weight;
-        if &stake * tolerated.den > tolerated_stake {
+        if ft_decides_exact(
+            stake.clone(),
+            stake.clone(),
+            total_stake.clone(),
+            tolerated.num,
+            tolerated.den,
+            true,
+        ) {
             return (height > local_tip + i64::from(max_parent_depth)).then_some(
                 CheckProposeConstraintsFailure::BehindNetwork {
                     local_tip,
