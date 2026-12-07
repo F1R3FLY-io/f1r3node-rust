@@ -32,13 +32,16 @@ impl Sortable<Match> for MatchSortMatcher {
             // `Some(empty Par)` to `None` so the wire term is the same
             // either way — the four guard sites already treat empty as
             // absent, so we mustn't leak the distinction here.
-            let guard_par = match_case.guard.clone().unwrap_or_default();
-            let sorted_guard = ParSortMatcher::sort_match(&guard_par);
-            let guard_term = match_case
-                .guard
-                .as_ref()
-                .filter(|p| *p != &Par::default())
-                .map(|_| sorted_guard.term.clone());
+            let (guard_term, guard_score) = match match_case.guard.as_ref() {
+                Some(g) if g != &Par::default() => {
+                    let sorted = ParSortMatcher::sort_match(g);
+                    (Some(sorted.term), sorted.score)
+                }
+                _ => {
+                    let sorted = ParSortMatcher::sort_match(&Par::default());
+                    (None, sorted.score)
+                }
+            };
 
             ScoredTerm {
                 term: MatchCase {
@@ -51,7 +54,7 @@ impl Sortable<Match> for MatchSortMatcher {
                     sorted_pattern.score,
                     sorted_body.score,
                     free_count_score,
-                    sorted_guard.score,
+                    guard_score,
                 ]),
             }
         }
@@ -61,14 +64,20 @@ impl Sortable<Match> for MatchSortMatcher {
                 .as_ref()
                 .expect("target field on Match was None, should be Some"),
         );
-        let scored_cases: Vec<ScoredTerm<MatchCase>> =
-            m.cases.iter().map(|c| sort_case(c)).collect();
+        let (case_terms, case_scores): (Vec<MatchCase>, Vec<Tree<ScoreAtom>>) = m
+            .cases
+            .iter()
+            .map(|c| {
+                let s = sort_case(c);
+                (s.term, s.score)
+            })
+            .unzip();
         let connective_used_score = if m.connective_used { 1 } else { 0 };
 
         ScoredTerm {
             term: Match {
                 target: Some(sorted_value.term),
-                cases: scored_cases.clone().into_iter().map(|c| c.term).collect(),
+                cases: case_terms,
                 locally_free: m.locally_free.clone(),
                 connective_used: m.connective_used,
             },
@@ -76,8 +85,7 @@ impl Sortable<Match> for MatchSortMatcher {
                 Score::MATCH,
                 vec![sorted_value.score]
                     .into_iter()
-                    .chain(scored_cases.into_iter().map(|c| c.score))
-                    .into_iter()
+                    .chain(case_scores)
                     .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                         connective_used_score,
                     )])
