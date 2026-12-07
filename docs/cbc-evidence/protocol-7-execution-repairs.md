@@ -162,7 +162,14 @@ theorems are closed under the global context. These results cover the decision
 functions described in the claim, not full network bisimilarity.
 The TLC gate fixture passed its 115 expected-violation classification checks.
 
-The repository-wide CbC acceptance launcher could not run because its pinned
-external runtime is not installed in this environment. The direct model,
-kernel, and Rust checks above are recorded separately; no maintainer acceptance
-or whole-repository CbC result is claimed.
+The pinned external runtime was installed outside the repository on December 7.
+The [strict discharge result](runs/protocol7-execution-repairs-20261207/discharge.json)
+covers all 40 changed files relative to merged canary `4ae48140c`.
+Four files have mandatory CbC attributes. One reports discharged, and three
+retain unresolved claims, so the command exits with code 4.
+
+The unresolved claims concern deploy reconciliation, the Casper buffer, chain
+quarantine length, and node observation. Their claim records are unchanged from
+that merged canary base. This comparison does not constitute a baseline gate run.
+The direct model, kernel, and Rust checks above remain separate evidence.
+No complete CbC discharge or independent maintainer acceptance is claimed.

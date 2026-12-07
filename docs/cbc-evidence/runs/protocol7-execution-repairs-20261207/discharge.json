@@ -1,0 +1,113 @@
+{
+  "recorded_at": "2026-12-07T22:21:35Z",
+  "source_revision": "28df02645fe8753442871ff53a167e4aedb8b515",
+  "merged_canary_base": "4ae48140c34a417d7925ed1b8deb5135fadf9ec1",
+  "runtime_revision": "e65d5a4206e388d071e086aacb0eadd06a63151b",
+  "runtime_lock": "scripts/cbc-runtime.lock.json",
+  "command": "bash scripts/cbc.sh discharge --files <space-separated changed_files> --strict --json",
+  "changed_files": [
+    "casper/src/rust/api/block_api.rs",
+    "casper/src/rust/api/block_report_api.rs",
+    "casper/src/rust/blocks/ingest/validation_worker.rs",
+    "casper/src/rust/casper.rs",
+    "casper/src/rust/engine/casper_launch.rs",
+    "casper/src/rust/engine/genesis_ceremony_master.rs",
+    "casper/src/rust/engine/initializing.rs",
+    "casper/src/rust/reporting_casper.rs",
+    "casper/src/rust/util/rholang/runtime_manager.rs",
+    "casper/src/rust/v6/conservation.rs",
+    "casper/src/rust/v6/core.rs",
+    "casper/src/rust/v6/engine.rs",
+    "casper/src/rust/v6/executor.rs",
+    "casper/src/rust/v6/store.rs",
+    "casper/tests/api/block_report_api_test.rs",
+    "casper/tests/engine/genesis_ceremony_master_spec.rs",
+    "casper/tests/multi_node/v6_engine_state.rs",
+    "casper/tests/util/rholang/runtime_manager_test.rs",
+    "casper/tests/v6/block_executor_spec.rs",
+    "casper/tests/v6/close_charge_spec.rs",
+    "casper/tests/v6/conservation_spec.rs",
+    "docs/README.md",
+    "docs/cbc-evidence/protocol-7-execution-repairs.md",
+    "docs/claims/protocol-7-execution-boundaries.md",
+    "docs/designs/protocol-7-execution-repairs.md",
+    "formal/rocq/protocol7/README.md",
+    "formal/rocq/protocol7/theories/MainTheorem.v",
+    "formal/tlaplus/protocol7/Protocol7.cfg",
+    "formal/tlaplus/protocol7/Protocol7.tla",
+    "formal/tlaplus/protocol7/Protocol7_anchor_unsafe.cfg",
+    "formal/tlaplus/protocol7/Protocol7_origin_unsafe.cfg",
+    "formal/tlaplus/protocol7/Protocol7_report_unsafe.cfg",
+    "formal/tlaplus/protocol7/Protocol7_rollback_unsafe.cfg",
+    "node/src/rust/api/deploy_grpc_service_v1.rs",
+    "node/src/rust/api/web_api.rs",
+    "node/src/rust/web/block_info_enricher.rs",
+    "node/src/rust/web/block_info_enricher/canary.rs",
+    "node/src/rust/web/reporting_routes.rs",
+    "rholang/src/rust/interpreter/accounting/rev_stack/native.rs",
+    "scripts/ci/check-tla-invariants.sh"
+  ],
+  "exit_code": 4,
+  "result": {
+    "total": 4,
+    "gaps": 3,
+    "items": [
+      {
+        "path": "casper/src/rust/api/block_api.rs",
+        "status": "pending",
+        "claims": [
+          {
+            "claim_id": "CLAIM-DEPLOY-RECONCILIATION-001",
+            "status": "pending"
+          },
+          {
+            "claim_id": "CLAIM-PROTOCOL-7-STATE-READ-001",
+            "status": "discharged"
+          }
+        ]
+      },
+      {
+        "path": "casper/src/rust/casper.rs",
+        "status": "pending",
+        "claims": [
+          {
+            "claim_id": "CLAIM-CASPER-BUFFER-001",
+            "status": "none"
+          },
+          {
+            "claim_id": "CLAIM-CHAIN-QUARANTINE-LENGTH-001",
+            "status": "pending"
+          },
+          {
+            "claim_id": "CLAIM-PROTOCOL-7-ADOPTION-001",
+            "status": "discharged"
+          }
+        ]
+      },
+      {
+        "path": "casper/src/rust/util/rholang/runtime_manager.rs",
+        "status": "discharged"
+      },
+      {
+        "path": "scripts/ci/check-tla-invariants.sh",
+        "status": "pending",
+        "claims": [
+          {
+            "claim_id": "CLAIM-CASPER-NODE-OBSERVATION-001",
+            "status": "pending"
+          },
+          {
+            "claim_id": "CLAIM-CASPER-NODE-OBSERVATION-005",
+            "status": "discharged"
+          },
+          {
+            "claim_id": "CLAIM-HEARTBEAT-WAKE-REGISTRATION-001",
+            "status": "discharged"
+          }
+        ]
+      }
+    ]
+  },
+  "unresolved_claim_records_unchanged_from_base": true,
+  "baseline_gate_executed": false
+}

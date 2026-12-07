@@ -476,6 +476,9 @@ are decision-level proofs. They are not a proof of the complete executor, networ
 restoration, or bisimilarity of the implementation to a distributed model.
 
 Hosted CI and final qualification of the exact merged `ca-canary` revision remain
-separate. The repository-wide CbC launcher could not run because its pinned
-external runtime was unavailable. Direct model, proof-kernel, Rust, and local
-network results must not be presented as that missing acceptance result.
+separate. The pinned external CbC runtime is now installed. The
+[strict gate result](../cbc-evidence/runs/protocol7-execution-repairs-20261207/discharge.json)
+finds four mandatory files in the branch changes. Three retain unresolved claim
+records that are unchanged from merged canary `4ae48140c`. The gate exits with
+code 4. Direct model, proof-kernel, Rust, and local network results do not
+constitute a complete CbC discharge or independent maintainer acceptance.
