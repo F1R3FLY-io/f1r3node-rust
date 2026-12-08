@@ -22,6 +22,7 @@ ff = "0.13.1"
 getrandom = "0.2.16"
 hex = { workspace = true }
 k256 = { workspace = true }
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
 tracing = { workspace = true }
 nanorand = "0.7.0"
 num-bigint = { workspace = true }
@@ -39,6 +40,7 @@ time = { version = "0.3", features = ["macros", "parsing", "formatting"] }
 tiny-keccak = { version = "2.0", features = ["keccak"] }
 typenum = "1.17.0"
 x509-certificate = "0.23"
+zeroize = "1.8"
 yasna = { version = "0.5.2", features = ["num-bigint"] }
 eyre = { workspace = true }
 pem = "3.0"

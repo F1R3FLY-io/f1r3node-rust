@@ -1,4 +1,4 @@
-use super::backends::{aws_lc, native};
+use super::backends::{aws_lc, native, rust_crypto};
 use super::digest::Digest;
 use super::error::SuiteError;
 use super::ids::{BackendId, DigestId, SchemeId};
@@ -16,6 +16,7 @@ static SECP256K1: native::Secp256k1Scheme = native::Secp256k1Scheme;
 static BLAKE2B_256: native::Blake2b256Digest = native::Blake2b256Digest;
 static SHA_384_NATIVE: native::Sha384Digest = native::Sha384Digest;
 static ML_DSA_87_AWS_LC: aws_lc::MlDsa87Scheme = aws_lc::MlDsa87Scheme;
+static ML_DSA_87_RUST_CRYPTO: rust_crypto::MlDsa87Scheme = rust_crypto::MlDsa87Scheme;
 static SHA_384_AWS_LC: aws_lc::Sha384Digest = aws_lc::Sha384Digest;
 
 #[derive(Debug)]
@@ -48,7 +49,7 @@ impl Backend for RustCryptoBackend {
     fn scheme(&self, id: SchemeId) -> Option<&'static dyn SignatureScheme> {
         match id {
             SchemeId::Secp256k1 => Some(&SECP256K1),
-            SchemeId::MlDsa87 => None,
+            SchemeId::MlDsa87 => Some(&ML_DSA_87_RUST_CRYPTO),
         }
     }
 
@@ -128,12 +129,14 @@ mod tests {
     }
 
     #[test]
-    fn the_rust_crypto_backend_does_not_yet_provide_ml_dsa_87() {
-        assert!(backend(BackendId::RustCrypto)
-            .scheme(SchemeId::MlDsa87)
-            .is_none());
-        assert!(backend(BackendId::AwsLc)
-            .scheme(SchemeId::MlDsa87)
-            .is_some());
+    fn every_backend_provides_every_scheme() {
+        for id in [BackendId::AwsLc, BackendId::RustCrypto] {
+            for scheme in [SchemeId::Secp256k1, SchemeId::MlDsa87] {
+                let found = backend(id)
+                    .scheme(scheme)
+                    .expect("every backend provides every scheme");
+                assert_eq!(found.id(), scheme);
+            }
+        }
     }
 }

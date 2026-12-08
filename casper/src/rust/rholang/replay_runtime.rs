@@ -91,7 +91,14 @@ impl ReplayRuntimeOps {
         block_data: &BlockData,
         invalid_blocks: Option<HashMap<BlockHash, Validator>>,
         is_genesis: bool, //FIXME have a better way of knowing this. Pass the replayDeploy function maybe? - OLD
-    ) -> Result<(Blake2b256Hash, Vec<NumberChannelsEndVal>, Vec<[u8; 32]>), CasperError> {
+    ) -> Result<
+        (
+            Blake2b256Hash,
+            Vec<NumberChannelsEndVal>,
+            Vec<crypto::rust::suite::value::DigestValue>,
+        ),
+        CasperError,
+    > {
         let invalid_blocks = invalid_blocks.unwrap_or_default();
         if tracing::enabled!(target: "f1r3fly.casper.invalid_blocks", tracing::Level::DEBUG) {
             let entries: Vec<String> = invalid_blocks
@@ -148,7 +155,14 @@ impl ReplayRuntimeOps {
         system_deploys: Vec<ProcessedSystemDeploy>,
         with_cost_accounting: bool,
         block_data: &BlockData,
-    ) -> Result<(Blake2b256Hash, Vec<NumberChannelsEndVal>, Vec<[u8; 32]>), CasperError> {
+    ) -> Result<
+        (
+            Blake2b256Hash,
+            Vec<NumberChannelsEndVal>,
+            Vec<crypto::rust::suite::value::DigestValue>,
+        ),
+        CasperError,
+    > {
         tracing::debug!(target: "f1r3fly.casper.replay_rho_runtime", start_hash = %hex::encode(&start_hash[..8.min(start_hash.len())]), n_user = terms.len(), n_system = system_deploys.len(), "replay.replay_deploys ENTER (reset to pre-state, then replay deploys vs recorded COMMs)");
         metrics::histogram!(BLOCK_REPLAY_PHASE_USER_DEPLOYS_WORK_METRIC, "source" => CASPER_METRICS_SOURCE)
             .record(terms.len() as f64);
@@ -170,7 +184,7 @@ impl ReplayRuntimeOps {
         // all system-deploy leaves.  See `proto_util::hash_block` and
         // the plan at `/Users/stay/.claude/plans/https-github-com-f1r3fly-io-publications-tidy-honey.md`
         // for the recipe.
-        let mut block_hash_leaves: Vec<[u8; 32]> =
+        let mut block_hash_leaves: Vec<crypto::rust::suite::value::DigestValue> =
             Vec::with_capacity(terms.len() + system_deploys.len());
 
         // Time user deploys phase

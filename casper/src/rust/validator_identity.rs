@@ -68,7 +68,7 @@ impl ValidatorIdentity {
     pub fn sign_block_with_leaves(
         &self,
         block: &BlockMessage,
-        leaves: &[[u8; 32]],
+        leaves: &[crypto::rust::suite::value::DigestValue],
     ) -> BlockMessage {
         let mut new_block = block.clone();
         new_block.sig_algorithm = self.signature_algorithm.clone();

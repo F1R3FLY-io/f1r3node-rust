@@ -309,15 +309,17 @@ mod tests {
     }
 
     #[test]
-    fn a_suite_is_refused_on_a_backend_that_lacks_one_of_its_schemes() {
-        assert_eq!(
-            SuiteCrypto::new(SuiteId::Pq1, BackendId::RustCrypto).unwrap_err(),
-            SuiteError::SchemeUnavailable {
-                backend: BackendId::RustCrypto,
-                scheme: SchemeId::MlDsa87,
+    fn every_suite_is_available_on_every_backend() {
+        for suite in [
+            SuiteId::Classical1,
+            SuiteId::Pq1,
+            SuiteId::Cnsa2V1,
+            SuiteId::Hybrid1,
+        ] {
+            for backend in [BackendId::AwsLc, BackendId::RustCrypto] {
+                assert!(SuiteCrypto::new(suite, backend).is_ok());
             }
-        );
-        assert!(SuiteCrypto::new(SuiteId::Classical1, BackendId::RustCrypto).is_ok());
+        }
     }
 
     #[test]

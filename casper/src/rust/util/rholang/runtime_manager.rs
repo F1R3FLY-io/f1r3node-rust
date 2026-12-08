@@ -871,7 +871,7 @@ impl RuntimeManager {
             // first, then system deploys).  Fed to
             // `proto_util::hash_block_with_leaves` by the propose path
             // to skip re-hashing the body at package time.
-            Vec<[u8; 32]>,
+            Vec<crypto::rust::suite::value::DigestValue>,
         ),
         CasperError,
     > {
@@ -979,7 +979,7 @@ impl RuntimeManager {
         // from the processed deploys after the propose loop; cheaper than
         // rehashing from the body at package time, and keeps the Merkle
         // hash recipe owned by `proto_util`.
-        let mut block_hash_leaves: Vec<[u8; 32]> =
+        let mut block_hash_leaves: Vec<crypto::rust::suite::value::DigestValue> =
             Vec::with_capacity(usr_processed.len() + sys_processed.len());
         for pd in &usr_processed {
             block_hash_leaves.push(crate::rust::util::proto_util::hash_processed_deploy_leaf(

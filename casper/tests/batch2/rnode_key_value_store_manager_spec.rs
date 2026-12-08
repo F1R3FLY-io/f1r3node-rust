@@ -1,6 +1,6 @@
 use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
 use casper::rust::storage::rnode_key_value_store_manager::new_key_value_store_manager;
-use models::rust::block_hash::{BlockHashSerde, LENGTH};
+use models::rust::block_hash::{length, BlockHashSerde};
 use prost::bytes::Bytes;
 use tempfile::TempDir;
 
@@ -18,8 +18,8 @@ async fn rnode_store_manager_initializes_block_dag_storage_on_fresh_lmdb_dir() {
     let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None);
     let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
 
-    let block_hash = Bytes::from(vec![1; LENGTH]);
-    let floor_hash = Bytes::from(vec![2; LENGTH]);
+    let block_hash = Bytes::from(vec![1; length()]);
+    let floor_hash = Bytes::from(vec![2; length()]);
 
     dag_storage
         .floor_index_for_tests()
@@ -46,8 +46,8 @@ async fn rnode_store_manager_frontier_index_round_trips() {
     let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None);
     let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
 
-    let block_hash = Bytes::from(vec![7; LENGTH]);
-    let frontier_hash = Bytes::from(vec![9; LENGTH]);
+    let block_hash = Bytes::from(vec![7; length()]);
+    let frontier_hash = Bytes::from(vec![9; length()]);
 
     dag_storage
         .frontier_index_for_tests()
