@@ -3,9 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use casper::rust::block_status::ValidBlock;
-use casper::rust::blocks::proposer::propose_result::{
-    CheckProposeConstraintsFailure, ProposeFailure, ProposeStatus,
-};
+use casper::rust::blocks::proposer::propose_result::NotReadyReason;
 use casper::rust::blocks::proposer::proposer::{new_proposer, ProposeReturnType};
 use casper::rust::signing_record::SigningRecord;
 use crypto::rust::public_key::PublicKey;
@@ -158,10 +156,8 @@ async fn a_restored_validator_behind_the_network_tip_does_not_propose_until_it_c
     }
     assert!(
         matches!(
-            outcome.propose_result.propose_status,
-            ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
-                CheckProposeConstraintsFailure::BehindNetwork { local_tip, .. }
-            )) if local_tip == restored_tip
+            outcome.propose_result.not_ready_reason(),
+            Some(NotReadyReason::BehindNetwork { local_tip, .. }) if local_tip == restored_tip
         ),
         "the proposal is held as behind the network, got {}",
         outcome.propose_result.propose_status

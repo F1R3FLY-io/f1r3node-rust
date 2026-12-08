@@ -356,17 +356,10 @@ async fn proposer_should_reject_to_propose_if_its_history_is_incomplete() {
                 propose_result_to_send: _,
                 block_message_opt,
             }) => {
-                use casper::rust::blocks::proposer::propose_result::{
-                    CheckProposeConstraintsFailure, ProposeFailure, ProposeStatus,
-                };
+                use casper::rust::blocks::proposer::propose_result::NotReadyReason;
 
                 assert!(
-                    matches!(
-                        propose_result.propose_status,
-                        ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
-                            CheckProposeConstraintsFailure::HistoryIncomplete
-                        ))
-                    ),
+                    propose_result.not_ready_reason() == Some(NotReadyReason::HistoryIncomplete),
                     "a node that cannot build a snapshot must decline to propose, not error; \
                      got {:?}",
                     propose_result.propose_status

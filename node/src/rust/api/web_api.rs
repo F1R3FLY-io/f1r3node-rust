@@ -10,6 +10,7 @@ use casper::rust::api::block_api::{
 };
 use casper::rust::api::block_report_api::BlockReportAPI;
 use casper::rust::engine::engine_cell::EngineCell;
+use casper::rust::state::instances::ProposerState;
 use casper::rust::ProposeFunction;
 use comm::rust::discovery::node_discovery::NodeDiscovery;
 use comm::rust::rp::connect::ConnectionsCell;
@@ -293,6 +294,7 @@ pub struct WebApiImpl {
     epoch_length: i32,
     quarantine_length: i32,
     is_ready: Arc<AtomicBool>,
+    proposer_state_ref_opt: Option<Arc<tokio::sync::RwLock<ProposerState>>>,
 }
 
 impl WebApiImpl {
@@ -317,6 +319,7 @@ impl WebApiImpl {
         epoch_length: i32,
         quarantine_length: i32,
         is_ready: Arc<AtomicBool>,
+        proposer_state_ref_opt: Option<Arc<tokio::sync::RwLock<ProposerState>>>,
     ) -> Self {
         Self {
             api_max_blocks_limit,
@@ -339,6 +342,7 @@ impl WebApiImpl {
             epoch_length,
             quarantine_length,
             is_ready,
+            proposer_state_ref_opt,
         }
     }
     /// Resolve a block hash to query against. If provided, use it; otherwise use LFB.
@@ -502,6 +506,20 @@ impl WebApi for WebApiImpl {
             0
         };
         let pacing = DeployPacing::read(&self.engine_cell).await?;
+        let propose_readiness = match &self.proposer_state_ref_opt {
+            Some(state) => state
+                .read()
+                .await
+                .latest_propose_result
+                .as_ref()
+                .map(|(result, _)| {
+                    result
+                        .not_ready_reason()
+                        .map_or("ready", |reason| reason.as_str())
+                        .to_string()
+                }),
+            None => None,
+        };
 
         Ok(ApiStatus {
             version: VersionInfo {
@@ -529,6 +547,7 @@ impl WebApi for WebApiImpl {
             max_user_deploys_per_block: pacing.map(|p| p.max_user_deploys_per_block),
             max_parent_depth: pacing.map(|p| p.max_parent_depth),
             max_phlo_limit: pacing.map(|p| p.max_phlo_limit),
+            propose_readiness,
         })
     }
 
@@ -1579,6 +1598,12 @@ pub struct ApiStatus {
     /// Largest phlo limit a deploy may declare. `null` until casper is up.
     #[serde(rename = "maxPhloLimit")]
     pub max_phlo_limit: Option<i64>,
+    /// Whether this node's last proposal attempt was free to sign: `ready`,
+    /// or why it was held: `history_incomplete`, `behind_network`,
+    /// `own_block_pending`, `foreign_signer`. `null` on a node without a
+    /// proposer and before its first attempt.
+    #[serde(rename = "proposeReadiness")]
+    pub propose_readiness: Option<String>,
 }
 
 /// The chain values a deploy client needs to pace and window its deploys,

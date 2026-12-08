@@ -47,7 +47,7 @@ fn behind_network(
     snapshot: &CasperSnapshot,
     signed_heights: &[(Validator, i64)],
     own: &Validator,
-) -> Option<CheckProposeConstraintsFailure> {
+) -> Option<NotReadyReason> {
     let max_parent_depth = snapshot.on_chain_state.shard_conf.max_parent_depth;
     if max_parent_depth == i32::MAX {
         return None;
@@ -84,7 +84,7 @@ fn behind_network(
             true,
         ) {
             return (height > local_tip + i64::from(max_parent_depth)).then_some(
-                CheckProposeConstraintsFailure::BehindNetwork {
+                NotReadyReason::BehindNetwork {
                     local_tip,
                     network_height: height,
                 },
@@ -340,6 +340,24 @@ where
         Ok(None)
     }
 
+    /// Why this node may not sign from `casper_snapshot`, or `None` when it
+    /// may. A snapshot that cannot be built is the remaining reason,
+    /// `HistoryIncomplete`, decided where the snapshot is taken.
+    async fn readiness(
+        &self,
+        casper_snapshot: &CasperSnapshot,
+        casper: &Arc<dyn Casper + Send + Sync + 'static>,
+    ) -> Result<Option<NotReadyReason>, CasperError> {
+        if let Some(reason) = self.signing_record_hold(casper_snapshot, casper).await? {
+            return Ok(Some(reason));
+        }
+        Ok(behind_network(
+            casper_snapshot,
+            &casper.signed_heights(),
+            &self.validator.public_key.bytes,
+        ))
+    }
+
     // This is the whole logic of propose
     async fn do_propose(
         &mut self,
@@ -347,7 +365,7 @@ where
         casper: Arc<dyn Casper + Send + Sync + 'static>,
         empty_blocks: EmptyBlocks,
     ) -> Result<(ProposeResult, Option<BlockMessage>), CasperError> {
-        if let Some(reason) = self.signing_record_hold(casper_snapshot, &casper).await? {
+        if let Some(reason) = self.readiness(casper_snapshot, &casper).await? {
             return Ok((
                 ProposeResult::failure(ProposeFailure::CheckConstraintsFailure(
                     CheckProposeConstraintsFailure::NotReady(reason),
@@ -358,9 +376,7 @@ where
 
         // check if node is allowed to propose a block
         let step_start = std::time::Instant::now();
-        let constraint_check = self
-            .check_propose_constraints(casper_snapshot, &casper.signed_heights())
-            .await?;
+        let constraint_check = self.check_propose_constraints(casper_snapshot).await?;
         let constraints_ms = step_start.elapsed().as_millis();
 
         // The height constraint must not gate the recovery lane it exists to
@@ -505,7 +521,6 @@ where
     pub async fn check_propose_constraints(
         &mut self,
         casper_snapshot: &CasperSnapshot,
-        signed_heights: &[(Validator, i64)],
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
         match self
             .active_validator_checker
@@ -515,13 +530,6 @@ where
                 Ok(CheckProposeConstraintsResult::not_bonded())
             }
             _ => {
-                if let Some(behind) = behind_network(
-                    casper_snapshot,
-                    signed_heights,
-                    &self.validator.public_key.bytes,
-                ) {
-                    return Ok(CheckProposeConstraintsResult::Failure(behind));
-                }
                 // Run both async checks in parallel
                 let (stake_result, height_result) = tokio::join!(
                     self.stake_checker.check_enough_base_stake(casper_snapshot),
@@ -588,7 +596,7 @@ where
                     PrettyPrinter::build_string_bytes(&missing)
                 );
                 let result = ProposeResult::failure(ProposeFailure::CheckConstraintsFailure(
-                    CheckProposeConstraintsFailure::HistoryIncomplete,
+                    CheckProposeConstraintsFailure::NotReady(NotReadyReason::HistoryIncomplete),
                 ));
                 return Ok(ProposeReturnType {
                     propose_result_to_send: ProposerResult::failure(

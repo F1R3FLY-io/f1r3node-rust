@@ -992,6 +992,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
 
     // Clone proposer_state_ref_opt before passing to api_servers since we'll use it later for admin_web_api and return value
     let proposer_state_ref_opt_for_admin_web_api = proposer_state_ref_opt.clone();
+    let proposer_state_ref_opt_for_web_api = proposer_state_ref_opt.clone();
     let proposer_state_ref_opt_for_return = proposer_state_ref_opt.clone();
 
     let api_servers = APIServers::build(
@@ -1156,6 +1157,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             conf.casper.genesis_block_data.epoch_length,
             conf.casper.genesis_block_data.quarantine_length,
             is_ready.clone(),
+            proposer_state_ref_opt_for_web_api,
         )
     };
 

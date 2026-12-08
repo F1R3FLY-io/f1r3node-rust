@@ -1210,6 +1210,7 @@ mod router_tests {
                 max_user_deploys_per_block: Some(4),
                 max_parent_depth: Some(25),
                 max_phlo_limit: Some(20_000_000),
+                propose_readiness: None,
             })
         }
 

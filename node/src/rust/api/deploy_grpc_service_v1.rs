@@ -1613,6 +1613,7 @@ pub(super) mod tests {
                 100,
                 50,
                 service.is_ready.clone(),
+                None,
             );
             let events = F1r3flyEvents::new();
             let app = WebApiRoutes::create_router().with_state(AppState::new(
