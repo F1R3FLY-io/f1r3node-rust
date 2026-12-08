@@ -194,22 +194,10 @@ impl Validate {
             })
             .collect();
 
-        let log_msg = match signatures.is_empty() {
-            true => "ApprovedBlock is self-signed by ceremony master.".to_string(),
-            false => {
-                let sigs_str = signatures
-                    .iter()
-                    .map(|pk| {
-                        let hex_str = hex::encode(pk);
-                        format!("<{}...>", &hex_str[..10])
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("ApprovedBlock is signed by: {}", sigs_str)
-            }
-        };
-
-        tracing::info!("{}", log_msg);
+        tracing::info!(
+            "{}",
+            Self::approved_block_signers(approved_block, &signatures)
+        );
         let enough_sigs = signatures.len() >= required_signatures as usize;
 
         if !enough_sigs {
@@ -219,6 +207,22 @@ impl Validate {
         }
 
         enough_sigs
+    }
+
+    fn approved_block_signers(approved_block: &ApprovedBlock, signers: &HashSet<Bytes>) -> String {
+        if signers.is_empty() {
+            return format!(
+                "ApprovedBlock {} at height {} carries no signatures.",
+                PrettyPrinter::build_string_bytes(&approved_block.candidate.block.block_hash),
+                approved_block.candidate.block.body.state.block_number
+            );
+        }
+        let signers = signers
+            .iter()
+            .map(|pk| format!("<{}...>", &hex::encode(pk)[..10]))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("ApprovedBlock is signed by: {}", signers)
     }
 
     pub fn block_signature(b: &BlockMessage) -> bool {
@@ -2164,6 +2168,20 @@ mod previous_hash_rule_tests {
         block.block_hash = proto_util::hash_block(&block);
         assert!(Validate::approved_block(&approved(block.clone())));
         assert!(ensure_compatible_approved_block(&approved(block)).is_ok());
+    }
+
+    #[test]
+    fn an_approved_block_without_signatures_is_described_as_unsigned() {
+        let mut block = get_random_block_default();
+        block.body.state.block_number = 42;
+
+        assert_eq!(
+            Validate::approved_block_signers(&approved(block.clone()), &HashSet::new()),
+            format!(
+                "ApprovedBlock {} at height 42 carries no signatures.",
+                PrettyPrinter::build_string_bytes(&block.block_hash)
+            )
+        );
     }
 }
 

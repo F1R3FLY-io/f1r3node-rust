@@ -719,15 +719,30 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             Ok(())
         }
 
-        // TODO: Scala resolve validation of approved block - we should be sure that bootstrap is not lying
-        // Might be Validate.approvedBlock is enough but have to check
+        // The bootstrap, whose node id the TLS connection proves, is the trust
+        // root for the starting state: a post-genesis approved block carries
+        // no validator signatures, and the download is checked only against
+        // that block's hash chain and post-state root.
         let validate_ok = Validate::approved_block(&approved_block);
         let is_valid = sender_is_bootstrap && shard_name_is_valid && validate_ok;
 
         if is_valid {
             tracing::info!("Received approved block from bootstrap node.");
         } else {
-            tracing::info!("Invalid LastFinalizedBlock received; refusing to add.");
+            let reasons: Vec<&str> = [
+                (!sender_is_bootstrap).then_some("the sender is not the configured bootstrap"),
+                (!shard_name_is_valid).then_some("it is in another shard"),
+                (!validate_ok).then_some("its hash or signatures are invalid"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            tracing::info!(
+                "Refusing approved block {} from {}: {}.",
+                PrettyPrinter::build_string_bytes(&approved_block.candidate.block.block_hash),
+                sender,
+                reasons.join("; ")
+            );
         }
 
         if !shard_name_is_valid {

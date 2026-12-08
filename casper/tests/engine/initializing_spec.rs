@@ -1075,6 +1075,43 @@ fn stranger() -> comm::rust::peer_node::PeerNode {
     }
 }
 
+#[tokio::test]
+async fn an_approved_block_from_a_peer_that_is_not_the_bootstrap_is_refused() {
+    use casper::rust::engine::engine::Engine;
+    use shared::rust::tracing_init::EventCapture;
+
+    let capture = EventCapture::new();
+    let _guard = capture.install();
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    let the_init = Arc::new(|| {
+        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+    });
+    let initializing = create_initializing_engine(&fixture, the_init, Arc::new(EngineCell::init()))
+        .await
+        .expect("Failed to create Initializing engine");
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        initializing.handle(
+            stranger(),
+            CasperMessage::ApprovedBlock(signed_approved_block(&fixture)),
+        ),
+    )
+    .await
+    .expect("a refused approved block returns at once")
+    .expect("ApprovedBlock handling");
+
+    assert_eq!(capture.with_message("Restoring approved state"), vec![]);
+    assert_eq!(
+        capture
+            .with_message("the sender is not the configured bootstrap")
+            .len(),
+        1
+    );
+    InitializingSpec::after_each(&fixture);
+}
+
 async fn start_restore(
     fixture: &TestFixture,
     engine_cell: &Arc<EngineCell>,

@@ -33,6 +33,22 @@ from that peer's `GET /api/status`, whose `address` field is exactly this URL.
 handshake, so it must be an address they can actually reach. Getting this wrong
 is the usual cause of a node that connects out but never receives anything.
 
+## What a joiner trusts
+
+The bootstrap is the trust root of a joiner. The joiner accepts its starting
+block only from the node that `--bootstrap` names, over a connection whose TLS
+certificate proves that node id. It refuses a starting block from any other
+peer.
+
+The joiner does not check the starting block against the shard's validators.
+The block carries no validator signatures. The joiner checks the blocks below
+it against its hash chain and the imported state against its post-state root,
+so the download is exactly what the bootstrap chose. A bootstrap that lies can
+give a joiner a false history.
+
+Use a bootstrap that you or the shard's operators run, and get its node id from
+a source that you trust.
+
 ## Starting a joiner
 
 `docker/observer.yml` and `docker/validator4.yml` are working examples against
