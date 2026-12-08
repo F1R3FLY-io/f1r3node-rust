@@ -798,11 +798,7 @@ pub(crate) async fn compute_snapshot(
     }
     let last_finalized_block = dag.last_finalized_block();
     record_dag_cardinality_metrics(&dag);
-    let chain_id = this.block_dag_storage.genesis_hash()?.ok_or_else(|| {
-        CasperError::RuntimeError(
-            "the genesis hash is unknown, so the node's chain identity is unknown".to_string(),
-        )
-    })?;
+    let chain_id = chain_id(this)?;
 
     let mut snapshot = CasperSnapshot {
         chain_id,
@@ -897,6 +893,14 @@ pub(crate) async fn estimator(
         let unique_hashes: HashSet<BlockHash> = valid_latest.values().cloned().collect();
         Ok(unique_hashes.into_iter().collect())
     }
+}
+
+pub(crate) fn chain_id(this: &MultiParentCasperImpl) -> Result<BlockHash, CasperError> {
+    this.block_dag_storage.genesis_hash()?.ok_or_else(|| {
+        CasperError::RuntimeError(
+            "the genesis hash is unknown, so the node's chain identity is unknown".to_string(),
+        )
+    })
 }
 
 pub(crate) async fn get_on_chain_state(

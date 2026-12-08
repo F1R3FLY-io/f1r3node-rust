@@ -28,6 +28,7 @@ use shared::rust::token_amount::TokenAmount;
 
 use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
+use crate::rust::blocks::ingest::ingest_step::IngestStep;
 use crate::rust::engine::multi_parent_casper::{FinalizedBondCache, MultiParentCasperImpl};
 use crate::rust::errors::CasperError;
 use crate::rust::estimator::Estimator;
@@ -140,9 +141,30 @@ impl Display for DeployError {
     }
 }
 
+pub struct IncomingValidation {
+    pub dag: KeyValueDagRepresentation,
+    pub verdict: Result<crate::rust::ValidBlockProcessing, CasperError>,
+}
+
 #[async_trait]
 pub trait Casper {
     async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError>;
+
+    async fn validate_incoming(
+        &self,
+        block: &BlockMessage,
+    ) -> Result<IncomingValidation, CasperError> {
+        let mut snapshot = IngestStep::ValidationSetup
+            .time_async(self.get_snapshot())
+            .await?;
+        let verdict = IngestStep::Validation
+            .time_async(self.validate(block, &mut snapshot))
+            .await;
+        Ok(IncomingValidation {
+            dag: snapshot.dag,
+            verdict,
+        })
+    }
 
     /// Ask peers for one named block, honoring `BlockNotHeld`'s contract
     /// ("naming the missing block lets the caller fetch it and retry").
@@ -534,8 +556,7 @@ pub async fn hash_set_casper(
 
 /**
  * Casper snapshot is a state that is changing in discrete manner with each new block added.
- * This class represents full information about the state. It is required for creating new blocks
- * as well as for validating blocks.
+ * It captures the state used to create a local block.
  */
 #[derive(Clone)]
 pub struct CasperSnapshot {
@@ -570,6 +591,23 @@ pub struct CasperSnapshot {
     /// The genesis block hash: the chain every block of this node's shard
     /// names in its header.
     pub chain_id: BlockHash,
+}
+
+pub trait BlockValidationContext: Send + Sync {
+    fn dag(&self) -> &KeyValueDagRepresentation;
+    fn chain_id(&self) -> &BlockHash;
+    fn last_finalized_block(&self) -> &BlockHash;
+    fn shard_conf(&self) -> &CasperShardConf;
+}
+
+impl BlockValidationContext for CasperSnapshot {
+    fn dag(&self) -> &KeyValueDagRepresentation { &self.dag }
+
+    fn chain_id(&self) -> &BlockHash { &self.chain_id }
+
+    fn last_finalized_block(&self) -> &BlockHash { &self.last_finalized_block }
+
+    fn shard_conf(&self) -> &CasperShardConf { &self.on_chain_state.shard_conf }
 }
 
 impl CasperSnapshot {

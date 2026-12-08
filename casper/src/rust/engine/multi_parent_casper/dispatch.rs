@@ -26,8 +26,9 @@ use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporter;
 
 use super::types::MultiParentCasperImpl;
 use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
+use crate::rust::blocks::ingest::ingest_step::IngestStep;
 use crate::rust::casper::{
-    Casper, CasperShardConf, CasperSnapshot, DeployError, MultiParentCasper,
+    Casper, CasperShardConf, CasperSnapshot, DeployError, IncomingValidation, MultiParentCasper,
 };
 use crate::rust::errors::CasperError;
 use crate::rust::safety::initial_fault;
@@ -42,6 +43,26 @@ impl Casper for MultiParentCasperImpl {
 
     async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
         super::snapshot::compute_snapshot(self).await
+    }
+
+    #[tracing::instrument(level = "info", skip(self, block), fields(block_hash = %PrettyPrinter::build_string_bytes(&block.block_hash)))]
+    async fn validate_incoming(
+        &self,
+        block: &BlockMessage,
+    ) -> Result<IncomingValidation, CasperError> {
+        let mut context = IngestStep::ValidationSetup
+            .time(|| super::validation_dispatcher::incoming_context(self))?;
+        let verdict = IngestStep::Validation
+            .time_async(super::validation_dispatcher::dispatch_validate(
+                self,
+                block,
+                &mut context,
+            ))
+            .await;
+        Ok(IncomingValidation {
+            dag: context.dag,
+            verdict,
+        })
     }
 
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
