@@ -311,7 +311,7 @@ async fn bond_status_should_return_true_for_newly_bonded_validator() {
     assert!(rejected.to_string().contains("validator is not bonded"));
     assert!(!nodes[3].deploy_storage.contains_sig(&deploy.sig).unwrap());
 
-    for round in 0..8 {
+    for round in 0..12 {
         let filler =
             construct_deploy::basic_deploy_data(2000 + round, None, Some(shard_id.clone()))
                 .unwrap();

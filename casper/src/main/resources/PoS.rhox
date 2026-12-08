@@ -19,6 +19,7 @@ Life cycle in POS
 POS internal state:
 "allBonds"        : Map[Validator, bonds],
 "activeValidators": Set[Validator],
+"nextActiveValidators": Set[Validator],
 "withdrawers"     : Map[Validator, (bonds, quantinue)],
 "committedRewards" : Map[Validator, rewards],
 "pendingWithdrawers": Map[Validator, quantinue]
@@ -45,10 +46,11 @@ User transfer the bonding amount directly to posVault. `allBonds` would update w
 
 1. Calculate all the validator current epoch rewards based on active validator bonding proportion
 2. Accumulate `committedRewards` with the result of step 1
-3. Update `withdrawers` according to `allBonds` and `pendingWithdrawers` when pendingWithdrawers is not empty, remove the validator in `allBonds`
+3. Move each validator in `pendingWithdrawers` to `withdrawers` and remove it from `allBonds`, except one in
+   `nextActiveValidators`: it validates the epoch starting now, so it stays bonded and its quarantine moves one epoch later
 4. When the block number reaches the quantinue of `withdrawers` , transfer the corresponding bonds+ rewards to the corresponding validator from posVault.
-5. update `pendingWithdrawers` to empty Map {}.
-6. Pick new `activeValidators`
+5. `nextActiveValidators` becomes `activeValidators`
+6. Pick new `nextActiveValidators` from `allBonds`, leaving out `pendingWithdrawers`
 
 
 ## Slashing
@@ -181,6 +183,8 @@ in {
                 "allBonds"        : $$initialBonds$$,
                 // Set[PublicKey]     - the active validators
                 "activeValidators": initialActive,
+                // Set[PublicKey]     - the validators picked to be active in the next epoch
+                "nextActiveValidators": initialActive,
                 // Map[PublicKey, (Int, Int)] - The validators who issued a withdraw request , finished validating jobs and not active.
                 //                              When the validator reachs the quantinue length, it would be removed in the map and
                 //                              pos would transfer back all the original bond and rewards back to validator vault.
@@ -269,6 +273,11 @@ in {
                 }
               } |
               // Peeks at active validator list.
+              contract PoS(@"getNextActiveValidators", returnCh) = {
+                for (@state <<- stateCh) {
+                  returnCh!(state.get("nextActiveValidators"))
+                }
+              } |
               contract PoS(@"getActiveValidators", returnCh) = {
                 for (@state <<- stateCh) {
                   returnCh!(state.get("activeValidators"))
@@ -537,6 +546,7 @@ in {
                                                       .set("allBonds", bonds)
                                                       .set("withdrawers", withdrawers)
                                                       .set("activeValidators", state.get("activeValidators").delete(validator))
+                                                      .set("nextActiveValidators", state.get("nextActiveValidators").delete(validator))
                                                       .set("committedRewards", state.get("committedRewards").delete(validator)),
                                                     (true, Nil))
                                                   }
@@ -579,7 +589,8 @@ in {
                               new payWithdrawer, removeQuarantinedWithdrawers,
                                   stateProcessCh, paymentDoneCh,
                                   accDepositsDoneCh, commitRewardsCh,
-                                  newValidatorsCh, removeQuarantinedCh, currentEpochRewardCh,
+                                  newValidatorsCh, staysBonded, stayingBondsCh,
+                                  removeQuarantinedCh, currentEpochRewardCh,
                                   commitCurrentEpochRewards, updatedRewardsCh, movePendingWithdrawCh, movePendingWithdrawer
                               in {
                                 PoS!("getCurrentEpochRewards", * currentEpochRewardCh) |
@@ -599,10 +610,20 @@ in {
                                         // 5. update `pendingWithdrawers` to empty Map {}.
                                         removeQuarantinedWithdrawers!(blockNumber, newMovedPendingState, *removeQuarantinedCh) |
                                         for (@newRemovedQuantinueState <- removeQuarantinedCh) {
-                                          // 6. Pick new `activeValidators`
-                                          pickActiveValidators!(newMovedPendingState.get("allBonds").toList(), *newValidatorsCh) |
-                                          for (@newValidators <- newValidatorsCh) {
-                                            stateUpdateCh!(newRemovedQuantinueState.set("activeValidators", newValidators), (true, Nil))
+                                          // 6. The validators picked at the previous epoch change become
+                                          //    active, and the validators for the next epoch are picked
+                                          //    from the bonds of those not withdrawing.
+                                          @ListOps!("filter", newMovedPendingState.get("allBonds").toList(), *staysBonded, *stayingBondsCh) |
+                                          contract staysBonded(@(pk, _), resultCh) = {
+                                            resultCh!(not newMovedPendingState.get("pendingWithdrawers").contains(pk))
+                                          } |
+                                          for (@stayingBonds <- stayingBondsCh) {
+                                            pickActiveValidators!(stayingBonds, *newValidatorsCh) |
+                                            for (@newValidators <- newValidatorsCh) {
+                                              stateUpdateCh!(newRemovedQuantinueState
+                                                .set("activeValidators", newRemovedQuantinueState.get("nextActiveValidators"))
+                                                .set("nextActiveValidators", newValidators), (true, Nil))
+                                            }
                                           }
                                         }
                                       }
@@ -633,12 +654,21 @@ in {
                                 contract movePendingWithdrawer(@state, returnCh) = {
                                   new movePending in {
                                     @ListOps!("fold", state.get("pendingWithdrawers").toList(), state, *movePending, *returnCh) |
+                                    // A withdrawer picked at the previous epoch change validates
+                                    // the epoch starting now, so it keeps its bond for that epoch
+                                    // and its quarantine starts one epoch later.
                                     contract movePending(@(pk, quantine), @updatedState, resultCh) = {
-                                      resultCh!(updatedState
-                                                .set("withdrawers", updatedState.get("withdrawers").set(pk, (updatedState.get("allBonds").get(pk), quantine)))
-                                                .set("allBonds", updatedState.get("allBonds").delete(pk))
-                                                .set("pendingWithdrawers", updatedState.get("pendingWithdrawers").delete(pk))
-                                                )
+                                      if (updatedState.get("nextActiveValidators").contains(pk)) {
+                                        resultCh!(updatedState
+                                                  .set("pendingWithdrawers", updatedState.get("pendingWithdrawers").set(pk, quantine + $$epochLength$$))
+                                                  )
+                                      } else {
+                                        resultCh!(updatedState
+                                                  .set("withdrawers", updatedState.get("withdrawers").set(pk, (updatedState.get("allBonds").get(pk), quantine)))
+                                                  .set("allBonds", updatedState.get("allBonds").delete(pk))
+                                                  .set("pendingWithdrawers", updatedState.get("pendingWithdrawers").delete(pk))
+                                                  )
+                                      }
                                     }
                                   }
                                 } |

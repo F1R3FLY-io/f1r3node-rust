@@ -130,7 +130,8 @@ async fn multi_parent_casper_should_allow_uint256_bonding() {
 /// exposes, `= floor_committee(floor_state) = compute_bonds ∩ getActiveValidators`)
 /// must include the newly bonded validator. The bond reaches `allBonds`
 /// immediately, but `activeValidators` is only refreshed by the epoch-boundary
-/// close-block; if that refresh is lost to merge adjudication of sibling
+/// close-block, which activates the validators picked at the boundary before
+/// it; if that refresh is lost to merge adjudication of sibling
 /// close-block state, the new validator never enters the committee and never
 /// appears in the LFB `bonds` map, no matter how many epoch boundaries pass.
 ///
@@ -142,7 +143,7 @@ async fn multi_parent_casper_should_allow_uint256_bonding() {
 async fn a_new_bond_enters_the_lfb_committee_after_an_epoch_boundary() {
     const EPOCH_LENGTH: i32 = 4;
     const MERGE_ROUNDS: i32 = 3;
-    const TAIL_ROUNDS: i32 = 4;
+    const TAIL_ROUNDS: i32 = 8;
     const SIBLING_DEPLOY_BASE: i32 = 100;
     const TAIL_DEPLOY_BASE: i32 = 300;
 

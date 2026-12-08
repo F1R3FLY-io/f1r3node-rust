@@ -115,14 +115,17 @@ wraps it. Three things decide whether it works:
    `systemDeployError: "Deploy payment failed: Insufficient funds"`. On a
    running shard, fund it by transfer from an already-funded key; editing
    `wallets.txt` only affects a fresh genesis.
-3. **Wait for the epoch boundary.** Bonds, withdrawals and payouts apply only
-   at a boundary, set by `casper.genesis-block-data.epoch-length`. Between
-   boundaries a bond is recorded but not active, and `GET /api/bond-status/{pk}`
-   reports it as not yet bonded.
+3. **Wait for two epoch boundaries.** Bonds, withdrawals and payouts apply only
+   at a boundary, set by `casper.genesis-block-data.epoch-length`. Each
+   boundary activates the validators picked at the boundary before it and picks
+   the validators for the next epoch. A bond is picked at the first boundary
+   after it and becomes active at the second. Until then it is recorded but not
+   active, and `GET /api/bond-status/{pk}` reports it as not yet bonded.
 
-Unbonding is the mirror image: the withdrawal is recorded, the validator leaves
-the bond set at the next boundary, and stake plus accumulated rewards are paid
-out after `casper.genesis-block-data.quarantine-length`.
+Unbonding is the mirror image: the withdrawal is recorded, and the validator
+leaves the bond set at the next boundary, or at the one after if it was already
+picked for the coming epoch. Stake plus accumulated rewards are paid out
+`casper.genesis-block-data.quarantine-length` blocks after it leaves.
 
 **Only bond a validator you intend to keep running.** A bonded validator that
 does not propose is counted in consensus while contributing nothing to it.
@@ -135,6 +138,7 @@ does not propose is counted in consensus while contributing nothing to it.
 - **It fetches past its own `min_height` and keeps going.** Something is
   dragging the import window below its intended floor. Keep the logs.
 - **It reaches Running but a bonded validator never proposes.** Being bonded is
-  not enough: the validator enters the active set only at an epoch boundary.
+  not enough: the validator enters the active set at the second epoch boundary
+  after its bond.
   `/api/status` reports `isValidator: true` when the node has a configured
   validator key. This field does not report current bond status.
