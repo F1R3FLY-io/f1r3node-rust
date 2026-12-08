@@ -740,7 +740,8 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
                 setBlockData(`rho:test:block:data:set`),
                 computeHash(`rho:crypto:keccak256Hash`), hashCh, invalidBlocksSetCh,
                 setupCh, slashCh, epochCh, blockDataCh, closeCh,
-                activeValidatorsCh, finalActiveValidatorsCh, finalNextValidatorsCh, finalBondsCh
+                activeValidatorsCh, finalActiveValidatorsCh, finalNextValidatorsCh, finalBondsCh,
+                pickedNextCh, slashedNextCh
             in {
               prepareUser!("6666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666", *setupCh) |
               for (_, _, _, @userDeployerId <- setupCh) {
@@ -754,14 +755,18 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
                       for (@hash <- hashCh) {
                         setInvalidBlocks!({hash : slashedValidator}, *invalidBlocksSetCh) |
                         for (_ <- invalidBlocksSetCh) {
+                          @PoS!("getNextCommittee", *pickedNextCh) |
+                          for (@pickedNext <- pickedNextCh) {
                           @PoS!("slash", userDeployerId, hash, sysAuthToken, *slashCh) |
                           for (@(true, _) <- slashCh) {
+                            @PoS!("getNextCommittee", *slashedNextCh) |
+                            for (@slashedNext <- slashedNextCh) {
                             setBlockData!("blockNumber", epochLength * 3, *blockDataCh) |
                             for (_ <- blockDataCh) {
                               closeBlock!(*closeCh) |
                               for (@(true, _) <- closeCh) {
                                 @PoS!("getActiveValidators", *finalActiveValidatorsCh) |
-                                @PoS!("getNextActiveValidators", *finalNextValidatorsCh) |
+                                @PoS!("getNextCommittee", *finalNextValidatorsCh) |
                                 @PoS!("getBonds", *finalBondsCh) |
                                 for (@finalActiveValidators <- finalActiveValidatorsCh &
                                      @finalNextValidators   <- finalNextValidatorsCh &
@@ -769,6 +774,8 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
                                   rhoSpec!("assertMany",
                                     [
                                       (activeValidators.size() >= 2, "The test needs a slashed validator that is not the block sender"),
+                                      ((true, "==", pickedNext.contains(slashedValidator)), "The test needs a slashed validator picked for the next epoch"),
+                                      ((pickedNext, "==", slashedNext), "A slash leaves the picked committee unchanged until the epoch change"),
                                       ((0n, "==", finalBonds.get(slashedValidator)), "Slashed validator's bond stays 0 after the epoch change"),
                                       ((false, "==", finalActiveValidators.contains(slashedValidator)), "Slashed validator is not active after the epoch change"),
                                       ((false, "==", finalNextValidators.contains(slashedValidator)), "Slashed validator is not picked for the next epoch")
@@ -778,6 +785,8 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
                                 }
                               }
                             }
+                            }
+                          }
                           }
                         }
                       }
@@ -806,7 +815,7 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
                     closeBlock!(*closeCh) |
                     for (@(true, _) <- closeCh) {
                       @PoS!("getActiveValidators", *pickedActiveCh) |
-                      @PoS!("getNextActiveValidators", *pickedNextCh) |
+                      @PoS!("getNextCommittee", *pickedNextCh) |
                       for (@pickedActive <- pickedActiveCh &
                            @pickedNext   <- pickedNextCh) {
                         setBlockData!("blockNumber", epochLength * 11, *blockDataCh) |
@@ -818,7 +827,7 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
                               rhoSpec!("assertMany",
                                 [
                                   ((false, "==", pickedActive.contains(userPubKey)), "the new validator is not active at the first epoch change"),
-                                  ((true, "==", pickedNext.contains(userPubKey)), "the new validator is picked for the next epoch at the first epoch change"),
+                                  ((100n, "==", pickedNext.get(userPubKey)), "the new validator is picked for the next epoch with its stake at the first epoch change"),
                                   ((true, "==", finalActive.contains(userPubKey)), "the new validator is active after the second epoch change")
                                 ],
                                 *ackCh
@@ -863,7 +872,7 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
                             closeBlock!(*closeCh) |
                             for (@(true, _) <- closeCh) {
                               @PoS!("getActiveValidators", *keptActiveCh) |
-                              @PoS!("getNextActiveValidators", *keptNextCh) |
+                              @PoS!("getNextCommittee", *keptNextCh) |
                               @PoS!("getBonds", *keptBondsCh) |
                               @PoS!("getWithdrawers", *keptWithdrawersCh) |
                               for (@keptActive      <- keptActiveCh &

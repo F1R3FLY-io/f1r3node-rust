@@ -19,7 +19,8 @@ Life cycle in POS
 POS internal state:
 "allBonds"        : Map[Validator, bonds],
 "activeValidators": Set[Validator],
-"nextActiveValidators": Set[Validator],
+"currentCommittee": Map[Validator, bonds],
+"nextCommittee"   : Map[Validator, bonds],
 "withdrawers"     : Map[Validator, (bonds, quantinue)],
 "committedRewards" : Map[Validator, rewards],
 "pendingWithdrawers": Map[Validator, quantinue]
@@ -47,10 +48,12 @@ User transfer the bonding amount directly to posVault. `allBonds` would update w
 1. Calculate all the validator current epoch rewards based on active validator bonding proportion
 2. Accumulate `committedRewards` with the result of step 1
 3. Move each validator in `pendingWithdrawers` to `withdrawers` and remove it from `allBonds`, except one in
-   `nextActiveValidators`: it validates the epoch starting now, so it stays bonded and its quarantine moves one epoch later
+   `nextCommittee`: it validates the epoch starting now, so it stays bonded and its quarantine moves one epoch later
 4. When the block number reaches the quantinue of `withdrawers` , transfer the corresponding bonds+ rewards to the corresponding validator from posVault.
-5. `nextActiveValidators` becomes `activeValidators`
-6. Pick new `nextActiveValidators` from `allBonds`, leaving out `pendingWithdrawers`
+5. `nextCommittee` becomes `currentCommittee`, and its members still bonded become `activeValidators`
+6. Pick a new `nextCommittee` from `allBonds`, leaving out `pendingWithdrawers`
+
+Both committees are fixed between epoch changes: a slash removes the validator from `activeValidators` only.
 
 
 ## Slashing
@@ -81,9 +84,8 @@ new PoS,
     vaultAddressOps(`rho:vault:address`),
     systemVaultCh, listOpsCh,
     getUser,
-    pickActiveValidators,
+    pickCommittee,
     runMVar,
-    fst,
     deposit, distributeRewards,
     perActiveValidatorPosVaultsCh,
     rs(`rho:registry:insertSigned:secp256k1`),
@@ -171,9 +173,9 @@ in {
               }
             }
           } |
-          // Selects the initial active validators.
-          pickActiveValidators!($$initialBonds$$.toList(), *initialActiveCh) |
-          for (@initialActive     <- initialActiveCh;
+          // Selects the initial committee, which serves the first two epochs.
+          pickCommittee!($$initialBonds$$.toList(), *initialActiveCh) |
+          for (@initialCommittee  <- initialActiveCh;
                @(true, _) <- moveInitialBondCh) {
             new stateCh, pendingRewardsInitializedCh, rewardsInfo, calTotalActiveBonds, calTotalBonds,
                 accumulateSndNum, accumulateFstOfSndArg, accumulateItemInState in {
@@ -182,9 +184,11 @@ in {
                 // Map[PublicKey, Int] - each validator stake
                 "allBonds"        : $$initialBonds$$,
                 // Set[PublicKey]     - the active validators
-                "activeValidators": initialActive,
-                // Set[PublicKey]     - the validators picked to be active in the next epoch
-                "nextActiveValidators": initialActive,
+                "activeValidators": initialCommittee.keys(),
+                // Map[PublicKey, Int] - the committee picked for this epoch, with the stakes it was picked with
+                "currentCommittee": initialCommittee,
+                // Map[PublicKey, Int] - the committee picked for the next epoch, with the stakes it was picked with
+                "nextCommittee": initialCommittee,
                 // Map[PublicKey, (Int, Int)] - The validators who issued a withdraw request , finished validating jobs and not active.
                 //                              When the validator reachs the quantinue length, it would be removed in the map and
                 //                              pos would transfer back all the original bond and rewards back to validator vault.
@@ -273,9 +277,9 @@ in {
                 }
               } |
               // Peeks at active validator list.
-              contract PoS(@"getNextActiveValidators", returnCh) = {
+              contract PoS(@"getNextCommittee", returnCh) = {
                 for (@state <<- stateCh) {
-                  returnCh!(state.get("nextActiveValidators"))
+                  returnCh!(state.get("nextCommittee"))
                 }
               } |
               contract PoS(@"getActiveValidators", returnCh) = {
@@ -546,7 +550,6 @@ in {
                                                       .set("allBonds", bonds)
                                                       .set("withdrawers", withdrawers)
                                                       .set("activeValidators", state.get("activeValidators").delete(validator))
-                                                      .set("nextActiveValidators", state.get("nextActiveValidators").delete(validator))
                                                       .set("committedRewards", state.get("committedRewards").delete(validator)),
                                                     (true, Nil))
                                                   }
@@ -589,7 +592,7 @@ in {
                               new payWithdrawer, removeQuarantinedWithdrawers,
                                   stateProcessCh, paymentDoneCh,
                                   accDepositsDoneCh, commitRewardsCh,
-                                  newValidatorsCh, staysBonded, stayingBondsCh,
+                                  newCommitteeCh, staysBonded, stayingBondsCh, stillBonded, activatedCh,
                                   removeQuarantinedCh, currentEpochRewardCh,
                                   commitCurrentEpochRewards, updatedRewardsCh, movePendingWithdrawCh, movePendingWithdrawer
                               in {
@@ -610,19 +613,26 @@ in {
                                         // 5. update `pendingWithdrawers` to empty Map {}.
                                         removeQuarantinedWithdrawers!(blockNumber, newMovedPendingState, *removeQuarantinedCh) |
                                         for (@newRemovedQuantinueState <- removeQuarantinedCh) {
-                                          // 6. The validators picked at the previous epoch change become
-                                          //    active, and the validators for the next epoch are picked
-                                          //    from the bonds of those not withdrawing.
+                                          // 6. The committee picked at the previous epoch change becomes
+                                          //    current, its members still bonded become active, and the
+                                          //    committee for the next epoch is picked from the bonds of
+                                          //    those not withdrawing.
                                           @ListOps!("filter", newMovedPendingState.get("allBonds").toList(), *staysBonded, *stayingBondsCh) |
                                           contract staysBonded(@(pk, _), resultCh) = {
                                             resultCh!(not newMovedPendingState.get("pendingWithdrawers").contains(pk))
                                           } |
+                                          @ListOps!("filter", newRemovedQuantinueState.get("nextCommittee").keys().toList(), *stillBonded, *activatedCh) |
+                                          contract stillBonded(@pk, resultCh) = {
+                                            resultCh!(newRemovedQuantinueState.get("allBonds").getOrElse(pk, 0n) > 0n)
+                                          } |
                                           for (@stayingBonds <- stayingBondsCh) {
-                                            pickActiveValidators!(stayingBonds, *newValidatorsCh) |
-                                            for (@newValidators <- newValidatorsCh) {
+                                            pickCommittee!(stayingBonds, *newCommitteeCh) |
+                                            for (@newCommittee <- newCommitteeCh &
+                                                 @activated    <- activatedCh) {
                                               stateUpdateCh!(newRemovedQuantinueState
-                                                .set("activeValidators", newRemovedQuantinueState.get("nextActiveValidators"))
-                                                .set("nextActiveValidators", newValidators), (true, Nil))
+                                                .set("activeValidators", activated.toSet())
+                                                .set("currentCommittee", newRemovedQuantinueState.get("nextCommittee"))
+                                                .set("nextCommittee", newCommittee), (true, Nil))
                                             }
                                           }
                                         }
@@ -658,7 +668,7 @@ in {
                                     // the epoch starting now, so it keeps its bond for that epoch
                                     // and its quarantine starts one epoch later.
                                     contract movePending(@(pk, quantine), @updatedState, resultCh) = {
-                                      if (updatedState.get("nextActiveValidators").contains(pk)) {
+                                      if (updatedState.get("nextCommittee").contains(pk)) {
                                         resultCh!(updatedState
                                                   .set("pendingWithdrawers", updatedState.get("pendingWithdrawers").set(pk, quantine + $$epochLength$$))
                                                   )
@@ -825,10 +835,6 @@ in {
           }
         }
       } |
-      // Discards second element of a pair.
-      contract fst(@(first, _), resultCh) = {
-        resultCh!(first)
-      } |
       // For computing some of initial validator bonds.
       contract sumFromPair(@(_, a), @b, resultCh) = {
         resultCh!(a + b)
@@ -839,21 +845,21 @@ in {
           deployerIdOps!("pubKeyBytes", deployerId, *returnCh)
         }
       } |
-      // Selects set of active validators from the set of available validators.
-      contract pickActiveValidators(@allBonds, returnCh) = {
+      // Selects a committee, the validators with their stakes, from the available bonds.
+      contract pickCommittee(@allBonds, returnCh) = {
         new availableValidatorsCh,
-            isAvailable, pksCh
+            isAvailable, addMember
         in {
           @ListOps!("filter", allBonds, *isAvailable, *availableValidatorsCh) |
           contract isAvailable(@(_, stake), resultCh) = {
             resultCh!(stake > 0n)
           } |
+          contract addMember(@(pk, stake), @committee, resultCh) = {
+            resultCh!(committee.set(pk, stake))
+          } |
           for (@availableBonds <- availableValidatorsCh) {
-            @ListOps!("map", availableBonds, *fst, *pksCh) |
-            for (@pks <- pksCh) {
-              // TODO: Randomly select 100 active validators once we have on-chain randomness
-              returnCh!(pks.take($$numberOfActiveValidators$$).toSet())
-            }
+            // TODO: Randomly select 100 active validators once we have on-chain randomness
+            @ListOps!("fold", availableBonds.take($$numberOfActiveValidators$$), {}, *addMember, *returnCh)
           }
         }
       }
