@@ -1,7 +1,8 @@
-//! The last block this node's validator key signed, kept durably outside the
-//! data directory so a node that loses its DAG, or rolls it back, still knows
-//! which sequence numbers the key has used.
+//! The last block this node's validator key signed on each chain, kept durably
+//! outside the data directory so a node that loses its DAG, or rolls it back,
+//! still knows which sequence numbers the key has used.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use std::sync::Mutex;
 
 use models::casper::BlockMessageProto;
 use models::rust::casper::protocol::casper_message::BlockMessage;
+use prost::bytes::Bytes;
 use prost::Message;
 
 use crate::rust::validate::Validate;
@@ -31,7 +33,7 @@ pub enum SigningRecordError {
 pub struct SigningRecord {
     path: PathBuf,
     validator: Vec<u8>,
-    last: Mutex<Option<BlockMessage>>,
+    by_chain: Mutex<BTreeMap<Bytes, BlockMessage>>,
 }
 
 impl SigningRecord {
@@ -43,60 +45,64 @@ impl SigningRecord {
             reason: error.to_string(),
         };
         fs::create_dir_all(Self::directory_of(path)).map_err(io)?;
-        let last = match fs::read(path) {
-            Ok(bytes) => Some(Self::decode(path, &bytes, validator)?),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        let by_chain = match fs::read(path) {
+            Ok(bytes) => Self::decode(path, &bytes, validator)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(error) => return Err(io(error)),
         };
         Ok(Self {
             path: path.to_path_buf(),
             validator: validator.to_vec(),
-            last: Mutex::new(last),
+            by_chain: Mutex::new(by_chain),
         })
     }
 
     fn decode(
         path: &Path,
-        bytes: &[u8],
+        mut bytes: &[u8],
         validator: &[u8],
-    ) -> Result<BlockMessage, SigningRecordError> {
+    ) -> Result<BTreeMap<Bytes, BlockMessage>, SigningRecordError> {
         let unreadable = |reason: String| SigningRecordError::Unreadable {
             path: path.display().to_string(),
             reason,
         };
-        let proto =
-            BlockMessageProto::decode(bytes).map_err(|error| unreadable(error.to_string()))?;
-        let block = BlockMessage::from_proto(proto).map_err(unreadable)?;
-        Validate::block_hash_and_signature(&block)
-            .map_err(|invalid| unreadable(format!("{:?}", invalid)))?;
-        if block.sender.as_ref() != validator {
-            return Err(SigningRecordError::ForeignKey {
-                path: path.display().to_string(),
-            });
+        let mut by_chain = BTreeMap::new();
+        while !bytes.is_empty() {
+            let proto = BlockMessageProto::decode_length_delimited(&mut bytes)
+                .map_err(|error| unreadable(error.to_string()))?;
+            let block = BlockMessage::from_proto(proto).map_err(unreadable)?;
+            Validate::block_hash_and_signature(&block)
+                .map_err(|invalid| unreadable(format!("{:?}", invalid)))?;
+            if block.sender.as_ref() != validator {
+                return Err(SigningRecordError::ForeignKey {
+                    path: path.display().to_string(),
+                });
+            }
+            if by_chain
+                .insert(block.header.chain_id.clone(), block)
+                .is_some()
+            {
+                return Err(unreadable("two blocks for one chain".to_string()));
+            }
         }
-        Ok(block)
-    }
-
-    /// The last block recorded, whatever its chain.
-    pub fn last_signed(&self) -> Option<BlockMessage> {
-        self.last
-            .lock()
-            .expect("the signing record lock is never held across a panic")
-            .clone()
+        Ok(by_chain)
     }
 
     /// The last block recorded for the chain whose genesis is `chain_id`.
     pub fn last_signed_on(&self, chain_id: &[u8]) -> Option<BlockMessage> {
-        self.last_signed()
-            .filter(|block| block.header.chain_id.as_ref() == chain_id)
+        self.by_chain
+            .lock()
+            .expect("the signing record lock is never held across a panic")
+            .get(chain_id)
+            .cloned()
     }
 
-    /// Makes `block` the record, durably, before it may leave this node.
-    /// Refuses a block of the recorded chain that does not advance the
-    /// recorded sequence number: that number was already signed.
+    /// Makes `block` its chain's record, durably, before it may leave this
+    /// node. Refuses a block that does not advance its chain's recorded
+    /// sequence number: that number was already signed.
     pub fn record(&self, block: &BlockMessage) -> Result<(), SigningRecordError> {
-        let mut last = self
-            .last
+        let mut by_chain = self
+            .by_chain
             .lock()
             .expect("the signing record lock is never held across a panic");
         if block.sender.as_ref() != self.validator.as_slice() {
@@ -104,10 +110,7 @@ impl SigningRecord {
                 path: self.path.display().to_string(),
             });
         }
-        if let Some(recorded) = last
-            .as_ref()
-            .filter(|recorded| recorded.header.chain_id == block.header.chain_id)
-        {
+        if let Some(recorded) = by_chain.get(&block.header.chain_id) {
             if block.seq_num <= recorded.seq_num {
                 return Err(SigningRecordError::NotAbove {
                     requested: block.seq_num,
@@ -115,8 +118,14 @@ impl SigningRecord {
                 });
             }
         }
-        self.write(&block.to_proto().encode_to_vec())?;
-        *last = Some(block.clone());
+        let mut updated = by_chain.clone();
+        updated.insert(block.header.chain_id.clone(), block.clone());
+        let bytes: Vec<u8> = updated
+            .values()
+            .flat_map(|recorded| recorded.to_proto().encode_length_delimited_to_vec())
+            .collect();
+        self.write(&bytes)?;
+        *by_chain = updated;
         Ok(())
     }
 
@@ -198,7 +207,6 @@ mod tests {
             .unwrap();
 
         let reopened = SigningRecord::open(&path, &key.public_key.bytes).unwrap();
-        assert_eq!(reopened.last_signed(), Some(block.clone()));
         assert_eq!(reopened.last_signed_on(b"chain"), Some(block));
         assert_eq!(reopened.last_signed_on(b"other"), None);
     }
@@ -222,7 +230,36 @@ mod tests {
         }
         record.record(&signed(&key, 5, b"chain")).unwrap();
         record.record(&signed(&key, 1, b"new chain")).unwrap();
-        assert_eq!(record.last_signed().unwrap().seq_num, 1);
+        assert_eq!(record.last_signed_on(b"chain").unwrap().seq_num, 5);
+    }
+
+    #[test]
+    fn signing_on_another_chain_keeps_this_chains_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("record");
+        let key = identity();
+        let record = SigningRecord::open(&path, &key.public_key.bytes).unwrap();
+        record.record(&signed(&key, 5, b"chain")).unwrap();
+        record.record(&signed(&key, 1, b"other chain")).unwrap();
+
+        let reopened = SigningRecord::open(&path, &key.public_key.bytes).unwrap();
+        assert_eq!(
+            reopened.last_signed_on(b"chain").map(|block| block.seq_num),
+            Some(5)
+        );
+        assert_eq!(
+            reopened
+                .last_signed_on(b"other chain")
+                .map(|block| block.seq_num),
+            Some(1)
+        );
+        assert_eq!(
+            reopened.record(&signed(&key, 3, b"chain")),
+            Err(SigningRecordError::NotAbove {
+                requested: 3,
+                recorded: 5
+            })
+        );
     }
 
     #[test]
