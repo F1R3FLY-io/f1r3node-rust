@@ -1238,20 +1238,36 @@ fn label_heat_columns(svg: &str, cells: &[HeatCell]) -> String {
     out
 }
 
-fn svg_number(tag: &str, name: &str) -> Option<f64> {
+fn svg_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
     let end = tag[start..].find('"')? + start;
-    tag[start..end].parse().ok()
+    Some(&tag[start..end])
 }
 
+fn svg_number(tag: &str, name: &str) -> Option<f64> { svg_attr(tag, name)?.parse().ok() }
+
 fn trim_heat_width(svg: &str) -> String {
-    let Some((head, _)) = svg.split_once('>') else {
-        return svg.to_string();
-    };
-    let Some(width) = svg_number(head, "width") else {
-        return svg.to_string();
-    };
-    let last = svg
+    try_trim_heat_width(svg).unwrap_or_else(|| svg.to_string())
+}
+
+fn try_trim_heat_width(svg: &str) -> Option<String> {
+    let (head, _) = svg.split_once('>')?;
+    let root_width = svg_attr(head, "width")?;
+    let width: f64 = root_width.parse().ok()?;
+    let view_box = svg_attr(head, "viewBox")?;
+    let view: Vec<&str> = view_box.split_whitespace().collect();
+    if view.len() != 4 || view[2].parse::<f64>().ok()? != width {
+        return None;
+    }
+    let rest = &svg[head.len()..];
+    let bg_start = rest.find("<rect")?;
+    let bg_end = bg_start + rest[bg_start..].find('>')?;
+    let bg = &rest[bg_start..bg_end];
+    let bg_width = svg_attr(bg, "width")?;
+    if bg_width.parse::<f64>().ok()? != width {
+        return None;
+    }
+    let last = rest
         .split("<rect")
         .skip(1)
         .filter_map(|part| part.split_once('>').map(|(tag, _)| tag))
@@ -1260,23 +1276,30 @@ fn trim_heat_width(svg: &str) -> String {
         .fold(0.0, f64::max);
     let trimmed = (last + HEATMAP_SIDE_MARGIN).ceil();
     if last <= 0.0 || trimmed >= width {
-        return svg.to_string();
+        return None;
     }
-    let (w, t) = (format!("{width}"), format!("{trimmed}"));
+    let t = format!("{}", trimmed as u64);
     let new_head = head
-        .replacen(&format!(" width=\"{w}\""), &format!(" width=\"{t}\""), 1)
         .replacen(
-            &format!("viewBox=\"0 0 {w} "),
-            &format!("viewBox=\"0 0 {t} "),
+            &format!(" width=\"{root_width}\""),
+            &format!(" width=\"{t}\""),
+            1,
+        )
+        .replacen(
+            &format!(" viewBox=\"{view_box}\""),
+            &format!(" viewBox=\"{} {} {t} {}\"", view[0], view[1], view[3]),
             1,
         );
-    let rest = &svg[head.len()..];
-    let rest = rest.replacen(
-        &format!("width=\"{width:.3}\""),
-        &format!("width=\"{trimmed:.3}\""),
+    let new_bg = bg.replacen(
+        &format!(" width=\"{bg_width}\""),
+        &format!(" width=\"{t}\""),
         1,
     );
-    format!("{new_head}{rest}")
+    Some(format!(
+        "{new_head}{}{new_bg}{}",
+        &rest[..bg_start],
+        &rest[bg_end..]
+    ))
 }
 
 const HEAT_CELL_STROKE: &str = "stroke=\"rgba(255,255,255,1.000)\"";
