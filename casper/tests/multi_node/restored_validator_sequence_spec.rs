@@ -51,8 +51,7 @@ async fn propose(node: &TestNode, record: &Path) -> ProposeReturnType {
         F1r3flyEvents::new(),
         true,
         signing_record,
-    )
-    .expect("proposer");
+    );
     proposer
         .propose(node.casper.clone(), true)
         .await
@@ -159,6 +158,42 @@ async fn a_restored_validator_never_signs_a_sequence_number_it_already_signed() 
         .justifications
         .iter()
         .any(|j| j.validator == lost.sender && j.latest_block_hash == lost.block_hash));
+}
+
+#[tokio::test]
+async fn a_record_from_another_chain_neither_holds_proposals_nor_enters_the_block_store() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
+        ))
+        .await
+        .expect("genesis");
+    let mut node = TestNode::create_network(genesis, 1, Some(0.0), None, None, None)
+        .await
+        .expect("network")
+        .remove(0);
+    node.allow_empty_blocks = true;
+    let identity = node.validator_id_opt.clone().expect("validator");
+    let mut other_chain = models::rust::block_implicits::get_random_block_default();
+    other_chain.seq_num = 7;
+    other_chain.header.chain_id = prost::bytes::Bytes::from_static(b"another chain");
+    let other_chain = identity.sign_block(&other_chain);
+    SigningRecord::open(&record, &identity.public_key.bytes)
+        .expect("signing record")
+        .record(&other_chain)
+        .expect("record");
+
+    let block = signed_by_validator(&node, &record).await;
+
+    assert_eq!(block.seq_num, 1);
+    assert_eq!(
+        node.block_store
+            .get(&other_chain.block_hash)
+            .expect("block store"),
+        None
+    );
 }
 
 #[tokio::test]

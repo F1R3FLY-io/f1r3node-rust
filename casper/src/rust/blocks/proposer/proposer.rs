@@ -192,6 +192,9 @@ pub trait ProposeEffectHandler {
         block: &BlockMessage,
         deploy_admission: Option<DeployAdmission>,
     ) -> Result<(), CasperError>;
+
+    /// Stores a block this key signed where block ingest finds it locally.
+    fn keep_own_block(&self, block: &BlockMessage) -> Result<(), CasperError>;
 }
 
 pub enum ProposerResult {
@@ -331,6 +334,9 @@ where
                  bringing it in"
             );
             if !casper_snapshot.dag.contains(&recorded.block_hash)? {
+                // A node that lost its DAG holds the recorded block nowhere
+                // else; block ingest admits it from the block store.
+                self.propose_effect_handler.keep_own_block(&recorded)?;
                 casper
                     .request_block_from_peers(recorded.block_hash.clone())
                     .await?;
@@ -808,16 +814,10 @@ pub fn new_proposer<T: TransportLayer + Send + Sync + 'static>(
     event_publisher: F1r3flyEvents,
     allow_empty_blocks: bool,
     signing_record: Arc<SigningRecord>,
-) -> Result<ProductionProposer<T>, CasperError> {
-    // A node that lost its DAG holds the recorded block nowhere else; keeping
-    // its body lets block ingest admit it locally when the proposer asks for
-    // it. Done here, where every proposer is built, so no launch path skips it.
-    if let Some(recorded) = signing_record.last_signed() {
-        block_store.persist_block(&recorded)?;
-    }
+) -> ProductionProposer<T> {
     let validator_arc = Arc::new(validator);
 
-    Ok(Proposer::new(
+    Proposer::new(
         validator_arc.clone(),
         dummy_deploy_opt,
         ProductionCasperSnapshotProvider,
@@ -841,7 +841,7 @@ pub fn new_proposer<T: TransportLayer + Send + Sync + 'static>(
         ),
         allow_empty_blocks,
         signing_record,
-    ))
+    )
 }
 
 pub struct ProductionCasperSnapshotProvider;
@@ -1045,6 +1045,10 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
         self.event_publisher
             .publish(created_event(block, deploy_admission))
             .map_err(Into::into)
+    }
+
+    fn keep_own_block(&self, block: &BlockMessage) -> Result<(), CasperError> {
+        Ok(self.block_store.persist_block(block)?)
     }
 }
 

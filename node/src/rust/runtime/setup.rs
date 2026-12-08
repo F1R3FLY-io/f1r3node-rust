@@ -690,7 +690,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                 (private_key, "Nil".to_string())
             });
 
-        casper::rust::blocks::proposer::proposer::new_proposer(
+        Ok::<_, CasperError>(casper::rust::blocks::proposer::proposer::new_proposer(
             validator_identity,
             dummy_deploy_opt,
             runtime_manager.clone(),
@@ -703,7 +703,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             event_publisher.clone(),
             conf.casper.heartbeat_conf.enabled,
             signing_record,
-        )
+        ))
     });
     let proposer = proposer.transpose()?;
     match &proposer {

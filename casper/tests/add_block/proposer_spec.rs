@@ -209,6 +209,8 @@ impl ProposeEffectHandler for TestProposeEffectHandler {
     ) -> Result<(), CasperError> {
         Ok(())
     }
+
+    fn keep_own_block(&self, _: &BlockMessage) -> Result<(), CasperError> { Ok(()) }
 }
 
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -241,6 +243,8 @@ impl ProposeEffectHandler for TrackingProposeEffectHandler {
     ) -> Result<(), CasperError> {
         Ok(())
     }
+
+    fn keep_own_block(&self, _: &BlockMessage) -> Result<(), CasperError> { Ok(()) }
 }
 
 fn get_propose_effect_var() -> i32 { PROPOSE_EFFECT_VAR.load(Ordering::SeqCst) }

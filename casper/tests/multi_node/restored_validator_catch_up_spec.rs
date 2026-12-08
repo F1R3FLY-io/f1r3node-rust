@@ -64,8 +64,7 @@ async fn propose(node: &TestNode, record: &Path) -> ProposeReturnType {
         F1r3flyEvents::new(),
         true,
         signing_record,
-    )
-    .expect("proposer");
+    );
     proposer
         .propose(node.casper.clone(), true)
         .await
