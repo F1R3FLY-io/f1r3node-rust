@@ -909,6 +909,7 @@ pub struct ProductionBlockCreator {
     runtime_manager: RuntimeManager,
     block_store: KeyValueBlockStore,
     finality_progress: block_creator::FinalityProgress,
+    handoff_memory: block_creator::HandoffMemory,
 }
 
 impl ProductionBlockCreator {
@@ -924,6 +925,7 @@ impl ProductionBlockCreator {
             runtime_manager,
             block_store,
             finality_progress: block_creator::FinalityProgress::default(),
+            handoff_memory: block_creator::HandoffMemory::default(),
         }
     }
 }
@@ -950,6 +952,7 @@ impl BlockCreator for ProductionBlockCreator {
             &mut self.block_store,
             selection,
             &mut self.finality_progress,
+            &mut self.handoff_memory,
         )
         .await
     }

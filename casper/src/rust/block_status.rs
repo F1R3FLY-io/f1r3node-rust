@@ -122,6 +122,9 @@ pub enum InvalidBlock {
     NeglectedEquivocation,
     InvalidTransaction,
     InvalidBondsCache,
+    // InvalidStatement: a statement the block's finalized floor does not
+    // support (`committee_handoff::validate_statements`).
+    InvalidStatement,
     InvalidBlockHash,
     // UnauthorizedSlashDeploy: a block carries a `Slash` system deploy whose
     // evidence proves no equivocation on this shard and chain, whose offender
@@ -285,7 +288,8 @@ impl InvalidBlock {
             //   • JustificationRegression / UnauthorizedSlashDeploy /
             //     NeglectedEquivocation: judged against the receiver's own
             //     view of other blocks, not the signed block alone.
-            //   • InvalidTransaction / InvalidBondsCache / InvalidParents /
+            //   • InvalidTransaction / InvalidBondsCache / InvalidStatement /
+            //     InvalidParents /
             //     InvalidJustifications /
             //     InvalidFollows / InvalidRepeatDeploy / InvalidBlockNumber /
             //     InvalidSequenceNumber / InvalidShardId / InvalidBlockHash /
@@ -327,6 +331,7 @@ impl InvalidBlock {
             | InvalidBlock::NeglectedEquivocation
             | InvalidBlock::InvalidTransaction
             | InvalidBlock::InvalidBondsCache
+            | InvalidBlock::InvalidStatement
             | InvalidBlock::InvalidBlockHash
             | InvalidBlock::UnauthorizedSlashDeploy
             | InvalidBlock::ContainsExpiredDeploy

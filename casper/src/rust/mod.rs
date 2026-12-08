@@ -3,6 +3,7 @@ pub mod block_status;
 pub mod blocks;
 pub mod casper;
 pub mod casper_conf;
+pub mod committee_handoff;
 pub mod engine;
 pub mod equivocation_detector;
 pub mod errors;

@@ -1745,6 +1745,7 @@ async fn build_block_with_invalid_justification(
         extra_bytes: Bytes::new(),
         applied_from_scope: vec![],
         merge_base: Bytes::new(),
+        statements: Vec::new(),
     };
 
     let serialized_justifications = vec![Justification {

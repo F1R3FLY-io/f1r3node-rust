@@ -277,6 +277,11 @@ in {
                 }
               } |
               // Peeks at active validator list.
+              contract PoS(@"getCurrentCommittee", returnCh) = {
+                for (@state <<- stateCh) {
+                  returnCh!(state.get("currentCommittee"))
+                }
+              } |
               contract PoS(@"getNextCommittee", returnCh) = {
                 for (@state <<- stateCh) {
                   returnCh!(state.get("nextCommittee"))

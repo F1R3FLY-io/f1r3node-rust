@@ -418,6 +418,7 @@ mod tests {
                 extra_bytes: Bytes::new(),
                 applied_from_scope: Vec::new(),
                 merge_base: Bytes::new(),
+                statements: Vec::new(),
             },
             justifications,
             sender: sender.clone(),
@@ -474,6 +475,9 @@ mod tests {
             carrier_index: Arc::new(parking_lot::RwLock::new(
                 block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
             )),
+            committee_handoffs:
+                block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(
+                ),
         }
         .build();
 

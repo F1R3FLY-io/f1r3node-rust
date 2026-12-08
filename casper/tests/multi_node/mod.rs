@@ -14,3 +14,4 @@ mod store_items_flood_resilience;
 mod twin_arrival_order_spec;
 mod restored_validator_sequence_spec;
 mod restored_validator_catch_up_spec;
+mod committee_handoff_spec;

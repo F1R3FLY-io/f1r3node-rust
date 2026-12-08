@@ -444,6 +444,7 @@ message BlockCommitmentProto {
   bytes deploysRoot          = 15;
   bytes sig                  = 16;
   bytes justificationsRoot   = 17;
+  bytes statementsRoot       = 18;
 }
 
 // Two blocks one sender signed at one sequence number, ordered by block hash.
@@ -491,6 +492,23 @@ message BodyProto {
   // pointers instead of a per-block re-derivation:
   // state(B) = state(mergeBase) + appliedFromScope + deploys.
   bytes mergeBase                                   = 7;
+  // Statements the sender makes by signing the block. They carry no state
+  // effect; each kind is judged against the block's finalized floor.
+  repeated StatementProto statements                = 8;
+}
+
+message StatementProto {
+  oneof statement {
+    CommitteeHandoffProto committeeHandoff = 1;
+  }
+}
+
+// The committee for `epoch`, as picked at the epoch change before it, named
+// by the Merkle root of its bonds (the block bonds root's scheme). Made by a
+// member of the current committee when the next committee differs from it.
+message CommitteeHandoffProto {
+  int64 epoch         = 1;
+  bytes committeeRoot = 2;
 }
 
 message RejectedDeployProto{

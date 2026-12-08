@@ -915,6 +915,7 @@ pub mod test_helpers {
                 carrier_index: Arc::new(RwLock::new(
                     block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
                 )),
+                committee_handoffs: block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
             }.build();
 
             CasperSnapshot::new(dag, BlockHash::from(vec![0xC1; 32]))

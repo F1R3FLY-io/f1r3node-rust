@@ -114,6 +114,7 @@ fn restored_dag_with_stale_lm() -> (KeyValueDagRepresentation, BlockMessage, Blo
         carrier_index: Arc::new(PlRwLock::new(
             block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
         )),
+        committee_handoffs: block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
     }
     .build();
     (dag, genesis, target)

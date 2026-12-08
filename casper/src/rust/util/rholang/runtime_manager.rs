@@ -1199,6 +1199,15 @@ impl RuntimeManager {
         Ok(computed)
     }
 
+    pub async fn committee(
+        &self,
+        which: crate::rust::rholang::runtime::Committee,
+        hash: &StateHash,
+    ) -> Result<Vec<Bond>, CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
+        RuntimeOps::new(runtime).committee(which, hash).await
+    }
+
     /// The stake a slash can take from each validator at `hash`: its bond
     /// plus any withdrawn stake still in quarantine. Validators with none
     /// are left out.

@@ -1,0 +1,171 @@
+use std::collections::{HashMap, HashSet};
+
+use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
+use casper::rust::util::construct_deploy::{DEFAULT_PUB, DEFAULT_SEC};
+use crypto::rust::public_key::PublicKey;
+use models::rust::casper::protocol::casper_message::{BlockMessage, Statement};
+use prost::bytes::Bytes;
+use rspace_plus_plus::rspace::history::Either;
+use shared::rust::token_amount::TokenAmount;
+
+use crate::helper::bonding_util;
+use crate::helper::test_node::TestNode;
+use crate::util::genesis_builder::{GenesisBuilder, DEFAULT_VALIDATOR_KEY_PAIRS};
+
+const EPOCH_LENGTH: i32 = 4;
+const GENESIS_VALIDATORS: usize = 3;
+const MAX_ROUNDS: usize = 60;
+
+fn handoffs(block: &BlockMessage) -> Vec<(i64, Bytes)> {
+    block
+        .body
+        .statements
+        .iter()
+        .map(|statement| match statement {
+            Statement::CommitteeHandoff {
+                epoch,
+                committee_root,
+            } => (*epoch, committee_root.clone()),
+        })
+        .collect()
+}
+
+/// `block` with its handoff replaced by `statement`, signed again by its
+/// sender.
+fn tampered(node: &TestNode, block: &BlockMessage, statement: Statement) -> BlockMessage {
+    let mut block = block.clone();
+    block.body.statements = vec![statement];
+    node.validator_id_opt
+        .as_ref()
+        .expect("validator")
+        .sign_block(&block)
+}
+
+async fn verdict_of(node: &mut TestNode, block: BlockMessage) -> Either<BlockError, ValidBlock> {
+    node.add_block(block).await.expect("block processing")
+}
+
+/// Three genesis validators; a fourth bonds in the first block. The
+/// committee picked at the epoch change at block 4 adds it, so the members
+/// of the current committee each hand off epoch 2's committee once, and no
+/// handoff names epoch 1, whose committee is genesis's.
+#[tokio::test]
+async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_invalid() {
+    let key_pairs = vec![
+        DEFAULT_VALIDATOR_KEY_PAIRS[0].clone(),
+        DEFAULT_VALIDATOR_KEY_PAIRS[1].clone(),
+        DEFAULT_VALIDATOR_KEY_PAIRS[2].clone(),
+        (DEFAULT_SEC.clone(), DEFAULT_PUB.clone()),
+    ];
+    let bonds: HashMap<PublicKey, TokenAmount> = key_pairs
+        .iter()
+        .take(GENESIS_VALIDATORS)
+        .enumerate()
+        .map(|(i, (_, pk))| (pk.clone(), (2 * i as u64 + 1).into()))
+        .collect();
+    let mut parameters = GenesisBuilder::build_genesis_parameters(key_pairs, &bonds);
+    parameters.2.proof_of_stake.epoch_length = EPOCH_LENGTH;
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("genesis");
+    let mut nodes = TestNode::create_network(genesis.clone(), 4, None, None, None, None)
+        .await
+        .expect("network");
+    for node in nodes.iter_mut() {
+        node.allow_empty_blocks = true;
+    }
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let bond =
+        bonding_util::bonding_deploy(1000, &DEFAULT_SEC, Some(shard_id)).expect("bond deploy");
+    TestNode::propagate_block_at_index(&mut nodes, 0, &[bond])
+        .await
+        .expect("bond block");
+
+    let members: HashSet<Bytes> = nodes
+        .iter()
+        .take(GENESIS_VALIDATORS)
+        .map(|node| {
+            node.validator_id_opt
+                .as_ref()
+                .expect("validator")
+                .public_key
+                .bytes
+                .clone()
+        })
+        .collect();
+    let mut made: HashMap<Bytes, Vec<(i64, Bytes)>> = HashMap::new();
+    let mut tamper_checked = false;
+    let mut all_made_at = None;
+
+    for round in 0..MAX_ROUNDS {
+        let proposer = round % GENESIS_VALIDATORS;
+        let block = nodes[proposer]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block creation");
+        let block_handoffs = handoffs(&block);
+
+        if !tamper_checked {
+            if let Some((epoch, root)) = block_handoffs.first().cloned() {
+                let judge = (proposer + 1) % GENESIS_VALIDATORS;
+                let mut wrong_root = root.to_vec();
+                wrong_root[0] ^= 0xff;
+                let wrong_root = tampered(&nodes[proposer], &block, Statement::CommitteeHandoff {
+                    epoch,
+                    committee_root: wrong_root.into(),
+                });
+                let wrong_epoch = tampered(&nodes[proposer], &block, Statement::CommitteeHandoff {
+                    epoch: epoch + 1,
+                    committee_root: root,
+                });
+                for forged in [wrong_root, wrong_epoch] {
+                    assert_eq!(
+                        verdict_of(&mut nodes[judge], forged).await,
+                        Either::Left(BlockError::Invalid(InvalidBlock::InvalidStatement))
+                    );
+                }
+                tamper_checked = true;
+            }
+        }
+
+        for node in nodes.iter_mut() {
+            if node.contains(&block.block_hash) {
+                continue;
+            }
+            assert_eq!(
+                verdict_of(node, block.clone()).await,
+                Either::Right(ValidBlock::Valid),
+                "every node accepts block #{} with handoffs {:?}",
+                block.body.state.block_number,
+                block_handoffs
+            );
+        }
+        made.entry(block.sender.clone())
+            .or_default()
+            .extend(block_handoffs);
+        // Two more rotations after every member's handoff show none repeats.
+        if all_made_at.is_none()
+            && members
+                .iter()
+                .all(|member| made.get(member).is_some_and(|h| !h.is_empty()))
+        {
+            all_made_at = Some(round);
+        }
+        if all_made_at.is_some_and(|at| round >= at + 2 * GENESIS_VALIDATORS) {
+            break;
+        }
+    }
+
+    assert!(tamper_checked, "no handoff was made in {MAX_ROUNDS} rounds");
+    let roots: HashSet<&Bytes> = made.values().flatten().map(|(_, root)| root).collect();
+    assert_eq!(roots.len(), 1, "every handoff names one committee");
+    for member in &members {
+        assert_eq!(
+            made.get(member)
+                .map(|h| h.iter().map(|(epoch, _)| *epoch).collect::<Vec<_>>()),
+            Some(vec![2]),
+            "each member hands off epoch 2 exactly once, and nothing names epoch 1"
+        );
+    }
+}

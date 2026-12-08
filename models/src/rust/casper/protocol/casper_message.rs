@@ -931,6 +931,7 @@ pub struct BlockCommitment {
     pub block_number: i64,
     pub rejected_root: [u8; 32],
     pub applied_from_scope_root: [u8; 32],
+    pub statements_root: [u8; 32],
     pub merge_base: ByteString,
     pub body_extra_bytes: ByteString,
     pub sender: ByteString,
@@ -970,6 +971,7 @@ impl BlockCommitment {
                 "applied-from-scope root",
                 &proto.applied_from_scope_root,
             )?,
+            statements_root: commitment_root("statements root", &proto.statements_root)?,
             merge_base: proto.merge_base,
             body_extra_bytes: proto.body_extra_bytes,
             sender: proto.sender,
@@ -993,6 +995,7 @@ impl BlockCommitment {
             block_number: self.block_number,
             rejected_root: root(&self.rejected_root),
             applied_from_scope_root: root(&self.applied_from_scope_root),
+            statements_root: root(&self.statements_root),
             merge_base: self.merge_base.clone(),
             body_extra_bytes: self.body_extra_bytes.clone(),
             sender: self.sender.clone(),
@@ -1046,6 +1049,47 @@ pub struct Body {
     pub extra_bytes: ByteString,
     pub applied_from_scope: Vec<ByteString>,
     pub merge_base: ByteString,
+    pub statements: Vec<Statement>,
+}
+
+/// A statement the sender makes by signing the block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Statement {
+    /// The committee for `epoch`, named by the Merkle root of its bonds.
+    CommitteeHandoff {
+        epoch: i64,
+        committee_root: ByteString,
+    },
+}
+
+impl Statement {
+    pub fn from_proto(proto: StatementProto) -> Result<Self, String> {
+        match proto.statement {
+            Some(statement_proto::Statement::CommitteeHandoff(handoff)) => {
+                Ok(Statement::CommitteeHandoff {
+                    epoch: handoff.epoch,
+                    committee_root: handoff.committee_root,
+                })
+            }
+            None => Err("Statement without a kind".to_string()),
+        }
+    }
+
+    pub fn to_proto(&self) -> StatementProto {
+        match self {
+            Statement::CommitteeHandoff {
+                epoch,
+                committee_root,
+            } => StatementProto {
+                statement: Some(statement_proto::Statement::CommitteeHandoff(
+                    CommitteeHandoffProto {
+                        epoch: *epoch,
+                        committee_root: committee_root.clone(),
+                    },
+                )),
+            },
+        }
+    }
 }
 
 impl Body {
@@ -1074,6 +1118,11 @@ impl Body {
             extra_bytes: proto.extra_bytes,
             applied_from_scope: proto.applied_from_scope,
             merge_base: proto.merge_base,
+            statements: proto
+                .statements
+                .into_iter()
+                .map(Statement::from_proto)
+                .collect::<Result<Vec<Statement>, String>>()?,
         })
     }
 
@@ -1101,6 +1150,7 @@ impl Body {
             extra_bytes: self.extra_bytes.clone(),
             applied_from_scope: self.applied_from_scope.clone(),
             merge_base: self.merge_base.clone(),
+            statements: self.statements.iter().map(Statement::to_proto).collect(),
         }
     }
 }
@@ -2009,6 +2059,7 @@ mod approved_block_tests {
                     extra_bytes: Bytes::new(),
                     applied_from_scope: vec![],
                     merge_base: Bytes::new(),
+                    statements: vec![],
                 },
                 justifications: vec![],
                 sender: Bytes::new(),
@@ -2466,6 +2517,7 @@ mod tests {
             block_number: i64::from(seed),
             rejected_root: [seed + 3; 32],
             applied_from_scope_root: [seed + 4; 32],
+            statements_root: [seed + 5; 32],
             merge_base: Bytes::new(),
             body_extra_bytes: Bytes::new(),
             sender: Bytes::from(vec![0x04; 65]),

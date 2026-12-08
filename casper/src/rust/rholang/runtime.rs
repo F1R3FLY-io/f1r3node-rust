@@ -106,6 +106,13 @@ pub struct ConsensusParameters {
     pub max_phlo_limit: i64,
 }
 
+/// Which of the two committees PoS keeps fixed between epoch changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Committee {
+    Current,
+    Next,
+}
+
 pub struct RuntimeOps {
     pub runtime: RhoRuntimeImpl,
 }
@@ -1490,6 +1497,59 @@ impl RuntimeOps {
         }
 
         Self::to_bond_vec(bonds_pars[0].to_owned())
+    }
+
+    /// The committee PoS picked for the epoch of `hash` (`Committee::Current`)
+    /// or the epoch after it (`Committee::Next`), with the stakes it was
+    /// picked with.
+    pub async fn committee(
+        &mut self,
+        which: Committee,
+        hash: &StateHash,
+    ) -> Result<Vec<Bond>, CasperError> {
+        let query = match which {
+            Committee::Current => Self::current_committee_query_par(),
+            Committee::Next => Self::next_committee_query_par(),
+        };
+        let pars = self.play_exploratory_par(query.clone(), hash).await?;
+        if pars.len() != 1 {
+            return Err(CasperError::RuntimeError(format!(
+                "Expected one result from the {:?} committee query in state {}, got {}",
+                which,
+                PrettyPrinter::build_string_bytes(hash),
+                pars.len()
+            )));
+        }
+        Self::to_bond_vec(pars[0].to_owned())
+    }
+
+    fn committee_query_source(method: &str) -> String {
+        format!(
+            r#"
+        new return, rl(`rho:registry:lookup`), poSCh in {{
+          rl!(`rho:system:pos`, *poSCh) |
+          for(@(_, PoS) <- poSCh) {{
+            @PoS!("{method}", *return)
+          }}
+        }}
+      "#
+        )
+    }
+
+    fn current_committee_query_par() -> &'static Par {
+        static QUERY: OnceLock<Par> = OnceLock::new();
+        QUERY.get_or_init(|| {
+            Compiler::source_to_adt(&Self::committee_query_source("getCurrentCommittee"))
+                .expect("Failed to compile current committee query source")
+        })
+    }
+
+    fn next_committee_query_par() -> &'static Par {
+        static QUERY: OnceLock<Par> = OnceLock::new();
+        QUERY.get_or_init(|| {
+            Compiler::source_to_adt(&Self::committee_query_source("getNextCommittee"))
+                .expect("Failed to compile next committee query source")
+        })
     }
 
     /// The stake each withdrawn validator still holds in quarantine at

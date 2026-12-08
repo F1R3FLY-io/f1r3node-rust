@@ -19,7 +19,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer;
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, Justification, ProcessedDeploy,
-    ProcessedSystemDeploy, RejectedDeploy,
+    ProcessedSystemDeploy, RejectedDeploy, Statement,
 };
 use models::rust::deploy_seed::deploy_name_seed;
 use models::rust::validator::Validator;
@@ -33,6 +33,7 @@ use tracing;
 
 use crate::rust::blocks::proposer::propose_result::BlockCreatorResult;
 use crate::rust::casper::CasperSnapshot;
+use crate::rust::committee_handoff;
 use crate::rust::errors::CasperError;
 use crate::rust::finality::block_facts::{held_block_facts, BlockFacts};
 use crate::rust::finality::floor_context::{FloorContext, RetryGateBasis};
@@ -233,6 +234,50 @@ impl FinalityProgress {
             }
         }
         self.unadvanced_proposals >= FINALITY_STALL_PROPOSALS
+    }
+}
+
+/// The committee handoff a validator owes, decided once per epoch: both
+/// committees it is read from stay fixed while the floor is in one epoch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HandoffMemory {
+    decided: Option<(i64, Option<Statement>)>,
+}
+
+/// The handoff `validator` adds to a block on `floor`: the one its epoch
+/// calls for, unless the validator has already made it.
+async fn owed_handoff(
+    floor: &FloorContext,
+    snapshot: &CasperSnapshot,
+    runtime_manager: &RuntimeManager,
+    validator: &[u8],
+    memory: &mut HandoffMemory,
+) -> Result<Option<Statement>, CasperError> {
+    let epoch = committee_handoff::handoff_epoch(
+        floor.floor.block_number,
+        snapshot.on_chain_state.shard_conf.epoch_length,
+    )?;
+    let statement = match &memory.decided {
+        Some((decided_epoch, statement)) if *decided_epoch == epoch => statement.clone(),
+        _ => {
+            let statement =
+                committee_handoff::handoff_statement(epoch, &floor.floor_state, runtime_manager)
+                    .await?;
+            memory.decided = Some((epoch, statement.clone()));
+            statement
+        }
+    };
+    match statement {
+        Some(statement)
+            if snapshot
+                .dag
+                .committee_handoffs
+                .handoff_of(epoch, validator)?
+                .is_none() =>
+        {
+            Ok(Some(statement))
+        }
+        _ => Ok(None),
     }
 }
 
@@ -2879,6 +2924,7 @@ pub async fn create(
         block_store,
         selection,
         &mut FinalityProgress::default(),
+        &mut HandoffMemory::default(),
     )
     .await
 }
@@ -2895,6 +2941,7 @@ pub async fn create_with_progress(
     block_store: &mut KeyValueBlockStore,
     selection: super::proposer::DeploySelection,
     finality_progress: &mut FinalityProgress,
+    handoff_memory: &mut HandoffMemory,
 ) -> Result<BlockCreatorResult, CasperError> {
     // The one derivation of the floor (and its post-state) for this whole
     // propose; every walk and probe below reads it. `None` only for
@@ -3517,17 +3564,26 @@ pub async fn create_with_progress(
         block_hash_leaves,
     } = checkpoint_data;
 
+    // The floor requirement is real here even for parentless fixture shapes:
+    // a block's bonds are the floor committee, so a snapshot with no
+    // derivable floor cannot package bonds.
+    let ctx = floor_ctx.as_ref().ok_or_else(|| {
+        CasperError::Other(
+            "finalized_floor requires a non-empty parent set; genesis pre-state comes from config"
+                .to_string(),
+        )
+    })?;
+    let statements: Vec<Statement> = owed_handoff(
+        ctx,
+        casper_snapshot,
+        runtime_manager,
+        &validator_identity.public_key.bytes,
+        handoff_memory,
+    )
+    .await?
+    .into_iter()
+    .collect();
     let block_bonds = {
-        // The floor requirement is real here even for parentless fixture
-        // shapes: a block's bonds are the floor committee, so a snapshot
-        // with no derivable floor cannot package bonds.
-        let ctx = floor_ctx.as_ref().ok_or_else(|| {
-            CasperError::Other(
-                "finalized_floor requires a non-empty parent set; genesis pre-state comes from \
-                 config"
-                    .to_string(),
-            )
-        })?;
         let committee: Vec<Bond> =
             crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state)
                 .await?;
@@ -3567,6 +3623,7 @@ pub async fn create_with_progress(
         block_bonds,
         applied_from_scope,
         merge_base,
+        statements,
         shard_id,
         casper_snapshot.chain_id.clone(),
         casper_version,
@@ -3678,6 +3735,7 @@ fn package_block(
     bonds_map: Vec<Bond>,
     applied_from_scope: Vec<Bytes>,
     merge_base: Option<BlockHash>,
+    statements: Vec<Statement>,
     shard_id: String,
     chain_id: BlockHash,
     version: i64,
@@ -3700,6 +3758,7 @@ fn package_block(
         // None = header-derivable (single-parent, genesis): recorded as
         // empty bytes per the field contract.
         merge_base: merge_base.unwrap_or_default(),
+        statements,
     };
 
     let header = Header {
@@ -3773,6 +3832,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             None,
+            Vec::new(),
             "test".to_string(),
             BlockHash::new(),
             1,

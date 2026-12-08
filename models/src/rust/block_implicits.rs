@@ -215,6 +215,7 @@ pub fn block_element_gen(
                         extra_bytes: prost::bytes::Bytes::new(),
                         applied_from_scope: Vec::new(),
                         merge_base: prost::bytes::Bytes::new(),
+                        statements: Vec::new(),
                     },
                     justifications,
                     sender: validator.into(),

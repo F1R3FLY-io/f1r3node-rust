@@ -134,6 +134,8 @@ pub struct BlockCommitmentSerde {
     pub rejected_root: Vec<u8>,
     #[serde(rename = "appliedFromScopeRoot", with = "base64_bytes")]
     pub applied_from_scope_root: Vec<u8>,
+    #[serde(rename = "statementsRoot", with = "base64_bytes")]
+    pub statements_root: Vec<u8>,
     #[serde(rename = "mergeBase", with = "base64_bytes")]
     pub merge_base: Vec<u8>,
     #[serde(rename = "bodyExtraBytes", with = "base64_bytes")]
@@ -168,6 +170,7 @@ impl From<BlockCommitmentProto> for BlockCommitmentSerde {
             block_number: commitment.block_number,
             rejected_root: commitment.rejected_root.to_vec(),
             applied_from_scope_root: commitment.applied_from_scope_root.to_vec(),
+            statements_root: commitment.statements_root.to_vec(),
             merge_base: commitment.merge_base.to_vec(),
             body_extra_bytes: commitment.body_extra_bytes.to_vec(),
             sender: commitment.sender.to_vec(),
@@ -193,6 +196,7 @@ impl From<BlockCommitmentSerde> for BlockCommitmentProto {
             block_number: data.block_number,
             rejected_root: data.rejected_root.into(),
             applied_from_scope_root: data.applied_from_scope_root.into(),
+            statements_root: data.statements_root.into(),
             merge_base: data.merge_base.into(),
             body_extra_bytes: data.body_extra_bytes.into(),
             sender: data.sender.into(),
@@ -557,6 +561,7 @@ mod tests {
             block_number: i64::from(seed) + 10,
             rejected_root: vec![seed + 4; 32].into(),
             applied_from_scope_root: vec![seed + 5; 32].into(),
+            statements_root: vec![seed + 12; 32].into(),
             merge_base: vec![seed + 6; 32].into(),
             body_extra_bytes: vec![seed + 7].into(),
             sender: vec![0x04; 65].into(),

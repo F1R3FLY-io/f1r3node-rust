@@ -14,7 +14,8 @@ use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
     BlockCommitment, BlockMessage, Body, Bond, DeployData, EquivocationEvidence, Header,
-    Justification, ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, SystemDeployData,
+    Justification, ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, Statement,
+    SystemDeployData,
 };
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
@@ -615,7 +616,7 @@ pub fn unsigned_block_proto_with_leaves(
 
 /// Scheme-version byte prepended to the header preimage.  Bumping this
 /// constant is a hard fork — see the file-level docstring.
-pub const BLOCK_HASH_SCHEME_VERSION: u8 = 0x03;
+pub const BLOCK_HASH_SCHEME_VERSION: u8 = 0x04;
 
 /// Interior-node domain byte used by `MERKLE_PARAMS`.
 const INTERIOR_DOMAIN: u8 = 0x01;
@@ -633,6 +634,7 @@ const LEAF_REJECTED_DEPLOY: u8 = 0x13;
 const LEAF_APPLIED_FROM_SCOPE_SIG: u8 = 0x14;
 const LEAF_BOND: u8 = 0x15;
 const LEAF_JUSTIFICATION: u8 = 0x16;
+const LEAF_STATEMENT: u8 = 0x17;
 
 const MERKLE_PARAMS: crypto::rust::hash::merkle::MerkleParams =
     crypto::rust::hash::merkle::MerkleParams::new(INTERIOR_DOMAIN);
@@ -754,7 +756,8 @@ fn applied_from_scope_root(block: &BlockMessage) -> [u8; 32] {
 
 /// Merkle root over the bonds, sorted by validator. Each leaf is
 /// `Blake2b256(LEAF_BOND || BondProto encoding)`, whose stake is 32 bytes.
-fn bonds_root(bonds: &[Bond]) -> [u8; 32] {
+/// A committee handoff names its committee by this root.
+pub(crate) fn bonds_root(bonds: &[Bond]) -> [u8; 32] {
     let mut sorted: Vec<&Bond> = bonds.iter().collect();
     sorted.sort_by(|a, b| a.validator.as_ref().cmp(b.validator.as_ref()));
     let leaves: Vec<[u8; 32]> = sorted
@@ -782,6 +785,21 @@ fn justifications_root(justifications: &[Justification]) -> [u8; 32] {
     crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
 }
 
+/// Merkle root over the statements, in body order.
+fn statements_root(statements: &[Statement]) -> [u8; 32] {
+    use prost::Message;
+    let leaves: Vec<[u8; 32]> = statements
+        .iter()
+        .map(|statement| {
+            crypto::rust::hash::merkle::hash_leaf_tagged(
+                LEAF_STATEMENT,
+                &statement.to_proto().encode_to_vec(),
+            )
+        })
+        .collect();
+    crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
+}
+
 /// Build the header-side preimage.  Any change here is a hard fork —
 /// pinned by the `hash_block` golden-hex tests.
 fn header_preimage(commitment: &BlockCommitment) -> Vec<u8> {
@@ -798,6 +816,7 @@ fn header_preimage(commitment: &BlockCommitment) -> Vec<u8> {
             + 8   // block_number
             + 32  // rejected_root
             + 32  // applied_from_scope_root
+            + 32  // statements_root
             + commitment.merge_base.len()
             + commitment.body_extra_bytes.len()
             + commitment.sender.len()
@@ -821,6 +840,7 @@ fn header_preimage(commitment: &BlockCommitment) -> Vec<u8> {
     buf.extend_from_slice(&commitment.block_number.to_le_bytes());
     buf.extend_from_slice(&commitment.rejected_root);
     buf.extend_from_slice(&commitment.applied_from_scope_root);
+    buf.extend_from_slice(&commitment.statements_root);
     push_field(&mut buf, commitment.merge_base.as_ref());
     push_field(&mut buf, commitment.body_extra_bytes.as_ref());
     push_field(&mut buf, commitment.sender.as_ref());
@@ -860,6 +880,7 @@ pub fn block_commitment_with_leaves(
         block_number: state.block_number,
         rejected_root: rejected_root(block),
         applied_from_scope_root: applied_from_scope_root(block),
+        statements_root: statements_root(&block.body.statements),
         merge_base: block.body.merge_base.clone(),
         body_extra_bytes: block.body.extra_bytes.clone(),
         sender: block.sender.clone(),
@@ -1074,6 +1095,9 @@ mod fork_choice_b1_repro_tests {
             carrier_index: Arc::new(parking_lot::RwLock::new(
                 block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
             )),
+            committee_handoffs:
+                block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(
+                ),
         }
         .build()
     }
@@ -1322,6 +1346,7 @@ mod merkle_block_hash_tests {
                 extra_bytes: Bytes::new(),
                 applied_from_scope: vec![],
                 merge_base: Bytes::new(),
+                statements: Vec::new(),
             },
             justifications: vec![],
             sender: Bytes::from(vec![0u8; 33]),
@@ -2170,7 +2195,7 @@ mod merkle_block_hash_tests {
         // pre/post state hashes, sender = 33 zero bytes, timestamp =
         // 1_700_000_000_000, version = 1, shard_id = "test-shard",
         // sig_algorithm = "secp256k1".
-        const EXPECTED: &str = "602ea568b611a2a16415363ffd358f08afa358a231094bce24b755e8a6f631f2";
+        const EXPECTED: &str = "48a64b8e6df53a0a2b8d75cf96d251c9885ee5068d5cc9ee1cf3882be09cbc4c";
         assert_eq!(hex, EXPECTED, "block-hash recipe changed");
     }
 
@@ -2203,14 +2228,37 @@ mod merkle_block_hash_tests {
             validator: Bytes::from(vec![16; 65]),
             latest_block_hash: Bytes::from(vec![17; 32]),
         }];
+        b.body.statements = vec![Statement::CommitteeHandoff {
+            epoch: 18,
+            committee_root: Bytes::from(vec![19; 32]),
+        }];
         b
+    }
+
+    #[test]
+    fn the_block_hash_commits_to_its_statements() {
+        let block = populated_block();
+        let mut other_root = block.clone();
+        other_root.body.statements = vec![Statement::CommitteeHandoff {
+            epoch: 18,
+            committee_root: Bytes::from(vec![20; 32]),
+        }];
+        let mut none = block.clone();
+        none.body.statements.clear();
+
+        assert_ne!(hash_block(&block), hash_block(&other_root));
+        assert_ne!(hash_block(&block), hash_block(&none));
+        assert_eq!(
+            commitment_hash(&block_commitment(&block)),
+            hash_block(&block)
+        );
     }
 
     /// Pins the hash of a block with every committed field set, so a field
     /// dropped from or reordered in the preimage changes it.
     #[test]
     fn hash_block_populated_golden_hex() {
-        const EXPECTED: &str = "32d5b2c9339bb446ea23c20cde55b24873ef5f03866a2545fbd8ad5ac7e38b03";
+        const EXPECTED: &str = "e2ff497758d697e1d2cee7ea031c5f15638d215996dd241f2f3bfd5825ee4408";
         assert_eq!(
             hex::encode(hash_block(&populated_block())),
             EXPECTED,

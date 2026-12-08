@@ -382,6 +382,23 @@ async fn validate_contents(
         if let Either::Left(block_error) = bonds_cache_result {
             return Ok(Either::Left(block_error));
         }
+        if !block.body.statements.is_empty() {
+            let Some(floor) = floor_ctx.as_ref() else {
+                return Ok(Either::Left(BlockError::Invalid(
+                    InvalidBlock::InvalidStatement,
+                )));
+            };
+            if let Either::Left(block_error) = crate::rust::committee_handoff::validate_statements(
+                block,
+                floor,
+                snapshot.on_chain_state.shard_conf.epoch_length,
+                &this.runtime_manager,
+            )
+            .await
+            {
+                return Ok(Either::Left(block_error));
+            }
+        }
         (Some(t2), Some(t3))
     } else {
         (None, None)
