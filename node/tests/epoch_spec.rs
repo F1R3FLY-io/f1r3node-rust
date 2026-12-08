@@ -1,3 +1,5 @@
+#![cfg(feature = "cbc-casper")]
+
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,10 +19,10 @@ use comm::rust::peer_node::{NodeIdentifier, PeerNode};
 use comm::rust::rp::connect::ConnectionsCell;
 use comm::rust::rp::rp_conf::{RPConf, RPConfCell};
 use models::rust::block_metadata::BlockMetadata;
-use node::rust::api::admin_web_api::AdminWebApiImpl;
-use node::rust::api::web_api::WebApiImpl;
-use node::rust::web::shared_handlers::AppState;
-use node::rust::web::web_api_routes::WebApiRoutes;
+use node::rust::consensus::casper::api::admin_web_api::AdminWebApiImpl;
+use node::rust::consensus::casper::api::web_api::WebApiImpl;
+use node::rust::consensus::casper::web::shared_handlers::AppState;
+use node::rust::consensus::casper::web::web_api_routes::WebApiRoutes;
 use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
 use serde_json::Value;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
