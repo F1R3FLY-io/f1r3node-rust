@@ -144,6 +144,20 @@ impl Display for DeployError {
 pub trait Casper {
     async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError>;
 
+    /// Snapshot for validating a received block. Prepares only what the
+    /// validator reads: the DAG, the LFB, the chain id, and the shard
+    /// conf. Skips the proposer-side fork choice, parent selection,
+    /// on-chain bonds fetch, and deploy-scope walk that `get_snapshot`
+    /// runs for `block_creator`. An unavailable local proposal candidate
+    /// must not prevent an incoming block's validation setup, so that
+    /// work does not belong on the receiving path.
+    ///
+    /// Defaulted to `get_snapshot` so effect mocks and tests built on
+    /// the trait keep working; `MultiParentCasperImpl` overrides.
+    async fn get_validation_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
+        self.get_snapshot().await
+    }
+
     /// Ask peers for one named block, honoring `BlockNotHeld`'s contract
     /// ("naming the missing block lets the caller fetch it and retry").
     /// Defaulted to a no-op so effect mocks need no block ingest.

@@ -235,7 +235,7 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
             .record(block.to_proto().encoded_len() as f64);
         let effective_anchor_number = casper.effective_anchor_number();
         let mut snapshot = match IngestStep::ValidationSetup
-            .time_async(casper.get_snapshot())
+            .time_async(casper.get_validation_snapshot())
             .await
         {
             Ok(snapshot) => snapshot,
