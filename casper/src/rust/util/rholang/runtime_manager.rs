@@ -1194,7 +1194,10 @@ impl RuntimeManager {
             let (runtime, space) = self.spawn_reporting_runtime(start_hash, is_genesis).await?;
             (runtime, Some(space))
         } else {
-            (self.spawn_replay_runtime(start_hash, is_genesis).await?, None)
+            (
+                self.spawn_replay_runtime(start_hash, is_genesis).await?,
+                None,
+            )
         };
         let mut runtime_ops = RuntimeOps::new(replay_runtime);
         if let Some(gate) = &gate {

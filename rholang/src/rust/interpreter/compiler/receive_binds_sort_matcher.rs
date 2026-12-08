@@ -20,7 +20,7 @@ pub fn pre_sort_binds<T: Clone + std::fmt::Debug>(
         .into_iter()
         .map(
             |(patterns, remainder, channel, known_free, cost_signature)| {
-                let sorted_bind = ReceiveSortMatcher::sort_bind(ReceiveBind {
+                let sorted_bind = ReceiveSortMatcher::sort_bind(&ReceiveBind {
                     patterns,
                     source: Some(channel),
                     remainder,
