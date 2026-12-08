@@ -142,7 +142,7 @@ pub fn mk_test_rnode_store_manager_with_scope(
     // usage matches data written).
     let limit_size = 4 * GB;
 
-    let db_mappings: Vec<(Db, LmdbEnvConfig)> = rnode_db_mapping(None)
+    let db_mappings: Vec<(Db, LmdbEnvConfig)> = rnode_db_mapping(None, None)
         .into_iter()
         .map(|(db, mut conf)| {
             let new_conf = if conf.max_env_size > limit_size {
@@ -226,7 +226,7 @@ pub fn mk_test_rnode_store_manager_with_dual_scope(
     // space; real disk usage matches data written.
     let limit_size = 4 * GB;
 
-    let db_mappings: Vec<(Db, LmdbEnvConfig)> = rnode_db_mapping(None)
+    let db_mappings: Vec<(Db, LmdbEnvConfig)> = rnode_db_mapping(None, None)
         .into_iter()
         .map(|(db, mut conf)| {
             let new_conf = if conf.max_env_size > limit_size {

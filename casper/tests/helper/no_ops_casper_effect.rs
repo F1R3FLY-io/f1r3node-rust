@@ -234,6 +234,13 @@ impl Casper for NoOpsCasperEffect {
 
     fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
 
+    fn state_root_recorded(
+        &self,
+        _root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
+    }
+
     fn deploy(
         &self,
         _deploy: Signed<DeployData>,

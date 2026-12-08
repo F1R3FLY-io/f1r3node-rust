@@ -1000,7 +1000,7 @@ curl http://localhost:40453/api/epoch/rewards
 
 #### `POST /api/estimate-cost`
 
-Estimate phlogiston cost of Rholang code without committing. Runs exploratory deploy and returns only the cost.
+Estimate phlogiston cost of Rholang code without committing. Runs exploratory deploy and returns its cost and charges. Use `charges` as the deploy's `phloLimit`, with some margin: a deploy runs out of phlo when its charges exceed the limit, and refunds are settled only after evaluation. Charges vary slightly between runs, because what a search costs depends on the order in which concurrent branches run.
 
 **Request body:**
 
@@ -1020,14 +1020,15 @@ curl -X POST http://localhost:40453/api/estimate-cost \
 ```
 
 ```json
-{"cost": 204, "blockNumber": 3, "blockHash": "2ee3df7f...", "deployerIdentity": "provided"}
+{"cost": 204, "charges": 296, "blockNumber": 3, "blockHash": "2ee3df7f...", "deployerIdentity": "provided"}
 ```
 
 **Response fields:**
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `cost` | number | Estimated phlogiston (gas) cost |
+| `cost` | number | Estimated phlogiston (gas) cost: what the deploy is billed |
+| `charges` | number | Phlogiston the deploy charges before its refunds settle: what its `phloLimit` must cover |
 | `blockNumber` | number | Block number the estimate ran against |
 | `blockHash` | string | Block hash the estimate ran against |
 | `deployerIdentity` | string | Which identity produced the estimate: `"provided"` (the caller-supplied `deployer` key was used) or `"ephemeral"` (no `deployer` was passed, so the term ran under a process-wide random key). `"ephemeral"` may significantly underestimate the real deploy cost for identity-dependent terms |
