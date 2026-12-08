@@ -105,6 +105,11 @@ pub struct KeyValueDagRepresentation {
     pub(crate) history: Option<Arc<DagHistoryIndex>>,
     pub(crate) view_sequence: u64,
     pub(crate) view_max_height: Option<i64>,
+    /// Snapshot of the DAG's pruning cutoff carried from `DagState`.
+    /// Informational right now — no reader on this type — but kept so a
+    /// future walk-termination change can consult it without reaching
+    /// through the metadata-store lock.
+    #[allow(dead_code)]
     pub(crate) pruning_cutoff: i64,
     pub(crate) dag_set: imbl::HashSet<BlockHash>,
     pub(crate) latest_messages_map: imbl::HashMap<Validator, BlockHash>,
@@ -1060,12 +1065,6 @@ impl KeyValueDagRepresentation {
         self.is_dag_ancestor_metered(&NoopWork, ancestor, descendant)
     }
 
-    pub fn ancestry_proof_position(&self) -> Option<(u64, i64)> {
-        self.history.as_ref()?;
-        (self.block_metadata_index.read().pruning_cutoff() == self.pruning_cutoff)
-            .then_some((self.view_sequence, self.pruning_cutoff))
-    }
-
     pub fn main_parent_chain_metered<W: WorkMeter>(
         &self,
         meter: &W,
@@ -1772,9 +1771,10 @@ impl BlockDagKeyValueStorage {
         self.persistence.as_ref().map(|p| p.gc.clone())
     }
 
-    /// Explicitly evict metadata below `cutoff` and persist the anchor
-    /// used when reopening the metadata window. Body GC advances its
-    /// own anchor without applying this in-memory metadata cutoff.
+    /// Evict DAG metadata below `cutoff`. Called by block-store GC so
+    /// walks cannot descend into pruned bodies. Also persists the new
+    /// anchor via the GC store, so the cutoff survives restart and is
+    /// re-applied by `open_windowed`.
     pub fn advance_pruning_cutoff(&self, cutoff: i64) -> Result<(), KvStoreError> {
         let _lock_guard = self.timed_write("advance_pruning_cutoff");
         self.block_metadata_index

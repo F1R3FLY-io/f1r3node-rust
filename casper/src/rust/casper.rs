@@ -529,9 +529,6 @@ pub async fn hash_set_casper(
             MultiParentCasperImpl::MAX_JUDGED_TWINS,
         )),
         committee_exit_proofs: Arc::new(dashmap::DashMap::new()),
-        parent_coverage_proofs: crate::rust::util::bounded_cache::BoundedCache::new(
-            MultiParentCasperImpl::MAX_PARENT_COVERAGE_ANCESTORS,
-        ),
     })
 }
 

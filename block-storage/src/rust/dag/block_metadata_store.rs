@@ -48,8 +48,10 @@ pub(crate) struct DagState {
     pub(crate) sequence: u64,
     pub(crate) max_height: Option<i64>,
     pub(crate) cutoff: i64,
-    /// Explicit metadata pruning floor. History evicted from the hot window
-    /// remains readable above this floor. Block-body GC has a separate anchor.
+    /// Explicit pruning floor set by block-store GC. Distinguishes "evicted
+    /// from in-memory hot window" (recoverable from disk) from "logically
+    /// pruned" (lookup must return None). Only advances; monotone with
+    /// GC's `effective_anchor`.
     pub(crate) pruning_cutoff: i64,
     pub(crate) total: u64,
     pub(crate) dag_set: imbl::HashSet<BlockHash>,
@@ -194,9 +196,10 @@ impl BlockMetadataStore {
             .lfb
             .as_ref()
             .map_or(0, |(_, height)| height.saturating_sub(hot_window).max(0));
-        // Ancestry proofs use the loaded cutoff as a view boundary. Body GC
-        // advances its own anchor and leaves DAG metadata intact. This value
-        // must not inflate `state.cutoff` — that field is
+        // Persist-aware pruning anchor; informational only right now since
+        // lookup/contains/scan_height_range don't gate on it. Stored on
+        // `state.pruning_cutoff` so a future walk-termination change can
+        // read it, but it MUST NOT inflate `state.cutoff` — that field is
         // the hot-window residency floor, and widening it drops blocks
         // the proposer still needs from the in-memory set (observed as
         // `MissingBlock` during propose in CI).
@@ -302,8 +305,12 @@ impl BlockMetadataStore {
         self.evict_below(cutoff)
     }
 
-    /// Evicts the hot window up to an explicit height and prevents lookup
-    /// below that height, even when history records persist on disk.
+    /// Externally supplied floor: evicts the in-memory window up to
+    /// `cutoff`, matching `refresh_window`'s eviction shape but driven by
+    /// an explicit height rather than `lfb - hot_window`. Used by block-
+    /// store GC so walks cannot descend into pruned bodies — the pruning
+    /// cutoff is also published so `lookup` returns `None` below it, even
+    /// though history records persist on disk.
     pub fn advance_pruning_cutoff(&mut self, cutoff: i64) -> Result<(), KvStoreError> {
         if self.persistence.is_none() {
             return Ok(());

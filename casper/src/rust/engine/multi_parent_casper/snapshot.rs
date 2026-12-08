@@ -6,7 +6,7 @@
 //! reference (rather than `&self`) so the implementation can live in this
 //! module while the trait method is a one-line delegate in `traits.rs`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
@@ -20,10 +20,7 @@ use prost::bytes::Bytes;
 use shared::rust::blocking::in_blocking;
 use shared::rust::store::key_value_store::KvStoreError;
 
-use super::types::{
-    CommitteeExitProof, CoverageEvidence, MultiParentCasperImpl, ParentCoverageProof,
-    ParentCoverageProofs,
-};
+use super::types::{CommitteeExitProof, MultiParentCasperImpl};
 use crate::rust::casper::{CasperSnapshot, OnChainCasperState};
 use crate::rust::errors::CasperError;
 use crate::rust::finality::floor::{active_latest_messages, Floor};
@@ -33,7 +30,6 @@ use crate::rust::metrics_constants::{
     DEPLOYS_IN_SCOPE_SIG_BYTES_ESTIMATE_METRIC, DEPLOYS_IN_SCOPE_SIZE_METRIC,
     SNAPSHOT_RETIRED_PARENT_SKIPPED_METRIC,
 };
-use crate::rust::util::bounded_cache::BoundedCache;
 use crate::rust::util::proto_util;
 
 /// C15 / Smell-1: byte-size estimate for a secp256k1 compact-encoded
@@ -44,6 +40,65 @@ use crate::rust::util::proto_util;
 /// per-deploy actual-byte sum) is intentional.
 const DEPLOY_SIG_BYTES_ESTIMATE: f64 = 65.0;
 
+/// Drop parent candidates whose height is outside the parent-depth window
+/// around the anchor (index 0 after the ghost-main-parent sort). The
+/// post-coverage depth cap below would drop these anyway; running the drop
+/// here keeps `prune_dag_covered_parents` from paying a full DAG-ancestry
+/// walk for a candidate that cannot be kept. This fixes the #1273 case in
+/// which a bonded validator's latest message sits ~25k heights below the
+/// frontier and the coverage walk from every recent tip crosses the whole
+/// gap before the depth cap discards the candidate anyway.
+///
+/// Anchor is the first candidate (ghost main parent after the sort, or the
+/// lone approved-block fallback), matching the post-coverage depth cap's
+/// `anchor_index = 0`. When `own_latest_message` is one of the dropped
+/// candidates, emit the same warning the depth cap would have emitted so
+/// the proposer still learns that its own tip left the window.
+fn prefilter_candidates_by_depth(
+    dag: &KeyValueDagRepresentation,
+    parents: Vec<BlockMessage>,
+    max_parent_depth: i32,
+    own_latest_message: Option<&BlockHash>,
+) -> Result<Vec<BlockMessage>, CasperError> {
+    if max_parent_depth == i32::MAX || parents.len() <= 1 {
+        return Ok(parents);
+    }
+    let depth = max_parent_depth as i64;
+    let anchor_number = dag.block_number_unsafe(&parents[0].block_hash)?;
+    let mut kept = Vec::with_capacity(parents.len());
+    for (idx, candidate) in parents.into_iter().enumerate() {
+        if idx == 0 {
+            kept.push(candidate);
+            continue;
+        }
+        let number = dag.block_number_unsafe(&candidate.block_hash)?;
+        if (number - anchor_number).abs() <= depth {
+            kept.push(candidate);
+        } else if own_latest_message == Some(&candidate.block_hash) {
+            tracing::warn!(
+                target: "f1r3fly.casper.recovery",
+                own_latest = %PrettyPrinter::build_string_bytes(&candidate.block_hash),
+                own_number = number,
+                head_number = anchor_number,
+                max_parent_depth = depth,
+                "this validator's own latest message is outside the parent-depth window \
+                 around fork choice's head and cannot be cited: its own work leaves its \
+                 own cone and can only return by re-proposal from the pool"
+            );
+        } else {
+            tracing::debug!(
+                target: "f1r3fly.casper.parent_selection",
+                candidate = %PrettyPrinter::build_string_bytes(&candidate.block_hash),
+                candidate_number = number,
+                anchor_number,
+                max_parent_depth = depth,
+                "pre-coverage depth filter dropped candidate outside the parent-depth window"
+            );
+        }
+    }
+    Ok(kept)
+}
+
 /// Collapse the parent set to a single deploy-free parent that DAG-covers
 /// every other candidate. No tip content is lost: covering means every other
 /// parent is already in the candidate's ancestry, so their effects are in its
@@ -53,7 +108,6 @@ const DEPLOY_SIG_BYTES_ESTIMATE: f64 = 65.0;
 fn prune_dag_covered_parents(
     dag: &KeyValueDagRepresentation,
     parents: Vec<BlockMessage>,
-    proofs: Option<&ParentCoverageProofs>,
 ) -> Result<Vec<BlockMessage>, CasperError> {
     if parents.len() <= 1 {
         return Ok(parents);
@@ -71,19 +125,11 @@ fn prune_dag_covered_parents(
             // Collapsing is an optimisation, so coverage must be PROVEN: a walk
             // that runs out of held history has not proven it and must not fail
             // the snapshot.
-            let deep = candidate
-                .body
-                .state
-                .block_number
-                .saturating_sub(other.body.state.block_number)
-                >= MIN_COVERAGE_PROOF_HEIGHT_SPAN;
-            let proofs = proofs.filter(|_| deep);
-            let covers =
-                match parent_is_covered(dag, &other.block_hash, &candidate.block_hash, proofs) {
-                    Ok(covers) => covers,
-                    Err(KvStoreError::MissingBlock { .. }) => false,
-                    Err(error) => return Err(error.into()),
-                };
+            let covers = match dag.is_dag_ancestor(&other.block_hash, &candidate.block_hash) {
+                Ok(covers) => covers,
+                Err(KvStoreError::MissingBlock { .. }) => false,
+                Err(error) => return Err(error.into()),
+            };
             if !covers {
                 covers_all = false;
                 break;
@@ -100,159 +146,6 @@ fn prune_dag_covered_parents(
         }
     }
     Ok(parents)
-}
-
-const MIN_COVERAGE_PROOF_HEIGHT_SPAN: i64 = 32;
-const MAX_COVERAGE_TIPS_PER_ANCESTOR: usize = 128;
-const MAX_PREFIX_PROBES: usize = 32;
-const MAX_CERTIFICATION_STEPS: usize = 128;
-
-fn parent_is_covered(
-    dag: &KeyValueDagRepresentation,
-    ancestor: &BlockHash,
-    descendant: &BlockHash,
-    proofs: Option<&ParentCoverageProofs>,
-) -> Result<bool, KvStoreError> {
-    if ancestor == descendant {
-        return Ok(true);
-    }
-    let Some(proofs) = proofs else {
-        return dag.is_dag_ancestor(ancestor, descendant);
-    };
-    let Some(position) = dag.ancestry_proof_position() else {
-        return dag.is_dag_ancestor(ancestor, descendant);
-    };
-    let cached = proofs.get(ancestor);
-    let proof = |hash: &BlockHash| {
-        cached
-            .as_ref()
-            .and_then(|tips| tips.get(hash))
-            .filter(|p| p.position.0 <= position.0 && p.position.1 == position.1)
-    };
-    if proof(descendant).is_some_and(|p| p.evidence != CoverageEvidence::HeldCone)
-        && dag.ancestry_proof_position() == Some(position)
-    {
-        return Ok(true);
-    }
-    let stop = dag.block_number_unsafe(ancestor)?;
-    let checked = check_coverage_cone(dag, ancestor, descendant, stop, |hash| {
-        proof(hash).map(|p| p.evidence)
-    })?;
-    let (covered, complete_cone) = match checked {
-        Coverage::Checked(covered) => (covered, true),
-        Coverage::Exact => (true, false),
-        Coverage::Replay => (dag.is_dag_ancestor(ancestor, descendant)?, false),
-    };
-    if dag.ancestry_proof_position() != Some(position) {
-        return dag.is_dag_ancestor(ancestor, descendant);
-    }
-    if covered {
-        let tips = proofs.get_or_insert_with(ancestor, || {
-            BoundedCache::new(MAX_COVERAGE_TIPS_PER_ANCESTOR)
-        });
-        let evidence = if complete_cone {
-            if let Ok(parents) = dag.parents_unsafe(descendant) {
-                for hash in parents.into_iter().take(MAX_PREFIX_PROBES) {
-                    if hash != *ancestor {
-                        tips.get_or_insert_with(&hash, || ParentCoverageProof {
-                            position,
-                            evidence: CoverageEvidence::HeldCone,
-                        });
-                    }
-                }
-            }
-            CoverageEvidence::CoveredCone
-        } else {
-            CoverageEvidence::Exact
-        };
-        tips.insert(
-            descendant.clone(),
-            Arc::new(ParentCoverageProof { position, evidence }),
-        );
-    }
-    Ok(covered)
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Coverage {
-    Checked(bool),
-    Exact,
-    Replay,
-}
-
-fn check_coverage_cone(
-    dag: &KeyValueDagRepresentation,
-    ancestor: &BlockHash,
-    descendant: &BlockHash,
-    stop: i64,
-    mut known: impl FnMut(&BlockHash) -> Option<CoverageEvidence>,
-) -> Result<Coverage, KvStoreError> {
-    let mut queue = VecDeque::from([descendant.clone()]);
-    let mut visited = HashSet::from([descendant.clone()]);
-    let mut probes_left = MAX_PREFIX_PROBES;
-    let mut extra_steps = MAX_CERTIFICATION_STEPS;
-    let mut shortcut = false;
-    let mut saw_target = false;
-    let mut proven = false;
-    while let Some(current) = queue.pop_front() {
-        let partial = if saw_target && !shortcut {
-            Coverage::Exact
-        } else {
-            Coverage::Replay
-        };
-        if saw_target || shortcut {
-            if extra_steps == 0 {
-                return Ok(partial);
-            }
-            extra_steps -= 1;
-        }
-        if current == *ancestor {
-            saw_target = true;
-            continue;
-        }
-        if probes_left > 0 && current != *descendant {
-            probes_left -= 1;
-            match known(&current) {
-                Some(CoverageEvidence::CoveredCone) => {
-                    shortcut = true;
-                    proven = true;
-                    continue;
-                }
-                Some(CoverageEvidence::HeldCone) => {
-                    shortcut = true;
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        let parents = match dag.block_number_unsafe(&current).and_then(|height| {
-            if height > stop {
-                dag.parents_unsafe(&current)
-            } else {
-                Ok(Vec::new())
-            }
-        }) {
-            Ok(parents) => parents,
-            Err(_) if saw_target || shortcut => return Ok(partial),
-            Err(error) => return Err(error),
-        };
-        if saw_target || shortcut {
-            if parents.len() > extra_steps {
-                return Ok(partial);
-            }
-            extra_steps -= parents.len();
-        }
-        for parent in parents {
-            if visited.insert(parent.clone()) {
-                queue.push_back(parent);
-            }
-        }
-    }
-    if shortcut && !saw_target && !proven {
-        Ok(Coverage::Replay)
-    } else {
-        Ok(Coverage::Checked(saw_target || proven))
-    }
 }
 
 fn deploy_scope_cache_key_matches(
@@ -561,17 +454,31 @@ pub(crate) async fn compute_snapshot(
     };
 
     let unfiltered_parents_count = unfiltered_parents.len();
-    let compacted_parents =
-        prune_dag_covered_parents(&dag, unfiltered_parents, Some(&this.parent_coverage_proofs))?;
 
     // The proposer's OWN latest message, so the caps below can protect it or
     // report dropping it. Dropping it is self-orphaning: this validator's own
-    // work leaves its own cone, and nothing else will put it back.
+    // work leaves its own cone, and nothing else will put it back. Computed
+    // ahead of `prefilter_candidates_by_depth` so the pre-filter can mirror
+    // the depth cap's own-tip warning for drops that happen before the
+    // coverage walk.
     let own_latest_message: Option<BlockHash> = this.validator_id.as_ref().and_then(|id| {
         valid_latest_msgs
             .get(&Bytes::from(id.public_key.bytes.clone()))
             .cloned()
     });
+
+    // #1273: drop candidates the depth cap below would drop anyway before
+    // calling `prune_dag_covered_parents`. A latest message far below the
+    // frontier is outside the parent-depth window and cannot be kept, but the
+    // coverage walk from a recent tip up through the whole gap can still cost
+    // hundreds of milliseconds and ~80k metadata reads per snapshot.
+    let unfiltered_parents = prefilter_candidates_by_depth(
+        &dag,
+        unfiltered_parents,
+        this.casper_shard_conf.max_parent_depth,
+        own_latest_message.as_ref(),
+    )?;
+    let compacted_parents = prune_dag_covered_parents(&dag, unfiltered_parents)?;
 
     // C15 / Smell-3: shared wire-convention constant — see
     // `crate::rust::casper::UNLIMITED_PARENTS`.
@@ -912,30 +819,6 @@ pub(crate) async fn compute_snapshot(
         on_chain_state,
     };
     cite_no_twins(&mut snapshot)?;
-    if tracing::enabled!(target: "f1r3fly.casper.snapshot_selection", tracing::Level::TRACE) {
-        let parents = snapshot
-            .parents
-            .iter()
-            .map(|block| hex::encode(&block.block_hash))
-            .collect::<Vec<_>>();
-        let mut justifications = snapshot
-            .justifications
-            .iter()
-            .map(|item| {
-                (
-                    hex::encode(&item.validator),
-                    hex::encode(&item.latest_block_hash),
-                )
-            })
-            .collect::<Vec<_>>();
-        justifications.sort_unstable();
-        tracing::trace!(
-            target: "f1r3fly.casper.snapshot_selection",
-            ?parents,
-            ?justifications,
-            "Selected snapshot parents and justifications"
-        );
-    }
     Ok(snapshot)
 }
 
@@ -1082,9 +965,8 @@ mod tests {
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
     use super::{
-        committee_exit_proof_matches, deploy_scope_cache_key_matches, parent_is_covered,
-        prune_dag_covered_parents, BlockHash, BlockMessage, CommitteeExitProof, KvStoreError,
-        ParentCoverageProofs,
+        committee_exit_proof_matches, deploy_scope_cache_key_matches,
+        prefilter_candidates_by_depth, prune_dag_covered_parents, CommitteeExitProof,
     };
 
     #[test]
@@ -1334,12 +1216,12 @@ mod tests {
 
         let dag = dag_storage.get_representation().expect("dag");
         let pruned =
-            prune_dag_covered_parents(&dag, vec![left.clone(), seal.clone(), right.clone()], None)
+            prune_dag_covered_parents(&dag, vec![left.clone(), seal.clone(), right.clone()])
                 .expect("prune parents");
         assert_eq!(pruned.len(), 1);
         assert_eq!(pruned[0].block_hash, seal.block_hash);
 
-        let siblings = prune_dag_covered_parents(&dag, vec![left.clone(), right.clone()], None)
+        let siblings = prune_dag_covered_parents(&dag, vec![left.clone(), right.clone()])
             .expect("keep siblings");
         assert_eq!(
             siblings
@@ -1349,12 +1231,9 @@ mod tests {
             vec![left.block_hash.clone(), right.block_hash.clone()]
         );
 
-        let diverged_from_seal = prune_dag_covered_parents(
-            &dag,
-            vec![left_child.clone(), right_child.clone(), seal],
-            None,
-        )
-        .expect("keep common anchor without single covering parent");
+        let diverged_from_seal =
+            prune_dag_covered_parents(&dag, vec![left_child.clone(), right_child.clone(), seal])
+                .expect("keep common anchor without single covering parent");
         assert_eq!(diverged_from_seal.len(), 3);
         assert_eq!(diverged_from_seal[0].block_hash, left_child.block_hash);
         assert_eq!(diverged_from_seal[1].block_hash, right_child.block_hash);
@@ -1384,7 +1263,7 @@ mod tests {
             .expect("insert block whose parent is not held");
         let dag = dag_storage.get_representation().expect("dag");
 
-        let unprovable = prune_dag_covered_parents(&dag, vec![unheld.clone(), left.clone()], None)
+        let unprovable = prune_dag_covered_parents(&dag, vec![unheld.clone(), left.clone()])
             .expect("an unprovable coverage walk must not fail the snapshot");
         assert_eq!(
             unprovable.len(),
@@ -1393,226 +1272,113 @@ mod tests {
         );
     }
 
-    fn coverage_block(height: i64, parents: Vec<BlockHash>) -> BlockMessage {
-        let mut block = block_implicits::get_random_block_default();
-        block.body.state.block_number = height;
-        block.header.parents_hash_list = parents;
-        block.body.deploys.clear();
-        block
-    }
-
+    // #1273 regression: a candidate whose height is outside the parent-depth
+    // window must be dropped before `prune_dag_covered_parents` runs, so the
+    // coverage walk does not traverse the whole gap for a candidate the depth
+    // cap would drop anyway.
     #[tokio::test]
-    async fn parent_coverage_proofs_survive_appends_without_skipping_a_missing_sibling() {
+    async fn prefilter_drops_stale_candidate_outside_depth_window() {
         let mut kvm = InMemoryStoreManager::new();
-        let storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
-        let root = coverage_block(0, vec![]);
-        let bridge = coverage_block(31, vec![root.block_hash.clone()]);
-        let tip = coverage_block(32, vec![bridge.block_hash.clone()]);
-        let extension = coverage_block(33, vec![tip.block_hash.clone()]);
-        let missing = coverage_block(32, vec![bridge.block_hash.clone()]);
-        let fork = coverage_block(33, vec![tip.block_hash.clone(), missing.block_hash.clone()]);
-        storage.insert(&root, InsertMode::Approved).unwrap();
-        for block in [&bridge, &tip] {
-            storage.insert(block, InsertMode::Normal).unwrap();
-        }
+        let dag_storage = BlockDagKeyValueStorage::new(&mut kvm)
+            .await
+            .expect("dag storage");
 
-        let proofs = ParentCoverageProofs::new(8);
-        let before_append = storage.get_representation().unwrap();
-        let candidates = vec![tip.clone(), root.clone()];
-        assert_eq!(
-            prune_dag_covered_parents(&before_append, candidates.clone(), Some(&proofs)).unwrap(),
-            prune_dag_covered_parents(&before_append, candidates, None).unwrap()
+        let genesis = block_implicits::get_random_block(
+            Some(0),
+            Some(0),
+            None,
+            None,
+            None,
+            None,
+            Some(0),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            None,
+            Some("test".to_string()),
+            None,
         );
-        assert_eq!(proofs.len(), 1);
-        for block in [&extension, &fork] {
-            storage.insert(block, InsertMode::Normal).unwrap();
-        }
-        let before_repair = storage.get_representation().unwrap();
-        assert!(parent_is_covered(
-            &before_repair,
-            &root.block_hash,
-            &extension.block_hash,
-            Some(&proofs)
-        )
-        .unwrap());
-        assert!(proofs
-            .get(&root.block_hash)
-            .unwrap()
-            .get(&extension.block_hash)
-            .is_some());
+        dag_storage
+            .insert(&genesis, InsertMode::Approved)
+            .expect("insert genesis");
 
-        let candidates = vec![fork.clone(), root.clone()];
-        assert!(matches!(
-            parent_is_covered(
-                &before_repair,
-                &root.block_hash,
-                &fork.block_hash,
-                Some(&proofs)
-            ),
-            Err(KvStoreError::MissingBlock { .. })
-        ));
-        assert_eq!(
-            prune_dag_covered_parents(&before_repair, candidates.clone(), Some(&proofs)).unwrap(),
-            candidates
-        );
-
-        storage
-            .insert(&missing, InsertMode::SettledHistory)
-            .unwrap();
-        let repaired = storage.get_representation().unwrap();
-        assert!(
-            parent_is_covered(&repaired, &root.block_hash, &fork.block_hash, Some(&proofs))
-                .unwrap()
-        );
-        assert!(matches!(
-            parent_is_covered(
-                &before_repair,
-                &root.block_hash,
-                &fork.block_hash,
-                Some(&proofs)
-            ),
-            Err(KvStoreError::MissingBlock { .. })
-        ));
-
-        storage.advance_pruning_cutoff(1).unwrap();
-        assert!(repaired.ancestry_proof_position().is_none());
-        assert_eq!(
-            storage
-                .get_representation()
-                .unwrap()
-                .ancestry_proof_position()
-                .unwrap()
-                .1,
-            1
-        );
-    }
-    #[tokio::test]
-    async fn parent_coverage_proofs_preserve_bfs_when_a_witness_precedes_missing_history() {
-        let mut kvm = InMemoryStoreManager::new();
-        let storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
-        let root = coverage_block(0, vec![]);
-        let absent = coverage_block(1, vec![]);
-        let partial = coverage_block(32, vec![root.block_hash.clone(), absent.block_hash.clone()]);
-        let child = coverage_block(33, vec![
-            partial.block_hash.clone(),
-            absent.block_hash.clone(),
-        ]);
-        storage.insert(&root, InsertMode::Approved).unwrap();
-        for block in [&partial, &child] {
-            storage.insert(block, InsertMode::Normal).unwrap();
-        }
-        let dag = storage.get_representation().unwrap();
-        let proofs = ParentCoverageProofs::new(8);
-        assert!(
-            parent_is_covered(&dag, &root.block_hash, &root.block_hash, Some(&proofs)).unwrap()
-        );
-        assert!(proofs.is_empty());
-        for _ in 0..2 {
-            assert!(
-                parent_is_covered(&dag, &root.block_hash, &partial.block_hash, Some(&proofs))
-                    .unwrap()
+        // A single-chain spine from genesis up to height 20. Each block
+        // descends from the one before. The stale candidate sits at height 5,
+        // the fork-choice head at height 20.
+        let mut spine = vec![genesis.clone()];
+        for h in 1..=20_i64 {
+            let prev = spine.last().unwrap().block_hash.clone();
+            let block = block_implicits::get_random_block(
+                Some(h),
+                Some(h as i32),
+                None,
+                None,
+                None,
+                None,
+                Some(h),
+                Some(vec![prev]),
+                Some(Vec::new()),
+                Some(Vec::new()),
+                Some(Vec::new()),
+                None,
+                Some("test".to_string()),
+                None,
             );
-            assert!(matches!(
-                parent_is_covered(&dag, &root.block_hash, &child.block_hash, Some(&proofs)),
-                Err(KvStoreError::MissingBlock { .. })
-            ));
+            dag_storage
+                .insert(&block, InsertMode::Normal)
+                .expect("insert spine block");
+            spine.push(block);
         }
-        assert!(
-            proofs
-                .get(&root.block_hash)
-                .unwrap()
-                .get(&partial.block_hash)
-                .unwrap()
-                .evidence
-                == super::CoverageEvidence::Exact
-        );
-    }
+        let stale = spine[5].clone();
+        let head = spine[20].clone();
+        let dag = dag_storage.get_representation().expect("dag");
 
-    #[tokio::test]
-    async fn parent_coverage_proofs_bound_extra_work_after_a_short_witness() {
-        let mut kvm = InMemoryStoreManager::new();
-        let storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
-        let root = coverage_block(0, vec![]);
-        storage.insert(&root, InsertMode::Approved).unwrap();
-        let mut parents = vec![root.block_hash.clone()];
-        for _ in 0..=super::MAX_CERTIFICATION_STEPS {
-            let side = coverage_block(1, vec![root.block_hash.clone()]);
-            storage.insert(&side, InsertMode::Normal).unwrap();
-            parents.push(side.block_hash);
-        }
-        let tip = coverage_block(32, parents);
-        storage.insert(&tip, InsertMode::Normal).unwrap();
-        let dag = storage.get_representation().unwrap();
+        // max_parent_depth = 5; |20 - 5| = 15 > 5, so the stale candidate is
+        // outside the window around the head and must be dropped.
+        let kept = prefilter_candidates_by_depth(&dag, vec![head.clone(), stale.clone()], 5, None)
+            .expect("prefilter");
+        assert_eq!(kept.len(), 1, "stale candidate must be pre-filtered");
+        assert_eq!(kept[0].block_hash, head.block_hash, "head is kept");
+
+        // max_parent_depth = i32::MAX is the "no cap" sentinel; nothing is
+        // filtered, matching the depth cap's own passthrough.
+        let uncapped =
+            prefilter_candidates_by_depth(&dag, vec![head.clone(), stale.clone()], i32::MAX, None)
+                .expect("prefilter uncapped");
+        assert_eq!(uncapped.len(), 2, "uncapped depth preserves all candidates");
+
+        // A candidate inside the window stays. head at 20, mid at 18, depth 5
+        // → |20 - 18| = 2 <= 5.
+        let mid = spine[18].clone();
+        let in_window =
+            prefilter_candidates_by_depth(&dag, vec![head.clone(), mid.clone()], 5, None)
+                .expect("prefilter in-window");
+        assert_eq!(in_window.len(), 2);
+        assert_eq!(in_window[0].block_hash, head.block_hash);
+        assert_eq!(in_window[1].block_hash, mid.block_hash);
+
+        // Single-candidate input is a passthrough; guards against regressing
+        // the invariant that the main parent never drops out of its own slot.
+        let anchor_preserved = prefilter_candidates_by_depth(&dag, vec![head.clone()], 5, None)
+            .expect("prefilter single candidate");
+        assert_eq!(anchor_preserved.len(), 1);
+        assert_eq!(anchor_preserved[0].block_hash, head.block_hash);
+
+        // When the dropped candidate is the proposer's own latest message,
+        // the pre-filter still drops it (own-tip protection lives in the
+        // count cap, not here) but mirrors the depth cap's warning. We
+        // cannot easily assert the tracing output here, so we just confirm
+        // the drop still happens with `own_latest_message` pointing at it.
+        let own = stale.block_hash.clone();
+        let kept_with_own =
+            prefilter_candidates_by_depth(&dag, vec![head.clone(), stale.clone()], 5, Some(&own))
+                .expect("prefilter with own-latest");
         assert_eq!(
-            super::check_coverage_cone(&dag, &root.block_hash, &tip.block_hash, 0, |_| None)
-                .unwrap(),
-            super::Coverage::Exact
+            kept_with_own.len(),
+            1,
+            "stale is dropped even when it is the proposer's own tip"
         );
-    }
-
-    #[tokio::test]
-    async fn parent_coverage_proofs_reuse_certificates_for_changing_four_parent_tips() {
-        use std::time::{Duration, Instant};
-
-        let mut kvm = InMemoryStoreManager::new();
-        let storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
-        let root = coverage_block(0, vec![]);
-        storage.insert(&root, InsertMode::Approved).unwrap();
-        let mut last = root.block_hash.clone();
-        for height in 1..=128 {
-            let block = coverage_block(height, vec![last]);
-            storage.insert(&block, InsertMode::Normal).unwrap();
-            last = block.block_hash;
-        }
-        let mut active = Vec::new();
-        for _ in 0..4 {
-            let block = coverage_block(129, vec![last.clone()]);
-            storage.insert(&block, InsertMode::Normal).unwrap();
-            active.push(block);
-        }
-        let proofs = ParentCoverageProofs::new(32);
-        let mut reused = 0;
-        let mut baseline = Duration::ZERO;
-        let mut cached = Duration::ZERO;
-        for generation in 0..48 {
-            let tip = coverage_block(
-                130 + generation as i64,
-                active.iter().map(|b| b.block_hash.clone()).collect(),
-            );
-            storage.insert(&tip, InsertMode::Normal).unwrap();
-            active[generation % 4] = tip.clone();
-            let dag = storage.get_representation().unwrap();
-            let mut candidates = vec![tip.clone(), root.clone()];
-            candidates.extend(
-                active
-                    .iter()
-                    .filter(|b| b.block_hash != tip.block_hash)
-                    .cloned(),
-            );
-            if let Some(tips) = proofs.get(&root.block_hash) {
-                let mut hits = 0;
-                let checked =
-                    super::check_coverage_cone(&dag, &root.block_hash, &tip.block_hash, 0, |h| {
-                        let evidence = tips.get(h).map(|p| p.evidence);
-                        if evidence == Some(super::CoverageEvidence::CoveredCone) {
-                            hits += 1;
-                        }
-                        evidence
-                    })
-                    .unwrap();
-                assert_eq!(checked, super::Coverage::Checked(true));
-                reused += usize::from(hits > 0);
-            }
-            let start = Instant::now();
-            let expected = prune_dag_covered_parents(&dag, candidates.clone(), None).unwrap();
-            baseline += start.elapsed();
-            let start = Instant::now();
-            let actual = prune_dag_covered_parents(&dag, candidates, Some(&proofs)).unwrap();
-            cached += start.elapsed();
-            assert_eq!(actual, expected);
-            assert_eq!(actual, vec![tip.clone()]);
-        }
-        assert_eq!(reused, 47);
-        eprintln!("changing merge tips: {reused}/48 reused an earlier proof; parent selection: uncached={baseline:?}, cached={cached:?}");
+        assert_eq!(kept_with_own[0].block_hash, head.block_hash);
     }
 }
