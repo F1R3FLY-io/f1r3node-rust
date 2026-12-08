@@ -158,6 +158,10 @@ pub trait Casper {
         root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
     ) -> Result<bool, CasperError>;
 
+    /// The highest height each validator has signed on a block this node
+    /// received, whether or not the node has processed it.
+    fn signed_heights(&self) -> Vec<(Validator, i64)>;
+
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError>;
 
     /// Current effective anchor height: blocks at or below this height are
@@ -957,6 +961,8 @@ pub mod test_helpers {
         ) -> Result<bool, CasperError> {
             Ok(false)
         }
+
+        fn signed_heights(&self) -> Vec<(Validator, i64)> { Vec::new() }
 
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
             Err(CasperError::RuntimeError(

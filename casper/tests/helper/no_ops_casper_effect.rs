@@ -241,6 +241,8 @@ impl Casper for NoOpsCasperEffect {
         Ok(false)
     }
 
+    fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> { Vec::new() }
+
     fn deploy(
         &self,
         _deploy: Signed<DeployData>,

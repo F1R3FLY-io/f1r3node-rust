@@ -527,6 +527,9 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
                 ProposeRefusal::HistoryIncomplete => {
                     (StatusCode::SERVICE_UNAVAILABLE, "history_incomplete")
                 }
+                ProposeRefusal::BehindNetwork => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "behind_network")
+                }
                 ProposeRefusal::NotReady(NotReadyReason::OwnBlockPending) => {
                     (StatusCode::SERVICE_UNAVAILABLE, "not_ready")
                 }

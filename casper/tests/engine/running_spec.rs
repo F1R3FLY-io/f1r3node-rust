@@ -119,6 +119,10 @@ mod tests {
             self.inner.state_root_recorded(root)
         }
 
+        fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> {
+            self.inner.signed_heights()
+        }
+
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
             self.inner.get_approved_block()
         }

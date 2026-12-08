@@ -55,6 +55,8 @@ impl Casper for MultiParentCasperImpl {
         self.runtime_manager.root_recorded(root)
     }
 
+    fn signed_heights(&self) -> Vec<(Validator, i64)> { self.ingest.view().signed_heights() }
+
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
         super::block_admission::admit_get_approved_block(self)
     }

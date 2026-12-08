@@ -419,6 +419,7 @@ pub(crate) fn classify_propose_error(
 fn log_unproposed(propose_result: &ProposeResult) {
     if propose_result.is_no_new_deploys()
         || propose_result.is_history_incomplete()
+        || propose_result.is_behind_network()
         || propose_result.not_ready_reason() == Some(NotReadyReason::OwnBlockPending)
     {
         tracing::info!("Propose: {}", propose_result.propose_status)

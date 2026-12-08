@@ -613,6 +613,7 @@ pub enum ProposeRefusal {
     NotEnoughNewBlocks,
     TooFarAheadOfLastFinalized,
     HistoryIncomplete,
+    BehindNetwork,
     NotReady(NotReadyReason),
     MissingBlock,
     FloorDistanceHold,
@@ -631,6 +632,9 @@ impl ProposeRefusal {
                 }
                 CheckProposeConstraintsFailure::HistoryIncomplete => {
                     ProposeRefusal::HistoryIncomplete
+                }
+                CheckProposeConstraintsFailure::BehindNetwork { .. } => {
+                    ProposeRefusal::BehindNetwork
                 }
                 CheckProposeConstraintsFailure::NotReady(reason) => {
                     ProposeRefusal::NotReady(*reason)
