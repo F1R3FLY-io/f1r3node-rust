@@ -330,11 +330,14 @@ A fork head that a maintainer pushes to a branch of this repository is accepted.
 | Build Docker Image (*arch*) | Build |
 | Launch Ephemeral Runners | Setup |
 | Integration Tests (*arch*-*provider*) | Integration test |
+| Integration Tests (*arch*-*provider*, slash) | Integration test |
 | Integration Tests (*arch*-*provider*, ucc) | Integration test |
 | Reclaim Ephemeral Runners | Setup |
 | Smoke Test (Docker Standalone), (Docker Shard), (Local Standalone) | Integration test |
 
-The input `oci_tests` (default `true`) controls Launch Ephemeral Runners. When it is `false`, the integration and UCC tests and Reclaim Ephemeral Runners skip too. The image build and the smoke tests always run.
+The input `oci_tests` (default `true`) controls Launch Ephemeral Runners. When it is `false`, the integration, slash, and UCC tests and Reclaim Ephemeral Runners skip too. The image build and the smoke tests always run.
+
+The slash legs run `test_slash.py` and `test_validator_lifecycle.py` for each architecture and provider. The main integration job deselects these two files. The two files take about 50 minutes in sequence, and the main job ran close to its 90-minute limit on arm64 with them.
 
 ## Old and new check names
 

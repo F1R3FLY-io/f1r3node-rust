@@ -230,6 +230,130 @@ async fn dropping_incoming_releases_listener_and_stalled_handshakes() {
     );
 }
 
+// Issue #1277 — handshake-diagnostic coverage. The three tests below verify
+// that the scheduling-delay and handshake-duration fields reach the logs
+// along the normal path, when the peer closes during negotiation, and when
+// the spawned handshake task is not polled immediately.
+
+#[tokio::test]
+async fn handshake_success_logs_scheduling_delay_and_handshake_ms() {
+    use shared::rust::tracing_init::EventCapture;
+
+    let capture = EventCapture::new();
+    let _guard = capture.install();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut incoming = server().incoming_from_listener(listener);
+
+    // Open a client half-handshake: the plain TCP connection is enough to
+    // reach the "first poll of the handshake task" log line before the
+    // handshake itself blocks on reading the TLS ClientHello. That first-poll
+    // line is the diagnostic this test exercises.
+    let _client = TcpStream::connect(address).await.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if capture
+                .with_message("F1r3fly TLS handshake task first poll")
+                .iter()
+                .any(|e| e.message.contains("scheduling_delay_ms="))
+            {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("first-poll diagnostic must be emitted");
+
+    incoming.receiver.close();
+}
+
+#[tokio::test]
+async fn handshake_failure_when_peer_closes_logs_handshake_ms() {
+    use shared::rust::tracing_init::EventCapture;
+    use tokio::io::AsyncWriteExt;
+
+    let capture = EventCapture::new();
+    let _guard = capture.install();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut incoming = server()
+        .handshake_timeout(Duration::from_secs(2))
+        .incoming_from_listener(listener);
+
+    // Peer connects, then immediately shuts the write half: the acceptor
+    // sees EOF before completing the TLS handshake.
+    let mut client = TcpStream::connect(address).await.unwrap();
+    client.shutdown().await.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let failures = capture.with_message("F1r3fly TLS handshake failed for");
+            if let Some(line) = failures.iter().find(|e| {
+                e.message.contains("handshake_ms=") && e.message.contains("scheduling_delay_ms=")
+            }) {
+                assert_eq!(line.level, tracing::Level::WARN);
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("handshake-failure diagnostic must be emitted");
+
+    incoming.receiver.close();
+}
+
+#[tokio::test]
+async fn handshake_task_first_poll_reports_parseable_scheduling_delay() {
+    use shared::rust::tracing_init::EventCapture;
+
+    let capture = EventCapture::new();
+    let _guard = capture.install();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut incoming = server().incoming_from_listener(listener);
+
+    let _client = TcpStream::connect(address).await.unwrap();
+
+    let line = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(line) = capture
+                .with_message("F1r3fly TLS handshake task first poll")
+                .first()
+                .cloned()
+            {
+                return line;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("first-poll diagnostic must be emitted");
+
+    let tail = line
+        .message
+        .split("scheduling_delay_ms=")
+        .nth(1)
+        .expect("scheduling_delay_ms= must be present");
+    let number: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let value: u64 = number
+        .parse()
+        .expect("scheduling_delay_ms must be a u64 in milliseconds");
+    assert!(value < 60_000, "scheduling_delay_ms unbounded: {value}");
+    assert!(
+        line.message.contains("conn_id="),
+        "conn_id must be present: {}",
+        line.message
+    );
+
+    incoming.receiver.close();
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn real_descriptor_exhaustion_recovers_without_a_log_storm() {

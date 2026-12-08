@@ -15,6 +15,7 @@ use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tower::Service;
 
+use crate::rust::transport::f1r3fly_server::new_conn_id;
 use crate::rust::transport::f1r3fly_tls_connector::F1r3flyTlsConnector;
 use crate::rust::transport::f1r3fly_tls_transport::{
     F1r3flyClientTlsTransport, F1r3flyTlsTransportError,
@@ -203,6 +204,8 @@ impl Service<Uri> for F1r3flyConnector {
         let unreachable_peers = self.unreachable_peers.clone();
 
         Box::pin(async move {
+            let conn_id = new_conn_id();
+
             // Step 1: Extract and resolve address (with async DNS)
             let connector = F1r3flyConnector {
                 tls_connector: tls_connector.clone(),
@@ -213,23 +216,25 @@ impl Service<Uri> for F1r3flyConnector {
 
             let addr = connector.extract_address(&uri).await.map_err(|e| {
                 if matches!(&e, F1r3flyConnectorError::DnsResolutionError(_)) {
-                    tracing::debug!(uri = %uri, error = %e, "F1r3flyConnector address resolution failed");
+                    tracing::debug!(conn_id = %conn_id, uri = %uri, error = %e, "F1r3flyConnector address resolution failed");
                 } else {
-                    tracing::error!(uri = %uri, error = %e, "F1r3flyConnector address resolution failed");
+                    tracing::error!(conn_id = %conn_id, uri = %uri, error = %e, "F1r3flyConnector address resolution failed");
                 }
                 Box::new(e) as Box<dyn StdError + Send + Sync>
             })?;
 
             // Step 2: Establish TCP connection with timeout
+            let tcp_start = tokio::time::Instant::now();
             let tcp_result = tokio::time::timeout(connect_timeout, TcpStream::connect(addr)).await;
+            let tcp_elapsed_ms = tcp_start.elapsed().as_millis() as u64;
             let tcp_stream = match tcp_result {
                 Ok(Ok(stream)) => stream,
                 Err(_) => {
                     let first = mark_unreachable(&unreachable_peers, &peer_f1r3fly_address).await;
                     if first {
-                        tracing::warn!(addr = %addr, timeout = ?connect_timeout, "F1r3flyConnector TCP connection timed out");
+                        tracing::warn!(conn_id = %conn_id, addr = %addr, tcp_elapsed_ms = tcp_elapsed_ms, timeout = ?connect_timeout, "F1r3flyConnector TCP connection timed out (conn_id={}, tcp_elapsed_ms={})", conn_id, tcp_elapsed_ms);
                     } else {
-                        tracing::debug!(addr = %addr, timeout = ?connect_timeout, "F1r3flyConnector TCP connection timed out");
+                        tracing::debug!(conn_id = %conn_id, addr = %addr, tcp_elapsed_ms = tcp_elapsed_ms, timeout = ?connect_timeout, "F1r3flyConnector TCP connection timed out (conn_id={}, tcp_elapsed_ms={})", conn_id, tcp_elapsed_ms);
                     }
                     return Err(Box::new(F1r3flyConnectorError::ConnectionTimeout {
                         timeout: connect_timeout,
@@ -238,35 +243,74 @@ impl Service<Uri> for F1r3flyConnector {
                 Ok(Err(e)) => {
                     let first = mark_unreachable(&unreachable_peers, &peer_f1r3fly_address).await;
                     if first {
-                        tracing::warn!(addr = %addr, error = %e, "F1r3flyConnector TCP connection failed");
+                        tracing::warn!(conn_id = %conn_id, addr = %addr, tcp_elapsed_ms = tcp_elapsed_ms, error = %e, "F1r3flyConnector TCP connection failed (conn_id={}, tcp_elapsed_ms={})", conn_id, tcp_elapsed_ms);
                     } else {
-                        tracing::debug!(addr = %addr, error = %e, "F1r3flyConnector TCP connection failed");
+                        tracing::debug!(conn_id = %conn_id, addr = %addr, tcp_elapsed_ms = tcp_elapsed_ms, error = %e, "F1r3flyConnector TCP connection failed (conn_id={}, tcp_elapsed_ms={})", conn_id, tcp_elapsed_ms);
                     }
                     return Err(Box::new(F1r3flyConnectorError::TcpConnectionError(e))
                         as Box<dyn StdError + Send + Sync>);
                 }
             };
 
+            let local_addr = tcp_stream.local_addr().ok();
+            let remote_addr = tcp_stream.peer_addr().ok();
+            tracing::debug!(
+                conn_id = %conn_id,
+                local = ?local_addr,
+                remote = ?remote_addr,
+                tcp_elapsed_ms = tcp_elapsed_ms,
+                "F1r3flyConnector TCP connection established (conn_id={}, local={:?}, remote={:?}, tcp_elapsed_ms={})",
+                conn_id,
+                local_addr,
+                remote_addr,
+                tcp_elapsed_ms,
+            );
+
             // Step 3: Establish F1r3fly TLS connection with F1r3fly address as hostname
+            let tls_start = tokio::time::Instant::now();
             let tls_transport = tokio::time::timeout(
                 connect_timeout,
                 tls_connector.connect(tcp_stream, &peer_f1r3fly_address),
             )
             .await
             .map_err(|_| {
-                tracing::error!(addr = %addr, timeout = ?connect_timeout, "F1r3flyConnector TLS handshake timed out");
+                let tls_elapsed_ms = tls_start.elapsed().as_millis() as u64;
+                tracing::error!(
+                    conn_id = %conn_id,
+                    addr = %addr,
+                    local = ?local_addr,
+                    remote = ?remote_addr,
+                    tcp_elapsed_ms = tcp_elapsed_ms,
+                    tls_elapsed_ms = tls_elapsed_ms,
+                    timeout = ?connect_timeout,
+                    "F1r3flyConnector TLS handshake timed out (conn_id={}, local={:?}, remote={:?}, tcp_elapsed_ms={}, tls_elapsed_ms={})",
+                    conn_id, local_addr, remote_addr, tcp_elapsed_ms, tls_elapsed_ms,
+                );
                 Box::new(F1r3flyConnectorError::ConnectionTimeout {
                     timeout: connect_timeout,
                 }) as Box<dyn StdError + Send + Sync>
             })?
             .map_err(|e| {
-                tracing::warn!(addr = %addr, error = %e, "F1r3flyConnector TLS handshake failed");
+                let tls_elapsed_ms = tls_start.elapsed().as_millis() as u64;
+                tracing::warn!(
+                    conn_id = %conn_id,
+                    addr = %addr,
+                    local = ?local_addr,
+                    remote = ?remote_addr,
+                    tcp_elapsed_ms = tcp_elapsed_ms,
+                    tls_elapsed_ms = tls_elapsed_ms,
+                    error = %e,
+                    "F1r3flyConnector TLS handshake failed (conn_id={}, local={:?}, remote={:?}, tcp_elapsed_ms={}, tls_elapsed_ms={})",
+                    conn_id, local_addr, remote_addr, tcp_elapsed_ms, tls_elapsed_ms,
+                );
                 Box::new(F1r3flyConnectorError::TlsConnectionError(e))
                     as Box<dyn StdError + Send + Sync>
             })?;
+            let tls_elapsed_ms = tls_start.elapsed().as_millis() as u64;
 
             if clear_unreachable(&unreachable_peers, &peer_f1r3fly_address).await {
                 tracing::info!(
+                    conn_id = %conn_id,
                     addr = %addr,
                     peer = %peer_f1r3fly_address,
                     "F1r3flyConnector reconnected to previously unreachable peer"
@@ -274,9 +318,19 @@ impl Service<Uri> for F1r3flyConnector {
             }
 
             tracing::info!(
-                "F1r3flyConnector: TLS connection established to {} with hostname verification: {}",
+                conn_id = %conn_id,
+                local = ?local_addr,
+                remote = ?remote_addr,
+                tcp_elapsed_ms = tcp_elapsed_ms,
+                tls_elapsed_ms = tls_elapsed_ms,
+                "F1r3flyConnector: TLS connection established to {} with hostname verification: {} (conn_id={}, local={:?}, remote={:?}, tcp_elapsed_ms={}, tls_elapsed_ms={})",
                 addr,
-                peer_f1r3fly_address
+                peer_f1r3fly_address,
+                conn_id,
+                local_addr,
+                remote_addr,
+                tcp_elapsed_ms,
+                tls_elapsed_ms,
             );
             Ok(tls_transport)
         })
@@ -561,5 +615,86 @@ mod tests {
             .collect();
         assert_eq!(other_events.len(), 1);
         assert_eq!(other_events[0].level, Level::WARN);
+    }
+
+    #[tokio::test]
+    async fn tcp_failure_log_carries_conn_id_and_tcp_elapsed_ms() {
+        use shared::rust::tracing_init::EventCapture;
+
+        let capture = EventCapture::new();
+        let _guard = capture.install();
+
+        let mut connector = create_valid_test_connector();
+        let port = released_localhost_port().await;
+        let uri: Uri = format!("http://127.0.0.1:{port}/").parse().unwrap();
+
+        assert!(connector.call(uri).await.is_err());
+
+        let events = capture.with_message("F1r3flyConnector TCP connection");
+        assert!(!events.is_empty(), "connector must log TCP failure");
+        let line = events.into_iter().next().unwrap();
+        assert!(
+            line.message.contains("conn_id=") && line.message.contains("tcp_elapsed_ms="),
+            "diagnostic fields must be in the TCP failure log: {}",
+            line.message
+        );
+    }
+
+    #[tokio::test]
+    async fn tls_handshake_against_plain_tcp_server_reports_tcp_and_tls_elapsed() {
+        use shared::rust::tracing_init::EventCapture;
+
+        let capture = EventCapture::new();
+        let _guard = capture.install();
+
+        // Plain TCP server (no TLS). The connector will complete the TCP
+        // phase, then fail (or time out) during TLS; the diagnostic must
+        // show both tcp_elapsed_ms and tls_elapsed_ms so a maintainer can
+        // tell which interval consumed the deadline.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                // Hold the connection open without doing TLS so the client
+                // sits in the handshake until its deadline fires.
+                drop(stream.into_std());
+            }
+        });
+
+        use crypto::rust::util::certificate_helper::{CertificateHelper, CertificatePrinter};
+        let (secret_key, public_key) = CertificateHelper::generate_key_pair();
+        let cert_pem = CertificatePrinter::print_certificate(
+            &CertificateHelper::generate_certificate(&secret_key, &public_key).unwrap(),
+        );
+        let key_pem = CertificatePrinter::print_private_key_from_secret(&secret_key).unwrap();
+        let peer_address = hex::encode(CertificateHelper::public_address(&public_key).unwrap());
+
+        let mut connector = F1r3flyConnector::new_with_timeout(
+            "test".to_string(),
+            &cert_pem,
+            &key_pem,
+            peer_address,
+            Duration::from_millis(250),
+        )
+        .unwrap();
+
+        let uri: Uri = format!("http://{addr}/").parse().unwrap();
+        assert!(connector.call(uri).await.is_err());
+
+        let tls_events = capture.with_message("F1r3flyConnector TLS handshake");
+        assert!(
+            !tls_events.is_empty(),
+            "connector must log TLS handshake outcome"
+        );
+        let line = tls_events.into_iter().next().unwrap();
+        assert!(
+            line.message.contains("conn_id=")
+                && line.message.contains("tcp_elapsed_ms=")
+                && line.message.contains("tls_elapsed_ms="),
+            "TLS diagnostic must include both intervals: {}",
+            line.message
+        );
+
+        server_task.abort();
     }
 }

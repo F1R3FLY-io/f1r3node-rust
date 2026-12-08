@@ -7,7 +7,10 @@ use proptest::prelude::*;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 
-use super::dependency_tracker::{BodyAt, HeldMeta, Work, READY_AGE_LIMIT_DISPATCHES};
+use super::dependency_tracker::{
+    BodyAt, HeldMeta, Work, MAX_VALIDATION_FAILURES, READY_AGE_LIMIT_DISPATCHES,
+    VALIDATION_FAILURE_QUARANTINE_MS,
+};
 use super::fetch_scheduler::FetchAction;
 use super::ingest_state::*;
 use super::ingest_view::IngestView;
@@ -797,6 +800,156 @@ fn a_rejected_block_drops_what_waits_on_it_and_strikes_an_unsolicited_pusher() {
     assert!(effects.contains(&Effect::DiscardPending(hash(2))));
     assert_eq!(s.held(), 0);
     assert_eq!(s.block_needs(), 0);
+}
+
+#[test]
+fn a_block_whose_body_is_gone_at_dispatch_is_asked_for_when_a_block_cites_it() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(received(meta(1, 1, &[0])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(1),
+            outcome: WorkOutcome::BodyMissing,
+        },
+        0,
+        &dag,
+    );
+    s.handle(received(meta(2, 2, &[1])), 0, &dag);
+    assert!(
+        s.is_needed(&hash(1)),
+        "a block cites a block whose body is gone, so the node asks for it"
+    );
+}
+
+fn body_missing(s: &mut IngestState, i: u32, dag: &Dag) -> Vec<Effect> {
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(i),
+            outcome: WorkOutcome::BodyMissing,
+        },
+        0,
+        dag,
+    )
+}
+
+#[test]
+fn a_requested_block_whose_body_is_gone_at_dispatch_is_asked_for_again() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(IngestInput::Need { hash: hash(1) }, 0, &dag);
+    s.handle(
+        received(pending(meta(1, 1, &[0]), b"v1", true, None)),
+        0,
+        &dag,
+    );
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+    body_missing(&mut s, 1, &dag);
+    assert!(
+        s.is_needed(&hash(1)),
+        "the node asked for the block, so it asks again when the body is gone"
+    );
+}
+
+#[test]
+fn a_settled_history_block_whose_body_is_gone_is_settled_history_when_it_arrives_again() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(IngestInput::Attached { anchor_height: 50 }, 0, &dag);
+    s.handle(received(meta(10, 41, &[9])), 0, &dag);
+    s.handle(received(meta(9, 40, &[3])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(9), Work::AdmitSettled)));
+    body_missing(&mut s, 9, &dag);
+    s.handle(received(meta(9, 40, &[3])), 0, &dag);
+    assert_eq!(
+        s.next_dispatch(),
+        Some((hash(9), Work::AdmitSettled)),
+        "the copy that arrives again keeps its settled-history admission"
+    );
+}
+
+#[test]
+fn a_block_vouched_for_during_its_validation_is_settled_history_when_it_arrives_again() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(IngestInput::Attached { anchor_height: 50 }, 0, &dag);
+    s.handle(received(meta(9, 40, &[0])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(9), Work::Validate)));
+    s.handle(received(meta(10, 41, &[9])), 0, &dag);
+    body_missing(&mut s, 9, &dag);
+    assert!(s.is_needed(&hash(9)));
+    s.handle(received(meta(9, 40, &[0])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(9), Work::AdmitSettled)));
+}
+
+#[test]
+fn a_block_whose_body_keeps_disappearing_is_quarantined() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(IngestInput::Need { hash: hash(1) }, 0, &dag);
+    for _ in 0..MAX_VALIDATION_FAILURES {
+        s.handle(
+            received(pending(meta(1, 1, &[0]), b"v1", true, None)),
+            0,
+            &dag,
+        );
+        assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+        body_missing(&mut s, 1, &dag);
+    }
+    s.handle(
+        received(pending(meta(1, 1, &[0]), b"v1", true, None)),
+        0,
+        &dag,
+    );
+    assert_eq!(
+        s.next_dispatch(),
+        None,
+        "a copy that arrives during the quarantine is dropped"
+    );
+    assert!(
+        s.is_needed(&hash(1)),
+        "the block is asked for again after its quarantine"
+    );
+    s.handle(
+        received(pending(meta(1, 1, &[0]), b"v1", true, None)),
+        VALIDATION_FAILURE_QUARANTINE_MS,
+        &dag,
+    );
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+}
+
+#[test]
+fn a_block_whose_body_is_gone_is_not_fetched_again_before_its_retry_delay() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(IngestInput::Need { hash: hash(1) }, 0, &dag);
+    s.handle(
+        received(pending(meta(1, 1, &[0]), b"v1", true, None)),
+        0,
+        &dag,
+    );
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+    body_missing(&mut s, 1, &dag);
+    assert!(
+        fetches(&tick(&mut s, 0, &[peer("p")], &dag)).is_empty(),
+        "the block is not asked for at once"
+    );
+}
+
+#[test]
+fn a_block_whose_body_is_gone_at_dispatch_deletes_no_stored_body() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(received(meta(1, 1, &[0])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+    let effects = body_missing(&mut s, 1, &dag);
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::DiscardStored(_) | Effect::DiscardPending(_))),
+        "a copy that intake stores after the miss is kept: {effects:?}"
+    );
 }
 
 #[test]
