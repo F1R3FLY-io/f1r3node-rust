@@ -298,6 +298,9 @@ impl Casper for AttachedCasper {
     ) -> Result<bool, CasperError> {
         panic!("observer invoked consensus")
     }
+    fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> {
+        panic!("observer invoked consensus")
+    }
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
         panic!("observer invoked consensus")
     }
