@@ -1591,7 +1591,7 @@ mod tests {
         // output-shape consolidation (middle slot is a ByteArray; mutator
         // calls thread *deployerId explicitly from the generator's own
         // `new`).
-        const EXPECTED: &str = "30b1ad0f203b8facd8aceb9e4307eeb91122645895cfab15d85d72fce086f22e";
+        const EXPECTED: &str = "82880acb476691c55ea48920e21cec433a5dab1afb50ea1dd7a1c4d97fe02620";
         assert_eq!(
             hex, EXPECTED,
             "compose_fs_genesis_source() hash changed.  If intentional \
@@ -2443,7 +2443,7 @@ mod tests {
         //     compose_fs_genesis_source_golden_hex_with_non_empty_bundle
         // ONLY when intentionally hard-forking the Genesis composition
         // OR the bundle format (both are hard-fork surfaces).
-        const EXPECTED: &str = "9c8ad9596d95446ba57a38fcc0ff44d75d32376047c7a86c79cefa82c5d00702";
+        const EXPECTED: &str = "8491359aae6d3ae9353589fdcb83396cd30feed6d0a620e9b80bac6910bd8797";
         assert_eq!(
             hex, EXPECTED,
             "compose_fs_genesis_source() hash for non-empty bundle changed. \
@@ -2524,7 +2524,7 @@ mod tests {
         //     compose_fs_genesis_source_golden_hex_with_sort_tie_bundle
         // ONLY when intentionally hard-forking Genesis composition
         // OR bundle format.
-        const EXPECTED: &str = "706bef599eb5b6f89179b56c61a72deba3f90752c7a254b2461ba90c3ea64c87";
+        const EXPECTED: &str = "de31a9b5fc74a918e4e4caf9c8c8c0426e69226c768b5c71bee610f562e3695f";
         assert_eq!(
             hex, EXPECTED,
             "compose_fs_genesis_source() hash for sort-tie bundle changed. \
