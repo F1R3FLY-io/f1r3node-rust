@@ -473,6 +473,17 @@ where
                         warn!("Can't connect to peer {}. {}", peer_addr, msg);
                     }
                     CommError::DnsResolutionFailed(_, _) => {}
+                    // Transport-level reachability errors (connect/TLS/timeout
+                    // against an unreachable peer) are already deduped at the
+                    // transport layer: the first failure logs WARN, repeats
+                    // log DEBUG. Log the routing-layer wrapper at DEBUG so one
+                    // outage does not multiply into a WARN per layer.
+                    CommError::InternalCommunicationError(_) | CommError::TimeOut => {
+                        tracing::debug!(
+                            "An error occurred while trying to connect to peer: {:?}",
+                            peer
+                        );
+                    }
                     _ => {
                         warn!(
                             "An error occurred while trying to connect to peer: {:?}",
