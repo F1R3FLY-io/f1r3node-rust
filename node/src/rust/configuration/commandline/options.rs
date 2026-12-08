@@ -362,6 +362,11 @@ pub struct RunOptions {
     #[arg(long = "validator-private-key-path")]
     pub validator_private_key_path: Option<PathBuf>,
 
+    /// Path to the file recording the last block the validator key signed. Required with a
+    /// validator key; keep it on a different volume from the data directory
+    #[arg(long = "signing-record-path")]
+    pub signing_record_path: Option<PathBuf>,
+
     /// Interval of the engine tick that runs until casper is initialized
     #[arg(long = "casper-loop-interval", value_parser = ValueParser::new(parse_duration))]
     pub casper_loop_interval: Option<Duration>,

@@ -52,6 +52,7 @@ spec:
             {{- toYaml $.Values.containerArgs | nindent 12 }}
             {{- if not $isObserverNode }}
             - "--validator-private-key=$(VALIDATOR_PRIVATE_KEY)"
+            - "--signing-record-path=/var/lib/rnode-signing/record"
             {{- end }}
           {{- if not $isObserverNode }}
           env:
@@ -78,6 +79,10 @@ spec:
           volumeMounts:
           - name: {{ include "f1r3fly.fullname" $ }}-claim-{{ $index }}
             mountPath: /var/lib/rnode
+          {{- if not $isObserverNode }}
+          - name: {{ include "f1r3fly.fullname" $ }}-signing-claim-{{ $index }}
+            mountPath: /var/lib/rnode-signing
+          {{- end }}
           - name: {{ $configMapName }}
             mountPath: /var/lib/rnode/rnode.conf
             subPath: rnode.conf
@@ -108,6 +113,11 @@ spec:
         - name: {{ include "f1r3fly.fullname" $ }}-claim-{{ $index }}
           persistentVolumeClaim:
             claimName: {{ include "f1r3fly.fullname" $ }}-claim-{{ $index }}
+        {{- if not $isObserverNode }}
+        - name: {{ include "f1r3fly.fullname" $ }}-signing-claim-{{ $index }}
+          persistentVolumeClaim:
+            claimName: {{ include "f1r3fly.fullname" $ }}-signing-claim-{{ $index }}
+        {{- end }}
         - name: {{ include "f1r3fly.fullname" $ }}-common
           configMap:
             name: {{ include "f1r3fly.fullname" $ }}-common

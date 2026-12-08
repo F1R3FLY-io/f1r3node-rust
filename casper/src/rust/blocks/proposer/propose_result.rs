@@ -66,6 +66,27 @@ pub enum CheckProposeConstraintsFailure {
     /// there is nothing to propose from. Distinct from the constraints above:
     /// those are decided FROM a snapshot, and this one is why there isn't one.
     HistoryIncomplete,
+    NotReady(NotReadyReason),
+}
+
+/// Why this node may not sign a block yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotReadyReason {
+    /// The signing record holds a block of this key the DAG does not yet
+    /// hold; it is being brought in, and the next block follows it.
+    OwnBlockPending,
+    /// The DAG holds a block of this key the signing record does not: another
+    /// process signs with this key, or the record was rolled back.
+    ForeignSigner,
+}
+
+impl NotReadyReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            NotReadyReason::OwnBlockPending => "own_block_pending",
+            NotReadyReason::ForeignSigner => "foreign_signer",
+        }
+    }
 }
 
 /// Block creator result
@@ -174,6 +195,15 @@ impl ProposeResult {
             ))
         )
     }
+
+    pub fn not_ready_reason(&self) -> Option<NotReadyReason> {
+        match self.propose_status {
+            ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
+                CheckProposeConstraintsFailure::NotReady(reason),
+            )) => Some(reason),
+            _ => None,
+        }
+    }
 }
 
 impl BlockCreatorResult {
@@ -221,6 +251,21 @@ impl fmt::Display for ProposeStatus {
                             f,
                             "Proposal failed: this node's history does not reach far enough to \
                              build a snapshot; it is still catching up"
+                        )
+                    }
+                    CheckProposeConstraintsFailure::NotReady(NotReadyReason::OwnBlockPending) => {
+                        write!(
+                            f,
+                            "Proposal held: the signing record holds a block of this key that \
+                             this node's DAG does not hold yet; it is being brought in"
+                        )
+                    }
+                    CheckProposeConstraintsFailure::NotReady(NotReadyReason::ForeignSigner) => {
+                        write!(
+                            f,
+                            "Proposal refused: this node's DAG holds a block of this key that \
+                             the signing record does not; another process may be signing with \
+                             this key, or the record was rolled back"
                         )
                     }
                 },

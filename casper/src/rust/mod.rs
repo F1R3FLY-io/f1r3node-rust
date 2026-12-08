@@ -21,6 +21,7 @@ pub mod reporting_proto_transformer;
 pub mod rholang;
 pub mod safety;
 pub mod safety_oracle;
+pub mod signing_record;
 pub mod slashing_authorization;
 pub mod state;
 pub mod storage;

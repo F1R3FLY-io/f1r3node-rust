@@ -229,6 +229,10 @@ impl ConfigMapper<Options> for NodeConf {
                 &mut self.casper.validator_private_key_path,
                 run.validator_private_key_path,
             );
+            Self::try_override_option(
+                &mut self.casper.signing_record_path,
+                run.signing_record_path,
+            );
             Self::try_override_value(
                 &mut self.casper.casper_loop_interval,
                 run.casper_loop_interval,
@@ -501,6 +505,7 @@ mod tests {
         "--validator-public-key=111111",
         "--validator-private-key=111111",
         "--validator-private-key-path=/var/lib/rnode/pem.key",
+        "--signing-record-path=/var/lib/rnode-signing/record",
         "--casper-loop-interval=111111seconds",
         "--finalization-rate=111111",
         "--max-number-of-parents=111111",
@@ -690,6 +695,7 @@ mod tests {
                 validator_public_key: Some("111111".to_string()),
                 validator_private_key: Some("111111".to_string()),
                 validator_private_key_path: Some(PathBuf::from("/var/lib/rnode/pem.key")),
+                signing_record_path: Some(PathBuf::from("/var/lib/rnode-signing/record")),
                 casper_loop_interval: Some(Duration::from_secs(111111)),
                 finalization_rate: Some(111111),
                 max_number_of_parents: Some(111111),
@@ -829,6 +835,7 @@ mod tests {
                 validator_public_key: None,
                 validator_private_key: None,
                 validator_private_key_path: None,
+                signing_record_path: None,
                 shard_name: "".to_string(),
                 parent_shard_id: "/".to_string(),
                 casper_loop_interval: Duration::from_secs(1),
@@ -1073,6 +1080,10 @@ mod tests {
         assert_eq!(
             default_config.casper.validator_private_key_path,
             Some(PathBuf::from("/var/lib/rnode/pem.key"))
+        );
+        assert_eq!(
+            default_config.casper.signing_record_path,
+            Some(PathBuf::from("/var/lib/rnode-signing/record"))
         );
         assert_eq!(
             default_config.casper.casper_loop_interval,

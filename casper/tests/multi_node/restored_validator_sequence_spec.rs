@@ -1,0 +1,196 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use casper::rust::block_status::ValidBlock;
+use casper::rust::blocks::proposer::propose_result::NotReadyReason;
+use casper::rust::blocks::proposer::proposer::{new_proposer, ProposeReturnType};
+use casper::rust::signing_record::SigningRecord;
+use crypto::rust::public_key::PublicKey;
+use models::rust::casper::protocol::casper_message::BlockMessage;
+use rspace_plus_plus::rspace::history::Either;
+use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
+use shared::rust::token_amount::TokenAmount;
+
+use crate::helper::test_node::TestNode;
+use crate::util::genesis_builder::GenesisBuilder;
+
+const VALIDATOR: usize = 0;
+
+fn equal_stakes(validators: Vec<PublicKey>) -> HashMap<PublicKey, TokenAmount> {
+    validators
+        .into_iter()
+        .map(|validator| (validator, 10u64.into()))
+        .collect()
+}
+
+async fn admit(node: &mut TestNode, block: &BlockMessage) {
+    let verdict = node.add_block(block.clone()).await.expect("process");
+    assert!(
+        matches!(verdict, Either::Right(ValidBlock::Valid)),
+        "block #{} refused: {verdict:?}",
+        block.body.state.block_number
+    );
+}
+
+/// Proposes as `node`'s validator, keeping its signing record at `record`.
+async fn propose(node: &TestNode, record: &Path) -> ProposeReturnType {
+    let identity = node.validator_id_opt.clone().expect("validator");
+    let signing_record =
+        Arc::new(SigningRecord::open(record, &identity.public_key.bytes).expect("signing record"));
+    let mut proposer = new_proposer(
+        identity,
+        None,
+        node.runtime_manager.clone(),
+        node.block_store.clone(),
+        node.deploy_storage.clone(),
+        node.rejected_deploy_buffer.clone(),
+        node.tle.clone(),
+        node.connections_cell.clone(),
+        node.rp_conf.clone(),
+        F1r3flyEvents::new(),
+        true,
+        signing_record,
+    )
+    .expect("proposer");
+    proposer
+        .propose(node.casper.clone(), true)
+        .await
+        .expect("propose")
+}
+
+async fn signed_by_validator(node: &TestNode, record: &Path) -> BlockMessage {
+    propose(node, record)
+        .await
+        .block_message_opt
+        .expect("the validator proposes")
+}
+
+/// Four validators of equal stake; the validator's node and a node restored
+/// with the same key and the same signing record, which receives every block
+/// except the validator's last.
+async fn restored_after_losing_the_latest_block(
+    record: &Path,
+) -> (Vec<TestNode>, TestNode, BlockMessage) {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
+        ))
+        .await
+        .expect("genesis");
+    let mut nodes = TestNode::create_network(genesis.clone(), 4, Some(0.0), None, None, None)
+        .await
+        .expect("network");
+    for node in nodes.iter_mut() {
+        node.allow_empty_blocks = true;
+    }
+    let mut restored = TestNode::create_network(genesis, 1, Some(0.0), None, None, None)
+        .await
+        .expect("restored node")
+        .remove(0);
+    restored.allow_empty_blocks = true;
+
+    for _ in 0..2 {
+        for proposer in 0..4 {
+            let block = if proposer == VALIDATOR {
+                signed_by_validator(&nodes[VALIDATOR], record).await
+            } else {
+                nodes[proposer]
+                    .create_block_unsafe(&[])
+                    .await
+                    .expect("block creation")
+            };
+            for (index, node) in nodes.iter_mut().enumerate() {
+                if !(index == VALIDATOR && proposer == VALIDATOR) {
+                    admit(node, &block).await;
+                }
+            }
+            admit(&mut restored, &block).await;
+        }
+    }
+
+    let lost = signed_by_validator(&nodes[VALIDATOR], record).await;
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &lost).await;
+    }
+    (nodes, restored, lost)
+}
+
+#[tokio::test]
+async fn a_restored_validator_never_signs_a_sequence_number_it_already_signed() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (_nodes, restored, lost) = restored_after_losing_the_latest_block(&record).await;
+
+    let held = propose(&restored, &record).await;
+    if let Some(block) = &held.block_message_opt {
+        panic!(
+            "the restored validator signed sequence number {} while its signing record holds \
+             sequence number {} (block {})",
+            block.seq_num,
+            lost.seq_num,
+            hex::encode(&block.block_hash)
+        );
+    }
+    assert_eq!(
+        held.propose_result.not_ready_reason(),
+        Some(NotReadyReason::OwnBlockPending),
+        "got {}",
+        held.propose_result.propose_status
+    );
+    let brought_in = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while !restored.contains(&lost.block_hash) {
+            restored.handle_receive().await.expect("block ingest");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(
+        brought_in.is_ok(),
+        "block ingest takes the recorded block into the DAG from the block store"
+    );
+
+    let next = propose(&restored, &record)
+        .await
+        .block_message_opt
+        .expect("the restored validator proposes once it holds its own block");
+    assert_eq!(next.seq_num, lost.seq_num + 1);
+    assert!(next
+        .justifications
+        .iter()
+        .any(|j| j.validator == lost.sender && j.latest_block_hash == lost.block_hash));
+}
+
+#[tokio::test]
+async fn a_block_of_this_key_the_record_does_not_hold_stops_proposing() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (nodes, _restored, lost) = restored_after_losing_the_latest_block(&record).await;
+
+    let rolled_back = directory.path().join("rolled-back-record");
+    let first = nodes[1]
+        .block_store
+        .get(
+            &nodes[1]
+                .block_dag_storage
+                .get_representation()
+                .expect("dag representation")
+                .blocks_at(&lost.sender, 1)
+                .expect("blocks at sequence number 1")[0],
+        )
+        .expect("block store")
+        .expect("the validator's first block");
+    SigningRecord::open(&rolled_back, &lost.sender)
+        .expect("signing record")
+        .record(&first)
+        .expect("record");
+
+    let outcome = propose(&nodes[VALIDATOR], &rolled_back).await;
+    assert!(outcome.block_message_opt.is_none());
+    assert_eq!(
+        outcome.propose_result.not_ready_reason(),
+        Some(NotReadyReason::ForeignSigner),
+        "got {}",
+        outcome.propose_result.propose_status
+    );
+}

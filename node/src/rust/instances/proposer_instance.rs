@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use casper::rust::blocks::proposer::propose_result::{
-    ProposeFailure, ProposeResult, ProposeStatus,
+    NotReadyReason, ProposeFailure, ProposeResult, ProposeStatus,
 };
 use casper::rust::blocks::proposer::proposer::{
     ProductionProposer, ProposeReturnType, ProposerResult,
@@ -417,7 +417,10 @@ pub(crate) fn classify_propose_error(
 }
 
 fn log_unproposed(propose_result: &ProposeResult) {
-    if propose_result.is_no_new_deploys() || propose_result.is_history_incomplete() {
+    if propose_result.is_no_new_deploys()
+        || propose_result.is_history_incomplete()
+        || propose_result.not_ready_reason() == Some(NotReadyReason::OwnBlockPending)
+    {
         tracing::info!("Propose: {}", propose_result.propose_status)
     } else if propose_result.is_not_bonded() {
         tracing::warn!(status = %propose_result.propose_status, "propose failed")

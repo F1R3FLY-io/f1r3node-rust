@@ -18,6 +18,7 @@ use casper::rust::api::block_api::{
     ValidatorNotBondedError,
 };
 use casper::rust::api::block_report_api::BlockReportAPI;
+use casper::rust::blocks::proposer::propose_result::NotReadyReason;
 use casper::rust::casper::DeployError;
 use casper::rust::errors::CasperError;
 use comm::rust::discovery::node_discovery::NodeDiscovery;
@@ -526,6 +527,12 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
                 ProposeRefusal::HistoryIncomplete => {
                     (StatusCode::SERVICE_UNAVAILABLE, "history_incomplete")
                 }
+                ProposeRefusal::NotReady(NotReadyReason::OwnBlockPending) => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "not_ready")
+                }
+                ProposeRefusal::NotReady(NotReadyReason::ForeignSigner) => {
+                    (StatusCode::CONFLICT, "not_ready")
+                }
                 ProposeRefusal::MissingBlock => (StatusCode::SERVICE_UNAVAILABLE, "missing_block"),
                 ProposeRefusal::FloorDistanceHold => {
                     (StatusCode::SERVICE_UNAVAILABLE, "floor_distance_hold")
@@ -569,6 +576,7 @@ fn classify_casper_error(err: &CasperError) -> (StatusCode, &'static str, String
         ),
 
         SigningError(_) => internal("signing_error"),
+        SigningRecord(_) => internal("signing_record_error"),
         // Issue #1256: an exhausted LMDB env is retryable, not a node fault.
         // A full deploy pool surfaces via `DeployError::PoolStorageFull`; this
         // arm catches `MapFull` leaking from other KV paths and gives clients
@@ -1039,6 +1047,7 @@ mod tests {
             InvalidHashError, InvalidPublicKeyError, LatestBlockMessageError, NoNewDeploysError,
             ProposeReadOnlyError, ProposeRefusal, ProposeRefusedError, ValidatorNotBondedError,
         };
+        use casper::rust::blocks::proposer::propose_result::NotReadyReason;
         use casper::rust::casper::DeployError;
         use casper::rust::errors::CasperError;
         use rholang::rust::interpreter::errors::InterpreterError;
@@ -1306,6 +1315,16 @@ mod tests {
                     ProposeRefusal::HistoryIncomplete,
                     StatusCode::SERVICE_UNAVAILABLE,
                     "history_incomplete",
+                ),
+                (
+                    ProposeRefusal::NotReady(NotReadyReason::OwnBlockPending),
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "not_ready",
+                ),
+                (
+                    ProposeRefusal::NotReady(NotReadyReason::ForeignSigner),
+                    StatusCode::CONFLICT,
+                    "not_ready",
                 ),
                 (
                     ProposeRefusal::MissingBlock,

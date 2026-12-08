@@ -31,7 +31,7 @@ use shared::rust::store::key_value_store::KvStoreError;
 use shared::rust::ByteString;
 
 use crate::rust::blocks::proposer::propose_result::{
-    CheckProposeConstraintsFailure, ProposeFailure, ProposeResult, ProposeStatus,
+    CheckProposeConstraintsFailure, NotReadyReason, ProposeFailure, ProposeResult, ProposeStatus,
 };
 use crate::rust::blocks::proposer::proposer::ProposerResult;
 use crate::rust::casper::MultiParentCasper;
@@ -613,6 +613,7 @@ pub enum ProposeRefusal {
     NotEnoughNewBlocks,
     TooFarAheadOfLastFinalized,
     HistoryIncomplete,
+    NotReady(NotReadyReason),
     MissingBlock,
     FloorDistanceHold,
 }
@@ -630,6 +631,9 @@ impl ProposeRefusal {
                 }
                 CheckProposeConstraintsFailure::HistoryIncomplete => {
                     ProposeRefusal::HistoryIncomplete
+                }
+                CheckProposeConstraintsFailure::NotReady(reason) => {
+                    ProposeRefusal::NotReady(*reason)
                 }
             }),
             ProposeFailure::MissingBlock(_) => Some(ProposeRefusal::MissingBlock),

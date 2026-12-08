@@ -11,6 +11,7 @@ use casper::rust::blocks::proposer::proposer::{
 };
 use casper::rust::casper::{Casper, CasperSnapshot};
 use casper::rust::errors::CasperError;
+use casper::rust::signing_record::SigningRecord;
 use casper::rust::validator_identity::ValidatorIdentity;
 use casper::rust::ValidBlockProcessing;
 use crypto::rust::private_key::PrivateKey;
@@ -22,6 +23,16 @@ use crate::util::genesis_builder::DEFAULT_VALIDATOR_SKS;
 use crate::util::rholang::resources::{
     mk_dummy_casper_snapshot, mk_runtime_manager, new_key_value_dag_representation,
 };
+
+/// An empty signing record: these proposers' effect handlers record nothing,
+/// so the record never holds a block and never holds a proposal back.
+fn signing_record() -> Arc<SigningRecord> {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    Arc::new(
+        SigningRecord::open(&directory.path().join("record"), &[])
+            .expect("an absent record opens empty"),
+    )
+}
 
 // Test implementations for different scenarios
 pub struct TestCasperSnapshotProvider;
@@ -257,6 +268,7 @@ async fn proposer_should_reject_to_propose_if_proposer_is_not_active_validator()
             TestBlockValidator,
             TestProposeEffectHandler,
             false, // allow_empty_blocks
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -322,6 +334,7 @@ async fn proposer_should_reject_to_propose_if_its_history_is_incomplete() {
             TestBlockValidator,
             TestProposeEffectHandler,
             false,
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -386,6 +399,7 @@ async fn proposer_should_reject_to_propose_if_synchrony_constraint_not_met() {
             TestBlockValidator,
             TestProposeEffectHandler,
             false, // allow_empty_blocks
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -556,6 +570,7 @@ async fn lag_past_the_height_threshold_still_mints_recovery() {
             TestBlockValidator,
             TestProposeEffectHandler,
             true,
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -617,6 +632,7 @@ async fn height_constraint_degrades_to_an_empty_recovery_mint_on_the_recovery_la
             TestBlockValidator,
             TestProposeEffectHandler,
             true, // allow_empty_blocks: the heartbeat/recovery lane
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -664,6 +680,7 @@ async fn proposer_should_reject_to_propose_if_last_finalized_height_constraint_n
             TestBlockValidator,
             TestProposeEffectHandler,
             false, // allow_empty_blocks
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -722,6 +739,7 @@ async fn proposer_should_shut_down_the_node_if_block_created_is_not_successfully
             AlwaysUnsuccessfulValidator,     // validation fails
             TestProposeEffectHandler,        // handles effects
             false,                           // allow_empty_blocks
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -771,6 +789,7 @@ async fn proposer_should_execute_propose_effects_if_block_created_successfully_r
             TestBlockValidator,              // validates successfully
             TrackingProposeEffectHandler::new(10), // tracks effects with value 10
             false,                           // allow_empty_blocks
+            signing_record(),
         );
 
         use std::collections::HashMap;

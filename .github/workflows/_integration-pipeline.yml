@@ -1487,6 +1487,7 @@ jobs:
           ./target/release/node run -s \
             --config-file=run-local/conf/standalone.conf \
             --validator-private-key="$validator_key" \
+            --signing-record-path="$RUNNER_TEMP/standalone-signing-record" \
             --host=localhost \
             --protocol-port=14400 \
             --api-port-grpc-external=14401 \

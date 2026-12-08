@@ -13,6 +13,7 @@ local_dir := justfile_directory() / "run-local"
 standalone_conf := local_dir / "conf/standalone.conf"
 standalone_genesis := local_dir / "genesis/standalone"
 standalone_data := local_dir / "data/standalone"
+standalone_signing_record := local_dir / "signing/standalone/record"
 
 # Default recipe - show available commands
 default:
@@ -67,6 +68,7 @@ run-standalone standalone_private_key=env_var('STANDALONE_PRIVATE_KEY'): build s
     ./target/release/node run -s \
         --config-file={{standalone_conf}} \
         --validator-private-key={{standalone_private_key}} \
+        --signing-record-path={{standalone_signing_record}} \
         --host=localhost \
         --no-upnp
 
@@ -75,6 +77,7 @@ run-standalone-debug standalone_private_key=env_var('STANDALONE_PRIVATE_KEY'): b
     ./target/debug/node run -s \
         --config-file={{standalone_conf}} \
         --validator-private-key={{standalone_private_key}} \
+        --signing-record-path={{standalone_signing_record}} \
         --host=localhost \
         --no-upnp
 

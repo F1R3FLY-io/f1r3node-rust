@@ -21,11 +21,12 @@ use crate::rust::block_status::{BlockError, InvalidBlock};
 use crate::rust::blocks::proposer::block_creator;
 use crate::rust::blocks::proposer::propose_result::{
     BlockCreatorResult, CheckProposeConstraintsFailure, CheckProposeConstraintsResult,
-    ProposeFailure, ProposeResult,
+    NotReadyReason, ProposeFailure, ProposeResult,
 };
 use crate::rust::casper::{Casper, CasperSnapshot};
 use crate::rust::engine::multi_parent_casper::created_event;
 use crate::rust::errors::CasperError;
+use crate::rust::signing_record::SigningRecord;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validator_identity::ValidatorIdentity;
 use crate::rust::{
@@ -175,6 +176,7 @@ where
     /// When true, allows creating blocks with only system deploys (no user deploys).
     /// This is required for heartbeat to create empty blocks for liveness.
     pub allow_empty_blocks: bool,
+    pub signing_record: Arc<SigningRecord>,
 }
 
 impl<C, A, S, H, BC, BV, E> Proposer<C, A, S, H, BC, BV, E>
@@ -198,6 +200,7 @@ where
         block_validator: BV,
         propose_effect_handler: E,
         allow_empty_blocks: bool,
+        signing_record: Arc<SigningRecord>,
     ) -> Self {
         Self {
             validator,
@@ -210,7 +213,70 @@ where
             block_validator,
             propose_effect_handler,
             allow_empty_blocks,
+            signing_record,
         }
+    }
+
+    /// Whether the signing record forbids signing from this snapshot. A
+    /// sequence number this key signed is never signed again, so the snapshot
+    /// must hold the recorded block before the next one is built on it; a
+    /// block of this key the record does not hold means another signer.
+    async fn signing_record_hold(
+        &self,
+        casper_snapshot: &CasperSnapshot,
+        casper: &Arc<dyn Casper + Send + Sync + 'static>,
+    ) -> Result<Option<NotReadyReason>, CasperError> {
+        let Some(recorded) = self
+            .signing_record
+            .last_signed_on(&casper_snapshot.chain_id)
+        else {
+            return Ok(None);
+        };
+        let own: prost::bytes::Bytes = self.validator.public_key.bytes.clone().into();
+        let foreign_at = |seq_num: i32| -> Result<bool, CasperError> {
+            Ok(casper_snapshot
+                .dag
+                .blocks_at(&own, seq_num)?
+                .iter()
+                .any(|hash| *hash != recorded.block_hash))
+        };
+        // No entry means the view holds no block this key signed.
+        let own_latest = casper_snapshot
+            .max_seq_nums
+            .get(&own)
+            .map(|seq| *seq as i64)
+            .unwrap_or(0);
+        let foreign_above = match recorded.seq_num.checked_add(1) {
+            Some(next) => foreign_at(next)?,
+            // No block can carry a sequence number above i32::MAX.
+            None => false,
+        };
+        if own_latest > i64::from(recorded.seq_num)
+            || foreign_at(recorded.seq_num)?
+            || foreign_above
+        {
+            return Ok(Some(NotReadyReason::ForeignSigner));
+        }
+        // The block creator signs at `own_latest + 1`; passing only when that
+        // is exactly the next sequence number keeps the record's own refusal,
+        // which comes after deploy selection, unreachable.
+        if own_latest < i64::from(recorded.seq_num) {
+            tracing::info!(
+                target: "f1r3fly.casper.proposer",
+                block = %PrettyPrinter::build_string_bytes(&recorded.block_hash),
+                recorded_seq = recorded.seq_num,
+                own_latest_seq = own_latest,
+                "Not proposing: the signing record's block is not this node's latest yet; \
+                 bringing it in"
+            );
+            if !casper_snapshot.dag.contains(&recorded.block_hash)? {
+                casper
+                    .request_block_from_peers(recorded.block_hash.clone())
+                    .await?;
+            }
+            return Ok(Some(NotReadyReason::OwnBlockPending));
+        }
+        Ok(None)
     }
 
     // This is the whole logic of propose
@@ -220,6 +286,15 @@ where
         casper: Arc<dyn Casper + Send + Sync + 'static>,
         empty_blocks: EmptyBlocks,
     ) -> Result<(ProposeResult, Option<BlockMessage>), CasperError> {
+        if let Some(reason) = self.signing_record_hold(casper_snapshot, &casper).await? {
+            return Ok((
+                ProposeResult::failure(ProposeFailure::CheckConstraintsFailure(
+                    CheckProposeConstraintsFailure::NotReady(reason),
+                )),
+                None,
+            ));
+        }
+
         // check if node is allowed to propose a block
         let step_start = std::time::Instant::now();
         let constraint_check = self.check_propose_constraints(casper_snapshot).await?;
@@ -653,10 +728,17 @@ pub fn new_proposer<T: TransportLayer + Send + Sync + 'static>(
     conf: RPConf,
     event_publisher: F1r3flyEvents,
     allow_empty_blocks: bool,
-) -> ProductionProposer<T> {
+    signing_record: Arc<SigningRecord>,
+) -> Result<ProductionProposer<T>, CasperError> {
+    // A node that lost its DAG holds the recorded block nowhere else; keeping
+    // its body lets block ingest admit it locally when the proposer asks for
+    // it. Done here, where every proposer is built, so no launch path skips it.
+    if let Some(recorded) = signing_record.last_signed() {
+        block_store.persist_block(&recorded)?;
+    }
     let validator_arc = Arc::new(validator);
 
-    Proposer::new(
+    Ok(Proposer::new(
         validator_arc.clone(),
         dummy_deploy_opt,
         ProductionCasperSnapshotProvider,
@@ -676,9 +758,11 @@ pub fn new_proposer<T: TransportLayer + Send + Sync + 'static>(
             connections_cell,
             conf,
             event_publisher,
+            signing_record.clone(),
         ),
         allow_empty_blocks,
-    )
+        signing_record,
+    ))
 }
 
 pub struct ProductionCasperSnapshotProvider;
@@ -810,6 +894,7 @@ pub struct ProductionProposeEffectHandler<T: TransportLayer + Send + Sync> {
     connections_cell: ConnectionsCell,
     conf: RPConf,
     event_publisher: F1r3flyEvents,
+    signing_record: Arc<SigningRecord>,
 }
 
 impl<T: TransportLayer + Send + Sync> ProductionProposeEffectHandler<T> {
@@ -819,6 +904,7 @@ impl<T: TransportLayer + Send + Sync> ProductionProposeEffectHandler<T> {
         connections_cell: ConnectionsCell,
         conf: RPConf,
         event_publisher: F1r3flyEvents,
+        signing_record: Arc<SigningRecord>,
     ) -> Self {
         Self {
             block_store,
@@ -826,6 +912,7 @@ impl<T: TransportLayer + Send + Sync> ProductionProposeEffectHandler<T> {
             connections_cell,
             conf,
             event_publisher,
+            signing_record,
         }
     }
 }
@@ -838,6 +925,10 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
         casper: Arc<dyn Casper + Send + Sync + 'static>,
         block: &BlockMessage,
     ) -> Result<(), CasperError> {
+        // Before anything can serve the block: once stored and in the DAG,
+        // tip requests and block requests hand it out.
+        self.signing_record.record(block)?;
+
         // store block
         self.block_store.put_block_message(block)?;
 

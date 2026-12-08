@@ -564,6 +564,7 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
         validator_public_key: None,
         validator_private_key: None,
         validator_private_key_path: None,
+        signing_record_path: None,
         shard_name: "root".to_string(),
         parent_shard_id: "".to_string(),
         casper_loop_interval: Duration::from_secs(30),

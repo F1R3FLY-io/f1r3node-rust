@@ -665,7 +665,18 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
     let validator_identity_for_heartbeat = validator_identity_opt.clone();
 
     let proposer = validator_identity_opt.map(|validator_identity| {
+        use casper::rust::signing_record::SigningRecord;
         use crypto::rust::private_key::PrivateKey;
+
+        let record_path = conf.casper.signing_record_path.as_ref().ok_or_else(|| {
+            CasperError::RuntimeError(
+                "signing-record-path is required when a validator key is configured".to_string(),
+            )
+        })?;
+        let signing_record = Arc::new(SigningRecord::open(
+            record_path,
+            &validator_identity.public_key.bytes,
+        )?);
 
         // Parse dummy deployer key from config
         let dummy_deploy_opt = conf
@@ -691,8 +702,10 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             rp_conf.clone(),
             event_publisher.clone(),
             conf.casper.heartbeat_conf.enabled,
+            signing_record,
         )
     });
+    let proposer = proposer.transpose()?;
     match &proposer {
         Some(_) => info!("Proposer initialized"),
         None => info!("Running without proposer"),

@@ -35,8 +35,14 @@ See [run-local/README.md](../run-local/README.md) for local development setup.
 cargo run --release -p node -- run -s \
   --host 127.0.0.1 \
   --validator-private-key <KEY> \
+  --signing-record-path <PATH> \
   --allow-private-addresses
 ```
+
+A node with a validator key requires `--signing-record-path`: the file holding
+the last block the key signed. Keep it on a different volume from the data
+directory. A node that loses or rolls back its data reads the record and does
+not sign a sequence number twice.
 
 ## Ports
 

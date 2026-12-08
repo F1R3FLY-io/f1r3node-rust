@@ -82,7 +82,9 @@ A node can join as an observer or as a validator; the join itself is identical.
 Start it in its final role rather than converting it later: a node started with
 `--validator-public-key` / `--validator-private-key` that is not yet bonded
 logs that it is not bonded, skips proposing, and picks up its bond when it
-takes effect, with no restart.
+takes effect, with no restart. A validator key also requires
+`--signing-record-path`, a file on a different volume from the data directory
+that records the last block the key signed.
 
 Bond with the PoS contract — `rholang/examples/bond/bond.rho`, or a client that
 wraps it. Three things decide whether it works:

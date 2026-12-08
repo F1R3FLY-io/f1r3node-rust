@@ -9,7 +9,6 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::blocks::ingest::ingest_view::IngestView;
 use casper::rust::blocks::proposer::block_creator;
 use casper::rust::blocks::proposer::propose_result::BlockCreatorResult;
-use casper::rust::blocks::proposer::proposer::new_proposer;
 use casper::rust::casper::{Casper, CasperShardConf, MultiParentCasper};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::multi_parent_casper::MultiParentCasperImpl;
@@ -1067,22 +1066,6 @@ impl TestNode {
         } else {
             Some(ValidatorIdentity::new(&sk))
         };
-
-        let _proposer_opt = validator_id_opt.as_ref().map(|vi| {
-            new_proposer(
-                vi.clone(),
-                None,
-                runtime_manager.clone(),
-                block_store.clone(),
-                deploy_storage.clone(),
-                rejected_deploy_buffer.clone(),
-                tle.clone(),
-                connections_cell.clone(),
-                rp_conf.clone(),
-                event_publisher.clone(),
-                false, // allow_empty_blocks - disabled for tests
-            )
-        });
 
         let shard_id = "root".to_string();
         let finalization_rate = finalization_rate.unwrap_or(1);
