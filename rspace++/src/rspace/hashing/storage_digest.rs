@@ -1,57 +1,23 @@
-use std::sync::OnceLock;
-
-use crypto::rust::suite::backend::{DEFAULT_BACKEND, backend};
+use crypto::rust::suite::active::{
+    ActiveDigestError, DEFAULT_DIGEST, active_digest, active_digest_id, active_digest_len,
+    set_active_digest,
+};
 use crypto::rust::suite::digest::Digest;
-use crypto::rust::suite::error::SuiteError;
 use crypto::rust::suite::ids::{BackendId, DigestId};
 
-pub const DEFAULT_STORAGE_DIGEST: DigestId = DigestId::Blake2b256;
+pub const DEFAULT_STORAGE_DIGEST: DigestId = DEFAULT_DIGEST;
 
-static STORAGE_DIGEST: OnceLock<&'static dyn Digest> = OnceLock::new();
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum StorageDigestError {
-    #[error(transparent)]
-    Unavailable(#[from] SuiteError),
-    #[error("the storage digest is already {current}, it cannot change to {requested}")]
-    AlreadySet {
-        current: DigestId,
-        requested: DigestId,
-    },
-}
-
-fn lookup(id: DigestId, backend_id: BackendId) -> Result<&'static dyn Digest, SuiteError> {
-    backend(backend_id)
-        .digest(id)
-        .ok_or(SuiteError::DigestUnavailable {
-            backend: backend_id,
-            digest: id,
-        })
-}
+pub type StorageDigestError = ActiveDigestError;
 
 pub fn set_storage_digest(id: DigestId, backend_id: BackendId) -> Result<(), StorageDigestError> {
-    let requested = lookup(id, backend_id)?;
-    let current = STORAGE_DIGEST.get_or_init(|| requested);
-    if current.id() == id {
-        Ok(())
-    } else {
-        Err(StorageDigestError::AlreadySet {
-            current: current.id(),
-            requested: id,
-        })
-    }
+    set_active_digest(id, backend_id)
 }
 
-pub fn storage_digest() -> &'static dyn Digest {
-    *STORAGE_DIGEST.get_or_init(|| {
-        lookup(DEFAULT_STORAGE_DIGEST, DEFAULT_BACKEND)
-            .expect("every backend provides the default storage digest")
-    })
-}
+pub fn storage_digest() -> &'static dyn Digest { active_digest() }
 
-pub fn storage_digest_id() -> DigestId { storage_digest().id() }
+pub fn storage_digest_id() -> DigestId { active_digest_id() }
 
-pub fn storage_digest_len() -> usize { storage_digest().output_len() }
+pub fn storage_digest_len() -> usize { active_digest_len() }
 
 #[cfg(test)]
 mod tests {

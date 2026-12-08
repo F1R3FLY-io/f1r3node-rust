@@ -65,3 +65,9 @@ name = "slash_lifecycle_trace"
 path = "fuzz_targets/slash_lifecycle_trace.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "ml_dsa_backends"
+path = "fuzz_targets/ml_dsa_backends.rs"
+test = false
+doc = false

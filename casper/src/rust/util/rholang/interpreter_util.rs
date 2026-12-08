@@ -812,7 +812,7 @@ pub struct DeploysCheckpoint {
     // in `block_creator::package_block` to avoid rehashing the body at
     // block-hash time.  See the Merkle-block-hash scheme in
     // `proto_util.rs::hash_block`.
-    pub block_hash_leaves: Vec<[u8; 32]>,
+    pub block_hash_leaves: Vec<crypto::rust::suite::value::DigestValue>,
 }
 
 pub async fn compute_deploys_checkpoint(

@@ -5,7 +5,7 @@ use shared::rust::serde_bytes;
 
 pub type StateHash = prost::bytes::Bytes;
 
-pub const LENGTH: usize = 32;
+pub fn length() -> usize { crypto::rust::suite::active::active_digest_len() }
 
 #[derive(Default, Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct StateHashSerde(pub StateHash);

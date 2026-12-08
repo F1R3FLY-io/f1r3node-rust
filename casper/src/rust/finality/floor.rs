@@ -3900,7 +3900,7 @@ mod frontier_determinism_tests {
     // ---- state-lineage: truncation is not a fork ----
 
     /// A hash of the length `KeyValueDagRepresentation::contains` requires.
-    fn full_hash(tag: u8) -> Bytes { Bytes::from(vec![tag; models::rust::block_hash::LENGTH]) }
+    fn full_hash(tag: u8) -> Bytes { Bytes::from(vec![tag; models::rust::block_hash::length()]) }
 
     fn md_base(hash: Bytes, parents: Vec<Bytes>, num: i64, base: Bytes) -> BlockMetadata {
         let sender = Bytes::from_static(b"sender");

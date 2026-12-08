@@ -449,7 +449,7 @@ fn capture_inner(
             work.charge(key.len())?;
             work.charge(value.len())?;
             let hash = BlockHash::from(key);
-            if hash.len() != models::rust::block_hash::LENGTH {
+            if hash.len() != models::rust::block_hash::length() {
                 return Err(malformed("Invalid membership hash length"));
             }
             let record: MembershipRecord = bincode::deserialize(&value).map_err(malformed)?;

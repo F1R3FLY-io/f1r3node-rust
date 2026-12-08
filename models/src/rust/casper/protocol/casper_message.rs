@@ -5,9 +5,11 @@ use std::ops::Range;
 use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::signatures_alg::SignaturesAlgFactory;
 use crypto::rust::signatures::signed::{Signed, ToMessage};
+use crypto::rust::suite::active::active_digest_len;
+use crypto::rust::suite::value::DigestValue;
 use num_bigint::BigInt;
 use prost::Message;
-use rspace_plus_plus::rspace::hashing::blake2b256_hash::{Blake2b256Hash, LENGTH as HASH_LENGTH};
+use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporterInstance;
 use shared::rust::token_amount::TokenAmount;
 use shared::rust::{Byte, ByteVector};
@@ -927,11 +929,11 @@ pub struct BlockCommitment {
     pub header: Header,
     pub pre_state_hash: ByteString,
     pub post_state_hash: ByteString,
-    pub bonds_root: [u8; 32],
-    pub justifications_root: [u8; 32],
+    pub bonds_root: DigestValue,
+    pub justifications_root: DigestValue,
     pub block_number: i64,
-    pub rejected_root: [u8; 32],
-    pub applied_from_scope_root: [u8; 32],
+    pub rejected_root: DigestValue,
+    pub applied_from_scope_root: DigestValue,
     pub merge_base: ByteString,
     pub body_extra_bytes: ByteString,
     pub v6: Option<V6Body>,
@@ -940,15 +942,17 @@ pub struct BlockCommitment {
     pub seq_num: i32,
     pub shard_id: String,
     pub extra_bytes: ByteString,
-    pub deploys_root: [u8; 32],
+    pub deploys_root: DigestValue,
     pub sig: ByteString,
 }
 
-fn commitment_root(name: &str, bytes: &ByteString) -> Result<[u8; 32], String> {
-    bytes
-        .as_ref()
-        .try_into()
-        .map_err(|_| format!("{name} is {} bytes, not 32", bytes.len()))
+fn commitment_root(name: &str, bytes: &ByteString) -> Result<DigestValue, String> {
+    let expected = active_digest_len();
+    if bytes.len() != expected {
+        return Err(format!("{name} is {} bytes, not {expected}", bytes.len()));
+    }
+    DigestValue::from_slice(bytes.as_ref())
+        .ok_or_else(|| format!("{name} is {} bytes, not {expected}", bytes.len()))
 }
 
 impl BlockCommitment {
@@ -986,7 +990,7 @@ impl BlockCommitment {
     }
 
     pub fn to_proto(&self) -> BlockCommitmentProto {
-        let root = |bytes: &[u8; 32]| ByteString::copy_from_slice(bytes);
+        let root = |bytes: &DigestValue| ByteString::copy_from_slice(bytes);
         BlockCommitmentProto {
             header: Some(self.header.to_proto()),
             pre_state_hash: self.pre_state_hash.clone(),
@@ -2005,10 +2009,10 @@ impl StoreNodeKey {
     const NONE_INDEX: i32 = 0x100;
 
     pub fn from_proto(proto: StoreNodeKeyProto) -> Result<(Blake2b256Hash, Option<Byte>), String> {
-        if proto.hash.len() as i64 != HASH_LENGTH {
+        if proto.hash.len() != active_digest_len() {
             return Err(format!(
                 "StoreNodeKey hash must be {} bytes, got {}",
-                HASH_LENGTH,
+                active_digest_len(),
                 proto.hash.len()
             ));
         }
@@ -2668,11 +2672,11 @@ mod tests {
             },
             pre_state_hash: Bytes::from(vec![seed; 32]),
             post_state_hash: Bytes::from(vec![seed + 1; 32]),
-            bonds_root: [seed + 2; 32],
-            justifications_root: [seed + 7; 32],
+            bonds_root: [seed + 2; 32].into(),
+            justifications_root: [seed + 7; 32].into(),
             block_number: i64::from(seed),
-            rejected_root: [seed + 3; 32],
-            applied_from_scope_root: [seed + 4; 32],
+            rejected_root: [seed + 3; 32].into(),
+            applied_from_scope_root: [seed + 4; 32].into(),
             merge_base: Bytes::new(),
             body_extra_bytes: Bytes::new(),
             v6: None,
@@ -2681,7 +2685,7 @@ mod tests {
             seq_num: 3,
             shard_id: "root".to_string(),
             extra_bytes: Bytes::new(),
-            deploys_root: [seed + 5; 32],
+            deploys_root: [seed + 5; 32].into(),
             sig: Bytes::from(vec![seed + 6; 70]),
         }
     }

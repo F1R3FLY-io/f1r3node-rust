@@ -389,7 +389,7 @@ impl KeyValueDagRepresentation {
         block_hash: &BlockHash,
     ) -> Result<Option<BlockMetadata>, KvStoreError> {
         let expected = if let Some(history) = &self.history {
-            if block_hash.len() != block_hash::LENGTH {
+            if block_hash.len() != block_hash::length() {
                 return Ok(None);
             }
             if let Some(height) = self.block_number_map.get(block_hash) {
@@ -435,7 +435,7 @@ impl KeyValueDagRepresentation {
         if self.history.is_none() {
             return Ok(self.dag_set.contains(block_hash));
         }
-        if block_hash.len() != block_hash::LENGTH {
+        if block_hash.len() != block_hash::length() {
             return Ok(false);
         }
         if self.dag_set.contains(block_hash) {
@@ -2239,7 +2239,7 @@ impl BlockDagKeyValueStorage {
             }
         } else {
             let block_hash = block.block_hash.clone();
-            let block_hash_is_invalid = !(block_hash.len() == block_hash::LENGTH);
+            let block_hash_is_invalid = !(block_hash.len() == block_hash::length());
 
             if sender_has_invalid_format {
                 return Err(KvStoreError::InvalidArgument(format!(

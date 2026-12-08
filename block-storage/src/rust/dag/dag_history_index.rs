@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use crypto::rust::hash::blake2b256::Blake2b256;
-use models::rust::block_hash::{BlockHash, LENGTH};
+use crypto::rust::suite::active::active_hash;
+use models::rust::block_hash::{self, BlockHash};
 use models::rust::block_metadata::BlockMetadata;
 use serde::{Deserialize, Serialize};
 use shared::rust::store::atomic_store::{AtomicStoreGroup, AtomicTransaction, StorePage};
@@ -85,9 +85,10 @@ fn invalid(message: impl Into<String>) -> KvStoreError {
 }
 
 fn validate_hash(hash: &[u8]) -> Result<(), KvStoreError> {
-    if hash.len() != LENGTH {
+    if hash.len() != block_hash::length() {
         return Err(invalid(format!(
-            "DAG history hash must contain {LENGTH} bytes"
+            "DAG history hash must contain {} bytes",
+            block_hash::length()
         )));
     }
     Ok(())
@@ -95,14 +96,14 @@ fn validate_hash(hash: &[u8]) -> Result<(), KvStoreError> {
 
 pub fn encode_height_key(height: i64, hash: &[u8]) -> Result<Vec<u8>, KvStoreError> {
     validate_hash(hash)?;
-    let mut key = Vec::with_capacity(8 + LENGTH);
+    let mut key = Vec::with_capacity(8 + block_hash::length());
     key.extend_from_slice(&((height as u64) ^ (1 << 63)).to_be_bytes());
     key.extend_from_slice(hash);
     Ok(key)
 }
 
 pub fn decode_height_key(key: &[u8]) -> Result<(i64, BlockHash), KvStoreError> {
-    if key.len() != 8 + LENGTH {
+    if key.len() != 8 + block_hash::length() {
         return Err(KvStoreError::SerializationError(
             "Invalid DAG height key length".into(),
         ));
@@ -114,11 +115,11 @@ pub fn decode_height_key(key: &[u8]) -> Result<(i64, BlockHash), KvStoreError> {
 }
 
 pub fn hash_prefix_bounds(prefix: &[u8]) -> Result<(Vec<u8>, Vec<u8>), KvStoreError> {
-    if prefix.len() > LENGTH {
+    if prefix.len() > block_hash::length() {
         return Err(invalid("DAG hash prefix is longer than a hash"));
     }
-    let mut lower = vec![0; LENGTH];
-    let mut upper = vec![u8::MAX; LENGTH];
+    let mut lower = vec![0; block_hash::length()];
+    let mut upper = vec![u8::MAX; block_hash::length()];
     lower[..prefix.len()].copy_from_slice(prefix);
     upper[..prefix.len()].copy_from_slice(prefix);
     Ok((lower, upper))
@@ -135,7 +136,7 @@ fn sequence_prefix(sender: &[u8], seq_num: i32) -> Result<Vec<u8>, KvStoreError>
 
 fn sender_prefix(sender: &[u8]) -> Result<Vec<u8>, KvStoreError> {
     let length = u8::try_from(sender.len()).map_err(|_| invalid("DAG sender is too long"))?;
-    let mut key = Vec::with_capacity(1 + sender.len() + 4 + LENGTH);
+    let mut key = Vec::with_capacity(1 + sender.len() + 4 + block_hash::length());
     key.push(length);
     key.extend_from_slice(sender);
     Ok(key)
@@ -150,12 +151,12 @@ fn sequence_key(sender: &[u8], seq_num: i32, hash: &[u8]) -> Result<Vec<u8>, KvS
 
 fn child_key(parent: &[u8], child: &[u8]) -> Result<Vec<u8>, KvStoreError> {
     validate_hash(child)?;
-    let mut key = Vec::with_capacity(2 * LENGTH + 1);
-    if parent.len() == LENGTH {
+    let mut key = Vec::with_capacity(2 * block_hash::length() + 1);
+    if parent.len() == block_hash::length() {
         key.extend_from_slice(parent);
     } else {
         key.push(1);
-        key.extend_from_slice(&Blake2b256::hash(parent.to_vec()));
+        key.extend_from_slice(&active_hash(parent));
     }
     key.extend_from_slice(child);
     Ok(key)
@@ -171,7 +172,7 @@ impl DagHistoryIndex {
         hash: &BlockHash,
         view_sequence: u64,
     ) -> Result<Option<MembershipRecord>, KvStoreError> {
-        if hash.len() != LENGTH {
+        if hash.len() != block_hash::length() {
             return Ok(None);
         }
         let query = HistoryQuery::new("membership");
@@ -187,7 +188,7 @@ impl DagHistoryIndex {
         tx: &mut AtomicTransaction<'_>,
         hash: &BlockHash,
     ) -> Result<Option<MembershipRecord>, KvStoreError> {
-        if hash.len() != LENGTH {
+        if hash.len() != block_hash::length() {
             return Ok(None);
         }
         let query = HistoryQuery::new("membership_in");
@@ -242,7 +243,7 @@ impl DagHistoryIndex {
         tx.put(self.slots.sequences, sequence_key, encode(&sequence)?)?;
         for parent in &metadata.parents {
             let key = child_key(parent, &metadata.block_hash)?;
-            let value = if parent.len() == LENGTH {
+            let value = if parent.len() == block_hash::length() {
                 encode(&sequence)?
             } else {
                 let mut originals = match tx.get(self.slots.children, &key)? {
@@ -280,8 +281,8 @@ impl DagHistoryIndex {
         limit: usize,
     ) -> Result<HistoryPage<BlockHash>, KvStoreError> {
         let query = HistoryQuery::new("height_range");
-        let lower = encode_height_key(start, &[0; LENGTH])?;
-        let upper = encode_height_key(end, &[u8::MAX; LENGTH])?;
+        let lower = encode_height_key(start, &vec![0; block_hash::length()])?;
+        let upper = encode_height_key(end, &vec![u8::MAX; block_hash::length()])?;
         let page =
             self.group
                 .scan_page(self.slots.heights, Some(&lower), Some(&upper), after, limit)?;
@@ -323,7 +324,7 @@ impl DagHistoryIndex {
             "sequence",
             self.slots.sequences,
             &sequence_prefix(sender, seq_num)?,
-            LENGTH,
+            block_hash::length(),
             view_sequence,
         )
     }
@@ -339,7 +340,7 @@ impl DagHistoryIndex {
             "equivocations",
             self.slots.equivocations,
             &sender_prefix(sender)?,
-            4 + LENGTH,
+            4 + block_hash::length(),
             view_sequence,
         )
     }
@@ -376,7 +377,7 @@ impl DagHistoryIndex {
                         "Invalid DAG {operation} key length"
                     )));
                 }
-                let hash = BlockHash::copy_from_slice(&key[key.len() - LENGTH..]);
+                let hash = BlockHash::copy_from_slice(&key[key.len() - block_hash::length()..]);
                 let membership = self.membership(&hash, view_sequence)?.ok_or_else(|| {
                     KvStoreError::KeyNotFound(format!(
                         "DAG {operation} index has no visible membership"
@@ -404,8 +405,8 @@ impl DagHistoryIndex {
         limit: usize,
     ) -> Result<HistoryPage<BlockHash>, KvStoreError> {
         let query = HistoryQuery::new("children");
-        let lower = child_key(parent, &[0; LENGTH])?;
-        let upper = child_key(parent, &[u8::MAX; LENGTH])?;
+        let lower = child_key(parent, &vec![0; block_hash::length()])?;
+        let upper = child_key(parent, &vec![u8::MAX; block_hash::length()])?;
         let page = self.group.scan_page(
             self.slots.children,
             Some(&lower),
@@ -416,7 +417,7 @@ impl DagHistoryIndex {
         query.visited(page.rows.len());
         let mut rows = Vec::new();
         for (key, value) in page.rows {
-            let sequence: u64 = if parent.len() == LENGTH {
+            let sequence: u64 = if parent.len() == block_hash::length() {
                 decode(&value)?
             } else {
                 let (sequence, originals): (u64, Vec<Vec<u8>>) = decode(&value)?;
@@ -431,12 +432,12 @@ impl DagHistoryIndex {
             if sequence > view_sequence {
                 continue;
             }
-            let prefix_length = if parent.len() == LENGTH {
-                LENGTH
+            let prefix_length = if parent.len() == block_hash::length() {
+                block_hash::length()
             } else {
-                LENGTH + 1
+                block_hash::length() + 1
             };
-            if key.len() != prefix_length + LENGTH {
+            if key.len() != prefix_length + block_hash::length() {
                 return Err(KvStoreError::SerializationError(
                     "Invalid DAG child key length".into(),
                 ));
@@ -465,7 +466,7 @@ impl DagHistoryIndex {
     ) -> Result<HistoryPage<BlockHash>, KvStoreError> {
         let mut rows = Vec::new();
         for (key, value) in page.rows {
-            if key.len() != LENGTH {
+            if key.len() != block_hash::length() {
                 return Err(KvStoreError::SerializationError(
                     "Invalid DAG membership key length".into(),
                 ));

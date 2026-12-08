@@ -3716,7 +3716,7 @@ fn package_block(
     shard_id: String,
     chain_id: BlockHash,
     version: i64,
-    block_hash_leaves: &[[u8; 32]],
+    block_hash_leaves: &[crypto::rust::suite::value::DigestValue],
 ) -> BlockMessage {
     let state = F1r3flyState {
         pre_state_hash,

@@ -18,12 +18,12 @@ use super::validator::{self, Validator};
 use crate::rhoapi::PCost;
 
 pub fn block_hash_gen() -> impl Strategy<Value = BlockHash> {
-    prop::collection::vec(any::<u8>(), block_hash::LENGTH)
+    prop::collection::vec(any::<u8>(), block_hash::length())
         .prop_map(|byte_vec| prost::bytes::Bytes::from(byte_vec))
 }
 
 pub fn state_hash_gen() -> impl Strategy<Value = StateHash> {
-    prop::collection::vec(any::<u8>(), state_hash::LENGTH)
+    prop::collection::vec(any::<u8>(), state_hash::length())
         .prop_map(|byte_vec| prost::bytes::Bytes::from(byte_vec))
 }
 

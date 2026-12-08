@@ -4,8 +4,11 @@ use std::collections::{HashSet, VecDeque};
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
-use crypto::rust::hash::blake2b256::Blake2b256;
 use crypto::rust::signatures::signed::Signed;
+use crypto::rust::suite::active::{
+    active_digest, active_digest_len, active_hash, active_hash_value,
+};
+use crypto::rust::suite::value::DigestValue;
 use models::casper::{BondInfo, JustificationInfo};
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{Expr, Par};
@@ -560,7 +563,7 @@ pub fn unsigned_block_proto_with_leaves(
     justifications: Vec<Justification>,
     shard_id: String,
     seq_num: Option<i32>,
-    leaves: &[[u8; 32]],
+    leaves: &[DigestValue],
 ) -> BlockMessage {
     let seq_num = seq_num.unwrap_or(0);
     let mut block = BlockMessage {
@@ -633,23 +636,31 @@ const LEAF_APPLIED_FROM_SCOPE_SIG: u8 = 0x14;
 const LEAF_BOND: u8 = 0x15;
 const LEAF_JUSTIFICATION: u8 = 0x16;
 
-const MERKLE_PARAMS: crypto::rust::hash::merkle::MerkleParams =
-    crypto::rust::hash::merkle::MerkleParams::new(INTERIOR_DOMAIN);
+const MERKLE_PARAMS: crypto::rust::suite::merkle::MerkleParams =
+    crypto::rust::suite::merkle::MerkleParams::new(INTERIOR_DOMAIN);
 
 /// Compute a `ProcessedDeploy` leaf hash:
 /// `Blake2b256(LEAF_PROCESSED_DEPLOY || prost(pd))`.
-pub fn hash_processed_deploy_leaf(pd: &ProcessedDeploy) -> [u8; 32] {
+pub fn hash_processed_deploy_leaf(pd: &ProcessedDeploy) -> DigestValue {
     use prost::Message;
     let proto_bytes = pd.clone().to_proto().encode_to_vec();
-    crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_PROCESSED_DEPLOY, &proto_bytes)
+    crypto::rust::suite::merkle::hash_leaf_tagged(
+        active_digest(),
+        LEAF_PROCESSED_DEPLOY,
+        &proto_bytes,
+    )
 }
 
 /// Compute a `ProcessedSystemDeploy` leaf hash:
 /// `Blake2b256(LEAF_PROCESSED_SYSTEM_DEPLOY || prost(psd))`.
-pub fn hash_processed_system_deploy_leaf(psd: &ProcessedSystemDeploy) -> [u8; 32] {
+pub fn hash_processed_system_deploy_leaf(psd: &ProcessedSystemDeploy) -> DigestValue {
     use prost::Message;
     let proto_bytes = psd.clone().to_proto().encode_to_vec();
-    crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_PROCESSED_SYSTEM_DEPLOY, &proto_bytes)
+    crypto::rust::suite::merkle::hash_leaf_tagged(
+        active_digest(),
+        LEAF_PROCESSED_SYSTEM_DEPLOY,
+        &proto_bytes,
+    )
 }
 
 /// Minimum combined (user + system) deploy count at which
@@ -682,7 +693,7 @@ const PARALLEL_LEAF_THRESHOLD: usize = 32;
 /// The output order is preserved either way — user leaves first (in
 /// `body.deploys` order), then system leaves (in `body.system_deploys`
 /// order) — which is the invariant the Merkle recipe depends on.
-fn deploys_root_leaves(block: &BlockMessage) -> Vec<[u8; 32]> {
+fn deploys_root_leaves(block: &BlockMessage) -> Vec<DigestValue> {
     let n_user = block.body.deploys.len();
     let n_system = block.body.system_deploys.len();
     let total = n_user + n_system;
@@ -703,14 +714,14 @@ fn deploys_root_leaves(block: &BlockMessage) -> Vec<[u8; 32]> {
     // the input order, so the concatenation of (user leaves, system
     // leaves) matches the sequential path's output byte-for-byte.
     use rayon::prelude::*;
-    let mut leaves: Vec<[u8; 32]> = block
+    let mut leaves: Vec<DigestValue> = block
         .body
         .deploys
         .par_iter()
         .map(hash_processed_deploy_leaf)
         .collect();
     leaves.reserve(n_system);
-    let sys_leaves: Vec<[u8; 32]> = block
+    let sys_leaves: Vec<DigestValue> = block
         .body
         .system_deploys
         .par_iter()
@@ -723,62 +734,70 @@ fn deploys_root_leaves(block: &BlockMessage) -> Vec<[u8; 32]> {
 /// Merkle root over the rejected-deploy sub-tree.  Rejected deploys are
 /// sorted by signature bytes before leaf-hashing so the root is
 /// independent of insertion order.
-fn rejected_root(block: &BlockMessage) -> [u8; 32] {
+fn rejected_root(block: &BlockMessage) -> DigestValue {
     use prost::Message;
     let mut sorted: Vec<&RejectedDeploy> = block.body.rejected_deploys.iter().collect();
     sorted.sort_by(|a, b| a.sig.as_ref().cmp(b.sig.as_ref()));
-    let leaves: Vec<[u8; 32]> = sorted
+    let leaves: Vec<DigestValue> = sorted
         .iter()
         .map(|r| {
             let proto_bytes = (*r).clone().to_proto().encode_to_vec();
-            crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_REJECTED_DEPLOY, &proto_bytes)
+            crypto::rust::suite::merkle::hash_leaf_tagged(
+                active_digest(),
+                LEAF_REJECTED_DEPLOY,
+                &proto_bytes,
+            )
         })
         .collect();
-    crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
+    crypto::rust::suite::merkle::merkle_root(active_digest(), &MERKLE_PARAMS, &leaves)
 }
 
 /// Merkle root over the applied-from-scope sub-tree.  Signatures are
 /// sorted lexicographically before leaf-hashing.
-fn applied_from_scope_root(block: &BlockMessage) -> [u8; 32] {
+fn applied_from_scope_root(block: &BlockMessage) -> DigestValue {
     let mut sorted: Vec<&prost::bytes::Bytes> = block.body.applied_from_scope.iter().collect();
     sorted.sort_by(|a, b| a.as_ref().cmp(b.as_ref()));
-    let leaves: Vec<[u8; 32]> = sorted
+    let leaves: Vec<DigestValue> = sorted
         .iter()
         .map(|sig| {
-            crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_APPLIED_FROM_SCOPE_SIG, sig.as_ref())
+            crypto::rust::suite::merkle::hash_leaf_tagged(
+                active_digest(),
+                LEAF_APPLIED_FROM_SCOPE_SIG,
+                sig.as_ref(),
+            )
         })
         .collect();
-    crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
+    crypto::rust::suite::merkle::merkle_root(active_digest(), &MERKLE_PARAMS, &leaves)
 }
 
 /// Merkle root over the bonds, sorted by validator. Each leaf is
 /// `Blake2b256(LEAF_BOND || BondProto encoding)`, whose stake is 32 bytes.
-fn bonds_root(bonds: &[Bond]) -> [u8; 32] {
+fn bonds_root(bonds: &[Bond]) -> DigestValue {
     let mut sorted: Vec<&Bond> = bonds.iter().collect();
     sorted.sort_by(|a, b| a.validator.as_ref().cmp(b.validator.as_ref()));
-    let leaves: Vec<[u8; 32]> = sorted
+    let leaves: Vec<DigestValue> = sorted
         .iter()
         .map(|b| {
             use prost::Message;
             let buf = (*b).clone().to_proto().encode_to_vec();
-            crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_BOND, &buf)
+            crypto::rust::suite::merkle::hash_leaf_tagged(active_digest(), LEAF_BOND, &buf)
         })
         .collect();
-    crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
+    crypto::rust::suite::merkle::merkle_root(active_digest(), &MERKLE_PARAMS, &leaves)
 }
 
-fn justifications_root(justifications: &[Justification]) -> [u8; 32] {
-    let leaves: Vec<[u8; 32]> = justifications
+fn justifications_root(justifications: &[Justification]) -> DigestValue {
+    let leaves: Vec<DigestValue> = justifications
         .iter()
         .map(|j| {
             let mut buf = Vec::with_capacity(4 + j.validator.len() + j.latest_block_hash.len());
             buf.extend_from_slice(&(j.validator.len() as u32).to_le_bytes());
             buf.extend_from_slice(j.validator.as_ref());
             buf.extend_from_slice(j.latest_block_hash.as_ref());
-            crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_JUSTIFICATION, &buf)
+            crypto::rust::suite::merkle::hash_leaf_tagged(active_digest(), LEAF_JUSTIFICATION, &buf)
         })
         .collect();
-    crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
+    crypto::rust::suite::merkle::merkle_root(active_digest(), &MERKLE_PARAMS, &leaves)
 }
 
 /// Build the header-side preimage.  Any change here is a hard fork —
@@ -792,11 +811,8 @@ fn header_preimage(commitment: &BlockCommitment) -> Vec<u8> {
             + header_bytes.len()
             + commitment.pre_state_hash.len()
             + commitment.post_state_hash.len()
-            + 32  // bonds_root
-            + 32  // justifications_root
+            + 4 * active_digest_len() // bonds, justifications, rejected and applied-from-scope roots
             + 8   // block_number
-            + 32  // rejected_root
-            + 32  // applied_from_scope_root
             + commitment.merge_base.len()
             + commitment.body_extra_bytes.len()
             + commitment.sender.len()
@@ -838,22 +854,19 @@ fn header_preimage(commitment: &BlockCommitment) -> Vec<u8> {
 
 /// Combine the header-leaf hash and the deploys root under the TOP
 /// domain byte to produce the final 32-byte block hash.
-fn hash_top(h_header: &[u8; 32], deploys_root: &[u8; 32]) -> [u8; 32] {
-    let mut input = [0u8; 1 + 32 + 32];
-    input[0] = TOP_DOMAIN;
-    input[1..33].copy_from_slice(h_header);
-    input[33..].copy_from_slice(deploys_root);
-    let h = Blake2b256::hash(input.to_vec());
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&h);
-    out
+fn hash_top(h_header: &DigestValue, deploys_root: &DigestValue) -> DigestValue {
+    let mut input = Vec::with_capacity(1 + h_header.len() + deploys_root.len());
+    input.push(TOP_DOMAIN);
+    input.extend_from_slice(h_header);
+    input.extend_from_slice(deploys_root);
+    active_hash_value(&input)
 }
 
 /// The commitment of `block`, given its deploy leaves in commit order (all
 /// user-deploy leaves, then all system-deploy leaves).
 pub fn block_commitment_with_leaves(
     block: &BlockMessage,
-    deploys_leaves: &[[u8; 32]],
+    deploys_leaves: &[DigestValue],
 ) -> BlockCommitment {
     let state = &block.body.state;
     BlockCommitment {
@@ -873,7 +886,11 @@ pub fn block_commitment_with_leaves(
         seq_num: block.seq_num,
         shard_id: block.shard_id.clone(),
         extra_bytes: block.extra_bytes.clone(),
-        deploys_root: crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, deploys_leaves),
+        deploys_root: crypto::rust::suite::merkle::merkle_root(
+            active_digest(),
+            &MERKLE_PARAMS,
+            deploys_leaves,
+        ),
         sig: block.sig.clone(),
     }
 }
@@ -884,8 +901,11 @@ pub fn block_commitment(block: &BlockMessage) -> BlockCommitment {
 
 /// The block hash `commitment` commits to.
 pub fn commitment_hash(commitment: &BlockCommitment) -> BlockHash {
-    let h_header =
-        crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_HEADER, &header_preimage(commitment));
+    let h_header = crypto::rust::suite::merkle::hash_leaf_tagged(
+        active_digest(),
+        LEAF_HEADER,
+        &header_preimage(commitment),
+    );
     hash_top(&h_header, &commitment.deploys_root)
         .to_vec()
         .into()
@@ -908,7 +928,7 @@ pub fn hash_block(block: &BlockMessage) -> BlockHash {
 /// first, then all system-deploy leaves.  A caller that supplies the
 /// wrong leaves produces a wrong hash (mismatch surfaces at
 /// `Validate::block_hash` on another node).
-pub fn hash_block_with_leaves(block: &BlockMessage, deploys_leaves: &[[u8; 32]]) -> BlockHash {
+pub fn hash_block_with_leaves(block: &BlockMessage, deploys_leaves: &[DigestValue]) -> BlockHash {
     commitment_hash(&block_commitment_with_leaves(block, deploys_leaves))
 }
 
@@ -919,7 +939,7 @@ pub fn hash_string(b: &BlockMessage) -> BlockHash {
 
 pub fn compute_code_hash(dd: &DeployData) -> Par {
     let term = dd.term.as_bytes();
-    let hash = Blake2b256::hash(term.to_vec());
+    let hash = active_hash(term);
     Par {
         exprs: vec![Expr {
             expr_instance: Some(ExprInstance::GByteArray(hash)),
@@ -1228,9 +1248,9 @@ mod merkle_block_hash_tests {
     //! Tests for the Merkle-tree block hash scheme introduced per the
     //! `tidy-honey` plan.  See the file-level docstring above `hash_block`
     //! for the scheme.
-    use crypto::rust::hash::merkle;
     use crypto::rust::signatures::secp256k1::Secp256k1;
     use crypto::rust::signatures::signatures_alg::SignaturesAlg;
+    use crypto::rust::suite::merkle;
     use models::rhoapi::PCost;
     use models::rust::casper::protocol::casper_message::{
         BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, ProcessedDeploy,
@@ -1357,8 +1377,8 @@ mod merkle_block_hash_tests {
         let leaves = deploys_root_leaves(&b);
         assert!(leaves.is_empty());
         assert_eq!(
-            crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves),
-            merkle::EMPTY_ROOT,
+            crypto::rust::suite::merkle::merkle_root(active_digest(), &MERKLE_PARAMS, &leaves),
+            merkle::empty_root(active_digest()),
         );
     }
 
@@ -1611,13 +1631,14 @@ mod merkle_block_hash_tests {
             validator: Bytes::from_static(b"v\x01").into(),
             stake: TokenAmount::new(BigInt::from(1) << 248).unwrap(),
         };
-        let leaf = crypto::rust::hash::merkle::hash_leaf_tagged(
+        let leaf = crypto::rust::suite::merkle::hash_leaf_tagged(
+            active_digest(),
             LEAF_BOND,
             &first.clone().to_proto().encode_to_vec(),
         );
         assert_eq!(
             bonds_root(&[first.clone()]),
-            crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &[leaf])
+            crypto::rust::suite::merkle::merkle_root(active_digest(), &MERKLE_PARAMS, &[leaf])
         );
         assert_ne!(bonds_root(&[first.clone()]), bonds_root(&[second.clone()]));
         assert_eq!(
@@ -1675,17 +1696,25 @@ mod merkle_block_hash_tests {
         let target_leaf = leaves[target_index as usize];
 
         // Deploys-root sibling path.
-        let deploys_proof = merkle::build_proof(&MERKLE_PARAMS, &leaves, target_index)
-            .expect("proof for valid index");
-        let d_root = merkle::merkle_root(&MERKLE_PARAMS, &leaves);
+        let deploys_proof =
+            merkle::build_proof(active_digest(), &MERKLE_PARAMS, &leaves, target_index)
+                .expect("proof for valid index");
+        let d_root = merkle::merkle_root(active_digest(), &MERKLE_PARAMS, &leaves);
         assert!(
-            merkle::verify_proof(&MERKLE_PARAMS, &d_root, &target_leaf, &deploys_proof),
+            merkle::verify_proof(
+                active_digest(),
+                &MERKLE_PARAMS,
+                &d_root,
+                &target_leaf,
+                &deploys_proof
+            ),
             "deploys-tree inclusion proof must verify",
         );
 
         // Top-level: combine recomputed d_root with recomputed h_header.
         let header_preimage_bytes = header_preimage(&block_commitment(&b));
-        let h_header = merkle::hash_leaf_tagged(LEAF_HEADER, &header_preimage_bytes);
+        let h_header =
+            merkle::hash_leaf_tagged(active_digest(), LEAF_HEADER, &header_preimage_bytes);
         let recomputed_top = hash_top(&h_header, &d_root);
         assert_eq!(
             recomputed_top.to_vec(),
@@ -1831,7 +1860,7 @@ mod merkle_block_hash_tests {
             processed_system_deploy_slash(0x11),
             processed_system_deploy_failed("replay-error"),
         ];
-        let streamed: Vec<[u8; 32]> = user
+        let streamed: Vec<DigestValue> = user
             .iter()
             .map(hash_processed_deploy_leaf)
             .chain(system.iter().map(hash_processed_system_deploy_leaf))
@@ -2046,7 +2075,7 @@ mod merkle_block_hash_tests {
         );
 
         // All-zero leaves of correct length: must differ.
-        let zero_leaves = vec![[0u8; 32]; correct_leaves.len()];
+        let zero_leaves = vec![DigestValue::from([0u8; 32]); correct_leaves.len()];
         assert_ne!(
             hash_block_with_leaves(&b, &zero_leaves).to_vec(),
             h_correct.to_vec(),
@@ -2083,7 +2112,7 @@ mod merkle_block_hash_tests {
 
         // Padded: 3 leaves instead of 2.
         let mut padded = correct_leaves.clone();
-        padded.push([0xAA; 32]);
+        padded.push(DigestValue::from([0xAA; 32]));
         assert_ne!(
             hash_block_with_leaves(&b, &padded).to_vec(),
             h_correct.to_vec(),
@@ -2131,7 +2160,7 @@ mod merkle_block_hash_tests {
         // Serial recomputation inline — mirrors the sequential-branch
         // body of `deploys_root_leaves` so this test fails if either
         // path mutates its input or returns leaves in the wrong order.
-        let mut serial_leaves: Vec<[u8; 32]> =
+        let mut serial_leaves: Vec<DigestValue> =
             Vec::with_capacity(b.body.deploys.len() + b.body.system_deploys.len());
         for pd in &b.body.deploys {
             serial_leaves.push(hash_processed_deploy_leaf(pd));
