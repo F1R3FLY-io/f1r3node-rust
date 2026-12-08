@@ -20,17 +20,11 @@ pub trait AdminWebApi {
     /// Get the result of the latest proposal
     async fn propose_result(&self) -> Result<String>;
 
-    async fn evict_owned_deploy(
+    async fn evict_pending_deploy(
         &self,
-        _sig: Vec<u8>,
-        _owner: [u8; 32],
-    ) -> Result<Option<MempoolEviction>> {
-        Ok(None)
-    }
-
-    async fn evict_pending_deploy(&self, _sig: Vec<u8>) -> Result<Option<MempoolEviction>> {
-        Ok(None)
-    }
+        sig: Vec<u8>,
+        owner: Option<[u8; 32]>,
+    ) -> Result<Option<MempoolEviction>>;
 }
 
 /// Admin Web API implementation
@@ -56,27 +50,16 @@ impl AdminWebApiImpl {
 
 #[async_trait::async_trait]
 impl AdminWebApi for AdminWebApiImpl {
-    async fn evict_owned_deploy(
+    async fn evict_pending_deploy(
         &self,
         sig: Vec<u8>,
-        owner: [u8; 32],
+        owner: Option<[u8; 32]>,
     ) -> Result<Option<MempoolEviction>> {
         let engine = self.engine_cell.get().await;
         let Some(casper) = engine.with_casper() else {
             return Ok(None);
         };
-        tokio::task::spawn_blocking(move || casper.evict_owned_deploy(&sig, owner))
-            .await?
-            .map(Some)
-            .map_err(Into::into)
-    }
-
-    async fn evict_pending_deploy(&self, sig: Vec<u8>) -> Result<Option<MempoolEviction>> {
-        let engine = self.engine_cell.get().await;
-        let Some(casper) = engine.with_casper() else {
-            return Ok(None);
-        };
-        tokio::task::spawn_blocking(move || casper.evict_pending_deploy(&sig))
+        tokio::task::spawn_blocking(move || casper.evict_pending_deploy(&sig, owner))
             .await?
             .map(Some)
             .map_err(Into::into)

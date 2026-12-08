@@ -141,7 +141,7 @@ async fn deploy_handler(
     };
     match state
         .engine
-        .intake_from(deploy, peer.map(|peer| peer.0 .0.ip()))
+        .intake(deploy, peer.map(|peer| peer.0 .0.ip()))
         .await
     {
         Ok(sig) => Json(format!("Success!\nDeployId is: {}", hex::encode(sig))).into_response(),

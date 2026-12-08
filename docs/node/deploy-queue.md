@@ -134,7 +134,7 @@ refusal's `error`, and by `cause`, which is `none` for a refusal without one. `G
 
 Normal validator setup and automatic queue release work with the operator API disabled.
 
-Set `--admin-socket` to a Unix socket path in a private directory to enable the operator API. The queue creates
+Set `--admin-socket` to an absolute Unix socket path in a private directory to enable the operator API. The queue creates
 the socket with mode `0600` and keeps a sibling `.lock` file to coordinate restarts.
 
 - `GET /admin/deploys?limit=50` lists pending deploys in acceptance order. Pass the last `sequence` as

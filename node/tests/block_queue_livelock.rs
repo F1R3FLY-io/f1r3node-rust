@@ -478,6 +478,7 @@ impl Casper for StubCasper {
     fn deploy(
         &self,
         _deploy: Signed<DeployData>,
+        _owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError> {
         unreachable!("the node under test receives no deploys")
     }
@@ -571,6 +572,15 @@ impl MultiParentCasper for StubCasper {
     }
 
     async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> { Ok(false) }
+
+    fn evict_pending_deploy(
+        &self,
+        _sig: &[u8],
+        _owner: Option<[u8; 32]>,
+    ) -> Result<block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction, CasperError>
+    {
+        unreachable!("the node under test evicts no deploys")
+    }
 }
 
 // ── The node ────────────────────────────────────────────────────────────────

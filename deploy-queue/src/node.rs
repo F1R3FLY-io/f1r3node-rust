@@ -257,15 +257,7 @@ impl NodeHttp {
         Ok(response.json().await?)
     }
 
-    pub async fn submit(&self, request: &DeployRequest) -> SubmitOutcome {
-        self.submit_with_receipt(request, None).await
-    }
-
-    pub(crate) async fn submit_with_receipt(
-        &self,
-        request: &DeployRequest,
-        proof: Option<[u8; 32]>,
-    ) -> SubmitOutcome {
+    pub async fn submit(&self, request: &DeployRequest, proof: Option<[u8; 32]>) -> SubmitOutcome {
         let url = self.url("/api/deploy");
         let builder = if let Some(proof) = proof {
             let mut receipt = reqwest::header::HeaderValue::from_str(&hex::encode(proof))

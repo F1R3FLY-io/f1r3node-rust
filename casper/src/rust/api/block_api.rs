@@ -844,24 +844,6 @@ impl BlockAPI {
         trigger_propose: &Option<Arc<ProposeFunction>>,
         is_node_read_only: bool,
         shard_id: &str,
-    ) -> ApiErr<String> {
-        Self::deploy_with_owner(
-            engine_cell,
-            d,
-            trigger_propose,
-            is_node_read_only,
-            shard_id,
-            None,
-        )
-        .await
-    }
-
-    pub async fn deploy_with_owner(
-        engine_cell: &EngineCell,
-        d: Signed<DeployData>,
-        trigger_propose: &Option<Arc<ProposeFunction>>,
-        is_node_read_only: bool,
-        shard_id: &str,
         owner: Option<[u8; 32]>,
     ) -> ApiErr<String> {
         async fn casper_deploy(
@@ -870,7 +852,7 @@ impl BlockAPI {
             owner: Option<[u8; 32]>,
             trigger_propose: &Option<Arc<ProposeFunction>>,
         ) -> ApiErr<String> {
-            let deploy_id = match casper.deploy_with_owner(deploy_data, owner)? {
+            let deploy_id = match casper.deploy(deploy_data, owner)? {
                 Either::Left(err) => return Err(err.into()),
                 Either::Right(deploy_id) => deploy_id,
             };

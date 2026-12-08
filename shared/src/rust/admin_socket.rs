@@ -26,6 +26,12 @@ impl Drop for SocketPath {
 }
 
 pub async fn bind(path: &Path) -> io::Result<(UnixListener, SocketPath)> {
+    if !path.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the admin socket path must be absolute",
+        ));
+    }
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -74,6 +80,24 @@ pub async fn bind(path: &Path) -> io::Result<(UnixListener, SocketPath)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn refuses_a_relative_path_and_a_shared_directory() {
+        let relative = Path::new("relative-admin.sock");
+        assert_eq!(
+            bind(relative).await.err().unwrap().kind(),
+            io::ErrorKind::InvalidInput
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let path = dir.path().join("admin.sock");
+        assert_eq!(
+            bind(&path).await.err().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(!path.exists());
+    }
 
     #[tokio::test]
     async fn restart_reclaims_a_stale_socket_and_preserves_active_paths() {

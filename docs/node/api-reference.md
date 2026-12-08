@@ -347,6 +347,13 @@ curl -X POST http://localhost:40413/api/deploy \
 
 Deploy admission checks the node's validator against the last finalized block's committee. Proposal checks the selected parent's committee. These sets can differ during the finality gap after a bond change.
 
+##### Deploy admission headers
+
+| Header | Direction | Description |
+|--------|-----------|-------------|
+| `x-queue-admission` | request | Optional 64-digit hexadecimal admission receipt from a deploy queue. The validator stores the receipt with the newly admitted deploy, and a later `evict-owned` request on the local mempool socket compares against it. A value that is not 64 hexadecimal digits returns `400 Bad Request`. A duplicate submission keeps the receipt stored with the first admission. |
+| `x-deploy-refusal` | response | Set to `phlo_limit_above_cap` on a `400` response when `data.phloLimit` is above the node's `maxPhloLimit`. |
+
 ##### Deploy parameters
 
 A deploy parameter supplies a typed value through `rho:deploy:param:<name>`.

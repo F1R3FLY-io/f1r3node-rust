@@ -114,7 +114,7 @@ impl DeployService for QueueGrpc {
             Ok(deploy) => deploy,
             Err(message) => return deploy_error(message),
         };
-        match self.engine.intake_from(deploy, peer).await {
+        match self.engine.intake(deploy, peer).await {
             Ok(sig) => Ok(Response::new(DeployResponse {
                 message: Some(deploy_response::Message::Result(format!(
                     "Success!\nDeployId is: {}",

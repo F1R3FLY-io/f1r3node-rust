@@ -118,11 +118,7 @@ impl FinalityHold {
 pub enum Command {
     Intake {
         deploy: Signed<DeployData>,
-        reply: oneshot::Sender<Result<Sig, IntakeError>>,
-    },
-    PeerIntake {
         peer: Option<IpAddr>,
-        deploy: Signed<DeployData>,
         reply: oneshot::Sender<Result<Sig, IntakeError>>,
     },
     Status {
@@ -142,11 +138,6 @@ pub enum Command {
         reply: oneshot::Sender<Vec<OperatorDeploy>>,
     },
     Evict {
-        sig: Sig,
-        reason: String,
-        reply: oneshot::Sender<EvictionOutcome>,
-    },
-    EvictWithReceipt {
         sig: Sig,
         reason: String,
         reply: oneshot::Sender<(EvictionOutcome, Option<[u8; 32]>)>,
@@ -188,18 +179,12 @@ impl EngineHandle {
         answer.await.map_err(|_| EngineStopped)
     }
 
-    pub async fn intake(&self, deploy: Signed<DeployData>) -> Result<Sig, IntakeError> {
-        self.ask(|reply| Command::Intake { deploy, reply })
-            .await
-            .map_err(|_| IntakeError::Stopped)?
-    }
-
-    pub async fn intake_from(
+    pub async fn intake(
         &self,
         deploy: Signed<DeployData>,
         peer: Option<IpAddr>,
     ) -> Result<Sig, IntakeError> {
-        self.ask(|reply| Command::PeerIntake {
+        self.ask(|reply| Command::Intake {
             deploy,
             peer,
             reply,
@@ -233,17 +218,12 @@ impl EngineHandle {
         .await
     }
 
-    pub async fn evict(&self, sig: Sig, reason: String) -> Result<EvictionOutcome, EngineStopped> {
-        self.ask(|reply| Command::Evict { sig, reason, reply })
-            .await
-    }
-
-    pub async fn evict_with_receipt(
+    pub async fn evict(
         &self,
         sig: Sig,
         reason: String,
     ) -> Result<(EvictionOutcome, Option<[u8; 32]>), EngineStopped> {
-        self.ask(|reply| Command::EvictWithReceipt { sig, reason, reply })
+        self.ask(|reply| Command::Evict { sig, reason, reply })
             .await
     }
 }
@@ -589,8 +569,7 @@ impl Engine {
 
     fn handle(&mut self, command: Command) -> Result<(), StoreError> {
         match command {
-            Command::Intake { deploy, reply } => self.handle_intake(deploy, None, reply)?,
-            Command::PeerIntake {
+            Command::Intake {
                 deploy,
                 peer,
                 reply,
@@ -638,13 +617,6 @@ impl Engine {
                 });
             }
             Command::Evict { sig, reason, reply } => {
-                let outcome = self.evict(&sig, reason);
-                self.after_commit(move || {
-                    let _ = reply.send(outcome);
-                });
-                self.release()?;
-            }
-            Command::EvictWithReceipt { sig, reason, reply } => {
                 let outcome = self.evict(&sig, reason);
                 let proof = self
                     .admissions
@@ -1388,7 +1360,7 @@ impl Engine {
                 return;
             }
             tokio::spawn(async move {
-                let outcome = node.submit_with_receipt(&request, proof).await;
+                let outcome = node.submit(&request, proof).await;
                 // The engine stopping ends the process; the outcome has no reader.
                 let _ = commands.send(Command::Submitted { sig, outcome }).await;
             });

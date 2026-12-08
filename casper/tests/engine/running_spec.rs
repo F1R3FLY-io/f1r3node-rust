@@ -100,6 +100,17 @@ mod tests {
         async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> {
             self.inner.has_pending_deploys_in_storage().await
         }
+
+        fn evict_pending_deploy(
+            &self,
+            sig: &[u8],
+            owner: Option<[u8; 32]>,
+        ) -> Result<
+            block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction,
+            CasperError,
+        > {
+            self.inner.evict_pending_deploy(sig, owner)
+        }
     }
 
     #[async_trait]
@@ -126,11 +137,12 @@ mod tests {
         fn deploy(
             &self,
             deploy: crypto::rust::signatures::signed::Signed<DeployData>,
+            owner: Option<[u8; 32]>,
         ) -> Result<
             Either<DeployError, block_storage::rust::dag::block_dag_key_value_storage::DeployId>,
             CasperError,
         > {
-            self.inner.deploy(deploy)
+            self.inner.deploy(deploy, owner)
         }
 
         async fn estimator(

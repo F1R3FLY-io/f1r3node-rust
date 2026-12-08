@@ -91,15 +91,7 @@ pub trait WebApi {
     async fn prepare_deploy(&self, request: Option<PrepareRequest>) -> Result<PrepareResponse>;
 
     /// Deploy a contract
-    async fn deploy(&self, request: DeployRequest) -> Result<String>;
-    async fn deploy_with_owner(
-        &self,
-        request: DeployRequest,
-        owner: Option<[u8; 32]>,
-    ) -> Result<String> {
-        eyre::ensure!(owner.is_none(), "Admission ownership is unavailable");
-        self.deploy(request).await
-    }
+    async fn deploy(&self, request: DeployRequest, owner: Option<[u8; 32]>) -> Result<String>;
 
     /// Get data at a par (parallel expression)
     async fn get_data_at_par(
@@ -565,15 +557,7 @@ impl WebApi for WebApiImpl {
         Ok(PrepareResponse { names, seq_number })
     }
 
-    async fn deploy(&self, request: DeployRequest) -> Result<String> {
-        self.deploy_with_owner(request, None).await
-    }
-
-    async fn deploy_with_owner(
-        &self,
-        request: DeployRequest,
-        owner: Option<[u8; 32]>,
-    ) -> Result<String> {
+    async fn deploy(&self, request: DeployRequest, owner: Option<[u8; 32]>) -> Result<String> {
         let signed_deploy = request.to_signed().map_err(|error| {
             eyre::Report::new(DeployValidationError {
                 message: error.to_string(),
@@ -581,7 +565,7 @@ impl WebApi for WebApiImpl {
         })?;
 
         // Deploy using BlockAPI
-        BlockAPI::deploy_with_owner(
+        BlockAPI::deploy(
             &self.engine_cell,
             signed_deploy,
             &self.trigger_propose_f,

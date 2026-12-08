@@ -28,15 +28,18 @@ async fn a_validator_replays_a_peer_block_containing_a_locally_evicted_deploy() 
     let deploy = construct_deploy::basic_deploy_data(0, None, Some(shard)).unwrap();
 
     assert!(matches!(
-        first.casper.deploy(deploy.clone()).unwrap(),
+        first.casper.deploy(deploy.clone(), None).unwrap(),
         Either::Right(_)
     ));
     assert_eq!(
-        first.casper.evict_pending_deploy(&deploy.sig).unwrap(),
+        first
+            .casper
+            .evict_pending_deploy(&deploy.sig, None)
+            .unwrap(),
         MempoolEviction::Removed
     );
     assert!(matches!(
-        first.casper.deploy(deploy.clone()).unwrap(),
+        first.casper.deploy(deploy.clone(), None).unwrap(),
         Either::Left(DeployError::Evicted)
     ));
 
@@ -60,11 +63,14 @@ async fn a_validator_replays_a_peer_block_containing_a_locally_evicted_deploy() 
         proto_util::post_state_hash(&second_block)
     );
     assert_eq!(
-        first.casper.evict_pending_deploy(&deploy.sig).unwrap(),
+        first
+            .casper
+            .evict_pending_deploy(&deploy.sig, None)
+            .unwrap(),
         MempoolEviction::AlreadyIncluded
     );
     assert!(matches!(
-        first.casper.deploy(deploy.clone()).unwrap(),
+        first.casper.deploy(deploy.clone(), None).unwrap(),
         Either::Left(DeployError::DuplicateDeploy(id)) if id == deploy.sig.to_vec()
     ));
 
@@ -78,7 +84,10 @@ async fn a_validator_replays_a_peer_block_containing_a_locally_evicted_deploy() 
     })
     .unwrap();
     assert_eq!(
-        first.casper.evict_pending_deploy(never_included).unwrap(),
+        first
+            .casper
+            .evict_pending_deploy(never_included, None)
+            .unwrap(),
         MempoolEviction::NotFound
     );
 }

@@ -67,13 +67,6 @@ impl Casper for MultiParentCasperImpl {
     fn deploy(
         &self,
         deploy: Signed<DeployData>,
-    ) -> Result<Either<DeployError, DeployId>, CasperError> {
-        self.deploy_with_owner(deploy, None)
-    }
-
-    fn deploy_with_owner(
-        &self,
-        deploy: Signed<DeployData>,
         owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError> {
         super::block_admission::admit_deploy(self, deploy, owner)
@@ -234,15 +227,11 @@ impl MultiParentCasper for MultiParentCasperImpl {
         super::block_admission::admit_list_pending_deploys(self).await
     }
 
-    fn evict_pending_deploy(&self, sig: &[u8]) -> Result<MempoolEviction, CasperError> {
-        super::block_admission::evict_pending_deploy(self, sig, None)
-    }
-
-    fn evict_owned_deploy(
+    fn evict_pending_deploy(
         &self,
         sig: &[u8],
-        owner: [u8; 32],
+        owner: Option<[u8; 32]>,
     ) -> Result<MempoolEviction, CasperError> {
-        super::block_admission::evict_pending_deploy(self, sig, Some(owner))
+        super::block_admission::evict_pending_deploy(self, sig, owner)
     }
 }

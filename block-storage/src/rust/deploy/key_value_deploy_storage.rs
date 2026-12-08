@@ -22,7 +22,6 @@ pub const REJECTED_DEPLOY_BUFFER_QUARANTINE_DB: &str = "rejected_deploy_buffer_q
 pub const DEPLOY_STORAGE_SEEDS_DB: &str = "deploy_storage_seeds";
 pub const DEPLOY_STORAGE_EVICTIONS_DB: &str = "deploy_storage_evictions";
 pub const DEPLOY_STORAGE_OWNERS_DB: &str = "deploy_storage_admission_owners";
-const EVICTION_CUTOFF_KEY: &[u8] = b"";
 const EVICTION_PRUNE_BATCH: usize = 256;
 
 struct LocalEvictions {
@@ -144,7 +143,6 @@ pub struct PreparedDeploy {
     value: BitVector,
     sig: ByteString,
     seed: ByteString,
-    valid_after: i64,
 }
 
 pub struct DeployRecordSnapshot {
@@ -161,7 +159,6 @@ impl DeployRecordSnapshot {
 pub enum PreparedInsertResult {
     Inserted,
     Evicted,
-    Expired,
     AlreadyPresent,
     Changed,
     /// Another deploy holds this deploy's name seed.
@@ -222,11 +219,7 @@ impl KeyValueDeployStorage {
         Ok(pool)
     }
 
-    pub fn evict_local(&self, sig: &[u8]) -> Result<MempoolEviction, KvStoreError> {
-        self.evict_with_owner(sig, None)
-    }
-
-    pub fn evict_with_owner(
+    pub fn evict(
         &self,
         sig: &[u8],
         owner: Option<[u8; 32]>,
@@ -308,7 +301,7 @@ impl KeyValueDeployStorage {
         let Some(evictions) = &self.evictions else {
             return Ok(0);
         };
-        // Serialize cutoff updates with checked inserts, without loading pool sizes.
+        // Serialize pruning with checked inserts, without loading pool sizes.
         let _sizes = self.quarantine.sizes().lock();
         let mut after = evictions.prune_after.lock();
         let group = AtomicStoreGroup::new(vec![evictions.store.clone(), evictions.owners.clone()])?;
@@ -316,23 +309,11 @@ impl KeyValueDeployStorage {
             let page = txn.scan_page(0, None, None, after.as_deref(), EVICTION_PRUNE_BATCH)?;
             let mut removed = 0;
             for (sig, height) in page.rows {
-                if !sig.is_empty() && decode_eviction_height(&height)? <= expired_through {
+                if decode_eviction_height(&height)? <= expired_through {
                     txn.delete(0, &sig)?;
                     txn.delete(1, &self.store.encode_key(&sig)?)?;
                     removed += 1;
                 }
-            }
-            if removed > 0 {
-                let cutoff = txn
-                    .get(0, EVICTION_CUTOFF_KEY)?
-                    .map(|height| decode_eviction_height(&height))
-                    .transpose()?
-                    .map_or(expired_through, |previous| previous.max(expired_through));
-                txn.put(
-                    0,
-                    EVICTION_CUTOFF_KEY.to_vec(),
-                    cutoff.to_le_bytes().to_vec(),
-                )?;
             }
             Ok((removed, page.next))
         })?;
@@ -494,7 +475,6 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
             value,
             sig: deploy.sig.to_vec(),
             seed: models::rust::deploy_seed::deploy_name_seed(deploy),
-            valid_after: deploy.data.valid_after_block_number,
         })
     }
 
@@ -592,15 +572,6 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         Ok(self.store.raw_store().get_one(&snapshot.key)? == snapshot.value)
     }
 
-    pub fn add_prepared_if_unchanged(
-        &self,
-        deploy: &PreparedDeploy,
-        snapshot: &DeployRecordSnapshot,
-        limits: DeployPoolLimits,
-    ) -> Result<PreparedInsertResult, KvStoreError> {
-        self.add_prepared_with_owner(deploy, snapshot, limits, None)
-    }
-
     fn insert_with_owner(
         &self,
         key: Vec<u8>,
@@ -633,7 +604,7 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         })
     }
 
-    pub fn add_prepared_with_owner(
+    pub fn add_prepared_if_unchanged(
         &self,
         deploy: &PreparedDeploy,
         snapshot: &DeployRecordSnapshot,
@@ -647,21 +618,8 @@ impl<N: DeployStoreName> KeyValueDeployStore<N> {
         }
         let mut sizes = self.sizes()?;
         if let Some(evictions) = &self.evictions {
-            let values = evictions
-                .store
-                .get(&vec![deploy.sig.clone(), EVICTION_CUTOFF_KEY.to_vec()])?;
-            let [marker, cutoff] = values.as_slice() else {
-                return Err(KvStoreError::InvalidArgument(
-                    "Expected two deploy eviction entries".into(),
-                ));
-            };
-            if marker.is_some() {
+            if evictions.store.get_one(&deploy.sig)?.is_some() {
                 return Ok(PreparedInsertResult::Evicted);
-            }
-            if let Some(cutoff) = cutoff {
-                if deploy.valid_after <= decode_eviction_height(cutoff)? {
-                    return Ok(PreparedInsertResult::Expired);
-                }
             }
         }
         if !self.matches_snapshot(snapshot)? {
@@ -1106,7 +1064,8 @@ mod tests {
                 .add_prepared_if_unchanged(
                     &storage.prepare(&candidate).unwrap(),
                     &absent,
-                    DeployPoolLimits::default()
+                    DeployPoolLimits::default(),
+                    None
                 )
                 .unwrap(),
             PreparedInsertResult::Changed
@@ -1118,7 +1077,8 @@ mod tests {
                 .add_prepared_if_unchanged(
                     &storage.prepare(&candidate).unwrap(),
                     &present,
-                    DeployPoolLimits::default()
+                    DeployPoolLimits::default(),
+                    None
                 )
                 .unwrap(),
             PreparedInsertResult::AlreadyPresent
@@ -1132,7 +1092,8 @@ mod tests {
                 .add_prepared_if_unchanged(
                     &storage.prepare(&twin).unwrap(),
                     &twin_absent,
-                    DeployPoolLimits::default()
+                    DeployPoolLimits::default(),
+                    None
                 )
                 .unwrap(),
             PreparedInsertResult::SeedHeld(candidate.sig.to_vec())
@@ -1145,7 +1106,8 @@ mod tests {
                 .add_prepared_if_unchanged(
                     &storage.prepare(&twin).unwrap(),
                     &twin_absent,
-                    DeployPoolLimits::default()
+                    DeployPoolLimits::default(),
+                    None
                 )
                 .unwrap(),
             PreparedInsertResult::Inserted
@@ -1204,7 +1166,8 @@ mod tests {
                 .add_prepared_if_unchanged(
                     &storage.prepare(&candidate).unwrap(),
                     &damaged,
-                    DeployPoolLimits::default()
+                    DeployPoolLimits::default(),
+                    None
                 )
                 .unwrap(),
             PreparedInsertResult::Changed
@@ -1215,7 +1178,8 @@ mod tests {
                 .add_prepared_if_unchanged(
                     &storage.prepare(&candidate).unwrap(),
                     &absent,
-                    DeployPoolLimits::default()
+                    DeployPoolLimits::default(),
+                    None
                 )
                 .unwrap(),
             PreparedInsertResult::Inserted
@@ -1243,7 +1207,7 @@ mod tests {
         );
         assert_eq!(
             storage
-                .add_prepared_if_unchanged(&prepared, &present, DeployPoolLimits::default())
+                .add_prepared_if_unchanged(&prepared, &present, DeployPoolLimits::default(), None)
                 .unwrap(),
             PreparedInsertResult::AlreadyPresent
         );
@@ -1372,7 +1336,12 @@ mod tests {
     ) -> PreparedInsertResult {
         let snapshot = storage.inspect_sig(&candidate.sig).unwrap();
         storage
-            .add_prepared_if_unchanged(&storage.prepare(candidate).unwrap(), &snapshot, limits)
+            .add_prepared_if_unchanged(
+                &storage.prepare(candidate).unwrap(),
+                &snapshot,
+                limits,
+                None,
+            )
             .unwrap()
     }
 

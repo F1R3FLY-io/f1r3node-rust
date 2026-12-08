@@ -17,10 +17,6 @@ const MAX_REASON_BYTES: usize = 256;
 const MAX_SIGNATURE_HEX_BYTES: usize = 256;
 
 pub(crate) async fn bind(path: &std::path::Path) -> eyre::Result<(UnixListener, SocketPath)> {
-    eyre::ensure!(
-        path.is_absolute(),
-        "The mempool admin socket requires an absolute path"
-    );
     admin_socket::bind(path)
         .await
         .wrap_err_with(|| format!("Failed to bind mempool admin socket at {}", path.display()))
@@ -99,15 +95,14 @@ async fn apply_eviction(
         return Err(StatusCode::BAD_REQUEST);
     }
     let sig = hex::decode(id).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let outcome = match owner {
-        Some(proof) => api.evict_owned_deploy(sig, proof).await,
-        None => api.evict_pending_deploy(sig).await,
-    }
-    .map_err(|error| {
-        tracing::error!(%error, "Mempool eviction failed");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?
-    .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let outcome = api
+        .evict_pending_deploy(sig, owner)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "Mempool eviction failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let status = match outcome {
         MempoolEviction::Removed | MempoolEviction::AlreadyEvicted => StatusCode::OK,
         MempoolEviction::AlreadyIncluded | MempoolEviction::OwnershipMismatch => {

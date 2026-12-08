@@ -59,14 +59,14 @@ async fn an_operator_can_find_and_remove_an_unsent_deploy_durably() {
     let dir = tempfile::tempdir().unwrap();
     let deploy = deploy(1);
     let (queue, _, task) = start_queue(dir.path()).await;
-    let sig = queue.intake(deploy.clone()).await.unwrap();
+    let sig = queue.intake(deploy.clone(), None).await.unwrap();
     let listed = queue.pending_for_operator(10, None).await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].deploy_id, hex::encode(&sig));
     assert!(queue.snapshot().await.unwrap().payload_bytes > 0);
     let mut watch = queue.watch(vec![sig.clone()]).await.unwrap().updates;
 
-    let result = queue
+    let (result, _) = queue
         .evict(sig.clone(), "operator test".into())
         .await
         .unwrap();
@@ -85,12 +85,16 @@ async fn an_operator_can_find_and_remove_an_unsent_deploy_durably() {
     assert_eq!(store.payload(&sig).unwrap(), None);
     drop(store);
     let (reopened, _, task) = start_queue(dir.path()).await;
-    assert_eq!(reopened.intake(deploy).await, Err(IntakeError::Evicted));
+    assert_eq!(
+        reopened.intake(deploy, None).await,
+        Err(IntakeError::Evicted)
+    );
     assert_eq!(
         reopened
             .evict(sig, "duplicate request".into())
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         EvictionOutcome::Removed
     );
     task.abort();
@@ -101,8 +105,8 @@ async fn an_operator_can_find_and_remove_an_unsent_deploy_durably() {
 async fn attempted_and_included_deploys_have_distinct_removal_outcomes() {
     let dir = tempfile::tempdir().unwrap();
     let (queue, commands, task) = start_queue(dir.path()).await;
-    let attempted = queue.intake(deploy(2)).await.unwrap();
-    let included = queue.intake(deploy(3)).await.unwrap();
+    let attempted = queue.intake(deploy(2), None).await.unwrap();
+    let included = queue.intake(deploy(3), None).await.unwrap();
     let first = queue.pending_for_operator(1, None).await.unwrap();
     let next = queue
         .pending_for_operator(1, Some(first[0].sequence))
@@ -124,14 +128,16 @@ async fn attempted_and_included_deploys_have_distinct_removal_outcomes() {
         queue
             .evict(included.clone(), "operator test".into())
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         EvictionOutcome::AlreadyIncluded
     );
     assert_eq!(
         queue
             .evict(attempted.clone(), "operator test".into())
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         EvictionOutcome::RetriesStopped
     );
     assert!(queue.status(attempted).await.unwrap().is_none());
@@ -152,7 +158,7 @@ async fn attempted_and_included_deploys_have_distinct_removal_outcomes() {
 async fn eviction_cancels_a_first_send_in_the_same_commit_batch() {
     let dir = tempfile::tempdir().unwrap();
     let (queue, commands, task) = start_queue(dir.path()).await;
-    let sig = queue.intake(deploy(4)).await.unwrap();
+    let sig = queue.intake(deploy(4), None).await.unwrap();
     let (reply, result) = tokio::sync::oneshot::channel();
     commands
         .try_send(Command::Node(NodeEvent::Block {
@@ -169,12 +175,12 @@ async fn eviction_cancels_a_first_send_in_the_same_commit_batch() {
             reply,
         })
         .unwrap();
-    assert_eq!(result.await.unwrap(), EvictionOutcome::Removed);
+    assert_eq!(result.await.unwrap().0, EvictionOutcome::Removed);
     task.abort();
     let _ = task.await;
     let (queue, _, task) = start_queue(dir.path()).await;
     assert_eq!(
-        queue.evict(sig, "repeat".into()).await.unwrap(),
+        queue.evict(sig, "repeat".into()).await.unwrap().0,
         EvictionOutcome::Removed
     );
     task.abort();
@@ -195,9 +201,9 @@ async fn only_expired_evictions_are_pruned() {
     )
     .unwrap();
     for candidate in [early.clone(), later.clone()] {
-        let sig = queue.intake(candidate).await.unwrap();
+        let sig = queue.intake(candidate, None).await.unwrap();
         assert_eq!(
-            queue.evict(sig, "prune test".into()).await.unwrap(),
+            queue.evict(sig, "prune test".into()).await.unwrap().0,
             EvictionOutcome::Removed
         );
     }
@@ -214,14 +220,16 @@ async fn only_expired_evictions_are_pruned() {
         queue
             .evict(early.sig.to_vec(), "check".into())
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         EvictionOutcome::NotFound
     );
     assert_eq!(
         queue
             .evict(later.sig.to_vec(), "check".into())
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         EvictionOutcome::Removed
     );
     task.abort();

@@ -257,6 +257,7 @@ impl DeployGrpcServiceV1Impl {
             &self.trigger_propose_f,
             self.is_node_read_only,
             &self.shard_id,
+            None,
         )
         .await
         {
@@ -268,7 +269,6 @@ impl DeployGrpcServiceV1Impl {
                         Some(
                             DeployError::DuplicateDeploy(_)
                                 | DeployError::Evicted
-                                | DeployError::Expired
                                 | DeployError::SeedReuse(_)
                                 | DeployError::PoolBusy { .. }
                                 | DeployError::AdmissionBusy

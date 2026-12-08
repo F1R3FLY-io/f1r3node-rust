@@ -12,11 +12,17 @@ impl AdminWebApi for Admin {
 
     async fn propose_result(&self) -> eyre::Result<String> { unreachable!() }
 
-    async fn evict_pending_deploy(&self, sig: Vec<u8>) -> eyre::Result<Option<MempoolEviction>> {
-        Ok(match sig.as_slice() {
-            [1] => Some(MempoolEviction::Removed),
-            [2] => Some(MempoolEviction::AlreadyIncluded),
-            [3] => Some(MempoolEviction::NotFound),
+    async fn evict_pending_deploy(
+        &self,
+        sig: Vec<u8>,
+        owner: Option<[u8; 32]>,
+    ) -> eyre::Result<Option<MempoolEviction>> {
+        Ok(match (sig.as_slice(), owner) {
+            ([1], None) => Some(MempoolEviction::Removed),
+            ([2], None) => Some(MempoolEviction::AlreadyIncluded),
+            ([3], None) => Some(MempoolEviction::NotFound),
+            ([4], Some(proof)) if proof == [0x11; 32] => Some(MempoolEviction::Removed),
+            ([4], Some(_)) => Some(MempoolEviction::OwnershipMismatch),
             _ => unreachable!("the handler should reject invalid input"),
         })
     }
@@ -47,6 +53,56 @@ async fn eviction_route_reports_removal_and_refuses_included_or_invalid_requests
             .body(Body::from(
                 serde_json::json!({ "reason": reason }).to_string(),
             ))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status);
+        if let Some(expected) = outcome {
+            let body = to_bytes(response.into_body(), 1024).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["outcome"], expected);
+            assert_eq!(body["may_already_be_in_flight"], status == StatusCode::OK);
+        }
+    }
+}
+
+#[tokio::test]
+async fn owned_eviction_route_matches_the_live_admission_receipt() {
+    let app = router(Arc::new(Admin));
+    let owned = "/admin/deploys/04/evict-owned";
+    for (body, status, outcome) in [
+        (
+            serde_json::json!({
+                "reason": "operator review",
+                "ownership_proof": "11".repeat(32),
+            }),
+            StatusCode::OK,
+            Some("removed"),
+        ),
+        (
+            serde_json::json!({
+                "reason": "operator review",
+                "ownership_proof": "22".repeat(32),
+            }),
+            StatusCode::CONFLICT,
+            Some("ownership_mismatch"),
+        ),
+        (
+            serde_json::json!({
+                "reason": "operator review",
+                "ownership_proof": "not-hex",
+            }),
+            StatusCode::BAD_REQUEST,
+            None,
+        ),
+        (
+            serde_json::json!({"reason": "operator review"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            None,
+        ),
+    ] {
+        let request = Request::post(owned)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
             .unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), status);

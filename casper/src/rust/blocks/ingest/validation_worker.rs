@@ -516,6 +516,7 @@ mod tests {
         fn deploy(
             &self,
             _deploy: Signed<DeployData>,
+            _owner: Option<[u8; 32]>,
         ) -> Result<Either<DeployError, DeployId>, CasperError> {
             unimplemented!("judge does not deploy")
         }

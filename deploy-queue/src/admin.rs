@@ -77,7 +77,7 @@ async fn evict(
     }
     let sig = hex::decode(id).map_err(|_| StatusCode::BAD_REQUEST)?;
     let (outcome, proof) = engine
-        .evict_with_receipt(sig, reason.to_owned())
+        .evict(sig, reason.to_owned())
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     tracing::info!(deploy_id = %id, ?outcome, ?reason, "Operator requested queue eviction");

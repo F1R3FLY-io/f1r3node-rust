@@ -391,9 +391,6 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
             Some(DeployError::Evicted) => {
                 return (StatusCode::GONE, "deploy_evicted", cause.to_string());
             }
-            Some(DeployError::Expired) => {
-                return (StatusCode::BAD_REQUEST, "deploy_expired", cause.to_string());
-            }
             Some(DeployError::SeedReuse(_)) => {
                 return (StatusCode::CONFLICT, "seed_reuse", cause.to_string());
             }
@@ -765,7 +762,7 @@ pub async fn deploy_handler(
     let web_api = app_state.web_api.clone();
     match offload(move || async move {
         let _permit = permit;
-        web_api.deploy_with_owner(request, owner).await
+        web_api.deploy(request, owner).await
     })
     .await
     {

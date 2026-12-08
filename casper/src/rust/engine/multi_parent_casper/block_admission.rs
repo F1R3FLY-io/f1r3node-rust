@@ -65,12 +65,8 @@ pub(crate) fn admit_deploy(
     if this.deploy_storage.is_locally_evicted(&deploy_id)? {
         return Ok(Either::Left(DeployError::Evicted));
     }
-    if this.deploy_storage.contains_sig(&deploy_id)?
-        || this
-            .rejected_deploy_buffer
-            .lock()?
-            .contains_sig(&deploy_id)?
-    {
+    let rejected_deploys = this.rejected_deploy_buffer.lock()?.clone();
+    if this.deploy_storage.contains_sig(&deploy_id)? || rejected_deploys.contains_sig(&deploy_id)? {
         return Ok(Either::Left(DeployError::duplicate_deploy(deploy_id)));
     }
 
@@ -124,9 +120,7 @@ pub(crate) fn evict_pending_deploy(
     if dag.deploy_terminal(sig)?.is_some() {
         return Ok(MempoolEviction::NotFound);
     }
-    this.deploy_storage
-        .evict_with_owner(sig, owner)
-        .map_err(Into::into)
+    this.deploy_storage.evict(sig, owner).map_err(Into::into)
 }
 
 fn reserve_deploy(
@@ -187,7 +181,7 @@ fn reserve_deploy(
             .record_deploy_admitted(&deploy_id, deploy.data.valid_after_block_number)?;
         let insert = this
             .deploy_storage
-            .add_prepared_with_owner(prepared, &pool, limits, owner);
+            .add_prepared_if_unchanged(prepared, &pool, limits, owner);
         let insert = match insert {
             Ok(result) => result,
             Err(KvStoreError::MapFull) => {
@@ -203,7 +197,6 @@ fn reserve_deploy(
         match insert {
             PreparedInsertResult::Inserted => return Ok(None),
             PreparedInsertResult::Evicted => return Ok(Some(DeployError::Evicted)),
-            PreparedInsertResult::Expired => return Ok(Some(DeployError::Expired)),
             PreparedInsertResult::AlreadyPresent => {
                 return Ok(Some(DeployError::duplicate_deploy(deploy_id)));
             }

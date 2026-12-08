@@ -57,7 +57,6 @@ pub enum DeployError {
     SignatureVerificationFailed,
     DuplicateDeploy(DeployId),
     Evicted,
-    Expired,
     /// Another deploy, named by its sig, already has this deploy's name seed.
     SeedReuse(DeployId),
     InvalidFreshness,
@@ -120,7 +119,6 @@ impl Display for DeployError {
                 write!(f, "Deploy already known: {}", hex::encode(deploy_id))
             }
             DeployError::Evicted => write!(f, "deploy_evicted: an operator removed this signed deploy from the local mempool"),
-            DeployError::Expired => write!(f, "deploy_expired: the deploy validity window is closed"),
             DeployError::SeedReuse(holder) => write!(
                 f,
                 "seed_reuse: deploy {} has the same deployer, timestamp and valid-after block, \
@@ -189,20 +187,8 @@ pub trait Casper {
     fn deploy(
         &self,
         deploy: Signed<DeployData>,
-    ) -> Result<Either<DeployError, DeployId>, CasperError>;
-
-    fn deploy_with_owner(
-        &self,
-        deploy: Signed<DeployData>,
         owner: Option<[u8; 32]>,
-    ) -> Result<Either<DeployError, DeployId>, CasperError> {
-        if owner.is_some() {
-            return Err(CasperError::Other(
-                "Admission ownership is unavailable".into(),
-            ));
-        }
-        self.deploy(deploy)
-    }
+    ) -> Result<Either<DeployError, DeployId>, CasperError>;
 
     async fn estimator(
         &self,
@@ -285,21 +271,11 @@ pub trait MultiParentCasper: Casper + Send + Sync {
         Ok(false)
     }
 
-    fn evict_owned_deploy(
+    fn evict_pending_deploy(
         &self,
-        _sig: &[u8],
-        _owner: [u8; 32],
-    ) -> Result<MempoolEviction, CasperError> {
-        Err(CasperError::Other(
-            "Admission ownership is unavailable".into(),
-        ))
-    }
-
-    fn evict_pending_deploy(&self, _sig: &[u8]) -> Result<MempoolEviction, CasperError> {
-        Err(CasperError::Other(
-            "Local deploy eviction is unavailable".into(),
-        ))
-    }
+        sig: &[u8],
+        owner: Option<[u8; 32]>,
+    ) -> Result<MempoolEviction, CasperError>;
 
     fn runtime_manager(&self) -> Arc<RuntimeManager>;
 
@@ -1000,6 +976,7 @@ pub mod test_helpers {
         fn deploy(
             &self,
             _deploy: Signed<DeployData>,
+            _owner: Option<[u8; 32]>,
         ) -> Result<Either<DeployError, DeployId>, CasperError> {
             Ok(Either::Right(DeployId::default()))
         }
@@ -1085,6 +1062,14 @@ pub mod test_helpers {
 
         async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> {
             Ok(self.pending_deploy_count > 0)
+        }
+
+        fn evict_pending_deploy(
+            &self,
+            _sig: &[u8],
+            _owner: Option<[u8; 32]>,
+        ) -> Result<MempoolEviction, CasperError> {
+            Ok(MempoolEviction::NotFound)
         }
     }
 }
