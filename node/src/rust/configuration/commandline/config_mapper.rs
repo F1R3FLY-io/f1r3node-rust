@@ -787,6 +787,7 @@ mod tests {
                 heartbeat_batch_size: 4,
                 heartbeat_failure_threshold: 3,
                 init_wait_loop_interval: Duration::from_secs(30),
+                pinned_bootstrap_backoff_cap: Duration::from_secs(600),
             },
             api_server: crate::rust::configuration::model::ApiServer {
                 host: "0.0.0.0".to_string(),

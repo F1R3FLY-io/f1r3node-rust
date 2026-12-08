@@ -151,6 +151,12 @@ pub struct PeersDiscovery {
 
     #[serde(rename = "init-wait-loop-interval", deserialize_with = "de_duration")]
     pub init_wait_loop_interval: Duration,
+
+    #[serde(
+        rename = "pinned-bootstrap-backoff-cap",
+        deserialize_with = "de_duration"
+    )]
+    pub pinned_bootstrap_backoff_cap: Duration,
 }
 
 /// API server configuration

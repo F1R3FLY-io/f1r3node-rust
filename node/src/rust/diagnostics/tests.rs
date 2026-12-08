@@ -130,6 +130,7 @@ mod tests {
                 heartbeat_batch_size: 50,
                 heartbeat_failure_threshold: 3,
                 init_wait_loop_interval: Duration::from_secs(5),
+                pinned_bootstrap_backoff_cap: Duration::from_secs(600),
             },
             api_server: ApiServer {
                 host: "localhost".to_string(),
