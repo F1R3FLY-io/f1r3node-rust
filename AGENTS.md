@@ -79,6 +79,9 @@ Avoid display-copy counts and CSS classes as substitutes for behavior assertions
 
 ## Writing controls
 
+Cite the relevant anchors in the [Glossary](docs/Glossary.md) in documentation, design decisions, and code reviews.
+Follow the **Preferred usage** for each term.
+
 Read and follow the STE and cross-reference policies declared in the frontmatter before writing technical prose.
 Use Markdown and Mermaid as the canonical artifact format. Generate HTML exports when requested.
 Use document-relative links within this repository and structured records for references to other repositories.
