@@ -749,7 +749,9 @@ mod tests {
         ) -> eyre::Result<crate::rust::api::web_api::PrepareResponse> {
             unimplemented!()
         }
-        async fn deploy(&self, _: DeployRequest) -> eyre::Result<String> { unimplemented!() }
+        async fn deploy(&self, _: DeployRequest, _: Option<[u8; 32]>) -> eyre::Result<String> {
+            unimplemented!()
+        }
         async fn get_data_at_par(
             &self,
             _: DataAtNameByBlockHashRequest,
@@ -1134,6 +1136,16 @@ mod router_tests {
         async fn propose(&self) -> eyre::Result<String> { Ok("proposed".to_string()) }
 
         async fn propose_result(&self) -> eyre::Result<String> { Ok("result".to_string()) }
+
+        async fn evict_pending_deploy(
+            &self,
+            _: Vec<u8>,
+            _: Option<[u8; 32]>,
+        ) -> eyre::Result<
+            Option<block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction>,
+        > {
+            unimplemented!()
+        }
     }
 
     struct StubNodeDiscovery;
@@ -1177,6 +1189,16 @@ mod router_tests {
 
     struct CannedWebApi {
         is_ready: bool,
+        deployed_owners: std::sync::Mutex<Vec<Option<[u8; 32]>>>,
+    }
+
+    impl CannedWebApi {
+        fn new(is_ready: bool) -> Self {
+            Self {
+                is_ready,
+                deployed_owners: std::sync::Mutex::new(Vec::new()),
+            }
+        }
     }
 
     #[async_trait::async_trait]
@@ -1223,7 +1245,8 @@ mod router_tests {
             })
         }
 
-        async fn deploy(&self, _: DeployRequest) -> eyre::Result<String> {
+        async fn deploy(&self, _: DeployRequest, owner: Option<[u8; 32]>) -> eyre::Result<String> {
+            self.deployed_owners.lock().unwrap().push(owner);
             Ok("deploy-accepted".to_string())
         }
 
@@ -1420,6 +1443,10 @@ mod router_tests {
     fn app_state() -> AppState { app_state_with_readiness(true) }
 
     fn app_state_with_readiness(is_ready: bool) -> AppState {
+        app_state_with_web_api(Arc::new(CannedWebApi::new(is_ready)))
+    }
+
+    fn app_state_with_web_api(web_api: Arc<CannedWebApi>) -> AppState {
         let engine_cell = EngineCell::init();
         let block_report_api = BlockReportAPI::new(
             casper::rust::reporting_casper::noop(),
@@ -1455,7 +1482,7 @@ mod router_tests {
 
         AppState::new(
             Arc::new(StubAdminWebApi),
-            Arc::new(CannedWebApi { is_ready }),
+            web_api,
             Arc::new(block_report_api),
             RPConfCell::new(rp_conf),
             Arc::new(ConnectionsCell::new()),
@@ -1669,6 +1696,60 @@ mod router_tests {
         let (status, json) = post_response("/prepare-deploy", r#"{"deployer": 42}"#).await;
         assert!(status.is_client_error());
         assert_eq!(json["error"], "invalid_request_body");
+    }
+
+    async fn post_deploy(router: Router, body: &str, receipt: Option<&str>) -> StatusCode {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/deploy")
+            .header("content-type", "application/json");
+        if let Some(receipt) = receipt {
+            request = request.header("x-queue-admission", receipt);
+        }
+        router
+            .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn deploy_route_forwards_a_valid_queue_admission_receipt() {
+        let web_api = Arc::new(CannedWebApi::new(true));
+        let router = crate::rust::web::routes::Routes::create_main_routes(false, 1024)
+            .with_state(app_state_with_web_api(web_api.clone()));
+        let body = serde_json::json!({
+            "data": {
+                "term": "Nil",
+                "timestamp": 1,
+                "phloPrice": "1",
+                "phloLimit": 100,
+                "validAfterBlockNumber": 0,
+                "shardId": "root",
+            },
+            "deployer": "04aa",
+            "signature": "bb",
+            "sigAlgorithm": "secp256k1",
+        })
+        .to_string();
+        let proof = [0x5a; 32];
+
+        assert_eq!(
+            post_deploy(router.clone(), &body, None).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            post_deploy(router.clone(), &body, Some(&hex::encode(proof))).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            post_deploy(router, &body, Some("not-hex")).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(*web_api.deployed_owners.lock().unwrap(), [
+            None,
+            Some(proof)
+        ]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

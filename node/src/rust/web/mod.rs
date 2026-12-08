@@ -1,4 +1,6 @@
 pub mod admin_web_api_routes;
+#[cfg(unix)]
+pub(crate) mod mempool_admin;
 pub mod block_info_enricher;
 pub mod events_info;
 pub mod reporting_routes;
