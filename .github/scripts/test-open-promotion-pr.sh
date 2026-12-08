@@ -67,8 +67,8 @@ out="$(run_tool)"
 [[ "$out" == *"Created promote/20261009-0945 at ${dev_sha:0:9}"* ]] || fail "the promote branch was not reported: $out"
 grep -Fxq "api repos/example/repo/git/refs -f ref=refs/heads/promote/20261009-0945 -f sha=$dev_sha" "$TMP/gh.log" ||
 	fail "the promote branch was not created at the dev commit: $(cat "$TMP/gh.log")"
-grep -q '^pr create --repo example/repo --base master --head promote/20261009-0945 ' "$TMP/gh.log" ||
-	fail "the pull request was not opened from the promote branch to master: $(cat "$TMP/gh.log")"
+grep -q '^pr create --repo example/repo --base master --head promote/20261009-0945 --label ci-heavy ' "$TMP/gh.log" ||
+	fail "the pull request was not opened from the promote branch to master with ci-heavy: $(cat "$TMP/gh.log")"
 grep -Fq '@Mergifyio queue' "$TMP/gh.log" || fail 'the promotion does not explain the explicit merge request'
 if grep -q -- '--head dev' "$TMP/gh.log"; then
 	fail "the pull request used dev as its head branch"
@@ -173,7 +173,7 @@ grep -Fq 'Close their issues by hand after the merge: PR #14.' "$TMP/gh.log" ||
 	fail "the body does not name the unreadable pull request: $(cat "$TMP/gh.log")"
 grep -Fq 'the closing issues of PR #14 could not be read' "$TMP/err" ||
 	fail "the unreadable pull request was not reported: $(cat "$TMP/err")"
-grep -q '^pr create --repo example/repo --base master --head promote/20261009-094504 ' "$TMP/gh.log" ||
+grep -q '^pr create --repo example/repo --base master --head promote/20261009-094504 --label ci-heavy ' "$TMP/gh.log" ||
 	fail "the promotion with closing issues was not opened: $(cat "$TMP/gh.log")"
 
 run_ca_tool() {
@@ -199,8 +199,8 @@ out="$(run_ca_tool 20261020-1201)"
 	fail "the ca-release promote branch was not reported: $out"
 grep -Fxq "api repos/example/repo/git/refs -f ref=refs/heads/promote/ca-release-20261020-1201 -f sha=$canary_sha" "$TMP/gh.log" ||
 	fail "the ca-release promote branch was not created at the ca-canary commit: $(cat "$TMP/gh.log")"
-grep -q '^pr create --repo example/repo --base ca-release --head promote/ca-release-20261020-1201 --title Promote ca-canary to ca-release (20261020-1201) ' "$TMP/gh.log" ||
-	fail "the pull request was not opened from the promote branch to ca-release: $(cat "$TMP/gh.log")"
+grep -q '^pr create --repo example/repo --base ca-release --head promote/ca-release-20261020-1201 --label ci-heavy --title Promote ca-canary to ca-release (20261020-1201) ' "$TMP/gh.log" ||
+	fail "the pull request was not opened from the promote branch to ca-release with ci-heavy: $(cat "$TMP/gh.log")"
 grep -Fq 'created by `just ca-promote`.' "$TMP/gh.log" ||
 	fail "the just ca-promote body does not name just ca-promote: $(cat "$TMP/gh.log")"
 grep -Fq '@Mergifyio queue' "$TMP/gh.log" || fail 'the release promotion does not explain the explicit merge request'

@@ -141,7 +141,7 @@ branch="$prefix$stamp"
 gh api "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$sha" >/dev/null
 echo "Created $branch at ${sha:0:9} ($remote/$source_branch, $count commits not on $target_branch)."
 
-if ! gh pr create --repo "$repo" --base "$target_branch" --head "$branch" \
+if ! gh pr create --repo "$repo" --base "$target_branch" --head "$branch" --label ci-heavy \
 	--title "Promote $source_branch to $target_branch ($stamp)" \
 	--body "Promotes \`$source_branch\` at \`${sha:0:9}\` to \`$target_branch\` ($count commits).$links
 
