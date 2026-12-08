@@ -13,7 +13,7 @@ use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::system_processes::DeployData;
 use rholang::rust::interpreter::test_utils::resources::create_runtimes;
-use rholang::rust::interpreter::test_utils::scaling_workloads::Workload;
+use rholang::rust::interpreter::test_utils::scaling_workloads::{Form, Workload};
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rspace_plus_plus::rspace::trace::event::Event;
@@ -26,12 +26,92 @@ const PAYER: [u8; 65] = {
     key
 };
 
-struct Committed;
+const COSIGNER: [u8; 65] = {
+    let mut key = [9u8; 65];
+    key[0] = 4;
+    key
+};
+
+const INSTALLER: [u8; 65] = {
+    let mut key = [5u8; 65];
+    key[0] = 4;
+    key
+};
+
+/// The bound of one firing of stored code, set by its installer.
+const FIRING_LIMIT: u64 = 1_000_000;
+
+/// Funding that gates every seal whose owner the running envelope did not
+/// commit, as the block executor's does, and never runs dry.
+struct Committed(Vec<WalletOwner>);
 
 impl Funding for Committed {
-    fn gates(&self, _record: &SealRecord) -> bool { false }
+    fn gates(&self, record: &SealRecord) -> bool { !self.0.contains(&record.owner) }
 
     fn limit(&self, _wallet: &WalletOwner) -> RevAmount { RevAmount::MAX }
+}
+
+/// One envelope: who signed it and what it commits.
+#[derive(Clone)]
+struct Envelope {
+    deployer: [u8; 65],
+    cosigner: Option<[u8; 65]>,
+    id: u8,
+    phlo_limit: u64,
+}
+
+impl Envelope {
+    fn measured(form: Form) -> Self {
+        Envelope {
+            deployer: PAYER,
+            cosigner: form.cosigned().then_some(COSIGNER),
+            id: 1,
+            phlo_limit: 0,
+        }
+    }
+
+    fn installer() -> Self {
+        Envelope {
+            deployer: INSTALLER,
+            cosigner: None,
+            id: 2,
+            phlo_limit: FIRING_LIMIT,
+        }
+    }
+
+    fn owner(key: &[u8; 65]) -> WalletOwner {
+        WalletOwner::from_public_key(&PublicKey::from_bytes(key)).expect("an owner")
+    }
+
+    /// The wallets this envelope commits: each signer's, and the signers'
+    /// joint wallet when it is cosigned.
+    fn committed(&self) -> Vec<WalletOwner> {
+        let deployer = Self::owner(&self.deployer);
+        match &self.cosigner {
+            Some(cosigner) => {
+                let cosigner = Self::owner(cosigner);
+                let joint = WalletOwner::compound(vec![deployer.clone(), cosigner.clone()])
+                    .expect("a compound owner");
+                vec![deployer, cosigner, joint]
+            }
+            None => vec![deployer],
+        }
+    }
+
+    fn env(&self) -> HashMap<String, Par> {
+        let id = |key: &[u8; 65]| {
+            Par::default().with_unforgeables(vec![GUnforgeable {
+                unf_instance: Some(UnfInstance::GDeployerIdBody(GDeployerId {
+                    public_key: key.to_vec(),
+                })),
+            }])
+        };
+        let mut env = HashMap::from([("rho:system:deployerId".to_string(), id(&self.deployer))]);
+        if let Some(cosigner) = &self.cosigner {
+            env.insert("rho:system:cosignerId:0".to_string(), id(cosigner));
+        }
+        env
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,6 +135,8 @@ struct Config {
     blocking_threads: usize,
     meter: Meter,
     mode: Mode,
+    form: Form,
+    free_searches: bool,
     warmup: usize,
     repetitions: usize,
     label: String,
@@ -64,7 +146,14 @@ fn usage() -> ! {
     eprintln!(
         "usage: bench_par_scaling --workload a1|a2|a3 --width N --depth K --threads P \
          [--meter legacy|seals|v6] [--mode play|replay] [--warmup 3] [--repetitions 10] \
-         [--blocking-threads 4] [--label TEXT]"
+         [--blocking-threads 4] [--label TEXT] \
+         [--form one|two-same|two-foreign|compound] [--searches charged|free]\n\
+         A form other than `one` seals its own terms: it takes --workload a1 and a meter \
+         other than legacy.\n\
+         --searches free runs as the block executor does, which does not charge for \
+         searching. It is always in force for --form two-foreign under --meter v6: there \
+         play charges a gated firing's searches to the installer, and the search charge \
+         that replay adds afterwards has no payer to split by."
     );
     std::process::exit(2)
 }
@@ -78,6 +167,8 @@ fn parse() -> Config {
         blocking_threads: 4,
         meter: Meter::V6,
         mode: Mode::Play,
+        form: Form::One,
+        free_searches: false,
         warmup: 3,
         repetitions: 10,
         label: String::new(),
@@ -95,6 +186,14 @@ fn parse() -> Config {
             "--warmup" => config.warmup = number(),
             "--repetitions" => config.repetitions = number().max(1),
             "--label" => config.label = value.clone(),
+            "--form" => config.form = Form::parse(&value).unwrap_or_else(|| usage()),
+            "--searches" => {
+                config.free_searches = match value.as_str() {
+                    "charged" => false,
+                    "free" => true,
+                    _ => usage(),
+                }
+            }
             "--meter" => {
                 config.meter = match value.as_str() {
                     "legacy" => Meter::Legacy,
@@ -113,19 +212,18 @@ fn parse() -> Config {
             _ => usage(),
         }
     }
+    if config.form != Form::One
+        && (config.workload != Workload::Antichain || config.meter == Meter::Legacy)
+    {
+        usage()
+    }
+    if config.form == Form::TwoForeign && config.meter == Meter::V6 {
+        config.free_searches = true;
+    }
     config
 }
 
-fn deployer_env() -> HashMap<String, Par> {
-    let id = Par::default().with_unforgeables(vec![GUnforgeable {
-        unf_instance: Some(UnfInstance::GDeployerIdBody(GDeployerId {
-            public_key: PAYER.to_vec(),
-        })),
-    }]);
-    HashMap::from([("rho:system:deployerId".to_string(), id)])
-}
-
-async fn arm(runtime: &RhoRuntimeImpl, meter: Meter, replay: bool) {
+async fn arm(runtime: &RhoRuntimeImpl, meter: Meter, replay: bool, envelope: &Envelope) {
     if meter == Meter::Legacy {
         return;
     }
@@ -133,23 +231,87 @@ async fn arm(runtime: &RhoRuntimeImpl, meter: Meter, replay: bool) {
     runtime
         .set_deploy_data(DeployData {
             timestamp: 1,
-            deployer_id: PublicKey::from_bytes(&PAYER),
-            deploy_id: vec![1; 32],
-            cosigners: Vec::new(),
+            deployer_id: PublicKey::from_bytes(&envelope.deployer),
+            deploy_id: vec![envelope.id; 32],
+            cosigners: envelope
+                .cosigner
+                .iter()
+                .map(|key| PublicKey::from_bytes(key))
+                .collect(),
             phlo_price: 1,
-            phlo_limit: 0,
+            phlo_limit: envelope.phlo_limit,
         })
         .await;
     if meter == Meter::Seals {
         return;
     }
-    let funding: Arc<dyn Funding> = Arc::new(Committed);
+    let funding: Arc<dyn Funding> = Arc::new(Committed(envelope.committed()));
     runtime.set_funding(Some(if replay {
         MembraneMeter::replay(funding)
     } else {
         MembraneMeter::play(funding)
     }));
     runtime.cost.charge_storage_left_in_space();
+}
+
+/// What the ledger counted for one run: its surfaces, their cells and the
+/// phlo of work charged to them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Tally {
+    surfaces: usize,
+    cells: u64,
+    work_phlo: u64,
+}
+
+fn take_tally(runtime: &RhoRuntimeImpl) -> Tally {
+    let ledger = runtime.cost.comm_ledger();
+    let surfaces = ledger.take_surfaces();
+    let work = ledger.take_work();
+    Tally {
+        surfaces: surfaces.len(),
+        cells: surfaces.values().sum(),
+        work_phlo: work.values().sum(),
+    }
+}
+
+/// Evaluates the term the measured run depends on, under the installer's
+/// envelope, on the play runtime and then, from its log, on the replay one.
+async fn install(
+    play: &mut RhoRuntimeImpl,
+    replay: &mut RhoRuntimeImpl,
+    meter: Meter,
+    source: &str,
+) -> Result<(), String> {
+    let envelope = Envelope::installer();
+    let rand = Blake2b512Random::create_from_bytes(&[13; 32]);
+    arm(play, meter, false, &envelope).await;
+    let played = play
+        .evaluate(source, Cost::unsafe_max(), envelope.env(), rand.clone())
+        .await
+        .map_err(|error| format!("install failed: {error:?}"))?;
+    if !played.errors.is_empty() {
+        return Err(format!("install errors: {:?}", played.errors));
+    }
+    let log = play.take_event_log().await;
+    arm(replay, meter, true, &envelope).await;
+    replay
+        .rig(log)
+        .await
+        .map_err(|error| format!("install rig failed: {error:?}"))?;
+    let replayed = replay
+        .evaluate(source, Cost::unsafe_max(), envelope.env(), rand)
+        .await
+        .map_err(|error| format!("install replay failed: {error:?}"))?;
+    if !replayed.errors.is_empty() {
+        return Err(format!("install replay errors: {:?}", replayed.errors));
+    }
+    replay
+        .check_replay_data()
+        .await
+        .map_err(|error| format!("install replay left events: {error:?}"))?;
+    play.cost.comm_ledger().reset();
+    replay.cost.comm_ledger().reset();
+    Ok(())
 }
 
 struct Usage {
@@ -181,24 +343,36 @@ struct Measured {
     comms: u64,
     events: usize,
     phlo: i64,
+    tally: Tally,
     replay_eval_ns: u128,
     locks: serde_json::Value,
     invalid: Option<String>,
 }
 
-async fn one(config: &Config, source: &str) -> Measured {
+async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Measured {
     let mut kvm = InMemoryStoreManager::new();
     let store = kvm.r_space_stores().await.expect("a store");
     let (mut play, mut replay, _) = create_runtimes(store, false, &mut Vec::new()).await;
     let rand = Blake2b512Random::create_from_bytes(&[11; 32]);
+    let envelope = Envelope::measured(config.form);
     let env = match config.meter {
         Meter::Legacy => HashMap::new(),
-        Meter::Seals | Meter::V6 => deployer_env(),
+        Meter::Seals | Meter::V6 => envelope.env(),
     };
-    arm(&play, config.meter, false).await;
-    arm(&replay, config.meter, true).await;
-
     let mut invalid = None;
+    if let Some(install_source) = install_source {
+        invalid = install(&mut play, &mut replay, config.meter, install_source)
+            .await
+            .err();
+    }
+    arm(&play, config.meter, false, &envelope).await;
+    arm(&replay, config.meter, true, &envelope).await;
+    play.cost.comm_ledger().reset();
+    replay.cost.comm_ledger().reset();
+    let _free_searches = config
+        .free_searches
+        .then(|| (play.cost.free_searches(), replay.cost.free_searches()));
+
     let timed_replay = config.mode == Mode::Replay;
     let before_locks = probes();
     let before = usage_now();
@@ -221,9 +395,24 @@ async fn one(config: &Config, source: &str) -> Measured {
         .iter()
         .filter(|event| matches!(event, Event::Comm(_)))
         .count() as u64;
-    let expected = config.workload.expected_comms(config.width, config.depth);
+    let tally = take_tally(&play);
+    let expected = match config.form {
+        Form::One => config.workload.expected_comms(config.width, config.depth),
+        form => form.expected_comms(config.width, config.depth),
+    };
     if invalid.is_none() && comms != expected {
         invalid = Some(format!("{comms} COMMs, expected {expected}"));
+    }
+    // The ledger counts cells only where seals are recorded.
+    let expected_cells = match (config.meter, config.workload) {
+        (Meter::Legacy, _) => None,
+        (_, Workload::Antichain) => Some(config.form.expected_cells(config.width, config.depth)),
+        _ => None,
+    };
+    if let (None, Some(cells)) = (&invalid, expected_cells) {
+        if tally.cells != cells {
+            invalid = Some(format!("{} cells, expected {cells}", tally.cells));
+        }
     }
 
     let mut before = before;
@@ -242,7 +431,7 @@ async fn one(config: &Config, source: &str) -> Measured {
             let mut replayed = replay.evaluate(source, Cost::unsafe_max(), env, rand).await;
             replay_eval_ns = eval_started.elapsed().as_nanos();
             if let Ok(result) = &mut replayed {
-                if result.pays_for_search() {
+                if result.pays_for_search() && !config.free_searches {
                     match replay.search_work(&pre_state, term_log).await {
                         Ok(work) => result.charge_search(searches_cost(&work), i64::MAX),
                         Err(error) => invalid = Some(format!("search work failed: {error:?}")),
@@ -269,6 +458,17 @@ async fn one(config: &Config, source: &str) -> Measured {
                 if let Err(error) = replay.check_replay_data().await {
                     invalid = Some(format!("replay left events: {error:?}"));
                 }
+            }
+            // Replay's ledger lacks the search charge that is added afterwards,
+            // so the work it counted is compared only when searches are free.
+            let mut replay_tally = take_tally(&replay);
+            if !config.free_searches {
+                replay_tally.work_phlo = tally.work_phlo;
+            }
+            if invalid.is_none() && replay_tally != tally {
+                invalid = Some(format!(
+                    "replay tally {replay_tally:?} differs from play tally {tally:?}"
+                ));
             }
             if timed_replay {
                 wall_ns = replay_wall;
@@ -303,6 +503,7 @@ async fn one(config: &Config, source: &str) -> Measured {
         comms,
         events,
         phlo,
+        tally,
         replay_eval_ns,
         locks: serde_json::Value::Object(locks),
         invalid,
@@ -320,16 +521,23 @@ fn main() {
     let affinity = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(0);
-    let source = config.workload.source(config.width, config.depth);
+    let (install_source, source) = match config.form {
+        Form::One => (None, config.workload.source(config.width, config.depth)),
+        form => {
+            let sources = form.sources(config.width, config.depth);
+            (sources.install, sources.run)
+        }
+    };
     runtime.block_on(async {
         for repetition in 0..config.warmup + config.repetitions {
             let measured = tokio::spawn({
                 let source = source.clone();
+                let install_source = install_source.clone();
                 let config = Config {
                     label: config.label.clone(),
                     ..config_copy(&config)
                 };
-                async move { one(&config, &source).await }
+                async move { one(&config, install_source.as_deref(), &source).await }
             })
             .await
             .expect("a repetition");
@@ -344,6 +552,8 @@ fn main() {
                     "label": config.label,
                     "commit": option_env!("SCALING_COMMIT").unwrap_or(""),
                     "workload": config.workload.id(),
+                    "form": config.form.id(),
+                    "searches": if config.free_searches { "free" } else { "charged" },
                     "width": config.width,
                     "depth": config.depth,
                     "meter": match config.meter {
@@ -365,6 +575,9 @@ fn main() {
                     "comms": measured.comms,
                     "events": measured.events,
                     "phlo": measured.phlo,
+                    "surfaces": measured.tally.surfaces,
+                    "cells": measured.tally.cells,
+                    "work_phlo": measured.tally.work_phlo,
                     "replay_eval_ns": measured.replay_eval_ns as u64,
                     "comms_per_second": measured.comms as f64 / seconds,
                     "events_per_second": measured.events as f64 / seconds,
@@ -387,6 +600,8 @@ fn config_copy(config: &Config) -> Config {
         blocking_threads: config.blocking_threads,
         meter: config.meter,
         mode: config.mode,
+        form: config.form,
+        free_searches: config.free_searches,
         warmup: config.warmup,
         repetitions: config.repetitions,
         label: String::new(),
