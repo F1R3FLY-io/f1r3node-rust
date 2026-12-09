@@ -445,6 +445,7 @@ fn settle_blocking(
         );
     }
     let dag = ctx.block_dag_storage.get_representation()?;
+    let finalized_floor = basis.as_ref().ok().cloned();
     let settle_started = std::time::Instant::now();
     let settled = match basis {
         Ok(basis) => settle(
@@ -491,15 +492,22 @@ fn settle_blocking(
         if let Err(e) = dag.prune_carriers_below(cutoff) {
             tracing::warn!("carrier-index prune failed (retention only): {}", e);
         }
-        // Handoffs below the finalized block's epoch are no longer owed or
-        // recorded. Test constructions leave the epoch length unset.
+        // A block owes the handoffs of its floor's epoch and the next, and no
+        // later block has a floor below the last finalized block's, so rows
+        // below that floor's epoch are no longer owed. Test constructions
+        // leave the epoch length unset.
         if ctx.shard_conf.epoch_length > 0 {
-            let lfb_epoch = lfb_height / i64::from(ctx.shard_conf.epoch_length);
-            if let Err(e) = dag.committee_handoffs.prune_below(lfb_epoch) {
-                tracing::warn!(
-                    "committee-handoff index prune failed (retention only): {}",
-                    e
-                );
+            if let Some(floor) = &finalized_floor {
+                let pruned = dag.block_number_unsafe(floor).and_then(|height| {
+                    dag.committee_handoffs
+                        .prune_below(height / i64::from(ctx.shard_conf.epoch_length))
+                });
+                if let Err(e) = pruned {
+                    tracing::warn!(
+                        "committee-handoff index prune failed (retention only): {}",
+                        e
+                    );
+                }
             }
         }
         let expired_through = lfb_height.saturating_sub(ctx.shard_conf.deploy_lifespan);

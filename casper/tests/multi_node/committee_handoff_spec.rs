@@ -159,6 +159,96 @@ async fn a_silent_newcomer_does_not_block_the_next_handoff_record() {
     );
 }
 
+/// A block owes the handoffs of its floor's epoch and the next, and no block
+/// built after the last finalized block has a floor below that block's. So
+/// handoff rows must stay while the floor of the last finalized block is in
+/// their epoch, even after the block itself has passed into the next one.
+#[tokio::test]
+async fn handoff_rows_stay_while_the_finalized_floor_is_in_their_epoch() {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::finality::floor::floor_of_block;
+    use casper::rust::safety::clique_oracle::FtThreshold;
+
+    let (mut nodes, _) = network_with_a_newcomer(1000).await;
+    let ftt = FtThreshold::from_ppm(
+        nodes[0]
+            .casper
+            .casper_shard_conf()
+            .fault_tolerance_threshold_ppm,
+    );
+    let epoch = |height: i64| height / i64::from(EPOCH_LENGTH);
+    let mut rows_made = 0;
+    let mut crossed = false;
+    for round in 0..MAX_ROUNDS {
+        let proposer = round % GENESIS_VALIDATORS;
+        let floor_before = {
+            let dag = nodes[proposer]
+                .block_dag_storage
+                .get_representation()
+                .expect("dag");
+            floor_of_block(
+                &dag,
+                &nodes[proposer].block_store,
+                &dag.last_finalized_block(),
+                ftt,
+            )
+            .await
+            .expect("finalized floor")
+            .block_number
+        };
+        let block = nodes[proposer]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block creation");
+        for node in nodes.iter_mut() {
+            if !node.contains(&block.block_hash) {
+                assert_eq!(
+                    verdict_of(node, block.clone()).await,
+                    Either::Right(ValidBlock::Valid)
+                );
+            }
+        }
+        let dag = nodes[0]
+            .block_dag_storage
+            .get_representation()
+            .expect("dag");
+        let own_floor = floor_of_block(&dag, &nodes[0].block_store, &block.block_hash, ftt)
+            .await
+            .expect("block floor");
+        assert!(
+            own_floor.block_number >= floor_before,
+            "block #{} has floor {} below its proposer's finalized floor {}",
+            block.body.state.block_number,
+            own_floor.block_number,
+            floor_before
+        );
+
+        let lfb = dag.last_finalized_block();
+        let lfb_height = dag.lookup(&lfb).expect("lookup").expect("lfb").block_number;
+        let floor = floor_of_block(&dag, &nodes[0].block_store, &lfb, ftt)
+            .await
+            .expect("finalized floor");
+        let rows = dag.committee_handoffs.handoffs_for(2).expect("rows").len();
+        rows_made = rows_made.max(rows);
+        if epoch(floor.block_number) <= 2 {
+            assert_eq!(
+                rows, rows_made,
+                "epoch-2 handoff rows were pruned while the finalized floor (#{}) is in epoch 2 \
+                 and the last finalized block is #{}",
+                floor.block_number, lfb_height
+            );
+            crossed |= epoch(lfb_height) > 2;
+        } else if crossed {
+            break;
+        }
+    }
+    assert!(rows_made > 0, "no epoch-2 handoff was made");
+    assert!(
+        crossed,
+        "the last finalized block never passed into epoch 3 while its floor was in epoch 2"
+    );
+}
+
 /// Three genesis validators; a fourth bonds in the first block. The
 /// committee picked at the epoch change at block 4 adds it, so the members
 /// of the current committee each hand off epoch 2's committee once, and no
