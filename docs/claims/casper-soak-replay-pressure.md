@@ -1,0 +1,170 @@
+# Casper Replay-Pressure Profile Claim
+
+```yaml
+claim_id: CLAIM-CASPER-SOAK-009
+status: pending
+adapter: embedded
+scope: harness-profile
+profile_implementation: controlled-transcript
+decisions: [EPIC-032]
+pre_run_tasks: [TASK-032-2, TASK-032-3]
+run_tasks: [TASK-032-4]
+artifacts:
+  - scripts/casper-soak/src/profiles/replay_pressure.rs
+  - scripts/casper-soak/src/bin/casper-replay-pressure.rs
+  - scripts/casper-soak/tests/replay_pressure.rs
+  - scripts/casper-soak/check-replay-pressure.sh
+refutation: controlled-fixtures-pass
+construction: not-applicable
+construction_assumptions: null
+binding: pending
+soak: pending
+registry: standalone
+```
+
+## Scope
+
+This [claim](../Glossary.md#claim) verifies the plan checks, the run adapter, the collector, and the classifier of the replay-pressure [soak profile](../Glossary.md#soak-profile).
+The Rust node is the system under test. It is not a proof artifact.
+
+The claim does not prove the node's consensus, merge, replay, or accounting implementation.
+It does not show that the Protocol 7 candidate is better than the baseline.
+Only a paired run under TASK-032-4 can give that result.
+
+The [design](../designs/replay-pressure-soak.md) defines the roles, pins, run stages, observations, and verdicts.
+Its decisions and both amendments of 2026-12-02 are the specification for this profile.
+
+## Profile contract
+
+The [common interface contract](../casper/design/soak-interface-contract.md) defines record types, correlation, and source bindings.
+The [harness claim](./casper-soak-harness.md) defines provenance and the `MissingIsUnknown` rule.
+This profile uses both without change.
+
+The plan pins two roles: the candidate and the baseline.
+Each role pins its node revision, node binary, deploy-queue binary, configuration, and, for Docker, its image digest.
+The plan also pins the system-integration suite revision and the digest of its stock `conf/rust.conf`.
+
+The candidate configuration is the stock file with one change: `casper.genesis-block-data.protocol-version` changes from 1 to 7.
+The baseline configuration is the stock file.
+
+The plan must match the ratified values:
+
+- Rate ramp: 1, 2, 3, 4, 6, and 8 deploys per second, with 600-second steps.
+- Fixed-rate run: a 600-second warmup, a 3600-second measured window, and a 600-second drain.
+- Scaling ramp: 900-second steps at the rates up to the shared rate.
+- Topology: four validators, one boot node, and one readonly node.
+- Workload: `test_capacity_ramp` with the `mix` workload and resubmission.
+
+A plan with other values is `invalid_input`.
+A workload kind above a role's shard Phlo limit or below its minimum Phlo price blocks the run before launch.
+
+## Outcomes
+
+The classifier uses the outcomes of the design and the [scenario verdict](../Glossary.md#scenario-verdict) `invalid_input` of the contract.
+
+| Outcome | Condition in the profile |
+| --- | --- |
+| `invalid_input` | A plan that differs from the pins, a fatal transport defect, or a fixed run that differs from the shared rate or planned phases |
+| `blocked` | A blocked plan, a failed or unavailable ceremony, a wrong or missing identity on any of the six nodes, or a failed setup smoke |
+| `incomplete` | A launched run without a required observation |
+| `non-passing` | A candidate product failure or an A-LIN event |
+| `comparison` | Both roles have valid evidence |
+
+A baseline product failure stays in the report as comparison evidence.
+It does not make the candidate non-passing.
+
+The candidate qualification is separate from the outcome.
+It is `qualified`, `incomplete`, or `non-passing`.
+A missing A-LIN series or a missing candidate fixed run makes it `incomplete`.
+
+## Rate ramp
+
+A ramp step is valid when the submitter stays at its target rate.
+A valid step without pressure is sustained.
+The sustained rate of a role is the highest sustained step.
+The shared rate is the lower sustained rate of the two roles.
+A missing ramp step leaves the shared rate unknown, and the scaling verdict is then `incomplete`.
+
+## Scaling verdict
+
+The required nodes are the four validators and the readonly node.
+Each scaling step needs samples from each required node.
+A missing step sample on a required node makes the scaling verdict `incomplete`.
+
+Each role gets a least-squares fit of log(time) on log(n):
+
+- The baseline needs samples with n = 0 as its control. Without them, its verdict is `incomplete`.
+- The fixed-cost rule starts the baseline fit at the smallest n with a median time of at least 5 times the n = 0 median.
+- The spread rule needs at least 4 distinct positive n values in the fit range, and the largest is at least 8 times the smallest.
+- The candidate slope limit is 1.2. The baseline slope limit is 1.8.
+
+Each fit reports its slope, intercept, R², sample count, n range, and each residual.
+R² is null when log(time) does not change.
+
+The sensitivity checks fit each role again with each sample left out and with each rate step left out.
+A check is flagged when an omission changes whether the slope meets its limit, breaks the spread rule, or leaves no fit.
+
+The scaling verdict is `better` when the candidate is qualified and both slopes meet their limits.
+A flagged `better` verdict sets `review_required`.
+It closes issue #24 only after a member of `ci-maintainers` reviews the flags and accepts the verdict.
+
+## Run adapter
+
+The `adapter` subcommand prepares one role and one stage for the pinned suite.
+It checks the stock configuration, both binaries, and the Docker image against the plan before it writes any file.
+
+It writes a complete `rust.conf`, an `env.json` with the `F1R3FLY_*` binary paths and the `CAPACITY_*` settings, and an `adapter.json` record.
+The suite reads `conf/rust.conf` from its checkout.
+Each role therefore needs its own suite checkout at the pinned revision.
+
+## Controlled implementation
+
+The standalone `casper-replay-pressure` binary calls the profile plan checks, the generator, the collector, and the classifier.
+Shared compiled sources and accepted claims stay unchanged.
+
+The 23 fixture tests use synthetic transcripts with known slopes.
+They cover:
+
+- A complete pair with a `better` verdict, R² of 1, and no flags.
+- The report binding of the profile identity, the plan digest, and the retained sources.
+- Plan values that differ from the ratified pins, and a changed profile digest.
+- A workload above a shard limit, a wrong or missing identity, a failed ceremony, and a failed smoke.
+- The shared rate, an invalid step, and a missing step.
+- A fixed run at a different rate or with different phases.
+- An A-LIN increase, a missing A-LIN series, and a baseline A-LIN record.
+- Baseline and candidate product failures.
+- A missing node sample, missing zero-n controls, the fixed-cost rule, and a narrow spread.
+- A constant log(time), and an omission that crosses the baseline limit and flags a `better` verdict.
+- Transport defects: a conflicting copy, a different run ID, a sequence regression, and a repeated position.
+- The overlay, the adapter, and the fit, spread, and limit functions.
+
+`check-replay-pressure.sh` runs these tests in release mode.
+It also checks the profile identity against the source digests and confirms that no source changed during the check.
+
+## Refutation without a model
+
+This claim has no TLA+ model.
+On 2026-12-09, the user chose the design scope with a check script and no model.
+The [refutation](../Glossary.md#refutation) tier is therefore `controlled-fixtures-pass`, not `bounded-safety-pass`.
+The fixtures show the classifier rules on the tested transcripts only.
+
+The claim is not registered in `formal/tlaplus/casper_soak/verification-plan.jsonc`.
+That file is an artifact of the discharged harness claim, and a change to it needs a new verification of that claim.
+`check-casper-claims` therefore does not audit this claim.
+
+## Verification review
+
+The [review report](../casper/cbc-evidence/runs/casper-replay-pressure-20261209-01/report.json) binds the four artifacts, this specification, and the check result.
+
+## Phase obligations
+
+TASK-032-4 runs the paired comparison with a candidate that passes the setup smoke.
+The run must record the pins in the plan, use the adapter for each role and stage, and keep the evidence for the `run` subcommand.
+
+A correct harness can report a non-passing candidate.
+Passing harness verification does not convert that result into a passing soak.
+
+## Acceptance
+
+The binding stays `pending` until the user accepts it.
+After acceptance, the ledgers change to `discharged` with an acceptance report.
