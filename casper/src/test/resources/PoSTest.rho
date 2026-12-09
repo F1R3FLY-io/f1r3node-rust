@@ -922,7 +922,7 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
 
           contract closeBlock(ackCh) = {
             new ackCh0, activeValidatorsCh, setBlockData(`rho:test:block:data:set`), blockDataSet in {
-              @PoS!("closeBlock", sysAuthToken, Nil, *ackCh0) |
+              @PoS!("closeBlock", sysAuthToken, *ackCh0) |
               for (@ack              <- ackCh0) {
                 @PoS!("getActiveValidators", *activeValidatorsCh) |
                 for (@activeValidators <- activeValidatorsCh){

@@ -35,7 +35,17 @@ impl SystemDeployTrait for CloseBlockDeploy {
         in {
           rl!(`rho:system:pos`, *poSCh) |
           for(@(_, PoS) <- poSCh) {
-             @PoS!("closeBlock", *sysAuthToken, *handoffRecord, *return)
+            match *handoffRecord {
+              (epoch, record) => {
+                new recordedCh in {
+                  @PoS!("recordHandoff", *sysAuthToken, epoch, record, *recordedCh) |
+                  for (_ <- recordedCh) {
+                    @PoS!("closeBlock", *sysAuthToken, *return)
+                  }
+                }
+              }
+              _ => @PoS!("closeBlock", *sysAuthToken, *return)
+            }
           }
         }"#
     }
