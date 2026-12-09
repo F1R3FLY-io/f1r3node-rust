@@ -46,10 +46,7 @@ impl Casper for MultiParentCasperImpl {
     }
 
     #[tracing::instrument(level = "info", skip(self, block), fields(block_hash = %PrettyPrinter::build_string_bytes(&block.block_hash)))]
-    async fn validate_incoming(
-        &self,
-        block: &BlockMessage,
-    ) -> Result<IncomingValidation, CasperError> {
+    async fn validate(&self, block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
         let mut context = IngestStep::ValidationSetup
             .time(|| super::validation_dispatcher::incoming_context(self))?;
         let verdict = IngestStep::Validation
@@ -99,15 +96,6 @@ impl Casper for MultiParentCasperImpl {
     }
 
     fn get_version(&self) -> i64 { self.casper_shard_conf.casper_version }
-
-    #[tracing::instrument(level = "info", skip(self, block, snapshot), fields(block_hash = %PrettyPrinter::build_string_bytes(&block.block_hash)))]
-    async fn validate(
-        &self,
-        block: &BlockMessage,
-        snapshot: &mut CasperSnapshot,
-    ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-        super::validation_dispatcher::dispatch_validate(self, block, snapshot).await
-    }
 
     async fn validate_self_created(
         &self,

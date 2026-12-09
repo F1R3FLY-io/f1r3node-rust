@@ -235,27 +235,7 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
         metrics::histogram!(BLOCK_SIZE_METRIC, "source" => BLOCK_PROCESSOR_METRICS_SOURCE)
             .record(block.to_proto().encoded_len() as f64);
         let effective_anchor_number = casper.effective_anchor_number();
-        let IncomingValidation { dag, verdict } = match casper.validate_incoming(block).await {
-            Ok(validation) => validation,
-            Err(CasperError::BlockNotHeld(missing, site)) => {
-                let guarded = guard_deferral(
-                    Either::Left(BlockError::Undecidable(missing.clone())),
-                    effective_anchor_number,
-                    false,
-                );
-                if !matches!(guarded, Either::Left(BlockError::Undecidable(_))) {
-                    return Err(CasperError::BlockNotHeld(missing, site));
-                }
-                tracing::warn!(
-                    "Validation setup for block {} needs {}, which this node does not hold. Walk: {}",
-                    PrettyPrinter::build_string_bytes(&block.block_hash),
-                    PrettyPrinter::build_string_bytes(&missing),
-                    site.accessor()
-                );
-                return Ok((guarded, self.classify_undecidable(missing)));
-            }
-            Err(error) => return Err(error),
-        };
+        let IncomingValidation { dag, verdict } = casper.validate(block).await?;
         let status = match verdict {
             Ok(status) => status,
             Err(error) if error.is_availability() => {
@@ -523,14 +503,13 @@ mod tests {
 
         fn get_version(&self) -> i64 { 1 }
 
-        async fn validate(
-            &self,
-            _block: &BlockMessage,
-            _snapshot: &mut crate::rust::casper::CasperSnapshot,
-        ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-            Ok(Either::Left(BlockError::BlockException(
-                CasperError::KvStoreError(KvStoreError::IoError("disk read failed".into())),
-            )))
+        async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+            Ok(IncomingValidation {
+                dag: self.dag.get_representation()?,
+                verdict: Ok(Either::Left(BlockError::BlockException(
+                    CasperError::KvStoreError(KvStoreError::IoError("disk read failed".into())),
+                ))),
+            })
         }
 
         async fn validate_self_created(

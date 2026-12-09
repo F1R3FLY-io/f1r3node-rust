@@ -9,7 +9,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{DeployId, KeyValueDa
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use casper::rust::casper::{
-    Casper, CasperShardConf, CasperSnapshot, DeployError, MultiParentCasper,
+    Casper, CasperShardConf, CasperSnapshot, DeployError, IncomingValidation, MultiParentCasper,
 };
 use casper::rust::errors::CasperError;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
@@ -257,12 +257,11 @@ impl Casper for NoOpsCasperEffect {
 
     fn get_version(&self) -> i64 { 1 }
 
-    async fn validate(
-        &self,
-        _block: &BlockMessage,
-        _snapshot: &mut CasperSnapshot,
-    ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-        Ok(Either::Right(ValidBlock::Valid))
+    async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+        Ok(IncomingValidation {
+            dag: self.block_dag_storage.clone(),
+            verdict: Ok(Either::Right(ValidBlock::Valid)),
+        })
     }
 
     async fn validate_self_created(

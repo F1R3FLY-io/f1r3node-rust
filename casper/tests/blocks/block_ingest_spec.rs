@@ -18,7 +18,7 @@ use casper::rust::blocks::ingest::block_ingest::{
 use casper::rust::blocks::ingest::checked_block::CheckedBlock;
 use casper::rust::casper::test_helpers::TestCasperWithSnapshot;
 use casper::rust::casper::{
-    Casper, CasperShardConf, CasperSnapshot, DeployError, MultiParentCasper,
+    Casper, CasperShardConf, CasperSnapshot, DeployError, IncomingValidation, MultiParentCasper,
 };
 use casper::rust::errors::CasperError;
 use casper::rust::protocol::{
@@ -181,12 +181,11 @@ impl Casper for AcceptingCasper {
 
     fn get_version(&self) -> i64 { VERSION }
 
-    async fn validate(
-        &self,
-        _block: &BlockMessage,
-        _snapshot: &mut CasperSnapshot,
-    ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-        Ok(Either::Right(ValidBlock::Valid))
+    async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+        Ok(IncomingValidation {
+            dag: self.dag.get_representation()?,
+            verdict: Ok(Either::Right(ValidBlock::Valid)),
+        })
     }
 
     async fn validate_self_created(

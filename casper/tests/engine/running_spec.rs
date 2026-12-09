@@ -12,7 +12,7 @@ use casper::rust::blocks::ingest::block_ingest::Stores;
 use casper::rust::blocks::ingest::ingest_state::{IngestInput, IngestState, Refusal, Refused};
 use casper::rust::blocks::ingest::peer_reputation::STRIKE_THRESHOLD;
 use casper::rust::casper::{
-    Casper, CasperShardConf, CasperSnapshot, DeployError, MultiParentCasper,
+    Casper, CasperShardConf, CasperSnapshot, DeployError, IncomingValidation, MultiParentCasper,
 };
 use casper::rust::engine::engine::Engine;
 use casper::rust::engine::engine_cell::EngineCell;
@@ -142,12 +142,8 @@ mod tests {
 
         fn get_version(&self) -> i64 { self.inner.get_version() }
 
-        async fn validate(
-            &self,
-            block: &BlockMessage,
-            snapshot: &mut CasperSnapshot,
-        ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-            self.inner.validate(block, snapshot).await
+        async fn validate(&self, block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+            self.inner.validate(block).await
         }
 
         async fn validate_self_created(

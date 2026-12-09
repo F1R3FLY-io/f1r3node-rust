@@ -15,7 +15,7 @@ async fn incoming_validation_context_preserves_verdicts() {
         .await
         .unwrap();
     let shard_id = genesis.genesis_block.shard_id.clone();
-    let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 2, ShardOverrides {
         own_rspace: true,
         ..Default::default()
     })
@@ -23,38 +23,21 @@ async fn incoming_validation_context_preserves_verdicts() {
     .unwrap();
     let deploy = construct_deploy::basic_deploy_data(0, None, Some(shard_id)).unwrap();
     let block = nodes[0].create_block_unsafe(&[deploy]).await.unwrap();
-    let baseline = &nodes[1].casper;
-    let incoming = &nodes[2].casper;
+    let receiver = &nodes[1].casper;
     let post_state = Blake2b256Hash::from_bytes_prost(&block.body.state.post_state_hash);
     assert!(nodes[0].runtime_manager.has_root(&post_state).unwrap());
     assert!(!nodes[1].runtime_manager.has_root(&post_state).unwrap());
-    assert!(!nodes[2].runtime_manager.has_root(&post_state).unwrap());
 
-    let mut snapshot = baseline.get_snapshot().await.unwrap();
-    let conventional = baseline.validate(&block, &mut snapshot).await.unwrap();
-    assert_eq!(conventional, Either::Right(ValidBlock::Valid));
-    assert!(nodes[1].runtime_manager.has_root(&post_state).unwrap());
-    assert!(!nodes[2].runtime_manager.has_root(&post_state).unwrap());
     assert_eq!(
-        incoming
-            .validate_incoming(&block)
-            .await
-            .unwrap()
-            .verdict
-            .unwrap(),
-        conventional
+        receiver.validate(&block).await.unwrap().verdict.unwrap(),
+        Either::Right(ValidBlock::Valid)
     );
-    assert!(nodes[2].runtime_manager.has_root(&post_state).unwrap());
+    assert!(nodes[1].runtime_manager.has_root(&post_state).unwrap());
 
     let mut foreign = block.clone();
     foreign.shard_id = "another-shard".to_owned();
     assert_eq!(
-        incoming
-            .validate_incoming(&foreign)
-            .await
-            .unwrap()
-            .verdict
-            .unwrap(),
+        receiver.validate(&foreign).await.unwrap().verdict.unwrap(),
         Either::Left(BlockError::Invalid(InvalidBlock::InvalidShardId))
     );
 
@@ -62,12 +45,7 @@ async fn incoming_validation_context_preserves_verdicts() {
     let missing = Bytes::from(vec![7; 32]);
     orphan.header.parents_hash_list = vec![missing.clone()];
     assert_eq!(
-        incoming
-            .validate_incoming(&orphan)
-            .await
-            .unwrap()
-            .verdict
-            .unwrap(),
+        receiver.validate(&orphan).await.unwrap().verdict.unwrap(),
         Either::Left(BlockError::Undecidable(missing))
     );
 }

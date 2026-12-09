@@ -28,7 +28,6 @@ use shared::rust::token_amount::TokenAmount;
 
 use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
-use crate::rust::blocks::ingest::ingest_step::IngestStep;
 use crate::rust::engine::multi_parent_casper::{FinalizedBondCache, MultiParentCasperImpl};
 use crate::rust::errors::CasperError;
 use crate::rust::estimator::Estimator;
@@ -150,22 +149,6 @@ pub struct IncomingValidation {
 pub trait Casper {
     async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError>;
 
-    async fn validate_incoming(
-        &self,
-        block: &BlockMessage,
-    ) -> Result<IncomingValidation, CasperError> {
-        let mut snapshot = IngestStep::ValidationSetup
-            .time_async(self.get_snapshot())
-            .await?;
-        let verdict = IngestStep::Validation
-            .time_async(self.validate(block, &mut snapshot))
-            .await;
-        Ok(IncomingValidation {
-            dag: snapshot.dag,
-            verdict,
-        })
-    }
-
     /// Ask peers for one named block, honoring `BlockNotHeld`'s contract
     /// ("naming the missing block lets the caller fetch it and retry").
     /// Defaulted to a no-op so effect mocks need no block ingest.
@@ -216,11 +199,7 @@ pub trait Casper {
 
     fn get_version(&self) -> i64;
 
-    async fn validate(
-        &self,
-        block: &BlockMessage,
-        snapshot: &mut CasperSnapshot,
-    ) -> Result<Either<BlockError, ValidBlock>, CasperError>;
+    async fn validate(&self, block: &BlockMessage) -> Result<IncomingValidation, CasperError>;
 
     /// Validate a self-created block, skipping the expensive checkpoint replay and bonds_cache
     /// steps since both were already computed during `block_creator::create`.
@@ -1018,12 +997,11 @@ pub mod test_helpers {
 
         fn get_version(&self) -> i64 { 1 }
 
-        async fn validate(
-            &self,
-            _block: &BlockMessage,
-            _snapshot: &mut CasperSnapshot,
-        ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-            Ok(Either::Right(ValidBlock::Valid))
+        async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+            Ok(IncomingValidation {
+                dag: self.snapshot.dag.clone(),
+                verdict: Ok(Either::Right(ValidBlock::Valid)),
+            })
         }
 
         async fn validate_self_created(
