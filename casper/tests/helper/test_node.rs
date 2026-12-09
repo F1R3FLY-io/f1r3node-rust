@@ -1075,7 +1075,6 @@ impl TestNode {
                 block: genesis.clone(),
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: vec![],
         };
         let consensus_parameters = runtime_manager

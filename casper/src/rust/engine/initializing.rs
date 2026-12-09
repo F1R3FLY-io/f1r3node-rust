@@ -25,8 +25,8 @@ use futures::stream::StreamExt;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, BlockMessage, BlockPrunedResponse, CasperMessage, FloorCacheResponse,
-    StoreItemsMessage, StoreItemsMessageRequest, StoreItemsPrunedResponse,
+    ApprovedBlock, BlockMessage, BlockPrunedResponse, CasperMessage, StoreItemsMessage,
+    StoreItemsMessageRequest, StoreItemsPrunedResponse,
 };
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
 use shared::rust::shared::f1r3fly_event::F1r3flyEvent;
@@ -55,10 +55,6 @@ use crate::rust::util::proto_util;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validate::Validate;
 use crate::rust::validator_identity::ValidatorIdentity;
-
-/// Shared by `Initializing::new` and `reinstall_sync_channels`, so a retry gets
-/// the same channel as the first attempt.
-const FLOOR_CACHE_CHANNEL_CAPACITY: usize = 4;
 
 const BLOCK_PRUNED_CHANNEL_CAPACITY: usize = 256;
 
@@ -162,10 +158,6 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     /// Handed through to Running: routes incoming `StoreItemsMessage`s to the
     /// runtime state requester once this node is past its restore.
     state_items_tx: Option<mpsc::Sender<StoreItemsMessage>>,
-    /// Routes incoming `FloorCacheResponse`s to `request_floor_cache`. Created
-    /// internally; both halves live here like the other sync channels.
-    floor_cache_tx: Arc<Mutex<Option<mpsc::Sender<FloorCacheResponse>>>>,
-    floor_cache_rx: Arc<Mutex<Option<mpsc::Receiver<FloorCacheResponse>>>>,
     block_pruned_tx: Arc<Mutex<Option<mpsc::Sender<BlockPrunedResponse>>>>,
     block_pruned_rx: Arc<Mutex<Option<mpsc::Receiver<BlockPrunedResponse>>>>,
     /// Observer / validator's own stored approved block at launch. Present on
@@ -179,41 +171,46 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     stored_approved_block: Arc<Mutex<Option<ApprovedBlock>>>,
 }
 
-/// Write shipped floor-cache entries into the DAG's floor and frontier
-/// indices. Only entries that were SOLICITED and whose block this node holds
-/// are written — a peer cannot seed floors for blocks we did not ask about.
+/// Cache each restored block's own committed floor and frontier, so the first
+/// blocks above the anchor inherit them instead of re-deriving finality from
+/// history the restore does not hold. Every validator checked these values
+/// when it accepted the block, and the block hash commits them.
 ///
-/// An entry's VALUES must be held too: one naming history below the restore
-/// horizon turns every walk that reads it into a demand for a block nothing
-/// fetches. The anchor's verified seed is solicited like any other restored
-/// block, so an entry never replaces a floor this node already has.
-fn apply_floor_cache_entries(
+/// A pair naming a block the restore did not download is left out: it would
+/// turn every walk that reads it into a demand for a block nothing fetches.
+fn cache_committed_floors(
     dag: &block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation,
-    solicited: &HashSet<BlockHash>,
-    entries: Vec<models::rust::casper::protocol::casper_message::FloorCacheEntry>,
+    block_store: &KeyValueBlockStore,
+    restored: impl IntoIterator<Item = BlockHash>,
 ) -> Result<usize, CasperError> {
     let mut written = 0usize;
-    for entry in entries {
-        if !solicited.contains(&entry.block_hash) || !dag.contains(&entry.block_hash)? {
+    for hash in restored {
+        let Some(floor) = block_store
+            .get(&hash)?
+            .and_then(|block| block.body.state.floor)
+        else {
+            continue;
+        };
+        if dag.get_cached_floor(&hash)?.is_some()
+            || !dag.contains(&floor.floor_hash)?
+            || !dag.contains(&floor.frontier_hash)?
+        {
             continue;
         }
-        if !dag.contains(&entry.floor_hash)? || !dag.contains(&entry.frontier_hash)? {
-            tracing::debug!(
-                block = %PrettyPrinter::build_string_bytes(&entry.block_hash),
-                floor = %PrettyPrinter::build_string_bytes(&entry.floor_hash),
-                frontier = %PrettyPrinter::build_string_bytes(&entry.frontier_hash),
-                "discarding a shipped floor entry naming history this node did not download"
-            );
-            continue;
-        }
-        if dag.get_cached_floor(&entry.block_hash)?.is_some() {
-            continue;
-        }
-        dag.put_cached_floor(entry.block_hash.clone(), entry.floor_hash)?;
-        dag.put_cached_frontier(entry.block_hash, entry.frontier_hash)?;
+        dag.put_cached_floor(hash.clone(), floor.floor_hash)?;
+        dag.put_cached_frontier(hash, floor.frontier_hash)?;
         written += 1;
     }
     Ok(written)
+}
+
+/// Whether `block` belongs to the chain whose genesis is `genesis`.
+fn on_chain(block: &BlockMessage, genesis: &BlockHash) -> bool {
+    if block.header.parents_hash_list.is_empty() {
+        block.block_hash == *genesis
+    } else {
+        block.header.chain_id == *genesis
+    }
 }
 
 /// The lowest height above which the restore holds EVERY block it will ever
@@ -242,61 +239,37 @@ fn contiguous_coverage_start(
     Some(lowest.max(accept_bound - 1))
 }
 
-/// Fail a restore that did not establish the genesis hash.
+/// Land the genesis block a restore downloaded as this node's genesis, and
+/// publish its hash as this node's chain identity.
 ///
-/// The genesis hash is this node's chain identity, and the node does not run
-/// without one. A genesis-anchored restore holds the genesis block. A restore
-/// anchored above genesis learns the hash from the bootstrap's floor-cache
-/// response. Without the hash, the restore fails here, before the replay, and
-/// `recover_from_restore_failure` asks for the approved state again.
-fn require_genesis_hash(block_dag_storage: &BlockDagKeyValueStorage) -> Result<(), CasperError> {
-    match block_dag_storage.genesis_hash()? {
-        Some(_) => Ok(()),
-        None => Err(CasperError::RuntimeError(
-            "The restore did not establish the genesis hash: the bootstrap did not ship it \
-             with the floor cache. This node cannot know its chain identity without it."
-                .to_string(),
-        )),
-    }
-}
-
-fn require_cited_genesis_block(
+/// The block was requested by `genesis`, this node's own genesis hash, and
+/// must re-hash to it. The restore does this before its replay and before it
+/// creates Casper, so a failure stops it before its expensive steps.
+fn land_genesis(
     block_dag_storage: &BlockDagKeyValueStorage,
-    genesis_skipped: bool,
-) -> Result<(), CasperError> {
-    if !genesis_skipped {
-        return Ok(());
-    }
-    let held = match block_dag_storage.genesis_hash()? {
-        Some(genesis) => block_dag_storage.get_representation()?.contains(&genesis)?,
-        None => false,
-    };
-    if held {
-        return Ok(());
-    }
-    Err(CasperError::RuntimeError(
-        "The chain cites the genesis block, but the bootstrap has pruned its body and did not \
-         ship it. This node cannot process blocks that cite genesis, so it cannot follow this \
-         chain. Use a bootstrap that still holds the genesis block."
-            .to_string(),
-    ))
-}
-
-/// Publish the genesis hash of a restore as this node's chain identity.
-///
-/// The restore does this before its replay and before it creates Casper. A
-/// conflict with an identity adopted from the bootstrap thus stops the restore
-/// before its expensive steps, and `recover_from_restore_failure` does not
-/// retry it.
-fn establish_chain_identity(
-    block_dag_storage: &BlockDagKeyValueStorage,
+    block_store: &KeyValueBlockStore,
+    genesis: &BlockHash,
     chain_id: &ChainIdCell,
 ) -> Result<(), CasperError> {
-    require_genesis_hash(block_dag_storage)?;
-    publish_chain_identity(
-        block_dag_storage.genesis_hash().map_err(Into::into),
-        chain_id,
-    )
+    let block = block_store.get(genesis)?.ok_or_else(|| {
+        CasperError::RuntimeError(
+            "The restore did not download the genesis block: the peer has pruned its body. \
+             This node cannot follow the chain without it. Use a peer that still holds the \
+             genesis block."
+                .to_string(),
+        )
+    })?;
+    if proto_util::hash_block(&block) != *genesis {
+        return Err(CasperError::RuntimeError(
+            "The downloaded genesis block does not hash to this node's genesis hash".to_string(),
+        ));
+    }
+    block_dag_storage.record_genesis_hash(genesis.clone())?;
+    block_dag_storage.insert(
+        &block,
+        block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Approved,
+    )?;
+    publish_chain_identity(Ok(Some(genesis.clone())), chain_id)
 }
 
 /// A restore failure that every retry repeats.
@@ -315,55 +288,6 @@ fn is_permanent_restore_failure(err: &CasperError) -> bool {
 struct RestoreRetries {
     failures: u64,
     highest_pruned_checkpoint: Option<i64>,
-}
-
-/// Land the shipped genesis block on a truncated node: verified against the
-/// learned register (claimed hash equals the register AND the content
-/// re-hashes to it), then stored and inserted finalized. Holding genesis
-/// makes this node's latest-message structures identical to a ceremony
-/// node's — the newly-bonded sentinel points at it and the propose snapshot
-/// dereferences every slot. Refusal is not an error: the restore proceeds on
-/// the hash-only register (slot seeding stays network-uniform); only this
-/// node's ability to propose as a fresh validator degrades, loudly, until a
-/// peer ships a verifiable copy.
-fn receive_shipped_genesis(
-    block_dag_storage: &BlockDagKeyValueStorage,
-    block_store: &KeyValueBlockStore,
-    learned_genesis_hash: &BlockHash,
-    genesis_block: BlockMessage,
-) -> Result<bool, CasperError> {
-    let refuse = || {
-        metrics::counter!(
-            crate::rust::metrics_constants::RESTORE_GENESIS_REFUSED_METRIC,
-            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
-        )
-        .increment(1);
-    };
-    if genesis_block.block_hash != *learned_genesis_hash {
-        tracing::warn!(
-            claimed = %PrettyPrinter::build_string_bytes(&genesis_block.block_hash),
-            learned = %PrettyPrinter::build_string_bytes(learned_genesis_hash),
-            "shipped genesis claims a different hash than the learned register; refusing"
-        );
-        refuse();
-        return Ok(false);
-    }
-    let computed = proto_util::hash_block(&genesis_block);
-    if computed != *learned_genesis_hash {
-        tracing::warn!(
-            computed = %PrettyPrinter::build_string_bytes(&computed),
-            learned = %PrettyPrinter::build_string_bytes(learned_genesis_hash),
-            "shipped genesis content does not re-hash to the learned register; refusing"
-        );
-        refuse();
-        return Ok(false);
-    }
-    block_store.put_block_message(&genesis_block)?;
-    block_dag_storage.insert(
-        &genesis_block,
-        block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Approved,
-    )?;
-    Ok(true)
 }
 
 impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
@@ -401,8 +325,6 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         state_items_tx: Option<mpsc::Sender<StoreItemsMessage>>,
         stored_approved_block: Option<ApprovedBlock>,
     ) -> Self {
-        let (floor_cache_tx, floor_cache_rx) =
-            mpsc::channel::<FloorCacheResponse>(FLOOR_CACHE_CHANNEL_CAPACITY);
         let (block_pruned_tx, block_pruned_rx) =
             mpsc::channel::<BlockPrunedResponse>(BLOCK_PRUNED_CHANNEL_CAPACITY);
         let state = Self {
@@ -441,8 +363,6 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             estimator: Arc::new(Mutex::new(Some(estimator))),
             heartbeat_signal_ref,
             state_items_tx,
-            floor_cache_tx: Arc::new(Mutex::new(Some(floor_cache_tx))),
-            floor_cache_rx: Arc::new(Mutex::new(Some(floor_cache_rx))),
             block_pruned_tx: Arc::new(Mutex::new(Some(block_pruned_tx))),
             block_pruned_rx: Arc::new(Mutex::new(Some(block_pruned_rx))),
             stored_approved_block: Arc::new(Mutex::new(stored_approved_block)),
@@ -623,28 +543,6 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Initializing<
                 }
                 Ok(())
             }
-            CasperMessage::FloorCacheResponse(resp) => {
-                // The response carries the genesis hash, which becomes this node's
-                // chain identity and is write-once in storage. The floor cache is
-                // requested only from the bootstrap, so only its answer counts.
-                if self.rp_conf_ask.bootstrap.as_ref() != Some(&peer) {
-                    tracing::warn!(
-                        "Dropping FloorCacheResponse from {}: the floor cache is requested only from the bootstrap.",
-                        peer
-                    );
-                    return Ok(());
-                }
-                let sender = self.floor_cache_tx.lock().unwrap().as_ref().cloned();
-                if let Some(tx) = sender {
-                    if tx.try_send(resp).is_err() {
-                        tracing::warn!(
-                            "floor-cache channel full or closed; dropping response (the \
-                             request loop re-asks)"
-                        );
-                    }
-                }
-                Ok(())
-            }
             CasperMessage::BlockPrunedResponse(resp) => {
                 if self.rp_conf_ask.bootstrap.as_ref() != Some(&peer) {
                     tracing::debug!(
@@ -686,6 +584,24 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Initializing<
 }
 
 impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
+    /// This node's genesis hash: the one its configuration pins, or the one
+    /// its own stored chain records. A node holding both must hold one value.
+    fn expected_genesis(&self) -> Result<Option<BlockHash>, CasperError> {
+        let pinned = self.rp_conf_ask.chain_id.get().cloned();
+        let stored = self.block_dag_storage.genesis_hash()?;
+        match (pinned, stored) {
+            (Some(pinned), Some(stored)) if pinned != stored => {
+                Err(CasperError::RuntimeError(format!(
+                    "this node's pinned genesis hash {} differs from the genesis its stored \
+                     chain records, {}",
+                    PrettyPrinter::build_string_bytes(&pinned),
+                    PrettyPrinter::build_string_bytes(&stored)
+                )))
+            }
+            (pinned, stored) => Ok(pinned.or(stored)),
+        }
+    }
+
     async fn on_approved_block(
         &self,
         sender: PeerNode,
@@ -742,15 +658,28 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // no validator signatures, and the download is checked only against
         // that block's hash chain and post-state root.
         let validate_ok = Validate::approved_block(&approved_block);
-        let is_valid = sender_is_bootstrap && shard_name_is_valid && validate_ok;
+        let genesis = self.expected_genesis();
+        let on_this_chain = matches!(
+            &genesis,
+            Ok(Some(genesis)) if on_chain(&approved_block.candidate.block, genesis)
+        );
+        let is_valid = sender_is_bootstrap && shard_name_is_valid && validate_ok && on_this_chain;
 
         if is_valid {
             tracing::info!("Received approved block from bootstrap node.");
         } else {
+            let chain_reason = match &genesis {
+                Ok(None) => {
+                    Some("this node does not know its genesis hash; set casper.genesis-block-hash")
+                }
+                Err(_) => Some("this node's pinned genesis hash differs from its stored genesis"),
+                Ok(Some(_)) => (!on_this_chain).then_some("it is not on this node's chain"),
+            };
             let reasons: Vec<&str> = [
                 (!sender_is_bootstrap).then_some("the sender is not the configured bootstrap"),
                 (!shard_name_is_valid).then_some("it is in another shard"),
                 (!validate_ok).then_some("its hash or signatures are invalid"),
+                chain_reason,
             ]
             .into_iter()
             .flatten()
@@ -832,8 +761,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                 })?
                 .take();
             if let Some(stored) = maybe_stored {
-                if let Some(seed) = approved_block.floor_seed.as_ref() {
-                    let peer_floor = seed.floor_number;
+                if let Some(floor) = approved_block.candidate.block.body.state.floor.as_ref() {
+                    let peer_floor = floor.floor_number;
                     if peer_floor > 0 {
                         let dag = self.block_dag_storage.get_representation()?;
                         let our_latest: i64 = dag
@@ -1002,25 +931,17 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
     /// to a requester, so a second attempt finds the slots empty and fails
     /// before it starts. The pending counters go with them: they describe queues
     /// that no longer exist.
-    ///
-    /// The floor-cache receiver is taken the same way by `request_floor_cache`
-    /// and dropped when it returns. Its sender is replaced too: the old one
-    /// feeds a dropped receiver, so the response to the retry would be lost.
     fn reinstall_sync_channels(&self) -> Result<(), CasperError> {
         // The sizing the engine is constructed with (see `engine::transition_to_initializing`).
         const SYNC_CHANNEL_CAPACITY: usize = 50;
 
         let (block_tx, block_rx) = mpsc::channel::<BlockMessage>(SYNC_CHANNEL_CAPACITY);
         let (tuple_tx, tuple_rx) = mpsc::channel::<StoreItemsMessage>(SYNC_CHANNEL_CAPACITY);
-        let (floor_cache_tx, floor_cache_rx) =
-            mpsc::channel::<FloorCacheResponse>(FLOOR_CACHE_CHANNEL_CAPACITY);
 
         install_slot(&self.block_message_tx, block_tx, "block_message_tx")?;
         install_slot(&self.block_message_rx, block_rx, "block_message_rx")?;
         install_slot(&self.tuple_space_tx, tuple_tx, "tuple_space_tx")?;
         install_slot(&self.tuple_space_rx, tuple_rx, "tuple_space_rx")?;
-        install_slot(&self.floor_cache_tx, floor_cache_tx, "floor_cache_tx")?;
-        install_slot(&self.floor_cache_rx, floor_cache_rx, "floor_cache_rx")?;
 
         let (block_pruned_tx, block_pruned_rx) =
             mpsc::channel::<BlockPrunedResponse>(BLOCK_PRUNED_CHANNEL_CAPACITY);
@@ -1071,16 +992,16 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                 self.casper_shard_conf.mergeable_channels_gc_depth_buffer,
             );
 
-        // The anchor's floor cannot be derived from anything above the anchor,
-        // so the responder sent it. Widening the window here — before a single
-        // block is requested — is the only chance to do it: the requester
-        // accepts a block only if its height clears this bound, and the seed's
-        // blocks are useless to us unless we hold them.
-        let min_block_number_for_deploy_lifespan = match &approved_block.floor_seed {
-            Some(seed) => crate::rust::util::rspace_history_horizon::lfs_seeded_min_block_number(
+        // The anchor commits its floor and frontier, and a restored node needs
+        // to hold both blocks to derive finality from the anchor up. Widening
+        // the window here — before a single block is requested — is the only
+        // chance to do it: the requester accepts a block only if its height
+        // clears this bound. Genesis commits none and is its own floor.
+        let min_block_number_for_deploy_lifespan = match &block.body.state.floor {
+            Some(floor) => crate::rust::util::rspace_history_horizon::lfs_seeded_min_block_number(
                 unseeded_min_block_number,
-                seed.floor_number,
-                seed.frontier_number,
+                floor.floor_number,
+                floor.frontier_number,
             ),
             None => unseeded_min_block_number,
         };
@@ -1095,12 +1016,12 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             );
 
         tracing::info!(
-            "request_approved_state: start (block {}, min_height {}, state_min_height {}, unseeded_min_height {}, seeded {})",
+            "request_approved_state: start (block {}, min_height {}, state_min_height {}, unseeded_min_height {}, floor committed {})",
             PrettyPrinter::build_string(CasperMessage::BlockMessage(block.clone()), true),
             min_block_number_for_deploy_lifespan,
             min_state_block_number,
             unseeded_min_block_number,
-            approved_block.floor_seed.is_some()
+            block.body.state.floor.is_some()
         );
 
         // Use external block message receiver provided by test (equivalent to Scala blockMessageQueue)
@@ -1215,29 +1136,29 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Approved,
         )?;
 
-        let restored_min = st
-            .height_map
-            .keys()
-            .next()
-            .copied()
-            .unwrap_or(start_block_number);
-        let restored_max = st
-            .height_map
-            .keys()
-            .next_back()
-            .copied()
-            .unwrap_or(start_block_number);
-        let genesis_skipped = st.skipped.values().any(|height| *height == 0);
+        let restored: Vec<BlockHash> = st.height_map.values().flatten().cloned().collect();
         self.populate_dag(st.coverage_bound(), st.height_map)
             .await?;
-        // After the blocks are in, never before: the caches are keyed by
-        // hash, and a floor entry pointing at a block the DAG does not hold
-        // reads back as a missing block rather than as a floor.
-        self.seed_floor_caches(approved_block)?;
-        self.request_floor_cache(approved_block, restored_min, restored_max)
-            .await?;
-        establish_chain_identity(&self.block_dag_storage, &self.rp_conf_ask.chain_id)?;
-        require_cited_genesis_block(&self.block_dag_storage, genesis_skipped)?;
+        let genesis = self.expected_genesis()?.ok_or_else(|| {
+            CasperError::RuntimeError(
+                "this node does not know its genesis hash; set casper.genesis-block-hash"
+                    .to_string(),
+            )
+        })?;
+        land_genesis(
+            &self.block_dag_storage,
+            &self.block_store,
+            &genesis,
+            &self.rp_conf_ask.chain_id,
+        )?;
+        // After the blocks are in, never before: a cached floor naming a block
+        // the DAG does not hold reads back as a missing block, not a floor.
+        let cached = cache_committed_floors(
+            &self.block_dag_storage.get_representation()?,
+            &self.block_store,
+            restored,
+        )?;
+        tracing::info!(cached, "Restored blocks carry their committed finality");
 
         // Forward-horizon rspace history sync — ship rspace state for every
         // block from `min_state_block_number` up. That floor is the parent
@@ -1379,212 +1300,6 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
     }
 
     fn validate_block(&self, block: &BlockMessage) -> bool { Validate::historical_block(block) }
-
-    /// Receive finality for the restored window instead of re-deriving it.
-    ///
-    /// `floor_of_block` recurses until a CACHED floor or genesis, and a
-    /// restored node has cached floors for nothing below its anchor — so the
-    /// first sibling-branch validation walks toward genesis, surfacing one
-    /// missing ancient block per retry cycle. The responder computed every
-    /// window block's floor when it validated it; asking for those values
-    /// makes the recursion terminate inside the window at any chain height,
-    /// for O(window) bytes.
-    ///
-    /// The genesis hash that the response also
-    /// carries is different: `require_genesis_hash` fails the restore without
-    /// it, because it is this node's chain identity. So the request waits for
-    /// a slow or briefly unreachable bootstrap for up to five minutes, which is
-    /// far cheaper than the full restore that a failure starts again.
-    pub async fn request_floor_cache(
-        &self,
-        approved_block: &ApprovedBlock,
-        restored_min: i64,
-        restored_max: i64,
-    ) -> Result<(), CasperError> {
-        const ATTEMPTS: u32 = 30;
-        const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
-
-        // A genesis-anchored restore holds a parentless root, so every floor
-        // derivation terminates locally — the same discriminator guard_deferral
-        // and the settled door use. Nothing to ask for.
-        if proto_util::block_number(&approved_block.candidate.block) == 0 {
-            return Ok(());
-        }
-
-        let result: Result<bool, CasperError> = async {
-            let dag = self.block_dag_storage.get_representation()?;
-            let Some(mut rx) = self.floor_cache_rx.lock().unwrap().take() else {
-                tracing::warn!("floor-cache receiver not available");
-                return Ok(false);
-            };
-            let mut after = None;
-            loop {
-                let page = dag.scan_height_range(restored_min, restored_max, false, after.as_deref(), 1024)?;
-                let hashes = page.rows;
-                let solicited: HashSet<BlockHash> = hashes.iter().cloned().collect();
-                if !hashes.is_empty() {
-                    let mut received = false;
-                    let request = models::rust::casper::protocol::casper_message::FloorCacheRequest {
-                        hashes: hashes.clone(),
-                    };
-                    for attempt in 1..=ATTEMPTS {
-                        if let Err(e) = self
-                            .transport_layer
-                            .send_to_bootstrap(&self.rp_conf_ask, Arc::new(request.clone().to_proto()))
-                            .await
-                        {
-                            tracing::warn!(attempt, error = %e, "floor-cache request failed; retrying");
-                            sleep(RESPONSE_TIMEOUT).await;
-                            continue;
-                        }
-                        match tokio::time::timeout(RESPONSE_TIMEOUT, rx.recv()).await {
-                            Ok(Some(response)) => {
-                                if !response.entries.is_empty()
-                                    && !response.entries.iter().any(|entry| solicited.contains(&entry.block_hash))
-                                {
-                                    continue;
-                                }
-                                // This node may already hold an identity, for example one
-                                // adopted from the bootstrap. A different shipped hash cannot
-                                // agree with it, and the record is write-once, so such a
-                                // hash is not recorded.
-                                if let Some(adopted) = self.rp_conf_ask.chain_id.get() {
-                                    if !response.genesis_hash.is_empty()
-                                        && response.genesis_hash != *adopted
-                                    {
-                                        tracing::warn!(
-                                            attempt,
-                                            shipped = %PrettyPrinter::build_string_bytes(&response.genesis_hash),
-                                            adopted = %PrettyPrinter::build_string_bytes(adopted),
-                                            "floor-cache response names a genesis hash other than this \
-                                             node's chain identity; ignoring it"
-                                        );
-                                        continue;
-                                    }
-                                }
-                                // The genesis hash rides the same trusted exchange:
-                                // a truncated node holds no height-0 block, and the
-                                // newly-bonded latest-message placeholder must be
-                                // this network-uniform value on every node. The block
-                                // body lands too (verified against the hash) so this
-                                // node's latest-message structures stay identical to
-                                // a ceremony node's.
-                                if !response.genesis_hash.is_empty() {
-                                    self.block_dag_storage
-                                        .record_genesis_hash(response.genesis_hash.clone())?;
-                                }
-                                let genesis_landed = match response.genesis_block {
-                                    Some(block) if !response.genesis_hash.is_empty() => {
-                                        receive_shipped_genesis(
-                                            &self.block_dag_storage,
-                                            &self.block_store,
-                                            &response.genesis_hash,
-                                            block,
-                                        )?
-                                    }
-                                    _ => false,
-                                };
-                                let written =
-                                    apply_floor_cache_entries(&dag, &solicited, response.entries)?;
-                                tracing::info!(
-                                    written,
-                                    requested = hashes.len(),
-                                    genesis_learned = !response.genesis_hash.is_empty(),
-                                    genesis_landed,
-                                    "Floor cache received: restored blocks carry their finality"
-                                );
-                                received = true;
-                                break;
-                            }
-                            Ok(None) => {
-                                tracing::warn!("floor-cache channel closed");
-                                return Ok(false);
-                            }
-                            Err(_) => {
-                                tracing::warn!(attempt, "floor-cache request timed out; retrying");
-                            }
-                        }
-                    }
-                    if !received { return Ok(false); }
-                }
-                after = page.next;
-                if after.is_none() { break; }
-            }
-            Ok(true)
-        }
-        .await;
-
-        if !result? {
-            tracing::warn!(
-                "Proceeding without the shipped floor cache: sibling-branch validation \
-                 will re-derive finality gap-by-gap (slow, not wrong)"
-            );
-        }
-        Ok(())
-    }
-
-    /// Record the anchor's floor and frontier as this node's own, so the first
-    /// block above the anchor inherits them instead of trying to re-derive
-    /// finality from history that stops at the anchor.
-    ///
-    /// This is what makes a restored node able to judge at all. Both entries are
-    /// pure functions of the anchor, so accepting them from the peer that served
-    /// the anchor adds no trust: that peer already chose the anchor, and every
-    /// block below it arrived by hash from the anchor's own ancestry.
-    ///
-    /// A seed naming a block the download did not reach is refused rather than
-    /// written — a floor entry pointing at absent history would turn every later
-    /// derivation into a deferral, which is worse than having no seed at all,
-    /// because it looks like success.
-    fn seed_floor_caches(&self, approved_block: &ApprovedBlock) -> Result<(), CasperError> {
-        let Some(seed) = &approved_block.floor_seed else {
-            if approved_block
-                .candidate
-                .block
-                .header
-                .parents_hash_list
-                .is_empty()
-            {
-                tracing::info!("LFS restore is anchored at genesis; no floor seed is needed");
-            } else {
-                tracing::warn!(
-                    "LFS restore has no floor seed: this node cannot derive finality above \
-                     its anchor and will defer on blocks it cannot judge. The serving peer \
-                     predates the seed, or could not derive one."
-                );
-            }
-            return Ok(());
-        };
-
-        let anchor = approved_block.candidate.block.block_hash.clone();
-        let dag = self.block_dag_storage.get_representation()?;
-        for (hash, label) in [
-            (&seed.floor_hash, "floor"),
-            (&seed.frontier_hash, "frontier"),
-        ] {
-            if !dag.contains(hash)? {
-                tracing::warn!(
-                    seeded = %PrettyPrinter::build_string_bytes(hash),
-                    kind = label,
-                    "Floor seed names a block the sync did not download; discarding the \
-                     seed rather than caching a floor this node cannot read"
-                );
-                return Ok(());
-            }
-        }
-
-        dag.put_cached_floor(anchor.clone(), seed.floor_hash.clone())?;
-        dag.put_cached_frontier(anchor.clone(), seed.frontier_hash.clone())?;
-        tracing::info!(
-            anchor = %PrettyPrinter::build_string_bytes(&anchor),
-            floor = %PrettyPrinter::build_string_bytes(&seed.floor_hash),
-            floor_number = seed.floor_number,
-            frontier = %PrettyPrinter::build_string_bytes(&seed.frontier_hash),
-            frontier_number = seed.frontier_number,
-            "Seeded the anchor's finalized floor and frontier from the approved block"
-        );
-        Ok(())
-    }
 
     async fn populate_dag(
         &self,
@@ -2335,173 +2050,111 @@ mod tests {
 
     fn hash(tag: &[u8]) -> BlockHash { BlockHash::from(tag.to_vec()) }
 
-    /// Shipped floor entries are written only for blocks this node asked about
-    /// AND holds. Anything else in the response is a peer trying to seed
-    /// finality for blocks outside the window — ignored, not an error, so a
-    /// partially-covering response still lands everything legitimate.
-    #[test]
-    fn shipped_floor_entries_apply_only_to_solicited_held_blocks() {
-        use block_storage::rust::dag::block_metadata_store::BlockMetadataStore;
-        use models::rust::casper::protocol::casper_message::FloorCacheEntry;
-        use parking_lot::RwLock as PlRwLock;
-        use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
-        use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
-
-        let held = BlockHash::from(vec![0x11; 32]);
-        let unheld = BlockHash::from(vec![0x22; 32]);
-        let floor = BlockHash::from(vec![0x33; 32]);
-
-        let mut dag_set = imbl::HashSet::new();
-        dag_set.insert(held.clone());
-        dag_set.insert(floor.clone());
-        let dag = block_storage::rust::dag::block_dag_key_value_storage::DagFixture {
-            history: None,
-            view_sequence: u64::MAX,
-            pruning_cutoff: 0,
-            view_max_height: None,
-            dag_set,
-            latest_messages_map: imbl::HashMap::new(),
-            child_map: imbl::HashMap::new(),
-            height_map: imbl::OrdMap::new(),
-            block_number_map: imbl::HashMap::new(),
-            main_parent_map: imbl::HashMap::new(),
-            self_justification_map: imbl::HashMap::new(),
-            last_finalized_block_hash: prost::bytes::Bytes::new(),
-            finalized_blocks_set: imbl::HashSet::new(),
-            block_metadata_index: Arc::new(PlRwLock::new(BlockMetadataStore::new(
-                KeyValueTypedStoreImpl::new(Arc::new(InMemoryKeyValueStore::new())),
-            ))),
-            floor_index: KeyValueTypedStoreImpl::new(Arc::new(InMemoryKeyValueStore::new())),
-            frontier_index: KeyValueTypedStoreImpl::new(Arc::new(InMemoryKeyValueStore::new())),
-            lifecycle: Arc::new(parking_lot::RwLock::new(
-                block_storage::rust::dag::deploy_lifecycle_types::DeployLifecycleTables::in_memory(
-                ),
-            )),
-            carrier_index: Arc::new(parking_lot::RwLock::new(
-                block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
-            )),
-            committee_handoffs:
-                block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(
-                ),
-        }
-        .build();
-
-        let entry = |hash: &BlockHash| FloorCacheEntry {
-            block_hash: hash.clone(),
-            floor_hash: floor.clone(),
-            frontier_hash: floor.clone(),
-        };
-        let solicited = HashSet::from([held.clone(), unheld.clone()]);
-        let written = apply_floor_cache_entries(&dag, &solicited, vec![
-            entry(&held),
-            entry(&unheld),
-            entry(&BlockHash::from(vec![0x44; 32])),
-        ])
-        .expect("apply");
-
-        assert_eq!(
-            written, 1,
-            "only the solicited AND held block is written; the unheld and the \
-             unsolicited entries are ignored"
-        );
-        assert_eq!(
-            dag.get_cached_floor(&held).expect("read"),
-            Some(floor.clone()),
-            "the held block's floor landed in the same cache its own validation \
-             would have filled"
-        );
-        assert_eq!(
-            dag.get_cached_floor(&unheld).expect("read"),
+    fn restored_block(
+        number: i64,
+        parents: Vec<BlockHash>,
+        floor: Option<(&BlockHash, &BlockHash)>,
+    ) -> BlockMessage {
+        let mut block = models::rust::block_implicits::get_random_block(
+            Some(number),
             None,
-            "a peer cannot seed finality for a block this node does not hold"
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(parents),
+            Some(vec![]),
+            None,
+            None,
+            Some(vec![]),
+            None,
+            None,
         );
+        block.body.state.floor = floor.map(|(floor, frontier)| {
+            models::rust::casper::protocol::casper_message::FinalizedFloor {
+                floor_hash: floor.clone(),
+                floor_number: number - 1,
+                frontier_hash: frontier.clone(),
+                frontier_number: number - 1,
+            }
+        });
+        block
     }
 
-    /// The anchor's seed is written moments earlier and verified against this
-    /// same rule, then solicited like every other restored block.
+    /// A restored block's own committed floor is cached only when the restore
+    /// holds both blocks it names, and never over a floor already cached.
     #[test]
-    fn a_shipped_entry_naming_unheld_history_is_refused_and_never_replaces_a_seed() {
-        use block_storage::rust::dag::block_metadata_store::BlockMetadataStore;
-        use models::rust::casper::protocol::casper_message::FloorCacheEntry;
-        use parking_lot::RwLock as PlRwLock;
-        use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
-        use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
+    fn restored_blocks_cache_the_floors_they_commit_when_the_restore_holds_them() {
+        use block_storage::rust::dag::block_dag_key_value_storage::{
+            BlockDagKeyValueStorage, InsertMode,
+        };
+        use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
-        let anchor = BlockHash::from(vec![0x11; 32]);
-        let band = BlockHash::from(vec![0x12; 32]);
-        let seeded_floor = BlockHash::from(vec![0x13; 32]);
-        let below_horizon = BlockHash::from(vec![0x99; 32]);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut kvm = InMemoryStoreManager::new();
+            let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
+            let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm).await.unwrap();
 
-        let mut dag_set = imbl::HashSet::new();
-        dag_set.insert(anchor.clone());
-        dag_set.insert(band.clone());
-        dag_set.insert(seeded_floor.clone());
-        let dag = block_storage::rust::dag::block_dag_key_value_storage::DagFixture {
-            history: None,
-            view_sequence: u64::MAX,
-            pruning_cutoff: 0,
-            view_max_height: None,
-            dag_set,
-            latest_messages_map: imbl::HashMap::new(),
-            child_map: imbl::HashMap::new(),
-            height_map: imbl::OrdMap::new(),
-            block_number_map: imbl::HashMap::new(),
-            main_parent_map: imbl::HashMap::new(),
-            self_justification_map: imbl::HashMap::new(),
-            last_finalized_block_hash: prost::bytes::Bytes::new(),
-            finalized_blocks_set: imbl::HashSet::new(),
-            block_metadata_index: Arc::new(PlRwLock::new(BlockMetadataStore::new(
-                KeyValueTypedStoreImpl::new(Arc::new(InMemoryKeyValueStore::new())),
-            ))),
-            floor_index: KeyValueTypedStoreImpl::new(Arc::new(InMemoryKeyValueStore::new())),
-            frontier_index: KeyValueTypedStoreImpl::new(Arc::new(InMemoryKeyValueStore::new())),
-            lifecycle: Arc::new(parking_lot::RwLock::new(
-                block_storage::rust::dag::deploy_lifecycle_types::DeployLifecycleTables::in_memory(
-                ),
-            )),
-            carrier_index: Arc::new(parking_lot::RwLock::new(
-                block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
-            )),
-            committee_handoffs:
-                block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(
-                ),
-        }
-        .build();
+            let floor = restored_block(4, vec![hash(&[0xaa; 32])], None);
+            let unheld = hash(&[0x99; 32]);
+            let committing = restored_block(
+                5,
+                vec![floor.block_hash.clone()],
+                Some((&floor.block_hash, &floor.block_hash)),
+            );
+            let naming_unheld = restored_block(
+                6,
+                vec![committing.block_hash.clone()],
+                Some((&unheld, &unheld)),
+            );
+            let cached = restored_block(
+                7,
+                vec![naming_unheld.block_hash.clone()],
+                Some((&floor.block_hash, &floor.block_hash)),
+            );
+            for block in [&floor, &committing, &naming_unheld, &cached] {
+                block_store.put_block_message(block).unwrap();
+                dag_storage.insert(block, InsertMode::Approved).unwrap();
+            }
+            let dag = dag_storage.get_representation().unwrap();
+            dag.put_cached_floor(cached.block_hash.clone(), committing.block_hash.clone())
+                .unwrap();
 
-        dag.put_cached_floor(anchor.clone(), seeded_floor.clone())
-            .expect("seed the anchor");
-        dag.put_cached_frontier(anchor.clone(), seeded_floor.clone())
-            .expect("seed the anchor");
+            let written = cache_committed_floors(&dag, &block_store, [
+                floor.block_hash.clone(),
+                committing.block_hash.clone(),
+                naming_unheld.block_hash.clone(),
+                cached.block_hash.clone(),
+            ])
+            .unwrap();
 
-        let solicited = HashSet::from([anchor.clone(), band.clone()]);
-        let written = apply_floor_cache_entries(&dag, &solicited, vec![
-            FloorCacheEntry {
-                block_hash: band.clone(),
-                floor_hash: below_horizon.clone(),
-                frontier_hash: below_horizon.clone(),
-            },
-            FloorCacheEntry {
-                block_hash: anchor.clone(),
-                floor_hash: below_horizon.clone(),
-                frontier_hash: below_horizon.clone(),
-            },
-        ])
-        .expect("apply");
-
-        assert_eq!(
-            written, 0,
-            "an entry pointing at history the node never downloaded is refused"
-        );
-        assert_eq!(
-            dag.get_cached_floor(&band).expect("read"),
-            None,
-            "no entry is better than one whose walk cannot terminate"
-        );
-        assert_eq!(
-            dag.get_cached_floor(&anchor).expect("read"),
-            Some(seeded_floor),
-            "the verified seed survives the peer's answer for the same block"
-        );
+            assert_eq!(written, 1);
+            assert_eq!(
+                dag.get_cached_floor(&committing.block_hash).unwrap(),
+                Some(floor.block_hash.clone())
+            );
+            assert_eq!(
+                dag.get_cached_frontier(&committing.block_hash).unwrap(),
+                Some(floor.block_hash.clone())
+            );
+            assert_eq!(
+                dag.get_cached_floor(&naming_unheld.block_hash).unwrap(),
+                None,
+                "a floor naming history the restore never downloaded is refused"
+            );
+            assert_eq!(
+                dag.get_cached_floor(&cached.block_hash).unwrap(),
+                Some(committing.block_hash.clone()),
+                "a floor already cached is kept"
+            );
+            assert_eq!(
+                dag.get_cached_floor(&floor.block_hash).unwrap(),
+                None,
+                "a block that commits no floor caches none"
+            );
+        });
     }
 
     /// An LFS restore must keep every block it fetched. The requester lowers its
@@ -2542,184 +2195,96 @@ mod tests {
         );
     }
 
-    /// The shipped genesis must land only when it verifies against the
-    /// learned register: claimed hash equals the register AND the content
-    /// re-hashes to it. A verified copy is stored and inserted finalized
-    /// without moving the LFB off the anchor; anything else is refused and
-    /// leaves no trace.
-    #[test]
-    fn shipped_genesis_lands_verified_and_finalized_without_moving_the_lfb() {
-        use block_storage::rust::dag::block_dag_key_value_storage::{
-            BlockDagKeyValueStorage, InsertMode,
-        };
-        use models::rust::block_implicits::get_random_block;
-        use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let mut kvm = InMemoryStoreManager::new();
-            let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
-            let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm).await.unwrap();
-
-            let anchor = get_random_block(
-                Some(5),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(vec![BlockHash::from(vec![0xaa; 32])]),
-                None,
-                None,
-                None,
-                Some(vec![]),
-                None,
-                None,
-            );
-            dag_storage.insert(&anchor, InsertMode::Approved).unwrap();
-
-            let mut genesis = get_random_block(
-                Some(0),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(vec![]),
-                Some(vec![]),
-                None,
-                None,
-                Some(vec![]),
-                None,
-                None,
-            );
-            genesis.block_hash = crate::rust::util::proto_util::hash_block(&genesis);
-            dag_storage
-                .record_genesis_hash(genesis.block_hash.clone())
-                .unwrap();
-
-            let landed = receive_shipped_genesis(
-                &dag_storage,
-                &block_store,
-                &genesis.block_hash.clone(),
-                genesis.clone(),
-            )
-            .expect("receive_shipped_genesis");
-            assert!(landed, "a verified genesis copy must land");
-
-            let dag = dag_storage.get_representation().unwrap();
-            assert!(
-                dag.contains(&genesis.block_hash).unwrap(),
-                "genesis enters the DAG"
-            );
-            assert!(
-                dag.is_finalized(&genesis.block_hash).unwrap(),
-                "genesis is finalized by definition"
-            );
-            assert_eq!(
-                dag.last_finalized_block(),
-                anchor.block_hash,
-                "landing genesis must not move the LFB off the anchor"
-            );
-            assert!(
-                block_store.get(&genesis.block_hash).unwrap().is_some(),
-                "the block body is stored"
-            );
-
-            // A copy whose CONTENT does not re-hash to the register is refused
-            // even though its claimed hash matches: the claimed field is what
-            // a lying peer controls.
-            let mut kvm2 = InMemoryStoreManager::new();
-            let dag_storage2 = BlockDagKeyValueStorage::new(&mut kvm2).await.unwrap();
-            let block_store2 = KeyValueBlockStore::create_from_kvm(&mut kvm2)
-                .await
-                .unwrap();
-            dag_storage2.insert(&anchor, InsertMode::Approved).unwrap();
-            dag_storage2
-                .record_genesis_hash(genesis.block_hash.clone())
-                .unwrap();
-            let mut forged = genesis.clone();
-            forged.shard_id = "forged".to_string();
-            forged.block_hash = genesis.block_hash.clone();
-            let landed = receive_shipped_genesis(
-                &dag_storage2,
-                &block_store2,
-                &genesis.block_hash.clone(),
-                forged,
-            )
-            .expect("refusal is not an error");
-            assert!(!landed, "a forged copy must be refused");
-            let dag2 = dag_storage2.get_representation().unwrap();
-            assert!(
-                !dag2.contains(&genesis.block_hash).unwrap(),
-                "a refused copy leaves no trace in the DAG"
-            );
-            assert!(
-                block_store2.get(&genesis.block_hash).unwrap().is_none(),
-                "a refused copy leaves no trace in the block store"
-            );
-        });
+    fn genesis_block() -> BlockMessage {
+        let mut genesis = restored_block(0, vec![], None);
+        genesis.block_hash = crate::rust::util::proto_util::hash_block(&genesis);
+        genesis
     }
 
+    /// The downloaded genesis lands only when it re-hashes to this node's
+    /// genesis hash; it is then recorded, finalized without moving the LFB off
+    /// the anchor, and published as the chain identity. Without it the restore
+    /// fails and is retried; a conflicting identity is a failure no retry fixes.
     #[test]
-    fn a_restore_that_skipped_genesis_needs_the_shipped_block() {
+    fn a_restore_lands_the_genesis_it_downloaded_by_this_nodes_genesis_hash() {
         use block_storage::rust::dag::block_dag_key_value_storage::{
             BlockDagKeyValueStorage, InsertMode,
         };
-        use models::rust::block_implicits::get_random_block;
         use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut kvm = InMemoryStoreManager::new();
-            let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
-            let block = |number: i64, parents: Vec<BlockHash>| {
-                get_random_block(
-                    Some(number),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some(parents),
-                    Some(vec![]),
-                    None,
-                    None,
-                    Some(vec![]),
-                    None,
-                    None,
-                )
+            let genesis = genesis_block();
+            let anchor = restored_block(5, vec![hash(&[0xaa; 32])], None);
+            let fresh = || async {
+                let mut kvm = InMemoryStoreManager::new();
+                let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
+                let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm).await.unwrap();
+                dag_storage.insert(&anchor, InsertMode::Approved).unwrap();
+                (dag_storage, block_store)
             };
-            let genesis = block(0, vec![]);
-            let anchor = block(5, vec![BlockHash::from(vec![0xaa; 32])]);
-            dag_storage.insert(&anchor, InsertMode::Approved).unwrap();
 
-            assert!(require_cited_genesis_block(&dag_storage, false).is_ok());
-            assert!(require_cited_genesis_block(&dag_storage, true).is_err());
+            let (dag_storage, block_store) = fresh().await;
+            let missing = land_genesis(
+                &dag_storage,
+                &block_store,
+                &genesis.block_hash,
+                &ChainIdCell::unknown(),
+            )
+            .unwrap_err();
+            assert!(!is_permanent_restore_failure(&missing));
 
-            dag_storage
-                .record_genesis_hash(genesis.block_hash.clone())
+            block_store.put_block_message(&genesis).unwrap();
+            let chain_id = ChainIdCell::unknown();
+            land_genesis(&dag_storage, &block_store, &genesis.block_hash, &chain_id).unwrap();
+            let dag = dag_storage.get_representation().unwrap();
+            assert!(dag.is_finalized(&genesis.block_hash).unwrap());
+            assert_eq!(dag.last_finalized_block(), anchor.block_hash);
+            assert_eq!(
+                dag_storage.genesis_hash().unwrap(),
+                Some(genesis.block_hash.clone())
+            );
+            assert_eq!(chain_id.get(), Some(&genesis.block_hash));
+
+            let (dag_storage, block_store) = fresh().await;
+            let mut forged = genesis.clone();
+            forged.shard_id = "forged".to_string();
+            block_store
+                .put(genesis.block_hash.clone(), &forged)
                 .unwrap();
-            let error = require_cited_genesis_block(&dag_storage, true).unwrap_err();
-            assert!(!is_permanent_restore_failure(&error));
+            assert!(land_genesis(
+                &dag_storage,
+                &block_store,
+                &genesis.block_hash,
+                &ChainIdCell::unknown()
+            )
+            .is_err());
+            assert!(!dag_storage
+                .get_representation()
+                .unwrap()
+                .contains(&genesis.block_hash)
+                .unwrap());
 
-            dag_storage.insert(&genesis, InsertMode::Approved).unwrap();
-            assert!(require_cited_genesis_block(&dag_storage, true).is_ok());
+            let (dag_storage, block_store) = fresh().await;
+            block_store.put_block_message(&genesis).unwrap();
+            let conflict = land_genesis(
+                &dag_storage,
+                &block_store,
+                &genesis.block_hash,
+                &ChainIdCell::known(hash(&[0x02; 32])),
+            )
+            .unwrap_err();
+            assert!(is_permanent_restore_failure(&conflict));
         });
     }
 
     /// An anchor just above genesis puts genesis inside the downloaded window,
-    /// so it reaches the DAG as an ordinary block before the shipped copy
-    /// arrives.
+    /// so it reaches the DAG as an ordinary block before it is landed.
     #[test]
     fn genesis_inside_the_restore_window_is_finalized() {
         use block_storage::rust::dag::block_dag_key_value_storage::{
             BlockDagKeyValueStorage, InsertMode,
         };
-        use models::rust::block_implicits::get_random_block;
         use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -2728,54 +2293,19 @@ mod tests {
             let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
             let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm).await.unwrap();
 
-            let mut genesis = get_random_block(
-                Some(0),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(vec![]),
-                Some(vec![]),
-                None,
-                None,
-                Some(vec![]),
-                None,
-                None,
-            );
-            genesis.block_hash = crate::rust::util::proto_util::hash_block(&genesis);
-
-            let anchor = get_random_block(
-                Some(1),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(vec![genesis.block_hash.clone()]),
-                None,
-                None,
-                None,
-                Some(vec![]),
-                None,
-                None,
-            );
+            let genesis = genesis_block();
+            let anchor = restored_block(1, vec![genesis.block_hash.clone()], None);
             dag_storage.insert(&anchor, InsertMode::Approved).unwrap();
             dag_storage.insert(&genesis, InsertMode::Normal).unwrap();
-            dag_storage
-                .record_genesis_hash(genesis.block_hash.clone())
-                .unwrap();
+            block_store.put_block_message(&genesis).unwrap();
 
-            let landed = receive_shipped_genesis(
+            land_genesis(
                 &dag_storage,
                 &block_store,
-                &genesis.block_hash.clone(),
-                genesis.clone(),
+                &genesis.block_hash,
+                &ChainIdCell::unknown(),
             )
-            .expect("receive_shipped_genesis");
-            assert!(landed, "a verified genesis copy must land");
+            .unwrap();
 
             let dag = dag_storage.get_representation().unwrap();
             assert!(
@@ -2825,112 +2355,18 @@ mod tests {
         assert_eq!(contiguous_coverage_start(&BTreeMap::new(), 0), None);
     }
 
-    /// A restore anchored above genesis holds no height-0 block, so it knows
-    /// its chain identity only when it learned the genesis hash.
+    /// An approved block is on this node's chain when it is the pinned genesis
+    /// itself or names the pinned genesis as its chain.
     #[test]
-    fn a_restore_without_a_genesis_hash_fails() {
-        use block_storage::rust::dag::block_dag_key_value_storage::{
-            BlockDagKeyValueStorage, InsertMode,
-        };
-        use models::rust::block_implicits::get_random_block;
-        use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+    fn an_approved_block_is_on_the_chain_whose_genesis_it_is_or_names() {
+        let genesis = genesis_block();
+        let mut anchor = restored_block(5, vec![hash(&[0xaa; 32])], None);
+        anchor.header.chain_id = genesis.block_hash.clone();
+        let other = hash(&[0x02; 32]);
 
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let mut kvm = InMemoryStoreManager::new();
-            let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
-            let anchor = get_random_block(
-                Some(5),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(vec![BlockHash::from(vec![0xaa; 32])]),
-                None,
-                None,
-                None,
-                Some(vec![]),
-                None,
-                None,
-            );
-            dag_storage.insert(&anchor, InsertMode::Approved).unwrap();
-
-            assert!(require_genesis_hash(&dag_storage).is_err());
-
-            dag_storage
-                .record_genesis_hash(BlockHash::from(vec![0x01; 32]))
-                .unwrap();
-            assert!(require_genesis_hash(&dag_storage).is_ok());
-        });
-    }
-
-    #[test]
-    fn a_genesis_anchored_restore_has_its_genesis_hash() {
-        use block_storage::rust::dag::block_dag_key_value_storage::{
-            BlockDagKeyValueStorage, InsertMode,
-        };
-        use models::rust::block_implicits::get_random_block;
-        use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let mut kvm = InMemoryStoreManager::new();
-            let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
-            let genesis = get_random_block(
-                Some(0),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(vec![]),
-                Some(vec![]),
-                None,
-                None,
-                Some(vec![]),
-                None,
-                None,
-            );
-            dag_storage.insert(&genesis, InsertMode::Approved).unwrap();
-
-            assert!(require_genesis_hash(&dag_storage).is_ok());
-            assert_eq!(
-                dag_storage.genesis_hash().unwrap(),
-                Some(genesis.block_hash.clone())
-            );
-        });
-    }
-
-    /// A restore publishes its genesis hash before the replay. A conflict with
-    /// an identity adopted from the bootstrap is a failure that no retry fixes.
-    #[test]
-    fn a_restore_publishes_its_genesis_hash_and_does_not_retry_a_conflict() {
-        use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
-        use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let mut kvm = InMemoryStoreManager::new();
-            let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
-            let genesis = hash(&[0x01; 32]);
-
-            let unknown = ChainIdCell::unknown();
-            assert!(establish_chain_identity(&dag_storage, &unknown).is_err());
-            assert!(unknown.get().is_none());
-
-            dag_storage.record_genesis_hash(genesis.clone()).unwrap();
-            establish_chain_identity(&dag_storage, &unknown).unwrap();
-            assert_eq!(unknown.get(), Some(&genesis));
-
-            let adopted = ChainIdCell::known(hash(&[0x02; 32]));
-            let conflict = establish_chain_identity(&dag_storage, &adopted).unwrap_err();
-            assert!(is_permanent_restore_failure(&conflict));
-            assert!(!is_permanent_restore_failure(&CasperError::RuntimeError(
-                "a transient failure".to_string()
-            )));
-        });
+        assert!(on_chain(&genesis, &genesis.block_hash));
+        assert!(!on_chain(&genesis, &other));
+        assert!(on_chain(&anchor, &genesis.block_hash));
+        assert!(!on_chain(&anchor, &other));
     }
 }

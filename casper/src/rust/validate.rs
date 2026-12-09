@@ -2120,7 +2120,6 @@ mod previous_hash_rule_tests {
                 required_sigs: 0,
             },
             sigs: vec![],
-            floor_seed: None,
         }
     }
 

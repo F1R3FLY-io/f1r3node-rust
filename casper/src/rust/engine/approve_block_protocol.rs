@@ -352,7 +352,6 @@ impl<T: TransportLayer + Send + Sync> ApproveBlockProtocolImpl<T> {
         let approved_block = ApprovedBlock {
             candidate: self.candidate.clone(),
             sigs: signatures.into_iter().map(|s| s.0).collect(),
-            floor_seed: None,
         };
 
         // Set LastApprovedBlock

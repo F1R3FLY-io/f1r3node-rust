@@ -86,17 +86,17 @@ A relaunched network can reuse its `networkId`, so `networkId` cannot separate t
 **When a node learns its identity**:
 - Restart on existing data: from storage, at startup (`node/src/rust/runtime/setup.rs`).
 - First launch: when the node enters the Running state (`engine::transition_to_running`).
-- Joining node: adopted from the header of a unary message from the configured bootstrap peer. The restore verifies the adopted value when it publishes the genesis hash that it established, before its replay. A stream sender is also bound to the TLS certificate. But adoption does not need streams: the handshake response and the heartbeats of the bootstrap are unary.
+- Joining node: from its configuration, `casper.genesis-block-hash`, at startup. A joining node that neither pins its genesis nor holds a chain of its own refuses every approved block.
 
-**Where the genesis hash comes from**: `BlockDagKeyValueStorage::genesis_hash` gives the value. It is the held height-0 block, or the hash that the node learned and recorded with `record_genesis_hash`. The register is write-once and persists across restarts. A node that ran the genesis ceremony, or restored from a genesis-anchored approved block, holds the genesis block. The identity is never the hash of the approved block or of a snapshot anchor.
+**Where the genesis hash comes from**: `BlockDagKeyValueStorage::genesis_hash` gives the value. It is the held height-0 block, or the hash that the node recorded with `record_genesis_hash`. The register is write-once and persists across restarts. A node that ran the genesis ceremony holds the genesis block. A restored node holds it too: every block names its chain's genesis in `Header.chainId`, and the restore downloads the genesis block by that hash. The identity is never the hash of the approved block or of a snapshot anchor.
 
-**Who can give a restored node its genesis hash**: a node that restored from an approved block above genesis holds no height-0 block. It learns the hash from the bootstrap's `FloorCacheResponse`. The node ignores a `FloorCacheResponse` from any other peer. It also does not record a shipped hash that differs from an identity adopted from the bootstrap. The record is write-once, so a wrong record would cut the node off from its network until a resync.
+**What a restore accepts**: an approved block on this node's chain, which is the genesis the configuration pins or, on a node with its own stored chain, the genesis it records. The approved block is this node's genesis itself or names it as its chain. A node whose pinned genesis differs from its stored genesis refuses every approved block.
 
-**A node does not run without its identity**: `transition_to_running` publishes the genesis hash from storage before the node enters the Running state. It fails if the hash is missing or unreadable, or if it differs from an identity that the node already published. An identity adopted from the bootstrap does not replace the stored genesis hash, because nothing has verified it yet. A restart on data without a genesis hash fails at startup, so the operator must resync the node.
+**A node does not run without its identity**: `transition_to_running` publishes the genesis hash from storage before the node enters the Running state. It fails if the hash is missing or unreadable, or if it differs from an identity that the node already published, such as its pinned one. A restart on data without a genesis hash fails at startup, so the operator must resync the node.
 
-**A restore and its identity**: a restore anchored above genesis asks the bootstrap for the hash again for up to 5 minutes. If it still did not learn the hash, the restore fails before its replay, and the bounded restore retry asks for the approved state again. A restore publishes the hash as soon as it has it, before its replay and before it creates Casper. A conflict with an identity adopted from the bootstrap stops the restore at that point. The restore is not retried: the chain identity and the `networkId` stay fixed while the process runs, so every retry fails the same way.
+**A restore and its identity**: a restore lands the genesis block it downloaded, checks that it hashes to this node's genesis hash, and publishes that hash before its replay and before it creates Casper. A restore whose peer has pruned the genesis block fails at that point, and the bounded restore retry asks for the approved state again. A conflict with an identity already published stops the restore and is not retried: the chain identity and the `networkId` stay fixed while the process runs, so every retry fails the same way.
 
-**Before a node knows its identity**: a joining node does not need its identity to start. Until it adopts or publishes one, it sends an empty chain identity, and its handshakes, heartbeats, and requests are pulls.
+**Before a node knows its identity**: a node that does not know its identity yet sends an empty chain identity, and its handshakes, heartbeats, and requests are pulls.
 
 **What the identity does not prove**: a peer names its chain in a header, and nothing checks that claim against block content. The check stops a node that runs with the state of another chain by mistake. It does not stop a peer that names this node's chain falsely. Block validation stays the defense against such a peer: it keeps blocks of another chain out of the DAG. It does not prevent the cost of buffering such blocks and fetching their dependencies.
 
@@ -113,7 +113,7 @@ Each packet declares its pull or push class beside its wire tag in `impl_packet!
 The macro generates packet conversion and class lookup from these declarations.
 Control messages without a packet (handshake, heartbeat, disconnect) are pulls. These request types are also pulls:
 
-- `ApprovedBlockRequest`, `BlockRequest`, `HasBlockRequest`, `ForkChoiceTipRequest`, `StoreItemsMessageRequest`, `MergeableEntryRequest`, `FloorCacheRequest`
+- `ApprovedBlockRequest`, `BlockRequest`, `HasBlockRequest`, `ForkChoiceTipRequest`, `StoreItemsMessageRequest`, `MergeableEntryRequest`
 - snapshot requests: `GetSnapshotChunkRequest`, `HasSnapshotRequest`
 - write-ahead log (WAL) payload requests: `GetWalPayloadRequest`, `HasWalPayloadRequest`
 

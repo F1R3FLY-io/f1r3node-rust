@@ -38,7 +38,6 @@ fn stored_approved_block(fixture: &TestFixture) {
         .put_approved_block(&ApprovedBlock {
             candidate: fixture.approved_block_candidate.clone(),
             sigs: vec![],
-            floor_seed: None,
         })
         .expect("the approved block is stored");
 }

@@ -473,10 +473,6 @@ pub const FINALIZER_RUN_TIMEOUTS_METRIC: &str = "finalizer.run.timeouts";
 pub const FINALIZER_RUN_RERUNS_METRIC: &str = "finalizer.run.reruns";
 // Counter: triggers that arrived while a finalizer run was in progress.
 pub const FINALIZER_RUN_QUEUED_METRIC: &str = "finalizer.run.queued";
-/// A shipped genesis refused during LFS restore (claimed hash or content
-/// re-hash failed against the learned register) — peer equivocation on the
-/// restore channel, visible on dashboards.
-pub const RESTORE_GENESIS_REFUSED_METRIC: &str = "restore.genesis.refused";
 
 // `BlockDagKeyValueStorage::insert`.
 pub const DAG_INSERT_TIME_METRIC: &str = "dag.insert.time";

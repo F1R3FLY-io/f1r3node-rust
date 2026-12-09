@@ -86,7 +86,6 @@ impl InitializingSpec {
 
             ApprovedBlock {
                 candidate: approved_block_candidate,
-                floor_seed: None,
                 sigs: vec![Signature {
                     public_key: validator_pk.bytes.clone(),
                     algorithm: "secp256k1".to_string(),
@@ -464,14 +463,9 @@ async fn a_genesis_restore_and_a_late_block_response_log_no_warnings() {
         .expect("a late block response is accepted");
 
     assert!(capture
-        .with_message("anchored at genesis")
-        .iter()
-        .any(|event| event.level == Level::INFO));
-    assert!(capture
         .with_message("the LFS block requester is no longer running")
         .iter()
         .any(|event| event.level == Level::DEBUG));
-    assert_eq!(capture.with_message("has no floor seed"), vec![]);
     assert_eq!(
         capture.with_message("Failed to enqueue BlockMessage"),
         vec![]
@@ -620,245 +614,6 @@ async fn a_failed_restore_requests_the_approved_block_again() {
     InitializingSpec::after_each(&fixture);
 }
 
-/// An Initializing engine whose DAG holds only the anchor of a truncated
-/// restore, at height 5. Such a restore learns its genesis hash only from the
-/// bootstrap's floor-cache response.
-async fn truncated_restore(
-    fixture: &TestFixture,
-) -> (
-    Arc<Initializing<TransportLayerStub>>,
-    BlockDagKeyValueStorage,
-    ApprovedBlock,
-) {
-    use block_storage::rust::dag::block_dag_key_value_storage::InsertMode;
-    use models::rust::block_implicits::get_random_block;
-    use models::rust::casper::protocol::casper_message::ApprovedBlockCandidate;
-    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-
-    let mut kvm = InMemoryStoreManager::new();
-    let dag_storage = BlockDagKeyValueStorage::new(&mut kvm)
-        .await
-        .expect("empty DAG storage");
-    let anchor = get_random_block(
-        Some(5),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        Some(vec![Bytes::from(vec![0xaa; 32])]),
-        None,
-        None,
-        None,
-        Some(vec![]),
-        None,
-        None,
-    );
-    dag_storage
-        .insert(&anchor, InsertMode::Approved)
-        .expect("insert the restore anchor");
-    let approved_block = ApprovedBlock {
-        candidate: ApprovedBlockCandidate {
-            block: anchor,
-            required_sigs: 0,
-        },
-        floor_seed: None,
-        sigs: vec![],
-    };
-
-    let the_init = Arc::new(|| {
-        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
-    });
-    let engine = create_initializing_engine_with_dag(
-        fixture,
-        the_init,
-        Arc::new(EngineCell::init()),
-        dag_storage.clone(),
-    )
-    .await
-    .expect("Failed to create Initializing engine");
-    (engine, dag_storage, approved_block)
-}
-
-fn floor_cache_requests(fixture: &TestFixture) -> usize {
-    fixture
-        .transport_layer
-        .get_all_requests()
-        .iter()
-        .filter(|request| {
-            matches!(&request.msg.message, Some(ProtocolMessage::Packet(packet))
-                if packet.type_id == "FloorCacheRequest")
-        })
-        .count()
-}
-
-async fn wait_for_floor_cache_requests(fixture: &TestFixture, count: usize) {
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while floor_cache_requests(fixture) < count {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the restore asks the bootstrap for the floor cache");
-}
-
-async fn respond_with_floor_cache(
-    engine: &Initializing<TransportLayerStub>,
-    from: comm::rust::peer_node::PeerNode,
-    genesis_hash: Bytes,
-) {
-    use casper::rust::engine::engine::Engine;
-    use models::rust::casper::protocol::casper_message::FloorCacheResponse;
-
-    engine
-        .handle(
-            from,
-            CasperMessage::FloorCacheResponse(FloorCacheResponse {
-                entries: vec![],
-                genesis_hash,
-                genesis_block: None,
-            }),
-        )
-        .await
-        .expect("FloorCacheResponse handling");
-}
-
-fn request_floor_cache_in_background(
-    engine: &Arc<Initializing<TransportLayerStub>>,
-    approved_block: &ApprovedBlock,
-) -> tokio::task::JoinHandle<()> {
-    let (engine, approved_block) = (engine.clone(), approved_block.clone());
-    tokio::spawn(async move {
-        engine
-            .request_floor_cache(&approved_block, 0, i64::MAX)
-            .await
-            .unwrap()
-    })
-}
-
-async fn await_floor_cache_request(request: tokio::task::JoinHandle<()>) {
-    tokio::time::timeout(std::time::Duration::from_secs(30), request)
-        .await
-        .expect("the floor-cache request finishes once the bootstrap answers")
-        .expect("the floor-cache request does not panic");
-}
-
-/// A truncated restore learns its genesis hash only from the bootstrap's
-/// floor-cache response. When every floor-cache attempt times out, the restore
-/// fails and recovery asks again. The retry must reach the bootstrap and learn
-/// the hash once the bootstrap answers: the first attempt consumed the
-/// floor-cache receiver, so recovery must install a new channel.
-#[tokio::test]
-async fn a_floor_cache_retry_after_a_timeout_learns_the_genesis_hash() {
-    let fixture = TestFixture::new().await;
-    InitializingSpec::before_each(&fixture);
-    let (engine, dag_storage, approved_block) = truncated_restore(&fixture).await;
-
-    tokio::time::pause();
-
-    engine
-        .request_floor_cache(&approved_block, 0, i64::MAX)
-        .await
-        .unwrap();
-    assert!(
-        floor_cache_requests(&fixture) > 0,
-        "the first attempt asks the bootstrap"
-    );
-    assert!(
-        dag_storage.genesis_hash().unwrap().is_none(),
-        "a bootstrap that never answers teaches no genesis hash"
-    );
-
-    fixture.transport_layer.reset();
-    fixture
-        .transport_layer
-        .set_responses(|_peer, _protocol| Ok(()));
-    engine
-        .recover_from_restore_failure(CasperError::RuntimeError(
-            "simulated restore without a genesis hash".to_string(),
-        ))
-        .await
-        .expect("the first failure is recovered");
-
-    let retry = request_floor_cache_in_background(&engine, &approved_block);
-    wait_for_floor_cache_requests(&fixture, 1).await;
-    let genesis_hash = fixture.genesis.block_hash.clone();
-    respond_with_floor_cache(&engine, fixture.local.clone(), genesis_hash.clone()).await;
-    await_floor_cache_request(retry).await;
-
-    assert_eq!(
-        dag_storage.genesis_hash().unwrap(),
-        Some(genesis_hash),
-        "the retry learns the genesis hash from the recovered bootstrap"
-    );
-
-    InitializingSpec::after_each(&fixture);
-}
-
-/// The floor cache, and the genesis hash in it, is requested only from the
-/// bootstrap. A response from another peer must not reach the restore: the
-/// recorded hash is write-once and becomes this node's chain identity. This
-/// applies also to a response that arrives before the request.
-#[tokio::test]
-async fn a_floor_cache_response_from_a_peer_that_is_not_the_bootstrap_is_ignored() {
-    let fixture = TestFixture::new().await;
-    InitializingSpec::before_each(&fixture);
-    let (engine, dag_storage, approved_block) = truncated_restore(&fixture).await;
-    let forged = Bytes::from(vec![0x66; 32]);
-    let genesis_hash = fixture.genesis.block_hash.clone();
-
-    tokio::time::pause();
-
-    respond_with_floor_cache(&engine, stranger(), forged.clone()).await;
-    let request = request_floor_cache_in_background(&engine, &approved_block);
-    wait_for_floor_cache_requests(&fixture, 1).await;
-    respond_with_floor_cache(&engine, stranger(), forged).await;
-    respond_with_floor_cache(&engine, fixture.local.clone(), genesis_hash.clone()).await;
-    await_floor_cache_request(request).await;
-
-    assert_eq!(
-        dag_storage.genesis_hash().unwrap(),
-        Some(genesis_hash),
-        "only the bootstrap's answer sets the genesis hash"
-    );
-
-    InitializingSpec::after_each(&fixture);
-}
-
-/// A node that adopted its chain identity from the bootstrap does not record a
-/// shipped genesis hash that disagrees with it. The record is write-once, so a
-/// wrong one would cut the node off from its network until a resync.
-#[tokio::test]
-async fn a_shipped_genesis_hash_that_contradicts_the_adopted_identity_is_not_recorded() {
-    let fixture = TestFixture::new().await;
-    InitializingSpec::before_each(&fixture);
-    let (engine, dag_storage, approved_block) = truncated_restore(&fixture).await;
-    let genesis_hash = fixture.genesis.block_hash.clone();
-    fixture
-        .rp_conf_ask
-        .chain_id
-        .set_once(genesis_hash.clone())
-        .expect("the identity adopted from the bootstrap");
-
-    tokio::time::pause();
-
-    let request = request_floor_cache_in_background(&engine, &approved_block);
-    wait_for_floor_cache_requests(&fixture, 1).await;
-    respond_with_floor_cache(&engine, fixture.local.clone(), Bytes::from(vec![0x66; 32])).await;
-    wait_for_floor_cache_requests(&fixture, 2).await;
-    respond_with_floor_cache(&engine, fixture.local.clone(), genesis_hash.clone()).await;
-    await_floor_cache_request(request).await;
-
-    assert_eq!(
-        dag_storage.genesis_hash().unwrap(),
-        Some(genesis_hash),
-        "the contradicting hash is ignored and the agreeing one is recorded"
-    );
-
-    InitializingSpec::after_each(&fixture);
-}
-
 /// A restore that failed on this node's chain identity fails the same way on
 /// every retry, because the identity is write-once. Recovery gives up at once
 /// and does not start another full restore.
@@ -878,7 +633,7 @@ async fn a_restore_that_failed_on_the_chain_identity_is_not_retried() {
     let outcome = engine
         .recover_from_restore_failure(CasperError::CommError(CommError::WrongChainId(
             "local".to_string(),
-            "the shipped genesis hash conflicts with the adopted identity".to_string(),
+            "the downloaded genesis hash conflicts with the pinned identity".to_string(),
         )))
         .await;
 
@@ -997,7 +752,6 @@ fn signed_approved_block(fixture: &TestFixture) -> ApprovedBlock {
     );
     ApprovedBlock {
         candidate,
-        floor_seed: None,
         sigs: vec![Signature {
             public_key: fixture.validator_pk.bytes.clone(),
             algorithm: "secp256k1".to_string(),
@@ -1110,6 +864,69 @@ async fn an_approved_block_from_a_peer_that_is_not_the_bootstrap_is_refused() {
         1
     );
     InitializingSpec::after_each(&fixture);
+}
+
+/// Whether a node holding no chain of its own, pinned to `pin` (or to nothing),
+/// starts a restore from the bootstrap's approved block. A refused block
+/// returns at once; an accepted one waits for the state it then requests.
+async fn starts_a_restore(pin: impl Fn(&ApprovedBlock) -> Option<Bytes>) -> bool {
+    use casper::rust::engine::engine::Engine;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    if let Some(pin) = pin(&signed_approved_block(&fixture)) {
+        fixture.rp_conf_ask.chain_id.set_once(pin).expect("pin");
+    }
+    let dag_storage = BlockDagKeyValueStorage::new(&mut InMemoryStoreManager::new())
+        .await
+        .expect("empty DAG storage");
+    let the_init = Arc::new(|| {
+        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+    });
+    let initializing = create_initializing_engine_with_dag(
+        &fixture,
+        the_init,
+        Arc::new(EngineCell::init()),
+        dag_storage,
+    )
+    .await
+    .expect("Failed to create Initializing engine");
+    let returned = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        initializing.handle(
+            fixture.local.clone(),
+            CasperMessage::ApprovedBlock(signed_approved_block(&fixture)),
+        ),
+    )
+    .await
+    .is_ok();
+    InitializingSpec::after_each(&fixture);
+    !returned
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_joiner_restores_only_onto_the_chain_its_configuration_pins() {
+    assert!(
+        starts_a_restore(|approved| {
+            let block = &approved.candidate.block;
+            Some(if block.header.parents_hash_list.is_empty() {
+                block.block_hash.clone()
+            } else {
+                block.header.chain_id.clone()
+            })
+        })
+        .await,
+        "the pinned chain's approved block starts a restore"
+    );
+    assert!(
+        !starts_a_restore(|_| Some(Bytes::from(vec![0x02; 32]))).await,
+        "another chain's approved block is refused"
+    );
+    assert!(
+        !starts_a_restore(|_| None).await,
+        "a node that knows no genesis refuses every approved block"
+    );
 }
 
 async fn start_restore(
@@ -1277,11 +1094,14 @@ async fn store_items_from_a_peer_that_was_not_asked_are_ignored() {
     InitializingSpec::after_each(&fixture);
 }
 
+/// A restore anchored far above a genesis the answering peer has pruned.
+/// Returns whether the restore gave up on its missing genesis and asked for
+/// the approved state again.
 async fn run_restore_that_cites_pruned_genesis(
     fixture: &TestFixture,
     answer_from: comm::rust::peer_node::PeerNode,
     within: std::time::Duration,
-) -> (bool, bool) {
+) -> bool {
     use casper::rust::engine::engine::Engine;
     use models::casper::BlockRequestProto;
     use models::rust::block_implicits::get_random_block;
@@ -1291,9 +1111,14 @@ async fn run_restore_that_cites_pruned_genesis(
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
     let genesis_hash = Bytes::from(vec![0xab; 32]);
+    fixture
+        .rp_conf_ask
+        .chain_id
+        .set_once(genesis_hash.clone())
+        .expect("pin the genesis");
     let own = fixture.validator_id.public_key.bytes.clone();
     let template = |number: i64, parent: Bytes, justifications: Vec<Justification>| {
-        fixture.validator_id.sign_block(&get_random_block(
+        let mut block = get_random_block(
             Some(number),
             None,
             None,
@@ -1308,7 +1133,9 @@ async fn run_restore_that_cites_pruned_genesis(
             Some(vec![]),
             Some(fixture.casper_shard_conf.shard_name.clone()),
             None,
-        ))
+        );
+        block.header.chain_id = genesis_hash.clone();
+        fixture.validator_id.sign_block(&block)
     };
     let cites_genesis = template(9_999, Bytes::from(vec![0xcd; 32]), vec![Justification {
         validator: Bytes::from(vec![0x77; 65]),
@@ -1325,7 +1152,6 @@ async fn run_restore_that_cites_pruned_genesis(
             block: anchor.clone(),
             required_sigs: 0,
         },
-        floor_seed: None,
         sigs: vec![],
     };
     let honest = honest_store_items(fixture, &approved_block);
@@ -1364,9 +1190,21 @@ async fn run_restore_that_cites_pruned_genesis(
             .expect("StoreItemsMessage handling");
     }
 
-    let reached_floor_cache = tokio::time::timeout(within, async {
+    let asked_again = || {
+        fixture
+            .transport_layer
+            .get_all_requests()
+            .iter()
+            .filter(|request| {
+                matches!(&request.msg.message, Some(ProtocolMessage::Packet(packet))
+                    if packet.type_id == "ApprovedBlockRequest")
+            })
+            .count()
+            > 0
+    };
+    let restarted = tokio::time::timeout(within, async {
         let mut answered = 0;
-        while floor_cache_requests(fixture) == 0 {
+        while !asked_again() {
             let requests = fixture.transport_layer.get_all_requests();
             let seen = requests.len();
             for request in requests.iter().skip(answered) {
@@ -1404,47 +1242,24 @@ async fn run_restore_that_cites_pruned_genesis(
     })
     .await
     .is_ok();
-    let restarted = reached_floor_cache && {
-        respond_with_floor_cache(&engine, fixture.local.clone(), genesis_hash).await;
-        tokio::time::timeout(within, async {
-            while !fixture
-                .transport_layer
-                .get_all_requests()
-                .iter()
-                .any(|request| {
-                    matches!(&request.msg.message, Some(ProtocolMessage::Packet(packet))
-                        if packet.type_id == "ApprovedBlockRequest")
-                })
-            {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-        })
-        .await
-        .is_ok()
-    };
     restore.abort();
-    (reached_floor_cache, restarted)
+    restarted
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_restore_that_cites_pruned_genesis_fails_once_nobody_ships_the_block() {
+async fn a_restore_whose_genesis_is_pruned_fails_and_asks_again() {
     let mut fixture = TestFixture::new().await;
     fixture.casper_shard_conf.max_parent_depth = 25;
     InitializingSpec::before_each(&fixture);
     let bootstrap = fixture.local.clone();
-    let (reached_floor_cache, restarted) = run_restore_that_cites_pruned_genesis(
-        &fixture,
-        bootstrap,
-        std::time::Duration::from_secs(60),
-    )
-    .await;
     assert!(
-        reached_floor_cache,
-        "a pruned genesis must not hold the block download"
-    );
-    assert!(
-        restarted,
-        "a restore without the cited genesis must fail and ask for the approved state again"
+        run_restore_that_cites_pruned_genesis(
+            &fixture,
+            bootstrap,
+            std::time::Duration::from_secs(60)
+        )
+        .await,
+        "a restore without the genesis block must fail and ask for the approved state again"
     );
     InitializingSpec::after_each(&fixture);
 }
@@ -1454,14 +1269,13 @@ async fn a_pruned_answer_from_a_peer_that_is_not_the_bootstrap_is_ignored() {
     let mut fixture = TestFixture::new().await;
     fixture.casper_shard_conf.max_parent_depth = 25;
     InitializingSpec::before_each(&fixture);
-    let (reached_floor_cache, _) = run_restore_that_cites_pruned_genesis(
-        &fixture,
-        stranger(),
-        std::time::Duration::from_secs(20),
-    )
-    .await;
     assert!(
-        !reached_floor_cache,
+        !run_restore_that_cites_pruned_genesis(
+            &fixture,
+            stranger(),
+            std::time::Duration::from_secs(20)
+        )
+        .await,
         "a stranger must not end the wait for a block"
     );
     InitializingSpec::after_each(&fixture);

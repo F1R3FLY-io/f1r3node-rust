@@ -798,10 +798,18 @@ pub async fn stream<'a, T: BlockRequesterOps>(
         set
     };
 
+    // Genesis is always fetched, by the hash every block names as its chain:
+    // it carries the first committee and the placeholder a newly bonded
+    // validator's slot names. It fills no slot, so it never lowers the window.
+    let mut latest: HashSet<BlockHash> = latest_messages.keys().cloned().collect();
+    if !block.header.chain_id.is_empty() {
+        latest.insert(block.header.chain_id.clone());
+    }
+
     // Requester state, fill with validators for required latest messages
     let st = Arc::new(Mutex::new(ST::new(
         initial_hashes,
-        Some(latest_messages.keys().cloned().collect()),
+        Some(latest),
         Some(initial_minimum_height),
     )));
 
@@ -1566,7 +1574,6 @@ mod window_tests {
                 },
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: vec![],
         };
         let mut ops = ProgressBlockOps::default();

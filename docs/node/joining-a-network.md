@@ -19,7 +19,7 @@ imported.
 | `--discovery-port` | Discovery port to listen on (default 40404) |
 | `--allow-private-addresses` | Required when peers advertise private or container addresses — a LAN, a Docker network, or a tunnel |
 | `--no-upnp` | Skip UPnP port mapping; use when you have mapped ports yourself |
-| `casper.genesis-block-hash` (config) | The shard's genesis block hash, from a shard member's `GET /api/status` `chainId`. Pins the joiner to that chain from startup |
+| `casper.genesis-block-hash` (config) | **Required.** The shard's genesis block hash, from a shard member's `GET /api/status` `chainId`. Pins the joiner to that chain from startup; a joiner without it refuses every starting block |
 
 The bootstrap address is an `rnode://` URL:
 
@@ -40,6 +40,12 @@ The bootstrap is the trust root of a joiner. The joiner accepts its starting
 block only from the node that `--bootstrap` names, over a connection whose TLS
 certificate proves that node id. It refuses a starting block from any other
 peer.
+
+The joiner accepts only a starting block on the chain its
+`casper.genesis-block-hash` pins, and downloads the genesis block by that
+hash. Each block it downloads commits its own finalized floor, which every
+validator checked, so the joiner takes its finality from the blocks
+themselves.
 
 The joiner does not check the starting block against the shard's validators.
 The block carries no validator signatures. The joiner checks the blocks below

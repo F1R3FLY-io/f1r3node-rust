@@ -78,6 +78,7 @@ async fn joiner_retries_a_pruned_checkpoint_and_completes_state_sync() {
     stale_checkpoint.block.body.state.block_number = 1;
     stale_checkpoint.block.body.state.post_state_hash = Bytes::from_static(&[0xA7; 32]);
     stale_checkpoint.block.header.parents_hash_list = vec![bootstrap.genesis.block_hash.clone()];
+    stale_checkpoint.block.header.chain_id = bootstrap.genesis.block_hash.clone();
     stale_checkpoint.block = bootstrap.validator_id.sign_block(&stale_checkpoint.block);
     let stale_root =
         Blake2b256Hash::from_bytes_prost(&stale_checkpoint.block.body.state.post_state_hash);
@@ -143,7 +144,6 @@ async fn joiner_retries_a_pruned_checkpoint_and_completes_state_sync() {
         .handle_approved_block_request(joiner_peer.clone(), ApprovedBlock {
             candidate: stale_checkpoint,
             sigs: Vec::new(),
-            floor_seed: None,
         })
         .await
         .unwrap();

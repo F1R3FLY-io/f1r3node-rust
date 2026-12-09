@@ -4,10 +4,9 @@ use prost::Message;
 
 use crate::casper::{
     ApprovedBlockProto, ApprovedBlockRequestProto, BlockApprovalProto, BlockHashMessageProto,
-    BlockMessageProto, BlockPrunedResponseProto, BlockRequestProto, FloorCacheRequestProto,
-    FloorCacheResponseProto, ForkChoiceTipRequestProto, GetSnapshotChunkRequestProto,
-    GetWalPayloadRequestProto, HasBlockProto, HasBlockRequestProto, HasSnapshotProto,
-    HasSnapshotRequestProto, HasWalPayloadProto, HasWalPayloadRequestProto,
+    BlockMessageProto, BlockPrunedResponseProto, BlockRequestProto, ForkChoiceTipRequestProto,
+    GetSnapshotChunkRequestProto, GetWalPayloadRequestProto, HasBlockProto, HasBlockRequestProto,
+    HasSnapshotProto, HasSnapshotRequestProto, HasWalPayloadProto, HasWalPayloadRequestProto,
     NoApprovedBlockAvailableProto, SnapshotChunkResponseProto, StoreItemsMessageProto,
     StoreItemsMessageRequestProto, StoreItemsPrunedResponseProto, UnapprovedBlockProto,
     WalPayloadResponseProto,
@@ -84,8 +83,6 @@ impl_packet!(
         "StoreItemsPrunedResponse",
         Push
     ),
-    (FloorCacheRequestProto, "FloorCacheRequest", Pull),
-    (FloorCacheResponseProto, "FloorCacheResponse", Push),
     (
         GetSnapshotChunkRequestProto,
         "GetSnapshotChunkRequest",

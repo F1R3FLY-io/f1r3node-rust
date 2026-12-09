@@ -70,7 +70,6 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
                 required_sigs: 0,
             },
             sigs: Vec::new(),
-            floor_seed: None,
         },
         Arc::new(|| Box::pin(async { Ok(()) })),
         false,
@@ -242,9 +241,7 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
             assert!(
                 matches!(
                     request,
-                    CasperMessage::BlockRequest(_)
-                        | CasperMessage::StoreItemsMessageRequest(_)
-                        | CasperMessage::FloorCacheRequest(_)
+                    CasperMessage::BlockRequest(_) | CasperMessage::StoreItemsMessageRequest(_)
                 ),
                 "unexpected request during restore: {request:?}"
             );

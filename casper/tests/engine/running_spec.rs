@@ -285,7 +285,6 @@ mod tests {
                     block: genesis_block,
                     required_sigs: 0,
                 },
-                floor_seed: None,
                 sigs: Vec::new(),
             };
 
@@ -408,7 +407,6 @@ mod tests {
                 block: fixture.genesis.clone(),
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: Vec::new(),
         };
 
@@ -499,7 +497,6 @@ mod tests {
                 block: fixture.genesis.clone(),
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: Vec::new(),
         };
 
@@ -769,55 +766,6 @@ mod tests {
             fixture.transport_layer.request_count(),
             0,
             "neither message produces an outbound request"
-        );
-    }
-
-    #[tokio::test]
-    async fn floor_cache_request_over_the_cap_is_ignored() {
-        let fixture = TestFixture::new().await;
-        let hashes: Vec<BlockHash> = (0..4_097u32)
-            .map(|i| Bytes::from(format!("floor-cache-flood-{i}").into_bytes()))
-            .collect();
-
-        fixture
-            .engine
-            .handle(
-                fixture.local.clone(),
-                CasperMessage::FloorCacheRequest(
-                    models::rust::casper::protocol::casper_message::FloorCacheRequest { hashes },
-                ),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(
-            fixture.transport_layer.request_count(),
-            0,
-            "an over-cap request must not become a scan or a response"
-        );
-    }
-
-    #[tokio::test]
-    async fn floor_cache_request_answers_with_only_fully_cached_entries() {
-        let fixture = TestFixture::new().await;
-
-        fixture
-            .engine
-            .handle(
-                fixture.local.clone(),
-                CasperMessage::FloorCacheRequest(
-                    models::rust::casper::protocol::casper_message::FloorCacheRequest {
-                        hashes: vec![Bytes::from_static(b"floor-cache-uncached-hash")],
-                    },
-                ),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(
-            fixture.transport_layer.request_count(),
-            1,
-            "a within-cap request is answered even when no entry is cached"
         );
     }
 

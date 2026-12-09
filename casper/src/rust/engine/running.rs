@@ -15,14 +15,13 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
     self, ApprovedBlock, ApprovedBlockCandidate, BlockPrunedResponse, BlockRequest, CasperMessage,
-    FinalizedFloor, HasBlock, HasBlockRequest, StoreItemsPrunedResponse,
+    HasBlock, HasBlockRequest, StoreItemsPrunedResponse,
 };
 use models::rust::casper::protocol::packet_type_tag::encoded_block_message_packet;
 use rspace_plus_plus::rspace::errors::RadixTreeError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
 use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporterInstance;
-use shared::rust::store::key_value_store::MissingBlockContext;
 use tokio::sync::mpsc;
 
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
@@ -43,13 +42,11 @@ use crate::rust::engine::wal_payload_wire::{
     handle_get_wal_payload_request, handle_has_wal_payload_request,
 };
 use crate::rust::errors::CasperError;
-use crate::rust::finality::floor::floor_of_block;
 use crate::rust::metrics_constants::{
     BLOCK_HASH_RECEIVED_METRIC, BLOCK_INGEST_LANE_DROPS_METRIC, BLOCK_INGEST_METRICS_SOURCE,
     BLOCK_INGEST_PEER_REPUTATION_DROPPED_MESSAGES_METRIC, BLOCK_REQUEST_RECEIVED_METRIC,
     RUNNING_METRICS_SOURCE,
 };
-use crate::rust::safety::clique_oracle::FtThreshold;
 use crate::rust::util::rspace_history_horizon::{
     compute_forward_horizon_roots_cached, StateRootsCache,
 };
@@ -402,16 +399,11 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                         required_sigs: 0,
                     },
                     sigs: vec![],
-                    // Filled in below, and only for a trimmed response.
-                    floor_seed: None,
                 };
 
                 let approved_block = if abr.trim_state {
                     // If Last Finalized State is requested return Last Finalized block as Approved block
-                    ApprovedBlock {
-                        floor_seed: self.floor_seed_for(&last_finalized_block_hash).await,
-                        ..last_approved_block
-                    }
+                    last_approved_block
                 } else {
                     // Respond with approved block that this node is started from.
                     // The very first one is genesis, but this node still might start from later block,
@@ -519,9 +511,6 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                     }
                 }
                 Ok(())
-            }
-            CasperMessage::FloorCacheRequest(req) => {
-                self.handle_floor_cache_request(peer, req.hashes).await
             }
             // Phase 7b-1 snapshot chunk-fetch dispatch.  Only routed
             // if a `SnapshotChunkContext` has been installed (via
@@ -672,77 +661,6 @@ pub struct Running<T: TransportLayer + Send + Sync> {
 }
 
 impl<T: TransportLayer + Send + Sync> Running<T> {
-    /// The floor and frontier of the block we are about to hand over as a sync
-    /// anchor.
-    ///
-    /// A trimmed response gives the requester nothing below the anchor, and
-    /// `floor(B)` is defined by recursion through B's parents — so the
-    /// requester cannot derive the anchor's own floor no matter how it tries.
-    /// We can: the anchor is our last finalized block and its floor is either
-    /// cached or derivable from history we still hold.
-    ///
-    /// Returns `None` rather than failing the request. A seedless anchor leaves
-    /// the requester deferring — visibly, and without accusing anyone — which is
-    /// strictly better than refusing to serve it at all. Genesis reaches here
-    /// with no frontier (it is its own floor, cached without one) and needs no
-    /// seed: a genesis anchor is not trimmed.
-    async fn floor_seed_for(&self, anchor: &BlockHash) -> Option<FinalizedFloor> {
-        let seed: Result<Option<FinalizedFloor>, CasperError> = async {
-            let dag = self.casper.block_dag().await?;
-            let ftt = FtThreshold::from_ppm(
-                self.casper
-                    .casper_shard_conf()
-                    .fault_tolerance_threshold_ppm,
-            );
-            // Populates BOTH caches from one derivation, so the frontier read
-            // below cannot miss for any block that has parents.
-            let floor = floor_of_block(&dag, self.casper.block_store(), anchor, ftt).await?;
-            let Some(frontier_hash) = dag.get_cached_frontier(anchor)? else {
-                return Ok(None);
-            };
-            let frontier_number = dag
-                .lookup(&frontier_hash)?
-                .map(|meta| meta.block_number)
-                .ok_or_else(|| {
-                    CasperError::BlockNotHeld(
-                        frontier_hash.clone(),
-                        MissingBlockContext::new("floor-seed frontier lookup"),
-                    )
-                })?;
-            Ok(Some(FinalizedFloor {
-                floor_hash: floor.hash,
-                floor_number: floor.block_number,
-                frontier_hash,
-                frontier_number,
-            }))
-        }
-        .await;
-
-        match seed {
-            Ok(Some(seed)) => {
-                tracing::info!(
-                    anchor = %PrettyPrinter::build_string_bytes(anchor),
-                    floor = %PrettyPrinter::build_string_bytes(&seed.floor_hash),
-                    floor_number = seed.floor_number,
-                    frontier = %PrettyPrinter::build_string_bytes(&seed.frontier_hash),
-                    frontier_number = seed.frontier_number,
-                    "Serving trimmed approved block with a finalized-floor seed"
-                );
-                Some(seed)
-            }
-            Ok(None) => None,
-            Err(e) => {
-                tracing::warn!(
-                    anchor = %PrettyPrinter::build_string_bytes(anchor),
-                    error = %e,
-                    "Could not derive a floor seed for the trimmed approved block; the \
-                     requester will not be able to derive finality above it"
-                );
-                None
-            }
-        }
-    }
-
     pub fn new(
         ingest: IngestHandle,
         casper: Arc<dyn MultiParentCasper + Send + Sync>,
@@ -996,64 +914,6 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             .stream_message_to_peer(&self.conf, &peer, Arc::new(approved_block.to_proto()))
             .await?;
         tracing::info!("ApprovedBlock sent to {}", peer);
-        Ok(())
-    }
-
-    /// Serve cached finalized-floor values for the requested blocks.
-    ///
-    /// The values are pure functions of the named blocks, computed when this
-    /// node validated them. Entries this node does not have BOTH values for
-    /// are omitted — the requester derives those locally from its neighbours.
-    /// Capped so a hostile request cannot turn this into a scan.
-    async fn handle_floor_cache_request(
-        &self,
-        peer: PeerNode,
-        hashes: Vec<BlockHash>,
-    ) -> Result<(), CasperError> {
-        const FLOOR_CACHE_REQUEST_CAP: usize = 4_096;
-        if hashes.len() > FLOOR_CACHE_REQUEST_CAP {
-            tracing::warn!(
-                requested = hashes.len(),
-                cap = FLOOR_CACHE_REQUEST_CAP,
-                %peer,
-                "FloorCacheRequest over cap; ignoring"
-            );
-            return Ok(());
-        }
-        let dag = self.casper.block_dag().await?;
-        let mut entries = Vec::new();
-        for hash in hashes {
-            let (Some(floor), Some(frontier)) = (
-                dag.get_cached_floor(&hash)?,
-                dag.get_cached_frontier(&hash)?,
-            ) else {
-                continue;
-            };
-            entries.push(casper_message::FloorCacheEntry {
-                block_hash: hash,
-                floor_hash: floor,
-                frontier_hash: frontier,
-            });
-        }
-        tracing::info!(
-            entries = entries.len(),
-            %peer,
-            "Serving finalized-floor cache entries"
-        );
-        let genesis_hash = self.casper.genesis_block_hash()?.unwrap_or_default();
-        let genesis_block = if genesis_hash.is_empty() {
-            None
-        } else {
-            self.casper.block_store().get(&genesis_hash)?
-        };
-        let resp = casper_message::FloorCacheResponse {
-            entries,
-            genesis_hash,
-            genesis_block,
-        };
-        self.transport
-            .stream_message_to_peer(&self.conf, &peer, Arc::new(resp.to_proto()))
-            .await?;
         Ok(())
     }
 

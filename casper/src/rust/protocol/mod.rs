@@ -4,10 +4,9 @@
 use comm::rust::rp::protocol_helper;
 use models::casper::{
     ApprovedBlockProto, ApprovedBlockRequestProto, BlockApprovalProto, BlockHashMessageProto,
-    BlockMessageProto, BlockPrunedResponseProto, BlockRequestProto, FloorCacheRequestProto,
-    FloorCacheResponseProto, ForkChoiceTipRequestProto, GetSnapshotChunkRequestProto,
-    GetWalPayloadRequestProto, HasBlockProto, HasBlockRequestProto, HasSnapshotProto,
-    HasSnapshotRequestProto, HasWalPayloadProto, HasWalPayloadRequestProto,
+    BlockMessageProto, BlockPrunedResponseProto, BlockRequestProto, ForkChoiceTipRequestProto,
+    GetSnapshotChunkRequestProto, GetWalPayloadRequestProto, HasBlockProto, HasBlockRequestProto,
+    HasSnapshotProto, HasSnapshotRequestProto, HasWalPayloadProto, HasWalPayloadRequestProto,
     NoApprovedBlockAvailableProto, SnapshotChunkResponseProto, StoreItemsMessageProto,
     StoreItemsMessageRequestProto, StoreItemsPrunedResponseProto, UnapprovedBlockProto,
     WalPayloadResponseProto,
@@ -76,8 +75,6 @@ pub enum CasperMessageProto {
     StoreItemsMessageRequest(StoreItemsMessageRequestProto),
     StoreItemsMessage(StoreItemsMessageProto),
     StoreItemsPrunedResponse(StoreItemsPrunedResponseProto),
-    FloorCacheRequest(FloorCacheRequestProto),
-    FloorCacheResponse(FloorCacheResponseProto),
     // Snapshot chunk-fetch (Wave 3, Phase 7b-1).
     GetSnapshotChunkRequest(GetSnapshotChunkRequestProto),
     SnapshotChunkResponse(SnapshotChunkResponseProto),
@@ -113,10 +110,6 @@ pub fn to_casper_message_proto(packet: &Packet) -> PacketParseResult<CasperMessa
         "StoreItemsMessageRequest" => convert_store_items_message_request(packet),
         "StoreItemsMessage" => convert_store_items_message(packet),
         "StoreItemsPrunedResponse" => convert_store_items_pruned_response(packet),
-        "FloorCacheRequest" => parse_packet::<FloorCacheRequestProto>(packet)
-            .map(CasperMessageProto::FloorCacheRequest),
-        "FloorCacheResponse" => parse_packet::<FloorCacheResponseProto>(packet)
-            .map(CasperMessageProto::FloorCacheResponse),
         "GetSnapshotChunkRequest" => parse_packet::<GetSnapshotChunkRequestProto>(packet)
             .map(CasperMessageProto::GetSnapshotChunkRequest),
         "SnapshotChunkResponse" => parse_packet::<SnapshotChunkResponseProto>(packet)
@@ -174,12 +167,6 @@ pub fn casper_message_from_proto(proto: CasperMessageProto) -> Result<CasperMess
         }
         CasperMessageProto::StoreItemsPrunedResponse(proto) => {
             CasperMessage::from_store_items_pruned_response(proto)
-        }
-        CasperMessageProto::FloorCacheRequest(proto) => {
-            Ok(CasperMessage::from_floor_cache_request(proto))
-        }
-        CasperMessageProto::FloorCacheResponse(proto) => {
-            Ok(CasperMessage::from_floor_cache_response(proto))
         }
         CasperMessageProto::GetSnapshotChunkRequest(proto) => {
             Ok(CasperMessage::from_get_snapshot_chunk_request(proto))

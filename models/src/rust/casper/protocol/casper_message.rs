@@ -39,8 +39,6 @@ pub enum CasperMessage {
     StoreItemsMessageRequest(StoreItemsMessageRequest),
     StoreItemsMessage(StoreItemsMessage),
     StoreItemsPrunedResponse(StoreItemsPrunedResponse),
-    FloorCacheRequest(FloorCacheRequest),
-    FloorCacheResponse(FloorCacheResponse),
     // Snapshot chunk-fetch (Wave 3, Phase 7b-1).
     GetSnapshotChunkRequest(GetSnapshotChunkRequest),
     SnapshotChunkResponse(SnapshotChunkResponse),
@@ -140,14 +138,6 @@ impl CasperMessage {
         Ok(CasperMessage::StoreItemsPrunedResponse(
             StoreItemsPrunedResponse::from_proto(proto)?,
         ))
-    }
-
-    pub fn from_floor_cache_request(proto: FloorCacheRequestProto) -> Self {
-        CasperMessage::FloorCacheRequest(FloorCacheRequest::from_proto(proto))
-    }
-
-    pub fn from_floor_cache_response(proto: FloorCacheResponseProto) -> Self {
-        CasperMessage::FloorCacheResponse(FloorCacheResponse::from_proto(proto))
     }
 
     pub fn from_get_snapshot_chunk_request(proto: GetSnapshotChunkRequestProto) -> Self {
@@ -617,82 +607,6 @@ impl BlockApproval {
     }
 }
 
-/// Ask a peer for its cached finalized-floor values for the named blocks.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FloorCacheRequest {
-    pub hashes: Vec<ByteString>,
-}
-
-impl FloorCacheRequest {
-    pub fn from_proto(proto: FloorCacheRequestProto) -> Self {
-        Self {
-            hashes: proto.hashes,
-        }
-    }
-
-    pub fn to_proto(self) -> FloorCacheRequestProto {
-        FloorCacheRequestProto {
-            hashes: self.hashes,
-        }
-    }
-}
-
-/// One block's cached floor and frontier, as the responder derived them when
-/// it validated the block.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FloorCacheEntry {
-    pub block_hash: ByteString,
-    pub floor_hash: ByteString,
-    pub frontier_hash: ByteString,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct FloorCacheResponse {
-    pub entries: Vec<FloorCacheEntry>,
-    /// The shard's genesis block hash; empty when the responder does not
-    /// hold it.
-    pub genesis_hash: ByteString,
-    /// The genesis block itself; absent when the responder does not hold
-    /// it. Verified against `genesis_hash` by the receiver before storing.
-    pub genesis_block: Option<BlockMessage>,
-}
-
-impl FloorCacheResponse {
-    pub fn from_proto(proto: FloorCacheResponseProto) -> Self {
-        Self {
-            entries: proto
-                .entries
-                .into_iter()
-                .map(|entry| FloorCacheEntry {
-                    block_hash: entry.block_hash,
-                    floor_hash: entry.floor_hash,
-                    frontier_hash: entry.frontier_hash,
-                })
-                .collect(),
-            genesis_hash: proto.genesis_hash,
-            genesis_block: proto
-                .genesis_block
-                .and_then(|block| BlockMessage::from_proto(block).ok()),
-        }
-    }
-
-    pub fn to_proto(self) -> FloorCacheResponseProto {
-        FloorCacheResponseProto {
-            entries: self
-                .entries
-                .into_iter()
-                .map(|entry| FloorCacheEntryProto {
-                    block_hash: entry.block_hash,
-                    floor_hash: entry.floor_hash,
-                    frontier_hash: entry.frontier_hash,
-                })
-                .collect(),
-            genesis_hash: self.genesis_hash,
-            genesis_block: self.genesis_block.map(|block| block.to_proto()),
-        }
-    }
-}
-
 /// A block's finalized floor and its own frontier, which the block commits
 /// and every validator re-derives.
 ///
@@ -730,9 +644,6 @@ impl FinalizedFloor {
 pub struct ApprovedBlock {
     pub candidate: ApprovedBlockCandidate,
     pub sigs: Vec<Signature>,
-    /// Absent from peers that predate the seed, and from the non-trim response
-    /// (a node syncing from genesis derives its own floors).
-    pub floor_seed: Option<FinalizedFloor>,
 }
 
 impl ApprovedBlock {
@@ -744,7 +655,6 @@ impl ApprovedBlock {
                     .ok_or_else(|| "Missing candidate field".to_string())?,
             )?,
             sigs: proto.sigs,
-            floor_seed: proto.floor_seed.map(FinalizedFloor::from_proto),
         })
     }
 
@@ -752,7 +662,6 @@ impl ApprovedBlock {
         ApprovedBlockProto {
             candidate: Some(self.candidate.to_proto()),
             sigs: self.sigs,
-            floor_seed: self.floor_seed.map(FinalizedFloor::to_proto),
         }
     }
 }
@@ -2210,139 +2119,6 @@ impl StoreItemsPrunedResponse {
 }
 
 #[cfg(test)]
-mod approved_block_tests {
-    use prost::bytes::Bytes;
-
-    use super::*;
-
-    fn candidate() -> ApprovedBlockCandidate {
-        ApprovedBlockCandidate {
-            block: BlockMessage {
-                block_hash: Bytes::from_static(b"anchor"),
-                header: Header {
-                    parents_hash_list: vec![],
-                    timestamp: 0,
-                    version: 0,
-                    extra_bytes: Bytes::new(),
-                    chain_id: Bytes::new(),
-                },
-                body: Body {
-                    state: F1r3flyState {
-                        pre_state_hash: Bytes::new(),
-                        post_state_hash: Bytes::new(),
-                        bonds: vec![],
-                        block_number: 87,
-                        floor: None,
-                    },
-                    deploys: vec![],
-                    rejected_deploys: vec![],
-                    system_deploys: vec![],
-                    extra_bytes: Bytes::new(),
-                    applied_from_scope: vec![],
-                    merge_base: Bytes::new(),
-                    statements: vec![],
-                },
-                justifications: vec![],
-                sender: Bytes::new(),
-                seq_num: 0,
-                sig: Bytes::new(),
-                sig_algorithm: String::new(),
-                shard_id: "root".to_string(),
-                extra_bytes: Bytes::new(),
-            },
-            required_sigs: 0,
-        }
-    }
-
-    /// The finalized-floor cache travels with the LFS window. A restored node
-    /// cannot derive floors for blocks below its anchor — the derivation
-    /// recurses through history it deliberately does not keep — and without
-    /// them every sibling-branch validation crawls gap-by-gap toward genesis.
-    /// The responder computed these values when it validated the blocks; the
-    /// numbers are hashes only, a few KB for a window whose size is constant
-    /// in chain height.
-    #[test]
-    fn the_floor_cache_survives_the_wire() {
-        let entry = FloorCacheEntry {
-            block_hash: Bytes::from_static(b"window-block"),
-            floor_hash: Bytes::from_static(b"its-floor"),
-            frontier_hash: Bytes::from_static(b"its-frontier"),
-        };
-        let request = FloorCacheRequest {
-            hashes: vec![Bytes::from_static(b"window-block")],
-        };
-        let response = FloorCacheResponse {
-            entries: vec![entry],
-            genesis_hash: Bytes::from_static(b"the-genesis"),
-            genesis_block: Some(crate::rust::block_implicits::get_random_block_default()),
-        };
-
-        assert_eq!(
-            FloorCacheRequest::from_proto(request.clone().to_proto()),
-            request,
-            "the requested hash set must survive the wire"
-        );
-        assert_eq!(
-            FloorCacheResponse::from_proto(response.clone().to_proto()),
-            response,
-            "every entry must survive intact: the receiver writes these into the \
-             same caches its own validation would have filled"
-        );
-    }
-
-    /// The seed rides on the ApprovedBlock, never inside its candidate: the
-    /// candidate's serialized bytes are what the genesis ceremony signs and
-    /// what `Validate::approved_block` re-derives to verify, so a field added
-    /// there would put unsigned peer-supplied data inside the signed envelope
-    /// and make two ceremony participants disagree on the digest.
-    #[test]
-    fn the_floor_seed_survives_the_wire_and_the_candidate_digest_does_not_move() {
-        let seed = FinalizedFloor {
-            floor_hash: Bytes::from_static(b"floor"),
-            floor_number: 37,
-            frontier_hash: Bytes::from_static(b"frontier"),
-            frontier_number: 41,
-        };
-        let seeded = ApprovedBlock {
-            candidate: candidate(),
-            sigs: vec![],
-            floor_seed: Some(seed.clone()),
-        };
-        let bare = ApprovedBlock {
-            candidate: candidate(),
-            sigs: vec![],
-            floor_seed: None,
-        };
-
-        assert_eq!(
-            ApprovedBlock::from_proto(seeded.clone().to_proto()).expect("round trip"),
-            seeded,
-            "the seed must survive the wire intact: the receiver sizes its download \
-             window from these numbers before it requests a single block"
-        );
-        assert_eq!(
-            ApprovedBlock::from_proto(bare.clone().to_proto()).expect("round trip"),
-            bare,
-            "a peer that sends no seed must decode as no seed, not as a zero floor"
-        );
-
-        assert_eq!(
-            seeded
-                .to_proto()
-                .candidate
-                .expect("candidate")
-                .encode_to_vec(),
-            bare.to_proto()
-                .candidate
-                .expect("candidate")
-                .encode_to_vec(),
-            "seeding must not shift one byte of the candidate: those bytes are the \
-             ceremony's signed payload"
-        );
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use proptest::strategy::{Strategy, ValueTree};
     use proptest::test_runner::TestRunner;
@@ -3090,14 +2866,6 @@ mod tests {
         assert_eq!(
             CasperMessage::from_block_message(block.to_proto()).unwrap(),
             CasperMessage::BlockMessage(block)
-        );
-
-        let request = FloorCacheRequest {
-            hashes: vec![hash.clone()],
-        };
-        assert_eq!(
-            CasperMessage::from_floor_cache_request(request.clone().to_proto()),
-            CasperMessage::FloorCacheRequest(request)
         );
     }
 
