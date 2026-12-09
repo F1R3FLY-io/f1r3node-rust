@@ -69,15 +69,3 @@ versions = ["2.4.0"]
 owner = "@F1R3FLY-io/ci-maintainers"
 review-by = 2026-12-31
 
-[yanked."serde@1.0.229"]
-owner = "@F1R3FLY-io/ci-maintainers"
-review-by = 2026-12-31
-
-[yanked."serde_core@1.0.229"]
-owner = "@F1R3FLY-io/ci-maintainers"
-review-by = 2026-12-31
-
-[yanked."serde_derive@1.0.229"]
-owner = "@F1R3FLY-io/ci-maintainers"
-review-by = 2026-12-31
-
