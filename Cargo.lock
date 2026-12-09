@@ -5809,6 +5809,7 @@ name = "runtime"
 version = "0.1.0"
 dependencies = [
  "indexmap 2.14.0",
+ "mettail-grammar-core",
  "mettail-semantic-key",
  "moniker",
  "num-bigint",
