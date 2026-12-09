@@ -143,7 +143,7 @@ async fn a_deploy_is_released_and_follows_the_node_to_its_verdict() {
     let queue = Queue::start(&url, dir.path()).await;
 
     let deploy = deploy(5, "root", 1);
-    let sig = queue.handle.intake(deploy.clone()).await.unwrap();
+    let sig = queue.handle.intake(deploy.clone(), None).await.unwrap();
     assert_eq!(sig, deploy.sig.to_vec());
     eventually("the node receives the deploy", || async {
         node.received().len() == 1
@@ -195,7 +195,7 @@ async fn release_keeps_the_validators_pool_at_what_its_next_block_takes() {
     for number in 0..12 {
         queue
             .handle
-            .intake(numbered_deploy(10, number))
+            .intake(numbered_deploy(10, number), None)
             .await
             .unwrap();
     }
@@ -287,7 +287,11 @@ async fn a_refusal_names_the_validator_or_the_shard() {
     let dir = tempfile::tempdir().unwrap();
     let queue = Queue::start(&url, dir.path()).await;
 
-    let pooled = queue.handle.intake(numbered_deploy(10, 0)).await.unwrap();
+    let pooled = queue
+        .handle
+        .intake(numbered_deploy(10, 0), None)
+        .await
+        .unwrap();
     eventually("the deploy is released", || async {
         node.received().len() == 1
     })
@@ -299,7 +303,7 @@ async fn a_refusal_names_the_validator_or_the_shard() {
     node.emit(block_created(12, 0, true, true, &[]));
     node.emit(block_added(12, VALIDATOR, &[]));
     reaches_tip(&queue, 12).await;
-    let refusal = queue.handle.intake(numbered_deploy(12, 1)).await;
+    let refusal = queue.handle.intake(numbered_deploy(12, 1), None).await;
     assert!(
         matches!(
             refusal,
@@ -328,7 +332,7 @@ async fn a_refusal_names_the_validator_or_the_shard() {
     advance(&node, 13, 41);
     reaches_tip(&queue, 41).await;
     assert!(matches!(
-        queue.handle.intake(numbered_deploy(41, 2)).await,
+        queue.handle.intake(numbered_deploy(41, 2), None).await,
         Err(IntakeError::QueueFull {
             cause: Congestion::ValidatorIdle,
             ..
@@ -358,7 +362,7 @@ async fn finality_past_the_citable_depth_holds_release_and_intake_until_it_catch
     for number in 0..3 {
         queue
             .handle
-            .intake(numbered_deploy(10, number))
+            .intake(numbered_deploy(10, number), None)
             .await
             .unwrap();
     }
@@ -381,7 +385,7 @@ async fn finality_past_the_citable_depth_holds_release_and_intake_until_it_catch
     assert_eq!(snapshot.finality_hold, Some(FinalityHold { lag: 28 }));
     assert!(!snapshot.release_open);
     assert_eq!(snapshot.ready, 2);
-    let refusal = queue.handle.intake(numbered_deploy(37, 3)).await;
+    let refusal = queue.handle.intake(numbered_deploy(37, 3), None).await;
     assert!(refused_for_the_shard(&refusal), "{:?}", refusal);
 
     // Finality comes back within the depth: release and intake resume.
@@ -391,7 +395,11 @@ async fn finality_past_the_citable_depth_holds_release_and_intake_until_it_catch
     })
     .await;
     assert_eq!(queue.handle.snapshot().await.unwrap().finality_hold, None);
-    queue.handle.intake(numbered_deploy(37, 4)).await.unwrap();
+    queue
+        .handle
+        .intake(numbered_deploy(37, 4), None)
+        .await
+        .unwrap();
     queue.stop();
 }
 
@@ -408,7 +416,11 @@ async fn a_burst_of_heights_at_start_with_finality_within_the_depth_does_not_hol
     }
     reaches_tip(&queue, 10).await;
     tokio::time::sleep(Duration::from_millis(2100)).await;
-    queue.handle.intake(numbered_deploy(10, 0)).await.unwrap();
+    queue
+        .handle
+        .intake(numbered_deploy(10, 0), None)
+        .await
+        .unwrap();
     assert_eq!(queue.handle.snapshot().await.unwrap().finality_hold, None);
     queue.stop();
 }
@@ -421,32 +433,36 @@ async fn refusals_follow_the_node_rules() {
     let queue = Queue::start(&url, dir.path()).await;
 
     assert!(matches!(
-        queue.handle.intake(deploy(90, "other", 3)).await,
+        queue.handle.intake(deploy(90, "other", 3), None).await,
         Err(IntakeError::IllegalArgument(_))
     ));
     assert!(matches!(
-        queue.handle.intake(deploy_with_phlo_limit(90, "root", 5, 20_000_001)).await,
+        queue.handle.intake(deploy_with_phlo_limit(90, "root", 5, 20_000_001), None).await,
         Err(IntakeError::IllegalArgument(message)) if message.contains("maximum limit 20000000")
     ));
     queue
         .handle
-        .intake(deploy_with_phlo_limit(90, "root", 6, 20_000_000))
+        .intake(deploy_with_phlo_limit(90, "root", 6, 20_000_000), None)
         .await
         .unwrap();
     assert!(matches!(
-        queue.handle.intake(deploy(50, "root", 4)).await,
+        queue.handle.intake(deploy(50, "root", 4), None).await,
         Err(IntakeError::DeployExpired(_))
     ));
     // Next block 101 plus the 25-height citable depth.
     assert!(matches!(
-        queue.handle.intake(deploy(127, "root", 8)).await,
+        queue.handle.intake(deploy(127, "root", 8), None).await,
         Err(IntakeError::InvalidDeployWindow(message)) if message.contains("highest accepted block number 126")
     ));
-    queue.handle.intake(deploy(126, "root", 9)).await.unwrap();
+    queue
+        .handle
+        .intake(deploy(126, "root", 9), None)
+        .await
+        .unwrap();
     let held = deploy(95, "root", 5);
-    queue.handle.intake(held.clone()).await.unwrap();
+    queue.handle.intake(held.clone(), None).await.unwrap();
     assert_eq!(
-        queue.handle.intake(held.clone()).await,
+        queue.handle.intake(held.clone(), None).await,
         Err(IntakeError::Duplicate(held.sig.to_vec()))
     );
     queue.stop();
@@ -464,12 +480,16 @@ async fn window_rules_follow_the_nodes_next_block_after_blocks_arrive() {
     // The node's next block is 103: lifespan 50 closes valid-after 53, and
     // the 25-height citable depth admits up to 128.
     assert!(matches!(
-        queue.handle.intake(deploy(53, "root", 10)).await,
+        queue.handle.intake(deploy(53, "root", 10), None).await,
         Err(IntakeError::DeployExpired(_))
     ));
-    queue.handle.intake(deploy(128, "root", 11)).await.unwrap();
+    queue
+        .handle
+        .intake(deploy(128, "root", 11), None)
+        .await
+        .unwrap();
     assert!(matches!(
-        queue.handle.intake(deploy(129, "root", 12)).await,
+        queue.handle.intake(deploy(129, "root", 12), None).await,
         Err(IntakeError::InvalidDeployWindow(_))
     ));
     queue.stop();
@@ -485,7 +505,7 @@ async fn a_deploy_too_late_to_land_is_refused_as_full() {
     // Open through block 109 at lifespan 50, but landing from tip 100 needs a
     // height of inclusion plus the 25-height margin: 126.
     assert!(matches!(
-        queue.handle.intake(deploy(60, "root", 6)).await,
+        queue.handle.intake(deploy(60, "root", 6), None).await,
         Err(IntakeError::QueueFull { .. })
     ));
     queue.stop();
@@ -508,12 +528,15 @@ async fn a_backlog_past_the_citable_depth_waits_within_its_window() {
     for number in 0..fitting {
         queue
             .handle
-            .intake(numbered_deploy(10, number))
+            .intake(numbered_deploy(10, number), None)
             .await
             .unwrap_or_else(|error| panic!("deploy {} of {} refused: {}", number, fitting, error));
     }
     assert!(matches!(
-        queue.handle.intake(numbered_deploy(10, fitting)).await,
+        queue
+            .handle
+            .intake(numbered_deploy(10, fitting), None)
+            .await,
         Err(IntakeError::QueueFull { .. })
     ));
     queue.stop();
@@ -531,19 +554,26 @@ async fn one_deployer_cannot_take_the_room_another_needs() {
     for number in 0..12 {
         queue
             .handle
-            .intake(one_deployers_deploy(10, number))
+            .intake(one_deployers_deploy(10, number), None)
             .await
             .unwrap();
     }
     assert!(matches!(
-        queue.handle.intake(one_deployers_deploy(10, 12)).await,
+        queue
+            .handle
+            .intake(one_deployers_deploy(10, 12), None)
+            .await,
         Err(IntakeError::DeployerShareFull {
             held: 12,
             limit: 12,
             ..
         })
     ));
-    queue.handle.intake(deploy(10, "root", 11)).await.unwrap();
+    queue
+        .handle
+        .intake(deploy(10, "root", 11), None)
+        .await
+        .unwrap();
     queue.stop();
 }
 
@@ -558,7 +588,7 @@ async fn a_deploy_without_time_to_reach_the_validators_next_block_is_not_release
     for number in 0..6 {
         queue
             .handle
-            .intake(numbered_deploy(10, number))
+            .intake(numbered_deploy(10, number), None)
             .await
             .unwrap();
     }
@@ -602,7 +632,11 @@ async fn a_deploy_no_block_carries_is_resent_after_the_citable_depth() {
     let url = node.clone().serve().await;
     let dir = tempfile::tempdir().unwrap();
     let queue = Queue::start(&url, dir.path()).await;
-    let sig = queue.handle.intake(deploy(10, "root", 15)).await.unwrap();
+    let sig = queue
+        .handle
+        .intake(deploy(10, "root", 15), None)
+        .await
+        .unwrap();
     eventually("the deploy is released", || async {
         node.received().len() == 1
     })
@@ -638,7 +672,11 @@ async fn a_refusal_from_the_node_is_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let queue = Queue::start(&url, dir.path()).await;
 
-    let sig = queue.handle.intake(deploy(5, "root", 7)).await.unwrap();
+    let sig = queue
+        .handle
+        .intake(deploy(5, "root", 7), None)
+        .await
+        .unwrap();
     eventually("the refusal lands", || async {
         queue.state(&sig).await == Some(QueueState::Rejected)
     })
@@ -663,7 +701,11 @@ async fn a_node_whose_validator_is_not_bonded_is_retried() {
     let dir = tempfile::tempdir().unwrap();
     let queue = Queue::start(&url, dir.path()).await;
 
-    let sig = queue.handle.intake(deploy(5, "root", 10)).await.unwrap();
+    let sig = queue
+        .handle
+        .intake(deploy(5, "root", 10), None)
+        .await
+        .unwrap();
     eventually("the node refuses it", || async {
         !node.received().is_empty()
     })
@@ -691,7 +733,11 @@ async fn queue_with_a_released_deploy(seed: u8) -> (FakeNode, Queue, tempfile::T
     let url = node.clone().serve().await;
     let dir = tempfile::tempdir().unwrap();
     let queue = Queue::start(&url, dir.path()).await;
-    let sig = queue.handle.intake(deploy(5, "root", seed)).await.unwrap();
+    let sig = queue
+        .handle
+        .intake(deploy(5, "root", seed), None)
+        .await
+        .unwrap();
     eventually("the deploy is released", || async {
         queue.state(&sig).await == Some(QueueState::Submitted)
     })
@@ -759,7 +805,11 @@ async fn a_deploy_the_node_already_decided_takes_the_nodes_verdict() {
     let dir = tempfile::tempdir().unwrap();
     let queue = Queue::start(&url, dir.path()).await;
 
-    let sig = queue.handle.intake(deploy(5, "root", 9)).await.unwrap();
+    let sig = queue
+        .handle
+        .intake(deploy(5, "root", 9), None)
+        .await
+        .unwrap();
     eventually("the node's verdict is adopted", || async {
         queue.state(&sig).await == Some(QueueState::Finalized)
     })
@@ -778,7 +828,11 @@ async fn queued_deploys_survive_a_restart_and_are_released_after_it() {
 
     // Not valid until block 41, so the first queue only holds it.
     let queue = Queue::start(&url, dir.path()).await;
-    let sig = queue.handle.intake(deploy(41, "root", 8)).await.unwrap();
+    let sig = queue
+        .handle
+        .intake(deploy(41, "root", 8), None)
+        .await
+        .unwrap();
     assert_eq!(queue.state(&sig).await, Some(QueueState::Queued));
     queue.stop();
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -803,8 +857,8 @@ async fn a_decided_deploy_keeps_its_record_on_disk_without_its_payload() {
     let first = deploy(5, "root", 1);
     let second = deploy(30, "root", 2);
     let sizes = [&first, &second].map(|d| deploy_queue::record::encode_deploy(d).len() as u64);
-    let decided = queue.handle.intake(first).await.unwrap();
-    let held = queue.handle.intake(second).await.unwrap();
+    let decided = queue.handle.intake(first, None).await.unwrap();
+    let held = queue.handle.intake(second, None).await.unwrap();
     let payload_bytes = || async { queue.handle.snapshot().await.unwrap().payload_bytes };
     assert_eq!(payload_bytes().await, sizes[0] + sizes[1]);
     eventually("the node receives the due deploy", || async {
@@ -857,4 +911,77 @@ async fn the_link_stops_in_front_of_a_node_that_is_not_a_validator() {
             "isValidator {is_validator}, isReadOnly {is_read_only}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_monitored_release_carries_its_queue_admission_receipt() {
+    let node = FakeNode::new(10, 9);
+    let url = node.clone().serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let queue = Queue::start_monitored(&url, dir.path()).await;
+    let peer = "127.0.0.2".parse().unwrap();
+    queue
+        .handle
+        .intake(deploy(5, "root", 1), Some(peer))
+        .await
+        .unwrap();
+    eventually("the node receives the deploy", || async {
+        node.received().len() == 1
+    })
+    .await;
+    let receipts = node.receipts();
+    assert_eq!(receipts.len(), 1);
+    let receipt = receipts[0]
+        .as_deref()
+        .expect("a monitored release carries a receipt");
+    assert_eq!(receipt.len(), 64);
+    assert_eq!(hex::decode(receipt).unwrap().len(), 32);
+    queue.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_retries_keeps_the_validators_slot_until_inclusion_after_restart() {
+    use deploy_queue::engine::EvictionOutcome;
+    let node = FakeNode::new(10, 9);
+    let url = node.clone().serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let queue = Queue::start(&url, dir.path()).await;
+    let first = queue
+        .handle
+        .intake(deploy(10, "root", 1), None)
+        .await
+        .unwrap();
+    let next = queue
+        .handle
+        .intake(deploy(10, "root", 2), None)
+        .await
+        .unwrap();
+    eventually("first deploy reaches the validator", || async {
+        received_sigs(&node) == [first.clone()]
+    })
+    .await;
+    assert_eq!(
+        queue
+            .handle
+            .evict(first.clone(), "stop retries".into())
+            .await
+            .unwrap()
+            .0,
+        EvictionOutcome::RetriesStopped
+    );
+    assert_eq!(queue.state(&next).await, Some(QueueState::Queued));
+    let old = queue.handle.clone();
+    queue.stop();
+    eventually("old engine stops", || async {
+        old.snapshot().await.is_err()
+    })
+    .await;
+    let reopened = Queue::start(&url, dir.path()).await;
+    assert_eq!(reopened.state(&next).await, Some(QueueState::Queued));
+    node.emit(block_added(11, VALIDATOR, &[&first]));
+    eventually("replacement is sent after inclusion", || async {
+        received_sigs(&node) == [first.clone(), next.clone()]
+    })
+    .await;
+    reopened.stop();
 }

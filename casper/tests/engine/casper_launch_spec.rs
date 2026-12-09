@@ -125,11 +125,14 @@ async fn only_a_new_admitted_deploy_wakes_an_enabled_heartbeat() {
             .expect("node is Running");
         let deploy = basic_deploy_data(24, None, Some(fixture.genesis.shard_id.clone())).unwrap();
         assert!(matches!(
-            casper.deploy(deploy.clone()).unwrap(),
+            casper.deploy(deploy.clone(), None).unwrap(),
             Either::Right(_)
         ));
         assert_eq!(wakes.0.load(Ordering::Relaxed), usize::from(enabled));
-        assert!(matches!(casper.deploy(deploy).unwrap(), Either::Left(_)));
+        assert!(matches!(
+            casper.deploy(deploy, None).unwrap(),
+            Either::Left(_)
+        ));
         assert_eq!(wakes.0.load(Ordering::Relaxed), usize::from(enabled));
     }
 }
