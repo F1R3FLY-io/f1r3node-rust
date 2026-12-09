@@ -693,21 +693,21 @@ impl FloorCacheResponse {
     }
 }
 
-/// The anchor's finalized floor and frontier, carried with the approved block
-/// so a restored node can start deriving forward from them.
+/// A block's finalized floor and its own frontier, which the block commits
+/// and every validator re-derives.
 ///
-/// Each block is named by hash AND number: the number sizes the receiver's
-/// download window, which it must fix before it holds any block to look up.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FinalizedFloorSeed {
+/// Each block is named by hash AND number: the number sizes a restoring
+/// node's download window, which it must fix before it holds any block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinalizedFloor {
     pub floor_hash: ByteString,
     pub floor_number: i64,
     pub frontier_hash: ByteString,
     pub frontier_number: i64,
 }
 
-impl FinalizedFloorSeed {
-    pub fn from_proto(proto: FinalizedFloorSeedProto) -> Self {
+impl FinalizedFloor {
+    pub fn from_proto(proto: FinalizedFloorProto) -> Self {
         Self {
             floor_hash: proto.floor_hash,
             floor_number: proto.floor_number,
@@ -716,8 +716,8 @@ impl FinalizedFloorSeed {
         }
     }
 
-    pub fn to_proto(self) -> FinalizedFloorSeedProto {
-        FinalizedFloorSeedProto {
+    pub fn to_proto(self) -> FinalizedFloorProto {
+        FinalizedFloorProto {
             floor_hash: self.floor_hash,
             floor_number: self.floor_number,
             frontier_hash: self.frontier_hash,
@@ -732,7 +732,7 @@ pub struct ApprovedBlock {
     pub sigs: Vec<Signature>,
     /// Absent from peers that predate the seed, and from the non-trim response
     /// (a node syncing from genesis derives its own floors).
-    pub floor_seed: Option<FinalizedFloorSeed>,
+    pub floor_seed: Option<FinalizedFloor>,
 }
 
 impl ApprovedBlock {
@@ -744,7 +744,7 @@ impl ApprovedBlock {
                     .ok_or_else(|| "Missing candidate field".to_string())?,
             )?,
             sigs: proto.sigs,
-            floor_seed: proto.floor_seed.map(FinalizedFloorSeed::from_proto),
+            floor_seed: proto.floor_seed.map(FinalizedFloor::from_proto),
         })
     }
 
@@ -752,7 +752,7 @@ impl ApprovedBlock {
         ApprovedBlockProto {
             candidate: Some(self.candidate.to_proto()),
             sigs: self.sigs,
-            floor_seed: self.floor_seed.map(FinalizedFloorSeed::to_proto),
+            floor_seed: self.floor_seed.map(FinalizedFloor::to_proto),
         }
     }
 }
@@ -932,6 +932,7 @@ pub struct BlockCommitment {
     pub rejected_root: [u8; 32],
     pub applied_from_scope_root: [u8; 32],
     pub statements_root: [u8; 32],
+    pub floor: Option<FinalizedFloor>,
     pub merge_base: ByteString,
     pub body_extra_bytes: ByteString,
     pub sender: ByteString,
@@ -972,6 +973,7 @@ impl BlockCommitment {
                 &proto.applied_from_scope_root,
             )?,
             statements_root: commitment_root("statements root", &proto.statements_root)?,
+            floor: proto.floor.map(FinalizedFloor::from_proto),
             merge_base: proto.merge_base,
             body_extra_bytes: proto.body_extra_bytes,
             sender: proto.sender,
@@ -996,6 +998,7 @@ impl BlockCommitment {
             rejected_root: root(&self.rejected_root),
             applied_from_scope_root: root(&self.applied_from_scope_root),
             statements_root: root(&self.statements_root),
+            floor: self.floor.clone().map(FinalizedFloor::to_proto),
             merge_base: self.merge_base.clone(),
             body_extra_bytes: self.body_extra_bytes.clone(),
             sender: self.sender.clone(),
@@ -1193,6 +1196,8 @@ pub struct F1r3flyState {
     pub post_state_hash: ByteString,
     pub bonds: Vec<Bond>,
     pub block_number: i64,
+    /// Absent only in genesis, which is its own floor.
+    pub floor: Option<FinalizedFloor>,
 }
 
 impl F1r3flyState {
@@ -1206,6 +1211,7 @@ impl F1r3flyState {
                 .map(|b| Bond::from_proto(b))
                 .collect::<Result<Vec<_>, _>>()?,
             block_number: proto.block_number,
+            floor: proto.floor.map(FinalizedFloor::from_proto),
         })
     }
 
@@ -1220,6 +1226,7 @@ impl F1r3flyState {
                 .map(|b| Bond::to_proto(b))
                 .collect(),
             block_number: self.block_number,
+            floor: self.floor.clone().map(FinalizedFloor::to_proto),
         }
     }
 }
@@ -2225,6 +2232,7 @@ mod approved_block_tests {
                         post_state_hash: Bytes::new(),
                         bonds: vec![],
                         block_number: 87,
+                        floor: None,
                     },
                     deploys: vec![],
                     rejected_deploys: vec![],
@@ -2289,7 +2297,7 @@ mod approved_block_tests {
     /// and make two ceremony participants disagree on the digest.
     #[test]
     fn the_floor_seed_survives_the_wire_and_the_candidate_digest_does_not_move() {
-        let seed = FinalizedFloorSeed {
+        let seed = FinalizedFloor {
             floor_hash: Bytes::from_static(b"floor"),
             floor_number: 37,
             frontier_hash: Bytes::from_static(b"frontier"),
@@ -2691,6 +2699,12 @@ mod tests {
             rejected_root: [seed + 3; 32],
             applied_from_scope_root: [seed + 4; 32],
             statements_root: [seed + 5; 32],
+            floor: Some(FinalizedFloor {
+                floor_hash: Bytes::from(vec![seed + 8; 32]),
+                floor_number: i64::from(seed),
+                frontier_hash: Bytes::from(vec![seed + 9; 32]),
+                frontier_number: i64::from(seed),
+            }),
             merge_base: Bytes::new(),
             body_extra_bytes: Bytes::new(),
             sender: Bytes::from(vec![0x04; 65]),

@@ -270,6 +270,7 @@ async fn block_carrying_again(
             post_state_hash: checkpoint.post_state_hash,
             bonds,
             block_number,
+            floor: None,
         },
         deploys: vec![carried.clone()],
         rejected_deploys: checkpoint.rejected_deploys,

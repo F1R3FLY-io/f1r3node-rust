@@ -93,7 +93,9 @@ pub fn slash_deploy(evidence: EquivocationEvidence, issuer: &Validator) -> Proce
 pub fn close_deploy() -> ProcessedSystemDeploy {
     ProcessedSystemDeploy::Succeeded {
         event_list: vec![],
-        system_deploy: SystemDeployData::CloseBlockSystemDeployData,
+        system_deploy: SystemDeployData::CloseBlockSystemDeployData {
+            handoff_record: None,
+        },
     }
 }
 
@@ -127,6 +129,7 @@ pub fn block_with_system_deploys(
                 post_state_hash: repeated(hash_seed.wrapping_add(2), 32),
                 bonds: vec![],
                 block_number,
+                floor: None,
             },
             deploys: vec![],
             rejected_deploys: vec![],
@@ -134,6 +137,7 @@ pub fn block_with_system_deploys(
             extra_bytes: Bytes::new(),
             applied_from_scope: vec![],
             merge_base: Bytes::new(),
+            statements: Vec::new(),
         },
         justifications: vec![],
         sender,
@@ -176,6 +180,8 @@ fn empty_dag() -> KeyValueDagRepresentation {
         carrier_index: Arc::new(RwLock::new(
             block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
         )),
+        committee_handoffs:
+            block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
     }
     .build()
 }

@@ -945,6 +945,7 @@ fn header_preimage(commitment: &BlockCommitment) -> Vec<u8> {
             + 32  // rejected_root
             + 32  // applied_from_scope_root
             + 32  // statements_root
+            + 1 + 2 * (4 + 32 + 8) // floor
             + commitment.merge_base.len()
             + commitment.body_extra_bytes.len()
             + commitment.sender.len()
@@ -969,6 +970,16 @@ fn header_preimage(commitment: &BlockCommitment) -> Vec<u8> {
     buf.extend_from_slice(&commitment.rejected_root);
     buf.extend_from_slice(&commitment.applied_from_scope_root);
     buf.extend_from_slice(&commitment.statements_root);
+    match &commitment.floor {
+        Some(floor) => {
+            buf.push(1);
+            push_field(&mut buf, floor.floor_hash.as_ref());
+            buf.extend_from_slice(&floor.floor_number.to_le_bytes());
+            push_field(&mut buf, floor.frontier_hash.as_ref());
+            buf.extend_from_slice(&floor.frontier_number.to_le_bytes());
+        }
+        None => buf.push(0),
+    }
     push_field(&mut buf, commitment.merge_base.as_ref());
     push_field(&mut buf, commitment.body_extra_bytes.as_ref());
     push_field(&mut buf, commitment.sender.as_ref());
@@ -1009,6 +1020,7 @@ pub fn block_commitment_with_leaves(
         rejected_root: rejected_root(block),
         applied_from_scope_root: applied_from_scope_root(block),
         statements_root: statements_root(&block.body.statements),
+        floor: state.floor.clone(),
         merge_base: block.body.merge_base.clone(),
         body_extra_bytes: block.body.extra_bytes.clone(),
         sender: block.sender.clone(),
@@ -1467,6 +1479,7 @@ mod merkle_block_hash_tests {
                     post_state_hash: Bytes::from(vec![0u8; 32]),
                     bonds: vec![],
                     block_number: 0,
+                    floor: None,
                 },
                 deploys: vec![],
                 rejected_deploys: vec![],
@@ -2323,7 +2336,7 @@ mod merkle_block_hash_tests {
         // pre/post state hashes, sender = 33 zero bytes, timestamp =
         // 1_700_000_000_000, version = 1, shard_id = "test-shard",
         // sig_algorithm = "secp256k1".
-        const EXPECTED: &str = "d442ae6b18db35740d962eb7cd898efa9130948ce36c048212bdf1da9865e056";
+        const EXPECTED: &str = "5914bfcf3923b2063d31a7cdfc859caef43fab6626097f0b88dd4b7daab8d84f";
         assert_eq!(hex, EXPECTED, "block-hash recipe changed");
     }
 
@@ -2360,7 +2373,33 @@ mod merkle_block_hash_tests {
             epoch: 18,
             committee_root: Bytes::from(vec![19; 32]),
         }];
+        b.body.state.floor = Some(
+            models::rust::casper::protocol::casper_message::FinalizedFloor {
+                floor_hash: Bytes::from(vec![21; 32]),
+                floor_number: 40,
+                frontier_hash: Bytes::from(vec![22; 32]),
+                frontier_number: 39,
+            },
+        );
         b
+    }
+
+    #[test]
+    fn the_block_hash_commits_to_its_floor() {
+        let block = populated_block();
+        let mut other_frontier = block.clone();
+        if let Some(floor) = other_frontier.body.state.floor.as_mut() {
+            floor.frontier_number = 40;
+        }
+        let mut none = block.clone();
+        none.body.state.floor = None;
+
+        assert_ne!(hash_block(&block), hash_block(&other_frontier));
+        assert_ne!(hash_block(&block), hash_block(&none));
+        assert_eq!(
+            commitment_hash(&block_commitment(&block)),
+            hash_block(&block)
+        );
     }
 
     #[test]
@@ -2386,7 +2425,7 @@ mod merkle_block_hash_tests {
     /// dropped from or reordered in the preimage changes it.
     #[test]
     fn hash_block_populated_golden_hex() {
-        const EXPECTED: &str = "9bed5903dec787eddc555ad0933bd0b971b1418a35e3460499aebfb1f8a7bc5c";
+        const EXPECTED: &str = "8ca211196a2ccbcff9ae50a50ee78677c1ad409d70b239b13b45b5a98af58132";
         assert_eq!(
             hex::encode(hash_block(&populated_block())),
             EXPECTED,

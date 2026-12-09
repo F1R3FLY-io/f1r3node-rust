@@ -15,7 +15,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
     self, ApprovedBlock, ApprovedBlockCandidate, BlockPrunedResponse, BlockRequest, CasperMessage,
-    FinalizedFloorSeed, HasBlock, HasBlockRequest, StoreItemsPrunedResponse,
+    FinalizedFloor, HasBlock, HasBlockRequest, StoreItemsPrunedResponse,
 };
 use models::rust::casper::protocol::packet_type_tag::encoded_block_message_packet;
 use rspace_plus_plus::rspace::errors::RadixTreeError;
@@ -686,8 +686,8 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
     /// strictly better than refusing to serve it at all. Genesis reaches here
     /// with no frontier (it is its own floor, cached without one) and needs no
     /// seed: a genesis anchor is not trimmed.
-    async fn floor_seed_for(&self, anchor: &BlockHash) -> Option<FinalizedFloorSeed> {
-        let seed: Result<Option<FinalizedFloorSeed>, CasperError> = async {
+    async fn floor_seed_for(&self, anchor: &BlockHash) -> Option<FinalizedFloor> {
+        let seed: Result<Option<FinalizedFloor>, CasperError> = async {
             let dag = self.casper.block_dag().await?;
             let ftt = FtThreshold::from_ppm(
                 self.casper
@@ -709,7 +709,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                         MissingBlockContext::new("floor-seed frontier lookup"),
                     )
                 })?;
-            Ok(Some(FinalizedFloorSeed {
+            Ok(Some(FinalizedFloor {
                 floor_hash: floor.hash,
                 floor_number: floor.block_number,
                 frontier_hash,

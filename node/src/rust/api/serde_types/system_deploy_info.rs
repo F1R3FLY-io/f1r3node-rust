@@ -4,9 +4,9 @@
 
 use casper::rust::util::proto_util;
 use models::casper::{
-    BlockCommitmentProto, BondInfo, CloseBlockSystemDeployDataProto, HeaderProto,
-    JustificationInfo, PeekProto, RejectedDeployInfo, ReportCommProto, ReportConsumeProto,
-    ReportProduceProto, ReportProto, SingleReport, SlashSystemDeployDataProto,
+    BlockCommitmentProto, BondInfo, CloseBlockSystemDeployDataProto, FinalizedFloorProto,
+    HeaderProto, JustificationInfo, PeekProto, RejectedDeployInfo, ReportCommProto,
+    ReportConsumeProto, ReportProduceProto, ReportProto, SingleReport, SlashSystemDeployDataProto,
     SystemDeployDataProto, SystemDeployInfoWithEventData,
 };
 use models::rhoapi::{BindPattern, ListParWithRandom, Par};
@@ -136,6 +136,8 @@ pub struct BlockCommitmentSerde {
     pub applied_from_scope_root: Vec<u8>,
     #[serde(rename = "statementsRoot", with = "base64_bytes")]
     pub statements_root: Vec<u8>,
+    /// Absent only for genesis.
+    pub floor: Option<FinalizedFloorSerde>,
     #[serde(rename = "mergeBase", with = "base64_bytes")]
     pub merge_base: Vec<u8>,
     #[serde(rename = "bodyExtraBytes", with = "base64_bytes")]
@@ -171,6 +173,12 @@ impl From<BlockCommitmentProto> for BlockCommitmentSerde {
             rejected_root: commitment.rejected_root.to_vec(),
             applied_from_scope_root: commitment.applied_from_scope_root.to_vec(),
             statements_root: commitment.statements_root.to_vec(),
+            floor: commitment.floor.map(|floor| FinalizedFloorSerde {
+                floor_hash: floor.floor_hash.to_vec(),
+                floor_number: floor.floor_number,
+                frontier_hash: floor.frontier_hash.to_vec(),
+                frontier_number: floor.frontier_number,
+            }),
             merge_base: commitment.merge_base.to_vec(),
             body_extra_bytes: commitment.body_extra_bytes.to_vec(),
             sender: commitment.sender.to_vec(),
@@ -197,6 +205,12 @@ impl From<BlockCommitmentSerde> for BlockCommitmentProto {
             rejected_root: data.rejected_root.into(),
             applied_from_scope_root: data.applied_from_scope_root.into(),
             statements_root: data.statements_root.into(),
+            floor: data.floor.map(|floor| FinalizedFloorProto {
+                floor_hash: floor.floor_hash.into(),
+                floor_number: floor.floor_number,
+                frontier_hash: floor.frontier_hash.into(),
+                frontier_number: floor.frontier_number,
+            }),
             merge_base: data.merge_base.into(),
             body_extra_bytes: data.body_extra_bytes.into(),
             sender: data.sender.into(),
@@ -208,6 +222,19 @@ impl From<BlockCommitmentSerde> for BlockCommitmentProto {
             sig: data.sig.into(),
         }
     }
+}
+
+/// A block's finalized floor and its own frontier, as the block commits them.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FinalizedFloorSerde {
+    #[serde(rename = "floorHash", with = "base64_bytes")]
+    pub floor_hash: Vec<u8>,
+    #[serde(rename = "floorNumber")]
+    pub floor_number: i64,
+    #[serde(rename = "frontierHash", with = "base64_bytes")]
+    pub frontier_hash: Vec<u8>,
+    #[serde(rename = "frontierNumber")]
+    pub frontier_number: i64,
 }
 
 /// A slash and its evidence: two blocks one sender signed at one sequence
@@ -566,6 +593,12 @@ mod tests {
             rejected_root: vec![seed + 4; 32].into(),
             applied_from_scope_root: vec![seed + 5; 32].into(),
             statements_root: vec![seed + 12; 32].into(),
+            floor: Some(FinalizedFloorProto {
+                floor_hash: vec![seed + 13; 32].into(),
+                floor_number: i64::from(seed) + 8,
+                frontier_hash: vec![seed + 14; 32].into(),
+                frontier_number: i64::from(seed) + 7,
+            }),
             merge_base: vec![seed + 6; 32].into(),
             body_extra_bytes: vec![seed + 7].into(),
             sender: vec![0x04; 65].into(),

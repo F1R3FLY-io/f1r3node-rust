@@ -268,6 +268,7 @@ impl Genesis {
             post_state_hash: state_hash,
             block_number: genesis.block_number,
             bonds: committee,
+            floor: None,
         };
 
         let failed_deploys: Vec<_> = processed_deploys

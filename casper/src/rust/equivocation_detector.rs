@@ -411,6 +411,7 @@ mod tests {
                     post_state_hash: Bytes::new(),
                     bonds: Vec::new(),
                     block_number: i64::from(seq_num),
+                    floor: None,
                 },
                 deploys: Vec::new(),
                 rejected_deploys: Vec::new(),

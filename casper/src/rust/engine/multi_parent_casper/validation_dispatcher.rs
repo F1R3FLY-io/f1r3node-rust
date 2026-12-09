@@ -390,14 +390,10 @@ async fn validate_contents(
             "bonds-cache",
             BLOCK_VALIDATION_STEP_BONDS_CACHE_TIME_METRIC,
             async {
-                Ok(Validate::bonds_cache_from_floor(
-                    block,
-                    &this.block_store,
-                    snapshot,
-                    &this.runtime_manager,
-                    floor_ctx.as_ref(),
+                Ok(
+                    Validate::floor_packaging(block, &this.runtime_manager, floor_ctx.as_ref())
+                        .await,
                 )
-                .await)
             },
         )
         .await?;

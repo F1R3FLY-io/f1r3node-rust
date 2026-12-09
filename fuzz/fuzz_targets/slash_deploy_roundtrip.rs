@@ -10,7 +10,8 @@
 use crypto::rust::public_key::PublicKey;
 use libfuzzer_sys::fuzz_target;
 use models::rust::casper::protocol::casper_message::{
-    BlockCommitment, EquivocationEvidence, Header, ProcessedSystemDeploy, SystemDeployData,
+    BlockCommitment, EquivocationEvidence, FinalizedFloor, Header, ProcessedSystemDeploy,
+    SystemDeployData,
 };
 use prost::bytes::Bytes;
 
@@ -28,6 +29,8 @@ struct CommitmentInput {
     block_number: i64,
     rejected_root: [u8; 32],
     applied_from_scope_root: [u8; 32],
+    statements_root: [u8; 32],
+    floor: Option<(Vec<u8>, i64, Vec<u8>, i64)>,
     merge_base: Vec<u8>,
     body_extra_bytes: Vec<u8>,
     sender: Vec<u8>,
@@ -56,6 +59,15 @@ impl CommitmentInput {
             block_number: self.block_number,
             rejected_root: self.rejected_root,
             applied_from_scope_root: self.applied_from_scope_root,
+            statements_root: self.statements_root,
+            floor: self.floor.map(
+                |(floor_hash, floor_number, frontier_hash, frontier_number)| FinalizedFloor {
+                    floor_hash: floor_hash.into(),
+                    floor_number,
+                    frontier_hash: frontier_hash.into(),
+                    frontier_number,
+                },
+            ),
             merge_base: self.merge_base.into(),
             body_extra_bytes: self.body_extra_bytes.into(),
             sender: self.sender.into(),

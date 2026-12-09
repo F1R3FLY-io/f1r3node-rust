@@ -4176,7 +4176,7 @@ async fn parent_validation_enforces_max_parent_depth_horizon() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn bonds_cache_from_floor_uses_floor_state_for_child_block_bonds() {
+async fn floor_packaging_checks_the_committed_floor_and_the_floor_committee() {
     with_storage(|mut block_store, mut block_dag_storage| async move {
         let context = GenesisBuilder::new()
             .build_genesis_with_parameters(None)
@@ -4261,29 +4261,53 @@ async fn bonds_cache_from_floor_uses_floor_state_for_child_block_bonds() {
                 .expect("dag representation"),
         );
 
-        let result_valid = Validate::bonds_cache_from_floor(
-            &child,
+        let ctx = casper::rust::finality::floor_context::FloorContext::derive(
+            &snapshot.dag,
             &block_store,
-            &snapshot,
-            &runtime_manager,
-            None,
+            &child.header.parents_hash_list,
+            &child
+                .justifications
+                .iter()
+                .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
+                .collect(),
+            casper::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                snapshot
+                    .on_chain_state
+                    .shard_conf
+                    .fault_tolerance_threshold_ppm,
+            ),
         )
-        .await;
-        assert_eq!(result_valid, Either::Right(ValidBlock::Valid));
+        .await
+        .expect("the child's floor derives");
+        let mut child = child;
+        child.body.state.floor = Some(ctx.committed());
+        let packaging = |block: BlockMessage| {
+            let (runtime_manager, ctx) = (&runtime_manager, &ctx);
+            async move { Validate::floor_packaging(&block, runtime_manager, Some(ctx)).await }
+        };
 
-        let mut modified_child = child.clone();
-        modified_child.body.state.bonds = Vec::new();
-
-        let result_invalid = Validate::bonds_cache_from_floor(
-            &modified_child,
-            &block_store,
-            &snapshot,
-            &runtime_manager,
-            None,
-        )
-        .await;
         assert_eq!(
-            result_invalid,
+            packaging(child.clone()).await,
+            Either::Right(ValidBlock::Valid)
+        );
+
+        let mut wrong_frontier = child.clone();
+        if let Some(floor) = wrong_frontier.body.state.floor.as_mut() {
+            floor.frontier_number += 1;
+        }
+        let mut no_floor = child.clone();
+        no_floor.body.state.floor = None;
+        for block in [wrong_frontier, no_floor] {
+            assert_eq!(
+                packaging(block).await,
+                Either::Left(BlockError::Invalid(InvalidBlock::InvalidFloor))
+            );
+        }
+
+        let mut wrong_bonds = child.clone();
+        wrong_bonds.body.state.bonds = Vec::new();
+        assert_eq!(
+            packaging(wrong_bonds).await,
             Either::Left(BlockError::Invalid(InvalidBlock::InvalidBondsCache))
         );
     })

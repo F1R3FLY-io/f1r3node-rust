@@ -2434,6 +2434,7 @@ mod frontier_determinism_tests {
                     post_state_hash: Bytes::new(),
                     bonds: Vec::new(),
                     block_number: num,
+                    floor: None,
                 },
                 deploys,
                 rejected_deploys: Vec::new(),

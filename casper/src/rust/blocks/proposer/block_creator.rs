@@ -19,8 +19,8 @@ use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Body, Bond, DeployData, F1r3flyState, HandoffRecord, Header, Justification,
-    ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, Statement, Unheard,
+    BlockMessage, Body, Bond, DeployData, F1r3flyState, FinalizedFloor, HandoffRecord, Header,
+    Justification, ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, Statement, Unheard,
 };
 use models::rust::deploy_seed::deploy_name_seed;
 use models::rust::validator::Validator;
@@ -3744,6 +3744,7 @@ pub async fn create_with_progress(
         rejected_deploys,
         processed_system_deploys,
         block_bonds,
+        Some(ctx.committed()),
         applied_from_scope,
         merge_base,
         statements,
@@ -3856,6 +3857,7 @@ fn package_block(
     rejected_deploys: Vec<RejectedDeploy>,
     system_deploys: Vec<ProcessedSystemDeploy>,
     bonds_map: Vec<Bond>,
+    floor: Option<FinalizedFloor>,
     applied_from_scope: Vec<Bytes>,
     merge_base: Option<BlockHash>,
     statements: Vec<Statement>,
@@ -3869,6 +3871,7 @@ fn package_block(
         post_state_hash,
         bonds: bonds_map,
         block_number: block_data.block_number,
+        floor,
     };
 
     let body = Body {
@@ -3953,6 +3956,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            None,
             Vec::new(),
             None,
             Vec::new(),

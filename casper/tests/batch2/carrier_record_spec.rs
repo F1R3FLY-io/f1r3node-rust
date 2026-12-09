@@ -288,6 +288,7 @@ async fn fresh_carry_must_not_excuse_a_dropped_record() {
             post_state_hash: checkpoint.post_state_hash,
             bonds: checkpoint.bonds,
             block_number: next_block_num,
+            floor: None,
         },
         deploys: checkpoint.deploys,
         rejected_deploys: Vec::new(),

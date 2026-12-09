@@ -100,6 +100,7 @@ async fn checkpoint_block_with(
             post_state_hash: checkpoint.post_state_hash,
             bonds: checkpoint.bonds,
             block_number: next_block_num,
+            floor: None,
         },
         deploys: checkpoint.deploys,
         rejected_deploys: checkpoint.rejected_deploys,

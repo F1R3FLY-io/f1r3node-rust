@@ -121,6 +121,7 @@ impl GenesisBuilder {
             post_state_hash: bytes::Bytes::new(),
             block_number: 0,
             bonds,
+            floor: None,
         };
 
         let body = Body {

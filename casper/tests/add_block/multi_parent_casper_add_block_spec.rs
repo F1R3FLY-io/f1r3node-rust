@@ -1720,6 +1720,7 @@ async fn build_block_with_invalid_justification(
         post_state_hash: Bytes::new(),
         bonds: proto_util::bonds(&ctx.genesis.genesis_block),
         block_number: 1,
+        floor: None,
     };
 
     let header = Header {

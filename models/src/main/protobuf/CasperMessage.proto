@@ -235,14 +235,13 @@ message BlockApprovalProto {
   Signature sig                         = 2 [(scalapb.field).no_box = true];
 }
 
-// The anchor's finalized floor and frontier as the responder derived them,
-// so a node restored from that anchor can start deriving forward instead of
-// re-deriving finality from history it will never hold.
+// A block's finalized floor and its own frontier, which every block commits
+// and every validator re-derives, so that a node restored from a block can
+// start deriving forward without history it will never hold.
 //
-// Both blocks are named by hash AND number because the receiver needs the
-// numbers before it holds the blocks: they size the download window, and the
-// hashes are useless until the blocks they name are on disk.
-message FinalizedFloorSeedProto {
+// Both blocks are named by hash AND number because a restoring node needs the
+// numbers before it holds the blocks: they size the download window.
+message FinalizedFloorProto {
   bytes floorHash       = 1;
   int64 floorNumber     = 2;
   bytes frontierHash    = 3;
@@ -258,7 +257,7 @@ message ApprovedBlockProto  {
   // re-derives, so a field there would put unsigned peer-supplied data inside
   // the signed envelope. Absent from peers that predate it, which the receiver
   // handles by deferring rather than by assuming a floor.
-  FinalizedFloorSeedProto floorSeed     = 3;
+  FinalizedFloorProto floorSeed         = 3;
 }
 
 // The finalized-floor cache for a set of blocks, shipped so a restored node
@@ -445,6 +444,7 @@ message BlockCommitmentProto {
   bytes sig                  = 16;
   bytes justificationsRoot   = 17;
   bytes statementsRoot       = 18;
+  FinalizedFloorProto floor  = 19;
 }
 
 // Two blocks one sender signed at one sequence number, ordered by block hash.
@@ -579,6 +579,8 @@ message RChainStateProto {
   //(which will be part of the tuplespace in the real implementation).
   repeated BondProto bonds = 3;
   int64 blockNumber        = 4;
+  // Absent only in genesis, which is its own floor.
+  FinalizedFloorProto floor = 5;
 }
 
 message EventProto {

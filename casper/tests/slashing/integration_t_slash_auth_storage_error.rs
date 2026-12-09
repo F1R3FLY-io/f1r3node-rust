@@ -51,6 +51,7 @@ fn fixture_block() -> BlockMessage {
                 post_state_hash: Bytes::new(),
                 bonds: vec![],
                 block_number: 0,
+                floor: None,
             },
             deploys: vec![],
             rejected_deploys: vec![],

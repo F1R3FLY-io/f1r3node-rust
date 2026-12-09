@@ -136,6 +136,9 @@ pub enum InvalidBlock {
     NeglectedEquivocation,
     InvalidTransaction,
     InvalidBondsCache,
+    // InvalidFloor: the floor or frontier the block commits is not the one its
+    // parents and justifications derive.
+    InvalidFloor,
     // InvalidStatement: a statement the block's finalized floor does not
     // support (`committee_handoff::validate_statements`).
     InvalidStatement,
@@ -302,7 +305,8 @@ impl InvalidBlock {
             //   • JustificationRegression / UnauthorizedSlashDeploy /
             //     NeglectedEquivocation: judged against the receiver's own
             //     view of other blocks, not the signed block alone.
-            //   • InvalidTransaction / InvalidBondsCache / InvalidStatement /
+            //   • InvalidTransaction / InvalidBondsCache / InvalidFloor /
+            //     InvalidStatement /
             //     InvalidParents /
             //     InvalidJustifications /
             //     InvalidFollows / InvalidRepeatDeploy / InvalidBlockNumber /
@@ -345,6 +349,7 @@ impl InvalidBlock {
             | InvalidBlock::NeglectedEquivocation
             | InvalidBlock::InvalidTransaction
             | InvalidBlock::InvalidBondsCache
+            | InvalidBlock::InvalidFloor
             | InvalidBlock::InvalidStatement
             | InvalidBlock::InvalidBlockHash
             | InvalidBlock::UnauthorizedSlashDeploy

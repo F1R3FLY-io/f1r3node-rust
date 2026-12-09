@@ -158,6 +158,7 @@ pub fn block(
                     })
                     .collect(),
                 block_number: i64::from(seq_num),
+                floor: None,
             },
             deploys: vec![],
             rejected_deploys: vec![],
