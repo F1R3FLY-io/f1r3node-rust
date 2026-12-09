@@ -53,7 +53,7 @@
 //! each cycle, `settle_after_cycle` writes every verdict the floor of the
 //! persisted LFB decides and removes the pool copy of every terminal sig.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
@@ -203,6 +203,7 @@ pub struct FinalizationContext {
     pub deploy_storage: Arc<KeyValueDeployStorage>,
     pub finalized_bond_cache: super::bond_cache::FinalizedBondCache,
     pub shard_conf: CasperShardConf,
+    pub effective_anchor: Arc<AtomicI64>,
     pub v6: Option<Arc<crate::rust::v6::V6Engine>>,
 }
 
@@ -510,6 +511,9 @@ fn settle_blocking(
             ctx.shard_conf.deploy_lifespan,
             ctx.citability_horizon(),
             memo,
+            ctx.v6.as_deref().map(|engine| {
+                engine as &dyn crate::rust::finality::deploy_lifecycle::ExecutionFacts
+            }),
         ),
         Err(CasperError::BlockNotHeld(missing, _)) => {
             tracing::warn!(
@@ -546,6 +550,10 @@ fn settle_blocking(
         );
         if let Err(e) = dag.prune_carriers_below(cutoff) {
             tracing::warn!("carrier-index prune failed (retention only): {}", e);
+        }
+        let expired_through = lfb_height.saturating_sub(ctx.shard_conf.deploy_lifespan);
+        if let Err(error) = ctx.deploy_storage.prune_local_evictions(expired_through) {
+            tracing::warn!(%error, "Local deploy eviction marker cleanup failed");
         }
         Some(prune_started.elapsed().as_millis())
     } else {
@@ -764,7 +772,12 @@ async fn commit_state_floor(
                         .to_string(),
                 ));
             }
-            Ok(())
+            require_bodies_above_anchor(
+                dag_now,
+                &ctx.block_store,
+                &state,
+                ctx.effective_anchor.load(Ordering::Acquire),
+            )
         })
         .map_err(CasperError::KvStoreError)?;
     match outcome {
@@ -934,6 +947,14 @@ async fn adopt(
                     ftt,
                     alin,
                 )
+                .and_then(|()| {
+                    require_bodies_above_anchor(
+                        dag_now,
+                        &ctx.block_store,
+                        &new_lfb.hash,
+                        ctx.effective_anchor.load(Ordering::Acquire),
+                    )
+                })
             })
             .map(Some)
     };
@@ -987,12 +1008,48 @@ pub enum ALinPolicy {
 
 impl ALinPolicy {
     pub fn for_protocol(casper_version: i64) -> Self {
-        if casper_version == crate::rust::v6::resource_policy::PROTOCOL_V6 {
+        if casper_version == crate::rust::v6::resource_policy::PROTOCOL_V7 {
             ALinPolicy::Halt
         } else {
             ALinPolicy::Alarm
         }
     }
+}
+
+fn require_bodies_above_anchor(
+    dag_now: &block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation,
+    block_store: &KeyValueBlockStore,
+    candidate: &BlockHash,
+    effective_anchor: i64,
+) -> Result<(), block_storage::rust::dag::finalization_commit::CommitRefusal> {
+    use block_storage::rust::dag::finalization_commit::CommitRefusal;
+    let finalizing = dag_now
+        .held_ancestors(candidate.clone(), |hash| {
+            dag_now.is_finalized(hash).map(|value| !value)
+        })
+        .map_err(|error| {
+            CommitRefusal::StateChanged(format!(
+                "cannot list the blocks the commit finalizes: {error}"
+            ))
+        })?;
+    for hash in std::iter::once(candidate).chain(finalizing.iter()) {
+        let number = dag_now.block_number_unsafe(hash).map_err(|error| {
+            CommitRefusal::StateChanged(format!("cannot read a finalized block height: {error}"))
+        })?;
+        if number <= effective_anchor {
+            continue;
+        }
+        let held = block_store.contains_key(hash).map_err(|error| {
+            CommitRefusal::StateChanged(format!("cannot read the block store: {error}"))
+        })?;
+        if !held {
+            return Err(CommitRefusal::StateChanged(format!(
+                "block {} at {number} is above the effective anchor {effective_anchor} and its body is not held",
+                PrettyPrinter::build_string_bytes(hash)
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub fn validate_commit(
@@ -1119,7 +1176,10 @@ fn publish_pending_finalizations(ctx: &FinalizationContext) -> Result<(), Casper
 }
 
 /// The effects of newly finalized blocks: the runtime's block-index cache
-/// entry is dropped and `BlockFinalised` is published for each.
+/// entry is dropped for each, and `BlockFinalised` is published for each
+/// block above the effective anchor. Blocks at or below the anchor are
+/// settled history whose bodies may already be pruned, so no effect reads
+/// them.
 fn process_finalized(
     ctx: &FinalizationContext,
     finalized: &[BlockHash],
@@ -1127,14 +1187,19 @@ fn process_finalized(
     commit_epoch: u64,
 ) -> Result<(), KvStoreError> {
     let started = std::time::Instant::now();
+    let effective_anchor = ctx.effective_anchor.load(Ordering::Acquire);
+    let dag = ctx.block_dag_storage.get_representation()?;
     for block_hash in finalized {
+        ctx.runtime_manager.remove_block_index_cache(block_hash);
+        if dag.block_number_unsafe(block_hash)? <= effective_anchor {
+            continue;
+        }
         let block = ctx.block_store.get(block_hash)?.ok_or_else(|| {
             KvStoreError::KeyNotFound(format!(
                 "finalized block {} not present in store",
                 PrettyPrinter::build_string_bytes(block_hash)
             ))
         })?;
-        ctx.runtime_manager.remove_block_index_cache(block_hash);
         log_finalized_deploys(&block, block_hash == directly_finalized);
         ctx.event_publisher
             .publish(finalised_event(&block).with_commit_epoch(commit_epoch))

@@ -313,7 +313,7 @@ impl StoreReader {
         runtime_manager: &RuntimeManager,
         pre_root: &StateHash,
     ) -> Result<Self, CasperError> {
-        let mut runtime = runtime_manager.spawn_runtime().await?;
+        let mut runtime = runtime_manager.spawn_runtime(pre_root).await?;
         runtime
             .reset(&Blake2b256Hash::from_bytes_prost(pre_root))
             .await?;

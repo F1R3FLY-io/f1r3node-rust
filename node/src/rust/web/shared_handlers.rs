@@ -207,6 +207,18 @@ impl IntoResponse for AppError {
         )
             .into_response();
 
+        if self.0.chain().any(|cause| {
+            matches!(
+                cause.downcast_ref::<DeployError>(),
+                Some(DeployError::PhloLimitAboveCap { .. })
+            )
+        }) {
+            response.headers_mut().insert(
+                "x-deploy-refusal",
+                HeaderValue::from_static("phlo_limit_above_cap"),
+            );
+        }
+
         if let Some(secs) = retry_after {
             response
                 .headers_mut()
@@ -386,6 +398,9 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
             Some(DeployError::DuplicateDeploy(_)) => {
                 return (StatusCode::CONFLICT, "duplicate_deploy", cause.to_string());
             }
+            Some(DeployError::Evicted) => {
+                return (StatusCode::GONE, "deploy_evicted", cause.to_string());
+            }
             Some(DeployError::SeedReuse(_)) => {
                 return (StatusCode::CONFLICT, "seed_reuse", cause.to_string());
             }
@@ -408,7 +423,10 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
                 cause.to_string(),
             );
         }
-        if let Some(DeployError::PoolBusy { .. }) = cause.downcast_ref::<DeployError>() {
+        if matches!(
+            cause.downcast_ref::<DeployError>(),
+            Some(DeployError::PoolBusy { .. } | DeployError::PoolStorageFull)
+        ) {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "deploy_pool_busy",
@@ -540,6 +558,9 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
                 ProposeRefusal::HistoryIncomplete => {
                     (StatusCode::SERVICE_UNAVAILABLE, "history_incomplete")
                 }
+                ProposeRefusal::BehindNetwork => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "behind_network")
+                }
                 ProposeRefusal::MissingBlock => (StatusCode::SERVICE_UNAVAILABLE, "missing_block"),
                 ProposeRefusal::FloorDistanceHold => {
                     (StatusCode::SERVICE_UNAVAILABLE, "floor_distance_hold")
@@ -583,9 +604,16 @@ fn classify_casper_error(err: &CasperError) -> (StatusCode, &'static str, String
         ),
 
         SigningError(_) => internal("signing_error"),
+        // Issue #1256: an exhausted LMDB env is retryable, not a node fault.
+        // A full deploy pool surfaces via `DeployError::PoolStorageFull`; this
+        // arm catches `MapFull` leaking from other KV paths and gives clients
+        // the same retry signal.
+        KvStoreError(shared::rust::store::key_value_store::KvStoreError::MapFull) => {
+            (S::SERVICE_UNAVAILABLE, "deploy_pool_busy", err.to_string())
+        }
         KvStoreError(_) => internal("kv_store_error"),
         HistoryError(_) => internal("history_error"),
-        RuntimeError(_) => internal("runtime_error"),
+        RuntimeError(_) | PrunedStatePath(_) => internal("runtime_error"),
         SystemRuntimeError(_) => internal("system_runtime_error"),
         ReplayFailure(_) => internal("replay_failure"),
         StreamError(_) => internal("stream_error"),
@@ -739,12 +767,23 @@ pub async fn status_handler(State(app_state): State<AppState>) -> Response {
 )]
 pub async fn deploy_handler(
     State(app_state): State<AppState>,
+    headers: axum::http::HeaderMap,
     DeployJson(request, permit): DeployJson,
 ) -> Response {
+    let owner = match headers.get("x-queue-admission") {
+        Some(value) => {
+            let mut proof = [0; 32];
+            if hex::decode_to_slice(value.as_bytes(), &mut proof).is_err() {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            Some(proof)
+        }
+        None => None,
+    };
     let web_api = app_state.web_api.clone();
     match offload(move || async move {
         let _permit = permit;
-        web_api.deploy(request).await
+        web_api.deploy(request, owner).await
     })
     .await
     {
@@ -1284,6 +1323,34 @@ mod tests {
             let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(body["error"], "deploy_pool_busy");
             assert!(body["message"].as_str().unwrap().contains("Retry later"));
+        }
+
+        #[tokio::test]
+        async fn deploy_pool_storage_full_maps_to_retryable_pool_busy() {
+            let response = AppError(DeployError::PoolStorageFull.into()).into_response();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["error"], "deploy_pool_busy");
+            let message = body["message"].as_str().unwrap();
+            assert!(message.contains("MDB_MAP_FULL"));
+            assert!(message.contains("Retry later"));
+        }
+
+        #[tokio::test]
+        async fn kv_store_map_full_leaks_as_retryable_pool_busy() {
+            use casper::rust::errors::CasperError;
+            use shared::rust::store::key_value_store::KvStoreError;
+            let error: eyre::Report = CasperError::KvStoreError(KvStoreError::MapFull).into();
+            let response = AppError(error).into_response();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["error"], "deploy_pool_busy");
         }
 
         #[tokio::test]

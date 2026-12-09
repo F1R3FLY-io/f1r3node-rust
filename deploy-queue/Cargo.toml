@@ -23,6 +23,7 @@ hex = { workspace = true }
 http = { workspace = true }
 metrics = { workspace = true }
 metrics-exporter-prometheus = "0.15"
+rand = { workspace = true }
 prost = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream"] }
 serde = { workspace = true, features = ["derive"] }
@@ -33,6 +34,7 @@ tokio-stream = { workspace = true }
 tokio-tungstenite = "0.28"
 tonic = { workspace = true }
 tonic-reflection = "0.14"
+tower-http = { version = "0.6", features = ["cors"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 

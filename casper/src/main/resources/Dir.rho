@@ -249,6 +249,39 @@ new Dir, rootP, cmodeP in {
       }
     } |
 
+    // -- sortedEntries() --------------------------------------------
+    //
+    // Consensus-safe bulk listing (issue #1294).  Wraps the bulk
+    // `fs_entries` native, which sorts names before building rows so
+    // the reply order is deterministic across validators — the
+    // listing primitive Consensus caps need.  `Dir.entries()` (above)
+    // is backed by the streaming open/next/close primitives and
+    // therefore unreachable on Consensus caps (readdir order is
+    // fs-dependent and would diverge across follower file systems —
+    // Phase-2 ban pinned at `fs_entries_stream_open.rs`).
+    //
+    // Reply shape: `[true, [{stat record}, ...]]` on success, or
+    // `[false, code, msg]` on failure — matches `fs_entries` native
+    // directly; no streaming producer adaptation.
+    //
+    // MAX_ENTRIES cap (65_536) from the native handler applies;
+    // oversize directories surface as `FSERR_QUOTA_EXCEEDED` with a
+    // message pointing callers at the (Oracular-only) streaming
+    // alternative.
+    method sortedEntries() {
+      for (@params <<- @[*private, *rootP]; @cmode <<- @[*private, *cmodeP]) {
+        match params {
+          (canonRoot, subPath, _mode, _fileCtor) => {
+            new retCh in {
+              fsEntries!(canonRoot, subPath, cmode, *retCh) |
+              for (@reply <- retCh) { return!(reply) }
+            }
+          }
+          _ => return!([false, "FSERR_IO", "root params malformed"])
+        }
+      }
+    } |
+
     // -- exists(rel) ------------------------------------------------
     //
     // Consensus ban-lift (2026-09-04): the B1 slice (2026-09-03) had

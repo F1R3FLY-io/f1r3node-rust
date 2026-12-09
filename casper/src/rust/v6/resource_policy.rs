@@ -13,7 +13,83 @@ pub const DEFAULT_DEMAND_CAP: i64 = ((DEFAULT_BLOCK_RECORD_BYTES as u64
     - DEFAULT_BLOCK_OVERHEAD_BYTES)
     * 1_000
     / DEFAULT_LOG_MILLIBYTES_PER_PHLO) as i64;
-pub const PROTOCOL_V6: i64 = 6;
+pub const PROTOCOL_V1: i64 = 1;
+pub const PROTOCOL_V7: i64 = 7;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivationApproval {
+    Pending,
+    Testing,
+    Approved {
+        date: &'static str,
+        record: &'static str,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProtocolActivation {
+    pub version: i64,
+    pub mode: &'static str,
+    pub approval: ActivationApproval,
+}
+
+pub const PROTOCOL_V7_ACTIVATION: ProtocolActivation = ProtocolActivation {
+    version: PROTOCOL_V7,
+    mode: "fresh genesis after FIP approval",
+    approval: ActivationApproval::Testing,
+};
+
+pub const fn activation_pending(version: i64) -> bool {
+    version == PROTOCOL_V7_ACTIVATION.version
+        && matches!(PROTOCOL_V7_ACTIVATION.approval, ActivationApproval::Pending)
+}
+
+pub const fn default_genesis_protocol() -> i64 {
+    if activation_pending(PROTOCOL_V7) {
+        PROTOCOL_V1
+    } else {
+        PROTOCOL_V7
+    }
+}
+
+pub fn check_genesis_activation(
+    activation: &ProtocolActivation,
+    protocol_version: i64,
+    allow_pending_protocol: bool,
+) -> Result<Option<String>, String> {
+    if protocol_version != activation.version {
+        return Ok(None);
+    }
+    match activation.approval {
+        ActivationApproval::Approved { .. } => Ok(None),
+        ActivationApproval::Testing => Ok(Some(format!(
+            "protocol {protocol_version} awaits FIP approval: this build exercises it, so \
+            the genesis is for test shards only"
+        ))),
+        ActivationApproval::Pending if allow_pending_protocol => Ok(Some(format!(
+            "protocol {protocol_version} awaits FIP approval: this genesis is for test \
+            shards only"
+        ))),
+        ActivationApproval::Pending => Err(format!(
+            "protocol {protocol_version} awaits FIP approval: a genesis of this protocol \
+            needs casper.genesis-block-data.allow-pending-protocol = true"
+        )),
+    }
+}
+
+pub fn check_protocol_version(version: i64) -> Result<(), String> {
+    match version {
+        PROTOCOL_V1 | PROTOCOL_V7 => Ok(()),
+        6 => Err(format!(
+            "protocol 6 is not supported: protocol {PROTOCOL_V7} replaces it, and a shard \
+            moves to protocol {PROTOCOL_V7} only with a fresh genesis"
+        )),
+        other => Err(format!(
+            "protocol {other} is not supported: the supported protocols are {PROTOCOL_V1} \
+            and {PROTOCOL_V7}"
+        )),
+    }
+}
 const ENCODING_VERSION: u8 = 2;
 const ENCODED_LEN: usize = 57;
 
@@ -145,6 +221,10 @@ impl ShardResourcePolicy {
             min_phlo_price: 0.into(),
         }
     }
+
+    pub fn effective_max_phlo_limit(&self, max_phlo_limit: i64) -> i64 {
+        max_phlo_limit.min(self.demand_cap)
+    }
 }
 
 #[cfg(test)]
@@ -166,6 +246,80 @@ mod tests {
         assert_eq!(limits.demand_cap, 11);
         assert_eq!(limits.max_record_bytes, 1024);
         assert_eq!(Limits::default().max_records, DEFAULT_BLOCK_RECORDS);
+    }
+
+    #[test]
+    fn the_ca_build_exercises_protocol_7_as_the_default() {
+        assert_eq!(PROTOCOL_V7_ACTIVATION.version, PROTOCOL_V7);
+        assert_eq!(PROTOCOL_V7_ACTIVATION.approval, ActivationApproval::Testing);
+        assert!(!activation_pending(PROTOCOL_V7));
+        assert_eq!(default_genesis_protocol(), PROTOCOL_V7);
+        assert_eq!(crate::rust::casper::CASPER_PROTOCOL_VERSION, PROTOCOL_V7);
+    }
+
+    #[test]
+    fn each_activation_state_decides_a_protocol_7_genesis() {
+        let row = |approval| ProtocolActivation {
+            version: PROTOCOL_V7,
+            mode: "fresh genesis after FIP approval",
+            approval,
+        };
+        let pending = row(ActivationApproval::Pending);
+        let err = check_genesis_activation(&pending, PROTOCOL_V7, false).unwrap_err();
+        assert!(err.contains("allow-pending-protocol"), "{err}");
+        let warning = check_genesis_activation(&pending, PROTOCOL_V7, true).unwrap();
+        assert!(warning.unwrap().contains("awaits FIP approval"));
+
+        let testing = row(ActivationApproval::Testing);
+        for allow in [false, true] {
+            let warning = check_genesis_activation(&testing, PROTOCOL_V7, allow).unwrap();
+            assert!(warning.unwrap().contains("test shards only"));
+        }
+
+        let approved = row(ActivationApproval::Approved {
+            date: "2027-01-01",
+            record: "FIP record",
+        });
+        assert_eq!(
+            check_genesis_activation(&approved, PROTOCOL_V7, false),
+            Ok(None)
+        );
+
+        for state in [pending, testing, approved] {
+            assert_eq!(
+                check_genesis_activation(&state, PROTOCOL_V1, false),
+                Ok(None)
+            );
+        }
+    }
+
+    #[test]
+    fn only_protocols_1_and_7_are_supported() {
+        assert_eq!(check_protocol_version(PROTOCOL_V1), Ok(()));
+        assert_eq!(check_protocol_version(PROTOCOL_V7), Ok(()));
+        let six = check_protocol_version(6).unwrap_err();
+        assert!(six.contains("fresh genesis"), "{six}");
+        for other in [0, 2, 5, 8, -1] {
+            let err = check_protocol_version(other).unwrap_err();
+            assert!(
+                err.contains(&format!("protocol {other} is not supported")),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_effective_phlo_cap_is_the_smaller_of_the_shard_cap_and_the_demand_cap() {
+        let policy = ShardResourcePolicy::default();
+        assert_eq!(
+            policy.effective_max_phlo_limit(20_000_000),
+            DEFAULT_DEMAND_CAP
+        );
+        assert_eq!(
+            policy.effective_max_phlo_limit(DEFAULT_DEMAND_CAP),
+            DEFAULT_DEMAND_CAP
+        );
+        assert_eq!(policy.effective_max_phlo_limit(500_000), 500_000);
     }
 
     #[test]

@@ -7,7 +7,10 @@ use proptest::prelude::*;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 
-use super::dependency_tracker::{BodyAt, HeldMeta, Work, READY_AGE_LIMIT_DISPATCHES};
+use super::dependency_tracker::{
+    BodyAt, HeldMeta, Work, MAX_VALIDATION_FAILURES, READY_AGE_LIMIT_DISPATCHES,
+    VALIDATION_FAILURE_QUARANTINE_MS,
+};
 use super::fetch_scheduler::FetchAction;
 use super::ingest_state::*;
 use super::ingest_view::IngestView;
@@ -30,6 +33,10 @@ struct Dag {
     bonds: HashSet<Bytes>,
     /// Pending bodies the area no longer holds; every other one it does.
     discarded: HashSet<BlockHash>,
+    /// Heights the mock reports for `block_height`. Empty by default; the
+    /// `local_body_pruned` handler needs these to record a below-horizon
+    /// floor.
+    heights: HashMap<BlockHash, i64>,
 }
 
 impl StoreReads for Dag {
@@ -40,6 +47,8 @@ impl StoreReads for Dag {
     fn pending_usage(&self) -> PendingUsage { self.area.clone() }
 
     fn holds_pending(&self, hash: &BlockHash) -> bool { !self.discarded.contains(hash) }
+
+    fn block_height(&self, hash: &BlockHash) -> Option<i64> { self.heights.get(hash).copied() }
 
     fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<Bytes>> {
         self.blocks.contains(hash).then(|| self.bonds.clone())
@@ -54,7 +63,16 @@ fn dag_with(hashes: &[u32]) -> Dag {
         area: usage(0, HashMap::new()),
         bonds: HashSet::new(),
         discarded: HashSet::new(),
+        heights: HashMap::new(),
     }
+}
+
+/// A DAG whose metadata rows retain heights — the shape that triggers the
+/// `AwaitingPrunedBody` path when the matching body is missing locally.
+fn dag_with_heights(blocks: &[u32], heights: &[(u32, i64)]) -> Dag {
+    let mut dag = dag_with(blocks);
+    dag.heights = heights.iter().map(|(h, n)| (hash(*h), *n)).collect();
+    dag
 }
 
 fn usage(blocks: usize, by_sender: HashMap<Bytes, usize>) -> PendingUsage {
@@ -553,6 +571,137 @@ fn block_pruned_response_cascades_to_evict_held_dependents() {
 }
 
 #[test]
+fn awaiting_pruned_body_cascades_to_evict_held_dependents_and_records_local_floor() {
+    // Issue #1176: validation named a dependency whose DAG metadata is
+    // retained but whose body this node does not hold locally. The handler
+    // mirrors `block_pruned` — cascade-evict dependents and record a local
+    // below-horizon floor at (pruned_height + 1) — so no quarantine loop
+    // builds up on repeated retries against the same absent body.
+    let (mut s, view) = state();
+    // Block 10 waits on block 1 — the DAG retains 1's metadata (with its
+    // height) but the body is absent locally.
+    let dag = dag_with_heights(&[0, 1], &[(1, 42)]);
+    s.handle(received(meta(10, 43, &[0, 1])), 0, &dag);
+    assert!(s.is_held(&hash(10)), "block 10 held until validation runs");
+    assert_eq!(s.next_dispatch(), Some((hash(10), Work::Validate)));
+
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(10),
+            outcome: WorkOutcome::AwaitingPrunedBody(hash(1)),
+        },
+        0,
+        &dag,
+    );
+
+    assert!(
+        !s.is_held(&hash(10)),
+        "cascade dropped block 10, whose dependency's body is locally absent"
+    );
+    assert_eq!(
+        view.below_horizon_floor(),
+        Some(43),
+        "local prune floor records one above the highest known pruned height"
+    );
+    assert!(
+        s.next_dispatch().is_none(),
+        "the handler does not re-queue the block for another attempt"
+    );
+}
+
+#[test]
+fn awaiting_pruned_body_without_known_height_cascades_without_floor_update() {
+    // The DAG metadata may not report a height for the missing hash (an
+    // older index row, or a storage error). The cascade still runs so the
+    // pending area does not accumulate; the below-horizon floor is left
+    // unchanged so no spurious horizon is reported to launch probes.
+    let (mut s, view) = state();
+    let dag = dag_with(&[0, 1]);
+    s.handle(received(meta(10, 2, &[0, 1])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(10), Work::Validate)));
+
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(10),
+            outcome: WorkOutcome::AwaitingPrunedBody(hash(1)),
+        },
+        0,
+        &dag,
+    );
+
+    assert!(!s.is_held(&hash(10)), "cascade dropped block 10");
+    assert_eq!(view.below_horizon_floor(), None);
+}
+
+#[test]
+fn repeated_awaiting_pruned_body_cascades_each_candidate_without_regressing_the_floor() {
+    // Two independent candidates can each hit the same pruned ancestor
+    // during their own validation. Each `AwaitingPrunedBody` cascade must
+    // drop its candidate, and the local below-horizon floor is monotonic
+    // under repeated observations at the same height (shared
+    // `record_below_horizon` semantics, counterpart to
+    // `block_pruned_response_keeps_the_highest_reported_floor`).
+    let (mut s, view) = state();
+    let dag = dag_with_heights(&[0, 1], &[(1, 42)]);
+    s.handle(received(meta(10, 43, &[0, 1])), 0, &dag);
+    s.handle(received(meta(11, 43, &[0, 1])), 0, &dag);
+    assert!(s.is_held(&hash(10)) && s.is_held(&hash(11)));
+
+    assert_eq!(s.next_dispatch(), Some((hash(10), Work::Validate)));
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(10),
+            outcome: WorkOutcome::AwaitingPrunedBody(hash(1)),
+        },
+        0,
+        &dag,
+    );
+    assert!(!s.is_held(&hash(10)));
+    assert_eq!(view.below_horizon_floor(), Some(43));
+
+    assert_eq!(s.next_dispatch(), Some((hash(11), Work::Validate)));
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(11),
+            outcome: WorkOutcome::AwaitingPrunedBody(hash(1)),
+        },
+        0,
+        &dag,
+    );
+    assert!(!s.is_held(&hash(11)));
+    assert_eq!(
+        view.below_horizon_floor(),
+        Some(43),
+        "a second observation at the same height does not regress the floor"
+    );
+    assert!(s.next_dispatch().is_none());
+}
+
+#[test]
+fn awaiting_pruned_body_does_not_feed_the_quarantine_counter() {
+    // `a_validation_that_keeps_naming_a_dependency_in_the_dag_is_bounded`
+    // is the symptom side of #1176: repeated `AwaitingBlock` outcomes on an
+    // in-DAG dependency burn through MAX_VALIDATION_FAILURES to quarantine.
+    // `AwaitingPrunedBody` is the fix side: the first one drops the block
+    // (cascade-evict), so no retry ladder builds up.
+    let (mut s, _) = state();
+    let dag = dag_with_heights(&[0, 5], &[(5, 10)]);
+    s.handle(received(meta(1, 11, &[0])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(1),
+            outcome: WorkOutcome::AwaitingPrunedBody(hash(5)),
+        },
+        0,
+        &dag,
+    );
+    assert!(!s.is_held(&hash(1)));
+    assert!(s.next_dispatch().is_none(), "no retry queued");
+}
+
+#[test]
 fn block_pruned_response_for_an_unknown_need_records_the_floor_and_touches_no_need() {
     let (mut s, view) = state();
     let dag = dag_with(&[0]);
@@ -651,6 +800,156 @@ fn a_rejected_block_drops_what_waits_on_it_and_strikes_an_unsolicited_pusher() {
     assert!(effects.contains(&Effect::DiscardPending(hash(2))));
     assert_eq!(s.held(), 0);
     assert_eq!(s.block_needs(), 0);
+}
+
+#[test]
+fn a_block_whose_body_is_gone_at_dispatch_is_asked_for_when_a_block_cites_it() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(received(meta(1, 1, &[0])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(1),
+            outcome: WorkOutcome::BodyMissing,
+        },
+        0,
+        &dag,
+    );
+    s.handle(received(meta(2, 2, &[1])), 0, &dag);
+    assert!(
+        s.is_needed(&hash(1)),
+        "a block cites a block whose body is gone, so the node asks for it"
+    );
+}
+
+fn body_missing(s: &mut IngestState, i: u32, dag: &Dag) -> Vec<Effect> {
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(i),
+            outcome: WorkOutcome::BodyMissing,
+        },
+        0,
+        dag,
+    )
+}
+
+#[test]
+fn a_requested_block_whose_body_is_gone_at_dispatch_is_asked_for_again() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(IngestInput::Need { hash: hash(1) }, 0, &dag);
+    s.handle(
+        received(pending(meta(1, 1, &[0]), b"v1", true, None)),
+        0,
+        &dag,
+    );
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+    body_missing(&mut s, 1, &dag);
+    assert!(
+        s.is_needed(&hash(1)),
+        "the node asked for the block, so it asks again when the body is gone"
+    );
+}
+
+#[test]
+fn a_settled_history_block_whose_body_is_gone_is_settled_history_when_it_arrives_again() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(IngestInput::Attached { anchor_height: 50 }, 0, &dag);
+    s.handle(received(meta(10, 41, &[9])), 0, &dag);
+    s.handle(received(meta(9, 40, &[3])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(9), Work::AdmitSettled)));
+    body_missing(&mut s, 9, &dag);
+    s.handle(received(meta(9, 40, &[3])), 0, &dag);
+    assert_eq!(
+        s.next_dispatch(),
+        Some((hash(9), Work::AdmitSettled)),
+        "the copy that arrives again keeps its settled-history admission"
+    );
+}
+
+#[test]
+fn a_block_vouched_for_during_its_validation_is_settled_history_when_it_arrives_again() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(IngestInput::Attached { anchor_height: 50 }, 0, &dag);
+    s.handle(received(meta(9, 40, &[0])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(9), Work::Validate)));
+    s.handle(received(meta(10, 41, &[9])), 0, &dag);
+    body_missing(&mut s, 9, &dag);
+    assert!(s.is_needed(&hash(9)));
+    s.handle(received(meta(9, 40, &[0])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(9), Work::AdmitSettled)));
+}
+
+#[test]
+fn a_block_whose_body_keeps_disappearing_is_quarantined() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(IngestInput::Need { hash: hash(1) }, 0, &dag);
+    for _ in 0..MAX_VALIDATION_FAILURES {
+        s.handle(
+            received(pending(meta(1, 1, &[0]), b"v1", true, None)),
+            0,
+            &dag,
+        );
+        assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+        body_missing(&mut s, 1, &dag);
+    }
+    s.handle(
+        received(pending(meta(1, 1, &[0]), b"v1", true, None)),
+        0,
+        &dag,
+    );
+    assert_eq!(
+        s.next_dispatch(),
+        None,
+        "a copy that arrives during the quarantine is dropped"
+    );
+    assert!(
+        s.is_needed(&hash(1)),
+        "the block is asked for again after its quarantine"
+    );
+    s.handle(
+        received(pending(meta(1, 1, &[0]), b"v1", true, None)),
+        VALIDATION_FAILURE_QUARANTINE_MS,
+        &dag,
+    );
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+}
+
+#[test]
+fn a_block_whose_body_is_gone_is_not_fetched_again_before_its_retry_delay() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(IngestInput::Need { hash: hash(1) }, 0, &dag);
+    s.handle(
+        received(pending(meta(1, 1, &[0]), b"v1", true, None)),
+        0,
+        &dag,
+    );
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+    body_missing(&mut s, 1, &dag);
+    assert!(
+        fetches(&tick(&mut s, 0, &[peer("p")], &dag)).is_empty(),
+        "the block is not asked for at once"
+    );
+}
+
+#[test]
+fn a_block_whose_body_is_gone_at_dispatch_deletes_no_stored_body() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    s.handle(received(meta(1, 1, &[0])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(1), Work::Validate)));
+    let effects = body_missing(&mut s, 1, &dag);
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::DiscardStored(_) | Effect::DiscardPending(_))),
+        "a copy that intake stores after the miss is kept: {effects:?}"
+    );
 }
 
 #[test]

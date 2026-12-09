@@ -1,7 +1,8 @@
 // See rspace/src/test/scala/coop/rchain/rspace/history/HistoryRepositorySpec.
 // scala
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rand::prelude::SliceRandom;
@@ -9,7 +10,8 @@ use rspace_plus_plus::rspace::errors::{HistoryError, RadixTreeError, RootError};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::{hash, hash_from_vec};
 use rspace_plus_plus::rspace::history::checkpoint_writer::{CheckpointWriter, KvCheckpointWriter};
-use rspace_plus_plus::rspace::history::cold_gc::NoopColdGc;
+use rspace_plus_plus::rspace::history::cold_gc::{ColdGc, NoopColdGc};
+use rspace_plus_plus::rspace::history::cold_gc_lmdb::LmdbColdGc;
 use rspace_plus_plus::rspace::history::history::HistoryInstances;
 use rspace_plus_plus::rspace::history::history_reader::HistoryReader;
 use rspace_plus_plus::rspace::history::history_repository::HistoryRepository;
@@ -17,7 +19,7 @@ use rspace_plus_plus::rspace::history::history_repository_impl::HistoryRepositor
 use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::history::prune_guard::PruneGuard;
 use rspace_plus_plus::rspace::history::root_repository::RootRepository;
-use rspace_plus_plus::rspace::history::roots_store::{RootsStore, RootsStoreInstances};
+use rspace_plus_plus::rspace::history::roots_store::RootsStoreInstances;
 use rspace_plus_plus::rspace::hot_store_action::{
     DeleteAction, DeleteContinuations, DeleteData, DeleteJoins, HotStoreAction, InsertAction,
     InsertContinuations, InsertData, InsertJoins,
@@ -32,6 +34,8 @@ use rspace_plus_plus::rspace::shared::trie_exporter::{
     KeyHash, NodePath, TrieExporter, TrieNode, Value,
 };
 use rspace_plus_plus::rspace::shared::trie_importer::TrieImporter;
+use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
+use rspace_plus_plus::rspace::state::instances::rspace_exporter_store::RSpaceExporterStore;
 use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporter;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporter;
 use rspace_plus_plus::rspace::trace::event::{Consume, Produce};
@@ -463,13 +467,17 @@ async fn do_checkpoint_binary_trie_actions_roundtrip_and_delete() {
 }
 
 #[tokio::test]
-async fn record_root_makes_root_visible_to_contains_root() {
+async fn a_recorded_root_is_held_only_while_its_trie_is_stored() {
     let repo = create_empty_repository();
     let new_root = random_blake();
-    assert!(!repo.contains_root(&new_root).unwrap());
+    assert!(!repo.root_recorded(&new_root).unwrap());
 
     repo.record_root(&new_root).unwrap();
-    assert!(repo.contains_root(&new_root).unwrap());
+    assert!(repo.root_recorded(&new_root).unwrap());
+    assert!(
+        !repo.contains_root(&new_root).unwrap(),
+        "a recorded root whose trie is not stored is not held"
+    );
     assert!(
         repo.contains_root(&RadixHistory::empty_root_node_hash())
             .unwrap()
@@ -477,26 +485,24 @@ async fn record_root_makes_root_visible_to_contains_root() {
 }
 
 #[test]
-fn reset_does_not_move_the_current_root_pointer() {
-    let repo = create_empty_repository();
+fn reset_writes_nothing_to_the_roots_store() {
+    let history_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let roots_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let writer = Arc::new(KvCheckpointWriter {
+        history: history_store.clone(),
+        roots: roots_store.clone(),
+    });
+    let repo = empty_repository_over(history_store, roots_store.clone(), writer);
     let (first, _) = insert_datum(1);
     let (second, _) = insert_datum(2);
     let first_root = repo.checkpoint(vec![first]).root();
-    let second_root = repo.checkpoint(vec![second]).root();
-    let current = || {
-        repo.roots_repository
-            .lock()
-            .unwrap()
-            .roots_store
-            .current_root()
-            .unwrap()
-    };
-    assert_eq!(current(), Some(second_root.clone()));
+    repo.checkpoint(vec![second]);
+    let roots_before = roots_store.to_map().unwrap();
 
     let next = repo.reset(&first_root).unwrap();
 
     assert_eq!(next.root(), first_root);
-    assert_eq!(current(), Some(second_root));
+    assert_eq!(roots_store.to_map().unwrap(), roots_before);
 }
 
 struct FailingCheckpointWriter;
@@ -520,8 +526,8 @@ fn failed_checkpoint_write_leaves_the_store_at_the_previous_root() {
         roots_store.clone(),
         Arc::new(FailingCheckpointWriter),
     );
-    let previous_root = repo.root();
     let history_before = history_store.to_map().unwrap();
+    let roots_before = roots_store.to_map().unwrap();
     let (insert, _) = insert_datum(1);
 
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -529,46 +535,50 @@ fn failed_checkpoint_write_leaves_the_store_at_the_previous_root() {
     }));
 
     assert!(outcome.is_err());
-    assert_eq!(
-        RootsStoreInstances::roots_store(roots_store)
-            .current_root()
-            .unwrap(),
-        Some(previous_root)
-    );
+    assert_eq!(roots_store.to_map().unwrap(), roots_before);
     assert_eq!(history_store.to_map().unwrap(), history_before);
 }
 
-fn repository_over_in_memory_stores()
--> (HistoryRepositoryImpl<String, String, String, String>, Arc<dyn KeyValueStore>) {
+struct InMemoryRepository {
+    repo: HistoryRepositoryImpl<String, String, String, String>,
+    history_store: Arc<dyn KeyValueStore>,
+}
+
+fn repository_over_in_memory_stores() -> InMemoryRepository {
     let history_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
     let roots_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
     let writer = Arc::new(KvCheckpointWriter {
         history: history_store.clone(),
         roots: roots_store.clone(),
     });
-    (empty_repository_over(history_store.clone(), roots_store, writer), history_store)
+    InMemoryRepository {
+        repo: empty_repository_over(history_store.clone(), roots_store, writer),
+        history_store,
+    }
 }
 
 #[test]
 fn checkpoint_rejects_a_stored_node_with_a_different_value_and_accepts_an_equal_one() {
-    let (reference, reference_store) = repository_over_in_memory_stores();
+    let reference = repository_over_in_memory_stores();
     let (insert, _) = insert_datum(1);
-    let new_root = reference.checkpoint(vec![insert.clone()]).root();
+    let new_root = reference.repo.checkpoint(vec![insert.clone()]).root();
     let root_key = new_root.bytes().to_vec();
-    let root_node = reference_store.get_one(&root_key).unwrap().unwrap();
+    let root_node = reference.history_store.get_one(&root_key).unwrap().unwrap();
 
-    let (equal, equal_store) = repository_over_in_memory_stores();
-    equal_store
+    let equal = repository_over_in_memory_stores();
+    equal
+        .history_store
         .put(vec![(root_key.clone(), root_node.clone())])
         .unwrap();
-    assert_eq!(equal.checkpoint(vec![insert.clone()]).root(), new_root);
+    assert_eq!(equal.repo.checkpoint(vec![insert.clone()]).root(), new_root);
 
-    let (conflicting, conflicting_store) = repository_over_in_memory_stores();
-    conflicting_store
+    let conflicting = repository_over_in_memory_stores();
+    conflicting
+        .history_store
         .put(vec![(root_key, b"a different node".to_vec())])
         .unwrap();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        conflicting.checkpoint(vec![insert]).root()
+        conflicting.repo.checkpoint(vec![insert]).root()
     }));
     let message = outcome
         .err()
@@ -732,6 +742,160 @@ async fn history_reader_generic_getters_return_inserted_values() {
 }
 
 #[tokio::test]
+async fn reading_a_checkpointed_leaf_costs_one_leaf_store_lookup() {
+    let leaf_store = Arc::new(CountingStore {
+        inner: InMemoryKeyValueStore::new(),
+        lookups: AtomicUsize::new(0),
+    });
+    let mut repo = create_empty_repository();
+    repo.leaf_store = leaf_store.clone();
+    let channel = "checkpointed-channel".to_string();
+    let test_datum = datum(3);
+    let test_continuation = continuation(3);
+    let test_joins = vec![vec![channel.clone()]];
+
+    let next = repo.checkpoint(vec![
+        HotStoreAction::Insert(InsertAction::InsertData(InsertData {
+            channel: channel.clone(),
+            data: vec![test_datum.clone()],
+        })),
+        HotStoreAction::Insert(InsertAction::InsertContinuations(InsertContinuations {
+            channels: vec![channel.clone()],
+            continuations: vec![test_continuation.clone()],
+        })),
+        HotStoreAction::Insert(InsertAction::InsertJoins(InsertJoins {
+            channel: channel.clone(),
+            joins: test_joins.clone(),
+        })),
+    ]);
+    let reader = next.get_history_reader_struct(&next.root()).unwrap();
+    leaf_store.lookups.store(0, Ordering::Relaxed);
+
+    assert_eq!(reader.get_data_proj_generic(&channel), vec![test_datum]);
+    assert_eq!(reader.get_continuations_proj_generic(&vec![channel.clone()]), vec![
+        test_continuation
+    ]);
+    assert_eq!(reader.get_joins_proj_generic(&channel), test_joins);
+    assert_eq!(
+        leaf_store.lookups.load(Ordering::Relaxed),
+        3,
+        "each of the three leaves the checkpoint wrote must be found on the first lookup"
+    );
+}
+
+#[tokio::test]
+async fn exporting_a_checkpointed_state_costs_one_leaf_store_lookup_per_data_item() {
+    let leaf_store = Arc::new(CountingStore {
+        inner: InMemoryKeyValueStore::new(),
+        lookups: AtomicUsize::new(0),
+    });
+    let mut stores = repository_over_in_memory_stores();
+    stores.repo.leaf_store = leaf_store.clone();
+    let next = stores
+        .repo
+        .checkpoint((0..50).map(|i| insert_datum(i).0).collect());
+    let exporter: Arc<dyn RSpaceExporter> =
+        Arc::new(RSpaceExporterStore::create(stores.history_store, leaf_store.clone()));
+    leaf_store.lookups.store(0, Ordering::Relaxed);
+
+    let (_, data) =
+        RSpaceExporterItems::get_history_and_data(exporter, vec![(next.root(), None)], 0, 1000)
+            .unwrap();
+
+    assert_eq!(data.items.len(), 50);
+    assert_eq!(
+        leaf_store.lookups.load(Ordering::Relaxed),
+        50,
+        "each exported data item must be found on the first lookup"
+    );
+}
+
+#[tokio::test]
+async fn cold_gc_sweep_keeps_every_leaf_a_checkpoint_wrote() {
+    let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let cold_gc = Arc::new(LmdbColdGc::new(
+        Arc::new(InMemoryKeyValueStore::new()),
+        Arc::new(InMemoryKeyValueStore::new()),
+    ));
+    let mut repo = create_empty_repository();
+    repo.leaf_store = leaf_store.clone();
+    repo.prune_guard = cold_gc.prune_guard().unwrap();
+    repo.cold_gc = cold_gc;
+    let inserts: Vec<_> = (0..20).map(insert_datum).collect();
+    let next = repo.checkpoint(inserts.iter().map(|(action, _)| action.clone()).collect());
+    let orphan = Blake2b256Hash::from_bytes(vec![0x44; 32]);
+    leaf_store.put_one(orphan.bytes(), vec![0x99]).unwrap();
+
+    let report = next.cold_gc_sweep().unwrap();
+
+    assert!(!report.skipped_preconditions_not_met);
+    assert_eq!(report.scanned, 21);
+    assert_eq!(report.deleted, 1, "only the unreferenced leaf may be swept");
+    assert!(leaf_store.get_one(&orphan.bytes()).unwrap().is_none());
+    let reader = next.get_history_reader(&next.root()).unwrap().base();
+    for (_, insert) in inserts {
+        assert_eq!(reader.get_data(&insert.channel), insert.data);
+    }
+}
+
+struct CountingStore {
+    inner: InMemoryKeyValueStore,
+    lookups: AtomicUsize,
+}
+
+impl KeyValueStore for CountingStore {
+    fn as_any(&self) -> &dyn std::any::Any { self }
+
+    fn get(&self, keys: &Vec<ByteVector>) -> Result<Vec<Option<ByteVector>>, KvStoreError> {
+        self.lookups.fetch_add(keys.len(), Ordering::Relaxed);
+        self.inner.get(keys)
+    }
+
+    fn put(&self, kv_pairs: Vec<(ByteVector, ByteVector)>) -> Result<(), KvStoreError> {
+        self.inner.put(kv_pairs)
+    }
+
+    fn put_one_if_absent(&self, key: ByteVector, value: ByteVector) -> Result<bool, KvStoreError> {
+        self.inner.put_one_if_absent(key, value)
+    }
+
+    fn delete(&self, keys: Vec<ByteVector>) -> Result<usize, KvStoreError> {
+        self.inner.delete(keys)
+    }
+
+    fn delete_if_value(
+        &self,
+        key: &ByteVector,
+        expected: &ByteVector,
+    ) -> Result<bool, KvStoreError> {
+        self.inner.delete_if_value(key, expected)
+    }
+
+    fn iterate(&self, f: fn(ByteVector, ByteVector)) -> Result<(), KvStoreError> {
+        self.inner.iterate(f)
+    }
+
+    fn iterate_while(
+        &self,
+        f: &mut dyn FnMut(ByteVector, ByteVector) -> Result<bool, KvStoreError>,
+    ) -> Result<(), KvStoreError> {
+        self.inner.iterate_while(f)
+    }
+
+    fn clone_box(&self) -> Box<dyn KeyValueStore> { self.inner.clone_box() }
+
+    fn to_map(&self) -> Result<BTreeMap<ByteVector, ByteVector>, KvStoreError> {
+        self.inner.to_map()
+    }
+
+    fn print_store(&self) -> Result<(), KvStoreError> { self.inner.print_store() }
+
+    fn non_empty(&self) -> Result<bool, KvStoreError> { self.inner.non_empty() }
+
+    fn size_bytes(&self) -> usize { self.inner.size_bytes() }
+}
+
+#[tokio::test]
 async fn checkpoint_handles_large_action_batches() {
     let repo = create_empty_repository();
     let datums: Vec<Datum<String>> = (0..300).map(datum).collect();
@@ -866,6 +1030,7 @@ fn empty_repository_over(
         rspace_importer: Arc::new(EmptyImporter),
         prune_guard: Arc::new(PruneGuard::new()),
         cold_gc: Arc::new(NoopColdGc),
+        strict_missing_leaf: false,
         _marker: std::marker::PhantomData,
     }
 }
@@ -874,9 +1039,7 @@ fn create_inmem_cold_store() -> Arc<dyn KeyValueStore> { Arc::new(InMemoryKeyVal
 
 struct EmptyExporter;
 
-impl RSpaceExporter for EmptyExporter {
-    fn get_root(&self) -> Result<KeyHash, RootError> { todo!() }
-}
+impl RSpaceExporter for EmptyExporter {}
 
 impl TrieExporter for EmptyExporter {
     fn get_nodes(

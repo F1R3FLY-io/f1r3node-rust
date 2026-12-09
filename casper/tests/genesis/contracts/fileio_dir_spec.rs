@@ -1177,3 +1177,87 @@ in {{
         .await
         .expect("fs_revoke re-lookup spec failed");
 }
+
+/// Issue #1294: `Dir.sortedEntries()` returns a sorted record list on
+/// a Consensus-mode cap.  `Dir.entries()` is backed by the
+/// streaming-open primitive which is Phase-2 banned under Consensus
+/// (readdir order is fs-dependent); the bulk `fs_entries` native
+/// sorts names before building rows, so its reply is deterministic
+/// across validators.  Seeds entries out of alphabetical order
+/// (`c.txt`, `a.txt`, `b.txt`) so a regression that forgot to sort
+/// would surface as a reorder — readdir order on most filesystems
+/// would yield insertion order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dir_sorted_entries_lists_on_consensus_cap() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+    std::fs::write(root.join("c.txt"), b"c").expect("seed c.txt");
+    std::fs::write(root.join("a.txt"), b"a").expect("seed a.txt");
+    std::fs::write(root.join("b.txt"), b"b").expect("seed b.txt");
+
+    let entry = BundleEntry::try_new(
+        "shareddir".to_string(),
+        root,
+        BundleEntryKind::Dir,
+        "r".to_string(),
+        BundleConsensusMode::Consensus,
+    )
+    .expect("bundle entry");
+    let mut params = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+    params.2.fs_bundle = vec![entry];
+    let fs_uri = fs_genesis::fs_genesis_uri(&standard_deploys::FS_GENERATOR_PUB_KEY);
+
+    let test_source = format!(
+        r#"
+new
+  rl(`rho:registry:lookup`),
+  RhoSpecCh,
+  fsCh,
+  test_sorted_entries
+in {{
+  rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *RhoSpecCh) |
+  for(@(_, RhoSpec) <- RhoSpecCh) {{
+    @RhoSpec!("testSuite",
+      [("Dir.sortedEntries lists a Consensus cap in sorted order",
+        *test_sorted_entries)])
+  }} |
+
+  rl!(`{fs_uri}`, *fsCh) |
+  for(@(_, fs) <- fsCh) {{
+    contract test_sorted_entries(rhoSpec, _, ackCh) = {{
+      for(@[true, d] <- @fs!?("openDir", "shareddir", {{}})) {{
+        for(@r <- @d!?("sortedEntries")) {{
+          match r {{
+            [true, [recA, recB, recC]] => {{
+              rhoSpec!("assert",
+                ([recA.get("name"), recB.get("name"), recC.get("name")],
+                 "==",
+                 ["a.txt", "b.txt", "c.txt"]),
+                "sortedEntries returns records sorted by name",
+                *ackCh)
+            }}
+            _ => {{
+              rhoSpec!("assert", (r, "==", "[true, [recA, recB, recC]]"),
+                "sortedEntries reply shape", *ackCh)
+            }}
+          }}
+        }}
+      }}
+    }}
+  }}
+}}
+"#
+    );
+
+    let compiled = CompiledRholangSource::new(
+        test_source,
+        HashMap::new(),
+        "DirSortedEntriesConsensusSpec".to_string(),
+    )
+    .expect("compile dir_sorted_entries_consensus spec");
+    let spec = RhoSpec::new_with_genesis_parameters(compiled, vec![], GENESIS_TEST_TIMEOUT, params);
+    spec.run_tests()
+        .await
+        .expect("dir_sorted_entries_consensus spec failed");
+    drop(dir);
+}

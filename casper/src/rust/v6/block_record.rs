@@ -408,6 +408,13 @@ impl ExecutionRecord for BlockRecord {
             .collect()
     }
 
+    fn completed(&self) -> Vec<bool> {
+        self.entries
+            .iter()
+            .map(|entry| entry.executed.outcome == EnvelopeOutcome::Completed)
+            .collect()
+    }
+
     fn encode(&self) -> Bytes { Bytes::from(self.to_proto().encode_to_vec()) }
 
     fn decode(bytes: &[u8]) -> Result<Self, String> {
