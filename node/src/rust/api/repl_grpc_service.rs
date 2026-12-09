@@ -577,6 +577,96 @@ mod prepared_route_tests {
     }
 
     #[tokio::test]
+    async fn public_host_only_lookahead_keeps_both_interleavings() {
+        use models::rhoapi::expr::ExprInstance;
+
+        fn trace_set(values: &[Par]) -> &models::rhoapi::EPathMap {
+            assert_eq!(values.len(), 1, "expected one trace-set datum");
+            assert_eq!(values[0].exprs.len(), 1, "expected one PathMap expression");
+            match &values[0].exprs[0].expr_instance {
+                Some(ExprInstance::EPathmapBody(map)) => map,
+                other => panic!("expected a trace PathMap, got {other:?}"),
+            }
+        }
+
+        fn trace_states(trace: &Par) -> &[Par] {
+            assert_eq!(trace.exprs.len(), 1, "expected one trace list");
+            match &trace.exprs[0].expr_instance {
+                Some(ExprInstance::EListBody(list)) => &list.ps,
+                other => panic!("expected a trace list, got {other:?}"),
+            }
+        }
+
+        let service = finite_public_service(10_000_000).await;
+        let response = public_eval(
+            &service,
+            r#"new reply in {
+                @"^spec-all-v2"!(
+                    [
+                        2,
+                        {
+                            @"public.host-only.left"!(1) |
+                            for (_ <- @"public.host-only.left") { Nil } |
+                            @"public.host-only.right"!(2) |
+                            for (_ <- @"public.host-only.right") { Nil }
+                        },
+                        []
+                    ],
+                    *reply
+                ) |
+                for (@success, @failure <- reply) {
+                    @"public.host-only.success"!(success) |
+                    @"public.host-only.failure"!(failure)
+                }
+            }"#,
+        )
+        .await;
+        assert!(
+            !response.output.starts_with("Error:"),
+            "{}",
+            response.output
+        );
+        assert!(public_values(
+            &service,
+            mettail_rholang_runtime::lookahead::SPEC_ERR_CHANNEL,
+        )
+        .await
+        .is_empty());
+
+        let success = public_values(&service, "public.host-only.success").await;
+        let success = trace_set(&success);
+        assert_eq!(
+            success.len(),
+            2,
+            "two independent COMMs have two interleavings"
+        );
+        let first_key = success
+            .next_value_key(&[])
+            .expect("first interleaving key");
+        let second_key = success
+            .next_value_key(&first_key)
+            .expect("second interleaving key");
+        let first = success
+            .leaf_at_encoded_key(&first_key)
+            .expect("first interleaving trace");
+        let second = success
+            .leaf_at_encoded_key(&second_key)
+            .expect("second interleaving trace");
+        assert_ne!(first, second);
+        let first = trace_states(&first);
+        let second = trace_states(&second);
+        assert_eq!(first.len(), second.len());
+        assert_eq!(first.first(), second.first());
+        assert_eq!(first.last(), second.last());
+
+        let failure = public_values(&service, "public.host-only.failure").await;
+        assert_eq!(trace_set(&failure).len(), 0);
+        for sandbox_channel in ["public.host-only.left", "public.host-only.right"] {
+            assert!(public_values(&service, sandbox_channel).await.is_empty());
+        }
+    }
+
+    #[tokio::test]
     async fn actual_regex_application_uses_shared_provider_public_route() {
         use mettail_rholang_runtime::guard_discharge::LoweringOptions;
         use mettail_rholang_runtime::language_install::{

@@ -11,6 +11,7 @@ use mettail_rholang_runtime::language_install::{
     LANGUAGE_CAPABILITY_ABI_CURRENT,
 };
 use mettail_rholang_runtime::rholang_ast::{RholangPreparationPolicy, RholangProgramFrontend};
+use mettail_rholang_runtime::speculation::search::TraceMode;
 use mettail_rholang_runtime::speculation::server::LookaheadEngine;
 use mettail_rholang_runtime::{EmptyFltResolver, LanguageRight, LanguageRights, RuntimePolicy};
 // Disabled by the DR-131 extension to F1R3Lang (user decision 1 of 2026-10-16):
@@ -251,7 +252,9 @@ impl F1r3langComposition {
         let service = Arc::new(LanguageInstallService::new(snapshot, policy));
         let runtime = Arc::new(RholangLanguageRuntime::new(service));
         let mut definitions = language_runtime_definitions(runtime.clone());
-        let lookahead = LookaheadEngine::new().with_language_runtime(runtime.clone());
+        let lookahead = LookaheadEngine::new()
+            .with_trace_mode(TraceMode::EveryTrace)
+            .with_language_runtime(runtime.clone());
         definitions.extend(lookahead.definitions());
         validate_extra_system_processes(&definitions)?;
         let matcher = SubstrateGuardMatcher::with_language_runtime(runtime);
