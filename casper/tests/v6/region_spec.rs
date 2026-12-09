@@ -7,7 +7,7 @@ use casper::rust::util::rholang::runtime_manager::RuntimeManager;
 use casper::rust::v6::executor::EnvelopeExecutor;
 use casper::rust::v6::gate::{Refusal, Verdict};
 use casper::rust::v6::genesis_wallets::{cells_at, read_wallet_balance};
-use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V6};
+use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V7};
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
@@ -42,7 +42,7 @@ fn party() -> Party {
 async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
     let rm = mk_runtime_manager("v6-region", Some(Genesis::default_mergeable_tags_arc())).await;
     let (_, _, mut genesis) = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
-    genesis.version = PROTOCOL_V6;
+    genesis.version = PROTOCOL_V7;
     genesis.vaults = funded
         .iter()
         .map(|(p, balance)| Vault {
@@ -397,7 +397,7 @@ async fn seed(
     use rholang::rust::interpreter::accounting::rev_stack::RevStacks;
     use rholang::rust::interpreter::rho_runtime::RhoRuntime;
     use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-    let mut runtime = rm.spawn_runtime().await.unwrap();
+    let mut runtime = rm.spawn_runtime(root).await.unwrap();
     runtime
         .reset(&Blake2b256Hash::from_bytes_prost(root))
         .await
@@ -835,7 +835,7 @@ async fn data_sent_to_an_owners_contract_runs_under_the_owners_membrane_and_is_p
     let second = executor
         .execute(
             &first.settled_root,
-            vec![envelope(sent, 2, &mallory, 1_000, 1)],
+            vec![envelope(sent, 2, &mallory, 1_500, 1)],
             block_data(&proposer),
         )
         .await
@@ -1238,7 +1238,7 @@ async fn an_unfunded_stored_receive_is_not_a_match_candidate_in_play_or_replay()
     let (rm, genesis_root) = shard(&[(&bob, 100_000)]).await;
     let service = r#"contract @"svc"(_) = { Nil }"#;
     let process = process_owner(&Compiler::source_to_adt(service).unwrap());
-    let mut runtime = rm.spawn_runtime().await.unwrap();
+    let mut runtime = rm.spawn_runtime(&genesis_root).await.unwrap();
     runtime
         .reset(&Blake2b256Hash::from_bytes_prost(&genesis_root))
         .await
@@ -1974,7 +1974,7 @@ async fn funded_process(
     use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 
     let process = process_owner(&Compiler::source_to_adt(term).unwrap());
-    let mut runtime = rm.spawn_runtime().await.unwrap();
+    let mut runtime = rm.spawn_runtime(root).await.unwrap();
     runtime
         .reset(&Blake2b256Hash::from_bytes_prost(root))
         .await

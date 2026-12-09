@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use block_storage::rust::dag::block_dag_key_value_storage::{DeployId, KeyValueDagRepresentation};
+use block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
@@ -65,9 +66,22 @@ impl Casper for MultiParentCasperImpl {
         super::snapshot::compute_snapshot(self).await
     }
 
+    async fn get_validation_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
+        super::snapshot::compute_validation_snapshot(self).await
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
         super::block_admission::admit_dag_contains(self, hash)
     }
+
+    fn state_root_recorded(
+        &self,
+        root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError> {
+        self.runtime_manager.root_recorded(root)
+    }
+
+    fn signed_heights(&self) -> Vec<(Validator, i64)> { self.ingest.view().signed_heights() }
 
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
         super::block_admission::admit_get_approved_block(self)
@@ -80,8 +94,9 @@ impl Casper for MultiParentCasperImpl {
     fn deploy(
         &self,
         deploy: Signed<DeployData>,
+        owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError> {
-        super::block_admission::admit_deploy(self, deploy)
+        super::block_admission::admit_deploy(self, deploy, owner)
     }
 
     async fn estimator(
@@ -237,5 +252,13 @@ impl MultiParentCasper for MultiParentCasperImpl {
 
     async fn list_pending_deploys(&self) -> Result<Vec<(Signed<DeployData>, bool)>, CasperError> {
         super::block_admission::admit_list_pending_deploys(self).await
+    }
+
+    fn evict_pending_deploy(
+        &self,
+        sig: &[u8],
+        owner: Option<[u8; 32]>,
+    ) -> Result<MempoolEviction, CasperError> {
+        super::block_admission::evict_pending_deploy(self, sig, owner)
     }
 }

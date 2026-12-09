@@ -75,7 +75,7 @@ use super::metrics_constants::{
 use super::nesting::{check_nesting, MAX_EVALUATION_DEPTH};
 use super::rho_runtime::RhoISpace;
 use super::rho_type::{bigint_to_bytes, bytes_to_bigint, RhoExpression, RhoUnforgeable};
-use super::storage::charging_rspace::{consume_issue, produce_issue};
+use super::storage::charging_rspace::{consume_issue, produce_issue, reissued};
 use super::substitute::{Substitute, SubstituteTrait};
 use super::system_processes::DeployData;
 use super::util::GeneratedMessage;
@@ -760,7 +760,20 @@ impl DebruijnInterpreter {
         >,
     > {
         Box::pin(StackGrowingFuture {
-            inner: self.produce_inner(chan, data, persistent),
+            inner: self.produce_inner(chan, data, persistent, false),
+        })
+    }
+
+    /// Issues a persistent send again after its COMM fired.
+    fn reissue_produce(
+        &self,
+        chan: Par,
+        data: ListParWithRandom,
+    ) -> Pin<
+        Box<dyn Future<Output = Result<DispatchType, InterpreterError>> + std::marker::Send + '_>,
+    > {
+        Box::pin(StackGrowingFuture {
+            inner: self.produce_inner(chan, data, true, true),
         })
     }
 
@@ -769,6 +782,7 @@ impl DebruijnInterpreter {
         chan: Par,
         data: ListParWithRandom,
         persistent: bool,
+        reissue: bool,
     ) -> Result<DispatchType, InterpreterError> {
         if let Some(firing) = membrane::firing() {
             let (storage, reserve) = produce_issue(&chan, &data, persistent);
@@ -778,14 +792,14 @@ impl DebruijnInterpreter {
                 seal::current(),
                 membrane::precharged(async move {
                     reducer
-                        .produce_now(chan, data, persistent)
+                        .produce_now(chan, data, persistent, reissue)
                         .await
                         .map(|_| ())
                 }),
             )));
             return Ok(DispatchType::Skip);
         }
-        self.produce_now(chan, data, persistent).await
+        self.produce_now(chan, data, persistent, reissue).await
     }
 
     async fn produce_now(
@@ -793,10 +807,16 @@ impl DebruijnInterpreter {
         chan: Par,
         data: ListParWithRandom,
         persistent: bool,
+        reissue: bool,
     ) -> Result<DispatchType, InterpreterError> {
         self.update_mergeable_channels(&chan).await;
         let retry = persistent.then(|| (chan.clone(), data.clone()));
-        let produce_result = self.space.produce(chan, data, persistent).await?;
+        let produce = self.space.produce(chan, data, persistent);
+        let produce_result = if reissue {
+            reissued(produce).await?
+        } else {
+            produce.await?
+        };
         let is_replay = self.space.is_replay().await;
 
         match produce_result {
@@ -856,7 +876,22 @@ impl DebruijnInterpreter {
         >,
     > {
         Box::pin(StackGrowingFuture {
-            inner: self.consume_inner(binds, body, persistent, peek, guard),
+            inner: self.consume_inner(binds, body, persistent, peek, guard, false),
+        })
+    }
+
+    /// Issues a persistent receive again after its COMM fired.
+    fn reissue_consume(
+        &self,
+        binds: Vec<(BindPattern, Par)>,
+        body: ParWithRandom,
+        peek: bool,
+        guard: Option<Par>,
+    ) -> Pin<
+        Box<dyn Future<Output = Result<DispatchType, InterpreterError>> + std::marker::Send + '_>,
+    > {
+        Box::pin(StackGrowingFuture {
+            inner: self.consume_inner(binds, body, true, peek, guard, true),
         })
     }
 
@@ -867,6 +902,7 @@ impl DebruijnInterpreter {
         persistent: bool,
         peek: bool,
         guard: Option<Par>,
+        reissue: bool,
     ) -> Result<DispatchType, InterpreterError> {
         if let Some(firing) = membrane::firing() {
             let continuation = TaggedContinuation {
@@ -882,14 +918,15 @@ impl DebruijnInterpreter {
                 seal::current(),
                 membrane::precharged(async move {
                     reducer
-                        .consume_now(binds, body, persistent, peek, guard)
+                        .consume_now(binds, body, persistent, peek, guard, reissue)
                         .await
                         .map(|_| ())
                 }),
             )));
             return Ok(DispatchType::Skip);
         }
-        self.consume_now(binds, body, persistent, peek, guard).await
+        self.consume_now(binds, body, persistent, peek, guard, reissue)
+            .await
     }
 
     async fn consume_now(
@@ -899,6 +936,7 @@ impl DebruijnInterpreter {
         persistent: bool,
         peek: bool,
         guard: Option<Par>,
+        reissue: bool,
     ) -> Result<DispatchType, InterpreterError> {
         let retry = persistent.then(|| (binds.clone(), body.clone(), guard.clone()));
         let (patterns, sources): (Vec<BindPattern>, Vec<Par>) = binds.into_iter().unzip();
@@ -913,20 +951,22 @@ impl DebruijnInterpreter {
         } else {
             BTreeSet::new()
         };
-        let consume_result = self
-            .space
-            .consume(
-                sources,
-                patterns,
-                TaggedContinuation {
-                    seal: self.continuation_seal(&body)?,
-                    tagged_cont: Some(TaggedCont::ParBody(body)),
-                    guard,
-                },
-                persistent,
-                peeks,
-            )
-            .await?;
+        let consume = self.space.consume(
+            sources,
+            patterns,
+            TaggedContinuation {
+                seal: self.continuation_seal(&body)?,
+                tagged_cont: Some(TaggedCont::ParBody(body)),
+                guard,
+            },
+            persistent,
+            peeks,
+        );
+        let consume_result = if reissue {
+            reissued(consume).await?
+        } else {
+            consume.await?
+        };
         let is_replay = self.space.is_replay().await;
 
         self.continue_consume_process(
@@ -981,7 +1021,7 @@ impl DebruijnInterpreter {
                     let reducer = self.clone();
                     let restored = data.random_state.clone();
                     futures.push(Box::pin(restore_scope(&restored, async move {
-                        reducer.produce(chan, data, true).await
+                        reducer.reissue_produce(chan, data).await
                     })));
                     futures.extend(peeks);
                     join_comm_tasks(futures).await
@@ -1034,7 +1074,7 @@ impl DebruijnInterpreter {
                     let reducer = self.clone();
                     let restored = body.random_state.clone();
                     futures.push(Box::pin(restore_scope(&restored, async move {
-                        reducer.consume(binds, body, true, peek, guard).await
+                        reducer.reissue_consume(binds, body, peek, guard).await
                     })));
                     join_comm_tasks(futures).await
                 } else if _peek {

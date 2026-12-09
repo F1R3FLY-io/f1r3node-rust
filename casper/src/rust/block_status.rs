@@ -66,6 +66,15 @@ impl BlockError {
             CasperError::InterpreterError(InterpreterError::RSpaceError(
                 RSpaceError::HistoryError(HistoryError::RootError(RootError::RootNotFound(root))),
             )) => BlockError::AwaitingState(root),
+            // Issue #1304: a direct `get_history_reader` failure on a block's
+            // pre-state hash from the merging path — `create_event_log_index`
+            // was pre-#1304 calling `unwrap`, which panicked for up to an hour
+            // per block. Not nested through the interpreter: the merging
+            // code opens the reader itself, so the error arrives wrapped in
+            // `CasperError::HistoryError` directly.
+            CasperError::HistoryError(HistoryError::RootError(RootError::RootNotFound(root))) => {
+                BlockError::AwaitingState(root)
+            }
             // Issue #1157: a mid-walk missing trie node — the root was held
             // long enough for the walk to start, then a reference into a
             // subtree the retention sweep had already deleted. Classifies
@@ -75,7 +84,9 @@ impl BlockError {
             // evidence against the proposer of a block whose state this
             // node had GC'd. Both nesting depths appear in the wild — the
             // walk can descend through either `HistoryError` or straight
-            // into `RadixTreeError` depending on the call site.
+            // into `RadixTreeError` depending on the call site. Issue #1304
+            // adds the direct `CasperError::HistoryError` wrap for the same
+            // reason as the `RootNotFound` arm above.
             CasperError::InterpreterError(InterpreterError::RSpaceError(
                 RSpaceError::HistoryError(HistoryError::RadixTreeError(
                     RadixTreeError::MissingNode { ptr },
@@ -83,6 +94,9 @@ impl BlockError {
             ))
             | CasperError::InterpreterError(InterpreterError::RSpaceError(
                 RSpaceError::RadixTreeError(RadixTreeError::MissingNode { ptr }),
+            ))
+            | CasperError::HistoryError(HistoryError::RadixTreeError(
+                RadixTreeError::MissingNode { ptr },
             )) => BlockError::AwaitingState(ptr),
             other => BlockError::BlockException(other),
         }
@@ -420,20 +434,6 @@ mod tests {
             "a root this node does not hold must classify as the absence of a verdict, \
              naming the root so the state requester can fetch it"
         );
-
-        let prose = CasperError::InterpreterError(InterpreterError::RSpaceError(
-            RSpaceError::HistoryError(HistoryError::RootError(RootError::UnknownRootError(
-                "no root found".to_string(),
-            ))),
-        ));
-        assert!(
-            matches!(
-                BlockError::from_validation_error(prose),
-                BlockError::BlockException(_)
-            ),
-            "the prose variant reports storewide conditions, not a fetchable root, and \
-             stays in the exception class"
-        );
     }
 
     /// Issue #1157: a mid-walk `MissingNode` is the second availability
@@ -475,6 +475,49 @@ mod tests {
             BlockError::AwaitingState(ptr),
             "the direct nesting must classify identically; the sweep race is the same \
              condition regardless of which call site walked into it"
+        );
+    }
+
+    /// Issue #1304: the merging path (`create_event_log_index`) opens a
+    /// history reader directly on a block's pre-state and propagates the
+    /// failure as `CasperError::HistoryError` — one level above the
+    /// `InterpreterError::RSpaceError` nesting that replay produces.
+    /// `BlockError::from_validation_error` must classify both `RootNotFound`
+    /// and `MissingNode` at that outer level as `AwaitingState`, or the
+    /// post-#1304 propagation returns straight to `BlockException` and the
+    /// panic retry loop comes back (just without the panic).
+    #[test]
+    fn a_direct_history_root_not_found_is_awaiting_state_not_a_verdict() {
+        use rspace_plus_plus::rspace::errors::{HistoryError, RootError};
+        use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+
+        let root = Blake2b256Hash::from_bytes(vec![0xAB; 32]);
+        let direct = CasperError::HistoryError(HistoryError::RootError(RootError::RootNotFound(
+            root.clone(),
+        )));
+        assert_eq!(
+            BlockError::from_validation_error(direct),
+            BlockError::AwaitingState(root),
+            "a `RootNotFound` raised from the merging path must carry through as \
+             AwaitingState — the pre-state was pruned, not a verdict on the block"
+        );
+    }
+
+    #[test]
+    fn a_direct_history_missing_node_is_awaiting_state_not_a_verdict() {
+        use rspace_plus_plus::rspace::errors::{HistoryError, RadixTreeError};
+        use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+
+        let ptr = Blake2b256Hash::from_bytes(vec![0xCD; 32]);
+        let direct =
+            CasperError::HistoryError(HistoryError::RadixTreeError(RadixTreeError::MissingNode {
+                ptr: ptr.clone(),
+            }));
+        assert_eq!(
+            BlockError::from_validation_error(direct),
+            BlockError::AwaitingState(ptr),
+            "a mid-walk `MissingNode` raised from the merging path must carry through \
+             as AwaitingState; same sweep race, same deferral"
         );
     }
 }

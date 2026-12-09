@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use casper::rust::api::block_api::BlockAPI;
+use casper::rust::api::deploy_finalization_status::DeployFinalizationState;
 use casper::rust::util::construct_deploy;
 use casper::rust::v6::receipt::OfferedStatus;
 use casper::rust::v6::record::ExecutionRecord;
@@ -270,18 +271,72 @@ async fn offers_are_refused_once_the_pool_is_full() {
     for index in 0..DEPLOY_POOL_BLOCKS_OF_BACKLOG_DEFAULT {
         let offer = deploys.deploy(&format!(r#"@"pool"!({})"#, index), index % 2);
         assert!(matches!(
-            node.casper.deploy(offer).unwrap(),
+            node.casper.deploy(offer, None).unwrap(),
             Either::Right(_)
         ));
     }
     let overflow = deploys.deploy(r#"@"pool"!(-1)"#, 0);
-    match node.casper.deploy(overflow).unwrap() {
+    match node.casper.deploy(overflow, None).unwrap() {
         Either::Left(DeployError::PoolFull { pending, cap }) => {
             assert_eq!(cap, DEPLOY_POOL_BLOCKS_OF_BACKLOG_DEFAULT);
             assert_eq!(pending, cap);
         }
         other => panic!("expected the pool to be full, got {:?}", other),
     }
+}
+
+#[tokio::test]
+async fn a_deploy_above_the_block_demand_cap_is_refused_at_admission() {
+    use casper::rust::casper::{Casper, DeployError, MultiParentCasper};
+    use casper::rust::v6::resource_policy::DEFAULT_DEMAND_CAP;
+    use rspace_plus_plus::rspace::history::Either;
+
+    let genesis = genesis().await;
+    let deploys = Deploys::new(&genesis);
+    let node = TestNode::create_v6_network_with_block_deploys(genesis, 1, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        node.casper.casper_shard_conf().max_phlo_limit,
+        DEFAULT_DEMAND_CAP
+    );
+
+    let offer = |offset: i64, phlo_limit: i64| {
+        construct_deploy::source_deploy(
+            "Nil".to_string(),
+            deploys.now + offset,
+            Some(phlo_limit),
+            None,
+            None,
+            None,
+            Some(deploys.shard_id.clone()),
+        )
+        .unwrap()
+    };
+    match node
+        .casper
+        .deploy(offer(1, DEFAULT_DEMAND_CAP + 1), None)
+        .unwrap()
+    {
+        Either::Left(DeployError::PhloLimitAboveCap {
+            phlo_limit,
+            max_phlo_limit,
+        }) => {
+            assert_eq!(phlo_limit, DEFAULT_DEMAND_CAP + 1);
+            assert_eq!(max_phlo_limit, DEFAULT_DEMAND_CAP);
+        }
+        other => panic!(
+            "expected the demand cap to refuse the offer, got {:?}",
+            other
+        ),
+    }
+    assert!(matches!(
+        node.casper
+            .deploy(offer(2, DEFAULT_DEMAND_CAP), None)
+            .unwrap(),
+        Either::Right(_)
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -313,4 +368,75 @@ async fn the_lfb_follows_the_attested_canonical_roots_below_the_order_floor() {
         );
         node.block_dag_storage.check_floor_order().unwrap();
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn protocol_7_exposes_attested_data_continuations_and_a_completed_verdict() {
+    let genesis = crate::helper::v6_network::v6_genesis_with(Some(3)).await;
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_v6_network(genesis, 3).await.unwrap();
+    let deploy = deploys.deploy(r#"@71!(42) | for (_ <- @72) { @73!(1) }"#, 0);
+    let sig = deploy.sig.clone();
+    propose_and_broadcast(&mut nodes, 0, &[deploy]).await;
+
+    let mut attesting_block = None;
+    for round in 1..=40 {
+        let block = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            propose_and_broadcast(&mut nodes, round % 3, &[]),
+        )
+        .await
+        .expect("the next block was proposed and accepted");
+        let attestation = block
+            .body
+            .v6
+            .as_ref()
+            .unwrap()
+            .attestation
+            .as_ref()
+            .unwrap();
+        let data = engine(&nodes[0]).execution_fact(&sig, &attestation.block_hash);
+        if data == casper::rust::finality::deploy_lifecycle::ExecutionFact::Completed {
+            attesting_block = Some(block);
+        }
+        let status = BlockAPI::deploy_finalization_status(&nodes[0].engine_cell, &sig)
+            .await
+            .unwrap();
+        if status.state == DeployFinalizationState::Finalized && attesting_block.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    let node = &nodes[0];
+    let block =
+        attesting_block.expect("a block attests a canonical state with the completed deploy");
+    assert!(block.body.deploys.iter().all(|d| d.deploy_log.is_empty()));
+    let int = |n| models::rust::utils::new_gint_par(n, Vec::new(), false);
+    let hash = hex::encode(&block.block_hash);
+    for use_pre_state in [false, true] {
+        let (data, _) =
+            BlockAPI::get_data_at_par(&node.engine_cell, &int(71), hash.clone(), use_pre_state)
+                .await
+                .unwrap();
+        assert_eq!(data, vec![int(42)]);
+    }
+    let (results, _) =
+        BlockAPI::get_listening_name_continuation_response(&node.engine_cell, 64, &[int(72)], 64)
+            .await
+            .unwrap();
+    let at_block = results
+        .iter()
+        .find(|result| {
+            result
+                .block
+                .as_ref()
+                .is_some_and(|info| info.block_hash == hash)
+        })
+        .expect("the query includes the attesting block");
+    assert_eq!(at_block.post_block_continuations.len(), 1);
+    let status = BlockAPI::deploy_finalization_status(&node.engine_cell, &sig)
+        .await
+        .unwrap();
+    assert_eq!(status.state, DeployFinalizationState::Finalized);
 }

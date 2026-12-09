@@ -94,7 +94,7 @@ pub trait WebApi {
     async fn prepare_deploy(&self, request: Option<PrepareRequest>) -> Result<PrepareResponse>;
 
     /// Deploy a contract
-    async fn deploy(&self, request: DeployRequest) -> Result<String>;
+    async fn deploy(&self, request: DeployRequest, owner: Option<[u8; 32]>) -> Result<String>;
 
     /// Get data at a par (parallel expression)
     async fn get_data_at_par(
@@ -619,13 +619,15 @@ impl WebApi for WebApiImpl {
 
         // Advertise the floor admission and validity actually enforce — the
         // chain-adopted value; local conf only until casper is up.
-        let (min_phlo_price, epoch_length) = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => (
-                casper.casper_shard_conf().min_phlo_price.clone(),
-                casper.casper_shard_conf().epoch_length,
-            ),
-            None => (self.min_phlo_price.clone(), self.epoch_length),
-        };
+        let (min_phlo_price, epoch_length, casper_protocol_version) =
+            match self.engine_cell.get().await.with_casper() {
+                Some(casper) => (
+                    casper.casper_shard_conf().min_phlo_price.clone(),
+                    casper.casper_shard_conf().epoch_length,
+                    Some(casper.casper_shard_conf().casper_version),
+                ),
+                None => (self.min_phlo_price.clone(), self.epoch_length, None),
+            };
         let current_epoch = if epoch_length > 0 && lfb_number >= 0 {
             lfb_number / epoch_length as i64
         } else {
@@ -659,6 +661,8 @@ impl WebApi for WebApiImpl {
             max_user_deploys_per_block: pacing.map(|p| p.max_user_deploys_per_block),
             max_parent_depth: pacing.map(|p| p.max_parent_depth),
             max_phlo_limit: pacing.map(|p| p.max_phlo_limit),
+            casper_protocol_version,
+            accounting_authority_version: casper::rust::v6::ACCOUNTING_AUTHORITY_VERSION,
         })
     }
 
@@ -687,7 +691,7 @@ impl WebApi for WebApiImpl {
         Ok(PrepareResponse { names, seq_number })
     }
 
-    async fn deploy(&self, request: DeployRequest) -> Result<String> {
+    async fn deploy(&self, request: DeployRequest, owner: Option<[u8; 32]>) -> Result<String> {
         let signed_deploy = request.to_signed().map_err(|error| {
             eyre::Report::new(DeployValidationError {
                 message: error.to_string(),
@@ -701,6 +705,7 @@ impl WebApi for WebApiImpl {
             &self.trigger_propose_f,
             self.is_node_read_only,
             &self.shard_id,
+            owner,
         )
         .await
     }
@@ -919,7 +924,7 @@ impl WebApi for WebApiImpl {
         )
         .await?;
 
-        Ok(to_rho_data_response(pars, block, cost))
+        Ok(to_rho_data_response(pars, block, cost.cost))
     }
 
     async fn get_blocks_by_heights(
@@ -1253,7 +1258,8 @@ impl WebApi for WebApiImpl {
         .await?;
 
         Ok(EstimateCostResponse {
-            cost,
+            cost: cost.cost,
+            charges: cost.charges,
             block_number,
             block_hash: resolved_hash,
             deployer_identity,
@@ -1711,6 +1717,14 @@ pub struct ApiStatus {
     /// Largest phlo limit a deploy may declare. `null` until casper is up.
     #[serde(rename = "maxPhloLimit")]
     pub max_phlo_limit: Option<i64>,
+    /// Casper protocol version of the shard, from its approved block. `null`
+    /// until casper is up.
+    #[serde(rename = "casperProtocolVersion")]
+    pub casper_protocol_version: Option<i64>,
+    /// Version of the node accounting module, independent of the protocol
+    /// version.
+    #[serde(rename = "accountingAuthorityVersion")]
+    pub accounting_authority_version: u32,
 }
 
 /// The chain values a deploy client needs to pace and window its deploys,
@@ -2051,7 +2065,11 @@ pub enum DeployerIdentity {
 /// Cost estimation response
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct EstimateCostResponse {
+    /// What the deploy is billed.
     pub cost: u64,
+    /// What the deploy charges before its refunds settle; its phlo limit must
+    /// cover this.
+    pub charges: u64,
     #[serde(rename = "blockNumber")]
     pub block_number: i64,
     #[serde(rename = "blockHash")]

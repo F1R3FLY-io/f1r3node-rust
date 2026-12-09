@@ -6,7 +6,7 @@ use clap::Parser;
 use deploy_queue::engine::{Engine, EngineHandle, COMMAND_BUFFER};
 use deploy_queue::events::run_event_link;
 use deploy_queue::grpc::{QueueGrpc, MAX_MESSAGE_BYTES};
-use deploy_queue::http::{router, HttpState};
+use deploy_queue::http::{router_with_cors, HttpState};
 use deploy_queue::node::NodeHttp;
 use deploy_queue::store::QueueStore;
 use metrics_exporter_prometheus::PrometheusBuilder;
@@ -16,11 +16,15 @@ use tokio::sync::mpsc;
 use tonic::transport::{Endpoint, Server};
 use tracing_subscriber::EnvFilter;
 
+mod admin;
+
 /// A per-validator deploy queue. Clients deploy to it in place of the node;
 /// it releases deploys to the node as fast as the validator takes them.
 #[derive(Parser, Debug)]
 #[command(name = "deploy-queue", version)]
 struct Args {
+    #[arg(long, value_parser = parse_origin, help = "HTTP(S) origin allowed to submit deploys and read verdicts from a browser")]
+    cors_allow_origin: Option<http::HeaderValue>,
     /// Address the client gRPC API listens on.
     #[arg(long, default_value = "0.0.0.0:40401")]
     grpc_listen: SocketAddr,
@@ -36,6 +40,17 @@ struct Args {
     /// Directory for the queue's durable store.
     #[arg(long)]
     data_dir: PathBuf,
+    #[arg(
+        long,
+        help = "Optional Unix socket for operator commands, in a private directory"
+    )]
+    admin_socket: Option<PathBuf>,
+    #[arg(
+        long,
+        requires = "admin_socket",
+        help = "Record transport peer IPs and enable monitor admission receipts"
+    )]
+    monitor_activity: bool,
 }
 
 #[tokio::main]
@@ -55,6 +70,16 @@ async fn main() -> ExitCode {
     }
 }
 
+fn parse_origin(value: &str) -> Result<http::HeaderValue, String> {
+    let url = reqwest::Url::parse(value).map_err(|e| e.to_string())?;
+    if !matches!(url.scheme(), "http" | "https") || url.origin().ascii_serialization() != value {
+        return Err("expected a serialized HTTP(S) origin, e.g. https://wallet.example".into());
+    }
+    value
+        .parse::<http::HeaderValue>()
+        .map_err(|e| e.to_string())
+}
+
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let metrics = PrometheusBuilder::new().install_recorder()?;
     let node_http = NodeHttp::new(&args.node_http)?;
@@ -62,8 +87,26 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     let store = QueueStore::open(&args.data_dir)?;
 
     let (commands, command_receiver) = mpsc::channel(COMMAND_BUFFER);
-    let engine = Engine::new(store, node_http.clone(), commands.clone())?;
+    let mut engine = Engine::new(store.clone(), node_http.clone(), commands.clone())?;
+    if args.monitor_activity {
+        engine.enable_monitor_activity();
+    }
     let handle = EngineHandle::new(commands.clone());
+    let admin = match args.admin_socket.as_deref() {
+        Some(path) => Some(shared::rust::admin_socket::bind(path).await?),
+        None => None,
+    };
+    let admin_handle = handle.clone();
+    let admin_server = async move {
+        match admin {
+            Some((listener, _path)) => {
+                axum::serve(listener, admin::router(admin_handle, store))
+                    .with_graceful_shutdown(shutdown_signal())
+                    .await
+            }
+            None => std::future::pending().await,
+        }
+    };
 
     let reflection = tonic_reflection::server::Builder::configure()
         .register_encoded_file_descriptor_set(models::FILE_DESCRIPTOR_SET)
@@ -82,11 +125,15 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     let http_listener = tokio::net::TcpListener::bind(args.http_listen).await?;
     let http_server = axum::serve(
         http_listener,
-        router(HttpState {
-            engine: handle,
-            node: node_http.clone(),
-            metrics,
-        }),
+        router_with_cors(
+            HttpState {
+                engine: handle,
+                node: node_http.clone(),
+                metrics,
+            },
+            args.cors_allow_origin,
+        )
+        .into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown_signal());
 
@@ -108,6 +155,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
         biased;
         served = grpc_server => served.map_err(Into::into),
         served = http_server => served.map_err(Into::into),
+        served = admin_server => served.map_err(Into::into),
         stopped = engine => match stopped {
             Ok(Ok(())) => Err("deploy queue engine stopped".into()),
             Ok(Err(e)) => Err(e.into()),

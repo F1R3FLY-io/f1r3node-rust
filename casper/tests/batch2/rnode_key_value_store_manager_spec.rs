@@ -7,7 +7,7 @@ use tempfile::TempDir;
 #[tokio::test]
 async fn commit_lfb_stores_share_one_lmdb_env_in_the_node_mapping() {
     let dir = TempDir::new().unwrap();
-    let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None);
+    let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None, None);
     let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
     assert!(dag_storage.commit_lfb_is_transactional());
 }
@@ -15,7 +15,7 @@ async fn commit_lfb_stores_share_one_lmdb_env_in_the_node_mapping() {
 #[tokio::test]
 async fn rnode_store_manager_initializes_block_dag_storage_on_fresh_lmdb_dir() {
     let dir = TempDir::new().unwrap();
-    let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None);
+    let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None, None);
     let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
 
     let block_hash = Bytes::from(vec![1; LENGTH]);
@@ -43,7 +43,7 @@ async fn rnode_store_manager_frontier_index_round_trips() {
     // must round-trip through the new `frontier-index` LMDB store, exactly like
     // the floor index. Covers the H2 cache's persistence layer.
     let dir = TempDir::new().unwrap();
-    let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None);
+    let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None, None);
     let dag_storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
 
     let block_hash = Bytes::from(vec![7; LENGTH]);
@@ -79,7 +79,7 @@ async fn rnode_store_manager_quarantines_undecodable_deploy_records_across_reope
     let valid = construct_deploy::basic_deploy_data(1, None, None).unwrap();
     let damaged_value = vec![0xff, 0x01];
     let damaged_key = {
-        let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None);
+        let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None, None);
         let storage = KeyValueDeployStorage::new(&mut kvm).await.unwrap();
         let buffer = KeyValueRejectedDeployBuffer::new(&mut kvm).await.unwrap();
         storage.add(vec![valid.clone()]).unwrap();
@@ -98,7 +98,7 @@ async fn rnode_store_manager_quarantines_undecodable_deploy_records_across_reope
     };
 
     for _ in 0..2 {
-        let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None);
+        let mut kvm = new_key_value_store_manager(dir.path().to_path_buf(), None, None);
         let storage = KeyValueDeployStorage::new(&mut kvm).await.unwrap();
         let buffer = KeyValueRejectedDeployBuffer::new(&mut kvm).await.unwrap();
         assert_eq!(storage.read_all().unwrap(), HashSet::from([valid.clone()]));

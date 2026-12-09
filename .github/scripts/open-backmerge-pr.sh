@@ -118,13 +118,24 @@ if ! gh api "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$sha" >/d
 fi
 echo "Created $branch at ${sha:0:9} ($remote/$source_branch, $count commits not on $target_branch)."
 
-if ! gh pr create --repo "$repo" --base "$target_branch" --head "$branch" ${labels[@]+"${labels[@]}"} \
+if ! pr_url="$(gh pr create --repo "$repo" --base "$target_branch" --head "$branch" ${labels[@]+"${labels[@]}"} \
 	--title "$title $source_branch into $target_branch ($stamp)" \
 	--body "Merges \`$source_branch\` at \`${sha:0:9}\` into \`$target_branch\` ($count commits).
 
-This pull request comes from the temporary branch \`$branch\`, $creator. GitHub deletes \`$branch\` after the merge. Merge it with a merge commit, not a squash or a rebase, so that \`$target_branch\` keeps the \`$source_branch\` history.$review"; then
+This pull request comes from the temporary branch \`$branch\`, $creator. GitHub deletes \`$branch\` after the merge. Merge it with a merge commit, not a squash or a rebase, so that \`$target_branch\` keeps the \`$source_branch\` history.$review")"; then
 	echo "ERROR: the pull request was not opened. Deleting $branch." >&2
 	gh api -X DELETE "repos/$repo/git/refs/heads/$branch" >/dev/null ||
 		echo "WARNING: delete $branch by hand." >&2
 	exit 1
+fi
+
+pr_url="$(printf '%s\n' "$pr_url" | tail -n 1)"
+echo "$pr_url"
+
+if ! [[ "$pr_url" =~ ^https://github\.com/"$repo"/pull/[1-9][0-9]*$ ]]; then
+	echo "WARNING: gh did not print the pull request URL. Comment '@Mergifyio update' on the $branch pull request." >&2
+elif gh pr comment "$pr_url" --body "@Mergifyio update"; then
+	echo "Asked Mergify to merge $target_branch into $branch."
+else
+	echo "WARNING: Mergify was not asked to update $branch. Comment '@Mergifyio update' on $pr_url." >&2
 fi

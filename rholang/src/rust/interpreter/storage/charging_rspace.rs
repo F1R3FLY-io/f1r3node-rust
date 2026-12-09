@@ -53,6 +53,18 @@ fn consume_id_bytes(continuation: &TaggedContinuation) -> Result<Vec<u8>, Interp
     }
 }
 
+tokio::task_local! {
+    static REISSUE: ();
+}
+
+/// Runs `operation`, a persistent send or receive issued again after its COMM
+/// fired. Its first issue paid for its storage, so it pays none.
+pub async fn reissued<F: std::future::Future>(operation: F) -> F::Output {
+    REISSUE.scope((), operation).await
+}
+
+fn is_reissue() -> bool { REISSUE.try_with(|_| ()).is_ok() }
+
 impl ChargingRSpace {
     pub fn charging_rspace<T>(
         space: T,
@@ -90,7 +102,8 @@ impl ChargingRSpace {
                 let (consume_storage, reserve) =
                     consume_issue(&channels, &patterns, &continuation, persist);
                 let channels_count = channels.len() as i64;
-                if !precharged {
+                let reissue = is_reissue() && self.cost.storage_left_in_space().is_none();
+                if !precharged && !reissue {
                     self.cost
                         .charge_reserving(consume_storage.clone(), reserve)?;
                 }
@@ -194,7 +207,7 @@ impl ChargingRSpace {
                 }
 
                 let (produce_storage, reserve) = produce_issue(&channel, &data, persist);
-                if !precharged {
+                if !precharged && !is_reissue() {
                     self.cost
                         .charge_reserving(produce_storage.clone(), reserve)?;
                 }
@@ -439,10 +452,11 @@ fn handle_result(
             hold_replayed_comm(cont, data_list)?;
             let consume_id_bytes = consume_id_bytes(&cont.continuation)?;
 
-            // We refund for non-persistent continuations, and for the persistent continuation triggering the comm.
-            // That persistent continuation is going to be charged for (without refund) once it has no matches in TS.
+            // Only what the COMM removes is refunded. A persistent receive or
+            // send stays, so it keeps the storage its first issue paid for,
+            // whichever side triggered the COMM.
             let triggered_by_consume = consume_id_bytes == triggered_by_id_bytes;
-            if !cont.persistent || triggered_by_consume {
+            if !cont.persistent {
                 let refund =
                     storage_cost_consume(&cont.channels, &cont.patterns, &cont.continuation);
                 let payer = if triggered_by_consume {
@@ -464,7 +478,7 @@ fn handle_result(
                 .zip(stored.iter())
             {
                 let triggered_by_datum = data.removed_datum.random_state == triggered_by_id_bytes;
-                if data.persistent && !triggered_by_datum {
+                if data.persistent {
                     continue;
                 }
                 let refund = storage_cost_produce(channel, &data.removed_datum);

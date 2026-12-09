@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use block_storage::rust::dag::block_dag_key_value_storage::{DeployId, KeyValueDagRepresentation};
+use block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use casper::rust::casper::{
@@ -215,6 +216,14 @@ impl MultiParentCasper for NoOpsCasperEffect {
     fn runtime_manager(&self) -> Arc<RuntimeManager> { self.runtime_manager.clone() }
 
     async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> { Ok(false) }
+
+    fn evict_pending_deploy(
+        &self,
+        _sig: &[u8],
+        _owner: Option<[u8; 32]>,
+    ) -> Result<MempoolEviction, CasperError> {
+        Ok(MempoolEviction::NotFound)
+    }
 }
 
 #[async_trait]
@@ -234,9 +243,19 @@ impl Casper for NoOpsCasperEffect {
 
     fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
 
+    fn state_root_recorded(
+        &self,
+        _root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
+    }
+
+    fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> { Vec::new() }
+
     fn deploy(
         &self,
         _deploy: Signed<DeployData>,
+        _owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError> {
         Ok(Either::Right(DeployId::default()))
     }

@@ -39,6 +39,7 @@ use crate::rust::engine::engine_cell::EngineCell;
 use crate::rust::errors::CasperError;
 use crate::rust::genesis::contracts::standard_deploys;
 use crate::rust::reporting_proto_transformer::ReportingProtoTransformer;
+use crate::rust::rholang::runtime::ExploratoryCost;
 use crate::rust::safety_oracle::{CliqueOracleImpl, SafetyOracle, MIN_FAULT_TOLERANCE};
 use crate::rust::state::instances::proposer_state::ProposerState;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
@@ -743,6 +744,7 @@ pub enum ProposeRefusal {
     NotEnoughNewBlocks,
     TooFarAheadOfLastFinalized,
     HistoryIncomplete,
+    BehindNetwork,
     MissingBlock,
     FloorDistanceHold,
 }
@@ -760,6 +762,9 @@ impl ProposeRefusal {
                 }
                 CheckProposeConstraintsFailure::HistoryIncomplete => {
                     ProposeRefusal::HistoryIncomplete
+                }
+                CheckProposeConstraintsFailure::BehindNetwork { .. } => {
+                    ProposeRefusal::BehindNetwork
                 }
             }),
             ProposeFailure::MissingBlock(_) => Some(ProposeRefusal::MissingBlock),
@@ -974,13 +979,15 @@ impl BlockAPI {
         trigger_propose: &Option<Arc<ProposeFunction>>,
         is_node_read_only: bool,
         shard_id: &str,
+        owner: Option<[u8; 32]>,
     ) -> ApiErr<String> {
         async fn casper_deploy(
             casper: Arc<dyn MultiParentCasper + Send + Sync>,
             deploy_data: Signed<DeployData>,
+            owner: Option<[u8; 32]>,
             trigger_propose: &Option<Arc<ProposeFunction>>,
         ) -> ApiErr<String> {
-            let deploy_id = match casper.deploy(deploy_data)? {
+            let deploy_id = match casper.deploy(deploy_data, owner)? {
                 Either::Left(err) => return Err(err.into()),
                 Either::Right(deploy_id) => deploy_id,
             };
@@ -1105,7 +1112,7 @@ impl BlockAPI {
                     crate::rust::casper::DeployError::InvalidFreshness,
                 ));
             }
-            casper_deploy(casper, d, trigger_propose).await
+            casper_deploy(casper, d, owner, trigger_propose).await
         } else {
             log_warn(&log_error_message)
         }
@@ -1368,7 +1375,7 @@ impl BlockAPI {
         use_pre_state_hash: bool,
     ) -> ApiErr<Option<DataWithBlockInfo>> {
         // TODO: Scala For Produce it doesn't make sense to have multiple names
-        if BlockAPI::is_listening_name_reduced(block, &[sorted_listening_name.clone()]) {
+        if BlockAPI::reads_state_at(block, &[sorted_listening_name.clone()]) {
             let state_hash = if use_pre_state_hash {
                 proto_util::pre_state_hash(block)
             } else {
@@ -1393,7 +1400,7 @@ impl BlockAPI {
         sorted_listening_names: &[Par],
         block: &BlockMessage,
     ) -> ApiErr<Option<ContinuationsWithBlockInfo>> {
-        if Self::is_listening_name_reduced(block, sorted_listening_names) {
+        if Self::reads_state_at(block, sorted_listening_names) {
             let state_hash = proto_util::post_state_hash(block);
 
             let continuations = runtime_manager
@@ -1418,6 +1425,10 @@ impl BlockAPI {
         } else {
             Ok(None)
         }
+    }
+
+    fn reads_state_at(block: &BlockMessage, sorted_listening_names: &[Par]) -> bool {
+        block.body.v6.is_some() || Self::is_listening_name_reduced(block, sorted_listening_names)
     }
 
     fn is_listening_name_reduced(block: &BlockMessage, sorted_listening_name: &[Par]) -> bool {
@@ -2553,7 +2564,7 @@ impl BlockAPI {
         dev_mode: bool,
         deployer: Option<PublicKey>,
         parameters: Vec<DeployParameter>,
-    ) -> ApiErr<(Vec<Par>, LightBlockInfo, u64)> {
+    ) -> ApiErr<(Vec<Par>, LightBlockInfo, ExploratoryCost)> {
         let error_message =
             "Could not execute exploratory deploy, casper instance was not available yet.";
         let eng = engine_cell.get().await;
@@ -3053,5 +3064,36 @@ mod tests {
 
         let bare = eyre::eyre!("bare prose error without a typed root cause");
         assert!(!eyre_chain_has_missing_node(&bare));
+    }
+
+    #[test]
+    fn a_protocol_7_block_reads_state_for_any_name_and_a_protocol_1_block_needs_its_log() {
+        use models::rust::casper::protocol::casper_message::V6Body;
+        let name = models::rust::utils::new_gint_par(7, Vec::new(), false);
+        let mut block = models::rust::block_implicits::get_random_block(
+            Some(9),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(Vec::new()),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(
+            !super::BlockAPI::reads_state_at(&block, &[name.clone()]),
+            "a protocol 1 block whose log does not touch the name gives no data"
+        );
+        block.body.v6 = Some(V6Body::default());
+        assert!(
+            super::BlockAPI::reads_state_at(&block, &[name]),
+            "a protocol 7 block carries no deploy log, so its attested root is read"
+        );
     }
 }
