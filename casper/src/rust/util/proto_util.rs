@@ -13,8 +13,8 @@ use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    BlockCommitment, BlockMessage, Body, Bond, DeployData, EquivocationEvidence, Header,
-    Justification, ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, Statement,
+    BlockCommitment, BlockMessage, Body, Bond, DeployData, EquivocationEvidence, HandoffRecord,
+    Header, Justification, ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, Statement,
     SystemDeployData,
 };
 use models::rust::validator::Validator;
@@ -785,8 +785,22 @@ fn justifications_root(justifications: &[Justification]) -> [u8; 32] {
     crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
 }
 
+/// The committee handoff record a block's close-block deploy carries.
+pub fn handoff_record(block: &BlockMessage) -> Option<&HandoffRecord> {
+    block.body.system_deploys.iter().find_map(|deploy| match deploy {
+        ProcessedSystemDeploy::Succeeded {
+            system_deploy:
+                SystemDeployData::CloseBlockSystemDeployData {
+                    handoff_record: Some(record),
+                },
+            ..
+        } => Some(record),
+        _ => None,
+    })
+}
+
 /// Merkle root over the statements, in body order.
-fn statements_root(statements: &[Statement]) -> [u8; 32] {
+pub(crate) fn statements_root(statements: &[Statement]) -> [u8; 32] {
     use prost::Message;
     let leaves: Vec<[u8; 32]> = statements
         .iter()
@@ -1289,7 +1303,7 @@ mod merkle_block_hash_tests {
     fn processed_system_deploy_close() -> ProcessedSystemDeploy {
         ProcessedSystemDeploy::Succeeded {
             event_list: vec![],
-            system_deploy: SystemDeployData::CloseBlockSystemDeployData,
+            system_deploy: SystemDeployData::create_close(None),
         }
     }
 

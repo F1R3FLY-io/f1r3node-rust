@@ -13,7 +13,8 @@ use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use models::rust::block::state_hash::{StateHash, StateHashSerde};
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
-    Bond, DeployData, Event, ProcessedDeploy, ProcessedSystemDeploy, SystemDeployData,
+    Bond, DeployData, Event, HandoffRecord, ProcessedDeploy, ProcessedSystemDeploy,
+    SystemDeployData,
 };
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::validator::Validator;
@@ -513,8 +514,18 @@ impl RuntimeManager {
                             );
                             push_len_prefixed(&mut bytes, &issuer_public_key.bytes);
                         }
-                        SystemDeployData::CloseBlockSystemDeployData => {
+                        SystemDeployData::CloseBlockSystemDeployData { handoff_record } => {
                             bytes.push(1);
+                            match handoff_record {
+                                Some(record) => {
+                                    bytes.push(1);
+                                    push_len_prefixed(
+                                        &mut bytes,
+                                        &prost::Message::encode_to_vec(&record.to_proto()),
+                                    );
+                                }
+                                None => bytes.push(0),
+                            }
                         }
                         SystemDeployData::Empty => {
                             bytes.push(2);
@@ -1206,6 +1217,14 @@ impl RuntimeManager {
     ) -> Result<Vec<Bond>, CasperError> {
         let runtime = self.spawn_runtime(hash).await?;
         RuntimeOps::new(runtime).committee(which, hash).await
+    }
+
+    pub async fn handoff_records(
+        &self,
+        hash: &StateHash,
+    ) -> Result<std::collections::BTreeMap<i64, HandoffRecord>, CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
+        RuntimeOps::new(runtime).handoff_records(hash).await
     }
 
     /// The stake a slash can take from each validator at `hash`: its bond

@@ -33,6 +33,7 @@ use crate::rust::metrics_constants::{
     BLOCK_VALIDATION_STEP_PHLO_PRICE_TIME_METRIC,
     BLOCK_VALIDATION_STEP_SIMPLE_EQUIVOCATION_TIME_METRIC, CASPER_METRICS_SOURCE,
 };
+use crate::rust::safety::clique_oracle::FtThreshold;
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::interpreter_util::validate_block_checkpoint;
 use crate::rust::validate::Validate;
@@ -339,6 +340,29 @@ async fn validate_contents(
                 Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
             }
         }
+        // Judged from the floor alone, so before the replay: a forged handoff
+        // record would otherwise surface as a post-state mismatch.
+        let handoff_record = proto_util::handoff_record(block);
+        if !block.body.statements.is_empty() || handoff_record.is_some() {
+            let Some(floor) = floor_ctx.as_ref() else {
+                return Ok(Either::Left(BlockError::Invalid(
+                    InvalidBlock::InvalidStatement,
+                )));
+            };
+            let shard_conf = &snapshot.on_chain_state.shard_conf;
+            if let Either::Left(block_error) = crate::rust::committee_handoff::validate_block(
+                block,
+                handoff_record,
+                floor,
+                shard_conf.epoch_length,
+                FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm),
+                &this.runtime_manager,
+            )
+            .await
+            {
+                return Ok(Either::Left(block_error));
+            }
+        }
         let (validate_block_checkpoint_result, t2) = timed_step(
             "checkpoint",
             BLOCK_VALIDATION_STEP_CHECKPOINT_TIME_METRIC,
@@ -381,23 +405,6 @@ async fn validate_contents(
         tracing::debug!(target: "f1r3fly.casper", "bonds-cache-validated");
         if let Either::Left(block_error) = bonds_cache_result {
             return Ok(Either::Left(block_error));
-        }
-        if !block.body.statements.is_empty() {
-            let Some(floor) = floor_ctx.as_ref() else {
-                return Ok(Either::Left(BlockError::Invalid(
-                    InvalidBlock::InvalidStatement,
-                )));
-            };
-            if let Either::Left(block_error) = crate::rust::committee_handoff::validate_statements(
-                block,
-                floor,
-                snapshot.on_chain_state.shard_conf.epoch_length,
-                &this.runtime_manager,
-            )
-            .await
-            {
-                return Ok(Either::Left(block_error));
-            }
         }
         (Some(t2), Some(t3))
     } else {

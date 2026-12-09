@@ -63,6 +63,27 @@ impl CommitteeHandoffIndex {
             .map(BlockHash::from))
     }
 
+    /// The blocks in which any validator made its handoff for `epoch`.
+    pub fn handoffs_for(&self, epoch: i64) -> Result<Vec<BlockHash>, KvStoreError> {
+        let prefix = Self::key(epoch, &[])?;
+        let mut handoffs = Vec::new();
+        let mut after: Option<Vec<u8>> = None;
+        loop {
+            let page = self.store.scan_page(after.as_deref(), PRUNE_PAGE)?;
+            for (key, value) in &page.rows {
+                match key.get(..8).cmp(&Some(&prefix[..])) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => handoffs.push(BlockHash::from(value.clone())),
+                    std::cmp::Ordering::Greater => return Ok(handoffs),
+                }
+            }
+            match page.next {
+                Some(next) => after = Some(next),
+                None => return Ok(handoffs),
+            }
+        }
+    }
+
     /// Drops every row of an epoch below `epoch`. Returns how many it dropped.
     pub fn prune_below(&self, epoch: i64) -> Result<usize, KvStoreError> {
         let Ok(cutoff) = u64::try_from(epoch) else {
@@ -116,6 +137,10 @@ mod tests {
             Some(early.block_hash.clone())
         );
         assert_eq!(index.handoff_of(3, b"validator b").unwrap(), None);
+        assert_eq!(
+            index.handoffs_for(3).unwrap(),
+            vec![early.block_hash.clone()]
+        );
 
         assert_eq!(index.prune_below(4).unwrap(), 1);
         assert_eq!(index.handoff_of(3, b"validator a").unwrap(), None);

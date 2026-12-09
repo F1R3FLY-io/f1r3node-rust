@@ -2,8 +2,11 @@ use std::collections::{HashMap, HashSet};
 
 use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use casper::rust::util::construct_deploy::{DEFAULT_PUB, DEFAULT_SEC};
+use casper::rust::util::proto_util;
 use crypto::rust::public_key::PublicKey;
-use models::rust::casper::protocol::casper_message::{BlockMessage, Statement};
+use models::rust::casper::protocol::casper_message::{
+    BlockMessage, ProcessedSystemDeploy, Statement, SystemDeployData,
+};
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::history::Either;
 use shared::rust::token_amount::TokenAmount;
@@ -35,6 +38,28 @@ fn handoffs(block: &BlockMessage) -> Vec<(i64, Bytes)> {
 fn tampered(node: &TestNode, block: &BlockMessage, statement: Statement) -> BlockMessage {
     let mut block = block.clone();
     block.body.statements = vec![statement];
+    node.validator_id_opt
+        .as_ref()
+        .expect("validator")
+        .sign_block(&block)
+}
+
+/// `block` with its handoff record stripped of every signed commitment,
+/// signed again by its sender.
+fn without_signers(node: &TestNode, block: &BlockMessage) -> BlockMessage {
+    let mut block = block.clone();
+    for deploy in block.body.system_deploys.iter_mut() {
+        if let ProcessedSystemDeploy::Succeeded {
+            system_deploy:
+                SystemDeployData::CloseBlockSystemDeployData {
+                    handoff_record: Some(record),
+                },
+            ..
+        } = deploy
+        {
+            record.commitments.clear();
+        }
+    }
     node.validator_id_opt
         .as_ref()
         .expect("validator")
@@ -97,6 +122,7 @@ async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_i
     let mut made: HashMap<Bytes, Vec<(i64, Bytes)>> = HashMap::new();
     let mut tamper_checked = false;
     let mut all_made_at = None;
+    let mut record_block = None;
 
     for round in 0..MAX_ROUNDS {
         let proposer = round % GENESIS_VALIDATORS;
@@ -129,6 +155,17 @@ async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_i
             }
         }
 
+        if record_block.is_none() && proto_util::handoff_record(&block).is_some() {
+            let judge = (proposer + 1) % GENESIS_VALIDATORS;
+            let forged = without_signers(&nodes[proposer], &block);
+            assert_eq!(
+                verdict_of(&mut nodes[judge], forged).await,
+                Either::Left(BlockError::Invalid(InvalidBlock::InvalidStatement)),
+                "a record without its quorum is invalid"
+            );
+            record_block = Some(block.clone());
+        }
+
         for node in nodes.iter_mut() {
             if node.contains(&block.block_hash) {
                 continue;
@@ -152,10 +189,24 @@ async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_i
         {
             all_made_at = Some(round);
         }
-        if all_made_at.is_some_and(|at| round >= at + 2 * GENESIS_VALIDATORS) {
+        if record_block.is_some()
+            && all_made_at.is_some_and(|at| round >= at + 2 * GENESIS_VALIDATORS)
+        {
             break;
         }
     }
+
+    let record_block = record_block.expect("a block records the handoff");
+    let record = proto_util::handoff_record(&record_block)
+        .expect("the record block carries a record")
+        .clone();
+    assert_eq!(record.epoch, 2);
+    let recorded = nodes[0]
+        .runtime_manager
+        .handoff_records(&record_block.body.state.post_state_hash)
+        .await
+        .expect("handoff records");
+    assert_eq!(recorded.get(&2), Some(&record), "PoS holds the record");
 
     assert!(tamper_checked, "no handoff was made in {MAX_ROUNDS} rounds");
     let roots: HashSet<&Bytes> = made.values().flatten().map(|(_, root)| root).collect();

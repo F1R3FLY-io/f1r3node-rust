@@ -860,6 +860,7 @@ async fn a_slashed_validator_stays_out_of_the_floor_committee_after_an_epoch_cha
             sender.clone(),
             seq_num,
         ),
+        handoff_record: None,
     });
     let (epoch_state, _, system_deploys) = runtime_manager
         .compute_state(

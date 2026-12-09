@@ -19,8 +19,10 @@ Life cycle in POS
 POS internal state:
 "allBonds"        : Map[Validator, bonds],
 "activeValidators": Set[Validator],
+"previousCommittee": Map[Validator, bonds],
 "currentCommittee": Map[Validator, bonds],
 "nextCommittee"   : Map[Validator, bonds],
+"handoffRecords"  : Map[epoch, record],
 "withdrawers"     : Map[Validator, (bonds, quantinue)],
 "committedRewards" : Map[Validator, rewards],
 "pendingWithdrawers": Map[Validator, quantinue]
@@ -50,7 +52,8 @@ User transfer the bonding amount directly to posVault. `allBonds` would update w
 3. Move each validator in `pendingWithdrawers` to `withdrawers` and remove it from `allBonds`, except one in
    `nextCommittee`: it validates the epoch starting now, so it stays bonded and its quarantine moves one epoch later
 4. When the block number reaches the quantinue of `withdrawers` , transfer the corresponding bonds+ rewards to the corresponding validator from posVault.
-5. `nextCommittee` becomes `currentCommittee`, and its members still bonded become `activeValidators`
+5. `currentCommittee` becomes `previousCommittee`, `nextCommittee` becomes `currentCommittee`, and its
+   members still bonded become `activeValidators`
 6. Pick a new `nextCommittee` from `allBonds`, leaving out `pendingWithdrawers`
 
 Both committees are fixed between epoch changes: a slash removes the validator from `activeValidators` only.
@@ -185,10 +188,14 @@ in {
                 "allBonds"        : $$initialBonds$$,
                 // Set[PublicKey]     - the active validators
                 "activeValidators": initialCommittee.keys(),
+                // Map[PublicKey, Int] - the committee of the epoch before this one
+                "previousCommittee": initialCommittee,
                 // Map[PublicKey, Int] - the committee picked for this epoch, with the stakes it was picked with
                 "currentCommittee": initialCommittee,
                 // Map[PublicKey, Int] - the committee picked for the next epoch, with the stakes it was picked with
                 "nextCommittee": initialCommittee,
+                // Map[Int, ByteArray] - per epoch whose committee changed, the evidence of its handoff
+                "handoffRecords": {},
                 // Map[PublicKey, (Int, Int)] - The validators who issued a withdraw request , finished validating jobs and not active.
                 //                              When the validator reachs the quantinue length, it would be removed in the map and
                 //                              pos would transfer back all the original bond and rewards back to validator vault.
@@ -277,6 +284,16 @@ in {
                 }
               } |
               // Peeks at active validator list.
+              contract PoS(@"getPreviousCommittee", returnCh) = {
+                for (@state <<- stateCh) {
+                  returnCh!(state.get("previousCommittee"))
+                }
+              } |
+              contract PoS(@"getHandoffRecords", returnCh) = {
+                for (@state <<- stateCh) {
+                  returnCh!(state.get("handoffRecords"))
+                }
+              } |
               contract PoS(@"getCurrentCommittee", returnCh) = {
                 for (@state <<- stateCh) {
                   returnCh!(state.get("currentCommittee"))
@@ -581,11 +598,23 @@ in {
                   }
                 } |
                 // Private method which signals the end of block processing.
-                contract PoS(@"closeBlock", @sysAuthToken, ackCh) = {
-                  new isValidTokenCh in {
+                // `handoffRecord` is Nil, or (epoch, record): the evidence that a
+                // quorum of the committee before `epoch` handed it off.
+                contract PoS(@"closeBlock", @sysAuthToken, @handoffRecord, ackCh) = {
+                  new isValidTokenCh, recordCh, recordedCh in {
                     sysAuthTokenOps!("check", sysAuthToken, *isValidTokenCh) |
                     for (@isValid <- isValidTokenCh) {
                       if (isValid) {
+                        match handoffRecord {
+                          Nil => recordedCh!(Nil)
+                          (epoch, record) => {
+                            runMVar!(*stateCh, *recordCh, *recordedCh) |
+                            for (@state, resultCh <- recordCh) {
+                              resultCh!(state.set("handoffRecords", state.get("handoffRecords").set(epoch, record)), Nil)
+                            }
+                          }
+                        } |
+                        for (_ <- recordedCh) {
                         new blockDataCh, getBlockData(`rho:block:data`) in {
                           getBlockData!(*blockDataCh) |
                           for (@blockNumber, _, _ <- blockDataCh) {
@@ -636,6 +665,7 @@ in {
                                                  @activated    <- activatedCh) {
                                               stateUpdateCh!(newRemovedQuantinueState
                                                 .set("activeValidators", activated.toSet())
+                                                .set("previousCommittee", newRemovedQuantinueState.get("currentCommittee"))
                                                 .set("currentCommittee", newRemovedQuantinueState.get("nextCommittee"))
                                                 .set("nextCommittee", newCommittee), (true, Nil))
                                             }
@@ -761,6 +791,7 @@ in {
                               }
                             }
                           }
+                        }
                         }
                       } else {
                         ackCh!((false, "Invalid system auth token"))

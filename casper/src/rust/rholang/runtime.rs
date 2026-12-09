@@ -21,9 +21,12 @@ use models::rhoapi::{
 use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
+use models::casper::HandoffRecordProto;
 use models::rust::casper::protocol::casper_message::{
-    Bond, DeployData, Event, ProcessedDeploy, ProcessedSystemDeploy, SystemDeployData,
+    Bond, DeployData, Event, HandoffRecord, ProcessedDeploy, ProcessedSystemDeploy,
+    SystemDeployData,
 };
+use prost::Message;
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::normalizer_env::normalizer_env_from_deploy;
 use models::rust::par_map_type_mapper::ParMapTypeMapper;
@@ -109,6 +112,7 @@ pub struct ConsensusParameters {
 /// Which of the two committees PoS keeps fixed between epoch changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Committee {
+    Previous,
     Current,
     Next,
 }
@@ -923,13 +927,13 @@ impl RuntimeOps {
                         mcl,
                         system_deploy_result,
                     ))
-                } else if let Some(CloseBlockDeploy { .. }) =
+                } else if let Some(close) =
                     system_deploy.as_any().downcast_ref::<CloseBlockDeploy>()
                 {
                     Ok(SystemDeployResult::play_succeeded(
                         final_state_hash,
                         event_log,
-                        SystemDeployData::create_close(),
+                        SystemDeployData::create_close(close.handoff_record.clone()),
                         mcl,
                         system_deploy_result,
                     ))
@@ -1508,22 +1512,66 @@ impl RuntimeOps {
         hash: &StateHash,
     ) -> Result<Vec<Bond>, CasperError> {
         let query = match which {
-            Committee::Current => Self::current_committee_query_par(),
-            Committee::Next => Self::next_committee_query_par(),
+            Committee::Previous => Self::pos_query_par("getPreviousCommittee"),
+            Committee::Current => Self::pos_query_par("getCurrentCommittee"),
+            Committee::Next => Self::pos_query_par("getNextCommittee"),
         };
-        let pars = self.play_exploratory_par(query.clone(), hash).await?;
+        Self::to_bond_vec(self.single_result(query, hash).await?)
+    }
+
+    /// The committee handoff records PoS holds at `hash`, by epoch.
+    pub async fn handoff_records(
+        &mut self,
+        hash: &StateHash,
+    ) -> Result<BTreeMap<i64, HandoffRecord>, CasperError> {
+        let records = self
+            .single_result(Self::pos_query_par("getHandoffRecords"), hash)
+            .await?;
+        let entries = match records.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+            Some(ExprInstance::EMapBody(map)) => ParMapTypeMapper::emap_to_par_map(map.clone()).ps,
+            _ => {
+                return Err(CasperError::RuntimeError(
+                    "PoS handoff records are not a map".to_string(),
+                ))
+            }
+        };
+        entries
+            .map_iter(|(epoch, record)| {
+                let epoch = match epoch.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+                    Some(ExprInstance::GInt(epoch)) => Ok(*epoch),
+                    _ => Err(CasperError::RuntimeError(
+                        "a handoff record epoch is not an integer".to_string(),
+                    )),
+                }?;
+                let bytes = match record.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+                    Some(ExprInstance::GByteArray(bytes)) => Ok(bytes.clone()),
+                    _ => Err(CasperError::RuntimeError(
+                        "a handoff record is not a byte array".to_string(),
+                    )),
+                }?;
+                let record = HandoffRecordProto::decode(bytes.as_slice())
+                    .map_err(|e| CasperError::RuntimeError(e.to_string()))
+                    .and_then(|proto| {
+                        HandoffRecord::from_proto(proto).map_err(CasperError::RuntimeError)
+                    })?;
+                Ok((epoch, record))
+            })
+            .collect()
+    }
+
+    async fn single_result(&mut self, query: &Par, hash: &StateHash) -> Result<Par, CasperError> {
+        let mut pars = self.play_exploratory_par(query.clone(), hash).await?;
         if pars.len() != 1 {
             return Err(CasperError::RuntimeError(format!(
-                "Expected one result from the {:?} committee query in state {}, got {}",
-                which,
+                "Expected one result from a PoS query in state {}, got {}",
                 PrettyPrinter::build_string_bytes(hash),
                 pars.len()
             )));
         }
-        Self::to_bond_vec(pars[0].to_owned())
+        Ok(pars.remove(0))
     }
 
-    fn committee_query_source(method: &str) -> String {
+    fn pos_query_source(method: &str) -> String {
         format!(
             r#"
         new return, rl(`rho:registry:lookup`), poSCh in {{
@@ -1536,20 +1584,26 @@ impl RuntimeOps {
         )
     }
 
-    fn current_committee_query_par() -> &'static Par {
-        static QUERY: OnceLock<Par> = OnceLock::new();
-        QUERY.get_or_init(|| {
-            Compiler::source_to_adt(&Self::committee_query_source("getCurrentCommittee"))
-                .expect("Failed to compile current committee query source")
-        })
-    }
-
-    fn next_committee_query_par() -> &'static Par {
-        static QUERY: OnceLock<Par> = OnceLock::new();
-        QUERY.get_or_init(|| {
-            Compiler::source_to_adt(&Self::committee_query_source("getNextCommittee"))
-                .expect("Failed to compile next committee query source")
-        })
+    fn pos_query_par(method: &'static str) -> &'static Par {
+        static QUERIES: OnceLock<HashMap<&'static str, Par>> = OnceLock::new();
+        QUERIES
+            .get_or_init(|| {
+                [
+                    "getPreviousCommittee",
+                    "getCurrentCommittee",
+                    "getNextCommittee",
+                    "getHandoffRecords",
+                ]
+                .into_iter()
+                .map(|method| {
+                    let query = Compiler::source_to_adt(&Self::pos_query_source(method))
+                        .expect("a PoS query source compiles");
+                    (method, query)
+                })
+                .collect()
+            })
+            .get(method)
+            .expect("every PoS query is compiled above")
     }
 
     /// The stake each withdrawn validator still holds in quarantine at

@@ -254,7 +254,11 @@ impl From<CloseBlockSystemDeployDataProto> for CloseBlockSystemDeployDataSerde {
 }
 
 impl From<CloseBlockSystemDeployDataSerde> for CloseBlockSystemDeployDataProto {
-    fn from(_data: CloseBlockSystemDeployDataSerde) -> Self { Self {} }
+    fn from(_data: CloseBlockSystemDeployDataSerde) -> Self {
+        Self {
+            handoff_record: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -686,7 +690,9 @@ mod tests {
         let proto = SystemDeployDataProto {
             system_deploy: Some(
                 models::casper::system_deploy_data_proto::SystemDeploy::CloseBlockSystemDeploy(
-                    CloseBlockSystemDeployDataProto {},
+                    CloseBlockSystemDeployDataProto {
+                        handoff_record: None,
+                    },
                 ),
             ),
         };

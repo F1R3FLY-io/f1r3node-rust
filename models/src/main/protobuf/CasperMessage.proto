@@ -456,6 +456,16 @@ message SlashSystemDeployDataProto {
 }
 
 message CloseBlockSystemDeployDataProto{
+  // Set in the block that records a committee handoff into PoS.
+  HandoffRecordProto handoffRecord = 1;
+}
+
+// The committee for `epoch`, and the blocks in which a quorum of the
+// committee before it handed it off.
+message HandoffRecordProto {
+  int64 epoch                               = 1;
+  repeated BondProto committee              = 2;
+  repeated BlockCommitmentProto commitments = 3;
 }
 
 message SystemDeployDataProto{

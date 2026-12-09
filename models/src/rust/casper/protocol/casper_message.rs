@@ -1335,13 +1335,54 @@ pub struct EquivocationEvidence {
     pub second: BlockCommitment,
 }
 
+/// The committee for `epoch`, and the blocks in which a quorum of the
+/// committee before it handed it off.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandoffRecord {
+    pub epoch: i64,
+    pub committee: Vec<Bond>,
+    pub commitments: Vec<BlockCommitment>,
+}
+
+impl HandoffRecord {
+    pub fn from_proto(proto: HandoffRecordProto) -> Result<Self, String> {
+        Ok(Self {
+            epoch: proto.epoch,
+            committee: proto
+                .committee
+                .into_iter()
+                .map(Bond::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+            commitments: proto
+                .commitments
+                .into_iter()
+                .map(BlockCommitment::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+        })
+    }
+
+    pub fn to_proto(&self) -> HandoffRecordProto {
+        HandoffRecordProto {
+            epoch: self.epoch,
+            committee: self.committee.iter().cloned().map(Bond::to_proto).collect(),
+            commitments: self
+                .commitments
+                .iter()
+                .map(BlockCommitment::to_proto)
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SystemDeployData {
     Slash {
         evidence: Box<EquivocationEvidence>,
         issuer_public_key: PublicKey,
     },
-    CloseBlockSystemDeployData,
+    CloseBlockSystemDeployData {
+        handoff_record: Option<HandoffRecord>,
+    },
     Empty,
 }
 
@@ -1353,7 +1394,9 @@ impl SystemDeployData {
         }
     }
 
-    pub fn create_close() -> Self { Self::CloseBlockSystemDeployData }
+    pub fn create_close(handoff_record: Option<HandoffRecord>) -> Self {
+        Self::CloseBlockSystemDeployData { handoff_record }
+    }
 
     pub fn from_proto(proto: SystemDeployDataProto) -> Result<Self, String> {
         match proto
@@ -1374,8 +1417,13 @@ impl SystemDeployData {
                     issuer_public_key: PublicKey::from_bytes(&slash.issuer_public_key),
                 })
             }
-            system_deploy_data_proto::SystemDeploy::CloseBlockSystemDeploy(_) => {
-                Ok(Self::CloseBlockSystemDeployData)
+            system_deploy_data_proto::SystemDeploy::CloseBlockSystemDeploy(close) => {
+                Ok(Self::CloseBlockSystemDeployData {
+                    handoff_record: close
+                        .handoff_record
+                        .map(HandoffRecord::from_proto)
+                        .transpose()?,
+                })
             }
         }
     }
@@ -1394,9 +1442,11 @@ impl SystemDeployData {
                     },
                 )),
             },
-            Self::CloseBlockSystemDeployData => SystemDeployDataProto {
+            Self::CloseBlockSystemDeployData { handoff_record } => SystemDeployDataProto {
                 system_deploy: Some(SystemDeploy::CloseBlockSystemDeploy(
-                    CloseBlockSystemDeployDataProto {},
+                    CloseBlockSystemDeployDataProto {
+                        handoff_record: handoff_record.as_ref().map(HandoffRecord::to_proto),
+                    },
                 )),
             },
             Self::Empty => SystemDeployDataProto {
@@ -2555,12 +2605,23 @@ mod tests {
             slash
         );
 
-        let close = SystemDeployData::create_close();
-        assert_eq!(close, SystemDeployData::CloseBlockSystemDeployData);
-        assert_eq!(
-            SystemDeployData::from_proto(SystemDeployData::to_proto(close.clone())).unwrap(),
-            close
-        );
+        let recorded = HandoffRecord {
+            epoch: 3,
+            committee: vec![Bond {
+                validator: Bytes::from(vec![0x04; 65]),
+                stake: 10.into(),
+            }],
+            commitments: vec![commitment(2)],
+        };
+        for close in [
+            SystemDeployData::create_close(None),
+            SystemDeployData::create_close(Some(recorded)),
+        ] {
+            assert_eq!(
+                SystemDeployData::from_proto(SystemDeployData::to_proto(close.clone())).unwrap(),
+                close
+            );
+        }
 
         assert_eq!(
             SystemDeployData::from_proto(SystemDeployData::to_proto(SystemDeployData::Empty)),
@@ -2572,7 +2633,7 @@ mod tests {
     fn processed_system_deploy_round_trips_and_folds() {
         let succeeded = ProcessedSystemDeploy::Succeeded {
             event_list: vec![Event::Consume(consume_event())],
-            system_deploy: SystemDeployData::CloseBlockSystemDeployData,
+            system_deploy: SystemDeployData::create_close(None),
         };
         assert_eq!(
             ProcessedSystemDeploy::from_proto(succeeded.clone().to_proto()).unwrap(),

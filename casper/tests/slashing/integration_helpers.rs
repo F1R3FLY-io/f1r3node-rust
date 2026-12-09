@@ -209,6 +209,7 @@ pub async fn equivocate_block(
             validator_identity.public_key.clone(),
             next_seq_num,
         ),
+        handoff_record: None,
     })];
 
     let invalid_blocks = snapshot.invalid_blocks.clone();
@@ -353,6 +354,7 @@ pub async fn propose_with_explicit_justifications(
             validator_identity.public_key.clone(),
             next_seq_num,
         ),
+        handoff_record: None,
     })];
 
     let invalid_blocks = snapshot.invalid_blocks.clone();
@@ -497,6 +499,7 @@ pub async fn propose_with_block_mutation(
             validator_identity.public_key.clone(),
             next_seq_num,
         ),
+        handoff_record: None,
     })];
 
     let invalid_blocks = snapshot.invalid_blocks.clone();
@@ -623,6 +626,7 @@ pub async fn propose_neglecting_block(
             validator_identity.public_key.clone(),
             next_seq_num,
         ),
+        handoff_record: None,
     })];
 
     let invalid_blocks = snapshot.invalid_blocks.clone();

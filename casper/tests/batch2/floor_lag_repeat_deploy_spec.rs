@@ -220,6 +220,7 @@ async fn block_carrying_again(
             validator_identity.public_key.clone(),
             seq_num,
         ),
+        handoff_record: None,
     })];
     // `InvalidRepeatDeploy` is a signature-based check in
     // `validate::repeat_deploy` that runs before replay, so the receiver's

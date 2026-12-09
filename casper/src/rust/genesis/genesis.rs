@@ -18,6 +18,7 @@ use super::contracts::proof_of_stake::ProofOfStake;
 use super::contracts::standard_deploys;
 use super::contracts::vault::Vault;
 use crate::rust::errors::CasperError;
+use crate::rust::rholang::runtime::Committee;
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
@@ -237,9 +238,20 @@ impl Genesis {
         let (start_hash, state_hash, processed_deploys) = runtime_manager
             .compute_genesis(blessed_terms, genesis.timestamp, genesis.block_number)
             .await?;
+        // Like every block's, genesis's bonds are its committee: the
+        // validators PoS picked, which the active-validator cap may leave
+        // short of every bond.
+        let committee = runtime_manager
+            .committee(Committee::Current, &state_hash)
+            .await?;
 
-        let block_message =
-            Self::create_processed_deploy(genesis, start_hash, state_hash, processed_deploys);
+        let block_message = Self::create_processed_deploy(
+            genesis,
+            start_hash,
+            state_hash,
+            committee,
+            processed_deploys,
+        );
 
         Ok(block_message)
     }
@@ -248,13 +260,14 @@ impl Genesis {
         genesis: &Genesis,
         start_hash: StateHash,
         state_hash: StateHash,
+        committee: Vec<Bond>,
         processed_deploys: Vec<ProcessedDeploy>,
     ) -> BlockMessage {
         let state = F1r3flyState {
             pre_state_hash: start_hash,
             post_state_hash: state_hash,
             block_number: genesis.block_number,
-            bonds: Self::bonds_proto(&genesis.proof_of_stake),
+            bonds: committee,
         };
 
         let failed_deploys: Vec<_> = processed_deploys
@@ -282,24 +295,6 @@ impl Genesis {
 
         let header = proto_util::block_header(Vec::new(), genesis.version, genesis.timestamp);
         proto_util::unsigned_block_proto(body, header, Vec::new(), genesis.shard_id.clone(), None)
-    }
-
-    fn bonds_proto(proof_of_stake: &ProofOfStake) -> Vec<Bond> {
-        let mut bonds: Vec<_> = proof_of_stake
-            .validators
-            .iter()
-            .map(|validator| (validator.pk.clone(), validator.stake.clone()))
-            .collect();
-
-        bonds.sort_by_key(|(pk, _)| pk.bytes.clone());
-
-        bonds
-            .into_iter()
-            .map(|(pk, stake)| Bond {
-                validator: pk.bytes.into(),
-                stake,
-            })
-            .collect()
     }
 }
 

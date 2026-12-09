@@ -5,13 +5,14 @@
 //
 // See casper/src/main/scala/coop/rchain/casper/blocks/proposer/BlockCreator.scala
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use block_storage::rust::deploy::key_value_deploy_storage::{
     KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
 };
+use block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::signed::Signed;
@@ -19,7 +20,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer;
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, Justification, ProcessedDeploy,
-    ProcessedSystemDeploy, RejectedDeploy, Statement,
+    HandoffRecord, ProcessedSystemDeploy, RejectedDeploy, Statement,
 };
 use models::rust::deploy_seed::deploy_name_seed;
 use models::rust::validator::Validator;
@@ -35,6 +36,7 @@ use crate::rust::blocks::proposer::propose_result::BlockCreatorResult;
 use crate::rust::casper::CasperSnapshot;
 use crate::rust::committee_handoff;
 use crate::rust::errors::CasperError;
+use crate::rust::safety::clique_oracle::FtThreshold;
 use crate::rust::finality::block_facts::{held_block_facts, BlockFacts};
 use crate::rust::finality::floor_context::{FloorContext, RetryGateBasis};
 use crate::rust::slashing_authorization::{authorized_slash_candidates, checked_next_seq};
@@ -237,48 +239,117 @@ impl FinalityProgress {
     }
 }
 
-/// The committee handoff a validator owes, decided once per epoch: both
-/// committees it is read from stay fixed while the floor is in one epoch.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The floor committees a validator last read and the handoffs it has seen
+/// recorded, kept while the floor stays in one epoch: PoS holds the
+/// committees fixed until the epoch changes.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HandoffMemory {
-    decided: Option<(i64, Option<Statement>)>,
+    committees: Option<committee_handoff::FloorCommittees>,
+    recorded: BTreeSet<i64>,
 }
 
-/// The handoff `validator` adds to a block on `floor`: the one its epoch
-/// calls for, unless the validator has already made it.
+/// What `validator` adds to a block on `floor` for committee handoffs: the
+/// first handoff it has not made, and the record of a handoff whose quorum
+/// its DAG holds and the floor's PoS state lacks.
 async fn owed_handoff(
     floor: &FloorContext,
     snapshot: &CasperSnapshot,
     runtime_manager: &RuntimeManager,
+    block_store: &KeyValueBlockStore,
     validator: &[u8],
     memory: &mut HandoffMemory,
-) -> Result<Option<Statement>, CasperError> {
-    let epoch = committee_handoff::handoff_epoch(
+) -> Result<(Option<Statement>, Option<HandoffRecord>), CasperError> {
+    let shard_conf = &snapshot.on_chain_state.shard_conf;
+    let epoch = committee_handoff::FloorCommittees::epoch_of(
         floor.floor.block_number,
-        snapshot.on_chain_state.shard_conf.epoch_length,
+        shard_conf.epoch_length,
     )?;
-    let statement = match &memory.decided {
-        Some((decided_epoch, statement)) if *decided_epoch == epoch => statement.clone(),
-        _ => {
-            let statement =
-                committee_handoff::handoff_statement(epoch, &floor.floor_state, runtime_manager)
-                    .await?;
-            memory.decided = Some((epoch, statement.clone()));
-            statement
-        }
-    };
-    match statement {
-        Some(statement)
-            if snapshot
-                .dag
-                .committee_handoffs
-                .handoff_of(epoch, validator)?
-                .is_none() =>
-        {
-            Ok(Some(statement))
-        }
-        _ => Ok(None),
+    if memory
+        .committees
+        .as_ref()
+        .is_none_or(|committees| committees.epoch != epoch)
+    {
+        *memory = HandoffMemory {
+            committees: Some(
+                committee_handoff::FloorCommittees::read(
+                    floor,
+                    shard_conf.epoch_length,
+                    runtime_manager,
+                )
+                .await?,
+            ),
+            recorded: BTreeSet::new(),
+        };
     }
+    let committees = memory
+        .committees
+        .clone()
+        .expect("the committees are read above");
+    let index = &snapshot.dag.committee_handoffs;
+    let mut statement = None;
+    let mut record = None;
+    for handoff in committees.handoffs() {
+        let Statement::CommitteeHandoff { epoch, .. } = &handoff;
+        let epoch = *epoch;
+        if statement.is_none() && index.handoff_of(epoch, validator)?.is_none() {
+            statement = Some(handoff.clone());
+        }
+        if record.is_some() || memory.recorded.contains(&epoch) {
+            continue;
+        }
+        let Some(proven) = quorum_record(
+            &handoff,
+            &committees,
+            index,
+            block_store,
+            FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm),
+        )?
+        else {
+            continue;
+        };
+        let recorded = runtime_manager.handoff_records(&floor.floor_state).await?;
+        memory.recorded.extend(recorded.keys());
+        if !recorded.contains_key(&epoch) {
+            record = Some(proven);
+        }
+    }
+    Ok((statement, record))
+}
+
+/// The record of `handoff` from the handoff blocks this node holds, when
+/// their senders hold a quorum of the committee before.
+fn quorum_record(
+    handoff: &Statement,
+    committees: &committee_handoff::FloorCommittees,
+    index: &CommitteeHandoffIndex,
+    block_store: &KeyValueBlockStore,
+    threshold: FtThreshold,
+) -> Result<Option<HandoffRecord>, CasperError> {
+    let Statement::CommitteeHandoff { epoch, .. } = handoff;
+    let (Some(committee), Some(prior)) =
+        (committees.committee(*epoch), committees.committee(epoch - 1))
+    else {
+        return Ok(None);
+    };
+    let mut commitments = Vec::new();
+    for hash in index.handoffs_for(*epoch)? {
+        // A handoff block block-store GC has deleted adds nothing.
+        let Some(block) = block_store.get(&hash)? else {
+            continue;
+        };
+        let signer_was_a_member = prior.iter().any(|bond| bond.validator == block.sender);
+        if signer_was_a_member && block.body.statements == [handoff.clone()] {
+            commitments.push(proto_util::block_commitment(&block));
+        }
+    }
+    let record = HandoffRecord {
+        epoch: *epoch,
+        committee: committee.to_vec(),
+        commitments,
+    };
+    Ok(committee_handoff::verify_record(&record, prior, threshold)
+        .is_ok()
+        .then_some(record))
 }
 
 /// C15 / Smell-4: extract the deploy-signature pretty-print prefix
@@ -3388,6 +3459,24 @@ pub async fn create_with_progress(
         record_empty_block_build();
     }
 
+    // A parentless fixture shape has no floor, so no epoch to hand off; its
+    // bonds packaging fails below.
+    let (handoff, handoff_record) = match floor_ctx.as_ref() {
+        Some(floor) => {
+            owed_handoff(
+                floor,
+                casper_snapshot,
+                runtime_manager,
+                block_store,
+                &validator_identity.public_key.bytes,
+                handoff_memory,
+            )
+            .await?
+        }
+        None => (None, None),
+    };
+    let statements: Vec<Statement> = handoff.into_iter().collect();
+
     // Make sure closeBlock is the last system Deploy
     let mut system_deploys_converted: Vec<SystemDeployEnum> = Vec::new();
 
@@ -3401,6 +3490,7 @@ pub async fn create_with_progress(
             validator_identity.public_key.clone(),
             next_seq_num,
         ),
+        handoff_record,
     }));
 
     // Use the adjusted `now_millis` captured at the start of create for block timestamp.
@@ -3573,16 +3663,6 @@ pub async fn create_with_progress(
                 .to_string(),
         )
     })?;
-    let statements: Vec<Statement> = owed_handoff(
-        ctx,
-        casper_snapshot,
-        runtime_manager,
-        &validator_identity.public_key.bytes,
-        handoff_memory,
-    )
-    .await?
-    .into_iter()
-    .collect();
     let block_bonds = {
         let committee: Vec<Bond> =
             crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state)
