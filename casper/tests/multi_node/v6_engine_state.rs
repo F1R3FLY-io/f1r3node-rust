@@ -430,24 +430,27 @@ async fn one_emitting_step_records_one_linearization_sample_with_the_deploys_it_
     assert!(engine(&nodes[0]).canonical_len() >= 4);
 
     let node = &nodes[0];
-    let runtime_manager = Arc::new(node.runtime_manager.clone());
-    let fresh = V6Engine::with_parts(
-        &node.genesis,
-        V6Parts {
-            backend: Arc::new(BlockExecutor::new(runtime_manager.clone(), 2)),
-            validators: Arc::new(AttestedRootValidators::new(runtime_manager.clone())),
-            evidence: Arc::new(MemoryEvidenceSink::new()),
-            inclusion: Arc::new(GateScreen::new(runtime_manager)),
-            store: None,
-            limits: Limits::default(),
-            params: Default::default(),
-            lag_threshold: casper::rust::v6::lag::DEFAULT_LAG_THRESHOLD,
-            conservation: None,
-        },
-        node.block_store.clone(),
-        node.block_dag_storage.clone(),
-        node.deploy_storage.clone(),
-    );
+    let build = || {
+        let runtime_manager = Arc::new(node.runtime_manager.clone());
+        V6Engine::with_parts(
+            &node.genesis,
+            V6Parts {
+                backend: Arc::new(BlockExecutor::new(runtime_manager.clone(), 2)),
+                validators: Arc::new(AttestedRootValidators::new(runtime_manager.clone())),
+                evidence: Arc::new(MemoryEvidenceSink::new()),
+                inclusion: Arc::new(GateScreen::new(runtime_manager)),
+                store: None,
+                limits: Limits::default(),
+                params: Default::default(),
+                lag_threshold: casper::rust::v6::lag::DEFAULT_LAG_THRESHOLD,
+                conservation: None,
+            },
+            node.block_store.clone(),
+            node.block_dag_storage.clone(),
+            node.deploy_storage.clone(),
+        )
+    };
+    let fresh = build();
 
     let recorder = metrics_util::debugging::DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
@@ -478,11 +481,12 @@ async fn one_emitting_step_records_one_linearization_sample_with_the_deploys_it_
         })
         .finish();
     let dispatch = tracing::Dispatch::new(subscriber);
-    let step = |engine: &V6Engine<BlockRecord>| {
+    let attempt = |engine: &V6Engine<BlockRecord>| {
         tracing::dispatcher::with_default(&dispatch, || {
-            metrics::with_local_recorder(&recorder, || engine.linearize().unwrap())
+            metrics::with_local_recorder(&recorder, || engine.linearize())
         })
     };
+    let step = |engine: &V6Engine<BlockRecord>| attempt(engine).unwrap();
 
     step(&fresh);
     let lines: Vec<String> = String::from_utf8(logs.0.lock().clone())
@@ -518,6 +522,7 @@ async fn one_emitting_step_records_one_linearization_sample_with_the_deploys_it_
         .sum();
     assert!(deploys > 0, "{line}");
     assert_eq!(field(line, "n").parse::<usize>().unwrap(), deploys);
+    assert_eq!(field(line, "partial"), "false");
 
     let logged = || {
         String::from_utf8(logs.0.lock().clone())
@@ -539,4 +544,23 @@ async fn one_emitting_step_records_one_linearization_sample_with_the_deploys_it_
         }
     }
     assert!(idle, "every step emitted blocks");
+
+    let first = node.block_store.get(&emitted[0]).unwrap().unwrap();
+    let missing = node.block_store.get(&emitted[1]).unwrap().unwrap();
+    assert!(node.block_store.remove_if_matches(&missing).unwrap());
+    let (samples_before, logged_before) = (samples().len(), logged());
+    assert!(attempt(&build()).is_err());
+    assert_eq!(samples().len(), samples_before);
+    assert_eq!(logged(), logged_before + 1);
+    let output = String::from_utf8(logs.0.lock().clone()).unwrap();
+    let line = output
+        .lines()
+        .rfind(|line| line.contains("linearized blocks"))
+        .unwrap();
+    assert_eq!(field(line, "partial"), "true");
+    assert_eq!(field(line, "blocks"), hex::encode(&emitted[0]));
+    assert_eq!(
+        field(line, "n").parse::<usize>().unwrap(),
+        first.body.deploys.len()
+    );
 }

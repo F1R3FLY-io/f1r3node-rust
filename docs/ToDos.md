@@ -5226,9 +5226,9 @@ blocked_by:
 tasks:
   - id: TASK-032-1
     title: "Register the A-LIN counters at zero and add the linearizer.advance timer"
-    status: pending
+    status: in_progress
     branch: ca/feature-alin-zero-counters-linearizer-timer
-    pr_base_branch: ca/feature-protocol-7-replay-pressure-soak
+    pr_base_branch: ca-canary
     pull_request: 1234
     acceptance:
       - "A clean node exports v6.linearizer.alin-holds and finalizer.commit.alin-violations with the value 0 from node start."

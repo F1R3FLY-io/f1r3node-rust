@@ -600,11 +600,12 @@ impl<R: ExecutionRecord> V6Engine<R> {
     pub fn linearize(&self) -> Result<bool, CasperError> {
         let dag = self.dag_storage.get_representation()?;
         let lfb = self.dag_storage.order_floor()?;
-        let started = std::time::Instant::now();
-        let advance = {
+        let (advance, started) = {
             let core = self.core.lock();
+            let mut linearizer = self.linearizer.lock();
             let emitted = |block: &BlockHash| core.is_emitted(block);
-            self.linearizer.lock().advance(&dag, &lfb, &emitted)?
+            let started = std::time::Instant::now();
+            (linearizer.advance(&dag, &lfb, &emitted)?, started)
         };
         let holding = matches!(advance, Advance::Hold { .. });
         let mut progressed = false;
@@ -612,8 +613,15 @@ impl<R: ExecutionRecord> V6Engine<R> {
             Advance::Emitted(blocks) => {
                 let mut n = 0usize;
                 let mut emitted = Vec::with_capacity(blocks.len());
+                let mut failure = None;
                 for hash in blocks {
-                    let block = self.load(&hash)?;
+                    let block = match self.load(&hash) {
+                        Ok(block) => block,
+                        Err(error) => {
+                            failure = Some(error);
+                            break;
+                        }
+                    };
                     n += block.body.deploys.len();
                     let records = block
                         .body
@@ -645,18 +653,25 @@ impl<R: ExecutionRecord> V6Engine<R> {
                 }
                 if !emitted.is_empty() {
                     let elapsed = started.elapsed().as_secs_f64();
-                    metrics::histogram!(
-                        crate::rust::metrics_constants::V6_LINEARIZER_ADVANCE_TIME_METRIC,
-                        "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
-                    )
-                    .record(elapsed);
+                    let partial = failure.is_some();
+                    if !partial {
+                        metrics::histogram!(
+                            crate::rust::metrics_constants::V6_LINEARIZER_ADVANCE_TIME_METRIC,
+                            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+                        )
+                        .record(elapsed);
+                    }
                     tracing::info!(
                         target: "f1r3fly.v6",
                         n,
                         elapsed_seconds = elapsed,
+                        partial,
                         blocks = %emitted.iter().map(hex::encode).collect::<Vec<_>>().join(","),
                         "linearized blocks"
                     );
+                }
+                if let Some(error) = failure {
+                    return Err(error);
                 }
             }
             Advance::Hold { previous, proposed } => {
