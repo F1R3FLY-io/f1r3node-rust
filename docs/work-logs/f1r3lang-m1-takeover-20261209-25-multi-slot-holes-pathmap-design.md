@@ -44,7 +44,7 @@ Marks: V means I read it at the cited line. I means inferred. Designs 23 and 24 
 | Guest edges keep the host state and get an empty sleep set | search.rs:1399-1415 (V) |
 | A guest provider forces EveryTrace | search.rs:936-946 (V) |
 | A reduction that raises an error becomes a failure leaf | search.rs:83, :1391-1393 (V) |
-| The N reducer raises an error on any expression other than EVar or EMethod in process position | N/rholang/src/rust/interpreter/reduce.rs:2333-2373 (V) |
+| The N reducer keeps only EVar and EMethod expressions in process position. It drops every other expression, a reflected FLT root included, and gives no error. The `Undefined term` arm at reduce.rs:2370 never receives such an expression. Report 27 section 1 has the evidence. | N/rholang/src/rust/interpreter/util/mod.rs:145-154, reduce.rs:2333-2373 (V) |
 | The parser hole record holds only an id and a category | R/grammar-core/src/runtime.rs:78-82 (V) |
 | Host input today is Boolean or String | PJ:86-89, :305-370 (V) |
 | UniqueValue returns Ambiguous when outputs differ | PJ:644-658 (V) |
@@ -485,8 +485,8 @@ Record 9710 keeps three items: Latent activation, charge invariants, and full pr
 3. The sandbox may not support installed receive patterns or construction calls inside a subject (I).
 4. A divergent guest under `[*]` spends no phlogiston, because DR-131 meters only COMMs (I). k slots make this worse. FLT FIPS 860-863 asks for one cross-language fuel budget. The explorer limits must give that bound in M1.
 5. EveryTrace output grows as a multinomial of the k slots and the host steps. The byte limits of the reply apply (I).
-6. When a program runs a returned composite state as a process, it can hit reduce.rs:2370 (V for the code, I for the path). This belongs to design 23.
-7. If a COMM moves a Data FLT into process position, the branch aborts (search.rs:83 (V), reduce.rs:2370 (V)). This fails closed, but it is not the full FLT semantics.
+6. When a program runs a returned composite state as a process, ordinary evaluation drops its slot expressions and gives no signal (util/mod.rs:145-154 (V)). The guest part of the state is lost. Report 27 owner question OQ9 covers this gap.
+7. If a COMM moves a Data FLT into process position, ordinary evaluation and the current sandbox drop the FLT and give no signal (util/mod.rs:145-154 (V)). Report 27 activates the FLT under its grant, or aborts the branch.
 8. The scan does not visit `cost_signed_terms` or `cost_stacks` (OC:366-576) (V). D11/D12 forbids work there. Confirm that reification refuses them (I).
 9. The ca-canary base must keep the public `models` API that section 3.1 uses (I).
 10. Only the regex fixtures and rewrite_graph_slice.rho exist (V). Tests with two languages need a new small fixture with a host::Bool projection. Design 23 notes a 4096-byte source limit.
