@@ -403,6 +403,16 @@ async fn settle_after_cycle(
     advanced: bool,
 ) {
     let basis = resolve_verdict_basis(&ctx).await;
+    if advanced {
+        if let Ok(floor) = &basis {
+            if let Err(e) = prune_recorded_handoffs(&ctx, floor).await {
+                tracing::warn!(
+                    "committee-handoff index prune failed (retention only): {}",
+                    e
+                );
+            }
+        }
+    }
     match tokio::task::spawn_blocking(move || {
         settle_blocking(&ctx, basis, &mut memo.lock(), advanced)
     })
@@ -420,6 +430,36 @@ async fn settle_after_cycle(
             join_err
         ),
     }
+}
+
+/// Drops the handoff rows of every epoch whose record the finalized floor's
+/// state holds: no block on that floor makes or records those handoffs again.
+/// PoS is read only while the index holds rows, around committee changes.
+async fn prune_recorded_handoffs(
+    ctx: &FinalizationContext,
+    floor: &BlockHash,
+) -> Result<(), CasperError> {
+    let dag = ctx.block_dag_storage.get_representation()?;
+    if dag.committee_handoffs.lowest_epoch()?.is_none() {
+        return Ok(());
+    }
+    let floor_block = ctx.block_store.get(floor)?.ok_or_else(|| {
+        CasperError::BlockNotHeld(
+            floor.clone(),
+            shared::rust::store::key_value_store::MissingBlockContext::new(
+                "committee-handoff prune floor",
+            ),
+        )
+    })?;
+    // PoS keeps no committee older than the latest recorded handoff's.
+    let committees = ctx
+        .runtime_manager
+        .committees(&floor_block.body.state.post_state_hash)
+        .await?;
+    if let Some(latest_recorded) = committees.keys().next() {
+        dag.committee_handoffs.prune_below(latest_recorded + 1)?;
+    }
+    Ok(())
 }
 
 async fn resolve_verdict_basis(ctx: &FinalizationContext) -> Result<BlockHash, CasperError> {
@@ -445,7 +485,6 @@ fn settle_blocking(
         );
     }
     let dag = ctx.block_dag_storage.get_representation()?;
-    let finalized_floor = basis.as_ref().ok().cloned();
     let settle_started = std::time::Instant::now();
     let settled = match basis {
         Ok(basis) => settle(
@@ -491,24 +530,6 @@ fn settle_blocking(
         );
         if let Err(e) = dag.prune_carriers_below(cutoff) {
             tracing::warn!("carrier-index prune failed (retention only): {}", e);
-        }
-        // A block owes the handoffs of its floor's epoch and the next, and no
-        // later block has a floor below the last finalized block's, so rows
-        // below that floor's epoch are no longer owed. Test constructions
-        // leave the epoch length unset.
-        if ctx.shard_conf.epoch_length > 0 {
-            if let Some(floor) = &finalized_floor {
-                let pruned = dag.block_number_unsafe(floor).and_then(|height| {
-                    dag.committee_handoffs
-                        .prune_below(height / i64::from(ctx.shard_conf.epoch_length))
-                });
-                if let Err(e) = pruned {
-                    tracing::warn!(
-                        "committee-handoff index prune failed (retention only): {}",
-                        e
-                    );
-                }
-            }
         }
         let expired_through = lfb_height.saturating_sub(ctx.shard_conf.deploy_lifespan);
         if let Err(error) = ctx.deploy_storage.prune_local_evictions(expired_through) {

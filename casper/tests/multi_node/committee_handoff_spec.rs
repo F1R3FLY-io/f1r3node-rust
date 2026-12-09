@@ -159,94 +159,122 @@ async fn a_silent_newcomer_does_not_block_the_next_handoff_record() {
     );
 }
 
-/// A block owes the handoffs of its floor's epoch and the next, and no block
-/// built after the last finalized block has a floor below that block's. So
-/// handoff rows must stay while the floor of the last finalized block is in
-/// their epoch, even after the block itself has passed into the next one.
+/// The committee of the last epoch `records` name, derived from genesis by
+/// verifying each record against the committee before it, as a joiner does.
+fn derived_committee(
+    genesis: &BlockMessage,
+    records: &std::collections::BTreeMap<
+        i64,
+        models::rust::casper::protocol::casper_message::HandoffRecord,
+    >,
+    threshold: casper::rust::safety::clique_oracle::FtThreshold,
+) -> Vec<models::rust::casper::protocol::casper_message::Bond> {
+    let mut committee = genesis.body.state.bonds.clone();
+    for record in records.values() {
+        casper::rust::committee_handoff::verify_record(record, &committee, genesis, threshold)
+            .expect("each record holds against the committee before it");
+        committee = record.committee.clone();
+    }
+    committee
+}
+
+fn by_validator(
+    committee: &[models::rust::casper::protocol::casper_message::Bond],
+) -> std::collections::BTreeMap<Bytes, shared::rust::token_amount::TokenAmount> {
+    committee
+        .iter()
+        .map(|bond| (bond.validator.clone(), bond.stake.clone()))
+        .collect()
+}
+
+/// The lowest-stake genesis validator proposes alone, so finality stalls
+/// across the epoch change that adds the newcomer; then all three rotate. A
+/// 6-block stall leaves the floor in epoch 2 for one rotation, a 12-block one
+/// jumps it from epoch 0 to 4. Either way the handoff of epoch 2 is recorded,
+/// a joiner deriving committees from genesis reaches the one in force, and
+/// the handoff rows go once the finalized floor holds the record.
 #[tokio::test]
-async fn handoff_rows_stay_while_the_finalized_floor_is_in_their_epoch() {
+async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
     use casper::rust::casper::MultiParentCasper;
-    use casper::rust::finality::floor::floor_of_block;
+    use casper::rust::rholang::runtime::Committee;
     use casper::rust::safety::clique_oracle::FtThreshold;
 
-    let (mut nodes, _) = network_with_a_newcomer(1000).await;
-    let ftt = FtThreshold::from_ppm(
-        nodes[0]
-            .casper
-            .casper_shard_conf()
-            .fault_tolerance_threshold_ppm,
-    );
-    let epoch = |height: i64| height / i64::from(EPOCH_LENGTH);
-    let mut rows_made = 0;
-    let mut crossed = false;
-    for round in 0..MAX_ROUNDS {
-        let proposer = round % GENESIS_VALIDATORS;
-        let floor_before = {
-            let dag = nodes[proposer]
+    for stall in [6, 12] {
+        let (mut nodes, _) = network_with_a_newcomer(1000).await;
+        let threshold = FtThreshold::from_ppm(
+            nodes[0]
+                .casper
+                .casper_shard_conf()
+                .fault_tolerance_threshold_ppm,
+        );
+        let genesis = nodes[0]
+            .block_store
+            .get(&nodes[0].genesis.block_hash)
+            .expect("block store")
+            .expect("genesis");
+        let mut joinable = false;
+        let mut pruned = false;
+        for round in 0..stall + MAX_ROUNDS {
+            let proposer = if round < stall {
+                0
+            } else {
+                round % GENESIS_VALIDATORS
+            };
+            let block = nodes[proposer]
+                .create_block_unsafe(&[])
+                .await
+                .expect("block creation");
+            for node in nodes.iter_mut() {
+                if !node.contains(&block.block_hash) {
+                    assert_eq!(
+                        verdict_of(node, block.clone()).await,
+                        Either::Right(ValidBlock::Valid)
+                    );
+                }
+            }
+            let dag = nodes[0]
                 .block_dag_storage
                 .get_representation()
                 .expect("dag");
-            floor_of_block(
-                &dag,
-                &nodes[proposer].block_store,
-                &dag.last_finalized_block(),
-                ftt,
-            )
-            .await
-            .expect("finalized floor")
-            .block_number
-        };
-        let block = nodes[proposer]
-            .create_block_unsafe(&[])
-            .await
-            .expect("block creation");
-        for node in nodes.iter_mut() {
-            if !node.contains(&block.block_hash) {
-                assert_eq!(
-                    verdict_of(node, block.clone()).await,
-                    Either::Right(ValidBlock::Valid)
-                );
+            let lfb = nodes[0]
+                .block_store
+                .get(&dag.last_finalized_block())
+                .expect("block store")
+                .expect("last finalized block");
+            let state = &lfb.body.state.post_state_hash;
+            let records = nodes[0]
+                .runtime_manager
+                .handoff_records(state)
+                .await
+                .expect("records");
+            let in_force = nodes[0]
+                .runtime_manager
+                .committee(Committee::Current, state)
+                .await
+                .expect("committee");
+            joinable |= records.contains_key(&2)
+                && by_validator(&derived_committee(&genesis, &records, threshold))
+                    == by_validator(&in_force);
+            pruned = joinable
+                && dag
+                    .committee_handoffs
+                    .handoffs_for(2)
+                    .expect("rows")
+                    .is_empty();
+            if pruned {
+                break;
             }
         }
-        let dag = nodes[0]
-            .block_dag_storage
-            .get_representation()
-            .expect("dag");
-        let own_floor = floor_of_block(&dag, &nodes[0].block_store, &block.block_hash, ftt)
-            .await
-            .expect("block floor");
         assert!(
-            own_floor.block_number >= floor_before,
-            "block #{} has floor {} below its proposer's finalized floor {}",
-            block.body.state.block_number,
-            own_floor.block_number,
-            floor_before
+            joinable,
+            "after a {stall}-block stall the handoff of epoch 2 is recorded and a joiner \
+             reaches the committee in force"
         );
-
-        let lfb = dag.last_finalized_block();
-        let lfb_height = dag.lookup(&lfb).expect("lookup").expect("lfb").block_number;
-        let floor = floor_of_block(&dag, &nodes[0].block_store, &lfb, ftt)
-            .await
-            .expect("finalized floor");
-        let rows = dag.committee_handoffs.handoffs_for(2).expect("rows").len();
-        rows_made = rows_made.max(rows);
-        if epoch(floor.block_number) <= 2 {
-            assert_eq!(
-                rows, rows_made,
-                "epoch-2 handoff rows were pruned while the finalized floor (#{}) is in epoch 2 \
-                 and the last finalized block is #{}",
-                floor.block_number, lfb_height
-            );
-            crossed |= epoch(lfb_height) > 2;
-        } else if crossed {
-            break;
-        }
+        assert!(
+            pruned,
+            "after a {stall}-block stall the epoch-2 handoff rows go once recorded"
+        );
     }
-    assert!(rows_made > 0, "no epoch-2 handoff was made");
-    assert!(
-        crossed,
-        "the last finalized block never passed into epoch 3 while its floor was in epoch 2"
-    );
 }
 
 /// Three genesis validators; a fourth bonds in the first block. The

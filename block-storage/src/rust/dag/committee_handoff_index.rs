@@ -84,6 +84,29 @@ impl CommitteeHandoffIndex {
         }
     }
 
+    /// The oldest epoch with a row, if any.
+    pub fn lowest_epoch(&self) -> Result<Option<i64>, KvStoreError> {
+        let page = self.store.scan_page(None, 1)?;
+        page.rows
+            .first()
+            .map(|(key, _)| {
+                let epoch: [u8; 8] = key
+                    .get(..8)
+                    .and_then(|bytes| bytes.try_into().ok())
+                    .ok_or_else(|| {
+                        KvStoreError::InvalidArgument(
+                            "a committee handoff key is shorter than its epoch".to_string(),
+                        )
+                    })?;
+                i64::try_from(u64::from_be_bytes(epoch)).map_err(|_| {
+                    KvStoreError::InvalidArgument(
+                        "a committee handoff epoch exceeds i64".to_string(),
+                    )
+                })
+            })
+            .transpose()
+    }
+
     /// Drops every row of an epoch below `epoch`. Returns how many it dropped.
     pub fn prune_below(&self, epoch: i64) -> Result<usize, KvStoreError> {
         let Ok(cutoff) = u64::try_from(epoch) else {
@@ -137,12 +160,13 @@ mod tests {
             Some(early.block_hash.clone())
         );
         assert_eq!(index.handoff_of(3, b"validator b").unwrap(), None);
-        assert_eq!(
-            index.handoffs_for(3).unwrap(),
-            vec![early.block_hash.clone()]
-        );
+        assert_eq!(index.handoffs_for(3).unwrap(), vec![early
+            .block_hash
+            .clone()]);
 
+        assert_eq!(index.lowest_epoch().unwrap(), Some(3));
         assert_eq!(index.prune_below(4).unwrap(), 1);
+        assert_eq!(index.lowest_epoch().unwrap(), Some(4));
         assert_eq!(index.handoff_of(3, b"validator a").unwrap(), None);
         assert_eq!(
             index.handoff_of(4, b"validator a").unwrap(),

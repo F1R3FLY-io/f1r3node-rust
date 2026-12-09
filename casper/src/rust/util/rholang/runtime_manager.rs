@@ -1227,6 +1227,14 @@ impl RuntimeManager {
         RuntimeOps::new(runtime).handoff_records(hash).await
     }
 
+    pub async fn committees(
+        &self,
+        hash: &StateHash,
+    ) -> Result<std::collections::BTreeMap<i64, Vec<Bond>>, CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
+        RuntimeOps::new(runtime).committees(hash).await
+    }
+
     /// The stake a slash can take from each validator at `hash`: its bond
     /// plus any withdrawn stake still in quarantine. Validators with none
     /// are left out.

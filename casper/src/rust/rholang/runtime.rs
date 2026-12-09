@@ -12,6 +12,7 @@ use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use crypto::rust::signatures::signed::Signed;
+use models::casper::HandoffRecordProto;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::tagged_continuation::TaggedCont;
@@ -21,12 +22,10 @@ use models::rhoapi::{
 use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::casper::HandoffRecordProto;
 use models::rust::casper::protocol::casper_message::{
     Bond, DeployData, Event, HandoffRecord, ProcessedDeploy, ProcessedSystemDeploy,
     SystemDeployData,
 };
-use prost::Message;
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::normalizer_env::normalizer_env_from_deploy;
 use models::rust::par_map_type_mapper::ParMapTypeMapper;
@@ -36,6 +35,7 @@ use models::rust::sorted_par_map::SortedParMap;
 use models::rust::utils::new_freevar_par;
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
+use prost::Message;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::has_cost::HasCost;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
@@ -112,7 +112,6 @@ pub struct ConsensusParameters {
 /// Which of the two committees PoS keeps fixed between epoch changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Committee {
-    Previous,
     Current,
     Next,
 }
@@ -1512,11 +1511,47 @@ impl RuntimeOps {
         hash: &StateHash,
     ) -> Result<Vec<Bond>, CasperError> {
         let query = match which {
-            Committee::Previous => Self::pos_query_par("getPreviousCommittee"),
             Committee::Current => Self::pos_query_par("getCurrentCommittee"),
             Committee::Next => Self::pos_query_par("getNextCommittee"),
         };
         Self::to_bond_vec(self.single_result(query, hash).await?)
+    }
+
+    /// The committees PoS holds at `hash` by the epoch each starts serving:
+    /// the latest recorded handoff's (epoch 0's before any), and each later
+    /// changed one whose handoff is not recorded yet.
+    pub async fn committees(
+        &mut self,
+        hash: &StateHash,
+    ) -> Result<BTreeMap<i64, Vec<Bond>>, CasperError> {
+        let committees = self
+            .single_result(Self::pos_query_par("getCommittees"), hash)
+            .await?;
+        Self::epoch_map(committees, "committees")?
+            .into_iter()
+            .map(|(epoch, committee)| Ok((epoch, Self::to_bond_vec(committee)?)))
+            .collect()
+    }
+
+    fn epoch_map(map: Par, what: &str) -> Result<Vec<(i64, Par)>, CasperError> {
+        let entries = match map.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+            Some(ExprInstance::EMapBody(map)) => ParMapTypeMapper::emap_to_par_map(map.clone()).ps,
+            _ => {
+                return Err(CasperError::RuntimeError(format!(
+                    "PoS {what} are not a map"
+                )))
+            }
+        };
+        entries
+            .map_iter(|(epoch, value)| {
+                match epoch.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+                    Some(ExprInstance::GInt(epoch)) => Ok((*epoch, value.clone())),
+                    _ => Err(CasperError::RuntimeError(format!(
+                        "an epoch of the PoS {what} is not an integer"
+                    ))),
+                }
+            })
+            .collect()
     }
 
     /// The committee handoff records PoS holds at `hash`, by epoch.
@@ -1527,22 +1562,9 @@ impl RuntimeOps {
         let records = self
             .single_result(Self::pos_query_par("getHandoffRecords"), hash)
             .await?;
-        let entries = match records.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
-            Some(ExprInstance::EMapBody(map)) => ParMapTypeMapper::emap_to_par_map(map.clone()).ps,
-            _ => {
-                return Err(CasperError::RuntimeError(
-                    "PoS handoff records are not a map".to_string(),
-                ))
-            }
-        };
-        entries
-            .map_iter(|(epoch, record)| {
-                let epoch = match epoch.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
-                    Some(ExprInstance::GInt(epoch)) => Ok(*epoch),
-                    _ => Err(CasperError::RuntimeError(
-                        "a handoff record epoch is not an integer".to_string(),
-                    )),
-                }?;
+        Self::epoch_map(records, "handoff records")?
+            .into_iter()
+            .map(|(epoch, record)| {
                 let bytes = match record.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
                     Some(ExprInstance::GByteArray(bytes)) => Ok(bytes.clone()),
                     _ => Err(CasperError::RuntimeError(
@@ -1589,7 +1611,7 @@ impl RuntimeOps {
         QUERIES
             .get_or_init(|| {
                 [
-                    "getPreviousCommittee",
+                    "getCommittees",
                     "getCurrentCommittee",
                     "getNextCommittee",
                     "getHandoffRecords",

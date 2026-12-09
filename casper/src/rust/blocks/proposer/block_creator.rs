@@ -5,7 +5,7 @@
 //
 // See casper/src/main/scala/coop/rchain/casper/blocks/proposer/BlockCreator.scala
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -240,18 +240,18 @@ impl FinalityProgress {
     }
 }
 
-/// The floor committees a validator last read and the handoffs it has seen
-/// recorded, kept while the floor stays in one epoch: PoS holds the
-/// committees fixed until the epoch changes.
+/// The floor committees a validator last read, kept while the floor stays in
+/// one epoch with every handoff recorded: PoS adds a committee only at an
+/// epoch change, but records land between, so they are re-read while any
+/// handoff is unrecorded.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HandoffMemory {
     committees: Option<committee_handoff::FloorCommittees>,
-    recorded: BTreeSet<i64>,
 }
 
 /// What `validator` adds to a block on `floor` for committee handoffs: the
-/// first handoff it has not made, and the record of a handoff whose quorum
-/// its DAG holds and the floor's PoS state lacks.
+/// oldest unrecorded handoff it has not made, and the record of the oldest
+/// unrecorded handoff when its DAG holds a quorum of it.
 async fn owed_handoff(
     floor: &FloorContext,
     snapshot: &CasperSnapshot,
@@ -265,80 +265,66 @@ async fn owed_handoff(
         floor.floor.block_number,
         shard_conf.epoch_length,
     )?;
-    if memory
-        .committees
-        .as_ref()
-        .is_none_or(|committees| committees.epoch != epoch)
-    {
-        *memory = HandoffMemory {
-            committees: Some(
-                committee_handoff::FloorCommittees::read(
-                    floor,
-                    shard_conf.epoch_length,
-                    runtime_manager,
-                )
-                .await?,
-            ),
-            recorded: BTreeSet::new(),
-        };
+    let cached = memory.committees.as_ref().is_some_and(|committees| {
+        committees.epoch == epoch && committees.unrecorded().next().is_none()
+    });
+    if !cached {
+        memory.committees = Some(
+            committee_handoff::FloorCommittees::read(
+                floor,
+                shard_conf.epoch_length,
+                runtime_manager,
+            )
+            .await?,
+        );
     }
     let committees = memory
         .committees
-        .clone()
+        .as_ref()
         .expect("the committees are read above");
     let index = &snapshot.dag.committee_handoffs;
     let mut statement = None;
-    let mut record = None;
-    for handoff in committees.handoffs() {
-        let Statement::CommitteeHandoff { epoch, .. } = &handoff;
-        let epoch = *epoch;
-        if statement.is_none() && index.handoff_of(epoch, validator)?.is_none() {
-            statement = Some(handoff.clone());
+    for epoch in committees.unrecorded() {
+        if index.handoff_of(epoch, validator)?.is_none() {
+            statement = committees.handoff(epoch);
+            break;
         }
-        if record.is_some() || memory.recorded.contains(&epoch) {
-            continue;
-        }
-        let Some(proven) = quorum_record(
-            &handoff,
-            &committees,
+    }
+    let record = match committees.unrecorded().next() {
+        Some(epoch) => quorum_record(
+            epoch,
+            committees,
             index,
             block_store,
             &snapshot.chain_id,
             FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm),
-        )?
-        else {
-            continue;
-        };
-        let recorded = runtime_manager.handoff_records(&floor.floor_state).await?;
-        memory.recorded.extend(recorded.keys());
-        if !recorded.contains_key(&epoch) {
-            record = Some(proven);
-        }
-    }
+        )?,
+        None => None,
+    };
     Ok((statement, record))
 }
 
-/// The record of `handoff` from the handoff blocks this node holds, when
-/// their senders hold a quorum of the committee before. Members genesis did
-/// not bond and no signer had heard from are left out, with proof, only when
-/// the quorum needs it.
+/// The record of the handoff of `epoch` from the handoff blocks this node
+/// holds, when their senders hold a quorum of the committee before. Members
+/// genesis did not bond and no signer had heard from are left out, with
+/// proof, only when the quorum needs it.
 fn quorum_record(
-    handoff: &Statement,
+    epoch: i64,
     committees: &committee_handoff::FloorCommittees,
     index: &CommitteeHandoffIndex,
     block_store: &KeyValueBlockStore,
     genesis_hash: &BlockHash,
     threshold: FtThreshold,
 ) -> Result<Option<HandoffRecord>, CasperError> {
-    let Statement::CommitteeHandoff { epoch, .. } = handoff;
-    let (Some(committee), Some(prior)) = (
-        committees.committee(*epoch),
+    let (Some(handoff), Some(committee), Some(prior)) = (
+        committees.handoff(epoch),
+        committees.committee(epoch),
         committees.committee(epoch - 1),
     ) else {
         return Ok(None);
     };
     let mut blocks = Vec::new();
-    for hash in index.handoffs_for(*epoch)? {
+    for hash in index.handoffs_for(epoch)? {
         // A handoff block block-store GC has deleted adds nothing.
         let Some(block) = block_store.get(&hash)? else {
             continue;
@@ -358,7 +344,7 @@ fn quorum_record(
         )
     })?;
     let mut record = HandoffRecord {
-        epoch: *epoch,
+        epoch,
         committee: committee.to_vec(),
         commitments: blocks.iter().map(proto_util::block_commitment).collect(),
         unheard: Vec::new(),

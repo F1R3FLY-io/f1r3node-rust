@@ -1,10 +1,10 @@
-//! Committee handoffs: members of the committee in force name the committee
-//! that follows it, by root, in blocks whose finalized floor holds both; a
-//! quorum of those blocks becomes a handoff record in PoS. PoS keeps the
-//! previous, current and next committees fixed between epoch changes, so every
-//! handoff of an epoch names the same root.
+//! Committee handoffs: members of a committee name the committee that follows
+//! it, by root, in blocks whose finalized floor knows both; a quorum of those
+//! blocks becomes a handoff record in PoS. PoS keeps each changed committee
+//! until its handoff is recorded, and records are made oldest first, so a
+//! handoff can be recorded however far the floor has moved on.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use models::rust::block_hash::BlockHash;
@@ -20,21 +20,19 @@ use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use crate::rust::casper::CasperShardConf;
 use crate::rust::errors::CasperError;
 use crate::rust::finality::floor_context::FloorContext;
-use crate::rust::rholang::runtime::Committee;
 use crate::rust::safety::clique_oracle::{ft_decides_exact, FtThreshold};
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validate::Validate;
 use crate::rust::ValidBlockProcessing;
 
-/// The committees PoS holds at a finalized floor: of the floor's epoch, the
-/// one before it and the one after it.
+/// The committees PoS keeps at a finalized floor, by the first epoch each
+/// serves: the latest recorded handoff's (epoch 0's before any), and each
+/// later changed committee whose handoff is not recorded yet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FloorCommittees {
     pub epoch: i64,
-    previous: Vec<Bond>,
-    current: Vec<Bond>,
-    next: Vec<Bond>,
+    by_epoch: BTreeMap<i64, Vec<Bond>>,
 }
 
 impl FloorCommittees {
@@ -52,41 +50,35 @@ impl FloorCommittees {
         epoch_length: i32,
         runtime_manager: &RuntimeManager,
     ) -> Result<Self, CasperError> {
-        let committee = |which| runtime_manager.committee(which, &floor.floor_state);
         Ok(Self {
             epoch: Self::epoch_of(floor.floor.block_number, epoch_length)?,
-            previous: committee(Committee::Previous).await?,
-            current: committee(Committee::Current).await?,
-            next: committee(Committee::Next).await?,
+            by_epoch: runtime_manager.committees(&floor.floor_state).await?,
         })
     }
 
-    /// The committee of `epoch`, when this floor holds it.
+    /// The committee serving `epoch`, for any epoch from the latest recorded
+    /// handoff's on.
     pub fn committee(&self, epoch: i64) -> Option<&[Bond]> {
-        match epoch - self.epoch {
-            -1 => Some(&self.previous),
-            0 => Some(&self.current),
-            1 => Some(&self.next),
-            _ => None,
-        }
+        self.by_epoch
+            .range(..=epoch)
+            .next_back()
+            .map(|(_, committee)| committee.as_slice())
     }
 
-    /// The handoffs this floor calls for: of each epoch whose committee
-    /// differs from the one before it. The floor's own epoch is included so a
-    /// floor that passes a whole epoch at once still calls for its handoff.
-    pub fn handoffs(&self) -> Vec<Statement> {
-        [self.epoch, self.epoch + 1]
-            .into_iter()
-            .filter_map(|epoch| {
-                let root = proto_util::bonds_root(self.committee(epoch)?);
-                (root != proto_util::bonds_root(self.committee(epoch - 1)?)).then(|| {
-                    Statement::CommitteeHandoff {
-                        epoch,
-                        committee_root: Bytes::copy_from_slice(&root),
-                    }
-                })
-            })
-            .collect()
+    /// The changed epochs whose handoff is not recorded, oldest first. Records
+    /// are made in this order, each weighed against the committee before.
+    pub fn unrecorded(&self) -> impl Iterator<Item = i64> + '_ {
+        self.by_epoch.keys().skip(1).copied()
+    }
+
+    /// The handoff of the committee that starts serving at `epoch`, while it
+    /// is not recorded.
+    pub fn handoff(&self, epoch: i64) -> Option<Statement> {
+        self.unrecorded().find(|unrecorded| *unrecorded == epoch)?;
+        Some(Statement::CommitteeHandoff {
+            epoch,
+            committee_root: Bytes::copy_from_slice(&proto_util::bonds_root(&self.by_epoch[&epoch])),
+        })
     }
 }
 
@@ -186,9 +178,9 @@ pub fn verify_record(
     }
 }
 
-/// A block carries at most one statement, a handoff its finalized floor calls
-/// for, and at most one handoff record, one its floor holds both committees
-/// of.
+/// A block carries at most one statement, the handoff of a committee its
+/// finalized floor knows, and at most one handoff record, of the oldest
+/// handoff its floor has not recorded.
 pub async fn validate_block(
     block: &BlockMessage,
     record: Option<&HandoffRecord>,
@@ -207,13 +199,10 @@ pub async fn validate_block(
             Ok(committees) => committees,
             Err(error) => return Either::Left(BlockError::from_validation_error(error)),
         };
-    let handoffs = committees.handoffs();
-    if block
-        .body
-        .statements
-        .iter()
-        .any(|statement| !handoffs.contains(statement))
-    {
+    if block.body.statements.iter().any(|statement| {
+        let Statement::CommitteeHandoff { epoch, .. } = statement;
+        committees.handoff(*epoch).as_ref() != Some(statement)
+    }) {
         return invalid();
     }
     if let Some(record) = record {
@@ -233,12 +222,15 @@ pub async fn validate_block(
         };
         let threshold = FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm);
         let root = Bytes::copy_from_slice(&proto_util::bonds_root(&record.committee));
-        let proven = handoffs.contains(&Statement::CommitteeHandoff {
-            epoch: record.epoch,
-            committee_root: root,
-        }) && committees
-            .committee(record.epoch - 1)
-            .is_some_and(|prior| verify_record(record, prior, &genesis, threshold).is_ok());
+        let proven = committees.unrecorded().next() == Some(record.epoch)
+            && committees.handoff(record.epoch)
+                == Some(Statement::CommitteeHandoff {
+                    epoch: record.epoch,
+                    committee_root: root,
+                })
+            && committees
+                .committee(record.epoch - 1)
+                .is_some_and(|prior| verify_record(record, prior, &genesis, threshold).is_ok());
         if !proven {
             return invalid();
         }
@@ -445,18 +437,26 @@ mod tests {
         );
     }
 
+    /// `b`, serving from epoch 2, is the latest recorded handoff's committee;
+    /// `c` from epoch 6 and `d` from epoch 9 wait for their records.
     #[test]
-    fn a_floor_calls_for_the_handoff_of_each_changed_committee_it_holds() {
-        let (a, b) = (vec![bond(&identity(), 1)], vec![bond(&identity(), 1)]);
-        let floor = |previous: &Vec<Bond>, current: &Vec<Bond>, next: &Vec<Bond>| FloorCommittees {
-            epoch: 5,
-            previous: previous.clone(),
-            current: current.clone(),
-            next: next.clone(),
+    fn a_floor_knows_each_committee_by_epoch_and_the_handoffs_left_to_record() {
+        let [b, c, d] = [(); 3].map(|_| vec![bond(&identity(), 1)]);
+        let floor = FloorCommittees {
+            epoch: 8,
+            by_epoch: BTreeMap::from([(2, b.clone()), (6, c.clone()), (9, d.clone())]),
         };
 
-        assert_eq!(floor(&a, &a, &a).handoffs(), vec![]);
-        assert_eq!(floor(&a, &a, &b).handoffs(), vec![handoff(6, &b)]);
-        assert_eq!(floor(&a, &b, &b).handoffs(), vec![handoff(5, &b)]);
+        assert_eq!(floor.committee(5), Some(b.as_slice()));
+        assert_eq!(floor.committee(8), Some(c.as_slice()));
+        assert_eq!(floor.committee(9), Some(d.as_slice()));
+        assert_eq!(floor.unrecorded().collect::<Vec<_>>(), vec![6, 9]);
+        assert_eq!(
+            floor.handoff(2),
+            None,
+            "a recorded handoff is not made again"
+        );
+        assert_eq!(floor.handoff(7), None, "epoch 7 kept its committee");
+        assert_eq!(floor.handoff(9), Some(handoff(9, &d)));
     }
 }
