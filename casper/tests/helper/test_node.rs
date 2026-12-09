@@ -157,7 +157,7 @@ impl TestNode {
     ) -> Result<BlockCreatorResult, CasperError> {
         // Deploy all datums
         for deploy_datum in deploy_datums {
-            self.casper.deploy(deploy_datum.clone())?;
+            self.casper.deploy(deploy_datum.clone(), None)?;
         }
 
         // Get snapshot

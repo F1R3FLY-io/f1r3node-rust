@@ -50,7 +50,7 @@ async fn direct_deploy_refuses_invalid_signatures_without_persisting_them() {
     deploy.data.phlo_limit += 1;
 
     assert!(matches!(
-        node.casper.deploy(deploy).unwrap(),
+        node.casper.deploy(deploy, None).unwrap(),
         Either::Left(DeployError::SignatureVerificationFailed)
     ));
     assert!(!node.deploy_storage.contains_sig(&signature).unwrap());
@@ -61,6 +61,29 @@ async fn direct_deploy_refuses_invalid_signatures_without_persisting_them() {
         .unwrap()
         .contains_sig(&signature)
         .unwrap());
+}
+
+#[tokio::test]
+async fn direct_deploy_refuses_a_term_the_parser_panics_on_without_persisting_it() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let node = TestNode::standalone(genesis.clone()).await.unwrap();
+    let deploy = construct_deploy::source_deploy_now(
+        "select { x <- @0 => Nil }".to_string(),
+        None,
+        None,
+        Some(genesis.genesis_block.shard_id.clone()),
+    )
+    .unwrap();
+    let signature = deploy.sig.clone();
+
+    assert!(matches!(
+        node.casper.deploy(deploy, None).unwrap(),
+        Either::Left(DeployError::ParsingError(_))
+    ));
+    assert!(!node.deploy_storage.contains_sig(&signature).unwrap());
 }
 
 #[tokio::test]
@@ -81,7 +104,7 @@ async fn direct_deploy_accepts_after_quarantining_a_damaged_pool_copy() {
         .put_one(key, vec![0xff, 0x01])
         .unwrap();
 
-    assert!(matches!(node.casper.deploy(deploy.clone()).unwrap(),
+    assert!(matches!(node.casper.deploy(deploy.clone(), None).unwrap(),
         Either::Right(id) if id == signature));
     assert!(node.deploy_storage.contains_sig(&signature).unwrap());
     assert!(node.deploy_storage.read_all().unwrap().contains(&deploy));
@@ -106,7 +129,7 @@ async fn direct_deploy_preserves_duplicate_priority_for_an_already_stored_signat
         .unwrap();
     deploy.data.phlo_limit += 1;
 
-    assert!(matches!(node.casper.deploy(deploy).unwrap(),
+    assert!(matches!(node.casper.deploy(deploy, None).unwrap(),
         Either::Left(DeployError::DuplicateDeploy(id)) if id == signature));
 }
 
@@ -165,7 +188,7 @@ async fn direct_deploy_checks_a_cold_buffer_record_without_holding_its_mutex() {
     }
     candidate.data.phlo_limit += 1;
 
-    assert!(matches!(node.casper.deploy(candidate).unwrap(),
+    assert!(matches!(node.casper.deploy(candidate, None).unwrap(),
         Either::Left(DeployError::DuplicateDeploy(id)) if id == signature));
     assert_eq!(DECODED.load(Ordering::SeqCst), 1);
 }
@@ -190,7 +213,7 @@ async fn direct_deploy_refuses_an_algorithm_that_the_store_cannot_decode() {
     assert!(deploy.verify());
     let signature = deploy.sig.clone();
 
-    assert!(matches!(node.casper.deploy(deploy).unwrap(),
+    assert!(matches!(node.casper.deploy(deploy, None).unwrap(),
         Either::Left(DeployError::UnknownSignatureAlgorithm(algorithm)) if algorithm == "ed25519"));
     assert!(!node.deploy_storage.contains_sig(&signature).unwrap());
 }
@@ -292,6 +315,7 @@ async fn block_api_rejects_deploy_from_unbonded_validator() {
         &None,
         false,
         &genesis.genesis_block.shard_id,
+        None,
     )
     .await;
 
@@ -323,6 +347,7 @@ async fn block_api_rejects_deploy_from_keyless_read_only_node() {
         &None,
         true,
         &genesis.genesis_block.shard_id,
+        None,
     )
     .await;
 
@@ -350,6 +375,7 @@ async fn block_api_accepts_deploy_from_bonded_validator_without_autopropose() {
         &None,
         false,
         &genesis.genesis_block.shard_id,
+        None,
     )
     .await;
 
@@ -370,7 +396,7 @@ async fn multi_parent_casper_should_accept_a_deploy_and_return_its_id() {
         construct_deploy::basic_deploy_data(0, None, Some(genesis.genesis_block.shard_id.clone()))
             .unwrap();
 
-    let result = node.casper.deploy(deploy.clone());
+    let result = node.casper.deploy(deploy.clone(), None);
 
     assert!(result.is_ok(), "Deploy failed: {:?}", result.err());
 
@@ -411,7 +437,7 @@ async fn multi_parent_casper_should_accept_one_of_concurrent_deploys_sharing_a_s
             let barrier = barrier.clone();
             std::thread::spawn(move || {
                 barrier.wait();
-                casper.deploy(deploy).unwrap()
+                casper.deploy(deploy, None).unwrap()
             })
         })
         .collect::<Vec<_>>();
@@ -463,7 +489,7 @@ async fn block_api_should_not_trigger_propose_for_a_duplicate_deploy() {
     let deploy =
         construct_deploy::basic_deploy_data(0, None, Some(genesis.genesis_block.shard_id.clone()))
             .unwrap();
-    let first = node.casper.deploy(deploy.clone()).unwrap();
+    let first = node.casper.deploy(deploy.clone(), None).unwrap();
     assert!(matches!(first, Either::Right(_)));
 
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -483,6 +509,7 @@ async fn block_api_should_not_trigger_propose_for_a_duplicate_deploy() {
         &Some(trigger),
         false,
         &genesis.genesis_block.shard_id,
+        None,
     )
     .await;
 
@@ -518,11 +545,11 @@ async fn multi_parent_casper_should_reject_a_deploy_already_in_the_dag() {
         .is_some());
     let twin = seed_twin(&deploy);
     assert!(matches!(
-        node.casper.deploy(deploy).unwrap(),
+        node.casper.deploy(deploy, None).unwrap(),
         Either::Left(DeployError::DuplicateDeploy(id)) if id == expected_id
     ));
     assert!(matches!(
-        node.casper.deploy(twin).unwrap(),
+        node.casper.deploy(twin, None).unwrap(),
         Either::Left(DeployError::SeedReuse(holder)) if holder == expected_id
     ));
 }
@@ -547,11 +574,11 @@ async fn multi_parent_casper_should_reject_a_deploy_in_the_rejected_buffer() {
 
     let twin = seed_twin(&deploy);
     assert!(matches!(
-        node.casper.deploy(deploy).unwrap(),
+        node.casper.deploy(deploy, None).unwrap(),
         Either::Left(DeployError::DuplicateDeploy(id)) if id == expected_id
     ));
     assert!(matches!(
-        node.casper.deploy(twin).unwrap(),
+        node.casper.deploy(twin, None).unwrap(),
         Either::Left(DeployError::SeedReuse(holder)) if holder == expected_id
     ));
 }
@@ -704,6 +731,7 @@ async fn multi_parent_casper_should_reject_deploy_with_phlo_price_lower_than_min
         &None,
         is_node_read_only,
         &shard_id,
+        None,
     )
     .await;
 
@@ -758,6 +786,7 @@ async fn multi_parent_casper_should_refuse_deploy_with_phlo_limit_above_the_cap(
         &None,
         false,
         &shard_id,
+        None,
     )
     .await;
     let error_message = format!(
@@ -782,6 +811,7 @@ async fn multi_parent_casper_should_refuse_deploy_with_phlo_limit_above_the_cap(
         &None,
         false,
         &shard_id,
+        None,
     )
     .await
     .expect("a deploy at the cap is admitted");
@@ -1039,14 +1069,14 @@ mod deploy_pool_limits {
         let admitted: Vec<_> = (10..13).map(|ts| deploy(ts, None, &shard)).collect();
         for deploy in &admitted {
             assert!(matches!(
-                node.casper.deploy(deploy.clone()).unwrap(),
+                node.casper.deploy(deploy.clone(), None).unwrap(),
                 Either::Right(_)
             ));
             assert!(has_lifecycle_row(&node, deploy));
         }
         let overflow = deploy(13, None, &shard);
         assert!(matches!(
-            node.casper.deploy(overflow.clone()).unwrap(),
+            node.casper.deploy(overflow.clone(), None).unwrap(),
             Either::Left(DeployError::PoolBusy {
                 resource: "records",
                 required: 4,
@@ -1056,12 +1086,12 @@ mod deploy_pool_limits {
         assert!(!node.deploy_storage.contains_sig(&overflow.sig).unwrap());
         assert!(!has_lifecycle_row(&node, &overflow));
         assert!(matches!(
-            node.casper.deploy(admitted[0].clone()).unwrap(),
+            node.casper.deploy(admitted[0].clone(), None).unwrap(),
             Either::Left(DeployError::DuplicateDeploy(_))
         ));
         assert!(node.deploy_storage.remove_by_sig(&admitted[0].sig).unwrap());
         assert!(matches!(
-            node.casper.deploy(overflow.clone()).unwrap(),
+            node.casper.deploy(overflow.clone(), None).unwrap(),
             Either::Right(_)
         ));
     }
@@ -1073,7 +1103,7 @@ mod deploy_pool_limits {
         let admitted = [deploy(20, None, &shard), deploy(21, None, &shard)];
         for deploy in &admitted {
             assert!(matches!(
-                node.casper.deploy(deploy.clone()).unwrap(),
+                node.casper.deploy(deploy.clone(), None).unwrap(),
                 Either::Right(_)
             ));
         }
@@ -1098,6 +1128,7 @@ mod deploy_pool_limits {
             &Some(trigger),
             false,
             &shard,
+            None,
         )
         .await
         .unwrap_err();
@@ -1111,7 +1142,7 @@ mod deploy_pool_limits {
         assert_eq!(signals.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(node.deploy_storage.remove_by_sig(&admitted[0].sig).unwrap());
         assert!(matches!(
-            node.casper.deploy(candidate).unwrap(),
+            node.casper.deploy(candidate, None).unwrap(),
             Either::Right(_)
         ));
     }
@@ -1136,11 +1167,11 @@ mod deploy_pool_limits {
         let second = sized(31, 600);
         let oversized = sized(32, 2048);
         assert!(matches!(
-            node.casper.deploy(first.clone()).unwrap(),
+            node.casper.deploy(first.clone(), None).unwrap(),
             Either::Right(_)
         ));
         assert!(matches!(
-            node.casper.deploy(second.clone()).unwrap(),
+            node.casper.deploy(second.clone(), None).unwrap(),
             Either::Left(DeployError::PoolBusy {
                 resource: "bytes",
                 limit: 1024,
@@ -1148,14 +1179,14 @@ mod deploy_pool_limits {
             })
         ));
         assert!(matches!(
-            node.casper.deploy(oversized.clone()).unwrap(),
+            node.casper.deploy(oversized.clone(), None).unwrap(),
             Either::Left(DeployError::RecordTooLarge { limit: 1024, .. })
         ));
         assert!(!node.deploy_storage.contains_sig(&second.sig).unwrap());
         assert!(!node.deploy_storage.contains_sig(&oversized.sig).unwrap());
         assert!(node.deploy_storage.remove_by_sig(&first.sig).unwrap());
         assert!(matches!(
-            node.casper.deploy(second).unwrap(),
+            node.casper.deploy(second, None).unwrap(),
             Either::Right(_)
         ));
     }
@@ -1179,7 +1210,7 @@ mod deploy_pool_limits {
         let shard = node.genesis.shard_id.clone();
         let expiring = deploy(40, None, &shard);
         assert!(matches!(
-            node.casper.deploy(expiring.clone()).unwrap(),
+            node.casper.deploy(expiring.clone(), None).unwrap(),
             Either::Right(_)
         ));
         for block_index in 0..12 {
@@ -1227,7 +1258,7 @@ mod deploy_pool_limits {
         assert!(!node.deploy_storage.contains_sig(&expiring.sig).unwrap());
         let replacement = deploy(41, Some(dag.latest_block_number()), &shard);
         assert!(matches!(
-            node.casper.deploy(replacement).unwrap(),
+            node.casper.deploy(replacement, None).unwrap(),
             Either::Right(_)
         ));
     }
@@ -1247,14 +1278,26 @@ mod deploy_pool_limits {
             .latest_block_number();
         let boundary = deploy(50, Some(next + 4), &shard);
         let beyond = deploy(51, Some(next + 5), &shard);
-        assert!(
-            BlockAPI::deploy(&node.engine_cell, boundary.clone(), &None, false, &shard)
-                .await
-                .is_ok()
-        );
-        let error = BlockAPI::deploy(&node.engine_cell, beyond.clone(), &None, false, &shard)
-            .await
-            .unwrap_err();
+        assert!(BlockAPI::deploy(
+            &node.engine_cell,
+            boundary.clone(),
+            &None,
+            false,
+            &shard,
+            None
+        )
+        .await
+        .is_ok());
+        let error = BlockAPI::deploy(
+            &node.engine_cell,
+            beyond.clone(),
+            &None,
+            false,
+            &shard,
+            None,
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(
             error.downcast_ref::<DeployError>(),
             Some(DeployError::InvalidFreshness)
@@ -1278,14 +1321,26 @@ mod deploy_pool_limits {
             .latest_block_number();
         let boundary = deploy(60, Some(next - 1), &shard);
         let expired = deploy(61, Some(next - 2), &shard);
-        assert!(
-            BlockAPI::deploy(&node.engine_cell, boundary.clone(), &None, false, &shard)
-                .await
-                .is_ok()
-        );
-        let error = BlockAPI::deploy(&node.engine_cell, expired.clone(), &None, false, &shard)
-            .await
-            .unwrap_err();
+        assert!(BlockAPI::deploy(
+            &node.engine_cell,
+            boundary.clone(),
+            &None,
+            false,
+            &shard,
+            None
+        )
+        .await
+        .is_ok());
+        let error = BlockAPI::deploy(
+            &node.engine_cell,
+            expired.clone(),
+            &None,
+            false,
+            &shard,
+            None,
+        )
+        .await
+        .unwrap_err();
         assert!(error.downcast_ref::<DeployExpiredError>().is_some());
         assert!(!node.deploy_storage.contains_sig(&expired.sig).unwrap());
         let BlockCreatorResult::Created(block, ..) = node.create_block(&[]).await.unwrap() else {

@@ -224,6 +224,7 @@
   .heatmap-scroll { overflow-x: auto; border-radius: 4px; }
   .heatmap-svg { display: block; max-width: none; }
   .heatmap-svg .chart-svg { width: auto; max-width: none; }
+  @media (hover: none) { .heatmap-svg { pointer-events: none; } }
   .heatmap-open { display: inline-block; margin-top: .35rem; font-size: .85em; }
   .chart-dark-link { display: none; }
   @media (prefers-color-scheme: dark) {
@@ -608,17 +609,27 @@
   // cell's <title> (date, run ID, failures) on hover. The <img> inside is the
   // fallback when the object cannot render.
   function appendHeatmapObject(fig, src, theme, alt) {
-    const wrap = element("div", `heatmap-scroll chart-${theme}-link`);
+    const themed = element("div", `chart-${theme}-link`);
+    const wrap = element("div", "heatmap-scroll");
     const object = element("object", "heatmap-svg");
     object.type = "image/svg+xml";
     object.data = src;
     object.setAttribute("aria-label", alt);
+    let browsed = false;
+    const showNewest = () => {
+      if (!browsed && wrap.clientWidth > 0) wrap.scrollLeft = wrap.scrollWidth;
+    };
+    wrap.addEventListener("scroll", () => {
+      browsed = wrap.scrollLeft + wrap.clientWidth < wrap.scrollWidth - 2;
+    }, { passive: true });
+    if (typeof ResizeObserver === "function") new ResizeObserver(showNewest).observe(wrap);
     object.addEventListener("load", () => {
       const svg = object.contentDocument && object.contentDocument.documentElement;
       if (svg && svg.getAttribute("width")) {
         object.width = svg.getAttribute("width");
         object.height = svg.getAttribute("height");
       }
+      showNewest();
     });
     const fallback = element("img", "chart-svg");
     fallback.alt = alt;
@@ -630,8 +641,9 @@
     open.href = src;
     open.target = "_blank";
     open.rel = "noopener";
-    wrap.appendChild(open);
-    fig.appendChild(wrap);
+    themed.appendChild(wrap);
+    themed.appendChild(open);
+    fig.appendChild(themed);
   }
 
   // The failure map replaces the failure-rate line chart: for sparse failure
