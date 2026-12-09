@@ -104,6 +104,7 @@ async fn two_deploys_executed_inside_single_state_transition_should_be_dependent
                     &Blake2b256Hash::from_bytes_prost(&base_state),
                     merge_chs,
                 )
+                .expect("pre-state is the live base here; get_history_reader must succeed")
             })
             .collect::<Vec<_>>();
 
