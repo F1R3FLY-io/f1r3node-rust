@@ -5230,6 +5230,9 @@ tasks:
     branch: ca/feature-alin-zero-counters-linearizer-timer
     pr_base_branch: ca-canary
     pull_request: 1234
+    notes:
+      - "2026-12-09: review fixes in 2a3a3b86a0. The timer starts after the step holds the engine locks, immediately before Linearizer::advance. A step that fails after an emit logs the emitted blocks with partial=true and records no sample."
+      - "2026-12-09: 0c5f41b958 adds V6Engine::catch_up. While its guard is held, emitting steps record no sample and log catch_up=true. The restore loop of PR #1307 (restore_approved) calls tick() and must hold this guard, or its catch-up steps enter the timer."
     acceptance:
       - "A clean node exports v6.linearizer.alin-holds and finalizer.commit.alin-violations with the value 0 from node start."
       - "The candidate records the time of each linearization step that emits blocks (v6.linearizer.advance.time), with the n of that step: the user deploys of the emitted blocks."
@@ -5289,6 +5292,9 @@ tasks:
     notes:
       - "2026-12-09: the runner needs the system-integration CAPACITY_EVIDENCE_DIR hook (INBOX request in system-integration docs/ToDos.md), then a suite repin."
       - "2026-12-09: proposed design Amendment 3 runs each stage on its own shard. The profile checks ceremony, identity, and smoke for each session. The amendment needs ratification on PR #1201, and CLAIM-CASPER-SOAK-009 needs a new review package and acceptance."
+      - "2026-12-09: the evidence hook is on system-integration main as 407bf1ed (PR #239, promoted in PR #240). Commit 902cd654e5 on ca/feature-protocol-7-replay-pressure-soak repins the profile and the design. That branch has no open pull request because PR #1201 merged. PR #1328 repins CI on dev. The ca/* branches get that pin after promotion and ca-sync."
+      - "2026-12-09: the collector reads timer samples only from the measured window, and skips log lines with catch_up=true or partial=true."
+      - "2026-12-09: review package casper-replay-pressure-20261209-02 is out of date after the repin. Build one new package after the runner exists."
     acceptance:
       - "The candidate pin contains PRs #1118 and #1234 on ca-canary. The stock master baseline pin contains PR #1236 after promotion."
       - "The run plan pins the candidate, the master baseline, the shared rate, and the durations before the paired runs."
