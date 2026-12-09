@@ -1261,3 +1261,428 @@ in {{
         .expect("dir_sorted_entries_consensus spec failed");
     drop(dir);
 }
+
+// ------------------------------------------------------------------
+// Issue #1316: Dir.createDir + openDir with path=true
+// ------------------------------------------------------------------
+
+/// `Dir.createDir("subdir", {})` on an `r+`-mode Dir returns `[true]`
+/// AND creates the sub-directory on disk.  Strict mkdir semantics
+/// (parent must exist, leaf must not).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dir_create_dir_plain_success() {
+    let (dir, params, fs_uri) = bundle_dir_with_child("r+", b"ignored");
+    let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+    assert!(!root.join("sub").exists(), "sub must not exist pre-run");
+
+    let test_source = format!(
+        r#"
+new
+  rl(`rho:registry:lookup`),
+  RhoSpecCh,
+  fsCh,
+  test_create_dir
+in {{
+  rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *RhoSpecCh) |
+  for(@(_, RhoSpec) <- RhoSpecCh) {{
+    @RhoSpec!("testSuite",
+      [("Dir.createDir(rel, {{}}) creates the leaf", *test_create_dir)])
+  }} |
+
+  rl!(`{fs_uri}`, *fsCh) |
+  for(@(_, fs) <- fsCh) {{
+    contract test_create_dir(rhoSpec, _, ackCh) = {{
+      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+        for(@r <- @d!?("createDir", "sub", {{}})) {{
+          rhoSpec!("assert", (r, "==", [true]),
+            "Dir.createDir('sub', {{}}) returns [true]", *ackCh)
+        }}
+      }}
+    }}
+  }}
+}}
+"#
+    );
+
+    let compiled = CompiledRholangSource::new(
+        test_source,
+        HashMap::new(),
+        "DirCreateDirPlainSpec".to_string(),
+    )
+    .expect("compile dir_create_dir_plain spec");
+    let spec = RhoSpec::new_with_genesis_parameters(compiled, vec![], GENESIS_TEST_TIMEOUT, params);
+    spec.run_tests()
+        .await
+        .expect("dir_create_dir_plain spec failed");
+
+    assert!(
+        root.join("sub").is_dir(),
+        "post-run root/sub/ must be a directory on disk"
+    );
+    drop(dir);
+}
+
+/// `Dir.createDir("a/b/c", {"path": true})` on an `r+`-mode Dir
+/// creates every intermediate (`mkdir -p` semantics).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dir_create_dir_path_true_multi_segment() {
+    let (dir, params, fs_uri) = bundle_dir_with_child("r+", b"ignored");
+    let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+
+    let test_source = format!(
+        r#"
+new
+  rl(`rho:registry:lookup`),
+  RhoSpecCh,
+  fsCh,
+  test_create_dir_p
+in {{
+  rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *RhoSpecCh) |
+  for(@(_, RhoSpec) <- RhoSpecCh) {{
+    @RhoSpec!("testSuite",
+      [("Dir.createDir with path=true walks intermediates",
+        *test_create_dir_p)])
+  }} |
+
+  rl!(`{fs_uri}`, *fsCh) |
+  for(@(_, fs) <- fsCh) {{
+    contract test_create_dir_p(rhoSpec, _, ackCh) = {{
+      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+        for(@r <- @d!?("createDir", "a/b/c", {{"path": true}})) {{
+          rhoSpec!("assert", (r, "==", [true]),
+            "Dir.createDir('a/b/c', {{path:true}}) returns [true]", *ackCh)
+        }}
+      }}
+    }}
+  }}
+}}
+"#
+    );
+
+    let compiled = CompiledRholangSource::new(
+        test_source,
+        HashMap::new(),
+        "DirCreateDirPathTrueSpec".to_string(),
+    )
+    .expect("compile dir_create_dir_path_true spec");
+    let spec = RhoSpec::new_with_genesis_parameters(compiled, vec![], GENESIS_TEST_TIMEOUT, params);
+    spec.run_tests()
+        .await
+        .expect("dir_create_dir_path_true spec failed");
+
+    assert!(
+        root.join("a/b/c").is_dir(),
+        "post-run root/a/b/c/ must be a directory on disk"
+    );
+    drop(dir);
+}
+
+/// `Dir.createDir` on an `"r"`-attenuated Dir returns
+/// `[false, "FSERR_UNSUPPORTED", "createDir requires \"r+\" Dir mode"]`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dir_create_dir_requires_rw() {
+    let (_dir, params, fs_uri) = bundle_dir_with_child("r", b"ignored");
+
+    let test_source = format!(
+        r#"
+new
+  rl(`rho:registry:lookup`),
+  RhoSpecCh,
+  fsCh,
+  test_create_dir_r_rejects
+in {{
+  rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *RhoSpecCh) |
+  for(@(_, RhoSpec) <- RhoSpecCh) {{
+    @RhoSpec!("testSuite",
+      [("Dir.createDir on r-Dir returns FSERR_UNSUPPORTED",
+        *test_create_dir_r_rejects)])
+  }} |
+
+  rl!(`{fs_uri}`, *fsCh) |
+  for(@(_, fs) <- fsCh) {{
+    contract test_create_dir_r_rejects(rhoSpec, _, ackCh) = {{
+      for(@[true, d] <- @fs!?("openDir", "shareddir", {{}})) {{
+        for(@r <- @d!?("createDir", "sub", {{}})) {{
+          match r {{
+            [false, "FSERR_UNSUPPORTED", _] =>
+              rhoSpec!("assert", (true, "==", true),
+                "createDir on r-Dir returns FSERR_UNSUPPORTED", *ackCh)
+            _ =>
+              rhoSpec!("assert", (r, "==",
+                "[false, FSERR_UNSUPPORTED, _]"),
+                "createDir on r-Dir returns FSERR_UNSUPPORTED", *ackCh)
+          }}
+        }}
+      }}
+    }}
+  }}
+}}
+"#
+    );
+
+    let compiled = CompiledRholangSource::new(
+        test_source,
+        HashMap::new(),
+        "DirCreateDirRequiresRwSpec".to_string(),
+    )
+    .expect("compile dir_create_dir_requires_rw spec");
+    let spec = RhoSpec::new_with_genesis_parameters(compiled, vec![], GENESIS_TEST_TIMEOUT, params);
+    spec.run_tests()
+        .await
+        .expect("dir_create_dir_requires_rw spec failed");
+}
+
+/// Strict `Dir.createDir` on an already-existing leaf returns
+/// `[false, "FSERR_ALREADY_EXISTS", _]`.  `path: true` would be
+/// idempotent; this test pins the strict (default) behavior.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dir_create_dir_strict_rejects_existing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+    std::fs::create_dir(root.join("already")).expect("seed existing subdir");
+
+    let entry = BundleEntry::try_new(
+        "shareddir".to_string(),
+        root,
+        BundleEntryKind::Dir,
+        "r+".to_string(),
+        BundleConsensusMode::Oracular,
+    )
+    .expect("bundle entry");
+    let mut params = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+    params.2.fs_bundle = vec![entry];
+    let fs_uri = fs_genesis::fs_genesis_uri(&standard_deploys::FS_GENERATOR_PUB_KEY);
+
+    let test_source = format!(
+        r#"
+new
+  rl(`rho:registry:lookup`),
+  RhoSpecCh,
+  fsCh,
+  test_create_dir_already
+in {{
+  rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *RhoSpecCh) |
+  for(@(_, RhoSpec) <- RhoSpecCh) {{
+    @RhoSpec!("testSuite",
+      [("Dir.createDir strict on existing leaf returns FSERR_ALREADY_EXISTS",
+        *test_create_dir_already)])
+  }} |
+
+  rl!(`{fs_uri}`, *fsCh) |
+  for(@(_, fs) <- fsCh) {{
+    contract test_create_dir_already(rhoSpec, _, ackCh) = {{
+      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+        for(@r <- @d!?("createDir", "already", {{}})) {{
+          match r {{
+            [false, "FSERR_ALREADY_EXISTS", _] =>
+              rhoSpec!("assert", (true, "==", true),
+                "strict createDir on existing leaf is FSERR_ALREADY_EXISTS",
+                *ackCh)
+            _ =>
+              rhoSpec!("assert", (r, "==",
+                "[false, FSERR_ALREADY_EXISTS, _]"),
+                "strict createDir on existing leaf is FSERR_ALREADY_EXISTS",
+                *ackCh)
+          }}
+        }}
+      }}
+    }}
+  }}
+}}
+"#
+    );
+
+    let compiled = CompiledRholangSource::new(
+        test_source,
+        HashMap::new(),
+        "DirCreateDirAlreadySpec".to_string(),
+    )
+    .expect("compile dir_create_dir_strict_rejects_existing spec");
+    let spec = RhoSpec::new_with_genesis_parameters(compiled, vec![], GENESIS_TEST_TIMEOUT, params);
+    spec.run_tests()
+        .await
+        .expect("dir_create_dir_strict_rejects_existing spec failed");
+    drop(dir);
+}
+
+/// `Dir.createDir` on a Consensus-mode bundle succeeds with the
+/// same reply shape as Oracular — Consensus parity for the new
+/// method.  Uses `BundleConsensusMode::Consensus` so the Shape-A
+/// `/@bundle/<logical_name>` resolver runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dir_create_dir_consensus_parity() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+
+    let entry = BundleEntry::try_new(
+        "shareddir".to_string(),
+        root,
+        BundleEntryKind::Dir,
+        "r+".to_string(),
+        BundleConsensusMode::Consensus,
+    )
+    .expect("bundle entry");
+    let mut params = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+    params.2.fs_bundle = vec![entry];
+    let fs_uri = fs_genesis::fs_genesis_uri(&standard_deploys::FS_GENERATOR_PUB_KEY);
+
+    let test_source = format!(
+        r#"
+new
+  rl(`rho:registry:lookup`),
+  RhoSpecCh,
+  fsCh,
+  test_create_dir_consensus
+in {{
+  rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *RhoSpecCh) |
+  for(@(_, RhoSpec) <- RhoSpecCh) {{
+    @RhoSpec!("testSuite",
+      [("Dir.createDir Consensus parity", *test_create_dir_consensus)])
+  }} |
+
+  rl!(`{fs_uri}`, *fsCh) |
+  for(@(_, fs) <- fsCh) {{
+    contract test_create_dir_consensus(rhoSpec, _, ackCh) = {{
+      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+        for(@r <- @d!?("createDir", "trie/00", {{"path": true}})) {{
+          rhoSpec!("assert", (r, "==", [true]),
+            "Consensus Dir.createDir(path=true) returns [true]", *ackCh)
+        }}
+      }}
+    }}
+  }}
+}}
+"#
+    );
+
+    let compiled = CompiledRholangSource::new(
+        test_source,
+        HashMap::new(),
+        "DirCreateDirConsensusSpec".to_string(),
+    )
+    .expect("compile dir_create_dir_consensus spec");
+    let spec = RhoSpec::new_with_genesis_parameters(compiled, vec![], GENESIS_TEST_TIMEOUT, params);
+    spec.run_tests()
+        .await
+        .expect("dir_create_dir_consensus spec failed");
+    drop(dir);
+}
+
+/// `Dir.openDir("nested/deeper", {"path": true, "mode": "r+"})` on an
+/// `r+`-mode Dir runs mkdir-p then mints a Dir cap.  This is the
+/// combined primitive the Downstream (f1r3drive) trie layout needs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dir_open_dir_path_true_creates_and_opens() {
+    let (dir, params, fs_uri) = bundle_dir_with_child("r+", b"ignored");
+    let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+
+    let test_source = format!(
+        r#"
+new
+  rl(`rho:registry:lookup`),
+  RhoSpecCh,
+  fsCh,
+  test_open_dir_p
+in {{
+  rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *RhoSpecCh) |
+  for(@(_, RhoSpec) <- RhoSpecCh) {{
+    @RhoSpec!("testSuite",
+      [("Dir.openDir with path=true creates + opens", *test_open_dir_p)])
+  }} |
+
+  rl!(`{fs_uri}`, *fsCh) |
+  for(@(_, fs) <- fsCh) {{
+    contract test_open_dir_p(rhoSpec, _, ackCh) = {{
+      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+        for(@r <- @d!?("openDir", "nested/deeper",
+                       {{"path": true, "mode": "r+"}})) {{
+          match r {{
+            [true, _] =>
+              rhoSpec!("assert", (true, "==", true),
+                "openDir path=true returns [true, dirCap]", *ackCh)
+            _ =>
+              rhoSpec!("assert", (r, "==", "[true, _]"),
+                "openDir path=true must mint a Dir cap", *ackCh)
+          }}
+        }}
+      }}
+    }}
+  }}
+}}
+"#
+    );
+
+    let compiled = CompiledRholangSource::new(
+        test_source,
+        HashMap::new(),
+        "DirOpenDirPathTrueSpec".to_string(),
+    )
+    .expect("compile dir_open_dir_path_true spec");
+    let spec = RhoSpec::new_with_genesis_parameters(compiled, vec![], GENESIS_TEST_TIMEOUT, params);
+    spec.run_tests()
+        .await
+        .expect("dir_open_dir_path_true spec failed");
+
+    assert!(
+        root.join("nested/deeper").is_dir(),
+        "post-run root/nested/deeper/ must be a directory on disk"
+    );
+    drop(dir);
+}
+
+/// `Dir.openDir(..., {"path": true})` on an `"r"`-attenuated Dir
+/// returns `FSERR_UNSUPPORTED` with the dedicated path=true message.
+/// Pins that a read-only Dir cap cannot be abused to create
+/// subdirectories via the openDir method.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dir_open_dir_path_true_requires_rw() {
+    let (_dir, params, fs_uri) = bundle_dir_with_child("r", b"ignored");
+
+    let test_source = format!(
+        r#"
+new
+  rl(`rho:registry:lookup`),
+  RhoSpecCh,
+  fsCh,
+  test_open_dir_p_rejects_r
+in {{
+  rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *RhoSpecCh) |
+  for(@(_, RhoSpec) <- RhoSpecCh) {{
+    @RhoSpec!("testSuite",
+      [("Dir.openDir(path=true) on r-Dir returns FSERR_UNSUPPORTED",
+        *test_open_dir_p_rejects_r)])
+  }} |
+
+  rl!(`{fs_uri}`, *fsCh) |
+  for(@(_, fs) <- fsCh) {{
+    contract test_open_dir_p_rejects_r(rhoSpec, _, ackCh) = {{
+      for(@[true, d] <- @fs!?("openDir", "shareddir", {{}})) {{
+        for(@r <- @d!?("openDir", "x", {{"path": true}})) {{
+          match r {{
+            [false, "FSERR_UNSUPPORTED", _] =>
+              rhoSpec!("assert", (true, "==", true),
+                "openDir(path=true) on r-Dir is FSERR_UNSUPPORTED", *ackCh)
+            _ =>
+              rhoSpec!("assert", (r, "==",
+                "[false, FSERR_UNSUPPORTED, _]"),
+                "openDir(path=true) on r-Dir is FSERR_UNSUPPORTED", *ackCh)
+          }}
+        }}
+      }}
+    }}
+  }}
+}}
+"#
+    );
+
+    let compiled = CompiledRholangSource::new(
+        test_source,
+        HashMap::new(),
+        "DirOpenDirPathTrueRequiresRwSpec".to_string(),
+    )
+    .expect("compile dir_open_dir_path_true_requires_rw spec");
+    let spec = RhoSpec::new_with_genesis_parameters(compiled, vec![], GENESIS_TEST_TIMEOUT, params);
+    spec.run_tests()
+        .await
+        .expect("dir_open_dir_path_true_requires_rw spec failed");
+}
