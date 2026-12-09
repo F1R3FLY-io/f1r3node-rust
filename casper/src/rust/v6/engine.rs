@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::{
@@ -73,7 +73,14 @@ pub struct V6Engine<R: ExecutionRecord = BlockRecord> {
     wake: tokio::sync::Notify,
     started: AtomicBool,
     held: parking_lot::Mutex<Option<BlockHash>>,
+    catching_up: AtomicUsize,
     conservation: Option<Arc<Conservation>>,
+}
+
+pub struct CatchUp<'a>(&'a AtomicUsize);
+
+impl Drop for CatchUp<'_> {
+    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
 }
 
 impl V6Engine<BlockRecord> {
@@ -199,6 +206,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
             wake: tokio::sync::Notify::new(),
             started: AtomicBool::new(false),
             held: parking_lot::Mutex::new(None),
+            catching_up: AtomicUsize::new(0),
             conservation,
         })
     }
@@ -597,6 +605,11 @@ impl<R: ExecutionRecord> V6Engine<R> {
         Ok(None)
     }
 
+    pub fn catch_up(&self) -> CatchUp<'_> {
+        self.catching_up.fetch_add(1, Ordering::SeqCst);
+        CatchUp(&self.catching_up)
+    }
+
     pub fn linearize(&self) -> Result<bool, CasperError> {
         let dag = self.dag_storage.get_representation()?;
         let lfb = self.dag_storage.order_floor()?;
@@ -654,7 +667,8 @@ impl<R: ExecutionRecord> V6Engine<R> {
                 if !emitted.is_empty() {
                     let elapsed = started.elapsed().as_secs_f64();
                     let partial = failure.is_some();
-                    if !partial {
+                    let catch_up = self.catching_up.load(Ordering::SeqCst) > 0;
+                    if !partial && !catch_up {
                         metrics::histogram!(
                             crate::rust::metrics_constants::V6_LINEARIZER_ADVANCE_TIME_METRIC,
                             "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
@@ -666,6 +680,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
                         n,
                         elapsed_seconds = elapsed,
                         partial,
+                        catch_up,
                         blocks = %emitted.iter().map(hex::encode).collect::<Vec<_>>().join(","),
                         "linearized blocks"
                     );

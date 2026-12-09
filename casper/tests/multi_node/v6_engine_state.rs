@@ -488,6 +488,23 @@ async fn one_emitting_step_records_one_linearization_sample_with_the_deploys_it_
     };
     let step = |engine: &V6Engine<BlockRecord>| attempt(engine).unwrap();
 
+    let quiet = build();
+    {
+        let _catch_up = quiet.catch_up();
+        step(&quiet);
+    }
+    assert!(samples().is_empty());
+    let caught_up: Vec<String> = String::from_utf8(logs.0.lock().clone())
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains("linearized blocks"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(caught_up.len(), 1, "{caught_up:?}");
+    assert_eq!(field(&caught_up[0], "catch_up"), "true");
+    assert_eq!(field(&caught_up[0], "partial"), "false");
+    logs.0.lock().clear();
+
     step(&fresh);
     let lines: Vec<String> = String::from_utf8(logs.0.lock().clone())
         .unwrap()
@@ -523,6 +540,8 @@ async fn one_emitting_step_records_one_linearization_sample_with_the_deploys_it_
     assert!(deploys > 0, "{line}");
     assert_eq!(field(line, "n").parse::<usize>().unwrap(), deploys);
     assert_eq!(field(line, "partial"), "false");
+    assert_eq!(field(line, "catch_up"), "false");
+    assert_eq!(field(line, "blocks"), field(&caught_up[0], "blocks"));
 
     let logged = || {
         String::from_utf8(logs.0.lock().clone())
