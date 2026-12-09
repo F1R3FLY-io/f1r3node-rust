@@ -139,7 +139,7 @@ async fn hash_set_casper_should_handle_multi_parent_blocks_correctly() {
         None
     };
     if deploy2_block.is_none() {
-        nodes[1].casper.deploy(deploys[2].clone()).ok();
+        nodes[1].casper.deploy(deploys[2].clone(), None).ok();
         for round in 0..6 {
             let proposer = round % 2;
             let block = {

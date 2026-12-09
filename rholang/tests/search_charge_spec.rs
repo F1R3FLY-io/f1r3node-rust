@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use rholang::rust::interpreter::accounting::costs::Cost;
+use rholang::rust::interpreter::accounting::has_cost::HasCost;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::rho_runtime::RhoRuntime;
@@ -301,6 +302,65 @@ async fn issue_1049_reproduction_plays_and_replays_identically() {
             charged_search,
             "seed {seed}: no search examined a candidate — the receive on c should have"
         );
+    }
+}
+
+/// Plays `term` within a generous limit, returning its result and the refunds
+/// it held.
+async fn play_with_credits(term: &str) -> (EvaluateResult, i64) {
+    let mut kvm = InMemoryStoreManager::new();
+    let store = kvm.r_space_stores().await.unwrap();
+    let (play_rt, _, _) = create_runtimes(store, false, &mut Vec::new()).await;
+    let played = play_rt
+        .evaluate(
+            term,
+            Cost::create(10_000_000, "play"),
+            HashMap::new(),
+            Blake2b512Random::create_from_bytes(&[0]),
+        )
+        .await
+        .unwrap();
+    let credits = play_rt.cost().credits();
+    (played, credits)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failing_deploy_with_refunds_plays_and_replays_alike_at_every_limit() {
+    let failures = [
+        (
+            "if error",
+            "new c, d in { c!(1) | for (_ <- c) { d!(0) } | for (_ <- d) { if (1) { Nil } } }",
+        ),
+        (
+            "abort",
+            "new c, abort(`rho:execution:abort`) in { c!(1) | for (_ <- c) { abort!(Nil) } }",
+        ),
+    ];
+    for (name, term) in failures {
+        let (full, credits) = play_with_credits(term).await;
+        assert!(
+            !full.errors.is_empty() && !is_oop(&full),
+            "{name}: {:?}",
+            full.errors
+        );
+        assert!(credits > 0, "{name}: the deploy held no refunds");
+        let charged = full.cost.value + credits;
+        for limit in (charged - 2)..=(charged + credits + 2) {
+            for seed in 0..3u8 {
+                let (played, replayed, _) = play_and_replay(term, limit, seed).await;
+                assert_eq!(
+                    is_oop(&replayed),
+                    is_oop(&played),
+                    "{name} limit {limit} seed {seed}: play {:?}, replay {:?}",
+                    played.errors,
+                    replayed.errors
+                );
+                assert_eq!(
+                    replayed.cost.value, played.cost.value,
+                    "{name} limit {limit} seed {seed}"
+                );
+            }
+        }
     }
 }
 

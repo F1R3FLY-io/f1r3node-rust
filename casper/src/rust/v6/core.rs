@@ -7,6 +7,7 @@ use super::body::{Attestation, StateHash};
 use super::evidence::{Evidence, InvalidRecordReason, Offence};
 use super::record::{ExecutionRecord, FixMarks, Prior, PriorEntry, PriorStatus, VoidReason};
 use super::store::{MemoryRecordStore, RecordStore, Retention};
+use crate::rust::finality::deploy_lifecycle::ExecutionFact;
 
 #[derive(Clone, Debug)]
 pub struct CoreParams {
@@ -18,6 +19,8 @@ pub struct CoreParams {
 }
 
 pub const DEFAULT_MAX_UNATTESTED: i64 = 128;
+
+pub const MAX_INCLUSION_CHECK_DEFERRALS: u32 = 64;
 
 pub const DEFAULT_FALLBACK_DISTANCE: usize = 8;
 
@@ -60,6 +63,7 @@ pub struct InclusionCheck {
     pub sender: Bytes,
     pub attested: BlockHash,
     pub root: StateHash,
+    pub deferrals: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -96,6 +100,7 @@ pub struct ExecutorCore<R: ExecutionRecord> {
     pending_attestations: HashMap<BlockHash, Vec<PendingAttestation>>,
     pending_by_citer: HashMap<BlockHash, BlockHash>,
     inclusion_due: VecDeque<InclusionCheck>,
+    inclusion_deferred: Vec<InclusionCheck>,
     inclusion_seen: HashSet<BlockHash>,
     evidence: Vec<Evidence>,
     store_error: Option<String>,
@@ -131,6 +136,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             pending_attestations: HashMap::new(),
             pending_by_citer: HashMap::new(),
             inclusion_due: VecDeque::new(),
+            inclusion_deferred: Vec::new(),
             inclusion_seen: HashSet::new(),
             evidence: Vec::new(),
             store_error: None,
@@ -155,6 +161,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         self.pending_attestations.clear();
         self.pending_by_citer.clear();
         self.inclusion_due.clear();
+        self.inclusion_deferred.clear();
         self.inclusion_seen.clear();
         self.store_error = None;
         self.voided.clear();
@@ -188,6 +195,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             + self.pending_attestations.len()
             + self.pending_by_citer.len()
             + self.inclusion_due.len()
+            + self.inclusion_deferred.len()
             + self.inclusion_seen.len()
             + self.store.resident()
     }
@@ -241,6 +249,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             block_number,
             position,
             status,
+            completed: false,
         };
         match record.void_reason() {
             Some(VoidReason::CloseFailed) => record
@@ -259,9 +268,14 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             None => record
                 .envelope_ids()
                 .iter()
-                .zip(record.ran())
-                .filter(|(_, ran)| *ran)
-                .map(|(id, _)| (id.clone(), entry(PriorStatus::Included)))
+                .zip(record.ran().into_iter().zip(record.completed()))
+                .filter(|(_, (ran, _))| *ran)
+                .map(|(id, (_, completed))| {
+                    (id.clone(), PriorEntry {
+                        completed,
+                        ..entry(PriorStatus::Included)
+                    })
+                })
                 .collect(),
         }
     }
@@ -270,8 +284,40 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         let attested = self.store.position_of(attested)? as u64;
         self.store
             .prior(envelope)
+            .ok()
+            .flatten()
             .filter(|entry| entry.position <= attested)
             .map(|entry| entry.status)
+    }
+
+    pub fn execution_fact(&self, envelope: &[u8], basis: &BlockHash) -> ExecutionFact {
+        let Some(basis) = self.store.position_of(basis) else {
+            return ExecutionFact::Unsettled;
+        };
+        let entry = match self.store.prior(envelope) {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(
+                    target: "f1r3fly.casper.lifecycle",
+                    sig = %hex::encode(&envelope[..8.min(envelope.len())]),
+                    %error,
+                    "the executor outcome of a deploy could not be read; its verdict waits"
+                );
+                return ExecutionFact::Unsettled;
+            }
+        };
+        match entry {
+            Some(entry) if entry.status == PriorStatus::Included => {
+                if entry.position > basis as u64 {
+                    ExecutionFact::Unsettled
+                } else if entry.completed {
+                    ExecutionFact::Completed
+                } else {
+                    ExecutionFact::RanIncomplete
+                }
+            }
+            _ => ExecutionFact::NotRun,
+        }
     }
 
     pub fn prior(&self, target: &BlockHash) -> Prior {
@@ -289,7 +335,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         };
         let mut prior = Prior::new();
         for id in &ids {
-            if let Some(entry) = self.store.prior(id).filter(in_window) {
+            if let Some(entry) = self.store.prior(id).ok().flatten().filter(in_window) {
                 prior.insert(id.clone(), entry.status);
             }
         }
@@ -442,6 +488,23 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         self.inclusion_due.pop_front()
     }
 
+    pub fn defer_inclusion_check(&mut self, check: InclusionCheck) {
+        self.inclusion_deferred.push(check);
+    }
+
+    pub fn retry_deferred_inclusion_checks(&mut self) -> Vec<InclusionCheck> {
+        let mut dropped = Vec::new();
+        for mut check in std::mem::take(&mut self.inclusion_deferred) {
+            check.deferrals += 1;
+            if check.deferrals > MAX_INCLUSION_CHECK_DEFERRALS {
+                dropped.push(check);
+            } else {
+                self.inclusion_due.push_back(check);
+            }
+        }
+        dropped
+    }
+
     fn inclusion_due_for(&mut self, block: &BlockHash, sender: &Bytes, attestation: &Attestation) {
         if self.inclusion_seen.insert(block.clone()) {
             self.inclusion_due.push_back(InclusionCheck {
@@ -449,6 +512,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
                 sender: sender.clone(),
                 attested: attestation.block_hash.clone(),
                 root: attestation.root.clone(),
+                deferrals: 0,
             });
         }
     }
@@ -1197,6 +1261,7 @@ mod tests {
                 sender: h("vy"),
                 attested: h("b1"),
                 root: h("r1"),
+                deferrals: 0,
             })
         );
         assert_eq!(c.next_inclusion_check(), None);
@@ -1226,9 +1291,36 @@ mod tests {
                 sender: h("vy"),
                 attested: h("b1"),
                 root: h("r1"),
+                deferrals: 0,
             })
         );
         assert!(c.evidence().is_empty());
+    }
+
+    #[test]
+    fn a_deferred_inclusion_check_is_due_again_at_each_retry_until_the_bound() {
+        let mut c = fixed_b1();
+        c.observe_attestation(&h("y"), &h("vy"), &attests_b1("r1"), true);
+        let mut check = c.next_inclusion_check().expect("the check is due");
+        for deferrals in 1..=MAX_INCLUSION_CHECK_DEFERRALS {
+            c.defer_inclusion_check(check);
+            assert_eq!(
+                c.next_inclusion_check(),
+                None,
+                "a deferred check waits for the retry"
+            );
+            assert!(c.retry_deferred_inclusion_checks().is_empty());
+            check = c
+                .next_inclusion_check()
+                .expect("the retry makes the check due again");
+            assert_eq!(check.block, h("y"));
+            assert_eq!(check.deferrals, deferrals);
+        }
+        c.defer_inclusion_check(check);
+        let dropped = c.retry_deferred_inclusion_checks();
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].block, h("y"));
+        assert_eq!(c.next_inclusion_check(), None);
     }
 
     #[test]
@@ -1344,13 +1436,27 @@ mod tests {
     }
 
     fn ran(target: &str, pre: &str, post: &str, ids: &[&str]) -> BlockRecord {
-        use crate::rust::v6::block_record::{EnvelopeOutcome, ExecutedEnvelope, RecordEntry};
-        let entries = ids
+        use crate::rust::v6::block_record::EnvelopeOutcome;
+        let outcomes: Vec<_> = ids
             .iter()
-            .map(|id| RecordEntry {
+            .map(|id| (*id, EnvelopeOutcome::Completed))
+            .collect();
+        ran_with(target, pre, post, &outcomes)
+    }
+
+    fn ran_with(
+        target: &str,
+        pre: &str,
+        post: &str,
+        outcomes: &[(&str, crate::rust::v6::block_record::EnvelopeOutcome)],
+    ) -> BlockRecord {
+        use crate::rust::v6::block_record::{ExecutedEnvelope, RecordEntry};
+        let entries = outcomes
+            .iter()
+            .map(|(id, outcome)| RecordEntry {
                 executed: ExecutedEnvelope {
                     envelope_id: h(id),
-                    outcome: EnvelopeOutcome::Completed,
+                    outcome: *outcome,
                     comm_phlo: 0,
                     compute_phlo: 0,
                     user_log: vec![],
@@ -1522,6 +1628,114 @@ mod tests {
             rebuilt.attested_position(&bonds),
             first.attested_position(&bonds)
         );
+    }
+
+    #[test]
+    fn the_execution_fact_reports_each_outcome_at_or_below_the_basis() {
+        use crate::rust::v6::block_record::EnvelopeOutcome;
+        let first = [
+            ("d1", EnvelopeOutcome::Completed),
+            ("d2", EnvelopeOutcome::UserFailure),
+            ("d3", EnvelopeOutcome::Conflicted),
+            ("d4", EnvelopeOutcome::Overdrawn),
+            ("d5", EnvelopeOutcome::NotRun),
+        ];
+        let second = [("d6", EnvelopeOutcome::Completed)];
+        let mut c = core();
+        c.emit(carrying("b1", 10, &["d1", "d2", "d3", "d4", "d5"], vec![]));
+        c.emit(carrying("b2", 11, &["d6"], vec![ran_with(
+            "b1", "r0", "r1", &first,
+        )]));
+        c.emit(carrying("b3", 12, &[], vec![ran_with(
+            "b2", "r1", "r2", &second,
+        )]));
+        for (target, citer, pre, post, outcomes) in [
+            ("b1", "b2", "r0", "r1", &first[..]),
+            ("b2", "b3", "r1", "r2", &second[..]),
+        ] {
+            assert!(matches!(c.next_action(), Action::Replay { .. }));
+            c.apply_replay(
+                &h(target),
+                &h(citer),
+                &ran_with(target, pre, post, outcomes),
+                Ok(h(post)),
+            );
+        }
+        assert_eq!(c.execution_fact(b"d1", &h("b1")), ExecutionFact::Completed);
+        for incomplete in [b"d2", b"d3", b"d4"] {
+            assert_eq!(
+                c.execution_fact(incomplete, &h("b1")),
+                ExecutionFact::RanIncomplete
+            );
+        }
+        assert_eq!(c.execution_fact(b"d5", &h("b1")), ExecutionFact::NotRun);
+        assert_eq!(c.execution_fact(b"d6", &h("b1")), ExecutionFact::Unsettled);
+        assert_eq!(c.execution_fact(b"d6", &h("b2")), ExecutionFact::Completed);
+        assert_eq!(
+            c.execution_fact(b"d1", &h("nowhere")),
+            ExecutionFact::Unsettled
+        );
+    }
+
+    struct UnreadableOutcomes(MemoryRecordStore<BlockRecord>);
+
+    impl RecordStore<BlockRecord> for UnreadableOutcomes {
+        fn canonical_len(&self) -> usize { self.0.canonical_len() }
+
+        fn canonical_root(&self) -> StateHash { self.0.canonical_root() }
+
+        fn canonical_at(&self, index: usize) -> Option<BlockHash> { self.0.canonical_at(index) }
+
+        fn executed(&self, block: &BlockHash) -> Option<StateHash> { self.0.executed(block) }
+
+        fn record(&self, block: &BlockHash) -> Option<BlockRecord> { self.0.record(block) }
+
+        fn fix(
+            &mut self,
+            target: BlockHash,
+            citer: BlockHash,
+            record: BlockRecord,
+        ) -> Result<(), shared::rust::store::key_value_store::KvStoreError> {
+            self.0.fix(target, citer, record)
+        }
+
+        fn prior(
+            &self,
+            _envelope: &[u8],
+        ) -> Result<Option<PriorEntry>, shared::rust::store::key_value_store::KvStoreError>
+        {
+            Err(shared::rust::store::key_value_store::KvStoreError::IoError(
+                "injected read failure".to_string(),
+            ))
+        }
+
+        fn position_of(&self, block: &BlockHash) -> Option<usize> { self.0.position_of(block) }
+
+        fn reset(&mut self) -> Result<(), shared::rust::store::key_value_store::KvStoreError> {
+            self.0.reset()
+        }
+
+        fn resident(&self) -> usize { self.0.resident() }
+    }
+
+    #[test]
+    fn an_unreadable_outcome_leaves_the_execution_fact_unsettled() {
+        let c = ExecutorCore::with_store(
+            CoreParams {
+                max_speculation: 4,
+                fallback_distance: 2,
+                retained_records: 2,
+                deploy_lifespan: 50,
+                max_unattested: DEFAULT_MAX_UNATTESTED,
+            },
+            Box::new(UnreadableOutcomes(MemoryRecordStore::new(
+                h("g"),
+                h("r0"),
+                Retention::LastBlocks(2),
+            ))),
+        );
+        assert_eq!(c.execution_fact(b"d1", &h("g")), ExecutionFact::Unsettled);
+        assert_eq!(core().execution_fact(b"d1", &h("g")), ExecutionFact::NotRun);
     }
 
     #[test]

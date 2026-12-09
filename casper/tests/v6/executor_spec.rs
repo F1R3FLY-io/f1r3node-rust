@@ -121,7 +121,7 @@ async fn envelopes_pay_only_the_storage_they_leave_and_replay_agrees() {
         let mixed = "new x, p, k in { x!!(1) | for (_ <- x) { Nil } | for (_ <- x) { Nil } | \
                      p!(2) | for (_ <<- p) { Nil } | contract k(@n) = { Nil } | k!(3) | k!(4) }";
 
-        let mut dev = RuntimeOps::new(runtime_manager.spawn_runtime().await.unwrap());
+        let mut dev = RuntimeOps::new(runtime_manager.spawn_runtime(&pre_root).await.unwrap());
         dev.runtime
             .reset(&Blake2b256Hash::from_bytes_prost(&pre_root))
             .await

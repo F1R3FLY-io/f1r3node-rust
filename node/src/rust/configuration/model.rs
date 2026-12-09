@@ -151,6 +151,12 @@ pub struct PeersDiscovery {
 
     #[serde(rename = "init-wait-loop-interval", deserialize_with = "de_duration")]
     pub init_wait_loop_interval: Duration,
+
+    #[serde(
+        rename = "pinned-bootstrap-backoff-cap",
+        deserialize_with = "de_duration"
+    )]
+    pub pinned_bootstrap_backoff_cap: Duration,
 }
 
 /// API server configuration
@@ -170,6 +176,8 @@ pub struct ApiServer {
     pub port_http: u16,
     #[serde(rename = "port-admin-http")]
     pub port_admin_http: u16,
+    #[serde(rename = "mempool-admin-socket", default)]
+    pub mempool_admin_socket: Option<PathBuf>,
     #[serde(rename = "http-max-body-bytes", deserialize_with = "de_bytes")]
     pub http_max_body_bytes: u32,
 

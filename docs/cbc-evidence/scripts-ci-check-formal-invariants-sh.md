@@ -345,44 +345,75 @@ This record retains the Batch E acceptance on dev at `3c6a46d2`. The maintainer 
 {
   "artifact": {
     "path": "scripts/ci/check-formal-invariants.sh",
-    "id": "scripts-ci-check-formal-invariants-sh",
-    "commit": "60853a71900c38021f0315a9f14fae71d6e1553b"
+    "commit": "53177da44a9000c466ce75380daf5ea531a385e3",
+    "id": "scripts-ci-check-formal-invariants-sh"
   },
   "claim": "docs/claims/heartbeat-wake-ci.md",
   "adapter": "manual",
   "status": "discharged",
-  "previous_record": {
-    "path": "docs/cbc-evidence/scripts-ci-check-formal-invariants-sh.md",
-    "commit": "60853a71900c38021f0315a9f14fae71d6e1553b",
-    "sha256": "c9e6a8fceb5a495b3b35c5e0aeb8a83c0c66769cdd4415cf7dfc7b6f88212a45"
-  },
+  "scope": "heartbeat-rocq-registration-and-declaration-guard",
   "evidence": {
-    "kind": "formal-gate-registration-check",
-    "ref": "formal/tlaplus/heartbeat_wake/README.md",
-    "detail": "The 2026-11-27 review accepted heartbeat Rocq registration and the declaration guard. All eight scratch controls failed as expected, and the missing source directory failed. The clean run passed all eight builds and kernel checks. All 75 listed theorem checks reported closed assumptions."
+    "kind": "runner-delta-and-execution-binding",
+    "ref": "docs/cbc-evidence/runs/heartbeat-wake-ci-rebind-20261130-01/report.json",
+    "counterexample": null,
+    "detail": "The current runner adds only the dag_insert registration. The heartbeat steps and the scan, build, and assumption functions are unchanged. The full Rocq runner at this digest passed locally and in CI run 46478665000 with 94 closed statements, which includes the seven HeartbeatWake theorems. The earlier record, with its declaration controls and 2026-11-27 review, is in the ledger history."
   },
   "waiver": null,
-  "verified_at": "2026-11-27T13:31:37Z",
-  "verification_id": "6d60c0c8-84d4-4cce-a0ee-93351d2097c8",
+  "verified_at": "2026-11-30T18:31:15Z",
+  "claim_id": "CLAIM-HEARTBEAT-WAKE-CI-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "42aa1476-491d-4c6e-983b-efc6987e7e5d",
   "inputs": {
     "artifact": "scripts/ci/check-formal-invariants.sh",
-    "source_sha256": "902dd2a717231b4867e521fb371caacf069e87232ce120a37dde12792692b6e6",
+    "source_sha256": "66d1185babef35a8596cbb24fd7b9f9a0befe96de65494f122585c7e82901689",
     "claim": {
       "path": "docs/claims/heartbeat-wake-ci.md",
       "sha256": "f2243fdad69cce95f8e7dc9958bb20364ba8fa1eb693deed119c0e8a5d44b63f"
     }
   },
   "evidence_files": {
-    "formal/tlaplus/heartbeat_wake/README.md": "925efffc5914b988249cfeee7de9b41ca3c05a0d61496a37f0a9ca88816a570a"
+    "docs/cbc-evidence/runs/heartbeat-wake-ci-rebind-20261130-01/report.json": "06be7a41c7a69453a76af1ca8e1a3802eb6e21e018405cc7b1d900105724b9a0"
+  }
+}
+```
+
+
+## Claim CLAIM-DAG-INSERT-PROOF-GATE-001
+
+```json
+{
+  "artifact": {
+    "path": "scripts/ci/check-formal-invariants.sh",
+    "commit": "cf77d0ffb343d4f65e8a4b2d56edd683879ecf0e",
+    "id": "scripts-ci-check-formal-invariants-sh",
+    "commit_is_base": true,
+    "working_tree": true
   },
-  "scope": "heartbeat-rocq-registration-and-declaration-guard",
-  "manual_review": {
-    "reviewed_on": "2026-11-27",
-    "revision": "60853a71900c38021f0315a9f14fae71d6e1553b",
-    "technical_review": "https://github.com/F1R3FLY-io/f1r3node-rust/pull/768#issuecomment-7219211333",
-    "approval_ref": "Maintainer approval to proceed with step 7 on 2026-11-27"
+  "claim": "docs/claims/dag-insert-proof-gate.md",
+  "adapter": "manual",
+  "status": "discharged",
+  "scope": "dag-insert-construction",
+  "evidence": {
+    "kind": "kernel-and-production-binding",
+    "ref": "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/report.json",
+    "counterexample": null,
+    "detail": "The complete Rocq runner kernel-checked the DAG insert module and verified the eight closed statements. The declaration scan rejected a prohibited declaration. The assumption audit rejected a theorem that relied on an open assumption."
   },
-  "claim_id": "CLAIM-HEARTBEAT-WAKE-CI-001",
-  "schema": "cbc-claim/v1"
+  "waiver": null,
+  "verified_at": "2026-11-28T20:23:16Z",
+  "claim_id": "CLAIM-DAG-INSERT-PROOF-GATE-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "4b2c4c6c-3497-430b-9056-965ca22fc249",
+  "inputs": {
+    "artifact": "scripts/ci/check-formal-invariants.sh",
+    "source_sha256": "66d1185babef35a8596cbb24fd7b9f9a0befe96de65494f122585c7e82901689",
+    "claim": {
+      "path": "docs/claims/dag-insert-proof-gate.md",
+      "sha256": "52b080e6042f1fa03e0af3b3d24c84cdf3951c808af7afbbee4ec75a4e5aa8b9"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/report.json": "279eb404ff72cce7e4a1f063d6a145f22cdeb360e64949994742f5f644463e86"
+  }
 }
 ```

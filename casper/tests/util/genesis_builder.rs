@@ -282,6 +282,15 @@ impl GenesisBuilder {
         }
     }
 
+    /// Builds a genesis whose state no other test shares: not cached, and in a
+    /// fresh RSpace scope.
+    pub async fn build_genesis_in_own_scope(
+        &mut self,
+        parameters: GenesisParameters,
+    ) -> Result<GenesisContext, CasperError> {
+        self.do_build_genesis(&parameters).await
+    }
+
     async fn do_build_genesis(
         &mut self,
         parameters: &GenesisParameters,
@@ -331,7 +340,7 @@ impl GenesisBuilder {
             );
 
             let policy = (genesis_parameters.version
-                == casper::rust::v6::resource_policy::PROTOCOL_V6)
+                == casper::rust::v6::resource_policy::PROTOCOL_V7)
                 .then(casper::rust::v6::resource_policy::ShardResourcePolicy::default);
             let genesis = Genesis::create_genesis_block_with_policy(
                 &runtime_manager,

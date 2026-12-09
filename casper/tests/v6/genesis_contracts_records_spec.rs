@@ -7,7 +7,7 @@ use casper::rust::util::construct_deploy;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
 use casper::rust::v6::executor::{EnvelopeExecutor, ExecutedBlock};
 use casper::rust::v6::genesis_wallets::read_wallet_balance;
-use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V6};
+use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V7};
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
@@ -47,7 +47,7 @@ async fn shard(funded: &[&Party]) -> (Arc<RuntimeManager>, StateHash) {
     )
     .await;
     let (_, _, mut genesis) = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
-    genesis.version = PROTOCOL_V6;
+    genesis.version = PROTOCOL_V7;
     genesis.vaults = funded
         .iter()
         .map(|p| Vault {
@@ -254,8 +254,8 @@ new rl(`rho:registry:lookup`), d(`rho:system:deployerId`), keccak(`rho:crypto:ke
       for (@e <- epoch) { @"check"!(("getEpochLength", e > 0)) } |
       for (@q <- quarantine) { @"check"!(("getQuarantineLength", q >= 0)) } |
       for (@t <- threshold) { @"check"!(("getFaultToleranceThresholdPpm", t >= 0)) } |
-      for (@(depth, lifespan, price, epochLength, phloLimit) <- params) {
-        @"check"!(("getConsensusParameters", depth != Nil and lifespan != Nil and price != Nil and epochLength > 0 and phloLimit > 0))
+      for (@(depth, lifespan, price, epochLength, phloLimit, quarantineLength) <- params) {
+        @"check"!(("getConsensusParameters", depth != Nil and lifespan != Nil and price != Nil and epochLength > 0 and phloLimit > 0 and quarantineLength >= 0))
       } |
       @PoS!("withdraw", *d, *withdraw) |
       for (@(ok, why) <- withdraw) { @"check"!(("withdraw", not ok and why == "Unknown validator handle")) } |

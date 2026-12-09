@@ -135,6 +135,130 @@ mr_status:
 
 ---
 
+### EPIC-028: Cost-Accounting Direction and Reference Authority
+
+```yaml
+---
+epic_id: EPIC-028
+title: "Cost-Accounting Direction and Reference Authority"
+status: pending
+priority: p1
+user_story: US-017
+blocked_by: []
+created_at: 2026-10-14
+updated_at: 2026-12-02
+claimed_by: null
+claimed_at: null
+branch: docs/canonical-cost-accounting-resource-auth
+plan: docs/plans/cost-accounting-direction.md
+related_epics: [EPIC-017, EPIC-018, EPIC-025, EPIC-027, EPIC-032]
+source_prs: [216, 1032, 1041, 1114, 1118, 1201, 1227, 54, 1013]
+related_decisions: [D-01, D-05, D-09, D-12]
+origin: "The user requested a provisional conclusion and a documentation plan after a Zoom discussion. No meeting transcript or new decision accompanies this request."
+provisional_conclusion: "f1r3lang Cost Accounting 1.0 is the current design reference. Active runs end within one block. Stored code can fire in a later run, paid by its seal owner. The ledger mappings of these design decisions are not yet ratified."
+execution_contract:
+  scope: "Document direction, reference ownership, funding authority, signature scope, execution boundaries, and physical work bounds. Do not change runtime behavior."
+  authority: "Preserve the 2026-09-16 D-12 decision. New rules require the applicable maintainer and FIP approvals."
+  source_policy: "Compare the f1r3lang 1.0 design reference, the ledger decisions, the implemented release-train state, and a pinned PR #216 head. Record the protocol 7 FIP state and any approval."
+  meeting_policy: "Treat the Zoom recollection as a question until a shareable record or approved summary establishes its meaning."
+  completion_policy: "Complete only with source-bound documentation and recorded dispositions. Missing evidence and deferred decisions remain explicit."
+  git_policy: "Do not commit, push, merge, or create a PR without separate user authorization."
+  execution_policy: "Do not dispatch cloud runs or implement accounting changes under this documentation epic."
+files:
+  - docs/plans/cost-accounting-direction.md
+  - docs/execution-and-resource-authorization.md
+  - docs/casper/execution-and-resource-authorization.md
+  - docs/Glossary.md
+  - docs/casper/GLOSSARY.md
+  - docs/rholang/13-cost-model.md
+  - docs/casper/design/decision-ledger/12-deploy-cost-limits.md
+  - docs/casper/design/decision-ledger/README.md
+tasks:
+  - id: TASK-028-1
+    title: "Establish the reference registry and document owners"
+    status: pending
+    claimed_by: null
+    blocked_by: []
+    notes:
+      - "2026-10-16: the user identified the stall-loop design (publications cost-accounting/stall-loop-design.pdf, draft of 2026-10-16) as the outcome of the Zoom discussion. Its three recorded decisions name no approvers, so they are provisional evidence. The registry must record its revision and authority scope."
+      - "2026-10-18: the stall-loop design is at revision 2 (publications 0b3255fc83be09c6210e9902dbfc495366b72115, 2026-10-17). It names the reviewed PR #216 head as ccbee928, which matches the pin ccbee9287. A finalizer response to its section 5.10.1 (same commit) is evidence for the finalization boundary only. Branch feature/cost-accounted-ote (e7469fd47c7ec87bd1c957d202e1d28ac5218d0d) is a new candidate implementation of the v6 consensus core, based on dev, not on PR #216 (cost-accounting-direction.md)."
+      - "2026-12-02: the source record in the plan pins f1r3lang Cost Accounting 1.0 (publications 003fd75d) as the design reference, keeps stall-loop revision 2 as historical evidence, and records the protocol 7 FIP as under review (FIPS PR #23). Owners of the canonical accounting locations are still unassigned."
+    acceptance:
+      - "The registry locates the original paper, historical proposal, current candidate documents, applicable approved FIPs, and any shareable Zoom record."
+      - "Each source records its repository or publisher, full revision or version, path, authority scope, owner, and review status."
+      - "Each applicable FIP records its identifier, approval evidence, scope, and activation conditions. Unavailable sources remain explicit blockers."
+      - "Maintainers assign canonical locations for shared accounting specifications and Casper-specific rules. External documents remain referenced sources, not duplicate normative copies."
+  - id: TASK-028-2
+    title: "Compare the three accounting positions without inferring implementation"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-1]
+    notes:
+      - "2026-10-16: the stall-loop design reviews the PR #216 head branch feature/cost-accounted-rho, but it pins only the merge base 93e38575. The head was ccbee9287 on 2026-10-16. The plan maps its provisional answers to questions 1 to 7 (cost-accounting-direction.md, Provisional answers from the stall-loop design)."
+      - "2026-12-02: PR #216 head is 1b5a92f13 (2026-10-27). DR-133 to DR-135 postdate the earlier pin. PR #1032 integrated the cost-accounted executor into ca-canary on 2026-11-14. The comparison must pin f1r3lang 1.0, the ca-canary state, and this PR #216 head."
+    acceptance:
+      - "The comparison distinguishes the original proposal, the recorded D-12 requirements, and a pinned current PR #216 head."
+      - "The comparison covers cost fields, authenticated supply, admission reservations, COMM charges, settlement, and shared funding."
+      - "Each conclusion cites exact source sections and separates intended design, implementation evidence, and approval status."
+      - "The provisional conclusion is confirmed, revised, or left unresolved with an explicit reason."
+  - id: TASK-028-3
+    title: "Specify funding units and signature authority"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-2]
+    notes:
+      - "2026-12-02: f1r3lang 1.0 gives design answers for questions 3 to 6 (D14 to D16, D24, D25, D41, D47, D52, D120, D127). PR #1032 implements seals, payer attribution, and settlement on ca-canary. Delegation (PR #1041 on ca-canary, PR #54 draft on dev) needs its own authority record. The plan question table records the per-question state."
+    acceptance:
+      - "The contract distinguishes deploy, COMM, execution-fragment, and block funding without assuming one is the accepted payment unit."
+      - "The signature matrix distinguishes deployer, payer, cosigner, contract owner, proposer, and validator roles, including parties with several roles."
+      - "Each signature names its signed object, authorized action, domain, replay protection, and relationship to expenditure or consensus support."
+      - "The contract states whether funding and signatures are alternatives, combined conditions, or separate obligations."
+      - "The contract identifies payer attribution for stored continuations, shared-wallet reservations, failed bodies, exhaustion, refunds, and repeated settlement."
+  - id: TASK-028-4
+    title: "Specify completion boundaries and physical work bounds"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-2]
+    notes:
+      - "2026-10-18: issue #541 gives current-shard evidence. The play budget cannot stop one long deploy, and a carrier past the parent-depth horizon makes the deploy play again without a charge. Its option A (a recorded effective limit for each deploy) is a candidate truncation boundary (cost-accounting-direction.md, section Evidence from current-shard issues)."
+      - "2026-12-02: issues #541, #1050, and #1090 are closed. PR #1081, #1091, #1092, #1094, and #1173 add a phlo cap, nesting and match budgets, size-dependent charges, and search charges on dev. PR #1174 bounds the merge rejection search as validator work. Protocol 7 envelopes and the close do not pay for searches (FX-20 D5 and D6, interim, open until step B6)."
+    acceptance:
+      - "The contract distinguishes completed evaluation, application completion, block validation, finalization, and stored continuations."
+      - "Any proposed partial execution states its stopping point, persisted state, resume authority, deterministic replay, and settlement boundary."
+      - "Economic authorization and physical bounds are separate. The analysis covers work within each COMM, native calls, storage, replay, and concurrency."
+      - "The evidence plan names passing and failing scenarios for exhaustion, cancellation, continuation activation, repeated replay, and repeated settlement."
+      - "The analysis does not infer termination, execution correctness, or finality from payment or multiple signatures."
+  - id: TASK-028-5
+    title: "Obtain a recorded disposition for the D-12 extension"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-3, TASK-028-4]
+    notes:
+      - "2026-12-02: open approvals: ledger mappings of D132 (nested failure), D120 and D127 (stored-code bounds), D24 and D25 (compound seals), D99 and D101 (void blocks, proposer-visible slashability), the multi-wallet mapping that D-12 requires, and the delegation authority of PR #1041. The protocol 7 FIP is under review (FIPS PR #23), not approved."
+    acceptance:
+      - "Maintainers choose a D-12 extension or a separate decision for each rule that needs approval."
+      - "Each proposed change has an approval, rejection, or deferral with linked proof under the applicable decision process."
+      - "Any applicable approved FIP maps explicitly to affected accounting and Casper rules. Later amendments do not silently replace earlier decisions."
+      - "The record preserves D-12's cost-field decision unless an explicit accepted amendment changes it. Deferred items retain owners and blockers."
+  - id: TASK-028-6
+    title: "Publish consistent canonical documentation and acceptance evidence"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-5]
+    acceptance:
+      - "The platform reference, Casper binding, cost model, glossaries, and D-12 follow-up reflect the recorded dispositions."
+      - "Canonical links identify where detailed accounting specifications live and distinguish historical evidence from current authority."
+      - "Reference checks pass. The change receives a technical review and an English prose review."
+      - "The epic and US-017 link the accepted documentation and remaining obligations. Documentation completion does not imply implementation or activation."
+---
+```
+
+**Plan:** [Cost-Accounting Direction and Reference Plan](plans/cost-accounting-direction.md).
+**User story:** [US-017](UserStories.md#us-017-traceable-cost-accounting-direction).
+**Decision follow-up:** [D-12 section 10](casper/design/decision-ledger/12-deploy-cost-limits.md#10-provisional-direction-follow-up).
+
+All six tasks remain pending. This record schedules the source reviews instead of performing them now.
+
 ### EPIC-030: Verified Soak Segment Cleanup
 
 ```yaml
@@ -5147,6 +5271,166 @@ tasks:
 ```
 
 **Context:** Issue #24 closes when this profile shows that the Protocol 7 A-LIN path scales as O(n) and the regular-train merge scales as O(n²). The design records the decisions of 2026-11-29 and 2026-12-01.
+
+---
+
+### EPIC-034: BountyMesh Primary CI Runners with OCI Fallback
+
+```yaml
+epic_id: EPIC-034
+title: "BountyMesh Primary CI Runners with OCI Fallback"
+status: pending
+priority: p2
+user_story: US-018
+branch: ci/depin-runner-provider
+pr_base_branch: dev
+created_at: 2026-10-27
+updated_at: 2026-12-04
+claimed_by: null
+claimed_at: null
+blocked_by:
+  - "BountyMesh provisioningdeployment conventions are a draft. The CI runner tags dgx-spark and dgx-spark-cluster are proposals."
+  - "BountyMesh CPU runners on Docker are planned. Their repository is not yet in the workspace."
+decision: "2026-10-27: the user chose BountyMesh as the DePIN provider, DePIN as the primary provider with automatic OCI fallback, and OCI for the merge recovery soaks."
+tasks:
+  - id: TASK-031-8
+    title: "Profile and benchmark the BountyMesh host against the OCI runners"
+    status: in_progress
+    priority: p2
+    claimed_by: claude-session-5dae053b
+    claimed_at: 2026-10-28T04:45:00Z
+    blocked_by: []
+    decision: "2026-10-28: the user chose to emulate the OCI amd64 shape on the BountyMesh host, to measure only the heavy Integration Pipeline jobs and the Docker image builds, and to use the dev head. cargo build and cargo test stay on the GitHub-hosted runners."
+    notes:
+      - "2026-10-27: the user asked to profile and benchmark the current BountyMesh host before the routing and fallback work, because this host will run the jobs that the OCI runners run now."
+      - "The first host is x86_64 bare metal: AMD Threadripper PRO 5995WX, 128 threads, 995 GB RAM, 915 GB ext4. It is not DGX Spark. The results can change the architecture routing of TASK-031-2."
+      - "launch-runner.sh in the system-integration repository sets the OCI shapes. This repository does not set them."
+      - "Only amd64 is compared now. arm64 is compared when a BountyMesh arm64 host is available."
+      - "system-integration ci/oci-runners/state.env sets the OCI shapes: amd64 VM.Standard.E6.Flex with 16 OCPUs (32 threads) and 48 GB, arm64 VM.Standard.A1.Flex with 16 OCPUs and 32 GB."
+      - "The Docker image builds do not run on OCI. They run on the persistent f1r3fly-rust-ci runners."
+      - "Each emulated job runs in a privileged Docker-in-Docker container with a 32 CPU and 48 GB limit, so the node containers of the docker provider also get the limit. A plain cgroup limit does not cover containers that dockerd starts."
+    acceptance:
+      - "A hardware profile of the BountyMesh host and of each OCI runner shape (amd64 and arm64) records the CPU model, threads, RAM, disk type, and network throughput to GitHub and to the container registry"
+      - "The dev head runs on the BountyMesh host in the emulated OCI amd64 shape and without a limit: the Docker image build and each amd64 heavy Integration Pipeline job, with three runs for each measurement. Recent OCI runs of the same jobs give the OCI times."
+      - "A table in docs/discoveries/ gives the wall-clock time of each measurement on each provider, with the median and the spread, and the run IDs and the head SHA"
+      - "The table records the job startup time on each provider, from queue to first step"
+      - "The discovery states how many concurrent heavy runs the host supports before the median job time is more than the OCI median, and TASK-031-5 uses this value as its concurrency limit"
+
+  - id: TASK-031-1
+    title: "Runner provider variable, ci-DePIN label, and one shared resolver"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: []
+    notes:
+      - "2026-10-27: the user asked for a per-pull-request label, so BountyMesh can be tested on one pull request at a time."
+    acceptance:
+      - "A repository variable selects bountymesh or oci. An unset variable selects bountymesh."
+      - "A ci-DePIN label on a pull request of this repository selects bountymesh for that pull request, whatever the variable says"
+      - "The resolver reads the current labels of the pull request, as Resolve Target reads ci-heavy, so a rerun applies a label change"
+      - "Adding or removing ci-DePIN reruns CI through the CI Heavy Label workflow, with no push"
+      - "One resolver step gives the runner labels to every workflow that launches ephemeral runners, except merge-recovery-soak.yml"
+      - "A script test covers the unset, bountymesh, oci, and invalid values, and a pull request with and without ci-DePIN. An invalid value fails the run with an error annotation."
+
+  - id: TASK-031-2
+    title: "Architecture routing for BountyMesh runners"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: ["TASK-031-8"]
+    notes:
+      - "BountyMesh GPU compute is NVIDIA DGX Spark (GB10), which is an aarch64 platform. The amd64 jobs of the heavy Integration Pipeline cannot run on it."
+      - "2026-10-27: the user reported that BountyMesh will soon support CPU runners on Docker. Their repository is not yet in the workspace. The routing must use these runners when they declare the job architecture."
+    acceptance:
+      - "The resolver routes each job by its architecture to a BountyMesh runner label that declares that architecture, and to OCI when no BountyMesh label declares it"
+      - "Until BountyMesh CPU runners are available, arm64 jobs use the DGX Spark labels and amd64 jobs use OCI"
+      - "The run summary names the provider of each runner job"
+
+  - id: TASK-031-3
+    title: "BountyMesh runner registration and job isolation"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: ["BountyMesh provisioningdeployment conventions"]
+    notes:
+      - "DGX Spark units are persistent hosts, not single-use VMs. Isolation must come from the runner mode, not from host deletion."
+      - "The planned BountyMesh CPU runners on Docker need the same registration and isolation controls."
+    acceptance:
+      - "Each BountyMesh runner takes one job and then deregisters (GitHub ephemeral runner mode), and the next job starts with a clean workspace and no containers or volumes of the previous job"
+      - "Runner registration uses a short-lived token from a GitHub App. No long-lived registration token is stored on a unit."
+      - "A dispatched heavy run on BountyMesh labels completes, and the run summary shows the unit hostname and the provider"
+
+  - id: TASK-031-4
+    title: "Automatic BountyMesh fallback when the OCI quota is exceeded"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: []
+    decision: "2026-12-04: the user chose one trigger for the fallback: an OCI launch that fails with LimitExceeded. The run does not track or estimate the remaining quota. A GitHub App is not necessary, because the launch job in _integration-pipeline.yml makes the decision."
+    notes:
+      - "2026-12-04: run 47441473967 of pull request #1253 failed at Launch Ephemeral Runners with OCI LimitExceeded. The integration jobs then stayed in the queue for run-<id> runners that did not start."
+      - "This task replaces the earlier trigger (no BountyMesh runner online, or a start timeout) with LimitExceeded. Each run tries OCI first. After a LimitExceeded failure, the run uses BountyMesh. Thus no state is kept between runs."
+      - "launch-runner.sh is in the system-integration repository. A distinct exit code for LimitExceeded is a change in that repository. Until that change is pinned, the launch step finds LimitExceeded in the launcher output."
+      - "Jobs get their runs-on labels when they start. The integration matrices therefore read the labels from an output of the launch job."
+      - "The fallback has an effect only for an architecture that has a registered BountyMesh runner (TASK-031-3). At this time that is arm64 on DGX Spark. The amd64 jobs need the planned BountyMesh CPU runners."
+      - "The concurrency limit of TASK-031-5 must apply before the fallback sends jobs to shared BountyMesh units."
+    acceptance:
+      - "The launch step identifies an OCI launch that fails with LimitExceeded, separately from other launch failures"
+      - "After a LimitExceeded failure, the launch job does not fail. It gives the BountyMesh runner labels for each affected architecture as a job output."
+      - "Each other launch failure fails the run, as before"
+      - "The integration matrices read their runs-on labels from the output of the launch job"
+      - "The existing tag step and end-of-run cleanup terminate the OCI VMs that OCI accepted before the LimitExceeded failure"
+      - "The run summary records the provider of each architecture and the reason for the fallback"
+      - "A script test covers a launch with no failure, a LimitExceeded failure, a partial launch with a LimitExceeded failure, and a different launch failure"
+      - "When TASK-031-3 is complete, a dispatched run with a LimitExceeded failure completes its arm64 jobs on BountyMesh runners. The run ID and head SHA are recorded in this task."
+
+  - id: TASK-031-5
+    title: "Cleanup and cost limits for BountyMesh runners"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: ["TASK-031-3"]
+    acceptance:
+      - "A scheduled check removes offline or stale BountyMesh runner registrations, as the OCI reaper does for OCI instances"
+      - "A limit on concurrent BountyMesh jobs keeps units available for OTLaaS tenancy, and a job above the limit falls back to OCI"
+
+  - id: TASK-031-6
+    title: "Check and evidence parity"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: ["TASK-031-3", "TASK-031-4"]
+    acceptance:
+      - "A heavy Integration Pipeline run with BountyMesh as the primary provider publishes the same required checks and artifacts as an OCI run of the same commit"
+      - "The run IDs of both runs and the head SHA are recorded in this task"
+
+  - id: TASK-031-7
+    title: "Document the runner provider"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: []
+    acceptance:
+      - "docs/ci.md describes the variable, its values, the architecture routing, the fallback, and the credentials and tailnet access that each provider needs"
+      - "docs/ci.md states that the merge recovery soaks always use OCI"
+```
+
+**Context:** The heavy Integration Pipeline depends on one cloud provider and its daily instance quota. BountyMesh units become the primary CI runners, and OCI stays the fallback and the soak platform. BountyMesh compute is persistent DGX Spark hardware on a Tailscale tailnet, so job isolation, registration credentials, and capacity for OTLaaS tenancy need explicit controls. DGX Spark is aarch64, so amd64 jobs stay on OCI until the planned BountyMesh CPU runners on Docker are available.
+
+**Scope:**
+
+- Included: the provider variable and resolver, architecture routing, BountyMesh runner registration, the OCI fallback, cleanup and capacity limits, parity evidence, and the documentation
+- Excluded: the merge recovery soaks, which stay on OCI, and the BountyMesh provisioning conventions, which the provisioningdeployment repository owns
+
+```yaml cross-reference
+reference:
+  purpose: current
+  repository: https://gitlab.com/smart-assets.io/BountyForge/bountymesh/provisioningdeployment
+  checkout: ../../../SA/BountyForge/BountyMesh/provisioningdeployment
+  revision: dev
+  path: README.md
+  url: https://gitlab.com/smart-assets.io/BountyForge/bountymesh/provisioningdeployment/-/blob/dev/README.md
+```
 
 ---
 

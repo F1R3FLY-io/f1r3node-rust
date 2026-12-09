@@ -349,7 +349,7 @@ pub async fn settle_block(
         .flat_map(GateInput::paying_wallets)
         .map(|o| (wallet_channel_id(&o), o))
         .collect();
-    let mut runtime = runtime_manager.spawn_runtime().await?;
+    let mut runtime = runtime_manager.spawn_runtime(mid_root).await?;
     runtime
         .reset(&Blake2b256Hash::from_bytes_prost(mid_root))
         .await

@@ -46,7 +46,7 @@ pub trait RecordStore<R: ExecutionRecord>: Send {
 
     fn void_count(&self, _proposer: &Bytes, _reason: VoidReason) -> u64 { 0 }
 
-    fn prior(&self, _envelope: &[u8]) -> Option<PriorEntry> { None }
+    fn prior(&self, _envelope: &[u8]) -> Result<Option<PriorEntry>, KvStoreError> { Ok(None) }
 
     fn position_of(&self, block: &BlockHash) -> Option<usize>;
 
@@ -184,7 +184,9 @@ impl<R: ExecutionRecord> RecordStore<R> for MemoryRecordStore<R> {
             .unwrap_or(0)
     }
 
-    fn prior(&self, envelope: &[u8]) -> Option<PriorEntry> { self.priors.get(envelope).copied() }
+    fn prior(&self, envelope: &[u8]) -> Result<Option<PriorEntry>, KvStoreError> {
+        Ok(self.priors.get(envelope).copied())
+    }
 
     fn position_of(&self, block: &BlockHash) -> Option<usize> {
         self.prefix.index.get(block).copied()
@@ -204,7 +206,7 @@ impl<R: ExecutionRecord> RecordStore<R> for MemoryRecordStore<R> {
     }
 }
 
-pub const EXECUTOR_STATE_VERSION: u32 = 2;
+pub const EXECUTOR_STATE_VERSION: u32 = 3;
 
 #[derive(Clone, PartialEq, ::prost::Message)]
 struct ExecutorMetaProto {
@@ -233,9 +235,10 @@ const INDEX: u8 = b'i';
 fn encode_prior(entry: &PriorEntry) -> Vec<u8> {
     let mut bytes = entry.block_number.to_be_bytes().to_vec();
     bytes.extend_from_slice(&entry.position.to_be_bytes());
-    bytes.push(match entry.status {
-        PriorStatus::Included => 1,
-        PriorStatus::Discarded => 2,
+    bytes.push(match (entry.status, entry.completed) {
+        (PriorStatus::Included, false) => 1,
+        (PriorStatus::Discarded, _) => 2,
+        (PriorStatus::Included, true) => 3,
     });
     bytes
 }
@@ -243,15 +246,17 @@ fn encode_prior(entry: &PriorEntry) -> Vec<u8> {
 fn decode_prior(bytes: &[u8]) -> Option<PriorEntry> {
     let (number, rest) = bytes.split_at_checked(8)?;
     let (position, status) = rest.split_at_checked(8)?;
-    let status = match status {
-        [1] => PriorStatus::Included,
-        [2] => PriorStatus::Discarded,
+    let (status, completed) = match status {
+        [1] => (PriorStatus::Included, false),
+        [2] => (PriorStatus::Discarded, false),
+        [3] => (PriorStatus::Included, true),
         _ => return None,
     };
     Some(PriorEntry {
         block_number: i64::from_be_bytes(number.try_into().ok()?),
         position: u64::from_be_bytes(position.try_into().ok()?),
         status,
+        completed,
     })
 }
 
@@ -426,7 +431,7 @@ impl<R: ExecutionRecord> RecordStore<R> for LmdbRecordStore<R> {
             rows.push((void_key(proposer, *reason), count.to_be_bytes().to_vec()));
         }
         for (envelope, entry) in &marks.statuses {
-            if RecordStore::<R>::prior(self, envelope).is_none()
+            if RecordStore::<R>::prior(self, envelope)?.is_none()
                 && !rows.iter().any(|(key, _)| *key == keyed(PRIOR, envelope))
             {
                 rows.push((keyed(PRIOR, envelope), encode_prior(entry)));
@@ -450,12 +455,11 @@ impl<R: ExecutionRecord> RecordStore<R> for LmdbRecordStore<R> {
             .map(|bytes| u64::from_be_bytes(bytes) as usize)
     }
 
-    fn prior(&self, envelope: &[u8]) -> Option<PriorEntry> {
+    fn prior(&self, envelope: &[u8]) -> Result<Option<PriorEntry>, KvStoreError> {
         self.db
-            .get_one(&keyed(PRIOR, envelope))
-            .ok()
-            .flatten()
-            .and_then(|bytes| decode_prior(&bytes))
+            .get_one(&keyed(PRIOR, envelope))?
+            .map(|bytes| decode_prior(&bytes).ok_or_else(|| corrupt("unreadable prior status")))
+            .transpose()
     }
 
     fn void_count(&self, proposer: &Bytes, reason: VoidReason) -> u64 {
@@ -721,6 +725,7 @@ mod tests {
                     block_number: 7,
                     position: 1,
                     status: PriorStatus::Discarded,
+                    completed: false,
                 })],
             };
             store
@@ -751,13 +756,67 @@ mod tests {
             0
         );
         assert_eq!(
-            RecordStore::<BlockRecord>::prior(&reopened, b"d-b2"),
+            RecordStore::<BlockRecord>::prior(&reopened, b"d-b2").unwrap(),
             Some(PriorEntry {
                 block_number: 7,
                 position: 1,
-                status: PriorStatus::Discarded
+                status: PriorStatus::Discarded,
+                completed: false,
             })
         );
-        assert_eq!(RecordStore::<BlockRecord>::prior(&reopened, b"d-b3"), None);
+        assert_eq!(
+            RecordStore::<BlockRecord>::prior(&reopened, b"d-b3").unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_run_outcome_is_written_with_the_record_and_survives_a_restart() {
+        let db: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+        let citers = Arc::new(Citers::default());
+        let (mut store, _) = open(&db, &citers, "g", "r0");
+        let entry = |position, completed| PriorEntry {
+            block_number: 7,
+            position,
+            status: PriorStatus::Included,
+            completed,
+        };
+        for (position, (target, completed)) in [("b1", true), ("b2", false)].into_iter().enumerate()
+        {
+            let record = BlockRecord::empty(h(target), h("r0"), h("r0"));
+            citers.cite("c", record.clone());
+            let marks = FixMarks {
+                void: None,
+                statuses: vec![(
+                    h(&format!("d-{target}")),
+                    entry(position as u64 + 1, completed),
+                )],
+            };
+            store.fix_marked(h(target), h("c"), record, &marks).unwrap();
+        }
+        let (reopened, opened) = open(&db, &citers, "g", "r0");
+        assert_eq!(opened, Opened::Resumed);
+        assert_eq!(
+            RecordStore::<BlockRecord>::prior(&reopened, b"d-b1").unwrap(),
+            Some(entry(1, true))
+        );
+        assert_eq!(
+            RecordStore::<BlockRecord>::prior(&reopened, b"d-b2").unwrap(),
+            Some(entry(2, false))
+        );
+    }
+
+    #[test]
+    fn an_unreadable_outcome_row_is_an_error_and_a_missing_row_is_none() {
+        let db: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+        let citers = Arc::new(Citers::default());
+        let (store, _) = open(&db, &citers, "g", "r0");
+        db.put(vec![(keyed(PRIOR, b"d-bad"), vec![0u8; 3])])
+            .unwrap();
+        assert!(RecordStore::<BlockRecord>::prior(&store, b"d-bad").is_err());
+        assert_eq!(
+            RecordStore::<BlockRecord>::prior(&store, b"d-none").unwrap(),
+            None
+        );
     }
 }
