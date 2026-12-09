@@ -14,8 +14,8 @@ use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
     BlockCommitment, BlockMessage, Body, Bond, DeployData, EquivocationEvidence, HandoffRecord,
-    Header, Justification, ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, Statement,
-    SystemDeployData,
+    Header, Justification, JustificationEntry, ProcessedDeploy, ProcessedSystemDeploy,
+    RejectedDeploy, Statement, SystemDeployData, UnheardProof,
 };
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
@@ -635,6 +635,7 @@ const LEAF_APPLIED_FROM_SCOPE_SIG: u8 = 0x14;
 const LEAF_BOND: u8 = 0x15;
 const LEAF_JUSTIFICATION: u8 = 0x16;
 const LEAF_STATEMENT: u8 = 0x17;
+const LEAF_JUSTIFICATION_COUNT: u8 = 0x18;
 
 const MERKLE_PARAMS: crypto::rust::hash::merkle::MerkleParams =
     crypto::rust::hash::merkle::MerkleParams::new(INTERIOR_DOMAIN);
@@ -771,32 +772,145 @@ pub(crate) fn bonds_root(bonds: &[Bond]) -> [u8; 32] {
     crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
 }
 
+fn justification_leaf(j: &Justification) -> [u8; 32] {
+    let mut buf = Vec::with_capacity(4 + j.validator.len() + j.latest_block_hash.len());
+    buf.extend_from_slice(&(j.validator.len() as u32).to_le_bytes());
+    buf.extend_from_slice(j.validator.as_ref());
+    buf.extend_from_slice(j.latest_block_hash.as_ref());
+    crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_JUSTIFICATION, &buf)
+}
+
+/// The justifications sorted by validator, the order their root commits.
+fn sorted_justifications(justifications: &[Justification]) -> Vec<&Justification> {
+    let mut sorted: Vec<&Justification> = justifications.iter().collect();
+    sorted.sort_by(|a, b| a.validator.as_ref().cmp(b.validator.as_ref()));
+    sorted
+}
+
+fn justification_count(justifications: &[Justification]) -> u32 {
+    u32::try_from(justifications.len()).expect("a block justifies fewer than 2^32 validators")
+}
+
+/// Commits the number of justifications with their tree, so that a proof can
+/// show an entry is the last.
+fn justifications_root_of(count: u32, tree: &[u8; 32]) -> [u8; 32] {
+    let mut buf = Vec::with_capacity(4 + 32);
+    buf.extend_from_slice(&count.to_le_bytes());
+    buf.extend_from_slice(tree);
+    crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_JUSTIFICATION_COUNT, &buf)
+}
+
 fn justifications_root(justifications: &[Justification]) -> [u8; 32] {
-    let leaves: Vec<[u8; 32]> = justifications
-        .iter()
-        .map(|j| {
-            let mut buf = Vec::with_capacity(4 + j.validator.len() + j.latest_block_hash.len());
-            buf.extend_from_slice(&(j.validator.len() as u32).to_le_bytes());
-            buf.extend_from_slice(j.validator.as_ref());
-            buf.extend_from_slice(j.latest_block_hash.as_ref());
-            crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_JUSTIFICATION, &buf)
-        })
+    let leaves: Vec<[u8; 32]> = sorted_justifications(justifications)
+        .into_iter()
+        .map(justification_leaf)
         .collect();
-    crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
+    justifications_root_of(
+        justification_count(justifications),
+        &crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves),
+    )
+}
+
+/// The proof from `block`'s justifications that it has not heard from
+/// `validator`, or `None` when it has: it justifies the validator with a
+/// block other than `genesis`.
+pub(crate) fn unheard_proof(
+    block: &BlockMessage,
+    validator: &[u8],
+    genesis: &BlockHash,
+) -> Option<UnheardProof> {
+    let sorted = sorted_justifications(&block.justifications);
+    let leaves: Vec<[u8; 32]> = sorted.iter().copied().map(justification_leaf).collect();
+    let entry = |index: usize| JustificationEntry {
+        justification: sorted[index].clone(),
+        proof: crypto::rust::hash::merkle::build_proof(
+            &MERKLE_PARAMS,
+            &leaves,
+            u32::try_from(index).expect("an index below the justification count"),
+        )
+        .expect("an index below the justification count has a proof"),
+    };
+    let proof = |below, above| UnheardProof {
+        justification_count: justification_count(&block.justifications),
+        justifications_tree: crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves),
+        below,
+        above,
+    };
+    match sorted.binary_search_by(|j| j.validator.as_ref().cmp(validator)) {
+        Ok(index) => {
+            (sorted[index].latest_block_hash == *genesis).then(|| proof(Some(entry(index)), None))
+        }
+        Err(index) => Some(proof(
+            index.checked_sub(1).map(entry),
+            (index < sorted.len()).then(|| entry(index)),
+        )),
+    }
+}
+
+/// Whether `proof` shows that the block `commitment` commits had not heard
+/// from `validator`.
+pub(crate) fn proves_unheard(
+    proof: &UnheardProof,
+    commitment: &BlockCommitment,
+    validator: &[u8],
+    genesis: &BlockHash,
+) -> bool {
+    if justifications_root_of(proof.justification_count, &proof.justifications_tree)
+        != commitment.justifications_root
+    {
+        return false;
+    }
+    let proven = |entry: &JustificationEntry| {
+        crypto::rust::hash::merkle::verify_proof_at(
+            &MERKLE_PARAMS,
+            &proof.justifications_tree,
+            &justification_leaf(&entry.justification),
+            &entry.proof,
+            proof.justification_count,
+        )
+    };
+    match (&proof.below, &proof.above) {
+        (Some(own), None) if own.justification.validator.as_ref() == validator => {
+            own.justification.latest_block_hash == *genesis && proven(own)
+        }
+        (below, above) => {
+            let below_holds = below.as_ref().is_none_or(|entry| {
+                entry.justification.validator.as_ref() < validator && proven(entry)
+            });
+            let above_holds = above.as_ref().is_none_or(|entry| {
+                entry.justification.validator.as_ref() > validator && proven(entry)
+            });
+            let adjacent = match (below, above) {
+                (Some(below), Some(above)) => {
+                    below.proof.index.checked_add(1) == Some(above.proof.index)
+                }
+                (None, Some(above)) => above.proof.index == 0,
+                (Some(below), None) => {
+                    below.proof.index.checked_add(1) == Some(proof.justification_count)
+                }
+                (None, None) => proof.justification_count == 0,
+            };
+            below_holds && above_holds && adjacent
+        }
+    }
 }
 
 /// The committee handoff record a block's close-block deploy carries.
 pub fn handoff_record(block: &BlockMessage) -> Option<&HandoffRecord> {
-    block.body.system_deploys.iter().find_map(|deploy| match deploy {
-        ProcessedSystemDeploy::Succeeded {
-            system_deploy:
-                SystemDeployData::CloseBlockSystemDeployData {
-                    handoff_record: Some(record),
-                },
-            ..
-        } => Some(record),
-        _ => None,
-    })
+    block
+        .body
+        .system_deploys
+        .iter()
+        .find_map(|deploy| match deploy {
+            ProcessedSystemDeploy::Succeeded {
+                system_deploy:
+                    SystemDeployData::CloseBlockSystemDeployData {
+                        handoff_record: Some(record),
+                    },
+                ..
+            } => Some(record),
+            _ => None,
+        })
 }
 
 /// Merkle root over the statements, in body order.
@@ -2209,7 +2323,7 @@ mod merkle_block_hash_tests {
         // pre/post state hashes, sender = 33 zero bytes, timestamp =
         // 1_700_000_000_000, version = 1, shard_id = "test-shard",
         // sig_algorithm = "secp256k1".
-        const EXPECTED: &str = "48a64b8e6df53a0a2b8d75cf96d251c9885ee5068d5cc9ee1cf3882be09cbc4c";
+        const EXPECTED: &str = "d442ae6b18db35740d962eb7cd898efa9130948ce36c048212bdf1da9865e056";
         assert_eq!(hex, EXPECTED, "block-hash recipe changed");
     }
 
@@ -2272,7 +2386,7 @@ mod merkle_block_hash_tests {
     /// dropped from or reordered in the preimage changes it.
     #[test]
     fn hash_block_populated_golden_hex() {
-        const EXPECTED: &str = "e2ff497758d697e1d2cee7ea031c5f15638d215996dd241f2f3bfd5825ee4408";
+        const EXPECTED: &str = "9bed5903dec787eddc555ad0933bd0b971b1418a35e3460499aebfb1f8a7bc5c";
         assert_eq!(
             hex::encode(hash_block(&populated_block())),
             EXPECTED,
@@ -2463,5 +2577,104 @@ mod hash_block_tests {
         ] {
             assert_ne!(hash_block(&mutated), original);
         }
+    }
+
+    #[test]
+    fn the_block_hash_does_not_depend_on_the_order_of_justifications() {
+        let mut block = get_random_block_default();
+        block.justifications = vec![
+            justification(5, 1),
+            justification(1, 2),
+            justification(3, 3),
+        ];
+        let mut reordered = block.clone();
+        reordered.justifications.reverse();
+        assert_eq!(hash_block(&reordered), hash_block(&block));
+    }
+
+    fn justified_by(justifications: Vec<Justification>) -> BlockMessage {
+        let mut block = get_random_block_default();
+        block.justifications = justifications;
+        block
+    }
+
+    #[test]
+    fn an_unheard_proof_holds_wherever_the_validator_would_sit() {
+        let genesis: BlockHash = vec![0; 32].into();
+        let heard = justified_by(vec![
+            justification(5, 9),
+            justification(1, 9),
+            justification(3, 0),
+        ]);
+        let empty = justified_by(Vec::new());
+        let cases = [
+            (&heard, 3u8, "its own entry names genesis"),
+            (&heard, 0, "before the first entry"),
+            (&heard, 2, "between two entries"),
+            (&heard, 4, "between two entries"),
+            (&heard, 6, "after the last entry"),
+            (&empty, 2, "no entries at all"),
+        ];
+        for (block, validator, case) in cases {
+            let validator = vec![validator; 65];
+            let proof = unheard_proof(block, &validator, &genesis).expect(case);
+            assert!(
+                proves_unheard(&proof, &block_commitment(block), &validator, &genesis),
+                "{case}"
+            );
+        }
+        for validator in [1u8, 5] {
+            assert_eq!(unheard_proof(&heard, &[validator; 65], &genesis), None);
+        }
+    }
+
+    #[test]
+    fn an_unheard_proof_cannot_be_forged() {
+        let genesis: BlockHash = vec![0; 32].into();
+        let block = justified_by(vec![
+            justification(1, 9),
+            justification(3, 9),
+            justification(5, 9),
+            justification(7, 9),
+        ]);
+        let commitment = block_commitment(&block);
+        let absent = vec![4; 65];
+        let honest = unheard_proof(&block, &absent, &genesis).expect("4 is not justified");
+        assert!(proves_unheard(&honest, &commitment, &absent, &genesis));
+
+        let first = unheard_proof(&block, &[0; 65], &genesis)
+            .and_then(|p| p.above)
+            .expect("entry of 1");
+        let skipped = UnheardProof {
+            below: Some(first),
+            ..honest.clone()
+        };
+        assert!(
+            !proves_unheard(&skipped, &commitment, &[3; 65], &genesis),
+            "entries 1 and 5 are not neighbours, so 3 may sit between them"
+        );
+
+        let mut claimed_at_genesis = honest.clone();
+        let mut own = honest.below.clone().expect("entry of 3");
+        own.justification.latest_block_hash = genesis.clone();
+        claimed_at_genesis.below = Some(own);
+        claimed_at_genesis.above = None;
+        assert!(
+            !proves_unheard(&claimed_at_genesis, &commitment, &[3; 65], &genesis),
+            "3 is justified with a block other than genesis"
+        );
+
+        let shortened = UnheardProof {
+            justification_count: 3,
+            above: None,
+            ..honest.clone()
+        };
+        assert!(
+            !proves_unheard(&shortened, &commitment, &absent, &genesis),
+            "the root commits four entries, so the entry of 3 is not the last"
+        );
+
+        let other = block_commitment(&justified_by(vec![justification(1, 9)]));
+        assert!(!proves_unheard(&honest, &other, &absent, &genesis));
     }
 }

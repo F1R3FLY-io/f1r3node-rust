@@ -33,7 +33,6 @@ use crate::rust::metrics_constants::{
     BLOCK_VALIDATION_STEP_PHLO_PRICE_TIME_METRIC,
     BLOCK_VALIDATION_STEP_SIMPLE_EQUIVOCATION_TIME_METRIC, CASPER_METRICS_SOURCE,
 };
-use crate::rust::safety::clique_oracle::FtThreshold;
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::interpreter_util::validate_block_checkpoint;
 use crate::rust::validate::Validate;
@@ -349,13 +348,13 @@ async fn validate_contents(
                     InvalidBlock::InvalidStatement,
                 )));
             };
-            let shard_conf = &snapshot.on_chain_state.shard_conf;
             if let Either::Left(block_error) = crate::rust::committee_handoff::validate_block(
                 block,
                 handoff_record,
                 floor,
-                shard_conf.epoch_length,
-                FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm),
+                &snapshot.chain_id,
+                &this.block_store,
+                &snapshot.on_chain_state.shard_conf,
                 &this.runtime_manager,
             )
             .await

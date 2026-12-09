@@ -1342,6 +1342,7 @@ pub struct HandoffRecord {
     pub epoch: i64,
     pub committee: Vec<Bond>,
     pub commitments: Vec<BlockCommitment>,
+    pub unheard: Vec<Unheard>,
 }
 
 impl HandoffRecord {
@@ -1358,6 +1359,11 @@ impl HandoffRecord {
                 .into_iter()
                 .map(BlockCommitment::from_proto)
                 .collect::<Result<Vec<_>, String>>()?,
+            unheard: proto
+                .unheard
+                .into_iter()
+                .map(Unheard::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
         })
     }
 
@@ -1369,6 +1375,123 @@ impl HandoffRecord {
                 .commitments
                 .iter()
                 .map(BlockCommitment::to_proto)
+                .collect(),
+            unheard: self.unheard.iter().map(Unheard::to_proto).collect(),
+        }
+    }
+}
+
+/// A member of the committee before that no signer of a handoff record had
+/// heard from: one proof per commitment, in the record's order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unheard {
+    pub validator: ByteString,
+    pub proofs: Vec<UnheardProof>,
+}
+
+impl Unheard {
+    pub fn from_proto(proto: UnheardProto) -> Result<Self, String> {
+        Ok(Self {
+            validator: proto.validator,
+            proofs: proto
+                .proofs
+                .into_iter()
+                .map(UnheardProof::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+        })
+    }
+
+    pub fn to_proto(&self) -> UnheardProto {
+        UnheardProto {
+            validator: self.validator.clone(),
+            proofs: self.proofs.iter().map(UnheardProof::to_proto).collect(),
+        }
+    }
+}
+
+/// From one block's justifications, which its justifications root commits as
+/// `justification_count` entries sorted by validator under
+/// `justifications_tree`: either `below` is the validator's own entry, naming
+/// the genesis block, or `below` and `above` are neighbouring entries that
+/// leave no place for it (one of them absent at either end).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnheardProof {
+    pub justification_count: u32,
+    pub justifications_tree: [u8; 32],
+    pub below: Option<JustificationEntry>,
+    pub above: Option<JustificationEntry>,
+}
+
+impl UnheardProof {
+    pub fn from_proto(proto: UnheardProofProto) -> Result<Self, String> {
+        Ok(Self {
+            justification_count: proto.justification_count,
+            justifications_tree: commitment_root("justificationsTree", &proto.justifications_tree)?,
+            below: proto
+                .below
+                .map(JustificationEntry::from_proto)
+                .transpose()?,
+            above: proto
+                .above
+                .map(JustificationEntry::from_proto)
+                .transpose()?,
+        })
+    }
+
+    pub fn to_proto(&self) -> UnheardProofProto {
+        UnheardProofProto {
+            justification_count: self.justification_count,
+            justifications_tree: self.justifications_tree.to_vec().into(),
+            below: self.below.as_ref().map(JustificationEntry::to_proto),
+            above: self.above.as_ref().map(JustificationEntry::to_proto),
+        }
+    }
+}
+
+/// One justification of a block with its position among the sorted entries
+/// and the path that proves it there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JustificationEntry {
+    pub justification: Justification,
+    pub proof: crypto::rust::hash::merkle::MerkleProof,
+}
+
+impl JustificationEntry {
+    pub fn from_proto(proto: JustificationEntryProto) -> Result<Self, String> {
+        Ok(Self {
+            justification: Justification::from_proto(
+                proto
+                    .justification
+                    .ok_or("a justification entry has no justification")?,
+            ),
+            proof: crypto::rust::hash::merkle::MerkleProof {
+                index: proto.index,
+                siblings: proto
+                    .path
+                    .iter()
+                    .map(|step| {
+                        Ok((
+                            commitment_root("sibling", &step.sibling)?,
+                            step.sibling_is_right,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?,
+            },
+        })
+    }
+
+    pub fn to_proto(&self) -> JustificationEntryProto {
+        JustificationEntryProto {
+            justification: Some(self.justification.to_proto()),
+            index: self.proof.index,
+            path: self
+                .proof
+                .siblings
+                .iter()
+                .map(|(sibling, sibling_is_right)| MerkleStepProto {
+                    sibling: sibling.to_vec().into(),
+                    sibling_is_right: *sibling_is_right,
+                })
                 .collect(),
         }
     }
@@ -2612,6 +2735,24 @@ mod tests {
                 stake: 10.into(),
             }],
             commitments: vec![commitment(2)],
+            unheard: vec![Unheard {
+                validator: Bytes::from(vec![0x05; 65]),
+                proofs: vec![UnheardProof {
+                    justification_count: 3,
+                    justifications_tree: [9; 32],
+                    below: Some(JustificationEntry {
+                        justification: Justification {
+                            validator: Bytes::from(vec![0x04; 65]),
+                            latest_block_hash: Bytes::from(vec![1; 32]),
+                        },
+                        proof: crypto::rust::hash::merkle::MerkleProof {
+                            index: 1,
+                            siblings: vec![([2; 32], false), ([3; 32], true)],
+                        },
+                    }),
+                    above: None,
+                }],
+            }],
         };
         for close in [
             SystemDeployData::create_close(None),

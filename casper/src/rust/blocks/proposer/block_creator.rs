@@ -9,18 +9,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+use block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex;
 use block_storage::rust::deploy::key_value_deploy_storage::{
     KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
 };
-use block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, Justification, ProcessedDeploy,
-    HandoffRecord, ProcessedSystemDeploy, RejectedDeploy, Statement,
+    BlockMessage, Body, Bond, DeployData, F1r3flyState, HandoffRecord, Header, Justification,
+    ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, Statement, Unheard,
 };
 use models::rust::deploy_seed::deploy_name_seed;
 use models::rust::validator::Validator;
@@ -30,15 +30,16 @@ use prost::Message;
 use rholang::rust::interpreter::system_processes::BlockData;
 use shared::rust::blocking::in_blocking;
 use shared::rust::shared::f1r3fly_event::DeployAdmission;
+use shared::rust::store::key_value_store::MissingBlockContext;
 use tracing;
 
 use crate::rust::blocks::proposer::propose_result::BlockCreatorResult;
 use crate::rust::casper::CasperSnapshot;
 use crate::rust::committee_handoff;
 use crate::rust::errors::CasperError;
-use crate::rust::safety::clique_oracle::FtThreshold;
 use crate::rust::finality::block_facts::{held_block_facts, BlockFacts};
 use crate::rust::finality::floor_context::{FloorContext, RetryGateBasis};
+use crate::rust::safety::clique_oracle::FtThreshold;
 use crate::rust::slashing_authorization::{authorized_slash_candidates, checked_next_seq};
 use crate::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
 use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
@@ -302,6 +303,7 @@ async fn owed_handoff(
             &committees,
             index,
             block_store,
+            &snapshot.chain_id,
             FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm),
         )?
         else {
@@ -317,21 +319,25 @@ async fn owed_handoff(
 }
 
 /// The record of `handoff` from the handoff blocks this node holds, when
-/// their senders hold a quorum of the committee before.
+/// their senders hold a quorum of the committee before. Members genesis did
+/// not bond and no signer had heard from are left out, with proof, only when
+/// the quorum needs it.
 fn quorum_record(
     handoff: &Statement,
     committees: &committee_handoff::FloorCommittees,
     index: &CommitteeHandoffIndex,
     block_store: &KeyValueBlockStore,
+    genesis_hash: &BlockHash,
     threshold: FtThreshold,
 ) -> Result<Option<HandoffRecord>, CasperError> {
     let Statement::CommitteeHandoff { epoch, .. } = handoff;
-    let (Some(committee), Some(prior)) =
-        (committees.committee(*epoch), committees.committee(epoch - 1))
-    else {
+    let (Some(committee), Some(prior)) = (
+        committees.committee(*epoch),
+        committees.committee(epoch - 1),
+    ) else {
         return Ok(None);
     };
-    let mut commitments = Vec::new();
+    let mut blocks = Vec::new();
     for hash in index.handoffs_for(*epoch)? {
         // A handoff block block-store GC has deleted adds nothing.
         let Some(block) = block_store.get(&hash)? else {
@@ -339,17 +345,54 @@ fn quorum_record(
         };
         let signer_was_a_member = prior.iter().any(|bond| bond.validator == block.sender);
         if signer_was_a_member && block.body.statements == [handoff.clone()] {
-            commitments.push(proto_util::block_commitment(&block));
+            blocks.push(block);
         }
     }
-    let record = HandoffRecord {
+    if blocks.is_empty() {
+        return Ok(None);
+    }
+    let genesis = block_store.get(genesis_hash)?.ok_or_else(|| {
+        CasperError::BlockNotHeld(
+            genesis_hash.clone(),
+            MissingBlockContext::new("committee handoff record genesis"),
+        )
+    })?;
+    let mut record = HandoffRecord {
         epoch: *epoch,
         committee: committee.to_vec(),
-        commitments,
+        commitments: blocks.iter().map(proto_util::block_commitment).collect(),
+        unheard: Vec::new(),
     };
-    Ok(committee_handoff::verify_record(&record, prior, threshold)
-        .is_ok()
-        .then_some(record))
+    if committee_handoff::verify_record(&record, prior, &genesis, threshold).is_ok() {
+        return Ok(Some(record));
+    }
+    record.unheard = prior
+        .iter()
+        .filter(|bond| {
+            !genesis
+                .body
+                .state
+                .bonds
+                .iter()
+                .any(|bonded| bonded.validator == bond.validator)
+                && !blocks.iter().any(|block| block.sender == bond.validator)
+        })
+        .filter_map(|bond| {
+            blocks
+                .iter()
+                .map(|block| proto_util::unheard_proof(block, &bond.validator, &genesis.block_hash))
+                .collect::<Option<Vec<_>>>()
+                .map(|proofs| Unheard {
+                    validator: bond.validator.clone(),
+                    proofs,
+                })
+        })
+        .collect();
+    Ok(
+        committee_handoff::verify_record(&record, prior, &genesis, threshold)
+            .is_ok()
+            .then_some(record),
+    )
 }
 
 /// C15 / Smell-4: extract the deploy-signature pretty-print prefix

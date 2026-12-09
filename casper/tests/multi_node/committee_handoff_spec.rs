@@ -70,12 +70,9 @@ async fn verdict_of(node: &mut TestNode, block: BlockMessage) -> Either<BlockErr
     node.add_block(block).await.expect("block processing")
 }
 
-/// Three genesis validators; a fourth bonds in the first block. The
-/// committee picked at the epoch change at block 4 adds it, so the members
-/// of the current committee each hand off epoch 2's committee once, and no
-/// handoff names epoch 1, whose committee is genesis's.
-#[tokio::test]
-async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_invalid() {
+/// Three genesis validators with stakes 1, 3 and 5, and a fourth node whose
+/// key bonds `newcomer_stake` in the first block and never proposes.
+async fn network_with_a_newcomer(newcomer_stake: u64) -> (Vec<TestNode>, String) {
     let key_pairs = vec![
         DEFAULT_VALIDATOR_KEY_PAIRS[0].clone(),
         DEFAULT_VALIDATOR_KEY_PAIRS[1].clone(),
@@ -101,11 +98,74 @@ async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_i
         node.allow_empty_blocks = true;
     }
     let shard_id = genesis.genesis_block.shard_id.clone();
-    let bond =
-        bonding_util::bonding_deploy(1000, &DEFAULT_SEC, Some(shard_id)).expect("bond deploy");
+    let bond = bonding_util::bonding_deploy(newcomer_stake, &DEFAULT_SEC, Some(shard_id.clone()))
+        .expect("bond deploy");
     TestNode::propagate_block_at_index(&mut nodes, 0, &[bond])
         .await
         .expect("bond block");
+    (nodes, shard_id)
+}
+
+/// The newcomer bonds more stake than the genesis validators hold together
+/// and never proposes, so finality leaves it out until it does. A second bond
+/// changes the committee again while it is a member: the handoff of that
+/// committee must be recorded on the stake that has spoken, with proof that
+/// no signer heard from the newcomer.
+#[tokio::test]
+async fn a_silent_newcomer_does_not_block_the_next_handoff_record() {
+    use casper::rust::util::construct_deploy::DEFAULT_SEC2;
+
+    let (mut nodes, shard_id) = network_with_a_newcomer(1000).await;
+    let newcomer = Bytes::copy_from_slice(&DEFAULT_PUB.bytes);
+    let mut record = None;
+    for round in 0..MAX_ROUNDS {
+        let proposer = round % GENESIS_VALIDATORS;
+        let block = if round == 4 {
+            let bond = bonding_util::bonding_deploy(7, &DEFAULT_SEC2, Some(shard_id.clone()))
+                .expect("bond deploy");
+            TestNode::propagate_block_at_index(&mut nodes, proposer, &[bond])
+                .await
+                .expect("second bond block")
+        } else {
+            let block = nodes[proposer]
+                .create_block_unsafe(&[])
+                .await
+                .expect("block creation");
+            for node in nodes.iter_mut() {
+                if !node.contains(&block.block_hash) {
+                    assert_eq!(
+                        verdict_of(node, block.clone()).await,
+                        Either::Right(ValidBlock::Valid)
+                    );
+                }
+            }
+            block
+        };
+        if let Some(found) = proto_util::handoff_record(&block).filter(|r| r.epoch == 3) {
+            record = Some(found.clone());
+            break;
+        }
+    }
+
+    let record = record.expect("the handoff of epoch 3 is recorded");
+    assert_eq!(
+        record
+            .unheard
+            .iter()
+            .map(|unheard| unheard.validator.clone())
+            .collect::<Vec<_>>(),
+        vec![newcomer],
+        "the record leaves out the newcomer, and only it"
+    );
+}
+
+/// Three genesis validators; a fourth bonds in the first block. The
+/// committee picked at the epoch change at block 4 adds it, so the members
+/// of the current committee each hand off epoch 2's committee once, and no
+/// handoff names epoch 1, whose committee is genesis's.
+#[tokio::test]
+async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_invalid() {
+    let (mut nodes, _) = network_with_a_newcomer(1000).await;
 
     let members: HashSet<Bytes> = nodes
         .iter()

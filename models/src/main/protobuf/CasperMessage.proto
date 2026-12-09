@@ -466,6 +466,36 @@ message HandoffRecordProto {
   int64 epoch                               = 1;
   repeated BondProto committee              = 2;
   repeated BlockCommitmentProto commitments = 3;
+  // Members of the committee before that no signer had heard from, left out
+  // of the stake the record is weighed against.
+  repeated UnheardProto unheard             = 4;
+}
+
+message UnheardProto {
+  bytes validator                    = 1;
+  // One per commitment, in the same order.
+  repeated UnheardProofProto proofs  = 2;
+}
+
+// Proof from one commitment's justifications that a validator is not heard
+// from: its entry names the genesis block, or two neighbouring entries leave
+// no place for it.
+message UnheardProofProto {
+  uint32 justificationCount          = 1;
+  bytes justificationsTree           = 2;
+  JustificationEntryProto below      = 3;
+  JustificationEntryProto above      = 4;
+}
+
+message JustificationEntryProto {
+  JustificationProto justification   = 1;
+  uint32 index                       = 2;
+  repeated MerkleStepProto path      = 3;
+}
+
+message MerkleStepProto {
+  bytes sibling                      = 1;
+  bool siblingIsRight                = 2;
 }
 
 message SystemDeployDataProto{
