@@ -148,6 +148,13 @@ if ! gh pr create --repo "$repo" --base "$target_branch" --head "$branch" --labe
 This pull request comes from the temporary branch \`$branch\`, $creator. GitHub deletes \`$branch\` after the merge. No open pull request targets it, so no pull request is retargeted.$review
 
 After the required reviews and checks, tick the Mergify queue checkbox or comment \`@Mergifyio queue\`."; then
+	opened="$(gh pr list --repo "$repo" --head "$branch" --state open --json url -q '.[0].url' 2>/dev/null || true)"
+	if [ -n "$opened" ]; then
+		echo "WARNING: gh reported an error, but $opened is open. Adding the ci-heavy label again." >&2
+		gh pr edit "$opened" --repo "$repo" --add-label ci-heavy >/dev/null ||
+			echo "WARNING: add the ci-heavy label to $opened by hand." >&2
+		exit 0
+	fi
 	echo "ERROR: the pull request was not opened. Deleting $branch." >&2
 	gh api -X DELETE "repos/$repo/git/refs/heads/$branch" >/dev/null ||
 		echo "WARNING: delete $branch by hand." >&2
