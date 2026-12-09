@@ -837,6 +837,7 @@ mod tests {
                 validator_private_key_path: None,
                 signing_record_path: None,
                 shard_name: "".to_string(),
+                genesis_block_hash: None,
                 parent_shard_id: "/".to_string(),
                 casper_loop_interval: Duration::from_secs(1),
                 finalization_rate: 1,

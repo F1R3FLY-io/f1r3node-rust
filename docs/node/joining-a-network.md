@@ -19,6 +19,7 @@ imported.
 | `--discovery-port` | Discovery port to listen on (default 40404) |
 | `--allow-private-addresses` | Required when peers advertise private or container addresses — a LAN, a Docker network, or a tunnel |
 | `--no-upnp` | Skip UPnP port mapping; use when you have mapped ports yourself |
+| `casper.genesis-block-hash` (config) | The shard's genesis block hash, from a shard member's `GET /api/status` `chainId`. Pins the joiner to that chain from startup |
 
 The bootstrap address is an `rnode://` URL:
 

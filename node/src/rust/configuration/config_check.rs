@@ -136,6 +136,22 @@ pub fn check_signing_record(conf: &NodeConf) -> Result<()> {
     Ok(())
 }
 
+/// The genesis block hash `genesis-block-hash` pins this node to, if set.
+pub fn genesis_block_hash(conf: &NodeConf) -> Result<Option<Vec<u8>>> {
+    let Some(hex_hash) = &conf.casper.genesis_block_hash else {
+        return Ok(None);
+    };
+    let hash =
+        hex::decode(hex_hash).map_err(|e| eyre::eyre!("genesis-block-hash is not hex: {e}"))?;
+    if hash.len() != 32 {
+        return Err(eyre::eyre!(
+            "genesis-block-hash is {} bytes, not the 32 of a block hash",
+            hash.len()
+        ));
+    }
+    Ok(Some(hash))
+}
+
 /// Check if a local port is available
 fn is_local_port_available(port: u16) -> bool {
     std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
@@ -178,5 +194,19 @@ mod signing_record_check_tests {
 
         conf.casper.signing_record_path = Some(PathBuf::from("/var/lib/rnode-signing/record"));
         assert!(check_signing_record(&conf).is_ok());
+    }
+
+    #[test]
+    fn a_genesis_pin_must_be_a_hex_block_hash() {
+        let mut conf = defaults();
+        assert_eq!(genesis_block_hash(&conf).unwrap(), None);
+
+        conf.casper.genesis_block_hash = Some("ab".repeat(32));
+        assert_eq!(genesis_block_hash(&conf).unwrap(), Some(vec![0xab; 32]));
+
+        for wrong in ["ab".repeat(31), "zz".repeat(32)] {
+            conf.casper.genesis_block_hash = Some(wrong);
+            assert!(genesis_block_hash(&conf).is_err());
+        }
     }
 }

@@ -1192,6 +1192,7 @@ mod router_tests {
                 address: "f1r3fly://node".to_string(),
                 network_id: "testnet".to_string(),
                 shard_id: "root".to_string(),
+                chain_id: None,
                 peers: 1,
                 nodes: 2,
                 min_phlo_price: shared::rust::token_amount::TokenAmount::max().to_string(),

@@ -529,6 +529,7 @@ impl WebApi for WebApiImpl {
             address,
             network_id: self.network_id.clone(),
             shard_id: self.shard_id.clone(),
+            chain_id: rp_conf.chain_id.get().map(hex::encode),
             peers,
             nodes,
             min_phlo_price: min_phlo_price.to_string(),
@@ -1547,6 +1548,10 @@ pub struct ApiStatus {
     pub network_id: String,
     #[serde(rename = "shardId")]
     pub shard_id: String,
+    /// The genesis block hash, in hex, of the chain this node follows; the
+    /// value `genesis-block-hash` pins. `null` until the node knows it.
+    #[serde(rename = "chainId")]
+    pub chain_id: Option<String>,
     pub peers: i32,
     pub nodes: i32,
     #[serde(rename = "minPhloPrice")]

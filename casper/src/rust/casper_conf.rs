@@ -24,6 +24,10 @@ pub struct CasperConf {
 
     #[serde(rename = "shard-name")]
     pub shard_name: String,
+    /// The shard's genesis block hash, in hex: the chain identity this node
+    /// holds from startup, instead of learning it from a peer.
+    #[serde(rename = "genesis-block-hash", default)]
+    pub genesis_block_hash: Option<String>,
     #[serde(rename = "parent-shard-id")]
     pub parent_shard_id: String,
 

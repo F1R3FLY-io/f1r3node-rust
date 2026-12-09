@@ -132,6 +132,7 @@ curl http://localhost:40403/api/status
   "address": "rnode://1e780e5d...@rnode.bootstrap?protocol=40400&discovery=40404",
   "networkId": "testnet",
   "shardId": "root",
+  "chainId": "9f2c...e41a",
   "peers": 4,
   "nodes": 4,
   "minPhloPrice": "1",
@@ -162,6 +163,7 @@ curl http://localhost:40403/api/status
 | `address` | string | Node's rnode:// address |
 | `networkId` | string | Network identifier |
 | `shardId` | string | Shard identifier |
+| `chainId` | string/null | Genesis block hash (hex) of the chain the node follows, the value `genesis-block-hash` pins. `null` until the node knows it |
 | `peers` | int | Connected peer count |
 | `nodes` | int | Discovered node count |
 | `minPhloPrice` | decimal string | Minimum phlogiston price in dust for deploys — the chain-adopted floor once casper is up; until then the local genesis-seed value. `isReady: false` marks every value in this payload provisional |
