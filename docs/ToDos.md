@@ -5256,14 +5256,15 @@ tasks:
       - "A missing sample is unknown and never a zero or a passing value."
   - id: TASK-032-3
     title: "Add the profile claim and its CbC evidence"
-    status: in_progress
+    status: complete
+    completed_at: 2026-12-09
     claimed_by: claude-session-d376e13c
     claimed_at: 2026-12-09T18:00:00Z
     decision: "2026-12-09: the user chose a standalone claim. CLAIM-CASPER-SOAK-009 is not registered in verification-plan.jsonc, so CLAIM-CASPER-SOAK-001 stays unchanged."
     notes:
       - "Claim: docs/claims/casper-soak-replay-pressure.md. Review report: docs/casper/cbc-evidence/runs/casper-replay-pressure-20261209-01/report.json."
       - "The refutation tier is controlled-fixtures-pass. The claim has no TLA+ model."
-      - "The four ledgers are pending until the user accepts the binding. Then they change to discharged with an acceptance report."
+      - "Review package casper-replay-pressure-20261209-01 at 49ef335c69. jltatbeach accepted it in PR #1201 review 6265291926. The acceptance package casper-replay-pressure-acceptance-20261209-01 and the four discharged ledgers carry the new claim digest."
     acceptance:
       - "A new claim under docs/claims/ uses the existing harness contract."
       - "The profile source is cbc=mandatory and has current verification records."

@@ -2,7 +2,7 @@
 
 ```yaml
 claim_id: CLAIM-CASPER-SOAK-009
-status: pending
+status: discharged
 adapter: embedded
 scope: harness-profile
 profile_implementation: controlled-transcript
@@ -17,7 +17,7 @@ artifacts:
 refutation: controlled-fixtures-pass
 construction: not-applicable
 construction_assumptions: null
-binding: pending
+binding: passed
 soak: pending
 registry: standalone
 ```
@@ -164,7 +164,15 @@ The run must record the pins in the plan, use the adapter for each role and stag
 A correct harness can report a non-passing candidate.
 Passing harness verification does not convert that result into a passing soak.
 
-## Acceptance
+## Human acceptance
 
-The binding stays `pending` until the user accepts it.
-After acceptance, the ledgers change to `discharged` with an acceptance report.
+On 2026-12-09, jltatbeach accepted the bounded binding in PR #1201 review 6265291926 at revision `49ef335c69`:
+
+> I accept Claim009's bounded replay-pressure harness binding
+
+That revision contains one review package, `casper-replay-pressure-20261209-01`.
+The [acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261209-01/report.json) binds this specification, the four unchanged artifacts, and the unchanged review report.
+
+This discharge covers only the controlled harness binding.
+Node correctness, the suite adapters, live execution, and the paired comparison stay outside this discharge.
+The soak stays `pending` until TASK-032-4.
