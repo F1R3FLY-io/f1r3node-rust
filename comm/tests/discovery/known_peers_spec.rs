@@ -6,7 +6,9 @@ use comm::rust::discovery::kademlia_store::KademliaStore;
 use comm::rust::discovery::known_peers::KnownPeers;
 use comm::rust::errors::CommError;
 use comm::rust::peer_node::{NodeIdentifier, PeerNode};
-use comm::rust::rp::connect::{find_and_connect, ConnectFailureTracker, ConnectionsCell};
+use comm::rust::rp::connect::{
+    find_and_connect, ConnectFailureTracker, ConnectionsCell, PinnedPeerBackoff,
+};
 use prost::bytes::Bytes;
 
 struct SilentRpc;
@@ -58,6 +60,7 @@ async fn restarted_node_reconnects_through_saved_peers_when_bootstrap_is_down() 
 
     let connections = ConnectionsCell::new();
     let mut failures = ConnectFailureTracker::new(3).unwrap();
+    let mut pinned_backoff = PinnedPeerBackoff::new(0);
     let dead_bootstrap = bootstrap.clone();
     let connected = find_and_connect(
         &connections,
@@ -75,6 +78,7 @@ async fn restarted_node_reconnects_through_saved_peers_when_bootstrap_is_down() 
         },
         Some(&bootstrap),
         &mut failures,
+        &mut pinned_backoff,
     )
     .await
     .unwrap();

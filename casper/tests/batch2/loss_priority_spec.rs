@@ -116,7 +116,7 @@ async fn three_validator_neutral_base_applies_prior_loss_priority() {
         Some(shard_id.clone()),
     )
     .expect("build init");
-    nodes[0].casper.deploy(init).expect("init deploy");
+    nodes[0].casper.deploy(init, None).expect("init deploy");
     let init_block = nodes[0].create_block_unsafe(&[]).await.expect("init block");
     for node in nodes.iter_mut() {
         node.process_block(init_block.clone())
@@ -126,14 +126,17 @@ async fn three_validator_neutral_base_applies_prior_loss_priority() {
 
     let starved = cheap_write("starved", &starved_sec, &shard_id);
     let starved_sig = starved.sig.clone();
-    nodes[0].casper.deploy(starved).expect("starved deploy");
+    nodes[0]
+        .casper
+        .deploy(starved, None)
+        .expect("starved deploy");
     let starved_sibling =
         mint_on_parents(&mut nodes[0], vec![init_block.clone()], "starved sibling").await;
 
     let first_contender = costly_write("first", 1, &contender_sec, &shard_id);
     nodes[1]
         .casper
-        .deploy(first_contender)
+        .deploy(first_contender, None)
         .expect("first contender deploy");
     let contender_sibling =
         mint_on_parents(&mut nodes[1], vec![init_block.clone()], "contender sibling").await;
@@ -225,7 +228,7 @@ async fn three_validator_neutral_base_applies_prior_loss_priority() {
     let second_contender_sig = second_contender.sig.clone();
     nodes[1]
         .casper
-        .deploy(second_contender)
+        .deploy(second_contender, None)
         .expect("second contender deploy");
     let second_contender_sibling = mint_on_parents(
         &mut nodes[1],
@@ -317,7 +320,7 @@ async fn repeatedly_rejected_deploy_gains_priority_and_lands() {
         Some(shard_id.clone()),
     )
     .expect("build init");
-    nodes[0].casper.deploy(init).expect("init deploy");
+    nodes[0].casper.deploy(init, None).expect("init deploy");
     let init_block = nodes[0].create_block_unsafe(&[]).await.expect("init block");
     for node in nodes.iter_mut() {
         node.process_block(init_block.clone())
@@ -379,7 +382,10 @@ async fn repeatedly_rejected_deploy_gains_priority_and_lands() {
             &contender_sec,
             &shard_id,
         );
-        nodes[1].casper.deploy(contender).expect("contender deploy");
+        nodes[1]
+            .casper
+            .deploy(contender, None)
+            .expect("contender deploy");
         let contender_block = nodes[1]
             .create_block_unsafe(&[])
             .await
@@ -463,7 +469,7 @@ async fn rotating_merge_proposers_land_repeatedly_rejected_deploy_before_expiry(
         Some(shard_id.clone()),
     )
     .expect("build init");
-    nodes[0].casper.deploy(init).expect("init deploy");
+    nodes[0].casper.deploy(init, None).expect("init deploy");
     let init_block = nodes[0].create_block_unsafe(&[]).await.expect("init block");
     for node in nodes.iter_mut() {
         node.process_block(init_block.clone())
@@ -517,7 +523,10 @@ async fn rotating_merge_proposers_land_repeatedly_rejected_deploy_before_expiry(
             &contender_sec,
             &shard_id,
         );
-        nodes[1].casper.deploy(contender).expect("contender deploy");
+        nodes[1]
+            .casper
+            .deploy(contender, None)
+            .expect("contender deploy");
         let contender_block = nodes[1]
             .create_block_unsafe(&[])
             .await
@@ -564,7 +573,10 @@ async fn rotating_merge_proposers_land_repeatedly_rejected_deploy_before_expiry(
             &contender_sec,
             &shard_id,
         );
-        nodes[1].casper.deploy(contender).expect("contender deploy");
+        nodes[1]
+            .casper
+            .deploy(contender, None)
+            .expect("contender deploy");
         let contender_block = nodes[1]
             .create_block_unsafe(&[])
             .await

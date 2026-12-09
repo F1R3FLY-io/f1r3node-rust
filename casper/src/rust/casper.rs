@@ -11,7 +11,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
     BlockDagKeyValueStorage, DeployId, KeyValueDagRepresentation,
 };
 use block_storage::rust::deploy::key_value_deploy_storage::{
-    DeployPoolLimits, KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
+    DeployPoolLimits, KeyValueDeployStorage, KeyValueRejectedDeployBuffer, MempoolEviction,
 };
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::signatures::signed::Signed;
@@ -56,6 +56,7 @@ pub enum DeployError {
     UnknownSignatureAlgorithm(String),
     SignatureVerificationFailed,
     DuplicateDeploy(DeployId),
+    Evicted,
     /// Another deploy, named by its sig, already has this deploy's name seed.
     SeedReuse(DeployId),
     InvalidFreshness,
@@ -117,6 +118,7 @@ impl Display for DeployError {
             DeployError::DuplicateDeploy(deploy_id) => {
                 write!(f, "Deploy already known: {}", hex::encode(deploy_id))
             }
+            DeployError::Evicted => write!(f, "deploy_evicted: an operator removed this signed deploy from the local mempool"),
             DeployError::SeedReuse(holder) => write!(
                 f,
                 "seed_reuse: deploy {} has the same deployer, timestamp and valid-after block, \
@@ -143,6 +145,20 @@ impl Display for DeployError {
 #[async_trait]
 pub trait Casper {
     async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError>;
+
+    /// Snapshot for validating a received block. Prepares only what the
+    /// validator reads: the DAG, the LFB, the chain id, and the shard
+    /// conf. Skips the proposer-side fork choice, parent selection,
+    /// on-chain bonds fetch, and deploy-scope walk that `get_snapshot`
+    /// runs for `block_creator`. An unavailable local proposal candidate
+    /// must not prevent an incoming block's validation setup, so that
+    /// work does not belong on the receiving path.
+    ///
+    /// Defaulted to `get_snapshot` so effect mocks and tests built on
+    /// the trait keep working; `MultiParentCasperImpl` overrides.
+    async fn get_validation_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
+        self.get_snapshot().await
+    }
 
     /// Ask peers for one named block, honoring `BlockNotHeld`'s contract
     /// ("naming the missing block lets the caller fetch it and retry").
@@ -189,6 +205,7 @@ pub trait Casper {
     fn deploy(
         &self,
         deploy: Signed<DeployData>,
+        owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError>;
 
     async fn estimator(
@@ -271,6 +288,12 @@ pub trait MultiParentCasper: Casper + Send + Sync {
     fn rejected_deploy_buffer_contains_sig(&self, _sig: &[u8]) -> Result<bool, CasperError> {
         Ok(false)
     }
+
+    fn evict_pending_deploy(
+        &self,
+        sig: &[u8],
+        owner: Option<[u8; 32]>,
+    ) -> Result<MempoolEviction, CasperError>;
 
     fn runtime_manager(&self) -> Arc<RuntimeManager>;
 
@@ -974,6 +997,7 @@ pub mod test_helpers {
         fn deploy(
             &self,
             _deploy: Signed<DeployData>,
+            _owner: Option<[u8; 32]>,
         ) -> Result<Either<DeployError, DeployId>, CasperError> {
             Ok(Either::Right(DeployId::default()))
         }
@@ -1059,6 +1083,14 @@ pub mod test_helpers {
 
         async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> {
             Ok(self.pending_deploy_count > 0)
+        }
+
+        fn evict_pending_deploy(
+            &self,
+            _sig: &[u8],
+            _owner: Option<[u8; 32]>,
+        ) -> Result<MempoolEviction, CasperError> {
+            Ok(MempoolEviction::NotFound)
         }
     }
 }

@@ -502,6 +502,10 @@ fn settle_blocking(
                 );
             }
         }
+        let expired_through = lfb_height.saturating_sub(ctx.shard_conf.deploy_lifespan);
+        if let Err(error) = ctx.deploy_storage.prune_local_evictions(expired_through) {
+            tracing::warn!(%error, "Local deploy eviction marker cleanup failed");
+        }
         Some(prune_started.elapsed().as_millis())
     } else {
         None

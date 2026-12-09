@@ -42,7 +42,7 @@ async fn integration_t_valid_no_record() {
         construct_deploy::basic_deploy_data(0, None, Some(shard_id.clone())).expect("deploy_data");
     nodes[0]
         .casper
-        .deploy(deploy_data)
+        .deploy(deploy_data, None)
         .expect("deploy should succeed");
     let signed_block = nodes[0]
         .create_block_unsafe(&[])

@@ -153,3 +153,33 @@ fn id_sorting_is_numeric_for_numeric_ids_and_lexicographic_otherwise() {
     let named = id_sorted(["node-b", "node-a"].map(String::from).into_iter());
     assert_eq!(named, ["node-a", "node-b"]);
 }
+
+fn heat_svg(root_width: &str, background_width: &str) -> String {
+    format!(
+        "<svg width=\"{root_width}\" height=\"400\" viewBox=\"0 0 {root_width} 400\">\
+         <rect x=\"0.000\" y=\"0.000\" width=\"{background_width}\" height=\"400.000\" fill=\"white\" />\n\
+         <rect x=\"100.000\" y=\"40.000\" width=\"50.000\" height=\"80.000\" {HEAT_CELL_STROKE} />\n\
+         </svg>"
+    )
+}
+
+#[test]
+fn heat_width_trim_follows_the_number_format_of_the_svg() {
+    let trimmed = trim_heat_width(&heat_svg("2710.000", "2710.000"));
+
+    assert!(
+        trimmed.starts_with("<svg width=\"174\" height=\"400\" viewBox=\"0 0 174 400\">"),
+        "{trimmed}"
+    );
+    assert!(
+        trimmed.contains("<rect x=\"0.000\" y=\"0.000\" width=\"174\""),
+        "{trimmed}"
+    );
+}
+
+#[test]
+fn heat_width_trim_leaves_the_svg_unchanged_when_the_background_does_not_match() {
+    let svg = heat_svg("2710", "999.000");
+
+    assert_eq!(trim_heat_width(&svg), svg);
+}

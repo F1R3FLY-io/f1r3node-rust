@@ -27,15 +27,20 @@ pub struct BlockIndex {
     pub deploy_chains: Vec<DeployChainIndex>,
 }
 
+/// Issue #1304: `get_history_reader` is fallible when the retention sweep
+/// has already deleted the pre-state. Returning the error here (instead of
+/// `unwrap`) lets validation classify it as `AwaitingState` through
+/// `BlockError::from_validation_error`, so the ingest tracker defers the
+/// block instead of counting a panicked attempt for up to an hour.
 pub fn create_event_log_index(
     events: &[Event],
     history_repository: RhoHistoryRepository,
     pre_state_hash: &Blake2b256Hash,
     mergeable_chs: NumberChannelsDiff,
-) -> EventLogIndex {
+) -> Result<EventLogIndex, CasperError> {
     let pre_state_reader = history_repository
         .get_history_reader(pre_state_hash)
-        .unwrap();
+        .map_err(CasperError::HistoryError)?;
 
     let produce_exists_in_pre_state = |p: &Produce| {
         pre_state_reader
@@ -49,7 +54,7 @@ pub fn create_event_log_index(
             .is_ok_and(|joins| joins.iter().any(|j| j.len() > 1))
     };
 
-    EventLogIndex::new(
+    Ok(EventLogIndex::new(
         events
             .iter()
             .map(event_converter::to_rspace_event)
@@ -57,7 +62,7 @@ pub fn create_event_log_index(
         produce_exists_in_pre_state,
         produce_touches_pre_state_join,
         mergeable_chs,
-    )
+    ))
 }
 
 /// `merging_logic::depends`, plus a link through a number cell the block's
@@ -140,7 +145,7 @@ pub fn new(
                 history_repository.clone(),
                 pre_state_hash,
                 merge_chs.clone(),
-            );
+            )?;
 
             let deploy_index = DeployIndex {
                 deploy_id: deploy.deploy.sig.clone(),
@@ -183,7 +188,7 @@ pub fn new(
                     history_repository.clone(),
                     pre_state_hash,
                     merge_chs.clone(),
-                );
+                )?;
 
                 let deploy_index = DeployIndex {
                     deploy_id: sig,

@@ -594,7 +594,7 @@ async fn a_deploy_failing_the_checkpoint_on_its_own_is_quarantined() {
         .expect("twin in the pool");
     nodes[0]
         .casper
-        .deploy(unrelated.clone())
+        .deploy(unrelated.clone(), None)
         .expect("admit the unrelated deploy");
     let mut snapshot = nodes[0].casper.get_snapshot().await.expect("snapshot");
     snapshot.seeds_in_scope = Arc::new(DashMap::new());

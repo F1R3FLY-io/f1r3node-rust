@@ -1655,6 +1655,7 @@ dependencies = [
  "metrics-exporter-prometheus",
  "models",
  "prost 0.14.4",
+ "rand 0.9.5",
  "reqwest",
  "serde",
  "serde_json",

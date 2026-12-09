@@ -538,6 +538,58 @@ fn heatmap_columns_are_at_least_as_wide_as_their_cell_text() {
     }
 }
 
+fn heatmap_plot_left(svg: &str) -> f64 {
+    svg.split("<rect")
+        .skip(1)
+        .filter_map(|rest| {
+            let (tag, after) = rest.split_once('>')?;
+            after.strip_prefix("<title>")?;
+            attr(tag, "x")?.parse::<f64>().ok()
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn heatmap_plot_starts_at_the_same_place_for_a_short_and_a_long_history() {
+    let short = heatmap_plot_left(&heatmap_svg(&TestDir::new("heatmap-left-short"), 3));
+    let long = heatmap_plot_left(&heatmap_svg(&TestDir::new("heatmap-left-long"), 90));
+
+    assert!(
+        short.is_finite() && long.is_finite(),
+        "the heatmap should have cells"
+    );
+    assert!(
+        (long - short).abs() <= 1.0,
+        "the plot starts at x={short:.1} for 3 dates and at x={long:.1} for 90 dates"
+    );
+}
+
+#[test]
+fn heatmap_ends_a_side_margin_after_its_last_column() {
+    for days in [3, 90] {
+        let svg = heatmap_svg(&TestDir::new(&format!("heatmap-right-{days}")), days);
+        let width: f64 = attr(svg.split_once('>').expect("svg tag").0, "width")
+            .and_then(|w| w.parse().ok())
+            .expect("svg width");
+        let last = svg
+            .split("<rect")
+            .skip(1)
+            .filter_map(|rest| {
+                let (tag, after) = rest.split_once('>')?;
+                after.strip_prefix("<title>")?;
+                let x: f64 = attr(tag, "x")?.parse().ok()?;
+                let w: f64 = attr(tag, "width")?.parse().ok()?;
+                Some(x + w)
+            })
+            .fold(0.0, f64::max);
+        let gap = width - last;
+        assert!(
+            (0.0..=25.0).contains(&gap),
+            "{days} dates: the svg is {width:.1} px wide and the last column ends at {last:.1}"
+        );
+    }
+}
+
 #[test]
 fn heatmap_cells_give_their_full_date_and_run_id_on_hover() {
     let test_dir = TestDir::new("heatmap-hover");

@@ -1456,7 +1456,7 @@ async fn multi_parent_casper_should_estimate_parent_properly() {
         node: &mut TestNode,
         dd: Signed<DeployData>,
     ) -> Result<Either<DeployError, DeployId>, CasperError> {
-        node.casper.deploy(dd)
+        node.casper.deploy(dd, None)
     }
 
     async fn create(node: &mut TestNode) -> Result<BlockMessage, CasperError> {
@@ -1579,7 +1579,7 @@ async fn multi_parent_casper_should_succeed_at_slashing() {
     let signed_block = {
         nodes[0]
             .casper
-            .deploy(deploy_data)
+            .deploy(deploy_data, None)
             .expect("Deploy should succeed");
         nodes[0].create_block_unsafe(&[]).await.unwrap()
     };
@@ -1598,7 +1598,7 @@ async fn multi_parent_casper_should_succeed_at_slashing() {
         construct_deploy::basic_deploy_data(1, None, Some(ctx.shard_id.clone())).unwrap();
     nodes[1]
         .casper
-        .deploy(deploy_data2)
+        .deploy(deploy_data2, None)
         .expect("Second deploy should succeed");
     let signed_block2 = nodes[1].create_block_unsafe(&[]).await.unwrap();
 
@@ -1633,7 +1633,7 @@ async fn multi_parent_casper_should_succeed_at_slashing() {
         construct_deploy::basic_deploy_data(2, None, Some(ctx.shard_id.clone())).unwrap();
     nodes[2]
         .casper
-        .deploy(deploy_data3)
+        .deploy(deploy_data3, None)
         .expect("Third deploy should succeed");
     let signed_block3 = nodes[2].create_block_unsafe(&[]).await.unwrap();
     let signed_block3_post_state = proto_util::post_state_hash(&signed_block3);

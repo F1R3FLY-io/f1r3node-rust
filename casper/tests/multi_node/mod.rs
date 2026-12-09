@@ -7,6 +7,7 @@
 
 mod bridge_contract_concurrent_merge;
 mod integer_channel_resend_merge;
+mod mempool_eviction;
 mod registry_key_merge;
 mod search_charge_merge;
 mod foreign_genesis_rejection;
