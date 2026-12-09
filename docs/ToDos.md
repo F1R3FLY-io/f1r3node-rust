@@ -5236,7 +5236,18 @@ tasks:
       - "Tests show the zero series on a clean node and an increase after an A-LIN event."
   - id: TASK-032-2
     title: "Implement the replay_pressure campaign profile and its run adapter"
-    status: pending
+    status: complete
+    completed_at: 2026-12-09
+    commit: a26b74e9e5
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-09T16:30:00Z
+    decision: "2026-12-09: the user chose the design scope with a check script: no TLA+ model and no workflow file. The work stays on this branch."
+    notes:
+      - "Files: scripts/casper-soak/src/profiles/replay_pressure.rs, scripts/casper-soak/src/bin/casper-replay-pressure.rs, scripts/casper-soak/tests/replay_pressure.rs, and scripts/casper-soak/check-replay-pressure.sh."
+      - "The required nodes are the four validators and the readonly node. Identity capture covers all six nodes."
+      - "A ramp step is valid when the submitter stays at its target rate. A valid step without pressure is sustained."
+      - "The plan must match the ratified pins: suite 54f89b68, rates 1 to 8 with 600-second steps, the 10/60/10-minute fixed phases, 900-second scaling steps, and the topology. Other values are invalid input."
+      - "The adapter writes a complete conf/rust.conf. The candidate file changes only casper.genesis-block-data.protocol-version from 1 to 7. The suite reads conf/rust.conf from its checkout, so each role needs its own suite checkout."
     acceptance:
       - "scripts/casper-soak/src/profiles/replay_pressure.rs implements identity, prepare, generate, collect, and classify."
       - "The run adapter supplies the candidate protocol-version = 7 overlay and the binary paths to the pinned suite."
@@ -5245,13 +5256,25 @@ tasks:
       - "A missing sample is unknown and never a zero or a passing value."
   - id: TASK-032-3
     title: "Add the profile claim and its CbC evidence"
-    status: pending
+    status: complete
+    completed_at: 2026-12-09
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-09T18:00:00Z
+    decision: "2026-12-09: the user chose a standalone claim. CLAIM-CASPER-SOAK-009 is not registered in verification-plan.jsonc, so CLAIM-CASPER-SOAK-001 stays unchanged."
+    notes:
+      - "Claim: docs/claims/casper-soak-replay-pressure.md. Review report: docs/casper/cbc-evidence/runs/casper-replay-pressure-20261209-01/report.json."
+      - "The refutation tier is controlled-fixtures-pass. The claim has no TLA+ model."
+      - "Review package casper-replay-pressure-20261209-01 at 49ef335c69. jltatbeach accepted it in PR #1201 review 6265291926. The acceptance package casper-replay-pressure-acceptance-20261209-01 and the four discharged ledgers carry the new claim digest."
     acceptance:
       - "A new claim under docs/claims/ uses the existing harness contract."
       - "The profile source is cbc=mandatory and has current verification records."
   - id: TASK-032-5
     title: "Log one baseline sample for each merge computation"
-    status: pending
+    status: complete
+    completed_at: 2026-12-02
+    notes:
+      - "PR #1236 merged into dev as 97bd8eb454 on 2026-12-02. The commit is on master and ca-canary. This status was recorded on 2026-12-09."
+      - "The line logs the stage times in seconds (branches_seconds, conflicts_map_seconds, rejection_options_seconds) and the block count as scope_blocks. The TASK-032-4 record producer converts the times to the nanosecond fields of the profile and maps scope_blocks to block_count."
     branch: feat/merge-sample-line
     pr_base_branch: dev
     pull_request: 1236
@@ -5263,6 +5286,9 @@ tasks:
     title: "Run the issue #1213 comparison and post the scaling verdict"
     status: pending
     blocked_by: [TASK-032-1, TASK-032-2, TASK-032-5]
+    notes:
+      - "2026-12-09: the runner needs the system-integration CAPACITY_EVIDENCE_DIR hook (INBOX request in system-integration docs/ToDos.md), then a suite repin."
+      - "2026-12-09: proposed design Amendment 3 runs each stage on its own shard. The profile checks ceremony, identity, and smoke for each session. The amendment needs ratification on PR #1201, and CLAIM-CASPER-SOAK-009 needs a new review package and acceptance."
     acceptance:
       - "The candidate pin contains PRs #1118 and #1234 on ca-canary. The stock master baseline pin contains PR #1236 after promotion."
       - "The run plan pins the candidate, the master baseline, the shared rate, and the durations before the paired runs."
