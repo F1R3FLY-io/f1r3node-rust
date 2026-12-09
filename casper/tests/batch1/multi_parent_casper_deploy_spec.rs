@@ -80,7 +80,7 @@ async fn direct_deploy_refuses_a_term_the_parser_panics_on_without_persisting_it
     let signature = deploy.sig.clone();
 
     assert!(matches!(
-        node.casper.deploy(deploy).unwrap(),
+        node.casper.deploy(deploy, None).unwrap(),
         Either::Left(DeployError::ParsingError(_))
     ));
     assert!(!node.deploy_storage.contains_sig(&signature).unwrap());
