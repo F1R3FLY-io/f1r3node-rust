@@ -501,11 +501,10 @@ impl GrpcTransportClient {
                         channels_map.remove(peer);
                     }
                 }
-                self.clear_dns_failure(peer).await;
-                // The unreachable mark survives channel teardown: the next
-                // connect is likely to fail the same way (operator-stopped
-                // peer, down host), and keeping the mark keeps that failure
-                // at DEBUG. A successful (re)connect clears the mark.
+                // The unreachable and DNS marks survive channel teardown: the
+                // next connect is likely to fail the same way (operator-stopped
+                // peer, down host), and keeping the marks keeps that failure
+                // at DEBUG. A successful resolve or (re)connect clears them.
 
                 // Retry by continuing the loop
                 continue;
@@ -821,12 +820,11 @@ impl TransportLayer for GrpcTransportClient {
 
     /// Disconnect from a peer, shutting down any gRPC channels
     async fn disconnect(&self, peer: &PeerNode) -> Result<(), CommError> {
-        self.clear_dns_failure(peer).await;
-        // Do NOT clear the unreachable mark here. `clear_connections`
+        // Do NOT clear the unreachable or DNS mark here. `clear_connections`
         // disconnects a peer after its heartbeat streak evicts it, and
         // `find_and_connect` immediately dials it again. Clearing the mark
         // would turn every eviction cycle into a fresh WARN for the same
-        // outage. A successful (re)connect clears the mark instead.
+        // outage. A successful resolve or (re)connect clears it instead.
         let mut channels_map = self.channels_map.lock().await;
         if let Some(channel_cell) = channels_map.remove(peer) {
             tracing::info!("Shutting down gRPC channel to peer {}", peer.to_address());
@@ -1059,6 +1057,18 @@ mod tests {
         assert!(
             !c.mark_unreachable_peer(&p).await,
             "disconnect must not clear the unreachable mark"
+        );
+    }
+
+    #[tokio::test]
+    async fn disconnect_does_not_clear_the_dns_mark() {
+        let c = client(Duration::from_secs(5));
+        let p = peer("unresolvable");
+        assert!(c.mark_dns_failure(&p).await);
+        c.disconnect(&p).await.unwrap();
+        assert!(
+            !c.mark_dns_failure(&p).await,
+            "disconnect must not clear the DNS mark"
         );
     }
 
