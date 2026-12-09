@@ -91,11 +91,6 @@ impl CostManager {
             Some(record) => rev_stack::seal::meter().is_some_and(|meter| meter.gates(record)),
             None => false,
         };
-        let surface = match &record {
-            Some(record) if !gated => Some(comm_ledger::Surface::of(record)),
-            _ => None,
-        };
-
         let exhausted = {
             let mut current_cost = timed_lock(Site::CostState, &self.state).map_err(|_| {
                 InterpreterError::SetupError("Failed to lock cost state".to_string())
@@ -125,7 +120,7 @@ impl CostManager {
             return self.charge_gated(&record, amount, 0);
         };
 
-        self.comms.on_work(surface, amount.value);
+        self.comms.on_work_of(record.as_ref(), amount.value);
         self.push_log(amount);
 
         if exhausted {
@@ -154,8 +149,7 @@ impl CostManager {
                 if amount.value > 0 && !membrane::is_settling() {
                     membrane::count_unbounded();
                 }
-                self.comms
-                    .on_work(Some(comm_ledger::Surface::of(record)), amount.value);
+                self.comms.on_work_of(Some(record), amount.value);
             }
         }
         self.push_log(amount);

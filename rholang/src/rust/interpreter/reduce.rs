@@ -1790,19 +1790,22 @@ impl DebruijnInterpreter {
         &self,
         body: &ParWithRandom,
     ) -> Result<Option<models::rhoapi::SealRecordProto>, InterpreterError> {
-        let Some(mut stored) = self.stored_seal() else {
+        if !self.seals_recorded() {
+            return Ok(None);
+        }
+        let Some(record) = seal::current() else {
             return Ok(None);
         };
+        let mut stored = record.to_proto();
         let Some(term_seal) = elaborated_continuation(body.body.as_ref()) else {
             return Ok(Some(stored));
         };
-        let Some(origin) = stored.origin.as_mut() else {
-            return Ok(Some(stored));
-        };
-        if seal::origin_digest(origin) != term_seal.origin {
+        if record.origin_digest() != term_seal.origin.as_slice() {
             return Ok(Some(stored));
         }
-        origin.phlo_limit = term_seal.phlo_limit;
+        if let Some(origin) = stored.origin.as_mut() {
+            origin.phlo_limit = term_seal.phlo_limit;
+        }
         Ok(Some(stored))
     }
 
@@ -1841,7 +1844,7 @@ impl DebruijnInterpreter {
         refused: &(dyn Fn(String) -> InterpreterError + Sync),
     ) -> Result<Vec<WalletOwner>, InterpreterError> {
         if let Some(record) = seal::current() {
-            return Ok(record.origin.signers);
+            return Ok(record.origin.signers.clone());
         }
         if self.seals_recorded() {
             return Err(refused("the code runs outside every seal".to_string()));
@@ -1859,7 +1862,7 @@ impl DebruijnInterpreter {
         refused: &(dyn Fn(String) -> InterpreterError + Sync),
     ) -> Result<WalletOwner, InterpreterError> {
         if let Some(record) = seal::current() {
-            return Ok(record.owner);
+            return Ok(record.owner.clone());
         }
         if self.seals_recorded() {
             return Err(refused(
@@ -2071,7 +2074,9 @@ impl DebruijnInterpreter {
             return Err(refused("a term from a deployment runs outside every seal"));
         }
         let own_seal = match (seal::current(), term_seal) {
-            (Some(record), Some(term_seal)) if term_seal.origin == record.origin.digest() => {
+            (Some(record), Some(term_seal))
+                if term_seal.origin.as_slice() == record.origin_digest() =>
+            {
                 Some(term_seal)
             }
             _ => None,
@@ -2081,6 +2086,19 @@ impl DebruijnInterpreter {
                 "it names a signer by index outside the origin that wrote it",
             ));
         }
+        // A signature that names only signers by index is closed: what it
+        // enters depends on the running record and the term's seal alone, so
+        // the check is made once per run and its result reused.
+        let closed = match (&own_seal, seal::current()) {
+            (Some(term_seal), Some(record)) => signers_only(&signature)
+                .map(|signers| (record, signers, term_seal.kind, term_seal.phlo_limit)),
+            _ => None,
+        };
+        if let Some((record, signers, kind, phlo_limit)) = &closed {
+            if let Some(entered) = seal::entered(record, signers, *kind, *phlo_limit) {
+                return seal::within(Some(entered), self.eval(body, env, rand)).await;
+            }
+        }
         let (owner, kind) = self
             .check_region_signature(signature, Some(&body), env)
             .await?;
@@ -2089,6 +2107,9 @@ impl DebruijnInterpreter {
                 let kind = SealKind::from_tag(term_seal.kind)
                     .ok_or_else(|| refused("it names no kind"))?;
                 let entered = record.enter(owner, kind).with_limit(term_seal.phlo_limit);
+                if let Some((from, signers, kind, phlo_limit)) = &closed {
+                    seal::remember_entered(from, signers, *kind, *phlo_limit, &entered);
+                }
                 seal::within(Some(entered), self.eval(body, env, rand)).await
             }
             (Some(record), None) => {
@@ -8695,10 +8716,36 @@ fn solely_term(body: &Par) -> Option<&CostSignedTerm> {
     Some(term)
 }
 
+/// The signer indices of a signature that names nothing else, as a key.
+fn signers_only(signature: &CostSignature) -> Option<Vec<u8>> {
+    use models::rhoapi::cost_signature::Value;
+    fn write(signature: &CostSignature, key: &mut Vec<u8>) -> Option<()> {
+        match signature.value.as_ref()? {
+            Value::Signer(index) => {
+                key.push(0);
+                key.extend(index.to_le_bytes());
+                Some(())
+            }
+            Value::Compound(compound) => {
+                key.push(1);
+                key.extend((compound.elements.len() as u32).to_le_bytes());
+                compound
+                    .elements
+                    .iter()
+                    .try_for_each(|element| write(element, key))
+            }
+            _ => None,
+        }
+    }
+    let mut key = Vec::new();
+    write(signature, &mut key)?;
+    Some(key)
+}
+
 pub(crate) fn own_seal_owner(body: Option<&Par>, record: &SealRecord) -> Option<WalletOwner> {
     let term = solely_term(body?)?;
     let seal = term.seal.as_ref()?;
-    if seal.kind == 3 || seal.origin != record.origin.digest() {
+    if seal.kind == 3 || seal.origin.as_slice() != record.origin_digest() {
         return None;
     }
     if term.body.as_ref().is_some_and(is_stack_body) {

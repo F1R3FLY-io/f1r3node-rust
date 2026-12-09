@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::comm_ledger::{CommLedger, Surface};
+use super::comm_ledger::CommLedger;
 use super::costs::comm_event_storage_cost;
 use super::rev_stack::seal::{purse_of, SealRecord};
 use super::rev_stack::{RevAmount, WalletOwner};
@@ -130,7 +130,7 @@ pub type Deferred = Pin<Box<dyn Future<Output = Result<(), InterpreterError>> + 
 struct FiringState {
     cost: i64,
     exhausted: bool,
-    work: Vec<(Surface, i64)>,
+    work: Vec<(SealRecord, i64)>,
     ops: Vec<Deferred>,
 }
 
@@ -196,7 +196,7 @@ impl Firing {
             state.ops.clear();
             return Err(InterpreterError::FiringExhausted);
         }
-        state.work.push((Surface::of(record), phlo));
+        state.work.push((record.clone(), phlo));
         Ok(())
     }
 
@@ -213,11 +213,11 @@ impl Firing {
     pub fn finish(&self, ledger: &CommLedger) -> Finished {
         let state = std::mem::take(&mut *self.state.lock().expect("firing lock"));
         if state.exhausted {
-            ledger.on_work(Some(Surface::of(&self.bound)), self.limit);
+            ledger.on_work_of(Some(&self.bound), self.limit);
             return Finished::Exhausted;
         }
-        for (surface, phlo) in state.work {
-            ledger.on_work(Some(surface), phlo);
+        for (record, phlo) in state.work {
+            ledger.on_work_of(Some(&record), phlo);
         }
         Finished::Within(state.ops)
     }
@@ -272,6 +272,7 @@ pub(crate) fn count_unbounded() { UNBOUNDED.fetch_add(1, Ordering::Relaxed); }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rust::interpreter::accounting::comm_ledger::Surface;
     use crate::rust::interpreter::accounting::rev_stack::seal::{Origin, SealKind};
 
     struct Fixed(Vec<(WalletOwner, RevAmount)>);
@@ -293,16 +294,12 @@ mod tests {
     fn owner(n: u8) -> WalletOwner { WalletOwner::Unforgeable(vec![n; 32]) }
 
     fn record(n: u8, price: u64, limit: u64) -> SealRecord {
-        SealRecord {
-            owner: owner(n),
-            kind: SealKind::Process,
-            origin: Origin {
-                envelope: vec![n],
-                signers: vec![owner(n)],
-                phlo_price: price,
-                phlo_limit: limit,
-            },
-        }
+        SealRecord::new(owner(n), SealKind::Process, Origin {
+            envelope: vec![n],
+            signers: vec![owner(n)],
+            phlo_price: price,
+            phlo_limit: limit,
+        })
     }
 
     fn follow(channels: i64) -> u64 { (1 + comm_event_storage_cost(channels).value) as u64 }
