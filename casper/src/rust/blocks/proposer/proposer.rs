@@ -371,18 +371,11 @@ where
         casper: Arc<dyn Casper + Send + Sync + 'static>,
         empty_blocks: EmptyBlocks,
     ) -> Result<(ProposeResult, Option<BlockMessage>), CasperError> {
-        if let Some(reason) = self.readiness(casper_snapshot, &casper).await? {
-            return Ok((
-                ProposeResult::failure(ProposeFailure::CheckConstraintsFailure(
-                    CheckProposeConstraintsFailure::NotReady(reason),
-                )),
-                None,
-            ));
-        }
-
         // check if node is allowed to propose a block
         let step_start = std::time::Instant::now();
-        let constraint_check = self.check_propose_constraints(casper_snapshot).await?;
+        let constraint_check = self
+            .check_propose_constraints(casper_snapshot, &casper)
+            .await?;
         let constraints_ms = step_start.elapsed().as_millis();
 
         // The height constraint must not gate the recovery lane it exists to
@@ -524,9 +517,13 @@ where
     }
 
     // Check if proposer can issue a block
+    /// Why this node may not propose from `casper_snapshot`: not bonded, the
+    /// lasting reason, before any readiness hold, which only says when a
+    /// bonded node may sign; then the stake and height constraints.
     pub async fn check_propose_constraints(
         &mut self,
         casper_snapshot: &CasperSnapshot,
+        casper: &Arc<dyn Casper + Send + Sync + 'static>,
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
         match self
             .active_validator_checker
@@ -536,6 +533,11 @@ where
                 Ok(CheckProposeConstraintsResult::not_bonded())
             }
             _ => {
+                if let Some(reason) = self.readiness(casper_snapshot, casper).await? {
+                    return Ok(CheckProposeConstraintsResult::Failure(
+                        CheckProposeConstraintsFailure::NotReady(reason),
+                    ));
+                }
                 // Run both async checks in parallel
                 let (stake_result, height_result) = tokio::join!(
                     self.stake_checker.check_enough_base_stake(casper_snapshot),
