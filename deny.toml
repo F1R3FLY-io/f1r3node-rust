@@ -20,6 +20,9 @@ ignore = [
   { id = "RUSTSEC-2026-0173", reason = "The optional chroma feature uses unmaintained proc-macro-error2 through validator_derive." },
   { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 is unmaintained. comm, rspace_plus_plus and supply-chain use it directly, and x509-certificate and metrics-exporter-influx depend on it, so it stays in the graph until those move. Migrate the direct uses to jiff or time." },
   { id = "RUSTSEC-2026-0542", reason = "humantime 2.4.0 is marked unmaintained as a wrapper of chrono, but this version has no dependencies. casper and node use only parse_duration for configuration values. Replace the two parse_duration call sites." },
+  { crate = "serde@1.0.229", reason = "serde 1.0.229 was yanked upstream. Bumping forward changes the casper-soak harness dependency closure digest, which requires a formal soak-cleanup acceptance refresh. Track the bump in a separate maintainer PR." },
+  { crate = "serde_core@1.0.229", reason = "serde_core 1.0.229 was yanked upstream. See the serde@1.0.229 note." },
+  { crate = "serde_derive@1.0.229", reason = "serde_derive 1.0.229 was yanked upstream. See the serde@1.0.229 note." },
 ]
 
 [licenses]

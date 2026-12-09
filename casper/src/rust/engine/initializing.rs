@@ -62,6 +62,8 @@ const FLOOR_CACHE_CHANNEL_CAPACITY: usize = 4;
 
 const BLOCK_PRUNED_CHANNEL_CAPACITY: usize = 256;
 
+const APPROVED_BLOCK_RETRY_INTERVAL: Duration = Duration::from_secs(10);
+
 /// The minimum local height at which the startup horizon probe is still
 /// within peers' retained window. The probe resumes from stored state only
 /// when the node's latest block clears every window a peer enforces.
@@ -147,6 +149,8 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     start_requester: Arc<Mutex<bool>>,
     init_started_at: Arc<Mutex<Option<Instant>>>,
     no_approved_block_retries: Arc<Mutex<u64>>,
+    approved_block_retry_spawned: Arc<std::sync::atomic::AtomicBool>,
+    approved_block_retry_cancelled: Arc<std::sync::atomic::AtomicBool>,
     /// Restore attempts that got an approved block and failed to use it. Kept
     /// apart from `no_approved_block_retries`, which counts waiting for a peer
     /// to have an answer at all: these are bounded, that one is not.
@@ -434,6 +438,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             start_requester: Arc::new(Mutex::new(true)),
             init_started_at: Arc::new(Mutex::new(None)),
             no_approved_block_retries: Arc::new(Mutex::new(0)),
+            approved_block_retry_spawned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            approved_block_retry_cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             restore_retries: Arc::new(Mutex::new(RestoreRetries::default())),
             event_publisher,
             engine_cell,
@@ -460,6 +466,49 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         state
     }
 
+    fn spawn_approved_block_retry(&self)
+    where T: 'static {
+        use std::sync::atomic::Ordering;
+        if self
+            .approved_block_retry_spawned
+            .swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        let transport = self.transport_layer.clone();
+        let rp_conf = self.rp_conf_ask.clone();
+        let trim_state = self.trim_state;
+        let start_requester = self.start_requester.clone();
+        let cancelled = self.approved_block_retry_cancelled.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(APPROVED_BLOCK_RETRY_INTERVAL).await;
+                if cancelled.load(Ordering::Acquire) {
+                    return;
+                }
+                let waiting = match start_requester.lock() {
+                    Ok(guard) => *guard,
+                    Err(_) => return,
+                };
+                if !waiting {
+                    continue;
+                }
+                tracing::info!(
+                    "Re-sending ApprovedBlockRequest: still waiting for a valid approved block"
+                );
+                if let Err(err) = transport
+                    .request_approved_block(&rp_conf, Some(trim_state))
+                    .await
+                {
+                    tracing::warn!(
+                        error = %err,
+                        "ApprovedBlockRequest retry failed; will try again on the next tick"
+                    );
+                }
+            }
+        });
+    }
+
     fn update_init_queue_metrics(&self) {
         metrics::gauge!(
             INIT_BLOCK_MESSAGE_QUEUE_PENDING_METRIC,
@@ -471,6 +520,13 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             "source" => CASPER_METRICS_SOURCE
         )
         .set(self.tuple_space_queue_pending.load(Ordering::Relaxed) as f64);
+    }
+}
+
+impl<T: TransportLayer + Send + Sync + Clone> Drop for Initializing<T> {
+    fn drop(&mut self) {
+        self.approved_block_retry_cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -495,10 +551,13 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Initializing<
         // the ApprovedBlock was broadcast while this node was still in GenesisValidator state
         // (verifying the UnapprovedBlock). Without this, the node could get stuck forever
         // waiting for an ApprovedBlock that was already sent and dropped.
-        self.transport_layer
+        let first_send = self
+            .transport_layer
             .request_approved_block(&self.rp_conf_ask, Some(self.trim_state))
             .await
-            .map_err(CasperError::CommError)
+            .map_err(CasperError::CommError);
+        self.spawn_approved_block_retry();
+        first_send
     }
 
     async fn handle(&self, peer: PeerNode, msg: CasperMessage) -> Result<(), CasperError> {
@@ -2033,6 +2092,9 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             self.state_items_tx.clone(),
         )
         .await?;
+
+        self.approved_block_retry_cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
 
         if let Some(started_at) = *self.init_started_at.lock().map_err(|_| {
             CasperError::RuntimeError("Failed to acquire init_started_at lock".to_string())
