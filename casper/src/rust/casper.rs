@@ -11,7 +11,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
     BlockDagKeyValueStorage, DeployId, KeyValueDagRepresentation,
 };
 use block_storage::rust::deploy::key_value_deploy_storage::{
-    DeployPoolLimits, KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
+    DeployPoolLimits, KeyValueDeployStorage, KeyValueRejectedDeployBuffer, MempoolEviction,
 };
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::signatures::signed::Signed;
@@ -56,6 +56,7 @@ pub enum DeployError {
     UnknownSignatureAlgorithm(String),
     SignatureVerificationFailed,
     DuplicateDeploy(DeployId),
+    Evicted,
     /// Another deploy, named by its sig, already has this deploy's name seed.
     SeedReuse(DeployId),
     InvalidFreshness,
@@ -117,6 +118,7 @@ impl Display for DeployError {
             DeployError::DuplicateDeploy(deploy_id) => {
                 write!(f, "Deploy already known: {}", hex::encode(deploy_id))
             }
+            DeployError::Evicted => write!(f, "deploy_evicted: an operator removed this signed deploy from the local mempool"),
             DeployError::SeedReuse(holder) => write!(
                 f,
                 "seed_reuse: deploy {} has the same deployer, timestamp and valid-after block, \
@@ -163,6 +165,10 @@ pub trait Casper {
         root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
     ) -> Result<bool, CasperError>;
 
+    /// The highest height each validator has signed on a block this node
+    /// received, whether or not the node has processed it.
+    fn signed_heights(&self) -> Vec<(Validator, i64)>;
+
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError>;
 
     /// Current effective anchor height: blocks at or below this height are
@@ -190,6 +196,7 @@ pub trait Casper {
     fn deploy(
         &self,
         deploy: Signed<DeployData>,
+        owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError>;
 
     async fn estimator(
@@ -268,6 +275,12 @@ pub trait MultiParentCasper: Casper + Send + Sync {
     fn rejected_deploy_buffer_contains_sig(&self, _sig: &[u8]) -> Result<bool, CasperError> {
         Ok(false)
     }
+
+    fn evict_pending_deploy(
+        &self,
+        sig: &[u8],
+        owner: Option<[u8; 32]>,
+    ) -> Result<MempoolEviction, CasperError>;
 
     fn runtime_manager(&self) -> Arc<RuntimeManager>;
 
@@ -975,6 +988,8 @@ pub mod test_helpers {
             Ok(false)
         }
 
+        fn signed_heights(&self) -> Vec<(Validator, i64)> { Vec::new() }
+
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
             Err(CasperError::RuntimeError(
                 "get_approved_block not implemented for TestCasperWithSnapshot".to_string(),
@@ -984,6 +999,7 @@ pub mod test_helpers {
         fn deploy(
             &self,
             _deploy: Signed<DeployData>,
+            _owner: Option<[u8; 32]>,
         ) -> Result<Either<DeployError, DeployId>, CasperError> {
             Ok(Either::Right(DeployId::default()))
         }
@@ -1068,6 +1084,14 @@ pub mod test_helpers {
 
         async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> {
             Ok(self.pending_deploy_count > 0)
+        }
+
+        fn evict_pending_deploy(
+            &self,
+            _sig: &[u8],
+            _owner: Option<[u8; 32]>,
+        ) -> Result<MempoolEviction, CasperError> {
+            Ok(MempoolEviction::NotFound)
         }
     }
 }

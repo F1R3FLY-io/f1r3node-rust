@@ -485,11 +485,14 @@ mod tests {
             Ok(false)
         }
 
+        fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> { Vec::new() }
+
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> { Ok(&self.anchor) }
 
         fn deploy(
             &self,
             _deploy: Signed<DeployData>,
+            _owner: Option<[u8; 32]>,
         ) -> Result<Either<DeployError, DeployId>, CasperError> {
             unimplemented!("judge does not deploy")
         }
