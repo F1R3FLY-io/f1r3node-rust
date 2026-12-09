@@ -291,6 +291,12 @@ pub struct RunOptions {
     #[arg(short = 'a', long = "api-port-admin-http", default_value = "40405")]
     pub api_port_admin_http: Option<u16>,
 
+    #[arg(
+        long = "api-mempool-admin-socket",
+        help = "Absolute Unix socket path for mempool operator requests, in a private directory"
+    )]
+    pub api_mempool_admin_socket: Option<PathBuf>,
+
     /// The max block numbers you can acquire from api
     #[arg(long = "api-max-blocks-limit")]
     pub api_max_blocks_limit: Option<u32>,
