@@ -168,16 +168,6 @@ pub trait BlockCreator {
 }
 
 #[allow(async_fn_in_trait)]
-pub trait BlockValidator {
-    async fn validate_block(
-        &self,
-        casper: Arc<dyn Casper + Send + Sync + 'static>,
-        casper_snapshot: &mut CasperSnapshot,
-        block: &BlockMessage,
-    ) -> Result<ValidBlockProcessing, CasperError>;
-}
-
-#[allow(async_fn_in_trait)]
 pub trait ProposeEffectHandler {
     async fn handle_propose_effect(
         &mut self,
@@ -214,14 +204,13 @@ impl ProposerResult {
     pub fn started(seq_number: i32) -> Self { Self::Started(seq_number) }
 }
 
-pub struct Proposer<C, A, S, H, BC, BV, E>
+pub struct Proposer<C, A, S, H, BC, E>
 where
     C: CasperSnapshotProvider,
     A: ActiveValidatorChecker,
     S: StakeChecker,
     H: HeightChecker,
     BC: BlockCreator,
-    BV: BlockValidator,
     E: ProposeEffectHandler,
 {
     pub validator: Arc<ValidatorIdentity>,
@@ -231,21 +220,19 @@ where
     pub stake_checker: S,
     pub height_checker: H,
     pub block_creator: BC,
-    pub block_validator: BV,
     pub propose_effect_handler: E,
     /// When true, allows creating blocks with only system deploys (no user deploys).
     /// This is required for heartbeat to create empty blocks for liveness.
     pub allow_empty_blocks: bool,
 }
 
-impl<C, A, S, H, BC, BV, E> Proposer<C, A, S, H, BC, BV, E>
+impl<C, A, S, H, BC, E> Proposer<C, A, S, H, BC, E>
 where
     C: CasperSnapshotProvider,
     A: ActiveValidatorChecker,
     S: StakeChecker,
     H: HeightChecker,
     BC: BlockCreator,
-    BV: BlockValidator,
     E: ProposeEffectHandler,
 {
     pub fn new(
@@ -256,7 +243,6 @@ where
         stake_checker: S,
         height_checker: H,
         block_creator: BC,
-        block_validator: BV,
         propose_effect_handler: E,
         allow_empty_blocks: bool,
     ) -> Self {
@@ -268,7 +254,6 @@ where
             stake_checker,
             height_checker,
             block_creator,
-            block_validator,
             propose_effect_handler,
             allow_empty_blocks,
         }
@@ -708,7 +693,6 @@ pub type ProductionProposer<T> = Proposer<
     ProductionStakeChecker,
     ProductionHeightChecker,
     ProductionBlockCreator,
-    ProductionBlockValidator,
     ProductionProposeEffectHandler<T>,
 >;
 
@@ -740,7 +724,6 @@ pub fn new_proposer<T: TransportLayer + Send + Sync + 'static>(
             runtime_manager.clone(),
             block_store.clone(),
         ),
-        ProductionBlockValidator,
         ProductionProposeEffectHandler::new(
             block_store,
             transport,
@@ -860,18 +843,6 @@ impl BlockCreator for ProductionBlockCreator {
             &mut self.finality_progress,
         )
         .await
-    }
-}
-
-pub struct ProductionBlockValidator;
-impl BlockValidator for ProductionBlockValidator {
-    async fn validate_block(
-        &self,
-        casper: Arc<dyn Casper + Send + Sync + 'static>,
-        casper_snapshot: &mut CasperSnapshot,
-        block: &BlockMessage,
-    ) -> Result<ValidBlockProcessing, CasperError> {
-        casper.validate(block, casper_snapshot).await
     }
 }
 
