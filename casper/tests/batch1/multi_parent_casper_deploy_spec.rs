@@ -64,6 +64,29 @@ async fn direct_deploy_refuses_invalid_signatures_without_persisting_them() {
 }
 
 #[tokio::test]
+async fn direct_deploy_refuses_a_term_the_parser_panics_on_without_persisting_it() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let node = TestNode::standalone(genesis.clone()).await.unwrap();
+    let deploy = construct_deploy::source_deploy_now(
+        "select { x <- @0 => Nil }".to_string(),
+        None,
+        None,
+        Some(genesis.genesis_block.shard_id.clone()),
+    )
+    .unwrap();
+    let signature = deploy.sig.clone();
+
+    assert!(matches!(
+        node.casper.deploy(deploy).unwrap(),
+        Either::Left(DeployError::ParsingError(_))
+    ));
+    assert!(!node.deploy_storage.contains_sig(&signature).unwrap());
+}
+
+#[tokio::test]
 async fn direct_deploy_accepts_after_quarantining_a_damaged_pool_copy() {
     let genesis = GenesisBuilder::new()
         .build_genesis_with_parameters(None)

@@ -77,9 +77,27 @@ pub(crate) fn admit_deploy(
     };
     let parse_started_at = std::time::Instant::now();
 
-    // Try to parse the deploy term
-    match interpreter_util::mk_term(&deploy.data.term, normalizer_env) {
-        Err(interpreter_error) => {
+    let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        interpreter_util::mk_term(&deploy.data.term, normalizer_env)
+    }));
+    match parsed {
+        Err(panic) => {
+            let reason = panic
+                .downcast_ref::<&str>()
+                .map(|reason| reason.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "no reason given".to_string());
+            tracing::warn!(
+                target: "f1r3fly.casper.deploy",
+                reason = %reason,
+                "Deploy term panicked the parser; refused as a parsing error"
+            );
+            Ok(Either::Left(DeployError::parsing_error(format!(
+                "Error in parsing term: \nthe parser failed on this term: {}",
+                reason
+            ))))
+        }
+        Ok(Err(interpreter_error)) => {
             tracing::debug!(
                 target: "f1r3fly.casper.deploy.timing",
                 parse_ms = parse_started_at.elapsed().as_millis(),
@@ -90,7 +108,7 @@ pub(crate) fn admit_deploy(
                 interpreter_error
             ))))
         }
-        Ok(_parsed_term) => {
+        Ok(Ok(_parsed_term)) => {
             let parse_elapsed_ms = parse_started_at.elapsed().as_millis();
             let add_started_at = std::time::Instant::now();
             let deploy_result = add_deploy(this, deploy, owner)?;
