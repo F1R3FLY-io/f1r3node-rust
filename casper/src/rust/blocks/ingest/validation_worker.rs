@@ -235,7 +235,7 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
             .record(block.to_proto().encoded_len() as f64);
         let effective_anchor_number = casper.effective_anchor_number();
         let mut snapshot = match IngestStep::ValidationSetup
-            .time_async(casper.get_snapshot())
+            .time_async(casper.get_validation_snapshot())
             .await
         {
             Ok(snapshot) => snapshot,
@@ -511,11 +511,14 @@ mod tests {
             Ok(false)
         }
 
+        fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> { Vec::new() }
+
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> { Ok(&self.anchor) }
 
         fn deploy(
             &self,
             _deploy: Signed<DeployData>,
+            _owner: Option<[u8; 32]>,
         ) -> Result<Either<DeployError, DeployId>, CasperError> {
             unimplemented!("judge does not deploy")
         }
