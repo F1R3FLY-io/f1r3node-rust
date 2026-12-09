@@ -196,6 +196,7 @@ pub fn create_repl_grpc_service(runtime: RhoRuntimeImpl) -> impl Repl {
 #[cfg(all(test, feature = "mettail-frontend"))]
 mod prepared_route_tests {
     mod projection;
+    mod rewrite_graph;
 
     use std::sync::atomic::{AtomicUsize, Ordering};
 
