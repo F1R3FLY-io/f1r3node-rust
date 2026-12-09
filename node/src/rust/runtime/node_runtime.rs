@@ -949,6 +949,11 @@ async fn node_discovery_loop(
         node_conf.peers_discovery.heartbeat_failure_threshold,
     )?;
 
+    let mut pinned_backoff = comm::rust::rp::connect::PinnedPeerBackoff::from_durations(
+        node_conf.peers_discovery.lookup_interval,
+        node_conf.peers_discovery.pinned_bootstrap_backoff_cap,
+    );
+
     loop {
         tracing::debug!("nodeDiscoveryLoop: Starting iteration");
 
@@ -1000,6 +1005,7 @@ async fn node_discovery_loop(
             connect_fn,
             rp_conf.bootstrap.as_ref(),
             &mut failures,
+            &mut pinned_backoff,
         )
         .await
         {

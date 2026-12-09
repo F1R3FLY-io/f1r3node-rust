@@ -45,6 +45,10 @@ impl Casper for MultiParentCasperImpl {
         super::snapshot::compute_snapshot(self).await
     }
 
+    async fn get_validation_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
+        super::snapshot::compute_validation_snapshot(self).await
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
         super::block_admission::admit_dag_contains(self, hash)
     }

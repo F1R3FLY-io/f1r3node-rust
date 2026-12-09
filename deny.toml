@@ -92,7 +92,7 @@ allow-build-scripts = [
   "ref-cast@1.0.26", "rend@0.4.2", "rholang-tree-sitter@0.1.2", "ring@0.17.14",
   "rkyv@0.7.46", "rstest_macros@0.19.0", "rust_decimal@1.42.1",
   "rustix@1.1.6","rustls@0.21.12", "rustls@0.23.46",
-  "rustversion@1.0.23", "serde@1.0.229", "serde_core@1.0.229", "serde_json@1.0.157",
+  "rustversion@1.0.23", "serde@1.0.230", "serde_core@1.0.230", "serde_json@1.0.157",
   "stacker@0.1.24", "stacker@0.1.25", "syn@1.0.109",
   "system-configuration-sys@0.5.0", "system-configuration-sys@0.6.0",
   "thiserror@1.0.69", "thiserror@2.0.19", "thiserror@2.0.20", "thiserror@2.0.21", "tiny-keccak@2.0.2",
