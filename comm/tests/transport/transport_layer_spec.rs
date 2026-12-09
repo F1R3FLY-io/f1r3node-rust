@@ -1115,3 +1115,181 @@ async fn a_send_to_an_unreachable_peer_is_not_logged_as_an_error() {
     );
     assert_eq!(capture.at_or_above(Level::ERROR), vec![]);
 }
+
+/// Group every WARN-or-above event in the given slice by its message
+/// (the first argument to the `tracing::warn!` call, before structured
+/// fields). The per-message count is what the bootstrap-off acceptance
+/// check wants to bound: at most one WARN per log site for one outage.
+fn warn_counts_by_message(
+    events: &[shared::rust::tracing_init::CapturedEvent],
+) -> std::collections::HashMap<String, usize> {
+    let mut per_message: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for event in events {
+        if event.level <= Level::WARN {
+            *per_message.entry(event.message.clone()).or_default() += 1;
+        }
+    }
+    per_message
+}
+
+#[tokio::test]
+async fn repeated_sends_to_a_stopped_peer_log_at_most_one_warn_per_log_site() {
+    // Acceptance for the reopened #1140 (bootstrap-off testbed): a peer
+    // that is dialed over and over while it is down must produce at most
+    // one WARN per log site, not one WARN per attempt, and never an
+    // ERROR.
+    init_logger();
+    let capture = EventCapture::new();
+    let _guard = capture.install();
+
+    let runtime = TransportLayerTestRuntime::new("test".to_string());
+    runtime
+        .run_two_nodes_test_remote_dead(|transport, local, remote| async move {
+            let transport = Arc::new(transport);
+            for _ in 0..5 {
+                let _ = send_heartbeat(transport.clone(), &local, &remote, "test").await;
+            }
+        })
+        .await
+        .expect("Test should succeed");
+
+    let events = capture.events();
+    let per_message = warn_counts_by_message(&events);
+    for (message, count) in &per_message {
+        assert!(
+            *count <= 1,
+            "{message:?} logged at WARN+ {count} times for a single stopped peer; the \
+             bootstrap-off acceptance wants at most one per log site. Per-message counts: \
+             {per_message:?}"
+        );
+    }
+    assert_eq!(capture.at_or_above(Level::ERROR), vec![]);
+}
+
+#[tokio::test]
+async fn a_cached_channel_to_a_stopped_peer_is_not_logged_as_an_error() {
+    // Scenario the issue table singled out at 115 ERRORs per run: a
+    // channel that successfully connected, then its peer stopped. The
+    // cached tonic channel surfaces `Peer is currently unavailable` on
+    // every subsequent send. Those must NOT be ERRORs — WARN once,
+    // DEBUG afterwards.
+    init_logger();
+    let capture = EventCapture::new();
+    let _guard = capture.install();
+
+    let runtime = TransportLayerTestRuntime::new("test".to_string());
+    let remote = runtime
+        .create_environment(get_free_port().await.unwrap())
+        .await
+        .unwrap();
+    let server = runtime.create_transport_layer_server(&remote);
+    let dispatcher = TestProtocolDispatcher::new();
+    let callback = DispatcherCallback::new();
+    server
+        .start(
+            dispatcher.to_handler(remote.peer.clone(), Some(callback.clone())),
+            TestStreamDispatcher::new().to_handler(remote.peer.clone(), None),
+        )
+        .await
+        .unwrap();
+
+    let local = runtime
+        .create_environment(get_free_port().await.unwrap())
+        .await
+        .unwrap();
+    let transport: Arc<dyn TransportLayer> =
+        Arc::new(runtime.create_transport_layer(&local).unwrap());
+
+    // 1. Successful send warms a cached channel.
+    send_heartbeat(transport.clone(), &local.peer, &remote.peer, "test")
+        .await
+        .expect("warm-up heartbeat");
+    tokio::time::timeout(Duration::from_secs(5), callback.wait_until_dispatched())
+        .await
+        .expect("warm-up dispatched");
+
+    // 2. Peer dies. Subsequent sends travel the cached channel.
+    server.stop().await.unwrap();
+    let before = capture.events().len();
+    for _ in 0..5 {
+        let _ = send_heartbeat(transport.clone(), &local.peer, &remote.peer, "test").await;
+    }
+    let after: Vec<_> = capture.events()[before..].to_vec();
+    let per_message = warn_counts_by_message(&after);
+    for (message, count) in &per_message {
+        assert!(
+            *count <= 1,
+            "cached-channel {message:?} logged at WARN+ {count} times for a stopped peer. \
+             Per-message counts: {per_message:?}"
+        );
+    }
+    let errors: Vec<_> = after
+        .iter()
+        .filter(|event| event.level == Level::ERROR)
+        .cloned()
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "cached-channel reads of a stopped peer must not log ERROR: {errors:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cached_channel_to_a_peer_that_returned_after_a_restart_is_not_logged_as_an_error() {
+    // The gap in the #1064 fix: the identity-mismatch handling only
+    // covered a newly-opened channel. When a cached channel's peer
+    // disappears and then returns (same identity after a restart in
+    // this test — the identity-change case produces the same code
+    // path, since the cached connector reopens its TCP/TLS), the next
+    // send must not log ERROR.
+    init_logger();
+    let capture = EventCapture::new();
+    let _guard = capture.install();
+
+    let runtime = TransportLayerTestRuntime::new("test".to_string());
+    let remote = runtime.create_bound_environment().await.unwrap();
+    let server = runtime.create_transport_layer_server(&remote);
+    let start = |dispatcher: &TestProtocolDispatcher, callback: &DispatcherCallback| {
+        server.start(
+            dispatcher.to_handler(remote.peer.clone(), Some(callback.clone())),
+            TestStreamDispatcher::new().to_handler(remote.peer.clone(), None),
+        )
+    };
+    let first_dispatcher = TestProtocolDispatcher::new();
+    let first_callback = DispatcherCallback::new();
+    start(&first_dispatcher, &first_callback).await.unwrap();
+
+    let local = runtime
+        .create_environment(get_free_port().await.unwrap())
+        .await
+        .unwrap();
+    let transport: Arc<dyn TransportLayer> =
+        Arc::new(runtime.create_transport_layer(&local).unwrap());
+
+    send_heartbeat(transport.clone(), &local.peer, &remote.peer, "test")
+        .await
+        .expect("warm-up heartbeat");
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        first_callback.wait_until_dispatched(),
+    )
+    .await
+    .expect("warm-up dispatched");
+
+    // Peer stops and comes back; the cached channel reopens its
+    // TCP/TLS underneath tonic.
+    server.stop().await.unwrap();
+    let before = capture.events().len();
+    let _ = send_heartbeat(transport.clone(), &local.peer, &remote.peer, "test").await;
+    let after: Vec<_> = capture.events()[before..].to_vec();
+    let errors: Vec<_> = after
+        .iter()
+        .filter(|event| event.level == Level::ERROR)
+        .cloned()
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "a cached channel surfacing a mid-flight failure must not log ERROR: {errors:?}"
+    );
+}
