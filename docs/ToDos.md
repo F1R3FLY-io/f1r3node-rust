@@ -5236,7 +5236,16 @@ tasks:
       - "Tests show the zero series on a clean node and an increase after an A-LIN event."
   - id: TASK-032-2
     title: "Implement the replay_pressure campaign profile and its run adapter"
-    status: pending
+    status: in_progress
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-09T16:30:00Z
+    decision: "2026-12-09: the user chose the design scope with a check script: no TLA+ model and no workflow file. The work stays on this branch."
+    notes:
+      - "Files: scripts/casper-soak/src/profiles/replay_pressure.rs, scripts/casper-soak/src/bin/casper-replay-pressure.rs, scripts/casper-soak/tests/replay_pressure.rs, and scripts/casper-soak/check-replay-pressure.sh."
+      - "The required nodes are the four validators and the readonly node. Identity capture covers all six nodes."
+      - "A ramp step is valid when the submitter stays at its target rate. A valid step without pressure is sustained."
+      - "The plan must match the ratified pins: suite 54f89b68, rates 1 to 8 with 600-second steps, the 10/60/10-minute fixed phases, 900-second scaling steps, and the topology. Other values are invalid input."
+      - "The adapter writes a complete conf/rust.conf. The candidate file changes only casper.genesis-block-data.protocol-version from 1 to 7. The suite reads conf/rust.conf from its checkout, so each role needs its own suite checkout."
     acceptance:
       - "scripts/casper-soak/src/profiles/replay_pressure.rs implements identity, prepare, generate, collect, and classify."
       - "The run adapter supplies the candidate protocol-version = 7 overlay and the binary paths to the pinned suite."
