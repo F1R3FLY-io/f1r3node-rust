@@ -156,11 +156,21 @@ impl Casper for AcceptingCasper {
         Ok(self.dag.contains(hash)?)
     }
 
+    fn state_root_recorded(
+        &self,
+        _root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
+    }
+
+    fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> { Vec::new() }
+
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> { Ok(&self.approved) }
 
     fn deploy(
         &self,
         _deploy: Signed<DeployData>,
+        _owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError> {
         unreachable!("the node under test receives no deploys")
     }
@@ -248,6 +258,15 @@ impl MultiParentCasper for AcceptingCasper {
     }
 
     async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> { Ok(false) }
+
+    fn evict_pending_deploy(
+        &self,
+        _sig: &[u8],
+        _owner: Option<[u8; 32]>,
+    ) -> Result<block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction, CasperError>
+    {
+        unreachable!("the node under test evicts no deploys")
+    }
 }
 
 fn block(
@@ -573,7 +592,10 @@ async fn a_copy_with_forged_justifications_is_dropped_and_the_original_is_accept
 
     nodes[0]
         .casper
-        .deploy(construct_deploy::basic_deploy_data(0, None, Some(shard_id)).expect("deploy"))
+        .deploy(
+            construct_deploy::basic_deploy_data(0, None, Some(shard_id)).expect("deploy"),
+            None,
+        )
         .expect("deploy accepted");
     let original = nodes[0].create_block_unsafe(&[]).await.expect("block");
 

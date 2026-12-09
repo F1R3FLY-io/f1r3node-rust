@@ -7,6 +7,7 @@ use crypto::rust::public_key::PublicKey;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GDeployerId, GUnforgeable, Par};
 use rholang::rust::interpreter::accounting::costs::{searches_cost, Cost};
+use rholang::rust::interpreter::accounting::has_cost::HasCost;
 use rholang::rust::interpreter::accounting::membrane::{Funding, MembraneMeter};
 use rholang::rust::interpreter::accounting::rev_stack::seal::SealRecord;
 use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
@@ -433,7 +434,11 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
             if let Ok(result) = &mut replayed {
                 if result.pays_for_search() && !config.free_searches {
                     match replay.search_work(&pre_state, term_log).await {
-                        Ok(work) => result.charge_search(searches_cost(&work), i64::MAX),
+                        Ok(work) => result.charge_search(
+                            searches_cost(&work),
+                            i64::MAX,
+                            replay.cost().credits(),
+                        ),
                         Err(error) => invalid = Some(format!("search work failed: {error:?}")),
                     }
                 }

@@ -44,13 +44,20 @@ impl EvaluateResult {
     /// Adds what a replayed evaluation's searches cost, which play charged as
     /// it went and replay recomputes from the log. An evaluation the searches
     /// take past `phlo_limit` is out of phlo at the limit, as play reports it.
-    pub fn charge_search(&mut self, search: Cost, phlo_limit: i64) {
+    /// `credits` are the refunds the evaluation held: the limit applies to the
+    /// charges alone, as in play.
+    pub fn charge_search(&mut self, search: Cost, phlo_limit: i64, credits: i64) {
         if !self.pays_for_search() {
             return;
         }
-        match self.cost.value.checked_add(search.value) {
-            Some(total) if total <= phlo_limit => {
-                self.cost = Cost::create(total, self.cost.operation.clone());
+        let charged = self
+            .cost
+            .value
+            .checked_add(credits)
+            .and_then(|charged| charged.checked_add(search.value));
+        match charged {
+            Some(charged) if charged <= phlo_limit => {
+                self.cost = Cost::create(charged - credits, self.cost.operation.clone());
             }
             _ => {
                 self.cost = Cost::create(phlo_limit, self.cost.operation.clone());
@@ -227,11 +234,10 @@ impl Interpreter for InterpreterImpl {
             match reduce_result {
                 Ok(()) => {
                     event!(Level::DEBUG, mark = "finished-reduce-term", "inj_attempt");
-                    let phlos_left = self.c.get();
                     let mergeable_channels = { self.merge_chs.read().await.clone() };
 
                     Ok(EvaluateResult {
-                        cost: initial_phlo.clone() - phlos_left,
+                        cost: self.net_cost(&initial_phlo),
                         errors: Vec::new(),
                         mergeable: mergeable_channels,
                     })
@@ -249,6 +255,15 @@ impl Interpreter for InterpreterImpl {
 impl InterpreterImpl {
     pub fn new(cost: _cost, merge_chs: Arc<RwLock<HashMap<Par, MergeType>>>) -> InterpreterImpl {
         InterpreterImpl { c: cost, merge_chs }
+    }
+
+    /// What the evaluation charged, less the refunds it held.
+    fn net_cost(&self, initial_phlo: &Cost) -> Cost {
+        let charged = initial_phlo.clone() - self.c.get();
+        Cost::create(
+            charged.value.saturating_sub(self.c.credits()),
+            charged.operation,
+        )
     }
 
     fn handle_error(
@@ -277,14 +292,14 @@ impl InterpreterImpl {
 
             // User triggered abort - execution failed, return cost consumed so far
             InterpreterError::UserAbortError => Ok(EvaluateResult {
-                cost: initial_cost.clone() - self.c.get(),
+                cost: self.net_cost(&initial_cost),
                 errors: vec![error],
                 mergeable: HashMap::new(),
             }),
 
             // The deploy's own errors, alone or together: it pays for the work done
             error if charged_for_work_done(&error) => Ok(EvaluateResult {
-                cost: initial_cost.clone() - self.c.get(),
+                cost: self.net_cost(&initial_cost),
                 errors: match error {
                     InterpreterError::AggregateError { interpreter_errors } => interpreter_errors,
                     error => vec![error],

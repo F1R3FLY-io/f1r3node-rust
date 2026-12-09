@@ -51,6 +51,13 @@ The `deploys` array in block events contains objects with `id`, `cost`, `deploye
 | `backpressure` | The cap was lowered because finality trails the tip or has stalled |
 | `finality-lag` | Heights between the tip and the last finalized block when the block was created |
 
+On a protocol 7 shard, the block creator fills `deploy-admission` as follows:
+
+- `cap` is the number of envelopes that the block selected when a limit left an eligible envelope out. Otherwise it is the envelope limit of the shard. The count is taken before inclusion screening.
+- `cap-hit` is `true` when the envelope limit or the block demand cap left an eligible envelope out. A deploy whose phlo limit alone is above the demand cap is not eligible.
+- `byte-cap-hit` and `backpressure` are always `false`, and `cap-source` is always `normal`.
+- When the execution-lag gate stops envelope selection, `deploy-admission` is `null`.
+
 ### Transfer Extraction Flow
 
 Transfer data is not available at block creation or addition time — it requires block replay via the ReportStore. The node handles this asynchronously:
@@ -62,6 +69,8 @@ Transfer data is not available at block creation or addition time — it require
 Each `amount` is the exact transfer amount in dust as a decimal string. See [64-bit integers and token amounts](api-reference.md#64-bit-integers-and-token-amounts).
 
 On validator nodes, `transfers-available` is never emitted (block replay requires readonly mode).
+
+On a protocol 7 shard, `transfers-available` is not emitted for a block other than genesis. A protocol 7 block does not execute its own deploys: a later block applies them, so the node has no replay report for the block. The node records the block as handled and does not retry it. The HTTP report endpoints answer `501` for the same blocks, and gRPC `getEventByHash` answers with the `error` arm.
 
 The `transfers-available` payload:
 

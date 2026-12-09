@@ -1,3 +1,5 @@
+#[cfg(unix)]
+pub mod admin_socket;
 pub mod blocking;
 pub mod dag;
 pub mod decimal;

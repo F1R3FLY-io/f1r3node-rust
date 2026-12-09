@@ -76,6 +76,7 @@ pub struct PriorEntry {
     pub block_number: i64,
     pub position: u64,
     pub status: PriorStatus,
+    pub completed: bool,
 }
 
 pub type Prior = std::collections::HashMap<Bytes, PriorStatus>;
@@ -106,6 +107,8 @@ pub trait ExecutionRecord: Clone + std::fmt::Debug + PartialEq + Send + Sync + '
     fn void_reason(&self) -> Option<VoidReason> { None }
 
     fn ran(&self) -> Vec<bool> { vec![true; self.envelope_ids().len()] }
+
+    fn completed(&self) -> Vec<bool> { self.ran() }
 
     fn digest(&self) -> RecordDigest { domain_digest(RECORD_DIGEST_DOMAIN, &self.encode()) }
 }

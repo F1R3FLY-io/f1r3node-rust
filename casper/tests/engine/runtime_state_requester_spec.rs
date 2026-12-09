@@ -60,7 +60,6 @@ pub(crate) fn export_page(
     let exporter = Arc::new(RSpaceExporterStore::create(
         store.history.clone(),
         store.cold.clone(),
-        store.roots.clone(),
     ));
     let (history, data) =
         RSpaceExporterItems::get_history_and_data(exporter, start_path.clone(), 0, page_size)

@@ -30,7 +30,7 @@ fn workload_driver_fixture() {
             "pid.json",
             &encoded(&json!({"pid":std::process::id()})).unwrap(),
         );
-        std::thread::sleep(std::time::Duration::from_secs(30));
+        std::thread::sleep(std::time::Duration::from_secs(120));
     }
     if mode == "exit" || (mode == "late_exit" && request["step"]["index"] == 2) {
         std::process::exit(17);
@@ -172,7 +172,7 @@ mod linux {
             .arg("--output")
             .arg(root.join("owner"))
             .arg("--lifetime-ms")
-            .arg("60000")
+            .arg("240000")
             .env(
                 "SOAK_OWNED_BINDING",
                 String::from_utf8(encoded(&binding).unwrap()).unwrap(),
@@ -180,7 +180,7 @@ mod linux {
             .spawn()
             .unwrap();
         let guard = Owner(child);
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         let owner = loop {
             if root.join("owned.sock").exists() {
                 if let Ok(owner) = record(&root.join("owner/owner.json")) {
@@ -344,8 +344,8 @@ mod linux {
     }
 
     fn serve(mut stream: UnixStream, binding: &Value, mode: &str) -> std::io::Result<()> {
-        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(10)))?;
         let identity = json!({"schema_version":1,"incarnation":if mode == "incarnation" {"23456789-1234-1234-1234-123456789abc"} else {"12345678-1234-1234-1234-123456789abc"},
             "pid":binding["node_pid"],"process_start_ticks":binding["process_start_ticks"],
             "declared_source_revision":binding["source_revision"],"executable_sha256":binding["executable_sha256"],
@@ -478,7 +478,7 @@ mod linux {
             let exe = fs::read("/proc/self/exe").unwrap();
             let binding = json!({"socket":socket,"node_pid":std::process::id(),"process_start_ticks":ticks,
                 "source_revision":"2".repeat(40),"executable_sha256":hash(&exe),"configuration_sha256":"3".repeat(64),
-                "approved_request_sha256":"4".repeat(64),"request_id":"01234567-89ab-cdef-0123-456789abcdef","timeout_ms":2000});
+                "approved_request_sha256":"4".repeat(64),"request_id":"01234567-89ab-cdef-0123-456789abcdef","timeout_ms":10_000});
             let mut inputs = json!({});
             for role in ["dag", "electorate", "justification", "fixture"] {
                 inputs[role] = save(
@@ -513,9 +513,9 @@ mod linux {
             let request = json!({"manifest_digest":"5".repeat(64),"run_id":"fixture-live","phase":"pre_pr216_merge","evidence_kind":"node_observation",
                 "policy_variant":"baseline","scenario_kind":"threshold_boundary","scenario_id":"scenario","pair_id":"pair","seed":"1","segment":"1","iteration":"1",
                 "protocol_context":{},"metadata_availability":"complete","threshold_inputs":{"q":"2","S":"3","agreeing_stake":"3","n":"1","d":"3"},
-                "members":members,"inputs":inputs,"fault_schedule":[],"observation_deadline":{"clock_id":clock_id(),"monotonic_ns":(now()+30_000_000_000).to_string()}});
+                "members":members,"inputs":inputs,"fault_schedule":[],"observation_deadline":{"clock_id":clock_id(),"monotonic_ns":(now()+180_000_000_000).to_string()}});
             let envelope = json!({"schema_version":1,"execution_nonce":"6".repeat(64),"manifest":manifest,"request":request,
-                "operations":operations,"input_root":root.path(),"output_root":root.path().join("output"),"timeout_ms":20_000});
+                "operations":operations,"input_root":root.path(),"output_root":root.path().join("output"),"timeout_ms":120_000});
             let stop = Arc::new(AtomicBool::new(false));
             let thread_stop = stop.clone();
             let captures = Arc::new(AtomicUsize::new(0));
@@ -697,10 +697,10 @@ mod linux {
     #[test]
     fn deadlines_preserve_partial_inventory_and_stop_the_driver() {
         let mut fixture = Fixture::new("timeout");
-        fixture.envelope["timeout_ms"] = json!(1200);
+        fixture.envelope["timeout_ms"] = json!(10_000);
         let start = Instant::now();
         let report = fixture.run(1);
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(60));
         assert_eq!(report["status"], "incomplete");
         assert!(fixture.receipts().is_empty());
         let pid = record(

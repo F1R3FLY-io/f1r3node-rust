@@ -66,7 +66,7 @@ The [glossary](../Glossary.md) defines each term. This list gives the short mean
 
 These facts come from `dev` at `5c604ba25`.
 
-1. **Adoption at startup.** All three paths that construct a running Casper instance call `hash_set_casper` in `casper/src/rust/casper.rs`. That function reads two getters of the proof-of-stake contract on the post-state of the approved block: `getFaultToleranceThresholdPpm` and `getConsensusParameters`. It always replaces the local values with the on-chain values.
+1. **Adoption at startup.** All three paths that construct a running Casper instance call `hash_set_casper` in `casper/src/rust/casper.rs`. That function reads two getters of the proof-of-stake contract on the post-state of the node's last finalized block: `getFaultToleranceThresholdPpm` and `getConsensusParameters`. It always replaces the local values with the on-chain values.
    - A missing or out-of-range value stops the node.
    - The Rocq lemma `FtProvenance.reconcile_agrees_on_onchain` states the result: `reconcile(local, onchain) = onchain`.
 2. **The adopted values are fixed.** `casper/src/main/resources/PoS.rhox` puts the values into the contract at genesis as macro parameters. The contract has no method that changes them. Its comment says "Immutable until an on-chain parameter-upgrade mechanism exists."
@@ -259,7 +259,17 @@ Activation from state (section 8) gives V1 to V3 directly. Activation at a final
 - **Version constant and ledger.** The compiled constant is `1`, and the ledger names protocol 7. The follow-up aligns the numbers on `ca-canary` and `ca-release`.
 - **Cost accounting.** The accounting authority version is independent of the protocol version (D-01). A governed minimum phlo price must keep that independence.
 
-This branch only records these conflicts.
+### 10.1 Resolution on `ca/shard-parameter-gov-casper-v7` (2026-11-20)
+
+This branch applies D-01 on `ca-canary`. It changes no ratified rule.
+
+- **Protocol 7 is the cost-accounted protocol.** On `ca-canary`, the cost-accounting code named this protocol 6 (`PROTOCOL_V6 = 6`). The branch renames the constant to `PROTOCOL_V7 = 7`. The finality check (`ALinPolicy`) then halts on protocol 7 and raises an alarm on other versions.
+- **Protocol 7 activates after FIP approval.** The activation row `PROTOCOL_V7_ACTIVATION` in `resource_policy.rs` has three states. `Pending` keeps the default at 1, and a protocol 7 genesis then needs `allow-pending-protocol = true`. `Testing` makes 7 the default without the opt-in, and startup marks each protocol 7 genesis as a test shard. `Approved` records the FIP date and record.
+- **The ca-* branches exercise protocol 7.** The `dev` to `master` train tests protocol 1, and the ca-* branches exist to test protocol 7. The row is therefore `Testing` on every ca-* branch. A joining node is not gated in any state.
+- **The activation PR.** After the FIP approval, one PR records the date and the FIP in the row as `Approved`. A branch that must not default to protocol 7 sets the row to `Pending` and the `protocol-version` default to 1. A shard that started with protocol 1 keeps protocol 1.
+- **The fresh-genesis rule stays.** Protocol 7 starts only through a fresh genesis, so the D-01 rule and this design agree. A parameter change replaces a value inside one protocol version, so it needs no fresh genesis. But the change path itself is a validity rule. If the production genesis does not include the selected path, the path needs a later protocol version and one more fresh genesis.
+- **Accounting authority version 8.** The constant `ACCOUNTING_AUTHORITY_VERSION = 8` belongs to the accounting module. It is independent of the protocol version. The status API reports it as `accountingAuthorityVersion` beside `casperProtocolVersion`.
+- **`ca-release`.** The change reaches `ca-release` through the normal promotion from `ca-canary`.
 
 ---
 

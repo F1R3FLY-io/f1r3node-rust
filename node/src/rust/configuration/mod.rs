@@ -335,7 +335,41 @@ pub mod builder {
         if node_conf.casper.v6_execution_lag_threshold == 0 {
             return Err(eyre::eyre!(
                 "casper.v6-execution-lag-threshold must be at least 1: the execution-lag \
-                gate is part of protocol-6 backpressure and cannot be turned off"
+                gate is part of protocol-7 backpressure and cannot be turned off"
+            ));
+        }
+        casper::rust::v6::resource_policy::check_protocol_version(
+            node_conf.casper.genesis_block_data.protocol_version,
+        )
+        .map_err(|e| eyre::eyre!("casper.genesis-block-data.protocol-version: {e}"))?;
+        let ceremony = &node_conf.casper.genesis_ceremony;
+        let genesis_data = &node_conf.casper.genesis_block_data;
+        let creates_genesis = ceremony.ceremony_master_mode || ceremony.genesis_validator_mode;
+        if creates_genesis {
+            let warning = casper::rust::v6::resource_policy::check_genesis_activation(
+                &casper::rust::v6::resource_policy::PROTOCOL_V7_ACTIVATION,
+                genesis_data.protocol_version,
+                genesis_data.allow_pending_protocol,
+            )
+            .map_err(|e| eyre::eyre!("casper.genesis-block-data.protocol-version: {e}"))?;
+            if let Some(warning) = warning {
+                warnings.push(format!(
+                    "casper.genesis-block-data.protocol-version: {warning}"
+                ));
+            }
+        }
+        if node_conf.casper.genesis_block_data.protocol_version
+            == casper::rust::v6::resource_policy::PROTOCOL_V7
+            && (ceremony.ceremony_master_mode || ceremony.genesis_validator_mode)
+            && casper::rust::genesis::contracts::proof_of_stake::ProofOfStake::fault_tolerance_threshold_to_ppm(
+                node_conf.casper.fault_tolerance_threshold,
+            ) <= 0
+        {
+            return Err(eyre::eyre!(
+                "casper.fault-tolerance-threshold ({}) must be positive for a protocol 7 \
+                genesis: the genesis records it on chain, and at zero or below a protocol 7 \
+                shard never advances its finalized state",
+                node_conf.casper.fault_tolerance_threshold
             ));
         }
         if node_conf.casper.genesis_block_data.epoch_length <= 0 {
@@ -1184,6 +1218,78 @@ mod embedded_defaults_tests {
             builder::validate_config(&cfg).expect_err("v6-fallback-distance 0 must fail startup");
         assert!(err.to_string().contains("v6-fallback-distance"));
         assert_eq!(base.casper.v6_fallback_distance, 8);
+
+        let mut cfg = base.clone();
+        cfg.casper.genesis_block_data.protocol_version = 6;
+        let err = builder::validate_config(&cfg).expect_err("protocol-version 6 must fail startup");
+        assert!(err.to_string().contains("protocol-version"), "{err}");
+        assert!(err.to_string().contains("fresh genesis"), "{err}");
+
+        let mut cfg = base.clone();
+        cfg.casper.genesis_block_data.protocol_version = 2;
+        assert!(
+            builder::validate_config(&cfg).is_err(),
+            "protocol-version 2 must fail startup"
+        );
+
+        for (master, validator) in [(true, false), (false, true)] {
+            for threshold in [0.0, -0.5] {
+                let mut cfg = base.clone();
+                cfg.casper.genesis_block_data.protocol_version = 7;
+                cfg.casper.genesis_block_data.allow_pending_protocol = true;
+                cfg.casper.genesis_ceremony.ceremony_master_mode = master;
+                cfg.casper.genesis_ceremony.genesis_validator_mode = validator;
+                cfg.casper.fault_tolerance_threshold = threshold;
+                let err = builder::validate_config(&cfg)
+                    .expect_err("a protocol 7 genesis with a nonpositive threshold must fail");
+                assert!(
+                    err.to_string().contains("fault-tolerance-threshold"),
+                    "{err}"
+                );
+            }
+        }
+        let mut cfg = base.clone();
+        cfg.casper.genesis_block_data.protocol_version = 7;
+        cfg.casper.genesis_ceremony.ceremony_master_mode = false;
+        cfg.casper.genesis_ceremony.genesis_validator_mode = false;
+        cfg.casper.fault_tolerance_threshold = 0.0;
+        assert!(
+            builder::validate_config(&cfg).is_ok(),
+            "a joining node takes the threshold from chain state"
+        );
+        let mut cfg = base.clone();
+        cfg.casper.genesis_block_data.protocol_version = 1;
+        cfg.casper.genesis_ceremony.ceremony_master_mode = true;
+        cfg.casper.fault_tolerance_threshold = 0.0;
+        assert!(
+            builder::validate_config(&cfg).is_ok(),
+            "a protocol 1 genesis keeps a zero threshold"
+        );
+
+        assert_eq!(base.casper.genesis_block_data.protocol_version, 7);
+        assert_eq!(
+            base.casper.genesis_block_data.protocol_version,
+            casper::rust::casper::CASPER_PROTOCOL_VERSION
+        );
+        assert!(!base.casper.genesis_block_data.allow_pending_protocol);
+        for (master, validator) in [(true, false), (false, true)] {
+            let mut cfg = base.clone();
+            cfg.casper.genesis_block_data.protocol_version = 7;
+            cfg.casper.genesis_ceremony.ceremony_master_mode = master;
+            cfg.casper.genesis_ceremony.genesis_validator_mode = validator;
+            let warnings = builder::validate_config(&cfg)
+                .expect("the ca build admits a protocol 7 genesis without the opt-in");
+            assert!(
+                warnings.iter().any(|w| w.contains("awaits FIP approval")),
+                "{warnings:?}"
+            );
+        }
+        let mut cfg = base.clone();
+        cfg.casper.genesis_block_data.protocol_version = 7;
+        cfg.casper.genesis_ceremony.ceremony_master_mode = false;
+        cfg.casper.genesis_ceremony.genesis_validator_mode = false;
+        let warnings = builder::validate_config(&cfg).expect("a joining node is not gated");
+        assert!(!warnings.iter().any(|w| w.contains("awaits FIP approval")));
 
         let mut cfg = base.clone();
         cfg.casper.genesis_block_data.epoch_length = 0;

@@ -115,18 +115,37 @@ pub struct TestFixture {
 }
 
 impl TestFixture {
-    pub async fn new() -> Self {
+    pub async fn new() -> Self { Self::build(false, None).await }
+
+    /// A fixture whose genesis state lives in an RSpace scope no other test
+    /// shares, for tests that prune history.
+    pub async fn with_own_rspace() -> Self { Self::build(true, None).await }
+
+    pub async fn at_protocol(protocol_version: Option<i64>) -> Self {
+        Self::build(false, protocol_version).await
+    }
+
+    async fn build(own_rspace: bool, protocol_version: Option<i64>) -> Self {
         // Scala: val params @ (_, _, genesisParams) = GenesisBuilder.buildGenesisParameters()
         let mut genesis_builder = GenesisBuilder::new();
-        let genesis_parameters_tuple =
+        let mut genesis_parameters_tuple =
             GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+        if let Some(version) = protocol_version {
+            genesis_parameters_tuple.2.version = version;
+        }
         let (_, _, genesis_params) = genesis_parameters_tuple.clone();
 
         // Scala: val context = GenesisBuilder.buildGenesis(params)
-        let context = genesis_builder
-            .build_genesis_with_parameters(Some(genesis_parameters_tuple.clone()))
-            .await
-            .expect("Failed to build genesis context");
+        let context = if own_rspace {
+            genesis_builder
+                .build_genesis_in_own_scope(genesis_parameters_tuple.clone())
+                .await
+        } else {
+            genesis_builder
+                .build_genesis_with_parameters(Some(genesis_parameters_tuple.clone()))
+                .await
+        }
+        .expect("Failed to build genesis context");
 
         // Scala: val genesis: BlockMessage = context.genesisBlock
         let genesis = context.genesis_block.clone();
@@ -405,6 +424,7 @@ impl TestFixture {
             // their own genesis block with an empty bundle.
             Vec::new(),
             None,
+            genesis_params.version,
             transport_layer.clone(),
             Arc::new(rp_conf.clone()),
         )
@@ -588,6 +608,7 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
             native_token_symbol: "F1R3".to_string(),
             native_token_decimals: 8,
             protocol_version: casper::rust::casper_conf::default_protocol_version(),
+            allow_pending_protocol: false,
         },
         genesis_ceremony: GenesisCeremony {
             required_signatures: 0,
@@ -613,6 +634,7 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
         enable_history_pruning: false,
         enable_cold_gc_bookkeeping: false,
         enable_cold_gc_sweep: false,
+        enable_strict_missing_leaf: false,
         rejection_search_cap_from_height: None,
         rejection_search_group_branch_cap:
             casper::rust::casper_conf::default_rejection_search_group_branch_cap(),

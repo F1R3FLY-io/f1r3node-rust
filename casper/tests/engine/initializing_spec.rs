@@ -134,11 +134,8 @@ impl InitializingSpec {
         let start_path1 = vec![(post_state_hash, None::<u8>)];
 
         let rspace_store = &fixture.rspace_store;
-        let genesis_exporter_impl = RSpaceExporterStore::create(
-            rspace_store.history.clone(),
-            rspace_store.cold.clone(),
-            rspace_store.roots.clone(),
-        );
+        let genesis_exporter_impl =
+            RSpaceExporterStore::create(rspace_store.history.clone(), rspace_store.cold.clone());
         let genesis_exporter_arc = Arc::new(genesis_exporter_impl);
 
         // Build all StoreItems requests/responses dynamically until exporter indicates completion.
@@ -623,6 +620,80 @@ async fn a_failed_restore_requests_the_approved_block_again() {
     InitializingSpec::after_each(&fixture);
 }
 
+/// Issue #1299: Initializing keeps re-sending ApprovedBlockRequest while
+/// waiting, because a single send can be lost on the responder when a cached
+/// channel still points at the validator's previous pod.
+#[tokio::test(start_paused = true)]
+async fn periodic_retry_re_asks_the_approved_block_while_waiting() {
+    use std::time::Duration;
+
+    use casper::rust::engine::engine::Engine;
+    use models::casper::ApprovedBlockRequestProto;
+    use prost::Message;
+
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+
+    let the_init = Arc::new(|| {
+        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+    });
+
+    let engine_cell = Arc::new(EngineCell::init());
+    let initializing_engine = create_initializing_engine(&fixture, the_init, engine_cell.clone())
+        .await
+        .expect("Failed to create Initializing engine");
+
+    initializing_engine
+        .init()
+        .await
+        .expect("init should succeed");
+
+    let expected_content = prost::bytes::Bytes::from(
+        ApprovedBlockRequestProto {
+            identifier: String::new(),
+            trim_state: true,
+        }
+        .encode_to_vec(),
+    );
+    let count_approved_requests = || {
+        fixture
+            .transport_layer
+            .get_all_requests()
+            .iter()
+            .filter(|req| match &req.msg.message {
+                Some(ProtocolMessage::Packet(packet)) => packet.content == expected_content,
+                _ => false,
+            })
+            .count()
+    };
+
+    let after_init = count_approved_requests();
+    assert!(
+        after_init >= 1,
+        "init() must send at least one ApprovedBlockRequest, got {after_init}"
+    );
+
+    tokio::task::yield_now().await;
+
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::task::yield_now().await;
+    let after_one_tick = count_approved_requests();
+    assert!(
+        after_one_tick > after_init,
+        "the retry loop must re-send ApprovedBlockRequest after one interval: \
+         before={after_init}, after={after_one_tick}"
+    );
+
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::task::yield_now().await;
+    assert!(
+        count_approved_requests() > after_one_tick,
+        "the retry loop must keep re-sending across intervals, not stop after one tick"
+    );
+
+    InitializingSpec::after_each(&fixture);
+}
+
 /// An Initializing engine whose DAG holds only the anchor of a truncated
 /// restore, at height 5. Such a restore learns its genesis hash only from the
 /// bootstrap's floor-cache response.
@@ -1018,11 +1089,8 @@ fn honest_store_items(
     use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporterInstance;
 
     let rspace_store = &fixture.rspace_store;
-    let exporter = RSpaceExporterStore::create(
-        rspace_store.history.clone(),
-        rspace_store.cold.clone(),
-        rspace_store.roots.clone(),
-    );
+    let exporter =
+        RSpaceExporterStore::create(rspace_store.history.clone(), rspace_store.cold.clone());
     let history_store = rspace_store.history.clone();
     let get_from_history =
         Arc::new(move |key: &ByteVector| history_store.get_one(key).ok().flatten());
@@ -1478,4 +1546,66 @@ async fn init_keeps_requesting_while_the_bootstrap_cannot_be_reached() {
         fixture.transport_layer.request_count()
     );
     InitializingSpec::after_each(&fixture);
+}
+
+#[tokio::test]
+async fn an_approved_block_with_an_unsupported_protocol_is_refused_before_restore() {
+    use casper::rust::engine::engine::Engine;
+    use shared::rust::tracing_init::EventCapture;
+
+    let capture = EventCapture::new();
+    let _guard = capture.install();
+
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    let the_init = Arc::new(|| {
+        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+    });
+    let engine_cell = Arc::new(EngineCell::init());
+    let initializing_engine = create_initializing_engine(&fixture, the_init, engine_cell)
+        .await
+        .expect("Failed to create Initializing engine");
+
+    let mut candidate = fixture.approved_block_candidate.clone();
+    candidate.block.header.version = 6;
+    candidate.block.block_hash = vec![0x66; 32].into();
+    let unsupported_hash = candidate.block.block_hash.clone();
+    let candidate_hash = {
+        let mut buf = Vec::new();
+        Message::encode(&candidate.clone().to_proto(), &mut buf).expect("encode candidate");
+        Blake2b256::hash(buf)
+    };
+    let approved_block = ApprovedBlock {
+        sigs: vec![Signature {
+            public_key: fixture.validator_pk.bytes.clone(),
+            algorithm: "secp256k1".to_string(),
+            sig: Secp256k1
+                .sign(&candidate_hash, &fixture.validator_sk.bytes)
+                .into(),
+        }],
+        candidate,
+        floor_seed: None,
+    };
+
+    tokio::time::timeout(
+        tokio::time::Duration::from_secs(30),
+        initializing_engine.handle(
+            fixture.local.clone(),
+            CasperMessage::ApprovedBlock(approved_block),
+        ),
+    )
+    .await
+    .expect("the refusal returns without waiting for a state restore")
+    .expect("the refusal is not an engine error");
+
+    assert!(!capture
+        .with_message("unsupported protocol version")
+        .is_empty());
+    assert!(!fixture
+        .block_dag_storage
+        .get_representation()
+        .unwrap()
+        .contains(&unsupported_hash)
+        .unwrap());
+    assert!(fixture.block_store.get_approved_block().unwrap().is_none());
 }

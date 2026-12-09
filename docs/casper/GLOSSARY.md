@@ -202,6 +202,23 @@ fixed point computed over it.
 *Avoid*: "evidence graph" unqualified (the report action mutates which
 edges are *active*; the neglect graph is the specific active-edge structure).
 
+### Block
+
+A block is a signed consensus artifact with parents, justifications, deploy results, and state commitments.
+It is the CbC Casper form of a commit, the unit that a replication mechanism orders and finalizes.
+
+**Preferred usage.** Use this term for the artifact that [block proposal](#block-proposal) constructs and [block validation](#block-validation) checks.
+Distinguish a block from a CPU task, an execution attempt, and an application lifetime.
+See [Execution and Resource Authorization](./execution-and-resource-authorization.md#units-of-work).
+
+### Validator workload
+
+A validator workload is the proposal, replay, validation, merge, and finalization work that one validator performs.
+
+**Preferred usage.** Name the specific work when discussing concurrency or performance.
+Do not use this term for an exclusive portion of execution assigned across validators.
+See the [concurrency levels](./execution-and-resource-authorization.md#concurrency-levels).
+
 ### Block proposal
 
 Block proposal is the end-to-end process of selecting parents and deploys,
@@ -507,8 +524,9 @@ holds the rejection record.
 
 The deploy lifespan is the validity window of a deploy, measured in
 blocks. A deploy is eligible from its `valid_after_block_number` until
-the window closes, and it terminates `Expired` if it never lands. The
-same window bounds the repeat-deploy ancestor scan
+the window closes. An `Expired` verdict also requires the verdict basis
+to pass the [contestability bound](../rev-stacks/decisions/FX-17.md#contestability-bounds).
+The same window bounds the repeat-deploy ancestor scan
 (`expiration_threshold`) and the record view of the
 [prior-rejection count](#prior-rejection-count): records older than
 `deploy_lifespan` do not count. The scan goes below the tip window only
@@ -706,6 +724,25 @@ permits normal packaging after three blocks. **Status: implemented.**
 legality rule; this packaging policy is node-local discretion on top of it.
 *Avoid*: "retry deferral" without qualification.
 
+### UCC suite
+
+The UCC (User Contract Concurrency) suite is the integration test file
+`integration-tests/test/tests/custom/test_user_contract_concurrency.py` in
+system-integration. It checks that the multi-parent merge gives one
+deterministic result on every node when validators write the same user
+contract state concurrently, without PoS involvement. Its cases go from
+independent channels to same-key conflicts, guarded read-modify-writes,
+mergeable counters, and an overdraft that keeps the higher-cost transfer
+(see [Content ordering](#content-ordering)). Each case checks the value on
+every node at a common finalized block.
+
+**Preferred usage.** Use for the suite and for the CI jobs
+`Integration Tests (<arch>-<provider>, ucc)`, which run it on one pytest worker.
+*Distinguish from* the main integration suite, which deselects this file and
+runs on 16 workers.
+*Avoid*: "concurrency level", because the suite checks merge correctness and
+does not set or measure a concurrency level.
+
 [← Back to the Casper documentation map](./README.md)
 
 ### Protocol 7
@@ -720,6 +757,12 @@ identity (D-04). The ledger entries name protocol 6, which was the PR #216
 value at comparison time. The
 [ratification meeting record](https://github.com/F1R3FLY-io/f1r3node-rust/pull/390#pullrequestreview-5227717933) of 2026-09-16 superseded it.
 
+Protocol 7 is the cost-accounted protocol. Its activation row records the FIP
+approval. The ca-* branches exercise protocol 7 as the default for a new
+genesis before that approval, and each such genesis makes a test shard. On `ca-canary`, the code named it protocol 6 (`PROTOCOL_V6`) until
+2026-11-20. The status API reports the protocol of the shard as
+`casperProtocolVersion`.
+
 **Preferred usage.** Use for the version boundary at which a ratified wire
 or semantics change activates.
 *Distinguish from* [accounting authority version 8](#accounting-authority-version-8),
@@ -733,7 +776,8 @@ Accounting authority version 8 is the version of the reusable node-level
 accounting module that the cost-accounting work introduces. It is
 independent of the Casper protocol version. Ledger entry
 [D-01](./design/decision-ledger/01-protocol-version-authority.md) records the
-separation.
+separation. The constant `ACCOUNTING_AUTHORITY_VERSION` holds the value, and
+the status API reports it as `accountingAuthorityVersion`.
 
 **Preferred usage.** Use for the accounting module version when a document
 must name it beside the protocol version.

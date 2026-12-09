@@ -285,6 +285,14 @@ impl MultiParentCasper for AttachedCasper {
     async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> {
         panic!("observer invoked consensus")
     }
+    fn evict_pending_deploy(
+        &self,
+        _: &[u8],
+        _: Option<[u8; 32]>,
+    ) -> Result<block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction, CasperError>
+    {
+        panic!("observer invoked consensus")
+    }
 }
 
 #[async_trait]
@@ -295,10 +303,23 @@ impl Casper for AttachedCasper {
     fn dag_contains(&self, _: &BlockHash) -> Result<bool, CasperError> {
         panic!("observer invoked consensus")
     }
+    fn state_root_recorded(
+        &self,
+        _: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError> {
+        panic!("observer invoked consensus")
+    }
+    fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> {
+        panic!("observer invoked consensus")
+    }
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
         panic!("observer invoked consensus")
     }
-    fn deploy(&self, _: Signed<DeployData>) -> Result<Either<DeployError, DeployId>, CasperError> {
+    fn deploy(
+        &self,
+        _: Signed<DeployData>,
+        _: Option<[u8; 32]>,
+    ) -> Result<Either<DeployError, DeployId>, CasperError> {
         panic!("observer invoked consensus")
     }
     async fn estimator(

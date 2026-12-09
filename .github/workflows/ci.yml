@@ -1088,7 +1088,7 @@ jobs:
           # gateway states) from failing hosting-domain checks.
           args: >-
             --no-progress
-            --exclude-path '(^|/)docs/cbc-evidence/history/f373d6ce5659b6b342c6e7f3e5993b84d770e0e108c24f58a080ac5cfd745f58-casper-src-rust-validate-rs\.md$'
+            --exclude-path '(^|/)history/[^/]+\.md$'
             --exclude '^https?://'
             --include '^https?://(www\.)?github\.com'
             --include '^https?://raw\.githubusercontent\.com'
@@ -1398,7 +1398,7 @@ jobs:
   # pipeline's per-arch matrix jobs into one ruleset gate per arch. They use
   # `contains(...)` (not `startswith`) because reusable-workflow job names are
   # prefixed with the caller job name ("Integration Pipeline / Integration Tests (...)").
-  # Each gate checks only its two architecture slots. A failure in another
+  # Each gate checks only the slots of its architecture. A failure in another
   # architecture does not change this gate's result.
   integration_tests_amd64:
     name: Integration Gate (amd64)
@@ -1434,8 +1434,8 @@ jobs:
             --paginate \
             --jq '.jobs[] | select(.name | contains("Integration Tests (amd64-")) | "\(.conclusion // "pending")\t\(.name)"')
           slot_count=$(printf '%s\n' "$slots" | grep -c . || true)
-          if [ "$slot_count" -ne 4 ]; then
-            echo "Expected 4 amd64 integration test slots (docker, subprocess, plus the two ucc legs), but found $slot_count:"
+          if [ "$slot_count" -ne 6 ]; then
+            echo "Expected 6 amd64 integration test slots (docker, subprocess, the two slash legs, and the two ucc legs), but found $slot_count:"
             printf '%s\n' "$slots"
             exit 1
           fi
@@ -1481,8 +1481,8 @@ jobs:
             --paginate \
             --jq '.jobs[] | select(.name | contains("Integration Tests (arm64-")) | "\(.conclusion // "pending")\t\(.name)"')
           slot_count=$(printf '%s\n' "$slots" | grep -c . || true)
-          if [ "$slot_count" -ne 2 ]; then
-            echo "Expected 2 arm64 integration test slots, but found $slot_count:"
+          if [ "$slot_count" -ne 4 ]; then
+            echo "Expected 4 arm64 integration test slots (docker, subprocess, and the two slash legs), but found $slot_count:"
             printf '%s\n' "$slots"
             exit 1
           fi

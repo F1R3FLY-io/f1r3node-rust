@@ -100,6 +100,17 @@ mod tests {
         async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> {
             self.inner.has_pending_deploys_in_storage().await
         }
+
+        fn evict_pending_deploy(
+            &self,
+            sig: &[u8],
+            owner: Option<[u8; 32]>,
+        ) -> Result<
+            block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction,
+            CasperError,
+        > {
+            self.inner.evict_pending_deploy(sig, owner)
+        }
     }
 
     #[async_trait]
@@ -112,6 +123,17 @@ mod tests {
             self.inner.dag_contains(hash)
         }
 
+        fn state_root_recorded(
+            &self,
+            root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+        ) -> Result<bool, CasperError> {
+            self.inner.state_root_recorded(root)
+        }
+
+        fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> {
+            self.inner.signed_heights()
+        }
+
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
             self.inner.get_approved_block()
         }
@@ -119,11 +141,12 @@ mod tests {
         fn deploy(
             &self,
             deploy: crypto::rust::signatures::signed::Signed<DeployData>,
+            owner: Option<[u8; 32]>,
         ) -> Result<
             Either<DeployError, block_storage::rust::dag::block_dag_key_value_storage::DeployId>,
             CasperError,
         > {
-            self.inner.deploy(deploy)
+            self.inner.deploy(deploy, owner)
         }
 
         async fn estimator(
@@ -586,7 +609,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn store_items_request_for_an_unknown_or_malformed_start_path_is_ignored() {
+    async fn store_items_request_distinguishes_missing_root_from_malformed_path() {
         use models::rust::casper::protocol::casper_message::StoreItemsMessageRequest;
         use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 
@@ -613,11 +636,31 @@ mod tests {
         );
         fixture.transport_layer.pop_request().unwrap();
 
+        let missing_path = vec![(filled(0x42), None)];
+        fixture
+            .engine
+            .handle(fixture.local.clone(), request(missing_path.clone()))
+            .await
+            .unwrap();
+        assert_eq!(fixture.transport_layer.request_count(), 1);
+        let sent = fixture.transport_layer.pop_request().unwrap();
+        let Some(ProtocolMessage::Packet(packet)) = sent.msg.message else {
+            panic!("Expected a packet");
+        };
+        let proto = casper::rust::protocol::to_casper_message_proto(&packet)
+            .get()
+            .unwrap();
+        match casper::rust::protocol::casper_message_from_proto(proto).unwrap() {
+            CasperMessage::StoreItemsPrunedResponse(reply) => {
+                assert_eq!(reply.start_path, missing_path);
+            }
+            other => panic!("Expected StoreItemsPrunedResponse, got {other:?}"),
+        }
+
         let mut prefix_size = vec![32u8];
         prefix_size.extend(vec![0u8; 31]);
         let malformed = [
             vec![],
-            vec![(filled(0x42), None)],
             vec![(root.clone(), None), (filled(1), None), (filled(2), None)],
             vec![
                 (root.clone(), None),
