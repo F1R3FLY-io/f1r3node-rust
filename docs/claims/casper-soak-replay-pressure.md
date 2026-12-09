@@ -2,7 +2,7 @@
 
 ```yaml
 claim_id: CLAIM-CASPER-SOAK-009
-status: discharged
+status: pending
 adapter: embedded
 scope: harness-profile
 profile_implementation: controlled-transcript
@@ -17,7 +17,7 @@ artifacts:
 refutation: controlled-fixtures-pass
 construction: not-applicable
 construction_assumptions: null
-binding: passed
+binding: pending
 soak: pending
 registry: standalone
 ```
@@ -64,8 +64,8 @@ The classifier uses the outcomes of the design and the [scenario verdict](../Glo
 
 | Outcome | Condition in the profile |
 | --- | --- |
-| `invalid_input` | A plan that differs from the pins, a fatal transport defect, or a fixed run that differs from the shared rate or planned phases |
-| `blocked` | A blocked plan, a failed or unavailable ceremony, a wrong or missing identity on any of the six nodes, or a failed setup smoke |
+| `invalid_input` | A plan that differs from the pins, a fatal transport defect, an unsupported session stage, or a fixed run off the planned rate or phases |
+| `blocked` | A blocked plan, or in any session: a failed or missing ceremony, a wrong or missing node identity, or a failed setup smoke |
 | `incomplete` | A launched run without a required observation |
 | `non-passing` | A candidate product failure or an A-LIN event |
 | `comparison` | Both roles have valid evidence |
@@ -117,18 +117,24 @@ It writes a complete `rust.conf`, an `env.json` with the `F1R3FLY_*` binary path
 The suite reads `conf/rust.conf` from its checkout.
 Each role therefore needs its own suite checkout at the pinned revision.
 
+Each role has one session, and one shard, for each of the stages `setup_smoke`, `rate_ramp`, `fixed_rate`, and `scaling_ramp`.
+Each ceremony, identity, and smoke record names its stage.
+The profile checks each node identity against the genesis of the ceremony in the same session.
+This rule follows the proposed Amendment 3 of the [design](../designs/replay-pressure-soak.md#amendment-3-proposed-2026-12-09).
+
 ## Controlled implementation
 
 The standalone `casper-replay-pressure` binary calls the profile plan checks, the generator, the collector, and the classifier.
 Shared compiled sources and accepted claims stay unchanged.
 
-The 23 fixture tests use synthetic transcripts with known slopes.
+The 24 fixture tests use synthetic transcripts with known slopes.
 They cover:
 
 - A complete pair with a `better` verdict, R² of 1, and no flags.
 - The report binding of the profile identity, the plan digest, and the retained sources.
 - Plan values that differ from the ratified pins, and a changed profile digest.
 - A workload above a shard limit, a wrong or missing identity, a failed ceremony, and a failed smoke.
+- A genesis mismatch in one session, a missing session, and an unsupported session stage.
 - The shared rate, an invalid step, and a missing step.
 - A fixed run at a different rate or with different phases.
 - An A-LIN increase, a missing A-LIN series, and a baseline A-LIN record.
@@ -172,6 +178,10 @@ On 2026-12-09, jltatbeach accepted the bounded binding in PR #1201 review 626529
 
 That revision contains one review package, `casper-replay-pressure-20261209-01`.
 The [acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261209-01/report.json) binds this specification, the four unchanged artifacts, and the unchanged review report.
+
+The per-session rules of the proposed Amendment 3 changed the profile, its tests, the check script, and this specification.
+This acceptance therefore does not apply to the current revision.
+A new review package and a new acceptance are necessary after the change is committed.
 
 This discharge covers only the controlled harness binding.
 Node correctness, the suite adapters, live execution, and the paired comparison stay outside this discharge.

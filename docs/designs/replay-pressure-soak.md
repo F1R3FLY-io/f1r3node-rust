@@ -53,6 +53,8 @@ See [soak gates](../ci.md#soak-gates).
 The maintainer ratified this design on 2026-12-01 ([review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6133298759)).
 Amendment 1 changed the scaling rules on 2026-12-02 ([review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142831051)).
 Amendment 2 added the fit-quality checks on 2026-12-02 ([review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142892225)).
+Amendment 3 (proposed on 2026-12-09, not ratified) gives each run stage its own shard and evidence. See [Amendment 3](#amendment-3-proposed-2026-12-09).
+
 The branch `ca/feature-protocol-7-replay-pressure-soak` targets `ca-canary`.
 It merges after [PR #1118](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1118).
 Before the merge, the maintainer back-merges and runs `ca-sync`.
@@ -407,3 +409,12 @@ This amendment adds fit-quality checks to decision 7.
 3. **Flagged verdicts.** A flagged verdict stays in the report with its flags. A flagged verdict that the candidate is better closes issue #24 only after a member of `@F1R3FLY-io/ci-maintainers` reviews the flags and accepts the verdict.
 
 Ratified 2026-12-02 by jeffrey-l-turner. Proof: [ratifying review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142892225).
+
+### Amendment 3 (proposed 2026-12-09)
+
+This amendment changes the run stages and the evidence source. It is not ratified.
+
+1. **Shard for each stage.** Each `test_capacity_ramp` session builds a new shard with a fresh genesis ceremony. The run therefore has one session, and one shard, for each role and each stage: `setup_smoke`, `rate_ramp`, `fixed_rate`, and `scaling_ramp`.
+2. **Gates for each stage.** Each session has its own ceremony, identity, and smoke records. Each record names its stage. The identity of a node must match the genesis of the ceremony in the same session. A failed, missing, or wrong record in any session gives the outcome `blocked`. The reason names the role and the stage.
+3. **Evidence source.** The pinned suite does not save the node status, the genesis hash, or the `/metrics` text. A system-integration change adds `CAPACITY_EVIDENCE_DIR`. With it, each session writes its ceremony, node identities, smoke result, node logs, and the `/metrics` text at each phase boundary. After that change reaches `main`, this design and the profile pin the new suite revision. Until then, the paired run cannot pass identity capture.
+4. **Baseline sample fields.** The `f1r3fly.merge.sample` line gives the stage times in seconds and the block count as `scope_blocks`. The record producer converts each time to whole nanoseconds, rounded to the nearest value, and records `scope_blocks` as `block_count`.

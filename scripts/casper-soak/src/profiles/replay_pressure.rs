@@ -24,6 +24,7 @@ pub const ALIN_SERIES: &[&str] = &[
 ];
 pub const ROLES: &[&str] = &["candidate", "baseline"];
 pub const HARNESS_NODE: &str = "harness";
+pub const SESSIONS: &[&str] = &["setup_smoke", "rate_ramp", "fixed_rate", "scaling_ramp"];
 const KINDS: &[&str] = &[
     "ceremony",
     "identity",
@@ -253,6 +254,11 @@ pub fn prepare(p: &Value) -> Result<Value> {
     );
     Ok(p.clone())
 }
+fn session(p: &Value) -> Result<Value> {
+    Ok(
+        json!({"genesis_ceremony":{"fresh_data":true},"identity_capture":{"nodes":all_nodes(p)?},"setup_smoke":{"required_nodes":required_nodes(p)?}}),
+    )
+}
 pub fn generate(p: &Value) -> Result<Value> {
     plan(p)?;
     let reasons = blocked(p)?;
@@ -260,18 +266,14 @@ pub fn generate(p: &Value) -> Result<Value> {
     if reasons.is_empty() {
         stages.push(json!({"stage":"preflight","roles":ROLES}));
         for role in ROLES {
-            stages.push(json!({"stage":"genesis_ceremony","role":role,"fresh_data":true}));
-            stages.push(json!({"stage":"identity_capture","role":role,"nodes":all_nodes(p)?}));
-            stages.push(
-                json!({"stage":"setup_smoke","role":role,"required_nodes":required_nodes(p)?}),
-            );
-            stages.push(json!({"stage":"rate_ramp","role":role,"rates":p["ramp"]["rates"],"step_seconds":p["ramp"]["step_seconds"]}));
+            stages.push(json!({"stage":"setup_smoke","role":role,"session":session(p)?}));
+            stages.push(json!({"stage":"rate_ramp","role":role,"session":session(p)?,"rates":p["ramp"]["rates"],"step_seconds":p["ramp"]["step_seconds"]}));
         }
         for role in ROLES {
-            stages.push(json!({"stage":"fixed_rate","role":role,"rate":"shared","warmup_seconds":p["fixed"]["warmup_seconds"],"measured_seconds":p["fixed"]["measured_seconds"],"drain_seconds":p["fixed"]["drain_seconds"]}));
+            stages.push(json!({"stage":"fixed_rate","role":role,"session":session(p)?,"rate":"shared","warmup_seconds":p["fixed"]["warmup_seconds"],"measured_seconds":p["fixed"]["measured_seconds"],"drain_seconds":p["fixed"]["drain_seconds"]}));
         }
         for role in ROLES {
-            stages.push(json!({"stage":"scaling_ramp","role":role,"rates":"ramp rates up to the shared rate","step_seconds":p["scaling"]["step_seconds"]}));
+            stages.push(json!({"stage":"scaling_ramp","role":role,"session":session(p)?,"rates":"ramp rates up to the shared rate","step_seconds":p["scaling"]["step_seconds"]}));
         }
     }
     Ok(
@@ -295,6 +297,12 @@ fn payload(p: &Value, role: &str, kind: &str, node: &str, v: &Value) -> Result<(
         ensure!(
             node == HARNESS_NODE,
             "A role-level observation must come from the harness."
+        );
+    }
+    if ["ceremony", "identity", "smoke"].contains(&kind) {
+        ensure!(
+            SESSIONS.contains(&text(&v["stage"])?),
+            "The session stage is unsupported."
         );
     }
     match kind {
@@ -718,79 +726,88 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
     let nodes = all_nodes(p)?;
     for role in ROLES {
         let pins = &p["roles"][*role];
-        let ceremony = get(role, "ceremony");
-        let genesis = match ceremony.as_slice() {
-            [one] if one["payload"]["status"] == "completed" => {
-                Some(one["payload"]["genesis_hash"].clone())
-            }
-            [one] if one["payload"]["status"] == "failed" => {
-                blocked_reasons.push(format!("ceremony_failed:{role}"));
-                None
-            }
-            [] => {
-                blocked_reasons.push(format!("ceremony_unavailable:{role}"));
-                None
-            }
-            _ => {
-                rejected.push(json!({"fatal":true,"reason":format!("The {role} ceremony has more than one record.")}));
-                None
-            }
-        };
-        let identities = get(role, "identity");
-        for node in &nodes {
-            let records: Vec<_> = identities
-                .iter()
-                .filter(|v| v["node_id"] == *node)
-                .collect();
-            let [record] = records.as_slice() else {
-                blocked_reasons.push(format!("identity_unavailable:{role}:{node}"));
-                continue;
+        for stage in SESSIONS {
+            let in_stage = |kind: &str| -> Vec<&Value> {
+                get(role, kind)
+                    .into_iter()
+                    .filter(|v| v["payload"]["stage"] == *stage)
+                    .collect()
             };
-            let v = &record["payload"];
-            let mut wrong = Vec::new();
-            if v["ready_status"] != "200" {
-                wrong.push("not_ready");
-            }
-            if v["node_binary_sha256"] != pins["node_binary_sha256"] {
-                wrong.push("node_binary");
-            }
-            if v["configuration_sha256"] != pins["configuration_sha256"] {
-                wrong.push("configuration");
-            }
-            if genesis.as_ref().is_some_and(|g| v["genesis_hash"] != *g) {
-                wrong.push("genesis");
-            }
-            if *role == "candidate" {
-                if v["casper_protocol_version"] != pins["casper_protocol_version"] {
-                    wrong.push("casper_protocol_version");
+            let ceremony = in_stage("ceremony");
+            let genesis = match ceremony.as_slice() {
+                [one] if one["payload"]["status"] == "completed" => {
+                    Some(one["payload"]["genesis_hash"].clone())
                 }
-                if v["accounting_authority_version"] != pins["accounting_authority_version"] {
-                    wrong.push("accounting_authority_version");
+                [one] if one["payload"]["status"] == "failed" => {
+                    blocked_reasons.push(format!("ceremony_failed:{role}:{stage}"));
+                    None
                 }
-            }
-            for w in wrong {
-                blocked_reasons.push(format!("identity_{w}:{role}:{node}"));
-            }
-        }
-        match get(role, "smoke").as_slice() {
-            [one] => {
-                let v = &one["payload"];
-                let advanced = ids(&v["lfb_advanced_nodes"])?;
-                let telemetry = ids(&v["telemetry_nodes"])?;
-                if !flag(&v["deploys_terminal"])? {
-                    blocked_reasons.push(format!("smoke_deploys_not_terminal:{role}"));
+                [] => {
+                    blocked_reasons.push(format!("ceremony_unavailable:{role}:{stage}"));
+                    None
                 }
-                for node in &required {
-                    if !advanced.contains(node) {
-                        blocked_reasons.push(format!("smoke_lfb_stalled:{role}:{node}"));
+                _ => {
+                    rejected.push(json!({"fatal":true,"reason":format!("The {role} {stage} ceremony has more than one record.")}));
+                    None
+                }
+            };
+            let identities = in_stage("identity");
+            for node in &nodes {
+                let records: Vec<_> = identities
+                    .iter()
+                    .filter(|v| v["node_id"] == *node)
+                    .collect();
+                let [record] = records.as_slice() else {
+                    blocked_reasons.push(format!("identity_unavailable:{role}:{stage}:{node}"));
+                    continue;
+                };
+                let v = &record["payload"];
+                let mut wrong = Vec::new();
+                if v["ready_status"] != "200" {
+                    wrong.push("not_ready");
+                }
+                if v["node_binary_sha256"] != pins["node_binary_sha256"] {
+                    wrong.push("node_binary");
+                }
+                if v["configuration_sha256"] != pins["configuration_sha256"] {
+                    wrong.push("configuration");
+                }
+                if genesis.as_ref().is_some_and(|g| v["genesis_hash"] != *g) {
+                    wrong.push("genesis");
+                }
+                if *role == "candidate" {
+                    if v["casper_protocol_version"] != pins["casper_protocol_version"] {
+                        wrong.push("casper_protocol_version");
                     }
-                    if !telemetry.contains(node) {
-                        blocked_reasons.push(format!("smoke_telemetry_missing:{role}:{node}"));
+                    if v["accounting_authority_version"] != pins["accounting_authority_version"] {
+                        wrong.push("accounting_authority_version");
                     }
                 }
+                for w in wrong {
+                    blocked_reasons.push(format!("identity_{w}:{role}:{stage}:{node}"));
+                }
             }
-            [] => blocked_reasons.push(format!("smoke_unavailable:{role}")),
-            _ => rejected.push(json!({"fatal":true,"reason":format!("The {role} smoke has more than one record.")})),
+            match in_stage("smoke").as_slice() {
+                [one] => {
+                    let v = &one["payload"];
+                    let advanced = ids(&v["lfb_advanced_nodes"])?;
+                    let telemetry = ids(&v["telemetry_nodes"])?;
+                    if !flag(&v["deploys_terminal"])? {
+                        blocked_reasons.push(format!("smoke_deploys_not_terminal:{role}:{stage}"));
+                    }
+                    for node in &required {
+                        if !advanced.contains(node) {
+                            blocked_reasons.push(format!("smoke_lfb_stalled:{role}:{stage}:{node}"));
+                        }
+                        if !telemetry.contains(node) {
+                            blocked_reasons
+                                .push(format!("smoke_telemetry_missing:{role}:{stage}:{node}"));
+                        }
+                    }
+                }
+                [] => blocked_reasons.push(format!("smoke_unavailable:{role}:{stage}")),
+                _ => rejected.push(json!({"fatal":true,"reason":format!("The {role} {stage} smoke has more than one record.")})),
+            }
         }
     }
     out["blocked_reasons"] = json!(blocked_reasons);

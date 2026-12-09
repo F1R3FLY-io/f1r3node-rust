@@ -69,21 +69,24 @@ impl Fixture {
             ("candidate", "c", "e", (json!("7"), json!("8"))),
             ("baseline", "b", "f", (json!("1"), Value::Null)),
         ] {
-            let genesis = if role == "candidate" {
-                hex("a")
+            let marks = if role == "candidate" {
+                ["a", "c", "d", "e"]
             } else {
-                hex("9")
+                ["9", "8", "7", "6"]
             };
-            self.add(
-                role,
-                "ceremony",
-                "harness",
-                json!({"status":"completed","genesis_hash":genesis}),
-            );
-            for node in ALL {
-                self.add(role, "identity", node, json!({"ready_status":"200","casper_protocol_version":versions.0,"accounting_authority_version":versions.1,"node_binary_sha256":hex(binary),"configuration_sha256":hex(conf),"genesis_hash":genesis}));
+            for (stage, mark) in profile::SESSIONS.iter().zip(marks) {
+                let genesis = hex(mark);
+                self.add(
+                    role,
+                    "ceremony",
+                    "harness",
+                    json!({"stage":stage,"status":"completed","genesis_hash":genesis}),
+                );
+                for node in ALL {
+                    self.add(role, "identity", node, json!({"stage":stage,"ready_status":"200","casper_protocol_version":versions.0,"accounting_authority_version":versions.1,"node_binary_sha256":hex(binary),"configuration_sha256":hex(conf),"genesis_hash":genesis}));
+                }
+                self.add(role, "smoke", "harness", json!({"stage":stage,"deploys_terminal":true,"lfb_advanced_nodes":REQUIRED,"telemetry_nodes":REQUIRED}));
             }
-            self.add(role, "smoke", "harness", json!({"deploys_terminal":true,"lfb_advanced_nodes":REQUIRED,"telemetry_nodes":REQUIRED}));
             let top = if role == "candidate" { 6 } else { 4 };
             for rate in profile::RAMP_RATES {
                 self.add(
@@ -319,9 +322,9 @@ fn a_null_or_wrong_candidate_identity_blocks_the_run() {
     let (code, v) = f.run();
     assert_eq!(code, 3);
     assert_eq!(v["outcome"], "blocked");
-    assert!(
-        reasons(&v).contains(&"identity_casper_protocol_version:candidate:validator-2".to_owned())
-    );
+    assert!(reasons(&v).contains(
+        &"identity_casper_protocol_version:candidate:setup_smoke:validator-2".to_owned()
+    ));
     let mut f = Fixture::new();
     f.edit(
         |r| is(r, "baseline", "identity") && r["node_id"] == "boot",
@@ -329,22 +332,60 @@ fn a_null_or_wrong_candidate_identity_blocks_the_run() {
     );
     let (code, v) = f.run();
     assert_eq!(code, 3);
-    assert!(reasons(&v).contains(&"identity_node_binary:baseline:boot".to_owned()));
+    assert!(reasons(&v).contains(&"identity_node_binary:baseline:fixed_rate:boot".to_owned()));
     let mut f = Fixture::new();
     f.drop_where(|r| !(is(r, "candidate", "identity") && r["node_id"] == "readonly"));
     let (_, v) = f.run();
-    assert!(reasons(&v).contains(&"identity_unavailable:candidate:readonly".to_owned()));
+    assert!(
+        reasons(&v).contains(&"identity_unavailable:candidate:scaling_ramp:readonly".to_owned())
+    );
+}
+#[test]
+fn each_stage_session_needs_its_own_ceremony_identity_and_smoke() {
+    let mut f = Fixture::new();
+    f.edit(
+        |r| {
+            is(r, "candidate", "identity")
+                && r["node_id"] == "validator-1"
+                && r["payload"]["stage"] == "fixed_rate"
+        },
+        |r| r["payload"]["genesis_hash"] = hex("a").into(),
+    );
+    let (code, v) = f.run();
+    assert_eq!(code, 3);
+    assert_eq!(reasons(&v), vec![
+        "identity_genesis:candidate:fixed_rate:validator-1".to_owned()
+    ]);
+    let mut f = Fixture::new();
+    f.drop_where(|r| !(r["role"] == "baseline" && r["payload"]["stage"] == "scaling_ramp"));
+    let (code, v) = f.run();
+    assert_eq!(code, 3);
+    let got = reasons(&v);
+    assert!(got.contains(&"ceremony_unavailable:baseline:scaling_ramp".to_owned()));
+    assert!(got.contains(&"smoke_unavailable:baseline:scaling_ramp".to_owned()));
+    assert!(got.contains(&"identity_unavailable:baseline:scaling_ramp:boot".to_owned()));
+    let mut f = Fixture::new();
+    f.edit(
+        |r| is(r, "baseline", "smoke"),
+        |r| r["payload"]["stage"] = json!("warmup"),
+    );
+    let (code, v) = f.run();
+    assert_eq!(code, 2);
+    assert_eq!(v["outcome"], "invalid_input");
 }
 #[test]
 fn a_failed_ceremony_or_smoke_blocks_the_run() {
     let mut f = Fixture::new();
     f.edit(
         |r| is(r, "baseline", "ceremony"),
-        |r| r["payload"] = json!({"status":"failed","genesis_hash":null}),
+        |r| {
+            r["payload"]["status"] = json!("failed");
+            r["payload"]["genesis_hash"] = Value::Null;
+        },
     );
     let (code, v) = f.run();
     assert_eq!(code, 3);
-    assert!(reasons(&v).contains(&"ceremony_failed:baseline".to_owned()));
+    assert!(reasons(&v).contains(&"ceremony_failed:baseline:rate_ramp".to_owned()));
     let mut f = Fixture::new();
     f.edit(
         |r| is(r, "candidate", "smoke"),
@@ -352,7 +393,9 @@ fn a_failed_ceremony_or_smoke_blocks_the_run() {
     );
     let (code, v) = f.run();
     assert_eq!(code, 3);
-    assert!(reasons(&v).contains(&"smoke_telemetry_missing:candidate:readonly".to_owned()));
+    assert!(
+        reasons(&v).contains(&"smoke_telemetry_missing:candidate:setup_smoke:readonly".to_owned())
+    );
 }
 #[test]
 fn the_shared_rate_is_the_lower_sustained_rate_of_valid_steps() {

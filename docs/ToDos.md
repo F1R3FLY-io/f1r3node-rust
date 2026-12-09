@@ -5270,7 +5270,11 @@ tasks:
       - "The profile source is cbc=mandatory and has current verification records."
   - id: TASK-032-5
     title: "Log one baseline sample for each merge computation"
-    status: pending
+    status: complete
+    completed_at: 2026-12-02
+    notes:
+      - "PR #1236 merged into dev as 97bd8eb454 on 2026-12-02. The commit is on master and ca-canary. This status was recorded on 2026-12-09."
+      - "The line logs the stage times in seconds (branches_seconds, conflicts_map_seconds, rejection_options_seconds) and the block count as scope_blocks. The TASK-032-4 record producer converts the times to the nanosecond fields of the profile and maps scope_blocks to block_count."
     branch: feat/merge-sample-line
     pr_base_branch: dev
     pull_request: 1236
@@ -5282,6 +5286,9 @@ tasks:
     title: "Run the issue #1213 comparison and post the scaling verdict"
     status: pending
     blocked_by: [TASK-032-1, TASK-032-2, TASK-032-5]
+    notes:
+      - "2026-12-09: the runner needs the system-integration CAPACITY_EVIDENCE_DIR hook (INBOX request in system-integration docs/ToDos.md), then a suite repin."
+      - "2026-12-09: proposed design Amendment 3 runs each stage on its own shard. The profile checks ceremony, identity, and smoke for each session. The amendment needs ratification on PR #1201, and CLAIM-CASPER-SOAK-009 needs a new review package and acceptance."
     acceptance:
       - "The candidate pin contains PRs #1118 and #1234 on ca-canary. The stock master baseline pin contains PR #1236 after promotion."
       - "The run plan pins the candidate, the master baseline, the shared rate, and the durations before the paired runs."
