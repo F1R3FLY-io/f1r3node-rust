@@ -6,14 +6,13 @@ use casper::rust::blocks::proposer::propose_result::{
     BlockCreatorResult, CheckProposeConstraintsResult,
 };
 use casper::rust::blocks::proposer::proposer::{
-    ActiveValidatorChecker, BlockCreator, BlockValidator, CasperSnapshotProvider, HeightChecker,
+    ActiveValidatorChecker, BlockCreator, CasperSnapshotProvider, HeightChecker,
     ProposeEffectHandler, ProposeReturnType, Proposer, StakeChecker,
 };
 use casper::rust::casper::{Casper, CasperSnapshot};
 use casper::rust::errors::CasperError;
 use casper::rust::signing_record::SigningRecord;
 use casper::rust::validator_identity::ValidatorIdentity;
-use casper::rust::ValidBlockProcessing;
 use crypto::rust::private_key::PrivateKey;
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use shared::rust::shared::f1r3fly_event::DeployAdmission;
@@ -164,34 +163,6 @@ impl BlockCreator for TestBlockCreator {
     }
 }
 
-pub struct TestBlockValidator;
-impl BlockValidator for TestBlockValidator {
-    async fn validate_block(
-        &self,
-        _: Arc<dyn Casper + Send + Sync + 'static>,
-        _: &mut CasperSnapshot,
-        _: &BlockMessage,
-    ) -> Result<ValidBlockProcessing, CasperError> {
-        use casper::rust::block_status::ValidBlock;
-        Ok(ValidBlockProcessing::Right(ValidBlock::Valid))
-    }
-}
-
-pub struct AlwaysUnsuccessfulValidator;
-impl BlockValidator for AlwaysUnsuccessfulValidator {
-    async fn validate_block(
-        &self,
-        _: Arc<dyn Casper + Send + Sync + 'static>,
-        _: &mut CasperSnapshot,
-        _: &BlockMessage,
-    ) -> Result<ValidBlockProcessing, CasperError> {
-        use casper::rust::block_status::{BlockError, InvalidBlock};
-        Ok(ValidBlockProcessing::Left(BlockError::Invalid(
-            InvalidBlock::InvalidFormat,
-        )))
-    }
-}
-
 pub struct TestProposeEffectHandler;
 impl ProposeEffectHandler for TestProposeEffectHandler {
     async fn handle_propose_effect(
@@ -269,7 +240,6 @@ async fn proposer_should_reject_to_propose_if_proposer_is_not_active_validator()
             OkProposeConstraintStakeChecker,
             OkHeightChecker,
             TestBlockCreator,
-            TestBlockValidator,
             TestProposeEffectHandler,
             false, // allow_empty_blocks
             signing_record(),
@@ -335,7 +305,6 @@ async fn proposer_should_reject_to_propose_if_its_history_is_incomplete() {
             OkProposeConstraintStakeChecker,
             OkHeightChecker,
             TestBlockCreator,
-            TestBlockValidator,
             TestProposeEffectHandler,
             false,
             signing_record(),
@@ -393,7 +362,6 @@ async fn proposer_should_reject_to_propose_if_synchrony_constraint_not_met() {
             AlwaysNotEnoughBlocksStakeChecker, // synchrony constraint is not met
             OkHeightChecker,                   // permissive
             TestBlockCreator,
-            TestBlockValidator,
             TestProposeEffectHandler,
             false, // allow_empty_blocks
             signing_record(),
@@ -564,7 +532,6 @@ async fn lag_past_the_height_threshold_still_mints_recovery() {
                 dummy_validator_identity(),
             )),
             SelectionRecordingBlockCreator(recorded.clone()),
-            TestBlockValidator,
             TestProposeEffectHandler,
             true,
             signing_record(),
@@ -626,7 +593,6 @@ async fn height_constraint_degrades_to_an_empty_recovery_mint_on_the_recovery_la
             OkProposeConstraintStakeChecker,
             AlwaysTooFarAheadChecker,
             SelectionRecordingBlockCreator(recorded.clone()),
-            TestBlockValidator,
             TestProposeEffectHandler,
             true, // allow_empty_blocks: the heartbeat/recovery lane
             signing_record(),
@@ -674,7 +640,6 @@ async fn proposer_should_reject_to_propose_if_last_finalized_height_constraint_n
             OkProposeConstraintStakeChecker, // permissive
             AlwaysTooFarAheadChecker,        // height constraint is not met
             TestBlockCreator,
-            TestBlockValidator,
             TestProposeEffectHandler,
             false, // allow_empty_blocks
             signing_record(),
@@ -733,7 +698,6 @@ async fn proposer_should_shut_down_the_node_if_block_created_is_not_successfully
             OkProposeConstraintStakeChecker, // permissive
             OkHeightChecker,                 // permissive
             TestBlockCreator,                // creates a block
-            AlwaysUnsuccessfulValidator,     // validation fails
             TestProposeEffectHandler,        // handles effects
             false,                           // allow_empty_blocks
             signing_record(),
@@ -783,7 +747,6 @@ async fn proposer_should_execute_propose_effects_if_block_created_successfully_r
             OkProposeConstraintStakeChecker, // permissive
             OkHeightChecker,                 // permissive
             TestBlockCreator,                // creates a block
-            TestBlockValidator,              // validates successfully
             TrackingProposeEffectHandler::new(10), // tracks effects with value 10
             false,                           // allow_empty_blocks
             signing_record(),

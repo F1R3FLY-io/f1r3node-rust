@@ -30,7 +30,7 @@ use casper::rust::blocks::ingest::block_ingest::{self, IngestHandle, IngestSetup
 use casper::rust::blocks::ingest::fetch_scheduler::SEED_PEERS;
 use casper::rust::casper::test_helpers::TestCasperWithSnapshot;
 use casper::rust::casper::{
-    Casper, CasperShardConf, CasperSnapshot, DeployError, MultiParentCasper,
+    Casper, CasperShardConf, CasperSnapshot, DeployError, IncomingValidation, MultiParentCasper,
 };
 use casper::rust::engine::engine::Engine;
 use casper::rust::engine::running::Running;
@@ -494,11 +494,7 @@ impl Casper for StubCasper {
 
     fn get_version(&self) -> i64 { VERSION }
 
-    async fn validate(
-        &self,
-        block: &BlockMessage,
-        _snapshot: &mut CasperSnapshot,
-    ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
+    async fn validate(&self, block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
         self.validation_started
             .lock()
             .expect("validation_started lock")
@@ -507,7 +503,10 @@ impl Casper for StubCasper {
             panic!("validation of this block panics");
         }
         self.validation.pass().await;
-        Ok(Either::Right(ValidBlock::Valid))
+        Ok(IncomingValidation {
+            dag: self.snapshot.dag.clone(),
+            verdict: Ok(Either::Right(ValidBlock::Valid)),
+        })
     }
 
     async fn validate_self_created(

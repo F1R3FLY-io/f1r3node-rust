@@ -448,8 +448,13 @@ async fn multi_parent_casper_validate_should_defer_a_block_whose_main_parent_is_
     let (sk, _pk) = Secp256k1.new_key_pair();
     let forged = ValidatorIdentity::new(&sk).sign_block(&block);
 
-    let mut snapshot = node.casper.get_snapshot().await.unwrap();
-    let status = node.casper.validate(&forged, &mut snapshot).await.unwrap();
+    let status = node
+        .casper
+        .validate(&forged)
+        .await
+        .unwrap()
+        .verdict
+        .unwrap();
 
     assert_eq!(status, Either::Left(BlockError::Undecidable(missing)));
 }
@@ -468,8 +473,13 @@ async fn multi_parent_casper_validate_should_reject_unbonded_sender_before_repla
     let (sk, _pk) = Secp256k1.new_key_pair();
     let forged = ValidatorIdentity::new(&sk).sign_block(&block);
 
-    let mut snapshot = node.casper.get_snapshot().await.unwrap();
-    let status = node.casper.validate(&forged, &mut snapshot).await.unwrap();
+    let status = node
+        .casper
+        .validate(&forged)
+        .await
+        .unwrap()
+        .verdict
+        .unwrap();
 
     assert_eq!(
         status,

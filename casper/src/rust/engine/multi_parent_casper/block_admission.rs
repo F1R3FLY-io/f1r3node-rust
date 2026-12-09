@@ -5,6 +5,7 @@
 //! reference; the trait method is a one-line delegate in `traits.rs`.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::{
     DeployId, InsertMode, KeyValueDagRepresentation,
@@ -22,8 +23,8 @@ use rspace_plus_plus::rspace::history::Either;
 use shared::rust::store::key_value_store::KvStoreError;
 
 use super::snapshot::record_dag_cardinality_metrics;
-use super::types::MultiParentCasperImpl;
-use crate::rust::casper::{Casper, CasperSnapshot, DeployError};
+use super::types::{MultiParentCasperImpl, PendingDeploysView};
+use crate::rust::casper::{CasperSnapshot, DeployError};
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{CASPER_METRICS_SOURCE, DEPLOY_ADMISSION_REFUSED_METRIC};
 use crate::rust::util::rholang::interpreter_util;
@@ -366,7 +367,7 @@ fn stored_deploy_is_pending_for_snapshot(
 /// did": the validity window closed on block height, the expiration timestamp
 /// passed, or the deploy is already in the merge scope.
 fn stored_deploy_is_queued(
-    snapshot: &CasperSnapshot,
+    view: &PendingDeploysView,
     earliest_block_number: i64,
     current_time_millis: i64,
     deploy: &Signed<DeployData>,
@@ -377,9 +378,59 @@ fn stored_deploy_is_queued(
         return false;
     }
 
-    let already_in_scope = snapshot.deploys_in_scope.contains(&deploy.sig)
-        && !snapshot.rejected_in_scope.contains(&deploy.sig);
+    let already_in_scope = view.deploys_in_scope.contains(&deploy.sig)
+        && !view.rejected_in_scope.contains(&deploy.sig);
     !already_in_scope
+}
+
+fn pending_deploys_view_of(snapshot: &CasperSnapshot) -> PendingDeploysView {
+    PendingDeploysView {
+        last_finalized_block: snapshot.last_finalized_block.clone(),
+        latest_messages: snapshot.dag.latest_message_hashes(),
+        latest_block_number: snapshot.dag.latest_block_number(),
+        deploy_lifespan: snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        deploys_in_scope: snapshot.deploys_in_scope.clone(),
+        rejected_in_scope: snapshot.rejected_in_scope.clone(),
+    }
+}
+
+pub(crate) fn record_pending_deploys_view(
+    this: &MultiParentCasperImpl,
+    snapshot: &CasperSnapshot,
+) -> Arc<PendingDeploysView> {
+    let view = Arc::new(pending_deploys_view_of(snapshot));
+    *this.pending_deploys_view.lock() = Some(view.clone());
+    view
+}
+
+fn view_matches_dag(view: &PendingDeploysView, dag: &KeyValueDagRepresentation) -> bool {
+    view.last_finalized_block == dag.last_finalized_block()
+        && view.latest_block_number == dag.latest_block_number()
+        && view.latest_messages == dag.latest_message_hashes()
+}
+
+fn current_pending_deploys_view(
+    this: &MultiParentCasperImpl,
+) -> Result<Option<Arc<PendingDeploysView>>, CasperError> {
+    let Some(view) = this.pending_deploys_view.lock().clone() else {
+        return Ok(None);
+    };
+    let dag = this.block_dag_storage.get_representation()?;
+    Ok(view_matches_dag(&view, &dag).then_some(view))
+}
+
+async fn pending_deploys_view(
+    this: &MultiParentCasperImpl,
+) -> Result<Arc<PendingDeploysView>, CasperError> {
+    if let Some(view) = current_pending_deploys_view(this)? {
+        return Ok(view);
+    }
+    let _refresh = this.pending_deploys_refresh.lock().await;
+    if let Some(view) = current_pending_deploys_view(this)? {
+        return Ok(view);
+    }
+    let snapshot = super::snapshot::compute_snapshot(this).await?;
+    Ok(record_pending_deploys_view(this, &snapshot))
 }
 
 /// C15 / Arch-3: extracted from `Casper::has_pending_deploys_in_storage_for_snapshot`
@@ -452,11 +503,10 @@ pub(crate) async fn admit_has_pending_deploys_in_storage_for_snapshot(
 pub(crate) async fn admit_list_pending_deploys(
     this: &MultiParentCasperImpl,
 ) -> Result<Vec<(Signed<DeployData>, bool)>, CasperError> {
-    let snapshot = this.get_snapshot().await?;
-    let latest_block_number = snapshot.dag.latest_block_number();
+    let view = pending_deploys_view(this).await?;
     let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
-        latest_block_number,
-        snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        view.latest_block_number,
+        view.deploy_lifespan,
     )?;
     let current_time_millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -487,12 +537,7 @@ pub(crate) async fn admit_list_pending_deploys(
         if buffered_sigs.contains(&deploy.sig) {
             continue;
         }
-        if stored_deploy_is_queued(
-            &snapshot,
-            earliest_block_number,
-            current_time_millis,
-            &deploy,
-        ) {
+        if stored_deploy_is_queued(&view, earliest_block_number, current_time_millis, &deploy) {
             out.push((deploy, false));
         }
     }
@@ -503,12 +548,7 @@ pub(crate) async fn admit_list_pending_deploys(
     // is only purged when a proposal runs, so a node that is not proposing
     // would report it indefinitely.
     for deploy in rejected {
-        if stored_deploy_is_queued(
-            &snapshot,
-            earliest_block_number,
-            current_time_millis,
-            &deploy,
-        ) {
+        if stored_deploy_is_queued(&view, earliest_block_number, current_time_millis, &deploy) {
             out.push((deploy, true));
         }
     }

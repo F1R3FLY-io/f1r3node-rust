@@ -688,6 +688,7 @@ pub const FS_NATIVE_URN_SUFFIXES: &[&str] = &[
     "chown",
     "removeFile",
     "removeDir",
+    "mkdir",
     "rename",
     "copyFile",
     "entries",
@@ -959,6 +960,7 @@ new
   fsChown(`rho:io:fs:native:1.0.0/chown`),
   fsRemoveFile(`rho:io:fs:native:1.0.0/removeFile`),
   fsRemoveDir(`rho:io:fs:native:1.0.0/removeDir`),
+  fsMkdir(`rho:io:fs:native:1.0.0/mkdir`),
   fsRename(`rho:io:fs:native:1.0.0/rename`),
   fsCopyFile(`rho:io:fs:native:1.0.0/copyFile`),
   fsEntries(`rho:io:fs:native:1.0.0/entries`),
@@ -1387,6 +1389,7 @@ mod tests {
             "chown",
             "removeFile",
             "removeDir",
+            "mkdir",
             "rename",
             "copyFile",
             "entries",
@@ -1591,7 +1594,7 @@ mod tests {
         // output-shape consolidation (middle slot is a ByteArray; mutator
         // calls thread *deployerId explicitly from the generator's own
         // `new`).
-        const EXPECTED: &str = "82880acb476691c55ea48920e21cec433a5dab1afb50ea1dd7a1c4d97fe02620";
+        const EXPECTED: &str = "b7f0b6dcd2b22cd8bb2ce30136a6ff9914437337876106699d7b0eafb5f1039a";
         assert_eq!(
             hex, EXPECTED,
             "compose_fs_genesis_source() hash changed.  If intentional \
@@ -2443,7 +2446,7 @@ mod tests {
         //     compose_fs_genesis_source_golden_hex_with_non_empty_bundle
         // ONLY when intentionally hard-forking the Genesis composition
         // OR the bundle format (both are hard-fork surfaces).
-        const EXPECTED: &str = "8491359aae6d3ae9353589fdcb83396cd30feed6d0a620e9b80bac6910bd8797";
+        const EXPECTED: &str = "7f9c543dfd696cdd32ea15ab05ee1b4417d50cc260792d386c0978a4a566ee68";
         assert_eq!(
             hex, EXPECTED,
             "compose_fs_genesis_source() hash for non-empty bundle changed. \
@@ -2524,7 +2527,7 @@ mod tests {
         //     compose_fs_genesis_source_golden_hex_with_sort_tie_bundle
         // ONLY when intentionally hard-forking Genesis composition
         // OR bundle format.
-        const EXPECTED: &str = "de31a9b5fc74a918e4e4caf9c8c8c0426e69226c768b5c71bee610f562e3695f";
+        const EXPECTED: &str = "de0a15075018b04df2c30c2044678152530b5d3ade8ff369338e829a9b00db6a";
         assert_eq!(
             hex, EXPECTED,
             "compose_fs_genesis_source() hash for sort-tie bundle changed. \
