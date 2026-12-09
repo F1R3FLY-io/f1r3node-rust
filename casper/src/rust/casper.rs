@@ -556,6 +556,8 @@ pub async fn hash_set_casper(
             MultiParentCasperImpl::MAX_JUDGED_TWINS,
         )),
         committee_exit_proofs: Arc::new(dashmap::DashMap::new()),
+        pending_deploys_view: Arc::new(parking_lot::Mutex::new(None)),
+        pending_deploys_refresh: Arc::new(tokio::sync::Mutex::new(())),
     })
 }
 
