@@ -122,6 +122,73 @@ The host grants the existing native FLT rights without guest publication or brid
 The compiled host profile separately receives its required `Bridge` grant for checked guest/host projection.
 Compile-time guard discharge is disabled on this route so runtime guard evaluation remains visible.
 
+## Lookahead reply
+
+The public route serves `x!(P)[n]` and `x!(P)[*]`.
+The engine runs `P` in a new sandbox and follows every possible trace.
+The node selects the every-trace mode. A program cannot change the mode.
+A step is one rewrite transition: one COMM of the source program, or one guest rewrite.
+The COMMs that a lowering adds to realize one transition are administrative.
+They are not steps. Administrative reduction is not a step.
+
+The engine puts one datum on `x`. The datum has two PathMap values:
+
+| Value | Contents |
+| --- | --- |
+| `success` | Each trace that stopped before step `n`. Each trace that still runs at step `n`. |
+| `failure` | Each trace that aborted. The last item is `[code, message]`. |
+
+`[*]` has no step limit. Its `success` value has only traces that stopped.
+`[0]` does not make a step. Its `success` value has one trace, `[P, S]`.
+`S` is the state of `P` after administrative reduction.
+
+Each trace starts with `P`. The next item is the state before the first step.
+Each step adds the next state.
+A guest rewrite also adds a proof marker before its state.
+The last state of a trace is the continuation of that trace.
+
+A program can continue a trace in two ways:
+
+1. Run the last state as a process.
+2. Send the last state again with `x!(state)[k]`.
+
+The first way applies to host processes. An installed FLT state is a term.
+A term has no effect when it runs as a process.
+The second way gives the same traces as one request with the bound `n + k`.
+The new unforgeable names in the traces can be different.
+A returned state does not keep the random values that make these names.
+The data on one channel can also be in a different order, and so can the
+receives on one channel. The engine sorts them by hash values that include
+the random values. The state is the same in each case.
+
+An installed FLT state needs an owner binding when a program sends it again.
+Use a v2 request with an explicit binding:
+`@"^spec-all-v2"!([2, state, [[[], *language, "Category", 0]]], *x)`.
+The surface form `x!(state)[k]` has no owner binding for a received value.
+The node refuses that request.
+
+The sandbox has no construct service. Thus, in lookahead, a receive body or a
+`new` body that holds an installed FLT with a run-time selector does not run.
+
+A refused request puts no datum on `x`. The node puts one report on `^spec-err`.
+The node refuses a request in these conditions:
+
+- An owner binding is forged or revoked.
+- The owner bindings do not cover each installed FLT in the subject.
+- A state contains a system continuation.
+- A state contains a waiting receive with cost authority.
+- The host cannot pay for the sandbox COMMs at settlement.
+
+A trace that uses all of its phlogiston in the sandbox goes to `failure`.
+The engine also writes provenance data on `^spec-success`, `^spec-failure`,
+`^spec-truncated` and `^spec-delivery`. These channels are not part of the reply.
+
+The model
+`[WORKSPACE_ROOT]/mettail-module-dev/mettail-rust/formal/rocq/runtime_grammar/theories/LookaheadBoundedTraces.v`
+states these laws. The property map
+`[WORKSPACE_ROOT]/mettail-module-dev/mettail-rust/formal/rocq/runtime_grammar/property-maps/LookaheadBoundedTraces.json`
+links each law to its tests.
+
 ## Versioned Registry startup
 
 The standalone eval runtime installs the embedded production
@@ -261,11 +328,18 @@ language commitment and compares the reflected values and their metadata.
 
 The conjunction guard consumes `abcb` and retains `ax`. The disjunction guard
 consumes `ax`. Lookahead reports one nullable trace and two distinct choice traces.
+`forkYes[0]` reports one trace. Both items of that trace are `forkYes`.
+`forkYes[1]` reports two traces. One trace ends in `doneBool(yes)`.
+The other trace still runs. It ends in the `CallNullable` term `nullable(a?)`.
+The application sends the last state of each of these two traces again.
+It uses a v2 `[*]` request with an explicit owner binding.
+Each one-step trace, joined with its continuation, is one of the two `forkYes[*]` choice traces.
 The mixed trace count equals half the combined lengths of those two guest traces.
 This counts each possible position of the host COMM in each guest trace.
 
 The other tests in this group check one-time preparation, unavailable-route
-refusal, finite funding, rollback, and clean subsequent requests. This focused
+refusal, finite funding, rollback, clean subsequent requests, and the
+[Registry startup pins](#registry-startup-pins). This focused
 check is separate from standalone CLI startup, production deployment/replay,
 and the campaign's final acceptance gates.
 

@@ -384,6 +384,23 @@ mod prepared_route_tests {
             .collect()
     }
 
+    fn trace_set(values: &[Par]) -> &models::rhoapi::EPathMap {
+        assert_eq!(values.len(), 1, "expected one trace-set datum");
+        assert_eq!(values[0].exprs.len(), 1, "expected one PathMap expression");
+        match &values[0].exprs[0].expr_instance {
+            Some(models::rhoapi::expr::ExprInstance::EPathmapBody(map)) => map,
+            other => panic!("expected a trace PathMap, got {other:?}"),
+        }
+    }
+
+    fn trace_states(trace: &Par) -> &[Par] {
+        assert_eq!(trace.exprs.len(), 1, "expected one trace list");
+        match &trace.exprs[0].expr_instance {
+            Some(models::rhoapi::expr::ExprInstance::EListBody(list)) => &list.ps,
+            other => panic!("expected a trace list, got {other:?}"),
+        }
+    }
+
     async fn successful_public_send_costs(
         service: &ReplGrpcServiceImpl,
         source: &str,
@@ -579,25 +596,6 @@ mod prepared_route_tests {
 
     #[tokio::test]
     async fn public_host_only_lookahead_keeps_both_interleavings() {
-        use models::rhoapi::expr::ExprInstance;
-
-        fn trace_set(values: &[Par]) -> &models::rhoapi::EPathMap {
-            assert_eq!(values.len(), 1, "expected one trace-set datum");
-            assert_eq!(values[0].exprs.len(), 1, "expected one PathMap expression");
-            match &values[0].exprs[0].expr_instance {
-                Some(ExprInstance::EPathmapBody(map)) => map,
-                other => panic!("expected a trace PathMap, got {other:?}"),
-            }
-        }
-
-        fn trace_states(trace: &Par) -> &[Par] {
-            assert_eq!(trace.exprs.len(), 1, "expected one trace list");
-            match &trace.exprs[0].expr_instance {
-                Some(ExprInstance::EListBody(list)) => &list.ps,
-                other => panic!("expected a trace list, got {other:?}"),
-            }
-        }
-
         let service = finite_public_service(10_000_000).await;
         let response = public_eval(
             &service,
@@ -641,9 +639,7 @@ mod prepared_route_tests {
             2,
             "two independent COMMs have two interleavings"
         );
-        let first_key = success
-            .next_value_key(&[])
-            .expect("first interleaving key");
+        let first_key = success.next_value_key(&[]).expect("first interleaving key");
         let second_key = success
             .next_value_key(&first_key)
             .expect("second interleaving key");
@@ -665,6 +661,160 @@ mod prepared_route_tests {
         for sandbox_channel in ["public.host-only.left", "public.host-only.right"] {
             assert!(public_values(&service, sandbox_channel).await.is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn public_lookahead_continues_a_returned_state() {
+        let service = finite_public_service(10_000_000).await;
+        let response = public_eval(
+            &service,
+            r#"new first, direct, again, traces, states in {
+                first!(
+                    @"public.chain.a"!(0) |
+                    for (_ <- @"public.chain.a") { @"public.chain.b"!(0) } |
+                    for (_ <- @"public.chain.b") { @"public.chain.done"!(0) }
+                )[1] |
+                direct!(
+                    @"public.chain.a"!(0) |
+                    for (_ <- @"public.chain.a") { @"public.chain.b"!(0) } |
+                    for (_ <- @"public.chain.b") { @"public.chain.done"!(0) }
+                )[*] |
+                for (@success, @failure <- first) {
+                    @"public.chain.first.success"!(success) |
+                    @"public.chain.first.failure"!(failure) |
+                    traces!(success.keys().toList())
+                } |
+                for (@[trace] <- traces) {
+                    again!(trace.last())[*] |
+                    states!(trace.last())
+                } |
+                for (@state <- states) { state } |
+                for (@success, @failure <- direct) {
+                    @"public.chain.direct.success"!(success) |
+                    @"public.chain.direct.failure"!(failure)
+                } |
+                for (@success, @failure <- again) {
+                    @"public.chain.again.success"!(success) |
+                    @"public.chain.again.failure"!(failure)
+                }
+            }"#,
+        )
+        .await;
+        assert!(
+            !response.output.starts_with("Error:"),
+            "{}",
+            response.output
+        );
+        for channel in [
+            mettail_rholang_runtime::lookahead::SPEC_ERR_CHANNEL,
+            mettail_rholang_runtime::lookahead::SPEC_ALL_V2_CHANNEL,
+            mettail_rholang_runtime::lookahead::SPEC_N_V2_CHANNEL,
+        ] {
+            assert!(
+                public_values(&service, channel).await.is_empty(),
+                "{channel}"
+            );
+        }
+
+        let first = public_values(&service, "public.chain.first.success").await;
+        let first = trace_set(&first);
+        assert_eq!(first.len(), 1, "one branch still runs at step 1");
+        let first_key = first.next_value_key(&[]).expect("one-step trace key");
+        let first = first
+            .leaf_at_encoded_key(&first_key)
+            .expect("one-step trace");
+        let first = trace_states(&first);
+        assert_eq!(first.len(), 3);
+        let first_failure = public_values(&service, "public.chain.first.failure").await;
+        assert_eq!(trace_set(&first_failure).len(), 0);
+
+        let direct = public_values(&service, "public.chain.direct.success").await;
+        let direct = trace_set(&direct);
+        assert_eq!(direct.len(), 1);
+        let direct_key = direct.next_value_key(&[]).expect("unbounded trace key");
+        let direct = direct
+            .leaf_at_encoded_key(&direct_key)
+            .expect("unbounded trace");
+        let direct = trace_states(&direct);
+        assert_eq!(direct.len(), 4);
+        let direct_failure = public_values(&service, "public.chain.direct.failure").await;
+        assert_eq!(trace_set(&direct_failure).len(), 0);
+
+        let again = public_values(&service, "public.chain.again.success").await;
+        let again = trace_set(&again);
+        assert_eq!(again.len(), 1);
+        let again_key = again.next_value_key(&[]).expect("continued trace key");
+        let again = again
+            .leaf_at_encoded_key(&again_key)
+            .expect("continued trace");
+        let again = trace_states(&again);
+        assert!(again.len() >= 2);
+        assert_eq!(again[0], first[2]);
+        assert_eq!(again[1], again[0]);
+        let again_failure = public_values(&service, "public.chain.again.failure").await;
+        assert_eq!(trace_set(&again_failure).len(), 0);
+
+        let mut joined = Vec::with_capacity(first.len() + again.len() - 2);
+        joined.extend_from_slice(first);
+        joined.extend_from_slice(&again[2..]);
+        assert_eq!(joined, direct);
+
+        assert_eq!(public_values(&service, "public.chain.done").await, vec![
+            models::rust::utils::new_gint_par(0, Vec::new(), false),
+        ]);
+        for channel in ["public.chain.a", "public.chain.b"] {
+            assert!(
+                public_values(&service, channel).await.is_empty(),
+                "{channel}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn public_zero_bound_returns_the_subject_trace() {
+        let service = finite_public_service(10_000_000).await;
+        let response = public_eval(
+            &service,
+            r#"new zero, traces, states in {
+                zero!(
+                    @"public.zero.tick"!(1) |
+                    for (@value <- @"public.zero.tick") { @"public.zero.out"!(value) }
+                )[0] |
+                for (@success, @failure <- zero) {
+                    @"public.zero.success"!(success) |
+                    @"public.zero.failure"!(failure) |
+                    traces!(success.keys().toList())
+                } |
+                for (@[trace] <- traces) { states!(trace.last()) } |
+                for (@state <- states) { state }
+            }"#,
+        )
+        .await;
+        assert!(
+            !response.output.starts_with("Error:"),
+            "{}",
+            response.output
+        );
+        assert!(public_values(
+            &service,
+            mettail_rholang_runtime::lookahead::SPEC_ERR_CHANNEL,
+        )
+        .await
+        .is_empty());
+
+        let success = public_values(&service, "public.zero.success").await;
+        let success = trace_set(&success);
+        assert_eq!(success.len(), 1, "[0] returns one trace");
+        let key = success.next_value_key(&[]).expect("zero-step trace key");
+        let trace = success.leaf_at_encoded_key(&key).expect("zero-step trace");
+        assert_eq!(trace_states(&trace).len(), 2);
+        let failure = public_values(&service, "public.zero.failure").await;
+        assert_eq!(trace_set(&failure).len(), 0);
+
+        assert_eq!(public_values(&service, "public.zero.out").await, vec![
+            models::rust::utils::new_gint_par(1, Vec::new(), false),
+        ]);
+        assert!(public_values(&service, "public.zero.tick").await.is_empty());
     }
 
     #[tokio::test]
@@ -917,7 +1067,8 @@ mod prepared_route_tests {
             "proof-distinct traces need distinct keys"
         );
         assert!(choices.next_value_key(&second_choice).is_none());
-        let mut guest_trace_lengths = Vec::new();
+        let mut guest_trace_lengths = Vec::with_capacity(2);
+        let mut choice_traces = Vec::with_capacity(2);
         for key in [&first_choice, &second_choice] {
             let trace = choices
                 .leaf_at_encoded_key(key)
@@ -931,6 +1082,7 @@ mod prepared_route_tests {
             );
             assert_eq!(trace.last(), Some(&expected_terminal));
             guest_trace_lengths.push(trace.len());
+            choice_traces.push(trace.to_vec());
         }
         let choice_failure = observation(&runtime, "regex.lookahead.choices.failure").await;
         let choice_failure = trace_pathmap(&choice_failure);
@@ -1073,6 +1225,17 @@ mod prepared_route_tests {
                 .is_empty(),
             "unserved v3 mixed request"
         );
+        let bounded_request_channel = scalar(ExprInstance::GString(
+            mettail_rholang_runtime::lookahead::SPEC_N_V2_CHANNEL.into(),
+        ));
+        assert!(
+            runtime
+                .get_data(&bounded_request_channel)
+                .await
+                .expect("bounded lookahead request channel read")
+                .is_empty(),
+            "unserved v2 bounded request"
+        );
         let native_success = observation(&runtime, "regex.lookahead.native.success").await;
         let native_success = trace_pathmap(&native_success);
         assert_eq!(native_success.mode(), EPathMapMode::Set);
@@ -1089,50 +1252,101 @@ mod prepared_route_tests {
         assert_eq!(native_trace.last(), Some(&native_value));
         let native_failure = observation(&runtime, "regex.lookahead.native.failure").await;
         assert_eq!(trace_pathmap(&native_failure).len(), 0);
+        let expected_fork_yes = reflected_constructor(&expected_owner, "ForkYes", Vec::new());
         let zero_success = observation(&runtime, "regex.lookahead.zero.success").await;
         let zero_success = trace_pathmap(&zero_success);
-        assert_eq!(zero_success.mode(), EPathMapMode::Empty);
-        assert_eq!(zero_success.len(), 0, "[0] cannot fire a guest rewrite");
+        assert_eq!(zero_success.mode(), EPathMapMode::Set);
+        assert_eq!(zero_success.len(), 1, "[0] returns the subject trace");
+        let zero_key = zero_success
+            .next_value_key(&[])
+            .expect("zero-step success key");
+        let zero_trace = zero_success
+            .leaf_at_encoded_key(&zero_key)
+            .expect("zero-step success trace");
+        assert_eq!(list(&zero_trace), [
+            expected_fork_yes.clone(),
+            expected_fork_yes.clone()
+        ]);
         let zero_failure = observation(&runtime, "regex.lookahead.zero.failure").await;
         assert_eq!(trace_pathmap(&zero_failure).len(), 0);
 
         let one_success = observation(&runtime, "regex.lookahead.one.success").await;
         let one_success = trace_pathmap(&one_success);
         assert_eq!(one_success.mode(), EPathMapMode::Set);
-        assert_eq!(one_success.len(), 1, "[1] completes only ForkYesDirect");
-        let one_key = one_success
-            .next_value_key(&[])
-            .expect("one-step success key");
-        let one_trace = one_success
-            .leaf_at_encoded_key(&one_key)
-            .expect("one-step success trace");
-        let one_trace = list(&one_trace);
-        assert!(one_trace.len() >= 2);
-        assert_eq!(one_trace.last(), Some(&expected_terminal));
+        assert_eq!(
+            one_success.len(),
+            2,
+            "[1] returns the finished and the running branch"
+        );
+        let expected_running = reflected_constructor(&expected_owner, "CallNullable", vec![
+            expected_pattern.clone(),
+        ]);
+        let mut one_traces = Vec::with_capacity(2);
+        let mut one_key = Vec::new();
+        for _ in 0..2 {
+            one_key = one_success
+                .next_value_key(&one_key)
+                .expect("next one-step success key");
+            let trace = one_success
+                .leaf_at_encoded_key(&one_key)
+                .expect("one-step success trace");
+            let trace = list(&trace);
+            assert_eq!(trace.len(), 4);
+            assert_eq!(trace[..2], [
+                expected_fork_yes.clone(),
+                expected_fork_yes.clone()
+            ]);
+            one_traces.push(trace.to_vec());
+        }
+        assert!(one_success.next_value_key(&one_key).is_none());
+        assert!(one_traces
+            .iter()
+            .any(|trace| trace.last() == Some(&expected_terminal)));
+        assert!(one_traces
+            .iter()
+            .any(|trace| trace.last() == Some(&expected_running)));
         let one_failure = observation(&runtime, "regex.lookahead.one.failure").await;
         assert_eq!(trace_pathmap(&one_failure).len(), 0);
-        let truncated_channel = scalar(ExprInstance::GString(
-            mettail_rholang_runtime::lookahead::SPEC_TRUNCATED_V2_CHANNEL.into(),
-        ));
-        let reports = runtime
-            .get_data(&truncated_channel)
+
+        let continued_channel = scalar(ExprInstance::GString("regex.lookahead.continued".into()));
+        let continued = runtime
+            .get_data(&continued_channel)
             .await
-            .expect("truncated report channel read");
-        assert_eq!(
-            reports.len(),
-            9,
-            "each versioned lookahead request has a typed report"
-        );
-        let mut truncated_lengths = Vec::with_capacity(reports.len());
-        for report in reports {
-            assert_eq!(report.a.pars.len(), 1);
-            let fields = list(&report.a.pars[0]);
+            .expect("continued lookahead channel read");
+        assert_eq!(continued.len(), 2, "each one-step trace is continued once");
+        let mut joined_traces = Vec::with_capacity(continued.len());
+        for datum in &continued {
+            assert_eq!(datum.a.pars.len(), 1);
+            let fields = list(&datum.a.pars[0]);
             assert_eq!(fields.len(), 2);
-            assert_eq!(fields[0], scalar(ExprInstance::GInt(2)));
-            truncated_lengths.push(trace_pathmap(&fields[1]).len());
+            assert_eq!(trace_pathmap(&fields[1]).len(), 0);
+            let continued_success = trace_pathmap(&fields[0]);
+            assert_eq!(continued_success.len(), 1);
+            let continued_key = continued_success
+                .next_value_key(&[])
+                .expect("continued trace key");
+            let continuation = continued_success
+                .leaf_at_encoded_key(&continued_key)
+                .expect("continued trace");
+            let continuation = list(&continuation);
+            assert!(continuation.len() >= 2);
+            assert_eq!(continuation[0], continuation[1]);
+            let prefix = one_traces
+                .iter()
+                .find(|trace| trace.last() == Some(&continuation[0]))
+                .expect("a continuation starts at the last state of a one-step trace");
+            let mut joined = Vec::with_capacity(prefix.len() + continuation.len() - 2);
+            joined.extend_from_slice(prefix);
+            joined.extend_from_slice(&continuation[2..]);
+            joined_traces.push(joined);
         }
-        truncated_lengths.sort_unstable();
-        assert_eq!(truncated_lengths, [0, 0, 0, 0, 0, 0, 0, 1, 1]);
+        assert_ne!(joined_traces[0], joined_traces[1]);
+        for joined in &joined_traces {
+            assert!(
+                choice_traces.contains(joined),
+                "a joined trace is a forkYes[*] choice trace"
+            );
+        }
         let derivative = observation(&runtime, "regex.derivative").await;
         let derivative_fields = list(&derivative);
         assert_eq!(derivative_fields.len(), 3);
