@@ -91,6 +91,30 @@ impl RSpaceExporterItems {
         } else {
             Self::page_take_within(exporter.as_ref(), start_path.clone(), skip, take, max_bytes)?
         };
+        let (history, data) = Self::get_history_and_data(
+            exporter.clone(),
+            start_path.clone(),
+            skip,
+            page_take.unwrap_or(take),
+        )?;
+        if max_bytes == 0 || !Self::ends_on_last_node(exporter.as_ref(), &history.last_path)? {
+            return Ok(BoundedPage {
+                history,
+                data,
+                page_take,
+            });
+        }
+        let page_take = match page_take.unwrap_or(take) {
+            page_take if page_take > 1 => Some(page_take - 1),
+            _ if take > 1 => None,
+            _ => {
+                return Ok(BoundedPage {
+                    history,
+                    data,
+                    page_take,
+                });
+            }
+        };
         let (history, data) =
             Self::get_history_and_data(exporter, start_path, skip, page_take.unwrap_or(take))?;
         Ok(BoundedPage {
@@ -98,6 +122,17 @@ impl RSpaceExporterItems {
             data,
             page_take,
         })
+    }
+
+    pub fn ends_on_last_node(
+        exporter: &dyn RSpaceExporter,
+        last_path: &NodePath,
+    ) -> Result<bool, RadixTreeError> {
+        Ok(last_path.len() > 1 &&
+            exporter
+                .get_page_layout(last_path.clone(), 0, 1)?
+                .node_keys
+                .is_empty())
     }
 
     pub fn page_take_within(
