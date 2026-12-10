@@ -1,0 +1,111 @@
+# Design note: the commit check on the replay consume path
+
+Follow-up to tranche P4b-1 of "f1r3lang on the cost-accounted line". Branch `f1r3lang-ca/P4b-1`. It answers surprise S-1 of the [P4b-1 record](../decisions/P4b-1.md).
+
+This note is a proposal for Meredith to decide. It changes no node behaviour. The change that it proposes is consensus-visible: it changes which blocks pass [block validation](../../casper/GLOSSARY.md#block-validation).
+
+**Verification.** Every statement about existing code comes from reading `ca-canary` at eb8b1e146. No test and no build ran. Section 3 predicts two failures by reading. The tests of section 7 must confirm or refute them before any change is made.
+
+## 1. Summary
+
+When a receive arrives at stored data, play decides the `where` guard with `check_commit`. Replay does not. Replay passes a predicate that is always true.
+
+The note proposes one change: the replay consume path calls the same `check_commit` that play calls, with the same continuation and the same matched data. A recorded COMM whose guard refuses every assignment of its data becomes a named replay failure.
+
+The change closes two defects, not one. The first is a safety defect: a proposer can record a COMM that the guard forbids. The second is a correctness defect for honest blocks: for a join with two binds on one channel, replay can bind the data to the variables in another order than play did.
+
+## 2. Findings
+
+| # | Finding | Reference |
+|---|---|---|
+| H1 | In play, a receive that arrives at stored data searches with the predicate `check_commit(continuation, matched)`. | [`ops_consume.rs`](../../../rspace++/src/rspace/rspace/ops_consume.rs) lines 87–98 |
+| H2 | In replay, the same path builds the candidates with the predicate `\|_\| true`. The comment gives the reason: the data are narrowed to the recorded COMM, so "the guard necessarily holds". | [`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs) lines 891–920 |
+| H3 | The narrowing keeps a datum when the recorded COMM lists its produce and the produce's repeat count agrees. | [`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs) lines 896–908 and 1043–1051 |
+| H4 | Replay then builds a COMM from the candidates and asserts that the recorded list holds an equal COMM. | [`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs) lines 826–851 |
+| H5 | A COMM holds its produces sorted by channel hash, produce hash and persistence. It does not record which datum went to which bind. | [`event.rs`](../../../rspace++/src/rspace/trace/event.rs) lines 24–30 and 39–73 |
+| H6 | The search assigns data to binds depth-first, in the order of the stored data, and takes the first assignment that the predicate accepts. | [`space_matcher.rs`](../../../rspace++/src/rspace/space_matcher.rs) lines 197–242 |
+| H7 | In replay, a send that arrives at a stored receive goes through `extract_first_match`, which does call `check_commit`. | [`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs) lines 1383–1406; [`space_matcher.rs`](../../../rspace++/src/rspace/space_matcher.rs) lines 164–173 |
+| H8 | `check_commit` is `guard_holds && admits_comm`. `guard_holds` is a function of the continuation and the matched data only. In replay `admits_comm` returns true. | [`matcher/match.rs`](../../../rholang/src/rust/interpreter/matcher/match.rs) lines 97–131; [`seal.rs`](../../../rholang/src/rust/interpreter/accounting/rev_stack/seal.rs) lines 147–163 |
+| H9 | When no candidate is found, replay stores the receive and goes on. | [`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs) lines 821–825 |
+| H10 | At the end of a deploy, a recorded COMM that was not used is the error `UnusedCommEvent`. Replay accepts that error when the evaluation of the deploy failed. | [`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs) lines 480–496; [`replay_runtime.rs`](../../../casper/src/rust/rholang/replay_runtime.rs) lines 854–888 |
+| H11 | The existing pattern for "a replayed COMM that must not be accepted" is an error from the charging layer, raised after the COMM. | [`charging_rspace.rs`](../../../rholang/src/rust/interpreter/storage/charging_rspace.rs) lines 546–569 |
+| H12 | Two earlier documents asked for this hook. The where-clause plan made it step 6. The hook note of Decision 79 names the gap and says that a disagreement there must make the block invalid. | [`where-clauses-and-match-guards-2026-04-29.md`](../../plans/where-clauses-and-match-guards-2026-04-29.md) lines 929–933; [`D79-matcher-hook.md`](../../rev-stacks/decisions/D79-matcher-hook.md) lines 14–18 |
+| H13 | The replay tests of RSpace hold no test of a guard. A text search of the file for `check_commit` and `guard` found only a lock variable. | [`replay_rspace_tests.rs`](../../../rspace++/tests/replay_rspace_tests.rs) line 29 |
+| H14 | The install path also uses the always-true predicate. It runs at startup on an empty store. | [`ops_install.rs`](../../../rspace++/src/rspace/rspace/ops_install.rs) lines 49–54 |
+
+## 3. The two defects
+
+### 3.1 A proposer can record a COMM that the guard forbids
+
+A receive *R* with a guard arrives at a stored datum *d*. The guard is false on *d*. An honest play stores *R*. A proposer that records the COMM (*R*, *d*) passes replay: H3 keeps *d*, H2 accepts it, H4 finds the recorded COMM. The body of *R* then runs on a datum that its guard forbids.
+
+The same proposer cannot do this on the other path. If *R* is stored first and *d* arrives, replay evaluates the guard (H7) and finds no candidate.
+
+### 3.2 An honest block can fail replay
+
+Take one receive with two binds on one channel and a guard that is not symmetric:
+
+```
+for (@x <- c & @y <- c where x < y) { P }
+```
+
+The data 2 and 1 wait on `c`, in that stored order, and the receive arrives.
+
+- Play tries the assignment *x* = 2, *y* = 1. The guard refuses it. Play goes back and takes *x* = 1, *y* = 2 (H1, H6).
+- Replay keeps both data (H3) and takes the first assignment, *x* = 2, *y* = 1, because the predicate is always true (H2, H6).
+- The COMM that replay builds is equal to the recorded one, because a COMM does not record the assignment (H5). The assertion of H4 passes.
+- Replay then runs *P* with *x* and *y* exchanged. Any later event that depends on them differs from the record.
+
+This is a prediction from the code. Test T-2 decides it.
+
+## 4. The proposal
+
+1. `run_matcher_consume` takes the continuation of the arriving receive and passes `|matched| self.matcher.check_commit(continuation, matched)` in place of `|_| true`. `get_comm_and_consume_candidates` passes the continuation through. `locked_consume` has it in `wk.continuation` ([`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs) lines 732–740).
+2. The predicate is the one that play uses (H1). No second implementation of the guard exists after the change.
+3. A recorded COMM is **refused** when each channel has a datum that the pattern accepts and the predicate refuses every assignment. A refusal is a new error variant of `RSpaceError`, beside `UnusedCommEvent` and `SearchMismatch` ([`errors.rs`](../../../rspace++/src/rspace/errors.rs) lines 17–28). It is raised when no recorded COMM for the receive gives a candidate and one of them was refused.
+4. The replay produce path gets the same error for the same condition, so that the two paths report alike.
+5. The install path does not change (H14).
+
+### Why a refusal is never honest
+
+The guard is a function of the continuation and the matched data (H8). The receive's hash covers the continuation, and a produce's hash covers its datum ([P4b-1 record](../decisions/P4b-1.md), findings F4 and F5). A recorded COMM therefore fixes the continuation and the set of data. If play recorded it, the guard accepted one assignment of exactly these data. Replay tries every assignment (H6). The order in which play and replay reach the receive does not matter.
+
+### What the change does not do
+
+- It does not check a COMM that is missing. Replay still accepts that a guarded receive did not fire ([P4b-1 record](../decisions/P4b-1.md), finding F17).
+- It does not charge. On protocol 7 searches are free, and the legacy search charge is computed from the log and does not depend on this predicate ([P4b-1 record](../decisions/P4b-1.md), findings F25 and F26).
+- It does not add the funding test of Decision 79. `admits_comm` stays true in replay (H8), and the test after the COMM stays where it is (H11).
+
+## 5. Options
+
+| | **H-A: call the hook, named error (recommended)** | H-B: call the hook, no new error | H-C: record the assignment in the COMM | H-D: no change |
+|---|---|---|---|---|
+| Content | Section 4 | Item 1 of section 4 only. A refusal stores the receive (H9). | The COMM event records which produce went to which bind. Replay follows it and still calls the hook. | — |
+| Defect 3.1 | Closed, with a named error at the event | Closed if the stored receive leads to `UnusedCommEvent`. That error is accepted when the deploy's evaluation failed (H10). This note did not trace every such case. | Closed | Open |
+| Defect 3.2 | Closed for guards that fix the assignment. Open when two assignments pass the guard, or when no guard exists: see section 6, O-1. | As H-A | Closed in all cases | Open |
+| Change to the log format | None | None | Yes: a new field in the COMM event | None |
+| Size of the change | Two signatures, one predicate, one error variant | Two signatures, one predicate | Event format, both RSpace implementations, the merge code | — |
+
+**Recommendation: H-A now.** It is small, it uses play's predicate, and it does not change the log. H-C is the complete answer to defect 3.2 and belongs with O-1.
+
+## 6. Escalations and open questions
+
+| # | Item | Options | Recommendation |
+|---|---|---|---|
+| O-1 | **Unguarded joins on one channel.** For `for (@x <- c & @y <- c) { P }` both assignments pass, in play and in replay. Play shuffles the data ([`ops_consume.rs`](../../../rspace++/src/rspace/rspace/ops_consume.rs) lines 153–162); replay takes the stored order (H6). If they differ, *P* runs with *x* and *y* exchanged. This note did not establish whether another mechanism prevents this. | (1) A test first (T-6). (2) If it fails: H-C. | (1). It is outside this hook, and it exists without any guard. |
+| O-2 | **Rollout.** The change makes replay stricter in one case (3.1) and more permissive in another (3.2). Old and new nodes can therefore disagree on a block. Honest play does not make a block of the first kind. | (1) Ship as a correction on `ca-canary` for every protocol version. (2) Gate it with the new f1r3lang protocol version. | (1), **if** no shard that carries value runs this code with guarded receives. Protocol 7 has the approval state "Testing" ([`resource_policy.rs`](../../../casper/src/rust/v6/resource_policy.rs) lines 36–40). The owner of the running shards must confirm. |
+| O-3 | **The block verdict.** This note did not trace how an `RSpaceError` from `locked_consume` becomes a verdict on the block. | — | The implementing tranche confirms that a refusal makes the block invalid, and is not an internal error that a node retries. |
+| O-4 | **Relation to the ruling for Option B+.** Under B+, replay runs every charged check of an arrival. | — | Keep this hook a check of the verdict only. The charge walk of B+ is a separate step that can share the evaluator. |
+
+## 7. Tests
+
+| # | Test | Expected today | Expected after H-A |
+|---|---|---|---|
+| T-1 | RSpace replay. A log records a COMM for a guarded receive that arrives at a stored datum on which the guard is false. | Replay accepts. | Replay fails with the new error. |
+| T-2 | Rholang play then replay. The join of section 3.2, with the data stored so that the first assignment fails the guard, and a body that sends *x* on one channel and *y* on another. | Replay diverges. | Replay passes. |
+| T-3 | Play then replay. A guarded receive arrives at stored data, and the guard is true. | Passes. | Passes. |
+| T-4 | Play then replay. A send arrives at a stored guarded receive, guard true and guard false. | Passes. | Passes. A recorded COMM with a false guard gives the new error. |
+| T-5 | The existing replay suites, with no guard. | Pass. | Pass, with no change in the count of matcher calls for unguarded receives. |
+| T-6 | Play then replay, many runs. The unguarded join of O-1, with a body that is not symmetric in *x* and *y*. | Not known. | Not changed by H-A. |
+
+T-1 needs a test matcher that implements `check_commit`, because the default implementation accepts everything ([`rspace++ match.rs`](../../../rspace++/src/rspace/match.rs) lines 15–41). No such test exists today (H13).
