@@ -317,6 +317,7 @@ impl TestFixture {
                 required_sigs: 0,
             },
             sigs: Vec::new(),
+            anchor_proof: None,
         };
 
         let approved_block_candidate = ApprovedBlockCandidate {
@@ -539,6 +540,36 @@ fn endpoint(port: u32) -> Endpoint {
         host: "host".to_string(),
         tcp_port: port,
         udp_port: port,
+    }
+}
+
+/// The proof an honest peer serves with `anchor`: `genesis`, its bonds, and
+/// a block of each default genesis validator built on the anchor.
+pub fn witnessed(
+    genesis: &BlockMessage,
+    anchor: &BlockMessage,
+) -> models::rust::casper::protocol::casper_message::AnchorProof {
+    use casper::rust::util::proto_util;
+    use models::rust::block_implicits::get_random_block_default;
+
+    let witnesses = crate::util::genesis_builder::DEFAULT_VALIDATOR_KEY_PAIRS
+        .iter()
+        .map(|(secret, _)| {
+            let mut block = get_random_block_default();
+            block.header.parents_hash_list = vec![anchor.block_hash.clone()];
+            block.header.chain_id = genesis.block_hash.clone();
+            block.body.state.block_number = anchor.body.state.block_number + 1;
+            vec![proto_util::block_commitment(
+                &ValidatorIdentity::new(secret).sign_block(&block),
+            )]
+        })
+        .collect();
+    models::rust::casper::protocol::casper_message::AnchorProof {
+        genesis: proto_util::block_commitment(genesis),
+        genesis_bonds: genesis.body.state.bonds.clone(),
+        records: Vec::new(),
+        witnesses,
+        unheard: Vec::new(),
     }
 }
 

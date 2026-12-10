@@ -280,6 +280,7 @@ impl GenesisValidatorSpec {
                 required_sigs: fixture.required_sigs,
             },
             sigs: Vec::new(),
+            anchor_proof: None,
         };
 
         let test = async {

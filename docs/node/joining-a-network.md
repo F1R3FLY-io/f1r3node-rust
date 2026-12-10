@@ -36,25 +36,40 @@ is the usual cause of a node that connects out but never receives anything.
 
 ## What a joiner trusts
 
-The bootstrap is the trust root of a joiner. The joiner accepts its starting
-block only from the node that `--bootstrap` names, over a connection whose TLS
-certificate proves that node id. It refuses a starting block from any other
-peer.
+The genesis hash in `casper.genesis-block-hash` is the trust root of a joiner.
+The bootstrap only serves data. The joiner checks that data against the pinned
+genesis and the signatures of the shard's validators, so any peer can serve
+it.
 
-The joiner accepts only a starting block on the chain its
-`casper.genesis-block-hash` pins, and downloads the genesis block by that
-hash. Each block it downloads commits its own finalized floor, which every
-validator checked, so the joiner takes its finality from the blocks
-themselves.
+The starting block (the anchor) comes with a proof. Before the joiner
+downloads anything, it checks the proof:
 
-The joiner does not check the starting block against the shard's validators.
-The block carries no validator signatures. The joiner checks the blocks below
-it against its hash chain and the imported state against its post-state root,
-so the download is exactly what the bootstrap chose. A bootstrap that lies can
-give a joiner a false history.
+1. The genesis commitment in the proof gives the pinned genesis hash, and the
+   genesis bonds match that commitment. The genesis bonds are the first
+   committee.
+2. Each committee handoff record holds against the committee before it. A
+   quorum of the previous committee signed blocks that name the new committee.
+   The records go from genesis to the anchor, so the joiner knows the committee
+   in force at the anchor.
+3. The bonds of the anchor are in that committee, with equal stakes.
+4. A quorum of that committee signed the anchor or blocks that build on it.
+   The quorum is weighed as finality weighs it.
 
-Use a bootstrap that you or the shard's operators run, and get its node id from
-a source that you trust.
+The joiner refuses an anchor that fails a check and asks again. A short refusal
+is normal right after a committee change: the anchor can be newer than the
+record of that change.
+
+After the check, the joiner downloads the blocks below the anchor and the
+state. It checks the blocks against their hash chain and the state against the
+post-state root of the anchor. Each block commits its own finalized floor,
+which every validator checked, so the joiner takes its finality from the
+blocks.
+
+The check does not protect against keys of validators that left the shard. A
+quorum of old keys can sign a different history after its validators withdraw.
+A node that joins long after can not tell the two histories apart. Join from a
+shard that is still running, and get the genesis hash from a source that you
+trust.
 
 ## Starting a joiner
 

@@ -253,6 +253,8 @@ message ApprovedBlockProto  {
   ApprovedBlockCandidateProto candidate = 1 [(scalapb.field).no_box = true];
   repeated Signature sigs               = 2;
   reserved 3;
+  // Absent on genesis, which the pin and the ceremony signatures prove.
+  AnchorProofProto anchorProof          = 4;
 }
 
 message ApprovedBlockRequestProto {
@@ -432,6 +434,27 @@ message HandoffRecordProto {
   // Members of the committee before that no signer had heard from, left out
   // of the stake the record is weighed against.
   repeated UnheardProto unheard             = 4;
+}
+
+// Evidence that an approved block after genesis is on the chain whose
+// genesis a joiner pins: the committees from genesis on, and blocks in which a
+// quorum of the anchor's committee built on it.
+message AnchorProofProto {
+  // Rebuilds the genesis hash; its bonds root commits `genesisBonds`.
+  BlockCommitmentProto genesis              = 1;
+  repeated BondProto genesisBonds           = 2;
+  // Every handoff record up to the anchor, oldest first.
+  repeated HandoffRecordProto records       = 3;
+  repeated WitnessPathProto witnesses       = 4;
+  // Members of the anchor's committee that no witness had heard from, one
+  // proof per witness in the same order.
+  repeated UnheardProto unheard             = 5;
+}
+
+// A block its sender signed, then each block down a chain of parents to the
+// anchor itself or to one whose parents include it.
+message WitnessPathProto {
+  repeated BlockCommitmentProto blocks      = 1;
 }
 
 message UnheardProto {

@@ -70,6 +70,7 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
                 required_sigs: 0,
             },
             sigs: Vec::new(),
+            anchor_proof: None,
         },
         Arc::new(|| Box::pin(async { Ok(()) })),
         false,

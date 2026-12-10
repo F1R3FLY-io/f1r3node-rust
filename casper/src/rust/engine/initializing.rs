@@ -666,12 +666,6 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         sender: PeerNode,
         approved_block: ApprovedBlock,
     ) -> Result<(), CasperError> {
-        let sender_is_bootstrap = self
-            .rp_conf_ask
-            .bootstrap
-            .as_ref()
-            .map(|bootstrap| bootstrap == &sender)
-            .unwrap_or(false);
         let received_shard = approved_block.candidate.block.shard_id.clone();
         let expected_shard = self.casper_shard_conf.shard_name.clone();
         let shard_name_is_valid = received_shard == expected_shard;
@@ -712,33 +706,48 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             Ok(())
         }
 
-        // The bootstrap, whose node id the TLS connection proves, is the trust
-        // root for the starting state: a post-genesis approved block carries
-        // no validator signatures, and the download is checked only against
-        // that block's hash chain and post-state root.
-        let validate_ok = Validate::approved_block(&approved_block);
+        // Whoever sent it, the approved block is trusted only as far as it is
+        // proven on the chain this node pins: genesis by the pin and the
+        // ceremony's signatures, a later block by validator signatures from
+        // genesis on. The download is then checked against its hash chain and
+        // post-state root.
         let genesis = self.expected_genesis();
         let on_this_chain = matches!(
             &genesis,
             Ok(Some(genesis)) if on_chain(&approved_block.candidate.block, genesis)
         );
-        let is_valid = sender_is_bootstrap && shard_name_is_valid && validate_ok && on_this_chain;
+        let proven = match &genesis {
+            Ok(Some(genesis)) => Validate::approved_block(
+                &approved_block,
+                genesis,
+                self.casper_shard_conf.epoch_length,
+                crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                    self.casper_shard_conf.fault_tolerance_threshold_ppm,
+                ),
+            ),
+            _ => Err("this node cannot check it without its genesis hash".to_string()),
+        };
+        let is_valid = shard_name_is_valid && on_this_chain && proven.is_ok();
 
         if is_valid {
-            tracing::info!("Received approved block from bootstrap node.");
+            tracing::info!("Received approved block from {}.", sender);
         } else {
             let chain_reason = match &genesis {
-                Ok(None) => {
-                    Some("this node does not know its genesis hash; set casper.genesis-block-hash")
+                Ok(None) => Some(
+                    "this node does not know its genesis hash; set casper.genesis-block-hash"
+                        .to_string(),
+                ),
+                Err(_) => Some(
+                    "this node's pinned genesis hash differs from its stored genesis".to_string(),
+                ),
+                Ok(Some(_)) => {
+                    (!on_this_chain).then(|| "it is not on this node's chain".to_string())
                 }
-                Err(_) => Some("this node's pinned genesis hash differs from its stored genesis"),
-                Ok(Some(_)) => (!on_this_chain).then_some("it is not on this node's chain"),
             };
-            let reasons: Vec<&str> = [
-                (!sender_is_bootstrap).then_some("the sender is not the configured bootstrap"),
-                (!shard_name_is_valid).then_some("it is in another shard"),
-                (!validate_ok).then_some("its hash or signatures are invalid"),
+            let reasons: Vec<String> = [
+                (!shard_name_is_valid).then(|| "it is in another shard".to_string()),
                 chain_reason,
+                proven.err().filter(|_| on_this_chain),
             ]
             .into_iter()
             .flatten()
@@ -753,7 +762,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
 
         if !shard_name_is_valid {
             tracing::info!(
-                "Connected to the wrong shard. Approved block received from bootstrap is in shard \
+                "Connected to the wrong shard. Approved block received is in shard \
                 '{}' but expected is '{}'. Check configuration option shard-name.",
                 received_shard,
                 expected_shard

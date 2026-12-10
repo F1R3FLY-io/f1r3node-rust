@@ -20,7 +20,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer;
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, Body, Bond, DeployData, F1r3flyState, FinalizedFloor, HandoffRecord, Header,
-    Justification, ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, Statement, Unheard,
+    Justification, ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, Statement,
 };
 use models::rust::deploy_seed::deploy_name_seed;
 use models::rust::validator::Validator;
@@ -343,41 +343,16 @@ fn quorum_record(
             MissingBlockContext::new("committee handoff record genesis"),
         )
     })?;
-    let mut record = HandoffRecord {
-        epoch,
-        committee: committee.to_vec(),
-        commitments: blocks.iter().map(proto_util::block_commitment).collect(),
-        unheard: Vec::new(),
-    };
-    if committee_handoff::verify_record(&record, prior, &genesis, threshold).is_ok() {
-        return Ok(Some(record));
-    }
-    record.unheard = prior
-        .iter()
-        .filter(|bond| {
-            !genesis
-                .body
-                .state
-                .bonds
-                .iter()
-                .any(|bonded| bonded.validator == bond.validator)
-                && !blocks.iter().any(|block| block.sender == bond.validator)
-        })
-        .filter_map(|bond| {
-            blocks
-                .iter()
-                .map(|block| proto_util::unheard_proof(block, &bond.validator, &genesis.block_hash))
-                .collect::<Option<Vec<_>>>()
-                .map(|proofs| Unheard {
-                    validator: bond.validator.clone(),
-                    proofs,
-                })
-        })
-        .collect();
+    let genesis = committee_handoff::Genesis::of(&genesis);
     Ok(
-        committee_handoff::verify_record(&record, prior, &genesis, threshold)
-            .is_ok()
-            .then_some(record),
+        committee_handoff::quorum_proofs(&blocks, prior, &genesis, threshold).map(|unheard| {
+            HandoffRecord {
+                epoch,
+                committee: committee.to_vec(),
+                commitments: blocks.iter().map(proto_util::block_commitment).collect(),
+                unheard,
+            }
+        }),
     )
 }
 

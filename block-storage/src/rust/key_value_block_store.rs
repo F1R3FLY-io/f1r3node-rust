@@ -1032,6 +1032,7 @@ mod tests {
         ApprovedBlock {
             candidate,
             sigs: vec![],
+            anchor_proof: None,
         }
     }
 

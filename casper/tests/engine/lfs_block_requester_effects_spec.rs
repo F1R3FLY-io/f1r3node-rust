@@ -86,6 +86,7 @@ fn create_approved_block(block: BlockMessage) -> ApprovedBlock {
     ApprovedBlock {
         candidate,
         sigs: Vec::new(), // Empty signatures list
+        anchor_proof: None,
     }
 }
 

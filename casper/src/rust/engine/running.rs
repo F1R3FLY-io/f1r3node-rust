@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::connect::ConnectionsCell;
 use comm::rust::rp::rp_conf::RPConf;
@@ -14,14 +15,15 @@ use comm::rust::transport::transport_layer::TransportLayer;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    self, ApprovedBlock, ApprovedBlockCandidate, BlockPrunedResponse, BlockRequest, CasperMessage,
-    HasBlock, HasBlockRequest, StoreItemsPrunedResponse,
+    self, AnchorProof, ApprovedBlock, ApprovedBlockCandidate, BlockMessage, BlockPrunedResponse,
+    BlockRequest, CasperMessage, HasBlock, HasBlockRequest, StoreItemsPrunedResponse,
 };
 use models::rust::casper::protocol::packet_type_tag::encoded_block_message_packet;
 use rspace_plus_plus::rspace::errors::RadixTreeError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
 use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporterInstance;
+use shared::rust::store::key_value_store::MissingBlockContext;
 use tokio::sync::mpsc;
 
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
@@ -388,17 +390,18 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                         CasperError::RuntimeError(LastFinalizedBlockNotFoundError.to_string())
                     })?;
 
-                // Each approved block should be justified by validators signatures
-                // ATM we have signatures only for genesis approved block - we also have to have a procedure
-                // for gathering signatures for each approved block post genesis.
-                // Now new node have to trust bootstrap if it wants to trim state when connecting to the network.
-                // TODO We need signatures of Validators supporting this block -- OLD
+                let anchor_proof = if last_finalized_block.header.parents_hash_list.is_empty() {
+                    None
+                } else {
+                    self.anchor_proof(&last_finalized_block, &dag, conf).await?
+                };
                 let last_approved_block = ApprovedBlock {
                     candidate: ApprovedBlockCandidate {
                         block: last_finalized_block,
                         required_sigs: 0,
                     },
                     sigs: vec![],
+                    anchor_proof,
                 };
 
                 let approved_block = if abr.trim_state {
@@ -902,6 +905,50 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                 .await?;
         }
         Ok(())
+    }
+
+    /// The proof that `anchor`, this node's last finalized block, is on its
+    /// chain. `None`, logged, when this node holds no quorum of witnesses yet:
+    /// the joiner refuses the block and asks again.
+    async fn anchor_proof(
+        &self,
+        anchor: &BlockMessage,
+        dag: &KeyValueDagRepresentation,
+        conf: &crate::rust::casper::CasperShardConf,
+    ) -> Result<Option<AnchorProof>, CasperError> {
+        let block_store = self.casper.block_store();
+        let genesis = block_store.get(&anchor.header.chain_id)?.ok_or_else(|| {
+            CasperError::BlockNotHeld(
+                anchor.header.chain_id.clone(),
+                MissingBlockContext::new("anchor proof genesis"),
+            )
+        })?;
+        let records = self
+            .casper
+            .runtime_manager()
+            .handoff_records(&anchor.body.state.post_state_hash)
+            .await?
+            .into_values()
+            .collect();
+        let proof = crate::rust::committee_handoff::anchor_proof(
+            anchor,
+            &genesis,
+            records,
+            dag,
+            block_store,
+            conf.epoch_length,
+            crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                conf.fault_tolerance_threshold_ppm,
+            ),
+        )?;
+        if proof.is_none() {
+            tracing::info!(
+                "No quorum of the committee of {} has built on it here yet; it goes without an \
+                 anchor proof.",
+                PrettyPrinter::build_string_bytes(&anchor.block_hash)
+            );
+        }
+        Ok(proof)
     }
 
     pub async fn handle_approved_block_request(

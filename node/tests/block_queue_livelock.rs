@@ -716,6 +716,7 @@ impl Node {
                     required_sigs: 0,
                 },
                 sigs: vec![],
+                anchor_proof: None,
             },
             the_init,
             false,

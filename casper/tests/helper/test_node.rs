@@ -1076,6 +1076,7 @@ impl TestNode {
                 required_sigs: 0,
             },
             sigs: vec![],
+            anchor_proof: None,
         };
         let consensus_parameters = runtime_manager
             .get_consensus_parameters(&genesis.body.state.post_state_hash)

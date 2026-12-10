@@ -644,6 +644,7 @@ impl FinalizedFloor {
 pub struct ApprovedBlock {
     pub candidate: ApprovedBlockCandidate,
     pub sigs: Vec<Signature>,
+    pub anchor_proof: Option<AnchorProof>,
 }
 
 impl ApprovedBlock {
@@ -655,6 +656,10 @@ impl ApprovedBlock {
                     .ok_or_else(|| "Missing candidate field".to_string())?,
             )?,
             sigs: proto.sigs,
+            anchor_proof: proto
+                .anchor_proof
+                .map(AnchorProof::from_proto)
+                .transpose()?,
         })
     }
 
@@ -662,6 +667,82 @@ impl ApprovedBlock {
         ApprovedBlockProto {
             candidate: Some(self.candidate.to_proto()),
             sigs: self.sigs,
+            anchor_proof: self.anchor_proof.as_ref().map(AnchorProof::to_proto),
+        }
+    }
+}
+
+/// Evidence that an approved block after genesis is on the chain whose
+/// genesis a joiner pins: the committees from genesis on, and blocks in which
+/// a quorum of the anchor's committee built on it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnchorProof {
+    pub genesis: BlockCommitment,
+    pub genesis_bonds: Vec<Bond>,
+    /// Every handoff record up to the anchor, oldest first.
+    pub records: Vec<HandoffRecord>,
+    /// Each path starts at a block its sender signed and ends at the anchor
+    /// itself or at one whose parents include it.
+    pub witnesses: Vec<Vec<BlockCommitment>>,
+    /// One proof per witness, in the same order.
+    pub unheard: Vec<Unheard>,
+}
+
+impl AnchorProof {
+    pub fn from_proto(proto: AnchorProofProto) -> Result<Self, String> {
+        let commitments = |protos: Vec<BlockCommitmentProto>| {
+            protos
+                .into_iter()
+                .map(BlockCommitment::from_proto)
+                .collect::<Result<Vec<_>, String>>()
+        };
+        Ok(Self {
+            genesis: BlockCommitment::from_proto(
+                proto
+                    .genesis
+                    .ok_or_else(|| "Missing genesis commitment".to_string())?,
+            )?,
+            genesis_bonds: proto
+                .genesis_bonds
+                .into_iter()
+                .map(Bond::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+            records: proto
+                .records
+                .into_iter()
+                .map(HandoffRecord::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+            witnesses: proto
+                .witnesses
+                .into_iter()
+                .map(|path| commitments(path.blocks))
+                .collect::<Result<Vec<_>, String>>()?,
+            unheard: proto
+                .unheard
+                .into_iter()
+                .map(Unheard::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+        })
+    }
+
+    pub fn to_proto(&self) -> AnchorProofProto {
+        AnchorProofProto {
+            genesis: Some(self.genesis.to_proto()),
+            genesis_bonds: self
+                .genesis_bonds
+                .iter()
+                .cloned()
+                .map(Bond::to_proto)
+                .collect(),
+            records: self.records.iter().map(HandoffRecord::to_proto).collect(),
+            witnesses: self
+                .witnesses
+                .iter()
+                .map(|path| WitnessPathProto {
+                    blocks: path.iter().map(BlockCommitment::to_proto).collect(),
+                })
+                .collect(),
+            unheard: self.unheard.iter().map(Unheard::to_proto).collect(),
         }
     }
 }

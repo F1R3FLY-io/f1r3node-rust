@@ -205,6 +205,7 @@ fn running(
                 required_sigs: 0,
             },
             sigs: Vec::new(),
+            anchor_proof: None,
         },
         Arc::new(|| {
             Box::pin(async { Ok(()) })

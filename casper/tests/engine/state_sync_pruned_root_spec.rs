@@ -13,14 +13,16 @@ use casper::rust::protocol::{
 use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::connect::{Connections, ConnectionsCell};
 use comm::rust::test_instances::TransportLayerStub;
-use models::rust::casper::protocol::casper_message::{ApprovedBlock, CasperMessage};
+use models::rust::casper::protocol::casper_message::{
+    ApprovedBlock, CasperMessage, FinalizedFloor,
+};
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
 use tokio::sync::mpsc;
 
-use super::setup::{peer_node, TestFixture};
+use super::setup::{peer_node, witnessed, TestFixture};
 use crate::util::rholang::resources::mk_runtime_manager_with_history_at;
 
 pub(super) async fn next_message(
@@ -79,7 +81,14 @@ async fn joiner_retries_a_pruned_checkpoint_and_completes_state_sync() {
     stale_checkpoint.block.body.state.post_state_hash = Bytes::from_static(&[0xA7; 32]);
     stale_checkpoint.block.header.parents_hash_list = vec![bootstrap.genesis.block_hash.clone()];
     stale_checkpoint.block.header.chain_id = bootstrap.genesis.block_hash.clone();
+    stale_checkpoint.block.body.state.floor = Some(FinalizedFloor {
+        floor_hash: bootstrap.genesis.block_hash.clone(),
+        floor_number: 0,
+        frontier_hash: bootstrap.genesis.block_hash.clone(),
+        frontier_number: 0,
+    });
     stale_checkpoint.block = bootstrap.validator_id.sign_block(&stale_checkpoint.block);
+    let stale_proof = witnessed(&bootstrap.genesis, &stale_checkpoint.block);
     let stale_root =
         Blake2b256Hash::from_bytes_prost(&stale_checkpoint.block.body.state.post_state_hash);
 
@@ -144,6 +153,7 @@ async fn joiner_retries_a_pruned_checkpoint_and_completes_state_sync() {
         .handle_approved_block_request(joiner_peer.clone(), ApprovedBlock {
             candidate: stale_checkpoint,
             sigs: Vec::new(),
+            anchor_proof: Some(stale_proof),
         })
         .await
         .unwrap();

@@ -91,6 +91,7 @@ impl InitializingSpec {
                     algorithm: "secp256k1".to_string(),
                     sig: signature_bytes.into(),
                 }],
+                anchor_proof: None,
             }
         };
 
@@ -831,6 +832,7 @@ fn signed_approved_block(fixture: &TestFixture) -> ApprovedBlock {
             algorithm: "secp256k1".to_string(),
             sig: sig.into(),
         }],
+        anchor_proof: None,
     }
 }
 
@@ -903,53 +905,81 @@ fn stranger() -> comm::rust::peer_node::PeerNode {
     }
 }
 
-#[tokio::test]
-async fn an_approved_block_from_a_peer_that_is_not_the_bootstrap_is_refused() {
-    use casper::rust::engine::engine::Engine;
-    use shared::rust::tracing_init::EventCapture;
+/// A block on the genesis's chain, hashed correctly, that no validator signed
+/// for or built on: what a lying peer can make.
+fn forged_anchor(fixture: &TestFixture) -> ApprovedBlock {
+    use casper::rust::util::proto_util;
+    use models::rust::block_implicits::get_random_block_default;
+    use models::rust::casper::protocol::casper_message::ApprovedBlockCandidate;
 
-    let capture = EventCapture::new();
-    let _guard = capture.install();
-    let fixture = TestFixture::new().await;
-    InitializingSpec::before_each(&fixture);
-    let the_init = Arc::new(|| {
-        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
-    });
-    let initializing = create_initializing_engine(&fixture, the_init, Arc::new(EngineCell::init()))
-        .await
-        .expect("Failed to create Initializing engine");
+    let genesis = &fixture.approved_block_candidate.block;
+    let mut block = get_random_block_default();
+    block.header.parents_hash_list = vec![genesis.block_hash.clone()];
+    block.header.chain_id = genesis.block_hash.clone();
+    block.shard_id = genesis.shard_id.clone();
+    block.body.state.block_number = 40;
+    block.block_hash = proto_util::hash_block(&block);
+    ApprovedBlock {
+        candidate: ApprovedBlockCandidate {
+            block,
+            required_sigs: 0,
+        },
+        sigs: Vec::new(),
+        anchor_proof: None,
+    }
+}
 
-    tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        initializing.handle(
-            stranger(),
-            CasperMessage::ApprovedBlock(signed_approved_block(&fixture)),
-        ),
-    )
-    .await
-    .expect("a refused approved block returns at once")
-    .expect("ApprovedBlock handling");
+fn pinned_to_its_chain(approved: &ApprovedBlock) -> Option<Bytes> {
+    let block = &approved.candidate.block;
+    Some(if block.header.parents_hash_list.is_empty() {
+        block.block_hash.clone()
+    } else {
+        block.header.chain_id.clone()
+    })
+}
 
-    assert_eq!(capture.with_message("Restoring approved state"), vec![]);
-    assert_eq!(
-        capture
-            .with_message("the sender is not the configured bootstrap")
-            .len(),
-        1
+/// Any peer may serve the approved block; it is judged by what it proves.
+/// Genesis with its ceremony's signatures starts a restore from a peer that is
+/// not the bootstrap; a block forged on the pinned chain is refused even from
+/// the bootstrap.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approved_block_is_judged_by_its_proof_not_its_sender() {
+    assert!(
+        starts_a_restore_from(|_| stranger(), signed_approved_block, pinned_to_its_chain).await,
+        "genesis from any peer starts a restore"
     );
-    InitializingSpec::after_each(&fixture);
+    assert!(
+        !starts_a_restore_from(
+            |fixture| fixture.local.clone(),
+            forged_anchor,
+            pinned_to_its_chain
+        )
+        .await,
+        "a forged anchor from the bootstrap is refused"
+    );
 }
 
 /// Whether a node holding no chain of its own, pinned to `pin` (or to nothing),
 /// starts a restore from the bootstrap's approved block. A refused block
 /// returns at once; an accepted one waits for the state it then requests.
 async fn starts_a_restore(pin: impl Fn(&ApprovedBlock) -> Option<Bytes>) -> bool {
+    starts_a_restore_from(|fixture| fixture.local.clone(), signed_approved_block, pin).await
+}
+
+/// Whether a node holding no chain of its own, pinned to `pin` (or to
+/// nothing), starts a restore from the approved block `sender` serves.
+async fn starts_a_restore_from(
+    sender: impl Fn(&TestFixture) -> comm::rust::peer_node::PeerNode,
+    approved: impl Fn(&TestFixture) -> ApprovedBlock,
+    pin: impl Fn(&ApprovedBlock) -> Option<Bytes>,
+) -> bool {
     use casper::rust::engine::engine::Engine;
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
     let fixture = TestFixture::new().await;
     InitializingSpec::before_each(&fixture);
-    if let Some(pin) = pin(&signed_approved_block(&fixture)) {
+    let approved = approved(&fixture);
+    if let Some(pin) = pin(&approved) {
         fixture.rp_conf_ask.chain_id.set_once(pin).expect("pin");
     }
     let dag_storage = BlockDagKeyValueStorage::new(&mut InMemoryStoreManager::new())
@@ -968,10 +998,7 @@ async fn starts_a_restore(pin: impl Fn(&ApprovedBlock) -> Option<Bytes>) -> bool
     .expect("Failed to create Initializing engine");
     let returned = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        initializing.handle(
-            fixture.local.clone(),
-            CasperMessage::ApprovedBlock(signed_approved_block(&fixture)),
-        ),
+        initializing.handle(sender(&fixture), CasperMessage::ApprovedBlock(approved)),
     )
     .await
     .is_ok();
@@ -982,15 +1009,7 @@ async fn starts_a_restore(pin: impl Fn(&ApprovedBlock) -> Option<Bytes>) -> bool
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_joiner_restores_only_onto_the_chain_its_configuration_pins() {
     assert!(
-        starts_a_restore(|approved| {
-            let block = &approved.candidate.block;
-            Some(if block.header.parents_hash_list.is_empty() {
-                block.block_hash.clone()
-            } else {
-                block.header.chain_id.clone()
-            })
-        })
-        .await,
+        starts_a_restore(pinned_to_its_chain).await,
         "the pinned chain's approved block starts a restore"
     );
     assert!(
@@ -1168,6 +1187,27 @@ async fn store_items_from_a_peer_that_was_not_asked_are_ignored() {
     InitializingSpec::after_each(&fixture);
 }
 
+/// A genesis no node holds any more: it bonds the default validators, one
+/// stake each.
+fn pruned_genesis() -> BlockMessage {
+    use casper::rust::util::proto_util;
+    use models::rust::block_implicits::get_random_block_default;
+    use models::rust::casper::protocol::casper_message::Bond;
+
+    let mut genesis = get_random_block_default();
+    genesis.header.parents_hash_list = Vec::new();
+    genesis.sig = Bytes::new();
+    genesis.body.state.bonds = crate::util::genesis_builder::DEFAULT_VALIDATOR_KEY_PAIRS
+        .iter()
+        .map(|(_, public_key)| Bond {
+            validator: public_key.bytes.clone(),
+            stake: 1.into(),
+        })
+        .collect();
+    genesis.block_hash = proto_util::hash_block(&genesis);
+    genesis
+}
+
 /// A restore anchored far above a genesis the answering peer has pruned.
 /// Returns whether the restore gave up on its missing genesis and asked for
 /// the approved state again.
@@ -1180,11 +1220,12 @@ async fn run_restore_that_cites_pruned_genesis(
     use models::casper::BlockRequestProto;
     use models::rust::block_implicits::get_random_block;
     use models::rust::casper::protocol::casper_message::{
-        ApprovedBlockCandidate, BlockPrunedResponse, Justification,
+        ApprovedBlockCandidate, BlockPrunedResponse, FinalizedFloor, Justification,
     };
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
-    let genesis_hash = Bytes::from(vec![0xab; 32]);
+    let genesis = pruned_genesis();
+    let genesis_hash = genesis.block_hash.clone();
     fixture
         .rp_conf_ask
         .chain_id
@@ -1215,18 +1256,27 @@ async fn run_restore_that_cites_pruned_genesis(
         validator: Bytes::from(vec![0x77; 65]),
         latest_block_hash: genesis_hash.clone(),
     }]);
-    let anchor = template(10_000, cites_genesis.block_hash.clone(), vec![
+    let mut anchor = template(10_000, cites_genesis.block_hash.clone(), vec![
         Justification {
             validator: own,
             latest_block_hash: cites_genesis.block_hash.clone(),
         },
     ]);
+    anchor.body.state.bonds = genesis.body.state.bonds.clone();
+    anchor.body.state.floor = Some(FinalizedFloor {
+        floor_hash: cites_genesis.block_hash.clone(),
+        floor_number: 9_999,
+        frontier_hash: cites_genesis.block_hash.clone(),
+        frontier_number: 9_999,
+    });
+    let anchor = fixture.validator_id.sign_block(&anchor);
     let approved_block = ApprovedBlock {
         candidate: ApprovedBlockCandidate {
             block: anchor.clone(),
             required_sigs: 0,
         },
         sigs: vec![],
+        anchor_proof: Some(super::setup::witnessed(&genesis, &anchor)),
     };
     let honest = honest_store_items(fixture, &approved_block);
 

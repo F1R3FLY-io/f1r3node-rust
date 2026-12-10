@@ -162,17 +162,40 @@ impl Validate {
         )
     }
 
-    pub fn approved_block(approved_block: &ApprovedBlock) -> bool {
-        if matches!(
-            Self::block_hash(&approved_block.candidate.block),
-            Either::Left(_)
-        ) {
-            tracing::warn!(
-                "Received invalid ApprovedBlock message: the candidate block does not match its block hash."
-            );
-            return false;
+    /// Whether `approved_block` is proven on the chain whose genesis is
+    /// `genesis_hash`: genesis by the ceremony's signatures, a later block by
+    /// its anchor proof.
+    pub fn approved_block(
+        approved_block: &ApprovedBlock,
+        genesis_hash: &BlockHash,
+        epoch_length: i32,
+        threshold: crate::rust::safety::clique_oracle::FtThreshold,
+    ) -> Result<(), String> {
+        let block = &approved_block.candidate.block;
+        if matches!(Self::block_hash(block), Either::Left(_)) {
+            return Err("its block does not match its hash".to_string());
         }
+        if block.header.parents_hash_list.is_empty() {
+            return if Self::ceremony_signatures(approved_block) {
+                Ok(())
+            } else {
+                Err("it does not carry enough valid ceremony signatures".to_string())
+            };
+        }
+        let proof = approved_block
+            .anchor_proof
+            .as_ref()
+            .ok_or("it carries no anchor proof")?;
+        crate::rust::committee_handoff::verify_anchor(
+            block,
+            proof,
+            genesis_hash,
+            epoch_length,
+            threshold,
+        )
+    }
 
+    fn ceremony_signatures(approved_block: &ApprovedBlock) -> bool {
         let candidate_bytes_digest =
             Blake2b256::hash(approved_block.clone().candidate.to_proto().encode_to_vec());
         let required_signatures = approved_block.candidate.required_sigs;
@@ -2126,24 +2149,46 @@ mod previous_hash_rule_tests {
                 required_sigs: 0,
             },
             sigs: vec![],
+            anchor_proof: None,
         }
+    }
+
+    fn checked(block: &BlockMessage) -> Result<(), String> {
+        Validate::approved_block(
+            &approved(block.clone()),
+            &block.block_hash,
+            4,
+            crate::rust::safety::clique_oracle::FtThreshold::from_ppm(100_000),
+        )
     }
 
     #[test]
     fn blocks_hashed_by_the_previous_rule_are_refused() {
         let mut block = get_random_block_default();
+        block.header.parents_hash_list = Vec::new();
         block.block_hash = previous_rule_hash(&block);
 
         assert!(matches!(
             Validate::block_hash(&block),
             Either::Left(BlockError::Invalid(InvalidBlock::InvalidBlockHash))
         ));
-        assert!(!Validate::approved_block(&approved(block.clone())));
+        assert!(checked(&block).is_err());
         assert!(ensure_compatible_approved_block(&approved(block.clone())).is_err());
 
         block.block_hash = proto_util::hash_block(&block);
-        assert!(Validate::approved_block(&approved(block.clone())));
+        assert_eq!(checked(&block), Ok(()));
         assert!(ensure_compatible_approved_block(&approved(block)).is_ok());
+    }
+
+    #[test]
+    fn an_approved_block_after_genesis_without_an_anchor_proof_is_refused() {
+        let mut block = get_random_block_default();
+        block.block_hash = proto_util::hash_block(&block);
+
+        assert_eq!(
+            checked(&block),
+            Err("it carries no anchor proof".to_string())
+        );
     }
 
     #[test]

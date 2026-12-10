@@ -6,10 +6,11 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Bond, HandoffRecord, Statement,
+    AnchorProof, BlockCommitment, BlockMessage, Bond, HandoffRecord, Statement, Unheard,
 };
 use num_bigint::BigInt;
 use prost::bytes::Bytes;
@@ -82,86 +83,90 @@ impl FloorCommittees {
     }
 }
 
-/// Whether `record` proves its committee: each commitment is a block its
-/// sender signed carrying exactly the handoff of that committee, and the
-/// distinct senders hold a finality quorum of `prior`, the committee before.
+/// What a node knows of its chain's genesis to weigh a committee: its hash,
+/// which a justification names for a validator not yet heard from, and its
+/// bonds, the first committee, whose members always count.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Genesis {
+    pub hash: BlockHash,
+    pub bonds: Vec<Bond>,
+}
+
+impl Genesis {
+    pub fn of(block: &BlockMessage) -> Self {
+        Self {
+            hash: block.block_hash.clone(),
+            bonds: block.body.state.bonds.clone(),
+        }
+    }
+}
+
+/// Whether `commitments` hold a finality quorum of `committee`: each is a
+/// block its sender signed, the senders are distinct members, and their stake
+/// decides as finality's rule does.
 ///
 /// The quorum is weighed as finality weighs it: a member that genesis did not
-/// bond counts only once it has been heard from. The record leaves a member
-/// out only with proof, from every signer's justifications, that the signer
-/// had not heard from it.
-pub fn verify_record(
-    record: &HandoffRecord,
-    prior: &[Bond],
-    genesis: &BlockMessage,
+/// bond counts only once it has been heard from. A member is left out only
+/// with proof, from every signer's justifications, that the signer had not
+/// heard from it.
+pub fn heard_quorum(
+    commitments: &[BlockCommitment],
+    unheard: &[Unheard],
+    committee: &[Bond],
+    genesis: &Genesis,
     threshold: FtThreshold,
 ) -> Result<(), String> {
-    let handoff = Statement::CommitteeHandoff {
-        epoch: record.epoch,
-        committee_root: Bytes::copy_from_slice(&proto_util::bonds_root(&record.committee)),
-    };
-    let statements_root = proto_util::statements_root(std::slice::from_ref(&handoff));
-    let mut unheard = HashSet::new();
-    for left_out in &record.unheard {
-        if !prior
+    let mut left_out = HashSet::new();
+    for member in unheard {
+        if !committee
             .iter()
-            .any(|bond| bond.validator == left_out.validator)
+            .any(|bond| bond.validator == member.validator)
         {
-            return Err("an unheard validator is not in the committee before".to_string());
+            return Err("an unheard validator is not in the committee".to_string());
         }
         if genesis
-            .body
-            .state
             .bonds
             .iter()
-            .any(|bond| bond.validator == left_out.validator)
+            .any(|bond| bond.validator == member.validator)
         {
             return Err("genesis bonded an unheard validator, so it counts".to_string());
         }
-        let proven = left_out.proofs.len() == record.commitments.len()
-            && left_out
+        let proven = member.proofs.len() == commitments.len()
+            && member
                 .proofs
                 .iter()
-                .zip(&record.commitments)
+                .zip(commitments)
                 .all(|(proof, commitment)| {
-                    proto_util::proves_unheard(
-                        proof,
-                        commitment,
-                        &left_out.validator,
-                        &genesis.block_hash,
-                    )
+                    proto_util::proves_unheard(proof, commitment, &member.validator, &genesis.hash)
                 });
         if !proven {
-            return Err("a signer had heard from a validator the record leaves out".to_string());
+            return Err("a signer had heard from a validator left out".to_string());
         }
-        if !unheard.insert(left_out.validator.clone()) {
-            return Err("the record leaves one validator out twice".to_string());
+        if !left_out.insert(member.validator.clone()) {
+            return Err("one validator is left out twice".to_string());
         }
     }
     let mut signers = HashSet::new();
     let mut signed_stake = BigInt::from(0);
-    for commitment in &record.commitments {
-        if commitment.statements_root != statements_root {
-            return Err("a commitment does not carry the record's handoff".to_string());
-        }
+    for commitment in commitments {
         if !Validate::commitment_signature(commitment, &proto_util::commitment_hash(commitment)) {
             return Err("a commitment is not signed by its sender".to_string());
         }
-        if unheard.contains(&commitment.sender) {
-            return Err("the record leaves out one of its signers".to_string());
+        if left_out.contains(&commitment.sender) {
+            return Err("a signer is left out".to_string());
         }
-        let stake = prior
+        let stake = committee
             .iter()
             .find(|bond| bond.validator == commitment.sender)
-            .ok_or("a commitment's sender is not in the committee before")?;
+            .ok_or("a signer is not in the committee")?;
         if !signers.insert(commitment.sender.clone()) {
             return Err("two commitments have one sender".to_string());
         }
         signed_stake += stake.stake.to_bigint();
     }
-    let total: BigInt = prior
+    let total: BigInt = committee
         .iter()
-        .filter(|bond| !unheard.contains(&bond.validator))
+        .filter(|bond| !left_out.contains(&bond.validator))
         .map(|bond| bond.stake.to_bigint())
         .sum();
     if ft_decides_exact(
@@ -174,8 +179,283 @@ pub fn verify_record(
     ) {
         Ok(())
     } else {
-        Err("the signers do not hold a quorum of the committee before".to_string())
+        Err("the signers do not hold a quorum of the committee".to_string())
     }
+}
+
+/// The unheard proofs with which the signers of `blocks` hold a quorum of
+/// `committee`: none when they hold it counting every member, else a proof
+/// for each member genesis did not bond and none of them had heard from.
+/// `None` when they hold no quorum either way.
+pub(crate) fn quorum_proofs(
+    blocks: &[BlockMessage],
+    committee: &[Bond],
+    genesis: &Genesis,
+    threshold: FtThreshold,
+) -> Option<Vec<Unheard>> {
+    let commitments: Vec<BlockCommitment> =
+        blocks.iter().map(proto_util::block_commitment).collect();
+    if heard_quorum(&commitments, &[], committee, genesis, threshold).is_ok() {
+        return Some(Vec::new());
+    }
+    let unheard: Vec<Unheard> = committee
+        .iter()
+        .filter(|bond| {
+            !genesis
+                .bonds
+                .iter()
+                .any(|bonded| bonded.validator == bond.validator)
+                && !blocks.iter().any(|block| block.sender == bond.validator)
+        })
+        .filter_map(|bond| {
+            blocks
+                .iter()
+                .map(|block| proto_util::unheard_proof(block, &bond.validator, &genesis.hash))
+                .collect::<Option<Vec<_>>>()
+                .map(|proofs| Unheard {
+                    validator: bond.validator.clone(),
+                    proofs,
+                })
+        })
+        .collect();
+    heard_quorum(&commitments, &unheard, committee, genesis, threshold)
+        .is_ok()
+        .then_some(unheard)
+}
+
+/// Whether `record` proves its committee: each commitment carries exactly the
+/// handoff of that committee, and the signers hold a quorum of `prior`, the
+/// committee before, as [`heard_quorum`] weighs it.
+pub fn verify_record(
+    record: &HandoffRecord,
+    prior: &[Bond],
+    genesis: &Genesis,
+    threshold: FtThreshold,
+) -> Result<(), String> {
+    let handoff = Statement::CommitteeHandoff {
+        epoch: record.epoch,
+        committee_root: Bytes::copy_from_slice(&proto_util::bonds_root(&record.committee)),
+    };
+    let statements_root = proto_util::statements_root(std::slice::from_ref(&handoff));
+    if record
+        .commitments
+        .iter()
+        .any(|commitment| commitment.statements_root != statements_root)
+    {
+        return Err("a commitment does not carry the record's handoff".to_string());
+    }
+    heard_quorum(
+        &record.commitments,
+        &record.unheard,
+        prior,
+        genesis,
+        threshold,
+    )
+}
+
+/// The committee serving `epoch`, from genesis's and the handoff records,
+/// oldest first.
+fn committee_serving(genesis_bonds: &[Bond], records: &[HandoffRecord], epoch: i64) -> Vec<Bond> {
+    records
+        .iter()
+        .take_while(|record| record.epoch <= epoch)
+        .last()
+        .map_or(genesis_bonds, |record| record.committee.as_slice())
+        .to_vec()
+}
+
+/// The epoch whose committee weighs `anchor`: that of its finalized floor,
+/// whose committee its bonds are.
+fn anchor_epoch(anchor: &BlockMessage, epoch_length: i32) -> Result<i64, String> {
+    let floor = anchor
+        .body
+        .state
+        .floor
+        .as_ref()
+        .ok_or("the anchor commits no finalized floor")?;
+    FloorCommittees::epoch_of(floor.floor_number, epoch_length).map_err(|e| e.to_string())
+}
+
+/// The proof a joiner checks with [`verify_anchor`] that `anchor`, this
+/// node's last finalized block, is on its chain: `records` are those PoS
+/// holds in the anchor's state, and each witness is the lowest block of a
+/// member of the anchor's committee that is the anchor or builds on it. An
+/// honest validator signs only blocks it found valid, its own included.
+/// `None` when the witnesses this node holds are no quorum.
+pub fn anchor_proof(
+    anchor: &BlockMessage,
+    genesis: &BlockMessage,
+    records: Vec<HandoffRecord>,
+    dag: &KeyValueDagRepresentation,
+    block_store: &KeyValueBlockStore,
+    epoch_length: i32,
+    threshold: FtThreshold,
+) -> Result<Option<AnchorProof>, CasperError> {
+    let committee = committee_serving(
+        &genesis.body.state.bonds,
+        &records,
+        anchor_epoch(anchor, epoch_length).map_err(CasperError::RuntimeError)?,
+    );
+    let latest = dag.latest_message_hashes();
+    let mut paths = Vec::new();
+    for member in &committee {
+        let Some(mut own) = latest.get(&member.validator).cloned() else {
+            continue;
+        };
+        let mut lowest = None;
+        while let Some(path) = path_to(anchor, &own, block_store)? {
+            lowest = Some(path);
+            match dag.self_justification(&own)? {
+                Some(previous) if previous != own => own = previous,
+                _ => break,
+            }
+        }
+        paths.extend(lowest);
+    }
+    let tops: Vec<BlockMessage> = paths.iter().map(|path| path[0].clone()).collect();
+    let genesis_facts = Genesis::of(genesis);
+    let Some(unheard) = quorum_proofs(&tops, &committee, &genesis_facts, threshold) else {
+        return Ok(None);
+    };
+    Ok(Some(AnchorProof {
+        genesis: proto_util::block_commitment(genesis),
+        genesis_bonds: genesis.body.state.bonds.clone(),
+        records,
+        witnesses: paths
+            .iter()
+            .map(|path| path.iter().map(proto_util::block_commitment).collect())
+            .collect(),
+        unheard,
+    }))
+}
+
+/// The shortest chain of parents from `from` down to `anchor` itself or a
+/// block whose parents include it, `from` first; `None` when `from` neither
+/// is the anchor nor builds on it.
+fn path_to(
+    anchor: &BlockMessage,
+    from: &BlockHash,
+    block_store: &KeyValueBlockStore,
+) -> Result<Option<Vec<BlockMessage>>, CasperError> {
+    if *from == anchor.block_hash {
+        return Ok(Some(vec![anchor.clone()]));
+    }
+    let mut child_of: BTreeMap<BlockHash, BlockHash> = BTreeMap::new();
+    let mut held: BTreeMap<BlockHash, BlockMessage> = BTreeMap::new();
+    let mut queue = std::collections::VecDeque::from([from.clone()]);
+    while let Some(hash) = queue.pop_front() {
+        let Some(block) = block_store.get(&hash)? else {
+            continue;
+        };
+        if block.body.state.block_number <= anchor.body.state.block_number {
+            continue;
+        }
+        if block.header.parents_hash_list.contains(&anchor.block_hash) {
+            let mut path = vec![block];
+            let mut below = hash;
+            while let Some(child) = child_of.get(&below) {
+                path.push(held[child].clone());
+                below = child.clone();
+            }
+            path.reverse();
+            return Ok(Some(path));
+        }
+        for parent in &block.header.parents_hash_list {
+            if !child_of.contains_key(parent) && *parent != *from {
+                child_of.insert(parent.clone(), hash.clone());
+                queue.push_back(parent.clone());
+            }
+        }
+        held.insert(hash, block);
+    }
+    Ok(None)
+}
+
+/// Whether `proof` shows that `anchor` is on the chain whose genesis is
+/// `genesis_hash`: it rebuilds genesis and its committee, follows every
+/// handoff record from it, finds the anchor's bonds in the committee its
+/// floor's epoch derives, and finds a quorum of that committee that signed
+/// the anchor or blocks building on it.
+///
+/// The bonds are checked against the derived committee, never used for the
+/// weighing: they are the anchor's own claim, and a forged anchor could name
+/// only the validators its forger controls.
+pub fn verify_anchor(
+    anchor: &BlockMessage,
+    proof: &AnchorProof,
+    genesis_hash: &BlockHash,
+    epoch_length: i32,
+    threshold: FtThreshold,
+) -> Result<(), String> {
+    if proto_util::commitment_hash(&proof.genesis) != *genesis_hash {
+        return Err("its genesis commitment is not of this node's genesis".to_string());
+    }
+    if proof.genesis.bonds_root != proto_util::bonds_root(&proof.genesis_bonds) {
+        return Err("its genesis bonds are not the ones genesis commits".to_string());
+    }
+    let genesis = Genesis {
+        hash: genesis_hash.clone(),
+        bonds: proof.genesis_bonds.clone(),
+    };
+    let floor_epoch = anchor_epoch(anchor, epoch_length)?;
+
+    let mut committee = genesis.bonds.clone();
+    let mut last_epoch = 0;
+    for record in &proof.records {
+        if record.epoch <= last_epoch {
+            return Err("its handoff records are not in epoch order".to_string());
+        }
+        verify_record(record, &committee, &genesis, threshold)
+            .map_err(|reason| format!("the handoff record of epoch {}: {reason}", record.epoch))?;
+        committee = record.committee.clone();
+        last_epoch = record.epoch;
+    }
+    let anchor_committee = committee_serving(&genesis.bonds, &proof.records, floor_epoch);
+    let derived: BTreeMap<&[u8], &Bond> = anchor_committee
+        .iter()
+        .map(|bond| (bond.validator.as_ref(), bond))
+        .collect();
+    if anchor.body.state.bonds.iter().any(|bond| {
+        derived
+            .get(bond.validator.as_ref())
+            .is_none_or(|member| member.stake != bond.stake)
+    }) {
+        return Err(
+            "its bonds are not in the committee its records derive; a handoff may not be \
+             recorded yet"
+                .to_string(),
+        );
+    }
+
+    let mut signed = Vec::with_capacity(proof.witnesses.len());
+    for path in &proof.witnesses {
+        let (top, below) = path.split_first().ok_or("a witness path is empty")?;
+        let mut last = top;
+        for commitment in below {
+            if !last
+                .header
+                .parents_hash_list
+                .contains(&proto_util::commitment_hash(commitment))
+            {
+                return Err("a witness path does not follow parents".to_string());
+            }
+            last = commitment;
+        }
+        let reaches_anchor = proto_util::commitment_hash(last) == anchor.block_hash
+            || last.header.parents_hash_list.contains(&anchor.block_hash);
+        if !reaches_anchor {
+            return Err("a witness path does not reach the anchor".to_string());
+        }
+        signed.push(top.clone());
+    }
+    heard_quorum(
+        &signed,
+        &proof.unheard,
+        &anchor_committee,
+        &genesis,
+        threshold,
+    )
+    .map_err(|reason| format!("its witnesses: {reason}"))
 }
 
 /// A block carries at most one statement, the handoff of a committee its
@@ -228,9 +508,9 @@ pub async fn validate_block(
                     epoch: record.epoch,
                     committee_root: root,
                 })
-            && committees
-                .committee(record.epoch - 1)
-                .is_some_and(|prior| verify_record(record, prior, &genesis, threshold).is_ok());
+            && committees.committee(record.epoch - 1).is_some_and(|prior| {
+                verify_record(record, prior, &Genesis::of(&genesis), threshold).is_ok()
+            });
         if !proven {
             return invalid();
         }
@@ -283,10 +563,11 @@ mod tests {
         proto_util::block_commitment(&handoff_block(signer, statement, Vec::new()))
     }
 
-    fn genesis_bonding(bonds: Vec<Bond>) -> BlockMessage {
-        let mut genesis = get_random_block_default();
-        genesis.body.state.bonds = bonds;
-        genesis
+    fn genesis_bonding(bonds: Vec<Bond>) -> Genesis {
+        Genesis {
+            hash: get_random_block_default().block_hash,
+            bonds,
+        }
     }
 
     fn justification(of: &ValidatorIdentity, latest: &BlockHash) -> Justification {
@@ -373,7 +654,7 @@ mod tests {
             proofs: blocks
                 .iter()
                 .map(|block| {
-                    proto_util::unheard_proof(block, &who.public_key.bytes, &genesis.block_hash)
+                    proto_util::unheard_proof(block, &who.public_key.bytes, &genesis.hash)
                         .expect("the signer had not heard from it")
                 })
                 .collect(),
@@ -421,7 +702,7 @@ mod tests {
 
         let heard_by_b = handoff_block(&b, handoff(4, &committee), view(true));
         assert_eq!(
-            proto_util::unheard_proof(&heard_by_b, &newcomer.public_key.bytes, &genesis.block_hash),
+            proto_util::unheard_proof(&heard_by_b, &newcomer.public_key.bytes, &genesis.hash),
             None
         );
         let borrowed = left_out(&newcomer, &[&by_a, &by_a]);
@@ -434,6 +715,57 @@ mod tests {
             )
             .is_err(),
             "one signer that heard from the newcomer keeps it in"
+        );
+    }
+
+    #[test]
+    fn an_anchor_proof_holds_only_with_this_nodes_genesis_and_its_bonds() {
+        use models::rust::casper::protocol::casper_message::FinalizedFloor;
+
+        let mut genesis = get_random_block_default();
+        genesis.header.parents_hash_list = Vec::new();
+        genesis.body.state.bonds = vec![bond(&identity(), 1), bond(&identity(), 2)];
+        genesis.sig = Bytes::new();
+        genesis.block_hash = proto_util::hash_block(&genesis);
+        let mut anchor = get_random_block_default();
+        anchor.body.state.bonds = genesis.body.state.bonds.clone();
+        anchor.body.state.floor = Some(FinalizedFloor {
+            floor_hash: genesis.block_hash.clone(),
+            floor_number: 0,
+            frontier_hash: genesis.block_hash.clone(),
+            frontier_number: 0,
+        });
+        let proof = AnchorProof {
+            genesis: proto_util::block_commitment(&genesis),
+            genesis_bonds: genesis.body.state.bonds.clone(),
+            records: Vec::new(),
+            witnesses: Vec::new(),
+            unheard: Vec::new(),
+        };
+        let check = |proof: &AnchorProof, genesis_hash: &BlockHash| {
+            verify_anchor(
+                &anchor,
+                proof,
+                genesis_hash,
+                4,
+                FtThreshold::from_ppm(100_000),
+            )
+        };
+
+        assert_eq!(
+            check(&proof, &get_random_block_default().block_hash),
+            Err("its genesis commitment is not of this node's genesis".to_string())
+        );
+        let mut other_bonds = proof.clone();
+        other_bonds.genesis_bonds = vec![bond(&identity(), 1)];
+        assert_eq!(
+            check(&other_bonds, &genesis.block_hash),
+            Err("its genesis bonds are not the ones genesis commits".to_string())
+        );
+        assert!(
+            check(&proof, &genesis.block_hash)
+                .is_err_and(|reason| reason.starts_with("its witnesses")),
+            "past genesis, the witnesses decide"
         );
     }
 

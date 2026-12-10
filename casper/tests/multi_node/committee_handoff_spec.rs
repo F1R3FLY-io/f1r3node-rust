@@ -159,6 +159,144 @@ async fn a_silent_newcomer_does_not_block_the_next_handoff_record() {
     );
 }
 
+/// What a validator serves a joiner with its last finalized block proves it,
+/// across a committee change after a finality stall: every anchor passes but
+/// one whose committee's handoff its state has not recorded yet, which a
+/// joiner refuses and asks again. The proof does not carry over to another
+/// block, and witnesses short of a quorum prove nothing.
+#[tokio::test]
+async fn a_joiner_checks_the_anchor_against_signatures_from_genesis_on() {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::committee_handoff::{anchor_proof, verify_anchor};
+    use casper::rust::safety::clique_oracle::FtThreshold;
+    use casper::rust::util::proto_util::hash_block;
+
+    let (mut nodes, _) = network_with_a_newcomer(1000).await;
+    let threshold = FtThreshold::from_ppm(
+        nodes[0]
+            .casper
+            .casper_shard_conf()
+            .fault_tolerance_threshold_ppm,
+    );
+    let genesis = nodes[0]
+        .block_store
+        .get(&nodes[0].genesis.block_hash)
+        .expect("block store")
+        .expect("genesis");
+    let mut proven = Vec::new();
+    let mut refused = Vec::new();
+    for round in 0..6 + MAX_ROUNDS {
+        let proposer = if round < 6 {
+            0
+        } else {
+            round % GENESIS_VALIDATORS
+        };
+        let block = nodes[proposer]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block creation");
+        for node in nodes.iter_mut() {
+            if !node.contains(&block.block_hash) {
+                assert_eq!(
+                    verdict_of(node, block.clone()).await,
+                    Either::Right(ValidBlock::Valid)
+                );
+            }
+        }
+        let dag = nodes[0]
+            .block_dag_storage
+            .get_representation()
+            .expect("dag");
+        let anchor = nodes[0]
+            .block_store
+            .get(&dag.last_finalized_block())
+            .expect("block store")
+            .expect("last finalized block");
+        if anchor.header.parents_hash_list.is_empty() {
+            continue;
+        }
+        let records = nodes[0]
+            .runtime_manager
+            .handoff_records(&anchor.body.state.post_state_hash)
+            .await
+            .expect("records")
+            .into_values()
+            .collect();
+        let proof = anchor_proof(
+            &anchor,
+            &genesis,
+            records,
+            &dag,
+            &nodes[0].block_store,
+            EPOCH_LENGTH,
+            threshold,
+        )
+        .expect("anchor proof")
+        .expect("a quorum signed the last finalized block or built on it");
+        match verify_anchor(
+            &anchor,
+            &proof,
+            &genesis.block_hash,
+            EPOCH_LENGTH,
+            threshold,
+        ) {
+            Ok(()) => proven.push(anchor.body.state.block_number),
+            Err(reason) => {
+                assert!(
+                    reason.contains("a handoff may not be recorded yet"),
+                    "anchor #{} refused: {reason}",
+                    anchor.body.state.block_number
+                );
+                refused.push(anchor.body.state.block_number);
+                continue;
+            }
+        }
+
+        let mut forged = anchor.clone();
+        forged.body.state.post_state_hash = vec![0xEE; 32].into();
+        forged.block_hash = hash_block(&forged);
+        assert!(
+            verify_anchor(
+                &forged,
+                &proof,
+                &genesis.block_hash,
+                EPOCH_LENGTH,
+                threshold
+            )
+            .is_err(),
+            "another block with the same proof is refused"
+        );
+        let lightest = Bytes::copy_from_slice(&DEFAULT_VALIDATOR_KEY_PAIRS[0].1.bytes);
+        let mut lightest_only = proof.clone();
+        lightest_only
+            .witnesses
+            .retain(|path| path[0].sender == lightest);
+        lightest_only.unheard.clear();
+        assert!(
+            verify_anchor(
+                &anchor,
+                &lightest_only,
+                &genesis.block_hash,
+                EPOCH_LENGTH,
+                threshold
+            )
+            .is_err(),
+            "the validator with the least stake alone is no quorum"
+        );
+    }
+    refused.dedup();
+    proven.dedup();
+    assert!(
+        refused.len() <= 1 && refused.iter().all(|n| proven.iter().any(|p| p > n)),
+        "only an anchor whose handoff is unrecorded is refused, and later anchors pass: \
+         refused {refused:?}, proven {proven:?}"
+    );
+    assert!(
+        proven.len() > 10,
+        "anchors after the committee change are proven: {proven:?}"
+    );
+}
+
 /// The committee of the last epoch `records` name, derived from genesis by
 /// verifying each record against the committee before it, as a joiner does.
 fn derived_committee(
@@ -171,8 +309,13 @@ fn derived_committee(
 ) -> Vec<models::rust::casper::protocol::casper_message::Bond> {
     let mut committee = genesis.body.state.bonds.clone();
     for record in records.values() {
-        casper::rust::committee_handoff::verify_record(record, &committee, genesis, threshold)
-            .expect("each record holds against the committee before it");
+        casper::rust::committee_handoff::verify_record(
+            record,
+            &committee,
+            &casper::rust::committee_handoff::Genesis::of(genesis),
+            threshold,
+        )
+        .expect("each record holds against the committee before it");
         committee = record.committee.clone();
     }
     committee

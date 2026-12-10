@@ -1575,6 +1575,7 @@ mod window_tests {
                 required_sigs: 0,
             },
             sigs: vec![],
+            anchor_proof: None,
         };
         let mut ops = ProgressBlockOps::default();
         ops.blocks.insert(block.block_hash.clone(), block);

@@ -282,6 +282,7 @@ mod tests {
                     required_sigs: 0,
                 },
                 sigs: Vec::new(),
+                anchor_proof: None,
             };
 
         fixture
@@ -404,6 +405,7 @@ mod tests {
                 required_sigs: 0,
             },
             sigs: Vec::new(),
+            anchor_proof: None,
         };
 
         let running = Running::new(
@@ -494,6 +496,7 @@ mod tests {
                 required_sigs: 0,
             },
             sigs: Vec::new(),
+            anchor_proof: None,
         };
 
         let running = Running::new(
