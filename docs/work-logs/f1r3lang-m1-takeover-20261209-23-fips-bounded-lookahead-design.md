@@ -1,7 +1,7 @@
 > **Record of the F1R3Lang M1 takeover of 2026-12-09** (pgmcp epic 5996, milestone 7397).
 > Author: a briefed read-only subagent of the takeover session. The text is the report of that subagent.
 > `[WORKSPACE_ROOT]` is the directory that holds the campaign checkouts.
-> **Status:** Design received on 2026-12-09 for owner ruling Q2 (lookahead as the FIPS says). Not applied. It is G3 work after the G1 commits.
+> **Status:** Applied on 2026-12-09 in R 0254e278 and N 66a053f8f, with the R revision pin 562f4d50. Section 9 lists the statements of this report that the implementation found false or imprecise.
 
 # Design report: FIPS bounded lookahead with continuations (read-only)
 
@@ -504,3 +504,31 @@ All tracker writes belong to the lead or the owner. I made none.
 - [WORKSPACE_ROOT]/mettail-module-dev/mettail-rust/rholang-runtime/src/rholang_ast.rs
 - [WORKSPACE_ROOT]/mettail-module-dev/mettail-rust/formal/rocq/runtime_grammar/theories/InstalledLookaheadEveryTrace.v (and the new LookaheadBoundedTraces.v beside it)
 - [WORKSPACE_ROOT]/f1r3node-rust-f1r3lang/node/src/rust/api/repl_grpc_service.rs
+
+## 9. Implementation results and corrections
+
+The batch is in R 0254e278 and N 66a053f8f. The R selection passes 395 of 395 tests, the lookahead feature targets pass 58 of 58, and the N public-route tests pass 12 of 12. The implementation found these statements of this report false or imprecise.
+
+1. **Order of reified components (section 4, risk 3).**
+   - `reify` orders the data of one channel by their `Produce` hashes, and the receives of one channel by their `Consume` hashes. Both hashes include the random state.
+   - So a re-rooted or continued host state can list these components in a different order. Nothing else differs. `Par` is commutative, so the two states are structurally equal.
+   - Byte-exact re-rooting does not hold for host states. The server test compares trace nodes with their top-level sends and receives sorted, as risk 3 allows.
+   - Section 4 says that the law "is exact when no `new` body fires after the cut". This is false for host states. The law holds up to fresh names and up to this order.
+   - The Regex continuation mints no names, and it stays byte-exact.
+   - The ⚠ paragraph of delivery.rs, the `ResumableBranch` documentation, the continuation test header and N/docs/node/f1r3lang-evaluation.md state the order difference.
+   - The header of the committed LookaheadBoundedTraces.v says that fresh names are the only difference. Batch D1 corrects that header and refreshes its receipts.
+   - The section 5.2 server subject has two receives on `@"a"`, so a byte comparison across two requests fails for it.
+2. **`match` (section 5.3 and risk 2).** The R Rholang grammar has no `match`. The fixtures and the N tests use receives: `for (@[first, second] <- …)`, `for (@[trace] <- traces)` and `for (@state <- states) { state }`.
+3. **Section 3.5.** search.rs:912-913 was not changed in the working tree. Those lines document `Explorer::new` and are still true. The `[0]` leaf documentation at search.rs:186-194 is corrected.
+4. **Section 5 tests.**
+   - The law 3 test `generated_reply_success_is_finished_and_running` does not exist. Law 3 maps to the delivery proptest and to the server test `versioned_bound_includes_finished_and_running_branches`.
+   - Law 2 had no test. `unsaturable_subject_is_one_failure_for_every_bound` is new.
+   - The N line numbers of section 5.3 do not match N at 8113182c7.
+5. **Section 5.1, item 7.** `@"^spec-all"!({X}, @"results")` puts a name in a data position. The working form passes the process `"results"`.
+6. **Section 6.1, the bullet for §8 of lookahead-traces-as-a-pathmap.md.** The v1 bare API keeps the configured mode for every subject that has no installed guest. Host-only subjects are included, not only registered in-Rho guests.
+7. **The running Regex branch** is the `CallNullable` term `nullable(a?)`.
+8. **Step count of in-Rho guests (owner ruling OQ10 of report 27).**
+   - For installed FLTs, no COMM that the lowering adds reaches the explorer as a step.
+   - For a registered in-Rho guest, every COMM of the guest network is a step today. The x7 test of `^spec-n` with bound 3 counts the COMMs of the λ network.
+   - This does not meet the step rule of record 9001. The guest-driver design (report 28) must give the rule that counts one step for each guest rewrite.
+9. **Metering.** The metering law holds for each branch. The metering row of LookaheadBoundedTraces.json gives a counterexample over published traces.
