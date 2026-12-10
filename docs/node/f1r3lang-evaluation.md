@@ -220,6 +220,27 @@ The binding keeps the FLT inert. The FLT stays data, and no step reduces it.
 Its owner must be live, but the owner needs no `Reduce` right.
 The node checks the owner again before it publishes the reply.
 
+A subject can hold several installed FLTs beside host processes, also of
+different languages. Each top-level FLT is a slot, and each slot steps under
+its own language handle. Each order of the slot steps is a separate trace.
+The surface form `x!(P | Q)[k]` with directly constructed FLTs sends a v4
+request. Its grants are the handles that construct the FLTs:
+`[4, subject, [*language, ...], []]`. Each FLT takes the one grant of its
+language, and the category of its root constructor.
+
+A v4 grant also covers an FLT that the subject holds as data, with no path:
+`@"^spec-all-v4"!([4, { @"held"!(map) }, [*language], []], *x)`.
+A data FLT needs exactly one grant of its language. Two different handles of
+one language need a claim for each slot of that language,
+`[["expr", index], *language, "Category", 0]`, and they refuse a data FLT of
+that language. The node checks the owner of each slot and each grant again
+before it publishes the reply.
+
+Lookahead needs the theory sorts of a language. A theory with rewrites or
+equations gets its theory sorts when it installs, also without a projection.
+A theory with legacy `relations` gets no theory sorts, so lookahead refuses
+its FLTs.
+
 The sandbox has no construct service. Thus, in lookahead, a receive body or a
 `new` body that holds an installed FLT with a run-time selector does not run.
 
@@ -233,6 +254,10 @@ The node refuses a request in these conditions:
   body, a `new` body, a match case body or guard, or a branch of a conditional.
   Lookahead does not yet activate a latent FLT.
 - An owner binding names an installed FLT in a pattern.
+- A v4 request has a latent FLT or an FLT in a pattern.
+- A v4 request has a data FLT without exactly one grant of its language.
+- An unclaimed top-level FLT of a v4 request has no single grant of its
+  language, or its root constructor gives no single category.
 - A state contains a system continuation.
 - A state contains a waiting receive with cost authority.
 - The host cannot pay for the sandbox COMMs at settlement.
@@ -542,6 +567,12 @@ cargo +nightly-2026-09-03 test --locked -p node \
 The group also runs `public_lookahead_continues_a_returned_state` and
 `public_zero_bound_returns_the_subject_trace`. These two tests use host
 processes only.
+
+The group also runs the three tests of `prepared_route_tests::multi_slot`.
+They send two Regex FLTs in one subject and check that each order of the
+two steps is a trace. They send one `Flag` FLT and one `Lamp` FLT and check
+that each step has the owner of its own language. They also send a v4 grant
+for a `Flag` FLT in a PathMap key, alone and beside a top-level slot.
 
 The group also runs the five tests of `prepared_route_tests::lookahead_roster`.
 They install a small `Flag` language and send subjects that hold its FLTs in

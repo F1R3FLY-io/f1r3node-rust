@@ -580,7 +580,8 @@ mod tests {
     fn provider_definitions_pass_real_node_registration_checks() {
         use mettail_rholang_runtime::lookahead::{
             spec_channel_par, SPEC_ALL_CHANNEL, SPEC_ALL_V2_CHANNEL, SPEC_ALL_V3_CHANNEL,
-            SPEC_N_CHANNEL, SPEC_N_V2_CHANNEL, SPEC_N_V3_CHANNEL,
+            SPEC_ALL_V4_CHANNEL, SPEC_N_CHANNEL, SPEC_N_V2_CHANNEL, SPEC_N_V3_CHANNEL,
+            SPEC_N_V4_CHANNEL,
         };
 
         // Disabled by the DR-131 extension to F1R3Lang (user decision 1).
@@ -608,6 +609,8 @@ mod tests {
             ("mtl:spec:n:v2", SPEC_N_V2_CHANNEL, 3),
             ("mtl:spec:all:v3", SPEC_ALL_V3_CHANNEL, 2),
             ("mtl:spec:n:v3", SPEC_N_V3_CHANNEL, 3),
+            ("mtl:spec:all:v4", SPEC_ALL_V4_CHANNEL, 2),
+            ("mtl:spec:n:v4", SPEC_N_V4_CHANNEL, 3),
         ];
         let registered = composition
             .definitions

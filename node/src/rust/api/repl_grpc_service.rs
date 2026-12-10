@@ -201,6 +201,7 @@ pub fn create_repl_grpc_service(runtime: RhoRuntimeImpl) -> impl Repl {
 #[cfg(all(test, feature = "mettail-frontend"))]
 mod prepared_route_tests {
     mod lookahead_roster;
+    mod multi_slot;
     mod projection;
     mod registry_pin;
     mod rewrite_graph;
@@ -1222,7 +1223,7 @@ mod prepared_route_tests {
             "unserved v2 requests: {pending_requests:?}"
         );
         let composite_request_channel = scalar(ExprInstance::GString(
-            mettail_rholang_runtime::lookahead::SPEC_ALL_V3_CHANNEL.into(),
+            mettail_rholang_runtime::lookahead::SPEC_ALL_V4_CHANNEL.into(),
         ));
         assert!(
             runtime
@@ -1230,7 +1231,7 @@ mod prepared_route_tests {
                 .await
                 .expect("mixed lookahead request channel read")
                 .is_empty(),
-            "unserved v3 mixed request"
+            "unserved v4 mixed request"
         );
         let bounded_request_channel = scalar(ExprInstance::GString(
             mettail_rholang_runtime::lookahead::SPEC_N_V2_CHANNEL.into(),
