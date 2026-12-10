@@ -13,7 +13,11 @@ use block_storage::rust::test::indexed_block_dag_storage::IndexedBlockDagStorage
 use casper::rust::engine::multi_parent_casper::finalization_runner::{validate_commit, ALinPolicy};
 use casper::rust::finality::floor::Floor;
 use casper::rust::finality::floor_runner::snapshot_id;
+use casper::rust::metrics_constants::{
+    register_zero_series, CASPER_METRICS_SOURCE, COMMIT_LFB_ALIN_VIOLATIONS_METRIC,
+};
 use casper::rust::safety::clique_oracle::FtThreshold;
+use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{BlockMessage, Bond};
 use models::rust::validator::Validator;
@@ -218,20 +222,44 @@ async fn validate_commit_refuses_an_off_main_chain_candidate_under_halt_policy()
         //
         // Setting `derived_against` to the current lfb skips the state-
         // containment branch, isolating the chain-walk refusal.
-        let refusal = validate_commit(
-            &dag,
-            &store,
-            &lfb_floor,
-            sigma,
-            &at(&b2_fork),
-            thr,
-            ALinPolicy::Halt,
-        )
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let violations = || {
+            snapshotter
+                .snapshot()
+                .into_vec()
+                .into_iter()
+                .filter(|(key, _, _, _)| key.key().name() == COMMIT_LFB_ALIN_VIOLATIONS_METRIC)
+                .map(|(key, _, _, value)| {
+                    let labels: Vec<(String, String)> = key
+                        .key()
+                        .labels()
+                        .map(|label| (label.key().to_string(), label.value().to_string()))
+                        .collect();
+                    (labels, value)
+                })
+                .collect::<Vec<_>>()
+        };
+        let series = vec![("source".to_string(), CASPER_METRICS_SOURCE.to_string())];
+        let refusal = metrics::with_local_recorder(&recorder, || {
+            register_zero_series();
+            assert_eq!(violations(), vec![(series.clone(), DebugValue::Counter(0))]);
+            validate_commit(
+                &dag,
+                &store,
+                &lfb_floor,
+                sigma,
+                &at(&b2_fork),
+                thr,
+                ALinPolicy::Halt,
+            )
+        })
         .expect_err("the off-main-chain extension must be refused");
         assert!(
             matches!(refusal, CommitRefusal::ALinViolation(_)),
             "expected ALinViolation, got {refusal:?}",
         );
+        assert_eq!(violations(), vec![(series, DebugValue::Counter(1))]);
 
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
     })
