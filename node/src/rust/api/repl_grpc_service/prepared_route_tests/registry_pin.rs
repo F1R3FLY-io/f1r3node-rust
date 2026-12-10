@@ -2,9 +2,13 @@ use mettail_elab::canonical::RhoValue;
 use mettail_elab::module::CanonicalModuleDependency;
 use mettail_elab::registry::RegistryModuleRecord;
 use mettail_elab::resolve::ModuleRef;
+use mettail_rholang_codegen::ReflectedCodecBudget;
 use mettail_rholang_runtime::guard_discharge::LoweringOptions;
 use mettail_rholang_runtime::language_install::RegistrySnapshot;
 use mettail_rholang_runtime::rholang_ast::RholangPreparationPolicy;
+use mettail_rholang_runtime::semantic_wire::{
+    decode_projection_result_v3, decode_u64, DecodedProjectionResult,
+};
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::Expr;
 use proptest::collection::vec;
@@ -29,6 +33,12 @@ const LATE_URI: &str = "rho:lib:1.0.0:00:pin-late:1.0.0";
 const OLD_URI: &str = "rho:lib:1.0.0:00:pin-old:1.0.0";
 const BAD_URI: &str = "rho:lib:1.0.0:00:pin-bad:1.0.0";
 const MISSING_URI: &str = "rho:lib:1.0.0:00:pin-missing:1.0.0";
+const FLAG_URI: &str = "rho:lib:1.0.0:00:pin-flag:1.0.0";
+const REGEX_URI: &str = "rho:lib:1.0.0:00:regex-gslt:1.0.0";
+const REGEX_MODULE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../mettail-module-dev/mettail-rust/rholang-runtime/tests/fixtures/regex_gslt.rho"
+));
 
 const LATE_MODULE: &str = r#"Module PinLate { Theory Late() { Types { LateExpr; } Terms { LateLiteral . |- "late" : LateExpr; } } theory Late() }"#;
 const OLD_MODULE: &str = r#"Module PinOld { Theory Old() { Types { OldExpr; } Terms { OldLiteral . |- "old" : OldExpr; } } theory Old() }"#;
@@ -174,6 +184,93 @@ fn install_base_source() -> String {
     )
 }
 
+fn flag_module() -> String {
+    format!(
+        r#"(import "{BASE_URI}" as base Module PinFlag {{ Theory FlagTheory() {{ Types {{ noadmit Flag; noadmit Holder; }} Terms {{ On . |- "on" : Flag; Off . |- "off" : Flag; Box . flag: Flag |- "box" "(" flag ")" : Holder; Check . flag: Flag |- "check" "(" flag ")" : Flag; }} Rewrites {{ CheckOn : (Check (On)) ~> (On); CheckOff : (Check (Off)) ~> (Off); projection Identity : Flag <~> host::Bool {{ OnIdentity : (On) <~> true; OffIdentity : (Off) <~> false; }} projection Invert : Flag <~> host::Bool {{ OnInvert : (On) <~> false; OffInvert : (Off) <~> true; }} }} }} theory FlagTheory() theory base.Base() }})"#
+    )
+}
+
+fn publish_flag_source() -> String {
+    format!(
+        r#"new getRegistry(`rho:registry:1.0.0`) in {{
+  new registryReply, notify, baseDone, flagDone in {{
+    getRegistry!(*registryReply, *notify) |
+    for (@registry <- registryReply) {{
+      @registry!("insertVersion", "lib", "pin-base", "1.0.0", {base}, *baseDone) |
+      @registry!("insertVersion", "lib", "pin-flag", "1.0.0", {flag}, *flagDone) |
+      for (@base <- baseDone; @flag <- flagDone) {{ @"pin.flag.inserted"!([base, flag]) }}
+    }}
+  }}
+}}"#,
+        base = base_module("base"),
+        flag = flag_module(),
+    )
+}
+
+fn publish_regex_source() -> String {
+    format!(
+        r#"new getRegistry(`rho:registry:1.0.0`) in {{
+  new registryReply, notify, regexDone in {{
+    getRegistry!(*registryReply, *notify) |
+    for (@registry <- registryReply) {{
+      @registry!("insertVersion", "lib", "regex-gslt", "1.0.0", {REGEX_MODULE}, *regexDone) |
+      for (@regex <- regexDone) {{ @"pin.regex.inserted"!([regex]) }}
+    }}
+  }}
+}}"#
+    )
+}
+
+fn install_flag_source() -> String {
+    format!(
+        r#"new install(`rho:mettail:install`), parse(`rho:mettail:parse`),
+    project(`rho:mettail:flt:project`) in {{
+  new flagInstalled, handles, parsedBase, reversed in {{
+    install!({reference}, *flagInstalled) |
+    for (@installed <- flagInstalled) {{
+      @"pin.flag.module"!(installed.get("ok").get("module")) |
+      handles!(installed.get("ok").get("exports_by_name").get("FlagTheory")) |
+      parse!(["mettail-language-parse/1",
+        installed.get("ok").get("exports_by_name").get("Base"), "base", "BaseExpr", *parsedBase]) |
+      for (@result <- parsedBase) {{ @"pin.flag.base.parse"!(result.get("ok").get("status")) }}
+    }} |
+    for (h <- handles) {{
+      @"pin.flag.expected.box"!(h:Holder`box(on)`) |
+      project!([3, *h, "Identity", 0, h:Flag`on`, 1, [], "pin.flag.identity.on"]) |
+      project!([3, *h, "Invert", 0, h:Flag`on`, 1, [], "pin.flag.invert.on"]) |
+      project!([3, *h, "Identity", 1, true, 1, [], *reversed]) |
+      for (@[3, 0, [2, [[term, receipt]], [1, 0]], usage] <- reversed) {{
+        @"pin.flag.reversed.box"!(h:Holder`box(${{term:Flag}})`)
+      }}
+    }}
+  }}
+}}"#,
+        reference = registry_reference(FLAG_URI),
+    )
+}
+
+fn install_regex_source() -> String {
+    format!(
+        r#"new install(`rho:mettail:install`), observe(`rho:mettail:flt:observe-relation`) in {{
+  new regexInstalled, handles, nullable in {{
+    install!({reference}, *regexInstalled) |
+    for (@installed <- regexInstalled) {{
+      @"pin.regex.module"!(installed.get("ok").get("module")) |
+      handles!(installed.get("ok").get("exports_by_name").get("Regex"))
+    }} |
+    for (regex <- handles) {{
+      observe!([2, *regex, "Computation", "CheckBooleanTerminal", "TerminalVerdict",
+        regex:Computation`nullable(a?)`, [], *nullable])
+    }} |
+    for (@[2, 0, [[term, relationReceipt, terminalReceipts, projectionReceipts]], usage] <- nullable) {{
+      @"pin.regex.nullable"!(true)
+    }}
+  }}
+}}"#,
+        reference = registry_reference(REGEX_URI),
+    )
+}
+
 fn pinned_composition(pins: &[&str]) -> F1r3langComposition {
     F1r3langComposition::with_registry_pins(
         RegistryPins::from_uris(pins.iter().copied()).expect("the test pins are valid"),
@@ -273,6 +370,64 @@ fn pinned_record(registry: &PinnedVersionedRegistry, uri: &str) -> RegistryModul
     match registry.lookup_module(uri) {
         Ok(Some(record)) => record,
         other => panic!("`{uri}` must be pinned, got {other:?}"),
+    }
+}
+
+async fn publish_committed(
+    stores: &mut InMemoryStoreManager,
+    source: &str,
+    channel: &str,
+    count: usize,
+) {
+    let (service, _) = started(stores, &[]).await;
+    assert_clean(&public_eval(&service, source).await);
+    assert_eq!(boolean_lists(&public_values(&service, channel).await), [
+        vec![true; count]
+    ]);
+    service.runtime.lock().await.create_checkpoint().await;
+    drop(service);
+}
+
+fn export_schema<'a>(record: &'a RegistryModuleRecord, export: &str) -> Option<&'a str> {
+    match record.exports.get(export) {
+        Some(RhoValue::Map(fields)) => match fields.get("mettail") {
+            Some(RhoValue::String(schema)) => Some(schema.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn projected_boolean(values: &[Par]) -> bool {
+    let fields = match values {
+        [reply] => match expression(reply) {
+            ExprInstance::EListBody(list) => &list.ps,
+            other => panic!("expected a projection reply list, got {other:?}"),
+        },
+        _ => panic!("expected one projection reply, got {values:?}"),
+    };
+    let mut work = 0;
+    let mut cancel = || false;
+    let mut budget = ReflectedCodecBudget::new(&mut work, 1_000_000, 1_000_000, &mut cancel);
+    match fields.as_slice() {
+        [abi, status, result, _usage] => {
+            assert_eq!(decode_u64(abi, &mut budget), Ok(3));
+            assert_eq!(decode_u64(status, &mut budget), Ok(0));
+            let DecodedProjectionResult::Selected {
+                results,
+                selected_index,
+            } = decode_projection_result_v3(result, &mut budget)
+                .expect("complete public projection result")
+            else {
+                panic!("expected the selected projection family");
+            };
+            assert_eq!(selected_index, Some(0));
+            match results.as_slice() {
+                [selected] => boolean(selected.term),
+                other => panic!("expected one selected projection, got {}", other.len()),
+            }
+        }
+        other => panic!("expected a four-field projection reply, got {other:?}"),
     }
 }
 
@@ -626,4 +781,87 @@ fn startup_pin_is_constant_under_later_registry_operations() {
             Ok(())
         })
         .expect("startup pins stay constant under later registry operations");
+}
+
+#[tokio::test]
+async fn published_language4_module_pins_at_restart_and_installs_by_uri() {
+    let mut stores = InMemoryStoreManager::new();
+    publish_committed(&mut stores, &publish_flag_source(), "pin.flag.inserted", 2).await;
+    let (service, registry) = started(&mut stores, &[FLAG_URI, BASE_URI]).await;
+    let base = pinned_record(&registry, BASE_URI);
+    let flag = pinned_record(&registry, FLAG_URI);
+    assert_eq!(flag.dependencies, [CanonicalModuleDependency {
+        reference: ModuleRef::Registry(BASE_URI.to_owned()),
+        commitment: base
+            .content_commitment()
+            .expect("the pinned BASE record has a content commitment"),
+    }]);
+    assert_eq!(export_schema(&flag, "FlagTheory"), Some("language/4"));
+    assert_clean(&public_eval(&service, &install_flag_source()).await);
+    assert_eq!(
+        strings(&public_values(&service, "pin.flag.module").await),
+        ["PinFlag"]
+    );
+    assert_eq!(
+        strings(&public_values(&service, "pin.flag.base.parse").await),
+        ["accepted"]
+    );
+    for (channel, expected) in [
+        ("pin.flag.identity.on", true),
+        ("pin.flag.invert.on", false),
+    ] {
+        assert_eq!(
+            projected_boolean(&public_values(&service, channel).await),
+            expected,
+            "{channel}"
+        );
+    }
+    let reversed = public_values(&service, "pin.flag.reversed.box").await;
+    assert_eq!(reversed.len(), 1);
+    assert_eq!(
+        reversed,
+        public_values(&service, "pin.flag.expected.box").await
+    );
+    let flag_payload = flag
+        .signed_payload()
+        .expect("the pinned projected record has a signed payload");
+    let base_payload = base
+        .signed_payload()
+        .expect("the pinned BASE record has a signed payload");
+    assert_eq!(
+        registry.verify_module_trust(FLAG_URI, &flag_payload, &flag.signatures),
+        Ok(())
+    );
+    match registry.verify_module_trust(FLAG_URI, &base_payload, &base.signatures) {
+        Err(message) => assert!(
+            message.contains("differs from its startup pin"),
+            "{message}"
+        ),
+        Ok(()) => panic!("the BASE payload must not verify as the projected module"),
+    }
+}
+
+#[tokio::test]
+async fn published_regex_module_pins_at_restart_and_installs_by_uri() {
+    let mut stores = InMemoryStoreManager::new();
+    publish_committed(
+        &mut stores,
+        &publish_regex_source(),
+        "pin.regex.inserted",
+        1,
+    )
+    .await;
+    let (service, registry) = started(&mut stores, &[REGEX_URI]).await;
+    let regex = pinned_record(&registry, REGEX_URI);
+    assert!(regex.dependencies.is_empty(), "{:?}", regex.dependencies);
+    assert_eq!(export_schema(&regex, "Regex"), Some("language/4"));
+    assert_clean(&public_eval(&service, &install_regex_source()).await);
+    assert_eq!(
+        strings(&public_values(&service, "pin.regex.module").await),
+        ["RegexGSLT"]
+    );
+    assert_eq!(
+        booleans(&public_values(&service, "pin.regex.nullable").await),
+        [true]
+    );
 }

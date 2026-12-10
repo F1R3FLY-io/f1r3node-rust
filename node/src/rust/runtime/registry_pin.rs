@@ -541,7 +541,7 @@ fn admit(
             pinned,
             entry: Some((uri, &candidate)),
         });
-        Program::load(&ModuleRef::Registry(uri.to_owned()), &resolver)
+        Program::check_registry_closure(&ModuleRef::Registry(uri.to_owned()), &resolver)
             .map_err(|error| not_installable(error.to_string()))?;
     }
     Ok(candidate)
@@ -628,6 +628,7 @@ mod tests {
     const IMPORTER: &str = "rho:lib:1.0.0:00:importer:1.0.0";
     const UNCONFIGURED: &str = "rho:lib:1.0.0:00:unconfigured:1.0.0";
     const PROJECTION: &str = "rho:lib:1.0.0:00:projection-probe:1.0.0";
+    const PROJECTION_PAIR: &str = "rho:lib:1.0.0:00:projection-pair:1.0.0";
 
     const BASE_SOURCE: &str = r#"Module PinBase {
         Theory Base() { Types { BaseExpr; } Terms { BaseLiteral . |- "base" : BaseExpr; } }
@@ -665,6 +666,29 @@ mod tests {
             }
         }
         theory FlagTheory()
+    }"#;
+
+    const PROJECTION_PAIR_SOURCE: &str = r#"import "rho:lib:1.0.0:00:pin-base:1.0.0" as base
+    Module ProjectionPair {
+        Theory FlagTheory() {
+            Types { noadmit Flag; noadmit Holder; }
+            Terms {
+                On . |- "on" : Flag;
+                Off . |- "off" : Flag;
+                Box . flag: Flag |- "box" "(" flag ")" : Holder;
+                Check . flag: Flag |- "check" "(" flag ")" : Flag;
+            }
+            Rewrites {
+                CheckOn : (Check (On)) ~> (On);
+                CheckOff : (Check (Off)) ~> (Off);
+                projection Identity : Flag <~> host::Bool {
+                    OnIdentity : (On) <~> true;
+                    OffIdentity : (Off) <~> false;
+                }
+            }
+        }
+        theory FlagTheory()
+        theory base.Base()
     }"#;
 
     fn install_service() -> LanguageInstallService {
@@ -718,6 +742,16 @@ mod tests {
             service,
         )
         .expect("BASE and PAIR pin")
+    }
+
+    fn export_schema<'a>(pin: &'a PinnedModule, export: &str) -> Option<&'a str> {
+        match pin.record.exports.get(export) {
+            Some(RhoValue::Map(fields)) => match fields.get("mettail") {
+                Some(RhoValue::String(schema)) => Some(schema.as_str()),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     #[test]
@@ -1001,19 +1035,108 @@ mod tests {
     }
 
     #[test]
-    fn pin_values_refuses_language4_exports_until_registry_projections_exist() {
+    fn pin_values_admits_language4_exports_for_install_by_uri() {
         let service = install_service();
-        match pin_values(
+        let single = pin_values(
             &pin_list(&[PROJECTION]),
             vec![ddl_value(PROJECTION_SOURCE)],
             &service,
+        )
+        .expect("a module with a projection export pins");
+        assert_eq!(
+            export_schema(&single[PROJECTION], "FlagTheory"),
+            Some("language/4")
+        );
+        let paired = pin_values(
+            &pin_list(&[PROJECTION_PAIR, BASE]),
+            vec![ddl_value(PROJECTION_PAIR_SOURCE), ddl_value(BASE_SOURCE)],
+            &service,
+        )
+        .expect("a projected module that imports BASE pins");
+        let base = &paired[BASE];
+        let projected = &paired[PROJECTION_PAIR];
+        assert_eq!(projected.record.dependencies, vec![
+            CanonicalModuleDependency {
+                reference: ModuleRef::Registry(BASE.to_owned()),
+                commitment: base.content_commitment,
+            }
+        ]);
+        assert_eq!(module_name(&projected.record), "ProjectionPair");
+        assert_eq!(projected.record.exports.keys().collect::<Vec<_>>(), [
+            "Base",
+            "FlagTheory"
+        ]);
+        assert_eq!(export_schema(projected, "FlagTheory"), Some("language/4"));
+        let record = projected
+            .record
+            .to_rho_value()
+            .expect("the projected record encodes");
+        let again = pin_values(
+            &pin_list(&[BASE, PROJECTION_PAIR]),
+            vec![ddl_value(BASE_SOURCE), record],
+            &service,
+        )
+        .expect("the published projected record map pins");
+        assert_eq!(again[PROJECTION_PAIR], *projected);
+    }
+
+    #[test]
+    fn pin_values_keeps_refusal_controls_for_language4_modules() {
+        let service = install_service();
+        let pinned = pin_values(
+            &pin_list(&[BASE, PROJECTION_PAIR]),
+            vec![ddl_value(BASE_SOURCE), ddl_value(PROJECTION_PAIR_SOURCE)],
+            &service,
+        )
+        .expect("BASE and the projected module pin");
+        let mut canonical =
+            CanonicalModuleValue::from_rho_value(&pinned[PROJECTION_PAIR].record.module)
+                .expect("the projected module carries a canonical module");
+        match canonical.dependencies.as_mut_slice() {
+            [dependency] => dependency.commitment = [0; 32],
+            other => panic!("the projected module depends on BASE only, got {other:?}"),
+        }
+        let stale = RegistryModuleRecord::new(String::new(), canonical, RhoValue::Nil)
+            .to_rho_value()
+            .expect("the stale record encodes");
+        match pin_values(
+            &pin_list(&[BASE, PROJECTION_PAIR]),
+            vec![ddl_value(BASE_SOURCE), stale],
+            &service,
         ) {
             Err(RegistryPinError::NotInstallable { uri, message }) => {
-                assert_eq!(uri, PROJECTION);
-                assert!(message.contains("cannot lower"), "{message}");
+                assert_eq!(uri, PROJECTION_PAIR);
+                assert!(message.contains("content commitment mismatch"), "{message}");
             }
-            other => panic!("a language/4 export must refuse at startup, got {other:?}"),
+            other => panic!("a stale dependency commitment must refuse, got {other:?}"),
         }
+        let registry = PinnedVersionedRegistry::new(
+            RegistryPins::from_uris([BASE, PROJECTION_PAIR]).expect("two valid pins"),
+        );
+        registry
+            .set(pinned.clone())
+            .expect("the first set fills the registry");
+        let base = &pinned[BASE];
+        let projected = &pinned[PROJECTION_PAIR];
+        assert_eq!(
+            registry.verify_module_trust(
+                PROJECTION_PAIR,
+                &projected.signed_payload,
+                &projected.record.signatures
+            ),
+            Ok(())
+        );
+        let differs = registry
+            .verify_module_trust(
+                PROJECTION_PAIR,
+                &base.signed_payload,
+                &base.record.signatures,
+            )
+            .expect_err("BASE's payload is not the pin of the projected module");
+        assert!(
+            differs.contains("differs from its startup pin"),
+            "{differs}"
+        );
     }
 
     #[test]

@@ -340,7 +340,9 @@ and before the REPL service exists. The fill has these steps:
 6. Startup orders the pins by their imports. The order of the entries in the
    setting does not change the result.
 7. For each record, startup runs the Registry graph check of install by URI.
-   This check installs no language.
+   The check follows each dependency edge of the record. It checks the trust
+   and the exact content commitment of each record, the resource limits, and
+   the absence of cycles. The check lowers no export and installs no language.
 8. Startup logs the URI, the module name, the export names, and the content
    commitment of each pin.
 
@@ -367,7 +369,7 @@ gives each refusal and its error text.
    │
    ▼
  Registry graph check of each record ──── refusal ────► refuse startup
-   │
+   │ trust, exact commitments, limits and cycles, with no export lowered
    ▼
  one immutable snapshot for the life of the process
    │
@@ -392,6 +394,12 @@ table below also names the URI of the refused pin.
 | An import cycle, a self-import, or an import of a module in a cycle | `contain an import cycle or depend on one` |
 | A DDL `Module` that does not elaborate | `does not elaborate` |
 | A failed Registry graph check, such as a stale dependency commitment | `cannot install by URI` |
+
+Startup does not lower the exports of a record map. The installer lowers them
+when `install!` runs. An export that does not lower refuses there with the
+error code `InvalidCanonicalLanguage`, and no export of the module becomes
+visible. A DDL `Module` pin is different: its elaboration at startup lowers
+each export, so a failure refuses startup with `does not elaborate`.
 
 ### Snapshot rules
 
@@ -420,13 +428,58 @@ If a request deprecates a pinned version, the next start refuses that pin with
 `is not published`. This refusal is intentional. Approve the version again, or
 remove the pin, before the restart.
 
+### Modules with projection exports
+
+A *projection* relates the terms of one category of a guest language to the
+values of one host category, for example `Flag <~> host::Bool`. A language
+with at least one projection has the canonical schema `language/4`. A Registry
+module can export such a language. That module pins at startup and installs by
+URI as any other module does.
+
+The Registry graph check lowers no export. The installer lowers each export of
+the module when `install!` runs. It binds each `language/4` export to the
+compiled Rholang host profile, as it does for an inline module. If the host
+profile is not available, `install!` refuses with `HostProfileUnavailable`.
+Then no export of the module becomes visible.
+
+The diagram shows install by URI of a pinned module `U` that exports a
+`language/4` language. Each arrow to the right is a refusal with its error
+code. The diagram leaves out the refusal of a malformed reference value.
+
+```text
+ install!({"mettail": "mettail-registry-module-ref/1", "uri": U}, *reply)
+   │
+   ▼
+ snapshot lookup of U ──── miss ────► RegistryModuleNotFound
+   │
+   ▼
+ trust check of U against its pin ──── refusal ────► RegistryTrustFailure
+   │
+   ▼
+ Registry graph check of U and its dependencies ──── refusal ────► InvalidSurfaceDdl
+   │ trust, exact commitments, limits and cycles, with no export lowered
+   ▼
+ installer: lower each export of U
+   │   language/2 or language/3 ────► LanguageCoreV1
+   │   language/4 ────► projected core, bound to the compiled host profile
+   │   no host profile ────► HostProfileUnavailable
+   │   an export that does not lower ────► InvalidCanonicalLanguage
+   ▼
+ one atomic batch: each export of U becomes visible, or none does
+```
+
+The Regex application module has three projections: `GuestBoolean`,
+`CompletedBoolean` and `TerminalVerdict`. A public-route test publishes this
+module, pins it at a restart, and installs it by URI. The test then observes
+`nullable(a?)` through the `TerminalVerdict` projection.
+
 ### Limits
 
-- A Registry module with a `language/4` export, that is, a projection, cannot
-  install by URI. The Registry graph check cannot lower projections yet.
-  Startup refuses such a pin with `cannot install by URI`. The Regex
-  application has projections, so it cannot use a pin until MeTTaIL removes
-  this limit.
+- A module cannot import a Registry module that has a `language/4` export.
+  Elaboration lowers each imported export to `LanguageCoreV1`, and
+  `LanguageCoreV1` has no projections. Thus a DDL `Module` pin with such an
+  import refuses startup with `does not elaborate`. An inline import refuses
+  with `InvalidSurfaceDdl`. Install the projected module itself by URI.
 - Startup time increases with the number of pins. The fill makes one
   evaluation for all pins, and one elaboration and one graph check for each
   pin.
@@ -441,13 +494,14 @@ publication. Casper signer checks do not apply to the REPL.
 
 The owner ruling for the pins (Q1-REVISIT, 2026-12-09) asks for a regression
 property and no new Rocq model. The pins reuse these checked models of the
-node:
+node and of MeTTaIL:
 
 | Model and theorem | What it gives the pins |
 | --- | --- |
 | `formal/rocq/cost_accounted_rho/theories/LanguageProviderLifecycle.v`, `endpoint_configuration_exact` | Each endpoint of one provider owner uses the snapshot of that owner. The fill sets that snapshot once, so each `install!` call reads the same pinned view. |
 | `formal/rocq/cost_accounted_rho/theories/EvalRegistryStartup.v`, `installed_registry_is_reused` and `installed_never_rebootstraps` | The step before the fill installs the versioned registry once and then reuses it at each start. |
 | `formal/rocq/cost_accounted_rho/theories/PreparedProgramAdmission.v`, the wrapper laws at lines 469-503 | The REPL request wrapper still restores the RSpace after an error. The commit after a successful request does not change the abstract space of the model. |
+| MeTTaIL `formal/rocq/runtime_grammar/theories/RegistryModuleClosure.v`, `closure_admitted` with its theorems, and `commit_batch` with `rejected_batch_publishes_no_prefix` and `prepared_batch_publishes_exactly_all_exports` | The Registry graph check is this closure, at install by URI and in the startup dry run. The closure checks trust, exact commitments, Registry-only edges, resource limits, and cycles. It has no export lowering. The installer then prepares every export and publishes all of them or none. The publication law is generic in the export, so it also covers `language/4` exports. |
 
 The regression property is
 `startup_pin_is_constant_under_later_registry_operations` in
@@ -463,8 +517,12 @@ the fill program, the payload forms, the import order, the graph check, and the
 snapshot rules. The public-route tests in
 `node/src/rust/api/repl_grpc_service/prepared_route_tests/registry_pin.rs`
 publish modules through the actual `Repl::eval` service, restart the node, and
-install the pinned modules by URI. A property test applies random later
-Registry operations and checks that the snapshot stays constant.
+install the pinned modules by URI. Two of these tests use modules with
+`language/4` exports: a module with two Boolean projections, and the Regex
+application module. A property test applies random later Registry operations
+and checks that the snapshot stays constant. In MeTTaIL, the property
+`registry_closure_matches_the_full_load_on_lowerable_graphs` checks that the
+graph check keeps each refusal of the full Registry walk.
 
 ```sh
 cargo +nightly-2026-09-03 test --locked -p node \
