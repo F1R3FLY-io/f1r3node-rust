@@ -302,6 +302,37 @@ and before the REPL service exists. The fill has these steps:
 8. Startup logs the URI, the module name, the export names, and the content
    commitment of each pin.
 
+The diagram shows the order of the startup steps. A refusal at any step stops
+the node before the REPL service exists. The section [Refusals](#refusals)
+gives each refusal and its error text.
+
+```text
+ F1r3langComposition::from_environment
+   │ read F1R3LANG_REGISTRY_PINS ──── refusal ────► refuse startup
+   ▼
+ ensure_eval_registry
+   │ install or reuse the versioned eval registry
+   ▼
+ fill_registry_pins
+   │ evaluate the fill program under a soft checkpoint
+   │ (one lookupVersion call for each pinned URI)
+   │ read the replies, then restore the soft checkpoint
+   ▼
+ decode each reply ──── refusal ────► refuse startup
+   │ record map, or Module value elaborated under its URI
+   ▼
+ order the pins by their imports ──── refusal ────► refuse startup
+   │
+   ▼
+ Registry graph check of each record ──── refusal ────► refuse startup
+   │
+   ▼
+ one immutable snapshot for the life of the process
+   │
+   ▼
+ the REPL service starts, and install! resolves Registry modules only here
+```
+
 ### Refusals
 
 A refused fill stops the node before the REPL service exists. The node logs
@@ -363,6 +394,25 @@ pins. Every REPL client publishes with the same placeholder key `00`. The
 registry keeps the first publication of a version and refuses a second one.
 Thus any REPL client can supply the content of a pinned URI before its first
 publication. Casper signer checks do not apply to the REPL.
+
+### Formal basis
+
+The owner ruling for the pins (Q1-REVISIT, 2026-12-09) asks for a regression
+property and no new Rocq model. The pins reuse these checked models of the
+node:
+
+| Model and theorem | What it gives the pins |
+| --- | --- |
+| `formal/rocq/cost_accounted_rho/theories/LanguageProviderLifecycle.v`, `endpoint_configuration_exact` | Each endpoint of one provider owner uses the snapshot of that owner. The fill sets that snapshot once, so each `install!` call reads the same pinned view. |
+| `formal/rocq/cost_accounted_rho/theories/EvalRegistryStartup.v`, `installed_registry_is_reused` and `installed_never_rebootstraps` | The step before the fill installs the versioned registry once and then reuses it at each start. |
+| `formal/rocq/cost_accounted_rho/theories/PreparedProgramAdmission.v`, the wrapper laws at lines 469-503 | The REPL request wrapper still restores the RSpace after an error. The commit after a successful request does not change the abstract space of the model. |
+
+The regression property is
+`startup_pin_is_constant_under_later_registry_operations` in
+`node/src/rust/api/repl_grpc_service/prepared_route_tests/registry_pin.rs`.
+It applies random later Registry operations and checks that the snapshot stays
+constant. The test `registry_pin_fill_leaves_the_eval_rspace_unchanged` checks
+that the fill restores its soft checkpoint.
 
 ### Focused checks
 
