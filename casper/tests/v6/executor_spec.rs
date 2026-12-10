@@ -208,7 +208,7 @@ async fn each_envelope_records_its_time_and_seal_attribution_in_play_and_replay(
     let recorder = metrics_util::debugging::DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
     let _guard = metrics::set_default_local_recorder(&recorder);
-    with_runtime_manager(|runtime_manager, _, genesis| async move {
+    let block = with_runtime_manager(|runtime_manager, _, genesis| async move {
         let executor = EnvelopeExecutor::new(Arc::new(runtime_manager), 2);
         let pre_root = genesis.body.state.post_state_hash.clone();
         let envelopes = vec![
@@ -223,7 +223,7 @@ async fn each_envelope_records_its_time_and_seal_attribution_in_play_and_replay(
             .execute(&pre_root, envelopes, block_data())
             .await
             .expect("the block executes");
-        executor
+        let replayed = executor
             .replay(
                 &pre_root,
                 executed.processed.clone(),
@@ -232,6 +232,7 @@ async fn each_envelope_records_its_time_and_seal_attribution_in_play_and_replay(
             )
             .await
             .expect("the block replays");
+        replayed.timings
     })
     .await
     .unwrap();
@@ -265,4 +266,13 @@ async fn each_envelope_records_its_time_and_seal_attribution_in_play_and_replay(
             "{phase}: attribution {attribution:?} is part of the envelope time {times:?}"
         );
     }
+    let replay_spans: f64 = histogram(&samples, "accounting.seal-attribution.spans", "replay")
+        .iter()
+        .sum();
+    let replay_attribution: f64 = histogram(&samples, "accounting.seal-attribution.time", "replay")
+        .iter()
+        .sum();
+    assert_eq!(block.seal_spans as f64, replay_spans);
+    assert!((block.seal_attribution.as_secs_f64() - replay_attribution).abs() < 1e-6);
+    assert!(block.envelope_time >= block.seal_attribution);
 }

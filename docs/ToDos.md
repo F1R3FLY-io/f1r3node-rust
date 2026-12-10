@@ -5305,9 +5305,11 @@ tasks:
       - "The slope verdict for each provider is posted on issue #1213."
   - id: TASK-032-6
     title: "Add the envelope and seal-attribution series for the seal-interning soak"
-    status: in_progress
+    status: complete
     claimed_by: claude-session-d376e13c
     claimed_at: 2026-12-10T21:00:00Z
+    completed_at: 2026-12-10
+    commit: c57a3feb51
     branch: ca/feature-throughput-scaling-suite
     pr_base_branch: ca/perf-seal-interning
     pull_request: 1327
@@ -5318,10 +5320,17 @@ tasks:
     acceptance:
       - "Each play and replay envelope records v6.envelope.time, accounting.seal-attribution.time, and accounting.seal-attribution.spans with a phase label."
       - "A test plays and replays a block with a COMM and checks the samples."
+      - "Each block replay writes one 'replayed block envelopes' log line with the block sums (added with TASK-032-7)."
   - id: TASK-032-7
     title: "Add the same-protocol seal-interning mode to the replay-pressure profile"
-    status: pending
-    blocked_by: [TASK-032-6]
+    status: in_progress
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-10T22:00:00Z
+    branch: ca/feature-throughput-scaling-suite
+    pull_request: 1327
+    notes:
+      - "2026-12-10: the mode, 10 new fixture tests (34 in total), the claim text, and the check script are done. check-replay-pressure.sh passes."
+      - "Remaining: a new review package for CLAIM-CASPER-SOAK-009 and a new maintainer acceptance."
     acceptance:
       - "The mode checks the revert, the cross-build observer, coverage, and the gain verdict of the design."
       - "The replay-pressure claim gets the new statements, and its CbC evidence is verified and accepted again."
@@ -5336,6 +5345,7 @@ tasks:
     blocked_by: [TASK-032-6, TASK-032-7, TASK-032-8]
     notes:
       - "The baseline is the candidate head with 9482dc11c7, e5e178df76, and c1f93b1f3a reverted. The revert conflicts in dispatch.rs, reduce.rs, and seal.rs must keep the four timer regions."
+      - "The adapter must write the overlay for the baseline in the seal-interning mode, start the readonly node with the other binary, and make replay_block observations from the 'replayed block envelopes' log lines in the measured window."
 ```
 
 **Context:** Issue #24 closes when this profile shows that the Protocol 7 A-LIN path scales as O(n) and the regular-train merge scales as O(n²). The design records the decisions of 2026-11-29 and 2026-12-01.

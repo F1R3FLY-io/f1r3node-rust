@@ -89,6 +89,9 @@ pub struct PhaseTimings {
     pub run_checkpoint: std::time::Duration,
     pub merge: std::time::Duration,
     pub settlement: std::time::Duration,
+    pub envelope_time: std::time::Duration,
+    pub seal_attribution: std::time::Duration,
+    pub seal_spans: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -710,8 +713,10 @@ impl EnvelopeExecutor {
             .map_err(|e| invalid(format!("the recorded gate does not replay: {e}")))?;
         let purses = Arc::new(BlockPurses::new(Box::new(reader), gate.table.clone()));
         let runs_admitted = admitted_runs(&gate);
+        let sums = Arc::new(EnvelopeSums::default());
         let effects: Vec<EnvelopeEffect> = stream::iter(recorded.into_iter().enumerate())
             .map(|(i, processed)| {
+                let sums = Arc::clone(&sums);
                 let gate = &gate;
                 let inputs = &inputs;
                 let block_data = block_data.clone();
@@ -739,7 +744,7 @@ impl EnvelopeExecutor {
                                 committed,
                             )
                             .await;
-                        record_envelope(&meter, started.elapsed());
+                        sums.add(record_envelope(&meter, started.elapsed()));
                         effect
                     })
                     .await
@@ -749,15 +754,8 @@ impl EnvelopeExecutor {
             .buffered(self.workers)
             .try_collect()
             .await?;
-        self.finish(
-            pre_root,
-            inputs,
-            gate,
-            effects,
-            &block_data,
-            PhaseTimings::default(),
-        )
-        .await
+        self.finish(pre_root, inputs, gate, effects, &block_data, sums.timings())
+            .await
     }
 }
 
@@ -1279,6 +1277,15 @@ impl ExecutionBackend for BlockExecutor {
                 prior,
             )
             .await?;
+        tracing::info!(
+            target: "f1r3fly.v6",
+            block = %hex::encode(&block.block_hash),
+            deploys = block.body.deploys.len(),
+            envelope_ns = replayed.timings.envelope_time.as_nanos() as u64,
+            seal_attribution_ns = replayed.timings.seal_attribution.as_nanos() as u64,
+            seal_spans = replayed.timings.seal_spans,
+            "replayed block envelopes"
+        );
         if entries(&replayed) != record.entries() {
             return Err(mismatch("envelope outcomes or counts"));
         }
@@ -1325,7 +1332,37 @@ impl ExecutionBackend for BlockExecutor {
     }
 }
 
-fn record_envelope(meter: &MembraneMeter, elapsed: std::time::Duration) {
+#[derive(Default)]
+struct EnvelopeSums {
+    envelope_ns: std::sync::atomic::AtomicU64,
+    attribution_ns: std::sync::atomic::AtomicU64,
+    spans: std::sync::atomic::AtomicU64,
+}
+
+impl EnvelopeSums {
+    fn add(&self, (elapsed, attribution, spans): (std::time::Duration, std::time::Duration, u64)) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let ns = |d: std::time::Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
+        self.envelope_ns.fetch_add(ns(elapsed), Relaxed);
+        self.attribution_ns.fetch_add(ns(attribution), Relaxed);
+        self.spans.fetch_add(spans, Relaxed);
+    }
+
+    fn timings(&self) -> PhaseTimings {
+        use std::sync::atomic::Ordering::Relaxed;
+        PhaseTimings {
+            envelope_time: std::time::Duration::from_nanos(self.envelope_ns.load(Relaxed)),
+            seal_attribution: std::time::Duration::from_nanos(self.attribution_ns.load(Relaxed)),
+            seal_spans: self.spans.load(Relaxed),
+            ..PhaseTimings::default()
+        }
+    }
+}
+
+fn record_envelope(
+    meter: &MembraneMeter,
+    elapsed: std::time::Duration,
+) -> (std::time::Duration, std::time::Duration, u64) {
     use crate::rust::metrics_constants::{
         CASPER_METRICS_SOURCE, SEAL_ATTRIBUTION_SPANS_METRIC, SEAL_ATTRIBUTION_TIME_METRIC,
         V6_ENVELOPE_TIME_METRIC,
@@ -1338,6 +1375,7 @@ fn record_envelope(meter: &MembraneMeter, elapsed: std::time::Duration) {
         .record(attribution.as_secs_f64());
     metrics::histogram!(SEAL_ATTRIBUTION_SPANS_METRIC, "source" => CASPER_METRICS_SOURCE, "phase" => phase)
         .record(spans as f64);
+    (elapsed, attribution, spans)
 }
 
 #[cfg(test)]

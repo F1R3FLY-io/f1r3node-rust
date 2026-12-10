@@ -146,6 +146,11 @@ Each timed region adds two clock reads. The span count lets a reviewer estimate 
 The collector reads the histogram sums at the start and the end of the measured window.
 It does not use samples from the warmup or the drain.
 
+The bootstrap needs a value for each block.
+After each block replay, the node writes one `replayed block envelopes` log line with the target `f1r3fly.v6`.
+The line gives the block hash, the deploy count, and the sums of the envelope time, the seal-attribution time, and the span count.
+The adapter makes one `replay_block` observation from each line in the measured window.
+
 A missing series is unknown.
 It never becomes zero time or a passing value.
 This follows `MissingIsUnknown` in the [harness claim](../claims/casper-soak-harness.md).
@@ -240,3 +245,4 @@ Ratified 2026-12-10 by jeffrey-l-turner, in the implementation session for PR #1
 1. **Protocol 7 series.** Protocol 7 replay runs each deploy through the envelope executor. It does not record `block.replay.phase.user-deploys.time` or `block.replay.phase.user-deploys.work`. The replay time per deploy therefore uses the new `v6.envelope.time` series with `phase="replay"`.
 2. **Timer regions.** The maintainer selected the four regions of [Observations](#observations) on 2026-12-10. The regions exist in both roles. The performance commits move work between them, so the timer adds all four.
 3. **Span count.** The node also records the number of timed regions in each envelope, so that a reviewer can estimate the cost of the timer.
+4. **Block values.** The node writes one log line for each replayed block, so that the bootstrap can resample whole blocks.
