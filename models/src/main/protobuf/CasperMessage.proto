@@ -545,7 +545,20 @@ message StatementProto {
   oneof statement {
     CommitteeHandoffProto committeeHandoff     = 1;
     RecoveryCommitmentProto recoveryCommitment = 2;
+    RecoveryProto recovery                     = 3;
   }
+}
+
+// A recovering validator's first block after a restore: it continues above
+// `recoveredTo`, the highest block of it its committers held. Valid only on
+// a quorum of their commitments, weighed as finality weighs stake.
+message RecoveryProto {
+  bytes recoveryId               = 1;
+  // Empty when no committer held a block of the validator.
+  bytes recoveredTo              = 2;
+  // Committee members no committer had heard from, one proof per committer
+  // in the order of the block's justifications that carry a commitment.
+  repeated UnheardProto unheard  = 3;
 }
 
 // A committer's promise to a validator recovering its sequence after a

@@ -215,7 +215,7 @@ fn commitments(block: &BlockMessage) -> Vec<(Bytes, Bytes, i32)> {
                 latest_seq,
                 ..
             } => Some((target.clone(), latest_hash.clone(), *latest_seq)),
-            Statement::CommitteeHandoff { .. } => None,
+            Statement::CommitteeHandoff { .. } | Statement::Recovery { .. } => None,
         })
         .collect()
 }
@@ -358,6 +358,284 @@ async fn a_promise_held_only_as_settled_history_still_binds() {
         settled.add_block(dropped).await.expect("process"),
         Either::Left(BlockError::Invalid(InvalidBlock::InvalidStatement)),
         "the promise binds on a node holding it only as settled history"
+    );
+}
+
+/// The recovery block of the record-lost restore and its sequence number.
+fn recovery_of(block: &BlockMessage) -> Option<Bytes> {
+    use models::rust::casper::protocol::casper_message::Statement;
+    block
+        .body
+        .statements
+        .iter()
+        .find_map(|statement| match statement {
+            Statement::Recovery { recovered_to, .. } => Some(recovered_to.clone()),
+            _ => None,
+        })
+}
+
+/// A validator restored without its latest block or its signing record,
+/// once a quorum of its peers has committed to the last block of it they
+/// hold, signs its recovery above that block: the sequence number after it,
+/// never one it used. Every peer accepts it, and the committers stop
+/// restating their promise and cite the recovery. Before the quorum, the
+/// validator waits; a recovery naming another block is invalid.
+#[tokio::test]
+async fn a_validator_restored_without_its_record_recovers_above_its_lost_block() {
+    use casper::rust::block_status::{BlockError, InvalidBlock};
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::recovery::sign_intent;
+    use models::rust::casper::protocol::casper_message::{RecoveryState, Statement};
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (mut nodes, mut restored, lost) = restored_after_losing_the_latest_block(&record).await;
+    let chain = nodes[1].genesis.block_hash.clone();
+    let state = RecoveryState {
+        recovery_id: vec![7; 32].into(),
+        anchor_hash: chain.clone(),
+    };
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    let recovering = nodes[VALIDATOR]
+        .validator_id_opt
+        .clone()
+        .expect("validator");
+    let intent = sign_intent(&recovering, &state, &chain);
+    let lost_record = directory.path().join("record-of-a-new-volume");
+
+    admit(&mut restored, &lost).await;
+    for peer in 1..4 {
+        assert!(nodes[peer]
+            .casper
+            .note_recovery_intent(intent.clone())
+            .expect("intent"));
+        let committing = nodes[peer].create_block_unsafe(&[]).await.expect("block");
+        for node in nodes.iter_mut().skip(1) {
+            admit(node, &committing).await;
+        }
+        admit(&mut restored, &committing).await;
+        if peer == 1 {
+            assert_eq!(
+                propose(&restored, &lost_record)
+                    .await
+                    .propose_result
+                    .not_ready_reason(),
+                Some(NotReadyReason::Recovering),
+                "one committer is no quorum"
+            );
+        }
+    }
+
+    let recovery = propose(&restored, &lost_record)
+        .await
+        .block_message_opt
+        .expect("the restored validator signs its recovery once a quorum committed");
+    assert_eq!(recovery.seq_num, lost.seq_num + 1);
+    assert_eq!(recovery_of(&recovery), Some(lost.block_hash.clone()));
+
+    let mut misdirected = recovery.clone();
+    for statement in misdirected.body.statements.iter_mut() {
+        if let Statement::Recovery { recovered_to, .. } = statement {
+            *recovered_to = Bytes::new();
+        }
+    }
+    let misdirected = recovering.sign_block(&misdirected);
+    assert_eq!(
+        nodes[2].add_block(misdirected).await.expect("process"),
+        Either::Left(BlockError::Invalid(InvalidBlock::InvalidStatement)),
+        "a recovery naming another block than the highest committed is invalid"
+    );
+
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+    }
+    let after = nodes[1].create_block_unsafe(&[]).await.expect("block");
+    assert_eq!(
+        commitments(&after),
+        vec![],
+        "the kept promise is not restated"
+    );
+    assert!(after
+        .justifications
+        .iter()
+        .any(|j| j.validator == lost.sender && j.latest_block_hash == recovery.block_hash));
+    for node in nodes.iter_mut().skip(2) {
+        admit(node, &after).await;
+    }
+}
+
+/// A block of `identity` building on `parent`, carrying `statements`, held
+/// by `node` as settled history.
+fn settled_block_of(
+    node: &TestNode,
+    identity: &casper::rust::validator_identity::ValidatorIdentity,
+    parent: &BlockMessage,
+    justifications: Vec<models::rust::casper::protocol::casper_message::Justification>,
+    statements: Vec<models::rust::casper::protocol::casper_message::Statement>,
+    seq_num: i32,
+) -> BlockMessage {
+    use block_storage::rust::dag::block_dag_key_value_storage::InsertMode;
+    use models::rust::block_implicits::get_random_block_default;
+
+    let mut block = get_random_block_default();
+    block.header.parents_hash_list = vec![parent.block_hash.clone()];
+    block.header.chain_id = node.genesis.block_hash.clone();
+    block.shard_id = node.genesis.shard_id.clone();
+    block.body.state.block_number = parent.body.state.block_number + 1;
+    block.body.state.bonds = node.genesis.body.state.bonds.clone();
+    block.body.statements = statements;
+    block.justifications = justifications;
+    block.seq_num = seq_num;
+    let block = identity.sign_block(&block);
+    node.block_store.put_block_message(&block).expect("store");
+    node.block_dag_storage
+        .insert(&block, InsertMode::SettledHistory)
+        .expect("settled insert");
+    block
+}
+
+/// Each peer commits to the block of the recovering validator `committed`
+/// names for it; `recovered_to` is the recovery's claim. Returns why the
+/// recovery is invalid, if it is.
+async fn judge_recovery(
+    nodes: &[TestNode],
+    held: &TestNode,
+    own_previous: Option<&BlockMessage>,
+    committed: [Option<&BlockMessage>; 3],
+    recovered_to: Bytes,
+) -> Option<&'static str> {
+    use casper::rust::committee_handoff::Genesis;
+    use casper::rust::recovery::recovery_fault;
+    use casper::rust::safety::clique_oracle::FtThreshold;
+    use models::rust::casper::protocol::casper_message::{Justification, Statement};
+
+    let recovering = nodes[VALIDATOR]
+        .validator_id_opt
+        .clone()
+        .expect("validator");
+    let target: Bytes = recovering.public_key.bytes.clone();
+    let recovery_id: Bytes = vec![7; 32].into();
+    let parent = own_previous.unwrap_or(&held.genesis);
+    let mut justifications = Vec::new();
+    for (peer, latest) in committed.into_iter().enumerate() {
+        let identity = nodes[peer + 1].validator_id_opt.clone().expect("validator");
+        let commitment = Statement::RecoveryCommitment {
+            target: target.clone(),
+            recovery_id: recovery_id.clone(),
+            latest_hash: latest.map_or_else(Bytes::new, |b| b.block_hash.clone()),
+            latest_seq: latest.map_or(0, |b| b.seq_num),
+            since_epoch: 0,
+        };
+        let block = settled_block_of(held, &identity, parent, Vec::new(), vec![commitment], 1);
+        justifications.push(Justification {
+            validator: block.sender.clone(),
+            latest_block_hash: block.block_hash.clone(),
+        });
+    }
+    if let Some(previous) = own_previous {
+        justifications.push(Justification {
+            validator: target.clone(),
+            latest_block_hash: previous.block_hash.clone(),
+        });
+    }
+    let mut recovery = models::rust::block_implicits::get_random_block_default();
+    recovery.header.chain_id = held.genesis.block_hash.clone();
+    recovery.body.state.block_number = parent.body.state.block_number + 2;
+    recovery.body.state.bonds = held.genesis.body.state.bonds.clone();
+    recovery.justifications = justifications;
+    recovery.body.statements = vec![Statement::Recovery {
+        recovery_id,
+        recovered_to,
+        unheard: Vec::new(),
+    }];
+    let recovery = recovering.sign_block(&recovery);
+    let dag = held.block_dag_storage.get_representation().expect("dag");
+    recovery_fault(
+        &recovery,
+        &dag,
+        &held.block_store,
+        &Genesis::of(&held.genesis),
+        FtThreshold::from_ppm(100_000),
+        1000,
+    )
+    .expect("judged")
+}
+
+/// The validator signed two blocks at one sequence number before it lost
+/// them, and its peers committed to different ones: no recovery can continue
+/// above either, so the validator stays held and its equivocation stands.
+#[tokio::test]
+async fn committers_naming_two_blocks_at_one_sequence_number_admit_no_recovery() {
+    use block_storage::rust::dag::block_dag_key_value_storage::InsertMode;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (nodes, mut held, lost) = restored_after_losing_the_latest_block(&record).await;
+    admit(&mut held, &lost).await;
+    let recovering = nodes[VALIDATOR]
+        .validator_id_opt
+        .clone()
+        .expect("validator");
+    let mut twin = lost.clone();
+    twin.extra_bytes = Bytes::from_static(b"the other block at this sequence number");
+    let twin = recovering.sign_block(&twin);
+    held.block_store.put_block_message(&twin).expect("store");
+    held.block_dag_storage
+        .insert(&twin, InsertMode::SettledHistory)
+        .expect("settled insert");
+
+    assert_eq!(
+        judge_recovery(
+            &nodes,
+            &held,
+            Some(&lost),
+            [Some(&lost), Some(&lost), Some(&lost)],
+            lost.block_hash.clone()
+        )
+        .await,
+        None,
+        "committers naming one block admit a recovery above it"
+    );
+    assert_eq!(
+        judge_recovery(
+            &nodes,
+            &held,
+            Some(&lost),
+            [Some(&lost), Some(&lost), Some(&twin)],
+            lost.block_hash.clone()
+        )
+        .await,
+        Some("its committers name two blocks of the validator at one sequence number")
+    );
+}
+
+/// A key no peer has seen sign recovers to nothing: its recovery is its
+/// first block, and claiming a block no committer named is invalid.
+#[tokio::test]
+async fn a_never_used_key_recovers_at_its_first_sequence_number() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (nodes, mut held, lost) = restored_after_losing_the_latest_block(&record).await;
+    admit(&mut held, &lost).await;
+
+    assert_eq!(
+        judge_recovery(&nodes, &held, None, [None, None, None], Bytes::new()).await,
+        None,
+        "committers holding no block of the validator admit its first block"
+    );
+    assert_eq!(
+        judge_recovery(
+            &nodes,
+            &held,
+            None,
+            [None, None, None],
+            lost.block_hash.clone()
+        )
+        .await,
+        Some("it does not continue above the highest committed block")
     );
 }
 

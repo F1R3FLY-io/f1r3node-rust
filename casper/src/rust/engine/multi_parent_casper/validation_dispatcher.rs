@@ -410,6 +410,54 @@ async fn validate_contents(
             }
             Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
         }
+        let recovers = block.body.statements.iter().any(|statement| {
+            matches!(
+                statement,
+                models::rust::casper::protocol::casper_message::Statement::Recovery { .. }
+            )
+        });
+        if recovers {
+            let genesis = match this.block_store.get(snapshot.chain_id()) {
+                Ok(Some(genesis)) => crate::rust::committee_handoff::Genesis::of(&genesis),
+                Ok(None) => {
+                    return Ok(Either::Left(BlockError::from_validation_error(
+                        CasperError::BlockNotHeld(
+                            snapshot.chain_id().clone(),
+                            shared::rust::store::key_value_store::MissingBlockContext::new(
+                                "recovery genesis",
+                            ),
+                        ),
+                    )))
+                }
+                Err(ex) => {
+                    return Ok(Either::Left(BlockError::from_validation_error(
+                        CasperError::from(ex),
+                    )))
+                }
+            };
+            match crate::rust::recovery::recovery_fault(
+                block,
+                snapshot.dag(),
+                &this.block_store,
+                &genesis,
+                crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                    snapshot.shard_conf().fault_tolerance_threshold_ppm,
+                ),
+                snapshot.shard_conf().epoch_length,
+            ) {
+                Ok(None) => {}
+                Ok(Some(fault)) => {
+                    tracing::warn!(
+                        "Block {} is invalid: {fault}.",
+                        PrettyPrinter::build_string_bytes(&block.block_hash)
+                    );
+                    return Ok(Either::Left(BlockError::Invalid(
+                        InvalidBlock::InvalidStatement,
+                    )));
+                }
+                Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
+            }
+        }
         let (validate_block_checkpoint_result, t2) = timed_step(
             "checkpoint",
             BLOCK_VALIDATION_STEP_CHECKPOINT_TIME_METRIC,

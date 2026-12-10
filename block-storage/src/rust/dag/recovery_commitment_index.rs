@@ -1,6 +1,7 @@
-//! The recovery commitments each block carries, kept apart from its body so a
-//! pruned body does not hide them: the commitments a block must restate are
-//! read from its sender's previous block.
+//! The recovery commitments and recovery statements each block carries, kept
+//! apart from its body so a pruned body does not hide them: the commitments a
+//! block must restate are read from its sender's previous block, and a
+//! validator's earlier recoveries from its own chain.
 //! Keys are the block number, big-endian so keys sort by height, then the
 //! block hash.
 
@@ -38,7 +39,10 @@ impl RecoveryCommitmentIndex {
     pub fn rows(&self, block: &BlockMessage) -> Result<Vec<(Vec<u8>, Vec<u8>)>, KvStoreError> {
         let mut encoded = Vec::new();
         for statement in &block.body.statements {
-            if matches!(statement, Statement::RecoveryCommitment { .. }) {
+            if matches!(
+                statement,
+                Statement::RecoveryCommitment { .. } | Statement::Recovery { .. }
+            ) {
                 statement
                     .to_proto()
                     .encode_length_delimited(&mut encoded)

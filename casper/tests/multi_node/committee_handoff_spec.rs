@@ -29,7 +29,7 @@ fn handoffs(block: &BlockMessage) -> Vec<(i64, Bytes)> {
                 epoch,
                 committee_root,
             } => Some((*epoch, committee_root.clone())),
-            Statement::RecoveryCommitment { .. } => None,
+            Statement::RecoveryCommitment { .. } | Statement::Recovery { .. } => None,
         })
         .collect()
 }

@@ -189,6 +189,15 @@ impl ProposeEffectHandler for TestProposeEffectHandler {
     {
         Ok(None)
     }
+
+    fn recovery_formable(
+        &self,
+        _: &casper::rust::casper::CasperSnapshot,
+        _: &[u8],
+        _: &models::rust::casper::protocol::casper_message::RecoveryState,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
+    }
 }
 
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -229,6 +238,15 @@ impl ProposeEffectHandler for TrackingProposeEffectHandler {
     ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryState>, CasperError>
     {
         Ok(None)
+    }
+
+    fn recovery_formable(
+        &self,
+        _: &casper::rust::casper::CasperSnapshot,
+        _: &[u8],
+        _: &models::rust::casper::protocol::casper_message::RecoveryState,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
     }
 }
 

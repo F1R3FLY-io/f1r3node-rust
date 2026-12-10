@@ -188,6 +188,15 @@ pub trait ProposeEffectHandler {
 
     /// The recovery the last restore of this node started, if any.
     fn recovery_state(&self) -> Result<Option<RecoveryState>, CasperError>;
+
+    /// Whether `own` can sign its recovery from `casper_snapshot`: a quorum
+    /// of the committee there has committed to it.
+    fn recovery_formable(
+        &self,
+        casper_snapshot: &CasperSnapshot,
+        own: &[u8],
+        state: &RecoveryState,
+    ) -> Result<bool, CasperError>;
 }
 
 pub enum ProposerResult {
@@ -284,11 +293,17 @@ where
         else {
             // A restore dropped this key's blocks above its anchor, and no
             // record says which sequence numbers the key used: only its
-            // peers can tell, so it waits for them.
-            return Ok(self
-                .propose_effect_handler
-                .recovery_state()?
-                .map(|_| NotReadyReason::Recovering));
+            // peers can tell, so it waits until a quorum of them has
+            // committed, and then signs its recovery.
+            let Some(state) = self.propose_effect_handler.recovery_state()? else {
+                return Ok(None);
+            };
+            let formable = self.propose_effect_handler.recovery_formable(
+                casper_snapshot,
+                &self.validator.public_key.bytes,
+                &state,
+            )?;
+            return Ok((!formable).then_some(NotReadyReason::Recovering));
         };
         let own: prost::bytes::Bytes = self.validator.public_key.bytes.clone().into();
         let foreign_at = |seq_num: i32| -> Result<bool, CasperError> {
@@ -992,6 +1007,15 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
         // Before anything can serve the block: once stored and in the DAG,
         // tip requests and block requests hand it out.
         self.signing_record.record(block)?;
+        let recovers = block.body.statements.iter().any(|statement| {
+            matches!(
+                statement,
+                models::rust::casper::protocol::casper_message::Statement::Recovery { .. }
+            )
+        });
+        if recovers {
+            self.block_store.clear_recovery_state()?;
+        }
 
         // store block
         self.block_store.put_block_message(block)?;
@@ -1038,6 +1062,54 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
 
     fn recovery_state(&self) -> Result<Option<RecoveryState>, CasperError> {
         Ok(self.block_store.get_recovery_state()?)
+    }
+
+    fn recovery_formable(
+        &self,
+        casper_snapshot: &CasperSnapshot,
+        own: &[u8],
+        state: &RecoveryState,
+    ) -> Result<bool, CasperError> {
+        let genesis = self
+            .block_store
+            .get(&casper_snapshot.chain_id)?
+            .ok_or_else(|| {
+                CasperError::BlockNotHeld(
+                    casper_snapshot.chain_id.clone(),
+                    shared::rust::store::key_value_store::MissingBlockContext::new(
+                        "recovery genesis",
+                    ),
+                )
+            })?;
+        let committee = casper_snapshot
+            .on_chain_state
+            .bonds_map
+            .iter()
+            .map(|(validator, stake)| {
+                Ok(models::rust::casper::protocol::casper_message::Bond {
+                    validator: validator.clone(),
+                    stake: shared::rust::token_amount::TokenAmount::new(stake.clone())
+                        .map_err(|error| CasperError::RuntimeError(format!("stake: {error}")))?,
+                })
+            })
+            .collect::<Result<Vec<_>, CasperError>>()?;
+        let justifications: Vec<_> = casper_snapshot.justifications.iter().cloned().collect();
+        Ok(crate::rust::recovery::recovery_statement(
+            own,
+            &state.recovery_id,
+            &justifications,
+            &committee,
+            &casper_snapshot.dag,
+            &self.block_store,
+            &crate::rust::committee_handoff::Genesis::of(&genesis),
+            crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                casper_snapshot
+                    .on_chain_state
+                    .shard_conf
+                    .fault_tolerance_threshold_ppm,
+            ),
+        )?
+        .is_some())
     }
 }
 

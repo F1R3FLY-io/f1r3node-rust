@@ -1127,6 +1127,13 @@ pub enum Statement {
         latest_seq: i32,
         since_epoch: i64,
     },
+    /// The recovering validator continues above `recovered_to` (empty when
+    /// none was held), on its committers' quorum.
+    Recovery {
+        recovery_id: ByteString,
+        recovered_to: ByteString,
+        unheard: Vec<Unheard>,
+    },
 }
 
 impl Statement {
@@ -1147,6 +1154,15 @@ impl Statement {
                     since_epoch: commitment.since_epoch,
                 })
             }
+            Some(statement_proto::Statement::Recovery(recovery)) => Ok(Statement::Recovery {
+                recovery_id: recovery.recovery_id,
+                recovered_to: recovery.recovered_to,
+                unheard: recovery
+                    .unheard
+                    .into_iter()
+                    .map(Unheard::from_proto)
+                    .collect::<Result<Vec<_>, String>>()?,
+            }),
             None => Err("Statement without a kind".to_string()),
         }
     }
@@ -1180,6 +1196,17 @@ impl Statement {
                         since_epoch: *since_epoch,
                     },
                 )),
+            },
+            Statement::Recovery {
+                recovery_id,
+                recovered_to,
+                unheard,
+            } => StatementProto {
+                statement: Some(statement_proto::Statement::Recovery(RecoveryProto {
+                    recovery_id: recovery_id.clone(),
+                    recovered_to: recovered_to.clone(),
+                    unheard: unheard.iter().map(Unheard::to_proto).collect(),
+                })),
             },
         }
     }
@@ -1480,7 +1507,7 @@ impl HandoffRecord {
 
 /// A member of the committee before that no signer of a handoff record had
 /// heard from: one proof per commitment, in the record's order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unheard {
     pub validator: ByteString,
     pub proofs: Vec<UnheardProof>,
@@ -1511,7 +1538,7 @@ impl Unheard {
 /// `justifications_tree`: either `below` is the validator's own entry, naming
 /// the genesis block, or `below` and `above` are neighbouring entries that
 /// leave no place for it (one of them absent at either end).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnheardProof {
     pub justification_count: u32,
     pub justifications_tree: [u8; 32],
@@ -1547,7 +1574,7 @@ impl UnheardProof {
 
 /// One justification of a block with its position among the sorted entries
 /// and the path that proves it there.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JustificationEntry {
     pub justification: Justification,
     pub proof: crypto::rust::hash::merkle::MerkleProof,

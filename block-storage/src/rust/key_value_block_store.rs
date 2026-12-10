@@ -495,6 +495,13 @@ impl KeyValueBlockStore {
             .transpose()
     }
 
+    /// Ends the recovery: this node signed its recovery block.
+    pub fn clear_recovery_state(&self) -> Result<(), KvStoreError> {
+        self.store_approved_block
+            .delete(vec![RECOVERY_STATE_KEY.to_vec()])
+            .map(|_| ())
+    }
+
     pub fn put_recovery_state(&self, state: &RecoveryState) -> Result<(), KvStoreError> {
         self.store_approved_block.put_one(
             RECOVERY_STATE_KEY.to_vec(),

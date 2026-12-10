@@ -489,7 +489,7 @@ pub async fn validate_block(
         Statement::CommitteeHandoff { epoch, .. } => {
             committees.handoff(*epoch).as_ref() != Some(statement)
         }
-        Statement::RecoveryCommitment { .. } => false,
+        Statement::RecoveryCommitment { .. } | Statement::Recovery { .. } => false,
     }) {
         return invalid();
     }

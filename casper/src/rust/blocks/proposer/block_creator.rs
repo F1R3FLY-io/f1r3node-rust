@@ -3705,7 +3705,49 @@ pub async fn create_with_progress(
     for intent in &intents {
         block_store.remove_recovery_intent(&intent.validator)?;
     }
-    let statements: Vec<Statement> = statements.into_iter().chain(commitments).collect();
+    // A recovering validator's next block is its recovery, built against this
+    // block's bonds as validation weighs it; it never signs another block in
+    // its place.
+    let recovery = match block_store.get_recovery_state()? {
+        Some(state) => {
+            let genesis = block_store.get(&casper_snapshot.chain_id)?.ok_or_else(|| {
+                CasperError::BlockNotHeld(
+                    casper_snapshot.chain_id.clone(),
+                    MissingBlockContext::new("recovery genesis"),
+                )
+            })?;
+            Some(
+                crate::rust::recovery::recovery_statement(
+                    &own,
+                    &state.recovery_id,
+                    &cited,
+                    &block_bonds,
+                    &casper_snapshot.dag,
+                    block_store,
+                    &committee_handoff::Genesis::of(&genesis),
+                    FtThreshold::from_ppm(
+                        casper_snapshot
+                            .on_chain_state
+                            .shard_conf
+                            .fault_tolerance_threshold_ppm,
+                    ),
+                )?
+                .ok_or_else(|| {
+                    CasperError::RuntimeError(
+                        "no quorum of this block's committee has committed to this validator's \
+                         recovery yet"
+                            .to_string(),
+                    )
+                })?,
+            )
+        }
+        None => None,
+    };
+    let statements: Vec<Statement> = statements
+        .into_iter()
+        .chain(commitments)
+        .chain(recovery)
+        .collect();
 
     let casper_version = casper_snapshot.on_chain_state.shard_conf.casper_version;
 
