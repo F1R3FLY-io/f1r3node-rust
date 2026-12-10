@@ -66,6 +66,9 @@ pub struct CasperLaunchImpl<T: TransportLayer + Send + Sync + Clone + 'static> {
     runtime_manager: Arc<RuntimeManager>,
     estimator: Estimator,
     casper_shard_conf: CasperShardConf,
+    /// The validator key's signing record, the same instance the proposer
+    /// writes; `None` without a validator key.
+    signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
 
     // Explicit parameters from Scala (in same order as Scala signature)
     ingest: IngestHandle,
@@ -132,6 +135,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             self.deploy_storage.clone(),
             self.rejected_deploy_buffer.clone(),
             validator_id,
+            self.signing_record.clone(),
             self.casper_shard_conf.clone(),
             ab,
             self.heartbeat_signal_ref.clone(),
@@ -258,6 +262,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
         // Explicit parameters (matching Scala signature order)
         ingest: IngestHandle,
         conf: CasperConf,
+        signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
         trim_state: bool,
         disable_state_exporter: bool,
         heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
@@ -350,6 +355,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             runtime_manager,
             estimator,
             casper_shard_conf,
+            signing_record,
             // Explicit parameters
             ingest,
             conf,
@@ -454,6 +460,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             self.ingest.clone(),
             self.casper_shard_conf.clone(),
             validator_id,
+            self.signing_record.clone(),
             bap,
             self.transport_layer.clone(),
             self.rp_conf_ask.clone(),
@@ -560,6 +567,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             let ingest = self.ingest.clone();
             let casper_shard_conf = self.casper_shard_conf.clone();
             let validator_id = validator_id.clone();
+            let signing_record = self.signing_record.clone();
             let transport_layer = self.transport_layer.clone();
             let rp_conf_ask = self.rp_conf_ask.clone();
             let connections_cell = self.connections_cell.clone();
@@ -591,6 +599,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
                     ingest,
                     casper_shard_conf,
                     validator_id,
+                    signing_record,
                     disable_state_exporter,
                     heartbeat_signal_ref,
                 )
@@ -645,6 +654,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             &self.ingest,
             &self.casper_shard_conf,
             &validator_id,
+            &self.signing_record,
             init,
             trim_state,
             disable_state_exporter,

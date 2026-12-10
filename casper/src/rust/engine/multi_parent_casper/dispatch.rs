@@ -140,6 +140,59 @@ impl Casper for MultiParentCasperImpl {
 
 #[async_trait]
 impl MultiParentCasper for MultiParentCasperImpl {
+    fn recovery_intent(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>
+    {
+        let (Some(identity), Some(record)) = (&self.validator_id, &self.signing_record) else {
+            return Ok(None);
+        };
+        let Some(state) = self.block_store.get_recovery_state()? else {
+            return Ok(None);
+        };
+        let chain_id = super::snapshot::chain_id(self)?;
+        // Once the key signs on this chain again, the record protects it.
+        if record.last_signed_on(&chain_id).is_some() {
+            return Ok(None);
+        }
+        Ok(Some(crate::rust::recovery::sign_intent(
+            identity, &state, &chain_id,
+        )))
+    }
+
+    fn note_recovery_intent(
+        &self,
+        intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<bool, CasperError> {
+        let chain_id = super::snapshot::chain_id(self)?;
+        if !crate::rust::recovery::signed_for(&intent, &chain_id) {
+            return Ok(false);
+        }
+        let dag = self.block_dag_storage.get_representation()?;
+        let lfb_hash = dag.last_finalized_block();
+        let lfb = self.block_store.get(&lfb_hash)?.ok_or_else(|| {
+            CasperError::BlockNotHeld(
+                lfb_hash.clone(),
+                shared::rust::store::key_value_store::MissingBlockContext::new(
+                    "recovery intent bonds",
+                ),
+            )
+        })?;
+        if !lfb
+            .body
+            .state
+            .bonds
+            .iter()
+            .any(|bond| bond.validator == intent.validator)
+        {
+            return Ok(false);
+        }
+        self.recovery_intents
+            .lock()
+            .insert(intent.validator.clone(), intent);
+        Ok(true)
+    }
+
     fn attach_observer(
         &self,
         binding: crate::rust::soak_observer::ObserverBinding,

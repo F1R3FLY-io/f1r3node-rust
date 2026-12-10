@@ -665,19 +665,30 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
     // Clone validator_identity for heartbeat (used by both proposer and heartbeat)
     let validator_identity_for_heartbeat = validator_identity_opt.clone();
 
+    // One instance per process: the proposer writes it, and the engine reads
+    // it to tell a restore that lost the key's record from one that did not.
+    let signing_record = validator_identity_opt
+        .as_ref()
+        .map(|validator_identity| {
+            let record_path = conf.casper.signing_record_path.as_ref().ok_or_else(|| {
+                CasperError::RuntimeError(
+                    "signing-record-path is required when a validator key is configured"
+                        .to_string(),
+                )
+            })?;
+            Ok::<_, CasperError>(Arc::new(casper::rust::signing_record::SigningRecord::open(
+                record_path,
+                &validator_identity.public_key.bytes,
+            )?))
+        })
+        .transpose()?;
+
     let proposer = validator_identity_opt.map(|validator_identity| {
-        use casper::rust::signing_record::SigningRecord;
         use crypto::rust::private_key::PrivateKey;
 
-        let record_path = conf.casper.signing_record_path.as_ref().ok_or_else(|| {
-            CasperError::RuntimeError(
-                "signing-record-path is required when a validator key is configured".to_string(),
-            )
-        })?;
-        let signing_record = Arc::new(SigningRecord::open(
-            record_path,
-            &validator_identity.public_key.bytes,
-        )?);
+        let signing_record = signing_record
+            .clone()
+            .expect("a validator key opens its signing record above");
 
         // Parse dummy deployer key from config
         let dummy_deploy_opt = conf
@@ -838,6 +849,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             // Explicit parameters
             ingest,
             conf.casper.clone(),
+            signing_record,
             !conf.protocol_client.disable_lfs,
             conf.protocol_server.disable_state_exporter,
             heartbeat_signal_ref.clone(),

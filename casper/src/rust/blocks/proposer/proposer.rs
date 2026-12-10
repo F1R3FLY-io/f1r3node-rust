@@ -11,7 +11,7 @@ use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::transport::transport_layer::TransportLayer;
 use crypto::rust::private_key::PrivateKey;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::casper::protocol::casper_message::{BlockMessage, RecoveryState};
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
 use num_traits::{Signed, Zero};
@@ -185,6 +185,9 @@ pub trait ProposeEffectHandler {
 
     /// Stores a block this key signed where block ingest finds it locally.
     fn keep_own_block(&self, block: &BlockMessage) -> Result<(), CasperError>;
+
+    /// The recovery the last restore of this node started, if any.
+    fn recovery_state(&self) -> Result<Option<RecoveryState>, CasperError>;
 }
 
 pub enum ProposerResult {
@@ -279,7 +282,13 @@ where
             .signing_record
             .last_signed_on(&casper_snapshot.chain_id)
         else {
-            return Ok(None);
+            // A restore dropped this key's blocks above its anchor, and no
+            // record says which sequence numbers the key used: only its
+            // peers can tell, so it waits for them.
+            return Ok(self
+                .propose_effect_handler
+                .recovery_state()?
+                .map(|_| NotReadyReason::Recovering));
         };
         let own: prost::bytes::Bytes = self.validator.public_key.bytes.clone().into();
         let foreign_at = |seq_num: i32| -> Result<bool, CasperError> {
@@ -1025,6 +1034,10 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
 
     fn keep_own_block(&self, block: &BlockMessage) -> Result<(), CasperError> {
         Ok(self.block_store.persist_block(block)?)
+    }
+
+    fn recovery_state(&self) -> Result<Option<RecoveryState>, CasperError> {
+        Ok(self.block_store.get_recovery_state()?)
     }
 }
 

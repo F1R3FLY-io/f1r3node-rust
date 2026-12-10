@@ -127,6 +127,7 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     ingest: IngestHandle,
     casper_shard_conf: CasperShardConf,
     validator_id: Option<ValidatorIdentity>,
+    signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
     the_init: Arc<
         dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>> + Send + Sync,
     >,
@@ -312,6 +313,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         ingest: IngestHandle,
         casper_shard_conf: CasperShardConf,
         validator_id: Option<ValidatorIdentity>,
+        signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
         the_init: Arc<
             dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>> + Send + Sync,
         >,
@@ -344,6 +346,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             ingest,
             casper_shard_conf,
             validator_id,
+            signing_record,
             the_init,
             block_message_rx: Arc::new(Mutex::new(Some(block_message_rx))),
             tuple_space_rx: Arc::new(Mutex::new(Some(tuple_space_rx))),
@@ -1199,6 +1202,27 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                 "LFS block download did not store the approved anchor".to_string(),
             )
         })?;
+        // A restore drops this key's blocks above the anchor. When its
+        // signing record does not name the last one either, record a fresh
+        // recovery before the restored chain is visible, so a restart keeps
+        // it and no proposal goes out without it.
+        let chain = if block.header.parents_hash_list.is_empty() {
+            &block.block_hash
+        } else {
+            &block.header.chain_id
+        };
+        let unrecorded = self
+            .signing_record
+            .as_ref()
+            .is_some_and(|record| record.last_signed_on(chain).is_none());
+        if unrecorded {
+            self.block_store.put_recovery_state(
+                &models::rust::casper::protocol::casper_message::RecoveryState {
+                    recovery_id: rand::random::<[u8; 32]>().to_vec().into(),
+                    anchor_hash: block.block_hash.clone(),
+                },
+            )?;
+        }
         self.block_dag_storage.insert(
             &stored_anchor,
             block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Approved,
@@ -1705,6 +1729,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             self.deploy_storage.clone(),
             self.rejected_deploy_buffer.clone(),
             self.validator_id.clone(),
+            self.signing_record.clone(),
             casper_shard_conf,
             ab,
             self.heartbeat_signal_ref.clone(),
@@ -1854,6 +1879,21 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             .send_fork_choice_tip_request(&self.connections_cell, &self.rp_conf_ask)
             .await
             .map_err(CasperError::CommError)?;
+        if let Some(casper) = self.engine_cell.get().await.with_casper() {
+            if let Some(intent) = casper.recovery_intent()? {
+                tracing::info!(
+                    "This validator's restore lost its latest blocks and its signing record; \
+                     asking peers to commit to the last one they hold."
+                );
+                crate::rust::engine::running::send_recovery_intent(
+                    &self.transport_layer,
+                    &self.connections_cell,
+                    &self.rp_conf_ask,
+                    intent,
+                )
+                .await?;
+            }
+        }
 
         Ok(())
     }

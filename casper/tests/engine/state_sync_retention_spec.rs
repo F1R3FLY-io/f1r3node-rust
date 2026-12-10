@@ -258,6 +258,7 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
         ingest,
         conf.clone(),
         None,
+        None,
         Arc::new(|| Box::pin(async { Ok(()) })),
         block_tx,
         block_rx,

@@ -4440,6 +4440,7 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
         deploy_storage,
         rejected_deploy_buffer,
         None,
+        None,
         local_conf,
         genesis_context.genesis_block.clone(),
         casper::rust::heartbeat_signal::new_heartbeat_signal_ref(),

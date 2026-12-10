@@ -2183,6 +2183,7 @@ mod previous_hash_rule_tests {
     #[test]
     fn an_approved_block_after_genesis_without_an_anchor_proof_is_refused() {
         let mut block = get_random_block_default();
+        block.header.parents_hash_list = vec![vec![1; 32].into()];
         block.block_hash = proto_util::hash_block(&block);
 
         assert_eq!(

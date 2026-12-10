@@ -81,6 +81,9 @@ pub enum NotReadyReason {
     /// The DAG holds a block of this key the signing record does not: another
     /// process signs with this key, or the record was rolled back.
     ForeignSigner,
+    /// A restore dropped this key's latest blocks and no signing record
+    /// names them; peers commit to the last one they hold before it signs.
+    Recovering,
 }
 
 impl NotReadyReason {
@@ -90,6 +93,7 @@ impl NotReadyReason {
             NotReadyReason::BehindNetwork { .. } => "behind_network",
             NotReadyReason::OwnBlockPending => "own_block_pending",
             NotReadyReason::ForeignSigner => "foreign_signer",
+            NotReadyReason::Recovering => "recovering",
         }
     }
 }
@@ -272,6 +276,11 @@ impl fmt::Display for NotReadyReason {
                 "Proposal refused: this node's DAG holds a block of this key that the signing \
                  record does not; another process may be signing with this key, or the record \
                  was rolled back"
+            ),
+            NotReadyReason::Recovering => write!(
+                f,
+                "Proposal held: a restore dropped this key's latest blocks and no signing record \
+                 names them; waiting for peers to commit to the last one they hold"
             ),
         }
     }

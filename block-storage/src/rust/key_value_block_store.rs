@@ -4,10 +4,12 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use models::casper::{ApprovedBlockProto, BlockMessageProto};
+use models::casper::{ApprovedBlockProto, BlockMessageProto, RecoveryStateProto};
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::rust::casper::protocol::casper_message::{ApprovedBlock, BlockMessage};
+use models::rust::casper::protocol::casper_message::{ApprovedBlock, BlockMessage, RecoveryState};
+
+const RECOVERY_STATE_KEY: [u8; 1] = [43];
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
@@ -469,6 +471,30 @@ impl KeyValueBlockStore {
         let bytes = block_proto.encode_to_vec();
         self.store_approved_block
             .put_one(self.approved_block_key.to_vec(), bytes)
+    }
+
+    /// The recovery the last restore started, kept beside the approved block
+    /// so a restart keeps it.
+    pub fn get_recovery_state(&self) -> Result<Option<RecoveryState>, KvStoreError> {
+        self.store_approved_block
+            .get_one(&RECOVERY_STATE_KEY.to_vec())?
+            .map(|bytes| {
+                RecoveryStateProto::decode(&*bytes)
+                    .map(RecoveryState::from_proto)
+                    .map_err(|err| {
+                        KvStoreError::SerializationError(format!(
+                            "Recovery state decoding error. Cause: {err}"
+                        ))
+                    })
+            })
+            .transpose()
+    }
+
+    pub fn put_recovery_state(&self, state: &RecoveryState) -> Result<(), KvStoreError> {
+        self.store_approved_block.put_one(
+            RECOVERY_STATE_KEY.to_vec(),
+            state.to_proto().encode_to_vec(),
+        )
     }
 
     pub fn soak_capture_store(&self) -> &Arc<dyn KeyValueStore> { &self.store }

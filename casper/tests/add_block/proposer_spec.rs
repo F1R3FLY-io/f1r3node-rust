@@ -182,6 +182,13 @@ impl ProposeEffectHandler for TestProposeEffectHandler {
     }
 
     fn keep_own_block(&self, _: &BlockMessage) -> Result<(), CasperError> { Ok(()) }
+
+    fn recovery_state(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryState>, CasperError>
+    {
+        Ok(None)
+    }
 }
 
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -216,6 +223,13 @@ impl ProposeEffectHandler for TrackingProposeEffectHandler {
     }
 
     fn keep_own_block(&self, _: &BlockMessage) -> Result<(), CasperError> { Ok(()) }
+
+    fn recovery_state(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryState>, CasperError>
+    {
+        Ok(None)
+    }
 }
 
 fn get_propose_effect_var() -> i32 { PROPOSE_EFFECT_VAR.load(Ordering::SeqCst) }

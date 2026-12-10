@@ -96,8 +96,8 @@ impl CasperMessage {
         CasperMessage::BlockPrunedResponse(BlockPrunedResponse::from_proto(proto))
     }
 
-    pub fn from_fork_choice_tip_request(_proto: ForkChoiceTipRequestProto) -> Self {
-        CasperMessage::ForkChoiceTipRequest(ForkChoiceTipRequest)
+    pub fn from_fork_choice_tip_request(proto: ForkChoiceTipRequestProto) -> Self {
+        CasperMessage::ForkChoiceTipRequest(ForkChoiceTipRequest::from_proto(proto))
     }
 
     pub fn from_has_block(proto: HasBlockProto) -> Self {
@@ -519,11 +519,76 @@ impl HasWalPayload {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ForkChoiceTipRequest;
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ForkChoiceTipRequest {
+    pub recovery_intent: Option<RecoveryIntent>,
+}
 
 impl ForkChoiceTipRequest {
-    pub fn to_proto(self) -> ForkChoiceTipRequestProto { ForkChoiceTipRequestProto {} }
+    pub fn from_proto(proto: ForkChoiceTipRequestProto) -> Self {
+        Self {
+            recovery_intent: proto.recovery_intent.map(RecoveryIntent::from_proto),
+        }
+    }
+
+    pub fn to_proto(self) -> ForkChoiceTipRequestProto {
+        ForkChoiceTipRequestProto {
+            recovery_intent: self.recovery_intent.map(RecoveryIntent::to_proto),
+        }
+    }
+}
+
+/// A validator's request that peers commit to the last block of its they
+/// hold, after a restore that lost its signing record.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecoveryIntent {
+    pub validator: ByteString,
+    pub recovery_id: ByteString,
+    pub anchor_hash: ByteString,
+    pub sig: ByteString,
+}
+
+impl RecoveryIntent {
+    pub fn from_proto(proto: RecoveryIntentProto) -> Self {
+        Self {
+            validator: proto.validator,
+            recovery_id: proto.recovery_id,
+            anchor_hash: proto.anchor_hash,
+            sig: proto.sig,
+        }
+    }
+
+    pub fn to_proto(self) -> RecoveryIntentProto {
+        RecoveryIntentProto {
+            validator: self.validator,
+            recovery_id: self.recovery_id,
+            anchor_hash: self.anchor_hash,
+            sig: self.sig,
+        }
+    }
+}
+
+/// The recovery a restore started for this node's validator key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecoveryState {
+    pub recovery_id: ByteString,
+    pub anchor_hash: ByteString,
+}
+
+impl RecoveryState {
+    pub fn from_proto(proto: RecoveryStateProto) -> Self {
+        Self {
+            recovery_id: proto.recovery_id,
+            anchor_hash: proto.anchor_hash,
+        }
+    }
+
+    pub fn to_proto(&self) -> RecoveryStateProto {
+        RecoveryStateProto {
+            recovery_id: self.recovery_id.clone(),
+            anchor_hash: self.anchor_hash.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2366,9 +2431,17 @@ mod tests {
             approved_request
         );
 
+        let tip_request = ForkChoiceTipRequest {
+            recovery_intent: Some(RecoveryIntent {
+                validator: Bytes::from_static(&[1; 65]),
+                recovery_id: Bytes::from_static(&[2; 32]),
+                anchor_hash: Bytes::from_static(&[3; 32]),
+                sig: Bytes::from_static(&[4; 64]),
+            }),
+        };
         assert_eq!(
-            ForkChoiceTipRequest.to_proto(),
-            ForkChoiceTipRequestProto {}
+            ForkChoiceTipRequest::from_proto(tip_request.clone().to_proto()),
+            tip_request
         );
     }
 
@@ -2939,8 +3012,8 @@ mod tests {
             CasperMessage::BlockRequest(BlockRequest { hash: hash.clone() })
         );
         assert_eq!(
-            CasperMessage::from_fork_choice_tip_request(ForkChoiceTipRequestProto {}),
-            CasperMessage::ForkChoiceTipRequest(ForkChoiceTipRequest)
+            CasperMessage::from_fork_choice_tip_request(ForkChoiceTipRequestProto::default()),
+            CasperMessage::ForkChoiceTipRequest(ForkChoiceTipRequest::default())
         );
 
         let block = get_random_block_default();

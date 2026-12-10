@@ -50,6 +50,22 @@ mod tests {
 
     #[async_trait]
     impl MultiParentCasper for ValidatorAwareNoOpsCasper {
+        fn recovery_intent(
+            &self,
+        ) -> Result<
+            Option<models::rust::casper::protocol::casper_message::RecoveryIntent>,
+            CasperError,
+        > {
+            self.inner.recovery_intent()
+        }
+
+        fn note_recovery_intent(
+            &self,
+            intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
+        ) -> Result<bool, CasperError> {
+            self.inner.note_recovery_intent(intent)
+        }
+
         fn normalized_initial_fault(
             &self,
             weights: std::collections::HashMap<
@@ -309,7 +325,7 @@ mod tests {
         let mut fixture = TestFixture::new().await;
 
         // Step 1: Create a request object
-        let request = ForkChoiceTipRequest {};
+        let request = ForkChoiceTipRequest::default();
 
         // Step 2: Create 2 blocks with distinct senders so both can be tips.
         let mut block1 = get_random_block(

@@ -264,6 +264,20 @@ pub trait MultiParentCasper: Casper + Send + Sync {
 
     fn block_store(&self) -> &KeyValueBlockStore;
 
+    /// This node's validator's signed request that peers commit to its last
+    /// block they hold, while a restore left it recovering.
+    fn recovery_intent(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>;
+
+    /// Keeps a peer's recovery intent when it is signed by a validator bonded
+    /// at this node's last finalized block, for this chain. Returns whether
+    /// it was kept.
+    fn note_recovery_intent(
+        &self,
+        intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<bool, CasperError>;
+
     /// The shard's genesis block hash when this node holds or has learned it.
     fn genesis_block_hash(&self) -> Result<Option<BlockHash>, CasperError>;
 
@@ -353,6 +367,7 @@ pub async fn hash_set_casper(
     deploy_storage: KeyValueDeployStorage,
     rejected_deploy_buffer: Arc<Mutex<KeyValueRejectedDeployBuffer>>,
     validator_id: Option<ValidatorIdentity>,
+    signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
     mut casper_shard_conf: CasperShardConf,
     approved_block: BlockMessage,
     heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
@@ -531,6 +546,8 @@ pub async fn hash_set_casper(
         deploy_storage: finalization.deploy_storage.clone(),
         rejected_deploy_buffer,
         validator_id,
+        signing_record,
+        recovery_intents: Arc::new(parking_lot::Mutex::new(HashMap::new())),
         finalized_bond_cache,
         casper_shard_conf: finalization.shard_conf.clone(),
         approved_block,
@@ -1052,6 +1069,22 @@ pub mod test_helpers {
 
     #[async_trait]
     impl MultiParentCasper for TestCasperWithSnapshot {
+        fn recovery_intent(
+            &self,
+        ) -> Result<
+            Option<models::rust::casper::protocol::casper_message::RecoveryIntent>,
+            CasperError,
+        > {
+            Ok(None)
+        }
+
+        fn note_recovery_intent(
+            &self,
+            _: models::rust::casper::protocol::casper_message::RecoveryIntent,
+        ) -> Result<bool, CasperError> {
+            Ok(false)
+        }
+
         fn normalized_initial_fault(
             &self,
             _weights: HashMap<Validator, num_bigint::BigInt>,

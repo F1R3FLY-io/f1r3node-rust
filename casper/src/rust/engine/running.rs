@@ -174,7 +174,23 @@ impl std::error::Error for LastFinalizedBlockNotFoundError {}
  * it has no way to request it after it was broadcasted. So it will never meet synchrony constraint.
  * To mitigate this issue we can update fork choice tips if current fork-choice tip has old timestamp,
  * which means node does not propose new blocks and no new blocks were received recently.
- */
+ * */
+/// Asks every connected peer for its tips, with this node's recovery intent.
+pub async fn send_recovery_intent<T: TransportLayer + Send + Sync + ?Sized>(
+    transport: &T,
+    connections_cell: &ConnectionsCell,
+    conf: &RPConf,
+    intent: casper_message::RecoveryIntent,
+) -> Result<(), CasperError> {
+    let request = casper_message::ForkChoiceTipRequest {
+        recovery_intent: Some(intent),
+    };
+    transport
+        .send_message_to_peers(connections_cell, conf, Arc::new(request.to_proto()), None)
+        .await?;
+    Ok(())
+}
+
 pub async fn update_fork_choice_tips_if_stuck<T: TransportLayer + Send + Sync>(
     engine_cell: &EngineCell,
     transport: &Arc<T>,
@@ -187,6 +203,11 @@ pub async fn update_fork_choice_tips_if_stuck<T: TransportLayer + Send + Sync>(
 
     // Check if we have casper
     if let Some(casper) = engine.with_casper() {
+        // A recovering validator asks every connected peer again each check,
+        // so peers that connected since, or missed it, commit too.
+        if let Some(intent) = casper.recovery_intent()? {
+            send_recovery_intent(transport.as_ref(), connections_cell, conf, intent).await?;
+        }
         // Get latest messages from block dag
         let latest_messages = casper.block_dag().await?.latest_message_hashes();
         let now = SystemTime::now()
@@ -356,7 +377,26 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                 self.handle_block_pruned_response(peer, resp);
                 Ok(())
             }
-            CasperMessage::ForkChoiceTipRequest(_) => {
+            CasperMessage::ForkChoiceTipRequest(request) => {
+                if let Some(intent) = request.recovery_intent {
+                    let validator = PrettyPrinter::build_string_bytes(&intent.validator);
+                    match self.casper.note_recovery_intent(intent) {
+                        Ok(true) => {
+                            tracing::info!("Keeping the recovery intent of validator {validator}.")
+                        }
+                        Ok(false) => tracing::info!(
+                            "Ignoring a recovery intent from {}: it is not signed for this chain \
+                             by validator {validator}, or that validator is not bonded at the \
+                             last finalized block.",
+                            peer
+                        ),
+                        Err(error) => tracing::warn!(
+                            "Could not judge the recovery intent of validator {validator} from \
+                             {}: {error}",
+                            peer
+                        ),
+                    }
+                }
                 self.handle_fork_choice_tip_request(peer).await
             }
             CasperMessage::ApprovedBlockRequest(abr) => {

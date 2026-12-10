@@ -125,6 +125,7 @@ async fn joiner_retries_a_pruned_checkpoint_and_completes_state_sync() {
         ingest,
         joiner.casper_shard_conf.clone(),
         None,
+        None,
         Arc::new(|| Box::pin(async { Ok(()) })),
         blocks,
         block_rx,

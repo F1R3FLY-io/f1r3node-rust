@@ -95,6 +95,14 @@ pub struct MultiParentCasperImpl {
     /// validator (validate.rs::repeat_deploy) — never across `.await`.
     pub rejected_deploy_buffer: Arc<Mutex<KeyValueRejectedDeployBuffer>>,
     pub validator_id: Option<ValidatorIdentity>,
+    /// The last block the validator key signed on each chain, kept off the
+    /// data directory; `None` on a node without a validator key.
+    pub signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
+    /// Peers' recovery intents this node keeps, by validator, until it
+    /// commits to them.
+    pub recovery_intents: Arc<
+        PlMutex<HashMap<Validator, models::rust::casper::protocol::casper_message::RecoveryIntent>>,
+    >,
     pub finalized_bond_cache: FinalizedBondCache,
     // TODO: this should be read from chain, for now read from startup options - OLD
     pub casper_shard_conf: CasperShardConf,

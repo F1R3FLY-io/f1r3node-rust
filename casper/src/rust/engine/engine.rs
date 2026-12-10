@@ -345,6 +345,7 @@ pub async fn transition_to_initializing<U: TransportLayer + Send + Sync + Clone 
     ingest: &IngestHandle,
     casper_shard_conf: &CasperShardConf,
     validator_id: &Option<ValidatorIdentity>,
+    signing_record: &Option<Arc<crate::rust::signing_record::SigningRecord>>,
     init: Arc<
         dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>> + Send + Sync,
     >,
@@ -393,6 +394,7 @@ pub async fn transition_to_initializing<U: TransportLayer + Send + Sync + Clone 
         ingest.clone(),
         casper_shard_conf.clone(),
         validator_id.clone(),
+        signing_record.clone(),
         init,
         block_tx.clone(),
         block_rx,

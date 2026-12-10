@@ -118,6 +118,7 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
         ingest,
         conf.clone(),
         None,
+        None,
         Arc::new(|| Box::pin(async { Ok(()) })),
         block_tx,
         block_rx,

@@ -207,6 +207,24 @@ message HasWalPayloadProto {
 
 message ForkChoiceTipRequestProto {
   option (scalapb.message).extends = "CasperMessageProto";
+  // Present while the sender recovers its validator's sequence after a
+  // restore that lost its signing record.
+  RecoveryIntentProto recoveryIntent = 1;
+}
+
+// A validator's request that peers commit to the last block of its they
+// hold. Signed by the validator over the other fields and the chain id.
+message RecoveryIntentProto {
+  bytes validator  = 1;
+  bytes recoveryId = 2;
+  bytes anchorHash = 3;
+  bytes sig        = 4;
+}
+
+// The recovery a restore started, kept beside the approved block.
+message RecoveryStateProto {
+  bytes recoveryId = 1;
+  bytes anchorHash = 2;
 }
 
 // ---------- Signing Protocol ---------

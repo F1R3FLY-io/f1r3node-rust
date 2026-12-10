@@ -115,6 +115,91 @@ async fn restored_after_losing_the_latest_block(
     (nodes, restored, lost)
 }
 
+/// A restore that lost the validator's latest block and its signing record
+/// too: nothing local says which sequence numbers the key used, so the
+/// validator waits for its peers instead of signing one again.
+#[tokio::test]
+async fn a_validator_restored_without_its_record_waits_for_its_peers() {
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (_nodes, restored, lost) = restored_after_losing_the_latest_block(&record).await;
+    restored
+        .block_store
+        .put_recovery_state(&RecoveryState {
+            recovery_id: vec![7; 32].into(),
+            anchor_hash: restored.genesis.block_hash.clone(),
+        })
+        .expect("recovery state");
+
+    let lost_record = directory.path().join("record-of-a-new-volume");
+    let held = propose(&restored, &lost_record).await;
+    if let Some(block) = &held.block_message_opt {
+        panic!(
+            "the restored validator signed sequence number {} with no record of its block at \
+             sequence number {}",
+            block.seq_num, lost.seq_num
+        );
+    }
+    assert_eq!(
+        held.propose_result.not_ready_reason(),
+        Some(NotReadyReason::Recovering),
+        "got {}",
+        held.propose_result.propose_status
+    );
+}
+
+/// A peer keeps a recovery intent only when it is signed for this chain by a
+/// validator bonded at its last finalized block.
+#[tokio::test]
+async fn a_peer_keeps_only_a_recovery_intent_its_bonded_validator_signed_for_this_chain() {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::recovery::sign_intent;
+    use casper::rust::validator_identity::ValidatorIdentity;
+    use crypto::rust::signatures::secp256k1::Secp256k1;
+    use crypto::rust::signatures::signatures_alg::SignaturesAlg;
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (nodes, _restored, _lost) = restored_after_losing_the_latest_block(&record).await;
+    let peer = &nodes[1];
+    let state = RecoveryState {
+        recovery_id: vec![7; 32].into(),
+        anchor_hash: peer.genesis.block_hash.clone(),
+    };
+    let chain = peer.genesis.block_hash.clone();
+    let bonded = nodes[VALIDATOR]
+        .validator_id_opt
+        .clone()
+        .expect("validator");
+    let (stranger_key, _) = Secp256k1.new_key_pair();
+
+    assert!(peer
+        .casper
+        .note_recovery_intent(sign_intent(&bonded, &state, &chain))
+        .expect("intent"));
+    assert!(
+        !peer
+            .casper
+            .note_recovery_intent(sign_intent(
+                &ValidatorIdentity::new(&stranger_key),
+                &state,
+                &chain
+            ))
+            .expect("intent"),
+        "a validator not bonded is ignored"
+    );
+    assert!(
+        !peer
+            .casper
+            .note_recovery_intent(sign_intent(&bonded, &state, &vec![9; 32].into()))
+            .expect("intent"),
+        "an intent for another chain is ignored"
+    );
+}
+
 #[tokio::test]
 async fn a_restored_validator_never_signs_a_sequence_number_it_already_signed() {
     let directory = tempfile::tempdir().expect("temporary directory");

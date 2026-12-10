@@ -179,6 +179,20 @@ impl NoOpsCasperEffect {
 
 #[async_trait]
 impl MultiParentCasper for NoOpsCasperEffect {
+    fn recovery_intent(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>
+    {
+        Ok(None)
+    }
+
+    fn note_recovery_intent(
+        &self,
+        _: models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
+    }
+
     fn normalized_initial_fault(
         &self,
         _weights: HashMap<Validator, num_bigint::BigInt>,

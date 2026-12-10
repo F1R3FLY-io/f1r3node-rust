@@ -182,7 +182,7 @@ pub struct NotReadyErrorResponse {
     /// Human-readable description, naming what the node waits on.
     pub message: String,
     /// Why the node may not sign yet: `history_incomplete`,
-    /// `behind_network`, `own_block_pending` or `foreign_signer`.
+    /// `behind_network`, `own_block_pending`, `recovering` or `foreign_signer`.
     pub reason: String,
 }
 
@@ -255,7 +255,8 @@ fn not_ready_status(reason: NotReadyReason) -> StatusCode {
         NotReadyReason::ForeignSigner => StatusCode::CONFLICT,
         NotReadyReason::HistoryIncomplete
         | NotReadyReason::BehindNetwork { .. }
-        | NotReadyReason::OwnBlockPending => StatusCode::SERVICE_UNAVAILABLE,
+        | NotReadyReason::OwnBlockPending
+        | NotReadyReason::Recovering => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
 
