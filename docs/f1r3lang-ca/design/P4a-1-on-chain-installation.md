@@ -204,7 +204,7 @@ Under the membrane model the deploy runs inside its own membrane `s`.
 | Q-11 | **Merge.** Two branches can install the same language. Each stores an equal record on the same channel. The merged state then holds the record twice unless the merge treats it as one. A global count of installed languages (B5) is a second problem: every installation writes it, so any two installations conflict. | (1) The handler reads the record with a peek and tolerates duplicates, and the limit on the number of languages is removed on chain. (2) A merge rule for the record channel. | (1). This tranche did not read the merge code for this case. |
 | Q-12 | **Sizes.** A candidate can be 128 MiB (B6). This tranche did not find a limit on the size of a deploy's source on `ca-canary`. | A bound parameter for the candidate size, well below the block size limit. | Set it with the image limits. |
 | Q-13 | **Cold start.** A node that syncs the state has the records and no images. | (1) Generate at first use. (2) Generate at startup for every record. | (1). The cost was not measured. |
-| Q-14 | **The services that use a language** (R7) were not read in this tranche. | — | A follow-up tranche checks each handler against section 3.5. |
+| Q-14 | **The services that use a language** (R7). | — | **Read on 2026-12-10.** The report is [P4a-1-q14-service-handlers.md](P4a-1-q14-service-handlers.md). No service meets section 3.5 today. The pattern service needs a decision of its own (D-1 of the report). |
 
 ## 5. Surprises
 
