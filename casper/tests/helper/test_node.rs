@@ -1152,7 +1152,6 @@ impl TestNode {
             rejected_deploy_buffer: rejected_deploy_buffer.clone(),
             validator_id: validator_id_opt.clone(),
             signing_record: None,
-            recovery_intents: Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new())),
             finalized_bond_cache,
             casper_shard_conf: finalization.shard_conf.clone(),
             approved_block: genesis.clone(),

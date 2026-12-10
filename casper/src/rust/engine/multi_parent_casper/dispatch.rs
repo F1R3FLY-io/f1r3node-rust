@@ -147,17 +147,12 @@ impl MultiParentCasper for MultiParentCasperImpl {
         let (Some(identity), Some(record)) = (&self.validator_id, &self.signing_record) else {
             return Ok(None);
         };
-        let Some(state) = self.block_store.get_recovery_state()? else {
-            return Ok(None);
-        };
-        let chain_id = super::snapshot::chain_id(self)?;
-        // Once the key signs on this chain again, the record protects it.
-        if record.last_signed_on(&chain_id).is_some() {
-            return Ok(None);
-        }
-        Ok(Some(crate::rust::recovery::sign_intent(
-            identity, &state, &chain_id,
-        )))
+        Ok(crate::rust::recovery::pending_intent(
+            identity,
+            record,
+            self.block_store.get_recovery_state()?,
+            &super::snapshot::chain_id(self)?,
+        ))
     }
 
     fn note_recovery_intent(
@@ -187,9 +182,7 @@ impl MultiParentCasper for MultiParentCasperImpl {
         {
             return Ok(false);
         }
-        self.recovery_intents
-            .lock()
-            .insert(intent.validator.clone(), intent);
+        self.block_store.put_recovery_intent(&intent)?;
         Ok(true)
     }
 

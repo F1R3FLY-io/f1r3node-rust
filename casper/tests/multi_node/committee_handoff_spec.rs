@@ -24,11 +24,12 @@ fn handoffs(block: &BlockMessage) -> Vec<(i64, Bytes)> {
         .body
         .statements
         .iter()
-        .map(|statement| match statement {
+        .filter_map(|statement| match statement {
             Statement::CommitteeHandoff {
                 epoch,
                 committee_root,
-            } => (*epoch, committee_root.clone()),
+            } => Some((*epoch, committee_root.clone())),
+            Statement::RecoveryCommitment { .. } => None,
         })
         .collect()
 }

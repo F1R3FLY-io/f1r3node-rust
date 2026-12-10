@@ -547,7 +547,6 @@ pub async fn hash_set_casper(
         rejected_deploy_buffer,
         validator_id,
         signing_record,
-        recovery_intents: Arc::new(parking_lot::Mutex::new(HashMap::new())),
         finalized_bond_cache,
         casper_shard_conf: finalization.shard_conf.clone(),
         approved_block,

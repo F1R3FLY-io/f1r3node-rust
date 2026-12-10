@@ -1118,6 +1118,15 @@ pub enum Statement {
         epoch: i64,
         committee_root: ByteString,
     },
+    /// The last block of `target` the committer held when it first made the
+    /// promise (`latest_hash` empty when none), restated while it is live.
+    RecoveryCommitment {
+        target: ByteString,
+        recovery_id: ByteString,
+        latest_hash: ByteString,
+        latest_seq: i32,
+        since_epoch: i64,
+    },
 }
 
 impl Statement {
@@ -1127,6 +1136,15 @@ impl Statement {
                 Ok(Statement::CommitteeHandoff {
                     epoch: handoff.epoch,
                     committee_root: handoff.committee_root,
+                })
+            }
+            Some(statement_proto::Statement::RecoveryCommitment(commitment)) => {
+                Ok(Statement::RecoveryCommitment {
+                    target: commitment.target,
+                    recovery_id: commitment.recovery_id,
+                    latest_hash: commitment.latest_hash,
+                    latest_seq: commitment.latest_seq,
+                    since_epoch: commitment.since_epoch,
                 })
             }
             None => Err("Statement without a kind".to_string()),
@@ -1143,6 +1161,23 @@ impl Statement {
                     CommitteeHandoffProto {
                         epoch: *epoch,
                         committee_root: committee_root.clone(),
+                    },
+                )),
+            },
+            Statement::RecoveryCommitment {
+                target,
+                recovery_id,
+                latest_hash,
+                latest_seq,
+                since_epoch,
+            } => StatementProto {
+                statement: Some(statement_proto::Statement::RecoveryCommitment(
+                    RecoveryCommitmentProto {
+                        target: target.clone(),
+                        recovery_id: recovery_id.clone(),
+                        latest_hash: latest_hash.clone(),
+                        latest_seq: *latest_seq,
+                        since_epoch: *since_epoch,
                     },
                 )),
             },

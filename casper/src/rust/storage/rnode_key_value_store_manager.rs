@@ -167,6 +167,11 @@ pub fn rnode_db_mapping(
             dag_storage_env_config(),
         ),
         (
+            // The recovery commitments each held block carries.
+            Db::new("recovery-commitments-v1".to_string(), None),
+            dag_storage_env_config(),
+        ),
+        (
             // WRITE-ONCE terminal deploy verdicts (Finalized/Expired/Failed),
             // written by the finality layer's lifecycle register.
             Db::new("deploy-lifecycle-terminal".to_string(), None),

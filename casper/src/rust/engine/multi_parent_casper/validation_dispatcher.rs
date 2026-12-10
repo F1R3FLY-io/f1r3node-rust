@@ -393,6 +393,23 @@ async fn validate_contents(
                 return Ok(Either::Left(block_error));
             }
         }
+        match crate::rust::recovery::commitments_fault(
+            block,
+            snapshot.dag(),
+            snapshot.shard_conf().epoch_length,
+        ) {
+            Ok(None) => {}
+            Ok(Some(fault)) => {
+                tracing::warn!(
+                    "Block {} is invalid: {fault}.",
+                    PrettyPrinter::build_string_bytes(&block.block_hash)
+                );
+                return Ok(Either::Left(BlockError::Invalid(
+                    InvalidBlock::InvalidStatement,
+                )));
+            }
+            Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
+        }
         let (validate_block_checkpoint_result, t2) = timed_step(
             "checkpoint",
             BLOCK_VALIDATION_STEP_CHECKPOINT_TIME_METRIC,

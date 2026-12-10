@@ -543,8 +543,23 @@ message BodyProto {
 
 message StatementProto {
   oneof statement {
-    CommitteeHandoffProto committeeHandoff = 1;
+    CommitteeHandoffProto committeeHandoff     = 1;
+    RecoveryCommitmentProto recoveryCommitment = 2;
   }
+}
+
+// A committer's promise to a validator recovering its sequence after a
+// restore: the last block of it the committer held when it first promised.
+// Restated in each of the committer's blocks while it is live.
+message RecoveryCommitmentProto {
+  bytes target     = 1;
+  bytes recoveryId = 2;
+  // Empty when the committer held no block of the target.
+  bytes latestHash = 3;
+  int32 latestSeq  = 4;
+  // The epoch of the block that first made the promise; it lapses at the
+  // end of the epoch after this one.
+  int64 sinceEpoch = 5;
 }
 
 // The committee for `epoch`, as picked at the epoch change before it, named

@@ -3683,6 +3683,30 @@ pub async fn create_with_progress(
         committee
     };
 
+    let cited: Vec<Justification> = justifications.iter().cloned().collect();
+    let own: Validator = validator_identity.public_key.bytes.clone().into();
+    let own_latest = cited
+        .iter()
+        .find(|justification| justification.validator == own)
+        .map(|justification| justification.latest_block_hash.clone());
+    let intents = block_store.recovery_intents()?;
+    let commitments = crate::rust::recovery::owed_commitments(
+        own_latest.as_ref(),
+        &intents,
+        &cited,
+        &block_bonds,
+        &casper_snapshot.dag,
+        &casper_snapshot.chain_id,
+        block_data.block_number,
+        casper_snapshot.on_chain_state.shard_conf.epoch_length,
+    )?;
+    // An intent is answered once; a validator still recovering after its
+    // commitment lapses asks again.
+    for intent in &intents {
+        block_store.remove_recovery_intent(&intent.validator)?;
+    }
+    let statements: Vec<Statement> = statements.into_iter().chain(commitments).collect();
+
     let casper_version = casper_snapshot.on_chain_state.shard_conf.casper_version;
 
     // Span[F].trace(ProcessDeploysAndCreateBlockMetricsSource) from Scala

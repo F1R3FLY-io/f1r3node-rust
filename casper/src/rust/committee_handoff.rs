@@ -458,9 +458,9 @@ pub fn verify_anchor(
     .map_err(|reason| format!("its witnesses: {reason}"))
 }
 
-/// A block carries at most one statement, the handoff of a committee its
-/// finalized floor knows, and at most one handoff record, of the oldest
-/// handoff its floor has not recorded.
+/// A block carries at most one handoff, of a committee its finalized floor
+/// knows, and at most one handoff record, of the oldest handoff its floor
+/// has not recorded. Recovery commitments are judged in `recovery`.
 pub async fn validate_block(
     block: &BlockMessage,
     record: Option<&HandoffRecord>,
@@ -471,7 +471,13 @@ pub async fn validate_block(
     runtime_manager: &RuntimeManager,
 ) -> ValidBlockProcessing {
     let invalid = || Either::Left(BlockError::Invalid(InvalidBlock::InvalidStatement));
-    if block.body.statements.len() > 1 {
+    let handoffs: Vec<&Statement> = block
+        .body
+        .statements
+        .iter()
+        .filter(|statement| matches!(statement, Statement::CommitteeHandoff { .. }))
+        .collect();
+    if handoffs.len() > 1 {
         return invalid();
     }
     let committees =
@@ -479,9 +485,11 @@ pub async fn validate_block(
             Ok(committees) => committees,
             Err(error) => return Either::Left(BlockError::from_validation_error(error)),
         };
-    if block.body.statements.iter().any(|statement| {
-        let Statement::CommitteeHandoff { epoch, .. } = statement;
-        committees.handoff(*epoch).as_ref() != Some(statement)
+    if handoffs.into_iter().any(|statement| match statement {
+        Statement::CommitteeHandoff { epoch, .. } => {
+            committees.handoff(*epoch).as_ref() != Some(statement)
+        }
+        Statement::RecoveryCommitment { .. } => false,
     }) {
         return invalid();
     }

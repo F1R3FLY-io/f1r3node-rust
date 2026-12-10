@@ -4,12 +4,17 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use models::casper::{ApprovedBlockProto, BlockMessageProto, RecoveryStateProto};
+use models::casper::{
+    ApprovedBlockProto, BlockMessageProto, RecoveryIntentProto, RecoveryStateProto,
+};
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::rust::casper::protocol::casper_message::{ApprovedBlock, BlockMessage, RecoveryState};
+use models::rust::casper::protocol::casper_message::{
+    ApprovedBlock, BlockMessage, RecoveryIntent, RecoveryState,
+};
 
 const RECOVERY_STATE_KEY: [u8; 1] = [43];
+const RECOVERY_INTENT_PREFIX: [u8; 1] = [44];
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
@@ -495,6 +500,44 @@ impl KeyValueBlockStore {
             RECOVERY_STATE_KEY.to_vec(),
             state.to_proto().encode_to_vec(),
         )
+    }
+
+    /// Keeps a peer's recovery intent until this node commits to it; a newer
+    /// intent of the same validator replaces it.
+    pub fn put_recovery_intent(&self, intent: &RecoveryIntent) -> Result<(), KvStoreError> {
+        let mut key = RECOVERY_INTENT_PREFIX.to_vec();
+        key.extend_from_slice(&intent.validator);
+        self.store_approved_block
+            .put_one(key, intent.clone().to_proto().encode_to_vec())
+    }
+
+    /// The recovery intents kept and not yet committed to, by validator.
+    pub fn recovery_intents(&self) -> Result<Vec<RecoveryIntent>, KvStoreError> {
+        let mut intents = Vec::new();
+        let mut after: Option<Vec<u8>> = None;
+        loop {
+            let page = self.store_approved_block.scan_page(after.as_deref(), 256)?;
+            for (key, value) in &page.rows {
+                if key.first() == Some(&RECOVERY_INTENT_PREFIX[0]) {
+                    let proto = RecoveryIntentProto::decode(value.as_slice()).map_err(|err| {
+                        KvStoreError::SerializationError(format!(
+                            "Recovery intent decoding error. Cause: {err}"
+                        ))
+                    })?;
+                    intents.push(RecoveryIntent::from_proto(proto));
+                }
+            }
+            match page.next {
+                Some(next) => after = Some(next),
+                None => return Ok(intents),
+            }
+        }
+    }
+
+    pub fn remove_recovery_intent(&self, validator: &[u8]) -> Result<(), KvStoreError> {
+        let mut key = RECOVERY_INTENT_PREFIX.to_vec();
+        key.extend_from_slice(validator);
+        self.store_approved_block.delete(vec![key]).map(|_| ())
     }
 
     pub fn soak_capture_store(&self) -> &Arc<dyn KeyValueStore> { &self.store }
