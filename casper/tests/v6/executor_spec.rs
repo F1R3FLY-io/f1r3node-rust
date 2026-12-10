@@ -276,3 +276,61 @@ async fn each_envelope_records_its_time_and_seal_attribution_in_play_and_replay(
     assert!((block.seal_attribution.as_secs_f64() - replay_attribution).abs() < 1e-6);
     assert!(block.envelope_time >= block.seal_attribution);
 }
+
+fn firings(count: usize) -> String {
+    let sends = std::iter::repeat_n(" | x!(1)", count).collect::<String>();
+    format!("new x in {{ for (_ <= x) {{ Nil }}{sends} }}")
+}
+
+#[tokio::test]
+async fn repeated_entries_of_one_deployment_seal_cost_the_same_and_replay_agrees() {
+    with_runtime_manager(|runtime_manager, _, genesis| async move {
+        let executor = EnvelopeExecutor::new(Arc::new(runtime_manager), 2);
+        let pre_root = genesis.body.state.post_state_hash.clone();
+        let chained = "new a, b, c in { contract a(@n) = { b!(n) | c!(n) } | \
+                       contract b(@n) = { c!(n) } | contract c(@_) = { Nil } | \
+                       a!(1) | a!(2) | a!(3) | a!(4) | a!(5) | a!(6) | a!(7) | a!(8) | \
+                       b!(9) | b!(10) | b!(11) | b!(12) | c!(13) | c!(14) | c!(15) | c!(16) }";
+        let mut envelopes = (0..5)
+            .map(|count| envelope(&firings(count), count as i64 + 1, &DEFAULT_SEC))
+            .collect::<Vec<_>>();
+        envelopes.push(envelope(&firings(32), 6, &DEFAULT_SEC2));
+        envelopes.push(envelope(chained, 7, &DEFAULT_SEC2));
+
+        let executed = executor
+            .execute(&pre_root, envelopes, block_data())
+            .await
+            .expect("the block executes");
+        assert!(executed.runs.iter().all(|run| !run.failed));
+        assert_eq!(executed.merged, vec![true; 7]);
+
+        let phlo = executed
+            .runs
+            .iter()
+            .map(|run| run.compute_phlo)
+            .collect::<Vec<_>>();
+        let first = phlo[1] - phlo[0];
+        assert!(first > 0);
+        for count in 1..4 {
+            assert_eq!(phlo[count + 1] - phlo[count], first, "{phlo:?}");
+        }
+        assert_eq!(phlo[5], phlo[0] + 32 * first, "{phlo:?}");
+
+        let replayed = executor
+            .replay(
+                &pre_root,
+                executed.processed.clone(),
+                &executed.gate.entries,
+                block_data(),
+            )
+            .await
+            .expect("the block replays");
+        assert_eq!(replayed.mid_root, executed.mid_root);
+        assert_eq!(replayed.merged, executed.merged);
+        for (recorded, again) in executed.runs.iter().zip(&replayed.runs) {
+            assert_eq!(recorded.recorded().mismatch(again), None);
+        }
+    })
+    .await
+    .unwrap();
+}

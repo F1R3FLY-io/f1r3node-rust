@@ -8,10 +8,15 @@ use serde_json::Value;
 struct Series {
     layer: String,
     label: String,
+    commit: String,
     workload: String,
+    form: String,
+    searches: String,
+    width: u64,
     depth: u64,
     meter: String,
     mode: String,
+    probes: bool,
 }
 
 #[derive(Default)]
@@ -20,11 +25,9 @@ struct Point {
     cpu_use: Vec<f64>,
     lock_share: Vec<f64>,
     lock_wait: BTreeMap<String, f64>,
-    widths: Vec<u64>,
     invalid: usize,
     reasons: Vec<String>,
     unit: &'static str,
-    probes: bool,
 }
 
 fn quantile(sorted: &[f64], q: f64) -> f64 {
@@ -115,15 +118,20 @@ fn main() {
             };
             let commit = text(&row, "commit");
             if !commit.is_empty() && !commits.contains(&commit) {
-                commits.push(commit);
+                commits.push(commit.clone());
             }
             let key = Series {
                 layer: text(&row, "layer"),
                 label: text(&row, "label"),
+                commit: commit.clone(),
                 workload: text(&row, "workload"),
+                form: text(&row, "form"),
+                searches: text(&row, "searches"),
+                width: row["width"].as_u64().unwrap_or(0),
                 depth: row["depth"].as_u64().unwrap_or(0),
                 meter: text(&row, "meter"),
                 mode: text(&row, "mode"),
+                probes: row["probes"].as_bool().unwrap_or(false),
             };
             let processors = row["processors"].as_u64().unwrap_or(0);
             let point = series
@@ -150,8 +158,6 @@ fn main() {
             point
                 .cpu_use
                 .push(row["cpu_use"].as_f64().unwrap_or(f64::NAN));
-            point.widths.push(row["width"].as_u64().unwrap_or(0));
-            point.probes = row["probes"].as_bool().unwrap_or(false);
             let wall = row["wall_ns"].as_f64().unwrap_or(0.0);
             let mut waited = 0.0;
             if let Some(locks) = row["locks"].as_object() {
@@ -169,7 +175,7 @@ fn main() {
 
     let mut report = String::new();
     let mut csv = String::from(
-        "layer,label,workload,depth,meter,mode,processors,width,unit,repetitions,invalid,median,\
+        "layer,label,commit,workload,form,searches,depth,meter,mode,probes,processors,width,unit,repetitions,invalid,median,\
          q1,q3,speedup,efficiency,serial_fraction,per_processor,cpu_use,lock_wait_share,\
          top_lock\n",
     );
@@ -190,8 +196,18 @@ fn main() {
     for (key, points) in &series {
         writeln!(
             report,
-            "## {} {} depth={} meter={} mode={} {}\n",
-            key.layer, key.workload, key.depth, key.meter, key.mode, key.label
+            "## {} {} form={} searches={} width={} depth={} meter={} mode={} probes={} commit={} {}\n",
+            key.layer,
+            key.workload,
+            key.form,
+            key.searches,
+            key.width,
+            key.depth,
+            key.meter,
+            key.mode,
+            key.probes,
+            key.commit,
+            key.label
         )
         .unwrap();
         writeln!(
@@ -231,7 +247,7 @@ fn main() {
                 .filter(|_| *processors > 1)
                 .map(|s| (1.0 / s - 1.0 / p) / (1.0 - 1.0 / p));
             let cpu = median(&point.cpu_use);
-            let lock = if point.probes {
+            let lock = if key.probes {
                 Some(median(&point.lock_share))
             } else {
                 None
@@ -243,7 +259,7 @@ fn main() {
                 .max_by(|a, b| a.1.total_cmp(b.1))
                 .map(|(site, _)| site.clone())
                 .unwrap_or_default();
-            let width = point.widths.first().copied().unwrap_or(0);
+            let width = key.width;
             let show = |v: Option<f64>, digits: usize| {
                 v.map(|v| format!("{v:.digits$}")).unwrap_or_default()
             };
@@ -264,14 +280,18 @@ fn main() {
             .unwrap();
             writeln!(
                 csv,
-                "{},{:?},{},{},{},{},{processors},{width},{},{},{},{mid},{q1},{q3},{},{},{},{},\
-                 {cpu},{},{top}",
+                "{},{:?},{},{},{},{},{},{},{},{},{processors},{width},{},{},{},{mid},{q1},{q3},{},\
+                 {},{},{},{cpu},{},{top}",
                 key.layer,
                 key.label,
+                key.commit,
                 key.workload,
+                key.form,
+                key.searches,
                 key.depth,
                 key.meter,
                 key.mode,
+                key.probes,
                 point.unit,
                 values.len(),
                 point.invalid,

@@ -51,15 +51,14 @@ mkdir -p "$out"
 results="$out/l1.jsonl"
 : >"$results"
 
-# One logical CPU for each physical core, in NUMA node order.
-mapfile -t cores < <(lscpu -p=CPU,CORE,SOCKET,NODE | grep -v '^#' |
+# One usable logical CPU for each physical core, in NUMA node order.
+allowed="$(taskset -cp $$ | sed 's/.*: //')"
+mapfile -t usable < <(lscpu -p=CPU,CORE,SOCKET,NODE | grep -v '^#' |
+	while IFS=, read -r cpu core socket node; do
+		if taskset -c "$cpu" true 2>/dev/null; then echo "$cpu,$core,$socket,$node"; fi
+	done |
 	awk -F, '{ key = $3 "-" $2; if (!(key in seen)) { seen[key] = 1; print $4 "," $1 } }' |
 	sort -t, -k1,1n -k2,2n | cut -d, -f2)
-allowed="$(taskset -cp $$ | sed 's/.*: //')"
-usable=()
-for cpu in "${cores[@]}"; do
-	if taskset -c "$cpu" true 2>/dev/null; then usable+=("$cpu"); fi
-done
 host_cores="${#usable[@]}"
 
 commit="$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
@@ -112,4 +111,8 @@ for p in $PROCESSORS; do
 	done
 done
 
+if [ ! -s "$results" ]; then
+	echo "no sweep point ran: no processor count in PROCESSORS fits the $host_cores usable physical cores" >&2
+	exit 1
+fi
 echo "$results"
