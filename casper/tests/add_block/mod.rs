@@ -1,2 +1,3 @@
+mod incoming_validation_context_spec;
 mod multi_parent_casper_add_block_spec;
 pub mod proposer_spec;

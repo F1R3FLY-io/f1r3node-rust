@@ -22,7 +22,7 @@ use rspace_plus_plus::rspace::history::Either;
 use super::snapshot::record_dag_cardinality_metrics;
 use super::types::MultiParentCasperImpl;
 use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
-use crate::rust::casper::CasperSnapshot;
+use crate::rust::casper::{BlockValidationContext, CasperShardConf};
 use crate::rust::equivocation_detector::EquivocationDetector;
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
@@ -36,6 +36,37 @@ use crate::rust::metrics_constants::{
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::interpreter_util::validate_block_checkpoint;
 use crate::rust::validate::Validate;
+
+pub(crate) struct IncomingBlockValidationContext<'a> {
+    pub(super) dag: KeyValueDagRepresentation,
+    chain_id: BlockHash,
+    last_finalized_block: BlockHash,
+    shard_conf: &'a CasperShardConf,
+}
+
+impl BlockValidationContext for IncomingBlockValidationContext<'_> {
+    fn dag(&self) -> &KeyValueDagRepresentation { &self.dag }
+
+    fn chain_id(&self) -> &BlockHash { &self.chain_id }
+
+    fn last_finalized_block(&self) -> &BlockHash { &self.last_finalized_block }
+
+    fn shard_conf(&self) -> &CasperShardConf { self.shard_conf }
+}
+
+pub(crate) fn incoming_context(
+    this: &MultiParentCasperImpl,
+) -> Result<IncomingBlockValidationContext<'_>, CasperError> {
+    let dag = this.block_dag_storage.get_representation()?;
+    let last_finalized_block = dag.last_finalized_block();
+    record_dag_cardinality_metrics(&dag);
+    Ok(IncomingBlockValidationContext {
+        dag,
+        chain_id: super::snapshot::chain_id(this)?,
+        last_finalized_block,
+        shard_conf: &this.casper_shard_conf,
+    })
+}
 
 async fn timed_step<A, Fut>(
     step_name: &'static str,
@@ -61,7 +92,7 @@ where
 async fn derive_floor_context(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
-    snapshot: &CasperSnapshot,
+    snapshot: &dyn BlockValidationContext,
 ) -> Result<crate::rust::finality::floor_context::FloorContext, CasperError> {
     let latest_messages: std::collections::BTreeMap<
         models::rust::validator::Validator,
@@ -72,7 +103,7 @@ async fn derive_floor_context(
         .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
         .collect();
     crate::rust::finality::floor_context::FloorContext::derive(
-        &snapshot.dag,
+        snapshot.dag(),
         &this.block_store,
         &block.header.parents_hash_list,
         &latest_messages,
@@ -99,7 +130,7 @@ enum TwinJudgement {
 async fn judge_twin(
     this: &MultiParentCasperImpl,
     twin_hash: &BlockHash,
-    snapshot: &mut CasperSnapshot,
+    snapshot: &mut dyn BlockValidationContext,
     local_validator: Option<&models::rust::validator::Validator>,
 ) -> Result<TwinJudgement, CasperError> {
     let verdict = match this.judged_twins.get(twin_hash) {
@@ -148,7 +179,7 @@ async fn judge_twin(
 async fn equivocating_dependencies_verdict(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
-    snapshot: &mut CasperSnapshot,
+    snapshot: &mut dyn BlockValidationContext,
     local_validator: Option<&models::rust::validator::Validator>,
 ) -> Result<Option<BlockError>, CasperError> {
     let parents = block
@@ -164,7 +195,7 @@ async fn equivocating_dependencies_verdict(
     });
     for (dependency, invalid_as) in parents.chain(justifications) {
         let held_as_equivocation = snapshot
-            .dag
+            .dag()
             .lookup(dependency)?
             .is_some_and(|metadata| metadata.is_invalid());
         if !held_as_equivocation {
@@ -200,14 +231,14 @@ async fn equivocating_dependencies_verdict(
 async fn run_validation_steps(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
-    snapshot: &mut CasperSnapshot,
+    snapshot: &mut dyn BlockValidationContext,
     skip_checkpoint_and_bonds: bool,
 ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
     // A block of another shard or chain is foreign: nothing else is judged of
     // it, so it is never taken for an equivocation of a key it shares.
     for verdict in [
         Validate::shard_identifier(block, &this.casper_shard_conf.shard_name),
-        Validate::chain_identifier(block, &snapshot.chain_id),
+        Validate::chain_identifier(block, snapshot.chain_id()),
     ] {
         if let Either::Left(error) = verdict {
             return Ok(Either::Left(error));
@@ -246,7 +277,7 @@ async fn run_validation_steps(
         BLOCK_VALIDATION_STEP_SIMPLE_EQUIVOCATION_TIME_METRIC,
         async {
             EquivocationDetector::equivocation_verdict(
-                &snapshot.dag,
+                snapshot.dag(),
                 block,
                 requested_as_dependency,
             )
@@ -276,7 +307,7 @@ async fn run_validation_steps(
 async fn validate_contents(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
-    snapshot: &mut CasperSnapshot,
+    snapshot: &mut dyn BlockValidationContext,
     skip_checkpoint_and_bonds: bool,
     local_validator: Option<&models::rust::validator::Validator>,
     equivocation_time: &str,
@@ -330,7 +361,7 @@ async fn validate_contents(
     }
 
     if let Some(engine) = this.v6.as_ref() {
-        match engine.check_block(block, &snapshot.dag)? {
+        match engine.check_block(block, snapshot.dag())? {
             Ok((body, _records)) => engine.observe_block(block, &body),
             Err(reason) => {
                 tracing::warn!(
@@ -428,7 +459,7 @@ async fn validate_contents(
         async {
             EquivocationDetector::check_neglected_equivocations(
                 block,
-                &snapshot.dag,
+                snapshot.dag(),
                 &this.block_store,
                 &this.approved_block,
                 &post_state_bonds,
@@ -479,7 +510,7 @@ async fn validate_contents(
     tracing::debug!(target: "f1r3fly.casper", "Validation timing breakdown: {}", timing_breakdown);
 
     if let Some(ctx) = &floor_ctx {
-        if let Err(error) = ctx.cache_for_block(&snapshot.dag, &block.block_hash) {
+        if let Err(error) = ctx.cache_for_block(snapshot.dag(), &block.block_hash) {
             tracing::warn!(
                 target: "f1r3fly.casper",
                 block = %PrettyPrinter::build_string_bytes(&block.block_hash),
@@ -544,7 +575,7 @@ async fn update_mergeable_cache_after_validation(
 pub(crate) async fn dispatch_validate(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
-    snapshot: &mut CasperSnapshot,
+    snapshot: &mut dyn BlockValidationContext,
 ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
     tracing::info!(
         "Validating block {}",
@@ -610,7 +641,7 @@ fn record_arrival_depth(this: &MultiParentCasperImpl, block: &BlockMessage) {
 pub(crate) async fn dispatch_validate_self_created(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
-    snapshot: &mut CasperSnapshot,
+    snapshot: &mut dyn BlockValidationContext,
     pre_state_hash: Bytes,
     post_state_hash: Bytes,
 ) -> Result<Either<BlockError, ValidBlock>, CasperError> {

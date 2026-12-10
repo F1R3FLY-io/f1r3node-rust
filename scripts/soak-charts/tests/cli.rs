@@ -584,7 +584,7 @@ fn heatmap_ends_a_side_margin_after_its_last_column() {
             .fold(0.0, f64::max);
         let gap = width - last;
         assert!(
-            (0.0..=25.0).contains(&gap),
+            (23.0..=25.0).contains(&gap),
             "{days} dates: the svg is {width:.1} px wide and the last column ends at {last:.1}"
         );
     }
