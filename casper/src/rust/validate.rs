@@ -37,6 +37,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use block_storage::rust::dag::recovery_lines::{ChainEnd, Side};
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::hash::blake2b256::Blake2b256;
 use crypto::rust::signatures::secp256k1::Secp256k1;
@@ -1878,9 +1879,11 @@ impl Validate {
     ///
     /// Compares the justifications `b`'s own previous block cites for other
     /// validators against those `b` cites, and rejects any that move back to a
-    /// lower sequence number. Both blocks are signed and `b` cites the
-    /// previous one, so every node holding `b` reaches the same verdict. The
-    /// sender's own entry is not compared: the equivocation check judges it.
+    /// lower sequence number on one recovery line, or from a validator's
+    /// recovery back to the stale line it left. Both blocks are signed and `b`
+    /// cites the previous one, so every node holding `b` reaches the same
+    /// verdict. The sender's own entry is not compared: the equivocation check
+    /// judges it.
     /// A missing previous block or witness returns `Undecidable` with its hash.
     pub fn justification_regressions(
         b: &BlockMessage,
@@ -1949,7 +1952,27 @@ impl Validate {
                         }
                     };
 
-                    if new_justification.sequence_number < cur_justification.sequence_number {
+                    let regresses = if new_justification.sender == cur_justification.sender {
+                        match s.dag().recovered_side(
+                            ChainEnd::held(&new_justification),
+                            ChainEnd::held(&cur_justification),
+                        ) {
+                            Ok(Some(Side::First)) => false,
+                            Ok(Some(Side::Second)) => true,
+                            Ok(None) => {
+                                new_justification.sequence_number
+                                    < cur_justification.sequence_number
+                            }
+                            Err(e) => {
+                                return Either::Left(BlockError::from_validation_error(
+                                    CasperError::from(e),
+                                ))
+                            }
+                        }
+                    } else {
+                        new_justification.sequence_number < cur_justification.sequence_number
+                    };
+                    if regresses {
                         log_warn(cur_justification_hash, new_justification_hash, sender);
                         return Either::Left(BlockError::Invalid(
                             InvalidBlock::JustificationRegression,

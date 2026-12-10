@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use block_storage::rust::dag::recovery_lines::{carries_recovery, ChainEnd, Side};
 use block_storage::rust::deploy::key_value_deploy_storage::{
     KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
 };
@@ -306,12 +307,23 @@ where
             return Ok((!formable).then_some(NotReadyReason::Recovering));
         };
         let own: prost::bytes::Bytes = self.validator.public_key.bytes.clone().into();
+        // A block of this key on the line its recovery left behind is its own
+        // stale history, not another signer's.
         let foreign_at = |seq_num: i32| -> Result<bool, CasperError> {
-            Ok(casper_snapshot
-                .dag
-                .blocks_at(&own, seq_num)?
-                .iter()
-                .any(|hash| *hash != recorded.block_hash))
+            for hash in casper_snapshot.dag.blocks_at(&own, seq_num)? {
+                if hash == recorded.block_hash {
+                    continue;
+                }
+                let held = casper_snapshot.dag.lookup_unsafe(&hash)?;
+                if casper_snapshot.dag.recovered_side(
+                    ChainEnd::arriving(&recorded, carries_recovery(&recorded)),
+                    ChainEnd::held(&held),
+                )? != Some(Side::First)
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         };
         // No entry means the view holds no block this key signed.
         let own_latest = casper_snapshot

@@ -3,9 +3,9 @@
 //!
 //! ## Responsibilities
 //!
-//! * [`EquivocationDetector::equivocation_of`] — an equivocation is two
-//!   blocks signed by one sender at one sequence number; finds the held
-//!   sibling of a freshly-arrived block.
+//! * [`EquivocationDetector::equivocation_verdict`] — an equivocation is two
+//!   blocks signed by one sender at one sequence number on one recovery
+//!   line; judges a freshly-arrived block against its held twin.
 //! * [`EquivocationDetector::check_neglected_equivocations`] — a block whose
 //!   justifications show both blocks of an equivocation must leave the
 //!   equivocator unbonded.
@@ -41,28 +41,17 @@ pub struct EquivocationDetector;
 type CanonicalChildCache = HashMap<(BlockHash, Validator, i64), Option<BlockHash>>;
 
 impl EquivocationDetector {
-    /// The sender's other held block at `block`'s sequence number, the one
-    /// with the lowest hash if several are held: the block that makes `block`
-    /// an equivocation.
-    pub fn equivocation_of(
-        dag: &KeyValueDagRepresentation,
-        block: &BlockMessage,
-    ) -> Result<Option<BlockHash>, KvStoreError> {
-        Ok(dag
-            .blocks_at(&block.sender, block.seq_num)?
-            .into_iter()
-            .filter(|hash| *hash != block.block_hash)
-            .min())
-    }
-
     /// The verdict on a block that equivocates: admissible when another block
-    /// has requested it as a dependency, ignorable otherwise.
+    /// has requested it as a dependency, ignorable otherwise. `recovers` when
+    /// `block` carries a recovery judged valid: its sender's blocks on the
+    /// line the recovery left behind are no twins of it.
     pub fn equivocation_verdict(
         dag: &KeyValueDagRepresentation,
         block: &BlockMessage,
+        recovers: bool,
         requested_as_dependency: bool,
     ) -> Result<ValidBlockProcessing, KvStoreError> {
-        let Some(sibling) = Self::equivocation_of(dag, block)? else {
+        let Some(sibling) = dag.twin_of(block, recovers)? else {
             return Ok(Either::Right(ValidBlock::Valid));
         };
         tracing::warn!(
@@ -539,7 +528,7 @@ mod tests {
         for (held, seq) in [(&a3, 3), (&a2, 2), (&a1, 1)] {
             let sibling = block(&v, seq, hash(20 + seq as u8), None);
             assert_eq!(
-                EquivocationDetector::equivocation_of(&dag, &sibling).unwrap(),
+                dag.twin_of(&sibling, false).unwrap(),
                 Some(held.block_hash.clone()),
                 "seq {seq}"
             );
@@ -551,18 +540,9 @@ mod tests {
         let (dag, v, [_, a2, a3]) = chain_of_three();
         let next = block(&v, 4, hash(14), Some(a3.block_hash.clone()));
         let other = block(&validator(2), 2, hash(32), None);
-        assert_eq!(
-            EquivocationDetector::equivocation_of(&dag, &a2).unwrap(),
-            None
-        );
-        assert_eq!(
-            EquivocationDetector::equivocation_of(&dag, &next).unwrap(),
-            None
-        );
-        assert_eq!(
-            EquivocationDetector::equivocation_of(&dag, &other).unwrap(),
-            None
-        );
+        assert_eq!(dag.twin_of(&a2, false).unwrap(), None);
+        assert_eq!(dag.twin_of(&next, false).unwrap(), None);
+        assert_eq!(dag.twin_of(&other, false).unwrap(), None);
     }
 
     #[test]
@@ -574,7 +554,8 @@ mod tests {
             (false, InvalidBlock::IgnorableEquivocation),
         ] {
             let verdict =
-                EquivocationDetector::equivocation_verdict(&dag, &sibling, requested).unwrap();
+                EquivocationDetector::equivocation_verdict(&dag, &sibling, false, requested)
+                    .unwrap();
             assert_eq!(verdict, Either::Left(BlockError::Invalid(expected)));
         }
     }

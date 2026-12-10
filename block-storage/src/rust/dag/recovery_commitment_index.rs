@@ -14,8 +14,6 @@ use prost::Message;
 use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
 use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
 
-const PRUNE_PAGE: usize = 256;
-
 #[derive(Clone)]
 pub struct RecoveryCommitmentIndex {
     store: Arc<dyn KeyValueStore>,
@@ -87,28 +85,6 @@ impl RecoveryCommitmentIndex {
         }
         Ok(commitments)
     }
-
-    /// Drops every row of a block below `block_number`.
-    pub fn prune_below(&self, block_number: i64) -> Result<usize, KvStoreError> {
-        let Ok(cutoff) = u64::try_from(block_number) else {
-            return Ok(0);
-        };
-        let cutoff = cutoff.to_be_bytes();
-        let mut removed = 0;
-        loop {
-            let page = self.store.scan_page(None, PRUNE_PAGE)?;
-            let below: Vec<Vec<u8>> = page
-                .rows
-                .into_iter()
-                .map(|(key, _)| key)
-                .take_while(|key| key.len() >= 8 && key[..8] < cutoff[..])
-                .collect();
-            if below.is_empty() {
-                return Ok(removed);
-            }
-            removed += self.store.delete(below)?;
-        }
-    }
 }
 
 #[cfg(test)]
@@ -129,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn a_block_s_commitments_are_read_back_until_its_height_is_pruned() {
+    fn a_block_s_commitments_are_read_back_by_its_height_and_hash() {
         let index = RecoveryCommitmentIndex::in_memory();
         let mut block = get_random_block_default();
         block.body.state.block_number = 12;
@@ -145,7 +121,6 @@ mod tests {
             commitment(5)
         ]);
         assert_eq!(index.commitments_of(13, &plain.block_hash).unwrap(), vec![]);
-        assert_eq!(index.prune_below(13).unwrap(), 1);
-        assert_eq!(index.commitments_of(12, &block.block_hash).unwrap(), vec![]);
+        assert_eq!(index.commitments_of(13, &block.block_hash).unwrap(), vec![]);
     }
 }

@@ -2,6 +2,7 @@ pub mod block_dag_key_value_storage;
 pub mod carrier_index;
 pub mod committee_handoff_index;
 pub mod recovery_commitment_index;
+pub mod recovery_lines;
 pub mod block_metadata_store;
 pub mod dag_history_index;
 pub mod dag_gc_store;

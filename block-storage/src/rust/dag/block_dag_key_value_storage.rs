@@ -66,6 +66,7 @@ use super::deploy_lifecycle_types::{
     TerminalRecord,
 };
 use super::recovery_commitment_index::RecoveryCommitmentIndex;
+use super::recovery_lines::{carries_recovery, recovered_side, twin_of, ChainEnd, Side};
 
 pub type DeployId = shared::rust::ByteString;
 
@@ -1007,6 +1008,39 @@ impl KeyValueDagRepresentation {
             }
         }
         Ok(held)
+    }
+
+    /// The sender's other held block at `block`'s sequence number on `block`'s
+    /// recovery line, the one with the lowest hash: the block that makes
+    /// `block` an equivocation. `recovers` when `block` carries a recovery
+    /// judged valid.
+    pub fn twin_of(
+        &self,
+        block: &BlockMessage,
+        recovers: bool,
+    ) -> Result<Option<BlockHash>, KvStoreError> {
+        twin_of(
+            block,
+            recovers,
+            self.blocks_at(&block.sender, block.seq_num)?,
+            |hash| self.lookup(hash),
+            &self.recovery_commitments,
+        )
+    }
+
+    /// The side whose chain alone holds a recovery above where the chains of
+    /// two blocks of one validator meet.
+    pub fn recovered_side(
+        &self,
+        first: ChainEnd,
+        second: ChainEnd,
+    ) -> Result<Option<Side>, KvStoreError> {
+        recovered_side(
+            first,
+            second,
+            |hash| self.lookup(hash),
+            &self.recovery_commitments,
+        )
     }
 
     pub fn self_justification(
@@ -2115,8 +2149,9 @@ impl BlockDagKeyValueStorage {
         result
     }
 
-    /// The sender's other held block at `block`'s sequence number, the one
-    /// with the lowest hash.
+    /// The sender's other held block at `block`'s sequence number on the same
+    /// recovery line, the one with the lowest hash. `block` is judged valid or
+    /// settled, so a recovery it carries holds.
     fn held_sibling(&self, block: &BlockMessage) -> Result<Option<BlockHash>, KvStoreError> {
         if block.sender.is_empty() {
             return Ok(None);
@@ -2143,10 +2178,41 @@ impl BlockDagKeyValueStorage {
                 held
             }
         };
-        Ok(held
-            .into_iter()
-            .filter(|hash| *hash != block.block_hash)
-            .min())
+        twin_of(
+            block,
+            carries_recovery(block),
+            held,
+            |hash| self.block_metadata_index.read().get(hash),
+            &self.recovery_commitments,
+        )
+    }
+
+    /// Whether `block` takes its sender's latest-message slot from `slot`. A
+    /// block on a recovery the slot's chain lacks takes it, a block lacking a
+    /// recovery the slot's chain holds never does, and otherwise the higher
+    /// sequence number does. `judged` is false for a block held as an
+    /// equivocation, whose recovery is unjudged.
+    fn takes_slot(
+        &self,
+        block: &BlockMessage,
+        judged: bool,
+        slot: &BlockMetadata,
+    ) -> Result<bool, KvStoreError> {
+        if slot.sender != block.sender {
+            return Ok(block.seq_num >= slot.sequence_number);
+        }
+        Ok(
+            match recovered_side(
+                ChainEnd::arriving(block, judged && carries_recovery(block)),
+                ChainEnd::held(slot),
+                |hash| self.block_metadata_index.read().get(hash),
+                &self.recovery_commitments,
+            )? {
+                Some(Side::First) => true,
+                Some(Side::Second) => false,
+                None => block.seq_num >= slot.sequence_number,
+            },
+        )
     }
 
     /// Projects `block`'s executions and rejection records into the per-sig
@@ -2540,7 +2606,7 @@ impl BlockDagKeyValueStorage {
                                 }
                             }
                             match metadata {
-                                Some(metadata) => block.seq_num >= metadata.sequence_number,
+                                Some(slot) => self.takes_slot(block, !invalid, &slot)?,
                                 None => true,
                             }
                         }

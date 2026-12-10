@@ -467,6 +467,178 @@ async fn a_validator_restored_without_its_record_recovers_above_its_lost_block()
     }
 }
 
+/// The restored validator's recovery once `committers` have committed to
+/// `lost`, the last block of it they hold; every peer and the restored node
+/// hold their commitments.
+async fn recover(
+    nodes: &mut [TestNode],
+    restored: &mut TestNode,
+    lost: &BlockMessage,
+    committers: &[usize],
+    record: &Path,
+) -> BlockMessage {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::recovery::sign_intent;
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    let chain = nodes[1].genesis.block_hash.clone();
+    let state = RecoveryState {
+        recovery_id: vec![7; 32].into(),
+        anchor_hash: chain.clone(),
+    };
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    let recovering = nodes[VALIDATOR]
+        .validator_id_opt
+        .clone()
+        .expect("validator");
+    let intent = sign_intent(&recovering, &state, &chain);
+    admit(restored, lost).await;
+    for &peer in committers {
+        assert!(nodes[peer]
+            .casper
+            .note_recovery_intent(intent.clone())
+            .expect("intent"));
+        let committing = nodes[peer].create_block_unsafe(&[]).await.expect("block");
+        for node in nodes.iter_mut().skip(1) {
+            admit(node, &committing).await;
+        }
+        admit(restored, &committing).await;
+    }
+    propose(restored, record)
+        .await
+        .block_message_opt
+        .expect("the restored validator signs its recovery")
+}
+
+fn latest_of(node: &TestNode, validator: &Bytes) -> Option<Bytes> {
+    node.block_dag_storage
+        .get_representation()
+        .expect("dag")
+        .latest_message_hash(validator)
+}
+
+/// A block the validator signed before it crashed, which no committer held,
+/// reaches the network after the recovery that reuses its sequence number.
+/// Whichever of the two a node receives first, it keeps both as valid blocks
+/// and holds no equivocation; the recovery's line is the validator's latest,
+/// and the recovered validator goes on proposing while it holds the old
+/// block. A recovery judged invalid at that sequence number is still an
+/// equivocation of it.
+#[tokio::test]
+async fn a_block_from_before_the_crash_is_kept_beside_the_recovery_without_an_equivocation() {
+    use casper::rust::block_status::{BlockError, InvalidBlock};
+    use models::rust::casper::protocol::casper_message::Statement;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (mut nodes, mut restored, lost) = restored_after_losing_the_latest_block(&record).await;
+    let stale = signed_by_validator(&nodes[VALIDATOR], &record).await;
+    let lost_record = directory.path().join("record-of-a-new-volume");
+    let recovery = recover(&mut nodes, &mut restored, &lost, &[1, 2, 3], &lost_record).await;
+    assert_eq!(recovery.seq_num, stale.seq_num);
+
+    admit(&mut nodes[1], &recovery).await;
+    admit(&mut nodes[1], &stale).await;
+    admit(&mut nodes[2], &stale).await;
+    admit(&mut nodes[2], &recovery).await;
+    for node in &nodes[1..3] {
+        assert_eq!(
+            latest_of(node, &lost.sender),
+            Some(recovery.block_hash.clone())
+        );
+        assert_eq!(
+            node.block_dag_storage
+                .get_representation()
+                .expect("dag")
+                .equivocations_of(&lost.sender)
+                .expect("equivocations"),
+            vec![]
+        );
+    }
+
+    let mut misdirected = recovery.clone();
+    for statement in misdirected.body.statements.iter_mut() {
+        if let Statement::Recovery { recovered_to, .. } = statement {
+            *recovered_to = Bytes::new();
+        }
+    }
+    let misdirected = nodes[VALIDATOR]
+        .validator_id_opt
+        .clone()
+        .expect("validator")
+        .sign_block(&misdirected);
+    admit(&mut nodes[3], &stale).await;
+    assert_eq!(
+        nodes[3].add_block(misdirected).await.expect("process"),
+        Either::Left(BlockError::Invalid(InvalidBlock::IgnorableEquivocation))
+    );
+
+    admit(&mut restored, &stale).await;
+    let next = propose(&restored, &lost_record)
+        .await
+        .block_message_opt
+        .expect("the recovered validator proposes while it holds its old block");
+    assert_eq!(next.seq_num, recovery.seq_num + 1);
+}
+
+/// A validator that did not commit cites the recovering validator's old
+/// blocks, above the block the recovery continues from. Once it holds the
+/// recovery it cites the recovery, a lower sequence number, and its block is
+/// valid; citing the old line again after that is a regression.
+#[tokio::test]
+async fn a_peer_that_cited_the_old_line_follows_the_recovery_and_may_not_return() {
+    use casper::rust::block_status::{BlockError, InvalidBlock};
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (mut nodes, mut restored, lost) = restored_after_losing_the_latest_block(&record).await;
+    let stale = signed_by_validator(&nodes[VALIDATOR], &record).await;
+    let stale_above = signed_by_validator(&nodes[VALIDATOR], &record).await;
+    let lost_record = directory.path().join("record-of-a-new-volume");
+    let recovery = recover(&mut nodes, &mut restored, &lost, &[1, 2], &lost_record).await;
+
+    for block in [&stale, &stale_above] {
+        admit(&mut nodes[3], block).await;
+        admit(&mut nodes[1], block).await;
+    }
+    let citing = nodes[3].create_block_unsafe(&[]).await.expect("block");
+    assert_eq!(
+        latest_of(&nodes[3], &lost.sender),
+        Some(stale_above.block_hash.clone())
+    );
+    admit(&mut nodes[3], &citing).await;
+    admit(&mut nodes[1], &citing).await;
+
+    admit(&mut nodes[3], &recovery).await;
+    admit(&mut nodes[1], &recovery).await;
+    let following = nodes[3].create_block_unsafe(&[]).await.expect("block");
+    assert!(following
+        .justifications
+        .iter()
+        .any(|j| j.validator == lost.sender && j.latest_block_hash == recovery.block_hash));
+    admit(&mut nodes[3], &following).await;
+    admit(&mut nodes[1], &following).await;
+
+    let mut returning = nodes[3].create_block_unsafe(&[]).await.expect("block");
+    for justification in returning.justifications.iter_mut() {
+        if justification.validator == lost.sender {
+            justification.latest_block_hash = stale_above.block_hash.clone();
+        }
+    }
+    let returning = nodes[3]
+        .validator_id_opt
+        .clone()
+        .expect("validator")
+        .sign_block(&returning);
+    assert_eq!(
+        nodes[1].add_block(returning).await.expect("process"),
+        Either::Left(BlockError::Invalid(InvalidBlock::JustificationRegression))
+    );
+}
+
 /// A block of `identity` building on `parent`, carrying `statements`, held
 /// by `node` as settled history.
 fn settled_block_of(

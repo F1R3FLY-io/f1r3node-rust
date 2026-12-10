@@ -12,6 +12,7 @@ use std::sync::Arc;
 use block_storage::rust::dag::block_dag_key_value_storage::{
     BlockDagKeyValueStorage, InsertMode, KeyValueDagRepresentation,
 };
+use block_storage::rust::dag::recovery_lines::carries_recovery;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::BlockMessage;
@@ -114,6 +115,54 @@ async fn derive_floor_context(
     .await
 }
 
+/// Why the recovery `block` carries is invalid, or why it cannot be judged
+/// yet; `None` when it carries none or a valid one.
+fn recovery_verdict(
+    this: &MultiParentCasperImpl,
+    block: &BlockMessage,
+    dag: &KeyValueDagRepresentation,
+    chain_id: &BlockHash,
+    shard_conf: &CasperShardConf,
+) -> Option<BlockError> {
+    if !carries_recovery(block) {
+        return None;
+    }
+    let genesis = match this.block_store.get(chain_id) {
+        Ok(Some(genesis)) => crate::rust::committee_handoff::Genesis::of(&genesis),
+        Ok(None) => {
+            return Some(BlockError::from_validation_error(
+                CasperError::BlockNotHeld(
+                    chain_id.clone(),
+                    shared::rust::store::key_value_store::MissingBlockContext::new(
+                        "recovery genesis",
+                    ),
+                ),
+            ))
+        }
+        Err(ex) => return Some(BlockError::from_validation_error(CasperError::from(ex))),
+    };
+    match crate::rust::recovery::recovery_fault(
+        block,
+        dag,
+        &this.block_store,
+        &genesis,
+        crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+            shard_conf.fault_tolerance_threshold_ppm,
+        ),
+        shard_conf.epoch_length,
+    ) {
+        Ok(None) => None,
+        Ok(Some(fault)) => {
+            tracing::warn!(
+                "Block {} is invalid: {fault}.",
+                PrettyPrinter::build_string_bytes(&block.block_hash)
+            );
+            Some(BlockError::Invalid(InvalidBlock::InvalidStatement))
+        }
+        Err(ex) => Some(BlockError::from_validation_error(ex)),
+    }
+}
+
 /// The judgement of a twin's contents.
 enum TwinJudgement {
     Valid,
@@ -142,16 +191,27 @@ async fn judge_twin(
                     PrettyPrinter::build_string_bytes(twin_hash)
                 ))
             })?;
-            let verdict = match Box::pin(validate_contents(
+            let contents = match recovery_verdict(
                 this,
                 &twin,
-                snapshot,
-                false,
-                local_validator,
-                "stored equivocation",
-            ))
-            .await?
-            {
+                snapshot.dag(),
+                snapshot.chain_id(),
+                snapshot.shard_conf(),
+            ) {
+                Some(error) => Either::Left(error),
+                None => {
+                    Box::pin(validate_contents(
+                        this,
+                        &twin,
+                        snapshot,
+                        false,
+                        local_validator,
+                        "stored equivocation",
+                    ))
+                    .await?
+                }
+            };
+            let verdict = match contents {
                 Either::Right(_) => {
                     this.block_dag_storage.record_deploy_events(&twin)?;
                     update_mergeable_cache_after_validation(this, &twin, "stored equivocation")
@@ -270,7 +330,20 @@ async fn run_validation_steps(
 
     // A second signed block at a held sequence number is an equivocation
     // whatever else is wrong with it, so it is judged before every check
-    // that could discard it.
+    // that could discard it. Only a valid recovery leaves its sender's stale
+    // blocks behind, so the recovery is judged first.
+    let recovery = recovery_verdict(
+        this,
+        block,
+        snapshot.dag(),
+        snapshot.chain_id(),
+        snapshot.shard_conf(),
+    );
+    let recovers = match &recovery {
+        None => carries_recovery(block),
+        Some(BlockError::Invalid(_)) => false,
+        Some(deferred) => return Ok(Either::Left(deferred.clone())),
+    };
     let requested_as_dependency = this.ingest.view().is_cited(&block.block_hash);
     let (equivocation_result, t0) = timed_step(
         "equivocation",
@@ -279,6 +352,7 @@ async fn run_validation_steps(
             EquivocationDetector::equivocation_verdict(
                 snapshot.dag(),
                 block,
+                recovers,
                 requested_as_dependency,
             )
             .map_err(CasperError::from)
@@ -286,6 +360,9 @@ async fn run_validation_steps(
     )
     .await?;
     if let Either::Left(block_error) = equivocation_result {
+        return Ok(Either::Left(block_error));
+    }
+    if let Some(block_error) = recovery {
         return Ok(Either::Left(block_error));
     }
 
@@ -409,54 +486,6 @@ async fn validate_contents(
                 )));
             }
             Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
-        }
-        let recovers = block.body.statements.iter().any(|statement| {
-            matches!(
-                statement,
-                models::rust::casper::protocol::casper_message::Statement::Recovery { .. }
-            )
-        });
-        if recovers {
-            let genesis = match this.block_store.get(snapshot.chain_id()) {
-                Ok(Some(genesis)) => crate::rust::committee_handoff::Genesis::of(&genesis),
-                Ok(None) => {
-                    return Ok(Either::Left(BlockError::from_validation_error(
-                        CasperError::BlockNotHeld(
-                            snapshot.chain_id().clone(),
-                            shared::rust::store::key_value_store::MissingBlockContext::new(
-                                "recovery genesis",
-                            ),
-                        ),
-                    )))
-                }
-                Err(ex) => {
-                    return Ok(Either::Left(BlockError::from_validation_error(
-                        CasperError::from(ex),
-                    )))
-                }
-            };
-            match crate::rust::recovery::recovery_fault(
-                block,
-                snapshot.dag(),
-                &this.block_store,
-                &genesis,
-                crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    snapshot.shard_conf().fault_tolerance_threshold_ppm,
-                ),
-                snapshot.shard_conf().epoch_length,
-            ) {
-                Ok(None) => {}
-                Ok(Some(fault)) => {
-                    tracing::warn!(
-                        "Block {} is invalid: {fault}.",
-                        PrettyPrinter::build_string_bytes(&block.block_hash)
-                    );
-                    return Ok(Either::Left(BlockError::Invalid(
-                        InvalidBlock::InvalidStatement,
-                    )));
-                }
-                Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
-            }
         }
         let (validate_block_checkpoint_result, t2) = timed_step(
             "checkpoint",
@@ -798,7 +827,16 @@ pub(crate) fn dispatch_handle_invalid_block(
 
     match status {
         InvalidBlock::AdmissibleEquivocation | InvalidBlock::IgnorableEquivocation => {
-            let sibling = EquivocationDetector::equivocation_of(dag, block)?.ok_or_else(|| {
+            let recovers = carries_recovery(block)
+                && recovery_verdict(
+                    this,
+                    block,
+                    dag,
+                    &super::snapshot::chain_id(this)?,
+                    &this.casper_shard_conf,
+                )
+                .is_none();
+            let sibling = dag.twin_of(block, recovers)?.ok_or_else(|| {
                 CasperError::RuntimeError(format!(
                     "equivocation verdict on {} but no sibling is held in the view it was \
                      judged against",
