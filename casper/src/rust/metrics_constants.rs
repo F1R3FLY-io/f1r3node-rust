@@ -131,6 +131,9 @@ pub const BLOCK_ARRIVAL_DEPTH_METRIC: &str = "block.arrival.depth";
 pub const BLOCK_ARRIVED_UNCITABLE_METRIC: &str = "block.arrived-uncitable";
 pub const BLOCK_DOWNLOAD_END_TO_END_TIME_METRIC: &str = "block.download.end-to-end-time";
 pub const BLOCK_REPLAY_PHASE_RESET_TIME_METRIC: &str = "block.replay.phase.reset.time";
+pub const V6_ENVELOPE_TIME_METRIC: &str = "v6.envelope.time";
+pub const SEAL_ATTRIBUTION_TIME_METRIC: &str = "accounting.seal-attribution.time";
+pub const SEAL_ATTRIBUTION_SPANS_METRIC: &str = "accounting.seal-attribution.spans";
 pub const BLOCK_REPLAY_PHASE_USER_DEPLOYS_TIME_METRIC: &str =
     "block.replay.phase.user-deploys.time";
 pub const BLOCK_REPLAY_PHASE_SYSTEM_DEPLOYS_TIME_METRIC: &str =

@@ -56,6 +56,7 @@ impl RholangAndScalaDispatcher {
         is_replay: bool,
         previous_output: Vec<Par>,
     ) -> Result<DispatchType, InterpreterError> {
+        let span = membrane::AttributionSpan::start();
         let record = seal::of_continuation(&continuation)
             .map_err(|e| InterpreterError::ReduceError(e.to_string()))?;
         match continuation.tagged_cont {
@@ -81,6 +82,7 @@ impl RholangAndScalaDispatcher {
                         }
                         _ => None,
                     };
+                    drop(span);
                     let reducer = self.reducer()?;
                     let body = unwrap_option_safe(par_with_rand.body)?;
                     let merged_rand = Blake2b512Random::merge(randoms);
@@ -107,6 +109,7 @@ impl RholangAndScalaDispatcher {
                     Ok(DispatchType::DeterministicCall)
                 }
                 TaggedCont::ScalaBodyRef(_ref) => {
+                    drop(span);
                     let is_non_deterministic = non_deterministic_ops().contains(&_ref);
                     let dispatch_table = self._dispatch_table.read().await;
                     match dispatch_table.get(&_ref) {

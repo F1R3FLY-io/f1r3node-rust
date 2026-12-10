@@ -2066,6 +2066,7 @@ impl DebruijnInterpreter {
                 };
             }
         }
+        let span = membrane::AttributionSpan::start();
         let refused = |reason: &str| {
             InterpreterError::ReduceError(format!("an elaborated seal is refused: {reason}"))
         };
@@ -2096,6 +2097,7 @@ impl DebruijnInterpreter {
         };
         if let Some((record, signers, kind, phlo_limit)) = &closed {
             if let Some(entered) = seal::entered(record, signers, *kind, *phlo_limit) {
+                drop(span);
                 return seal::within(Some(entered), self.eval(body, env, rand)).await;
             }
         }
@@ -2110,12 +2112,18 @@ impl DebruijnInterpreter {
                 if let Some((from, signers, kind, phlo_limit)) = &closed {
                     seal::remember_entered(from, signers, *kind, *phlo_limit, &entered);
                 }
+                drop(span);
                 seal::within(Some(entered), self.eval(body, env, rand)).await
             }
             (Some(record), None) => {
-                seal::within(Some(record.enter(owner, kind)), self.eval(body, env, rand)).await
+                let entered = record.enter(owner, kind);
+                drop(span);
+                seal::within(Some(entered), self.eval(body, env, rand)).await
             }
-            (None, _) => self.eval(body, env, rand).await,
+            (None, _) => {
+                drop(span);
+                self.eval(body, env, rand).await
+            }
         }
     }
 

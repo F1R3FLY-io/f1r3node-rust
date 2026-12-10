@@ -5303,6 +5303,39 @@ tasks:
       - "The run plan pins the candidate, the master baseline, the shared rate, and the durations before the paired runs."
       - "Docker and subprocess verdicts are reported separately."
       - "The slope verdict for each provider is posted on issue #1213."
+  - id: TASK-032-6
+    title: "Add the envelope and seal-attribution series for the seal-interning soak"
+    status: in_progress
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-10T21:00:00Z
+    branch: ca/feature-throughput-scaling-suite
+    pr_base_branch: ca/perf-seal-interning
+    pull_request: 1327
+    notes:
+      - "2026-12-10: the maintainer approved docs/designs/seal-interning-throughput-soak.md. Amendment 1 uses v6.envelope.time, because Protocol 7 replay does not record block.replay.phase.user-deploys.*."
+      - "The timer adds four regions: dispatch, handle_result, eval_cost_signed_term, and seal::admits_comm. The accumulator is in MembraneMeter, so no new task-local grows spawned futures."
+      - "reduce.rs is cbc=mandatory. The change needs CbC evidence, together with the PR #1322 gap."
+    acceptance:
+      - "Each play and replay envelope records v6.envelope.time, accounting.seal-attribution.time, and accounting.seal-attribution.spans with a phase label."
+      - "A test plays and replays a block with a COMM and checks the samples."
+  - id: TASK-032-7
+    title: "Add the same-protocol seal-interning mode to the replay-pressure profile"
+    status: pending
+    blocked_by: [TASK-032-6]
+    acceptance:
+      - "The mode checks the revert, the cross-build observer, coverage, and the gain verdict of the design."
+      - "The replay-pressure claim gets the new statements, and its CbC evidence is verified and accepted again."
+  - id: TASK-032-8
+    title: "Add the seal deploy kind to the system-integration capacity harness and repin"
+    status: pending
+    notes:
+      - "Cross-repository: the change is in system-integration. Record the request in its docs/ToDos.md INBOX."
+  - id: TASK-032-9
+    title: "Build the baseline revert, the cross-build observer adapter, and the L1 sweep for both roles"
+    status: pending
+    blocked_by: [TASK-032-6, TASK-032-7, TASK-032-8]
+    notes:
+      - "The baseline is the candidate head with 9482dc11c7, e5e178df76, and c1f93b1f3a reverted. The revert conflicts in dispatch.rs, reduce.rs, and seal.rs must keep the four timer regions."
 ```
 
 **Context:** Issue #24 closes when this profile shows that the Protocol 7 A-LIN path scales as O(n) and the regular-train merge scales as O(n²). The design records the decisions of 2026-11-29 and 2026-12-01.

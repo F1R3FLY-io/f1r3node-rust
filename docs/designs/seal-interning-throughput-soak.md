@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: ratified
 ---
 
 # Seal-Interning Throughput Soak
@@ -21,9 +21,9 @@ This profile compares two Protocol 7 builds that differ only by the seal-interni
 
 ## Status
 
-This design is proposed and not ratified.
-The maintainer answered the open decisions on 2026-12-10. See [Decisions](#decisions).
-Implementation follows in [PR #1327](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1327) after ratification.
+The maintainer answered the open decisions and approved this design on 2026-12-10. See [Decisions](#decisions).
+Amendment 1 corrects the Protocol 7 series and defines the timer regions. See [Amendment 1](#amendment-1-2026-12-10).
+The implementation is in [PR #1327](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1327).
 
 ## Roles and pins
 
@@ -113,21 +113,36 @@ It adds these series on every required node:
 
 | Group | Series |
 | --- | --- |
-| Seal-attribution time | `accounting.seal-attribution.time` and the deploy count of each sample |
-| Replay time per deploy | `block.replay.phase.user-deploys.time` and `block.replay.phase.user-deploys.work` |
-| Replay stages | `block.replay.runtime.execute.time`, `block.replay.runtime.lock-wait.time`, `block.processing.stage.replay.time` |
+| Seal-attribution time | `accounting.seal-attribution.time` and `accounting.seal-attribution.spans`, with the label `phase` |
+| Envelope time | `v6.envelope.time`, with the label `phase` |
+| Replay stages | `block.processing.stage.replay.time` |
 | Proposer time | `block-creator.compute-deploys-checkpoint.time`, `proposer.create.time` |
 | Validation | `block.validation.time` |
 | Cross-build check | Observer replay results, invalid-block records, and observer LFB height |
 
-The timer `accounting.seal-attribution.time` is new.
-It measures the time that one replayed user deploy spends in seal attribution on the COMM path.
-The node adds the time of each attribution in the deploy and records one sample at the end of the deploy.
-One sample for each COMM event would add too much cost to the path that the profile measures.
-The seal-attribution time per deploy is the sum of the timer over the window, divided by its sample count.
+On Protocol 7, the envelope executor runs and replays each user deploy as one envelope.
+The three series are new. The executor records one sample of each series for each envelope, with `phase` set to `play` or `replay`.
 
-The `work` series records the number of user deploys in each replayed block.
-The replay time per deploy is the sum of `user-deploys.time` over the window, divided by the sum of `user-deploys.work`.
+- `v6.envelope.time` is the time of the envelope run or replay.
+- `accounting.seal-attribution.time` is the time that the envelope spends in seal attribution.
+- `accounting.seal-attribution.spans` is the number of timed attribution regions in the envelope.
+
+The node times these four regions, which exist in both roles:
+
+| Region | Source | Work |
+| --- | --- | --- |
+| Dispatch | `RholangAndScalaDispatcher::dispatch` | Decode the continuation seal and find the owners of the firing, before the body runs |
+| COMM result | `handle_result` in `charging_rspace.rs` | Decode the stored seals of the COMM and charge each payer |
+| Signed term | `eval_cost_signed_term` | Check the signature and enter the next seal, before the body runs |
+| Match | `seal::admits_comm` | Decide whether the seals admit the COMM |
+
+Each region adds its time to the `MembraneMeter` of the envelope.
+A region stops before the evaluation of a body, so nested evaluation is not counted twice.
+One sample for each region would add too much cost to the path that the profile measures.
+
+The seal-attribution time per deploy is the sum of `accounting.seal-attribution.time` with `phase="replay"` over the window, divided by its sample count.
+The replay time per deploy is the same ratio for `v6.envelope.time` with `phase="replay"`.
+Each timed region adds two clock reads. The span count lets a reviewer estimate this cost for each role.
 The collector reads the histogram sums at the start and the end of the measured window.
 It does not use samples from the warmup or the drain.
 
@@ -187,7 +202,7 @@ The profile is a new mode of the replay-pressure profile (decision D1).
 The mode uses the same ceremony, identity, smoke, ramp, and collector code.
 The implementation adds these items:
 
-- The `accounting.seal-attribution.time` timer in the node, in a commit that both roles contain.
+- The envelope and seal-attribution series in the node, in a commit that both roles contain.
 - A same-protocol mode in `scripts/casper-soak/src/profiles/replay_pressure.rs`, with the revert check, the cross-build check, and the gain verdict.
 - Tests for the revert check, coverage, the cross-build check, and the gain verdict.
 - A run adapter that builds both roles, starts the readonly node with the other binary, and runs the L1 sweep.
@@ -218,5 +233,10 @@ The maintainer answered the open decisions on 2026-12-10:
 5. **D5 Cross-build observer.** In each run, the readonly node runs the binary of the other role.
 6. **D6 Baseline.** The candidate head with the three performance commits reverted.
 
-These answers are not a ratification.
-The maintainer ratifies the design with an approving review on PR #1327.
+Ratified 2026-12-10 by jeffrey-l-turner, in the implementation session for PR #1327.
+
+## Amendment 1 (2026-12-10)
+
+1. **Protocol 7 series.** Protocol 7 replay runs each deploy through the envelope executor. It does not record `block.replay.phase.user-deploys.time` or `block.replay.phase.user-deploys.work`. The replay time per deploy therefore uses the new `v6.envelope.time` series with `phase="replay"`.
+2. **Timer regions.** The maintainer selected the four regions of [Observations](#observations) on 2026-12-10. The regions exist in both roles. The performance commits move work between them, so the timer adds all four.
+3. **Span count.** The node also records the number of timed regions in each envelope, so that a reviewer can estimate the cost of the timer.

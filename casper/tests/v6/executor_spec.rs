@@ -165,3 +165,104 @@ async fn envelopes_pay_only_the_storage_they_leave_and_replay_agrees() {
     .await
     .unwrap();
 }
+
+type Samples = Vec<(String, String, Vec<f64>)>;
+
+fn histograms(snapshotter: &metrics_util::debugging::Snapshotter) -> Samples {
+    snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .filter_map(|(key, _, _, value)| {
+            let phase = key
+                .key()
+                .labels()
+                .find(|label| label.key() == "phase")?
+                .value()
+                .to_string();
+            match value {
+                metrics_util::debugging::DebugValue::Histogram(samples) => Some((
+                    key.key().name().to_string(),
+                    phase,
+                    samples
+                        .into_iter()
+                        .map(|sample| sample.into_inner())
+                        .collect(),
+                )),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn histogram(samples: &Samples, name: &str, phase: &str) -> Vec<f64> {
+    samples
+        .iter()
+        .filter(|(n, p, _)| n == name && p == phase)
+        .flat_map(|(_, _, values)| values.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn each_envelope_records_its_time_and_seal_attribution_in_play_and_replay() {
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+    with_runtime_manager(|runtime_manager, _, genesis| async move {
+        let executor = EnvelopeExecutor::new(Arc::new(runtime_manager), 2);
+        let pre_root = genesis.body.state.post_state_hash.clone();
+        let envelopes = vec![
+            envelope(
+                "new x in { x!(1) | for (_ <- x) { Nil } | x!(2) | for (_ <- x) { Nil } }",
+                1,
+                &DEFAULT_SEC,
+            ),
+            envelope("new y in { y!(3) }", 2, &DEFAULT_SEC2),
+        ];
+        let executed = executor
+            .execute(&pre_root, envelopes, block_data())
+            .await
+            .expect("the block executes");
+        executor
+            .replay(
+                &pre_root,
+                executed.processed.clone(),
+                &executed.gate.entries,
+                block_data(),
+            )
+            .await
+            .expect("the block replays");
+    })
+    .await
+    .unwrap();
+
+    let samples = histograms(&snapshotter);
+    for phase in ["play", "replay"] {
+        let times = histogram(&samples, "v6.envelope.time", phase);
+        let attribution = histogram(&samples, "accounting.seal-attribution.time", phase);
+        let spans = histogram(&samples, "accounting.seal-attribution.spans", phase);
+        assert_eq!(
+            times.len(),
+            2,
+            "{phase}: one envelope time for each envelope"
+        );
+        assert_eq!(
+            attribution.len(),
+            2,
+            "{phase}: one attribution time for each envelope"
+        );
+        assert_eq!(spans.len(), 2, "{phase}: one span count for each envelope");
+        assert!(times.iter().all(|t| *t > 0.0), "{phase}: {times:?}");
+        assert!(
+            spans.iter().any(|count| *count > 0.0),
+            "{phase}: the COMM envelope enters attribution: {spans:?}"
+        );
+        assert!(
+            attribution
+                .iter()
+                .zip(&times)
+                .all(|(part, whole)| part <= whole),
+            "{phase}: attribution {attribution:?} is part of the envelope time {times:?}"
+        );
+    }
+}
