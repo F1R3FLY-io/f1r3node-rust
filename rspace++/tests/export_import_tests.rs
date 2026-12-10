@@ -672,6 +672,42 @@ async fn byte_bounded_pages_stay_within_the_budget_and_cover_the_whole_state() {
 }
 
 #[tokio::test]
+async fn pages_of_every_take_carry_every_data_value() {
+    let (space1, exporter1, _, _, _, importer2) = test_setup().await;
+    let root = state_with_large_values(&space1).await;
+    let start_path = vec![(root.clone(), None)];
+    let node_count = exporter1
+        .get_page_layout(start_path.clone(), 0, 10_000)
+        .unwrap()
+        .node_keys
+        .len() as i32;
+    let (_, data) =
+        RSpaceExporterItems::get_history_and_data(exporter1.clone(), start_path, 0, 10_000)
+            .unwrap();
+    let all_data_keys: HashSet<Blake2b256Hash> =
+        data.items.into_iter().map(|(key, _)| key).collect();
+
+    let mut lossy_pages = Vec::new();
+    for max_bytes in [u64::MAX, 128 * 1024] {
+        for take in 2..=node_count {
+            let synced =
+                sync_pages(exporter1.clone(), importer2.clone(), root.clone(), take, max_bytes);
+            let lost = all_data_keys.difference(&synced.data_keys).count();
+            if lost > 0 {
+                lossy_pages.push((take, max_bytes, lost));
+            }
+        }
+    }
+    assert!(
+        lossy_pages.is_empty(),
+        "(take, byte budget, lost data values) of {} nodes and {} data values: {:?}",
+        node_count,
+        all_data_keys.len(),
+        lossy_pages
+    );
+}
+
+#[tokio::test]
 async fn a_request_without_a_byte_limit_gets_the_unbounded_page() {
     let (space1, exporter1, _, _, _, _) = test_setup().await;
     let root = state_with_large_values(&space1).await;
