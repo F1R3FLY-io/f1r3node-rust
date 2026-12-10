@@ -361,7 +361,7 @@ async fn validate_contents(
     }
 
     if let Some(engine) = this.v6.as_ref() {
-        match engine.check_block(block, &snapshot.dag)? {
+        match engine.check_block(block, snapshot.dag())? {
             Ok((body, _records)) => engine.observe_block(block, &body),
             Err(reason) => {
                 tracing::warn!(
