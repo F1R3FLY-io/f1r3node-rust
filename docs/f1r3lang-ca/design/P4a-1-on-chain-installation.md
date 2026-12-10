@@ -4,6 +4,16 @@ Tranche P4a-1 of "f1r3lang on the cost-accounted line". Branch `f1r3lang-ca/P4a-
 
 This record is a design proposal for Meredith to decide. It changes no node behaviour. Installation by deploy is consensus-visible: it adds state, a system process that every validator replays, and a new source parser on the path of [deploy admission](../../casper/GLOSSARY.md#deploy-admission) and [block validation](../../casper/GLOSSARY.md#block-validation).
 
+## Rulings
+
+Meredith ruled on three open questions on 2026-12-10. The rulings came through the manager session. Where a ruling and the text below disagree, the ruling applies.
+
+| Question | Ruling | Effect on this record |
+|---|---|---|
+| Q-3, who may use an installed language | Option 1, for now: an installed language is public. | The capability name stays a function of the record (section 3.2). A second installation of one language stores nothing (section 3.3). The words "for now" keep option 2 available for a later release. |
+| Q-7, the compiler | Option 2, decided before this record: audit the checked profile for `nightly-2026-02-09`. Session A does the audit. | The branch stays on the `ca-canary` compiler. Surprise S-1 is a dependency on Session A's result, not an open choice. |
+| Q-8, the gate | A new protocol version is necessary. Whether activation is at a fresh genesis only is **not ruled** and stays open. | Option G-C is rejected. Section 3.7 keeps G-A and G-B as the two forms of activation. The four effects of the gate apply to both. |
+
 **Verification.** Every statement about existing code comes from reading source. No test and no build ran. Three trees were read:
 
 - `ca-canary` at eb8b1e146. References to it are links.
@@ -151,16 +161,16 @@ Two risks need evidence before activation:
 
 | Option | Content | Assessment |
 |---|---|---|
-| **G-A, recommended** | A new protocol version: protocol 7 plus f1r3lang. A shard gets it at a fresh genesis. | Fits the existing rule that a shard changes protocol only at a fresh genesis (C8). The parser identity, the install policy and the checker budget are bound parameters of that genesis. |
-| G-B | Protocol 7 with a governed parameter that activates f1r3lang at an [activation point](../../Glossary.md#activation-point). | Allows activation on a running shard. Needs the parameter-change machinery, and two parsers in one binary across the activation point. |
-| G-C | A build feature only, as on the reference branch [R: `node/Cargo.toml`, 9]. | Not acceptable for a shard. Two validators with different builds judge one block differently. |
+| **G-A, recommended for the first shard** | A new protocol version: protocol 7 plus f1r3lang. A shard gets it at a fresh genesis. | Fits the existing rule that a shard changes protocol only at a fresh genesis (C8). The parser identity, the install policy and the checker budget are bound parameters of that genesis. |
+| G-B | A new protocol version that a running shard adopts at an [activation point](../../Glossary.md#activation-point), through a governed parameter. | Allows activation on a running shard. Needs the parameter-change machinery, and two parsers in one binary across the activation point. |
+| G-C | A build feature only, as on the reference branch [R: `node/Cargo.toml`, 9]. | **Rejected by the ruling on Q-8.** Two validators with different builds judge one block differently. |
 
-Under G-A the gate has four effects:
+The ruling on Q-8 fixes that a new protocol version exists. It leaves open whether G-B is also supported. Under G-A or G-B the gate has four effects:
 
 1. `check_protocol_version` accepts the new version.
 2. The source frontend of section 3.6 is chosen by the block's version.
 3. The `rho:mettail:*` system processes are registered only for the new version (C9).
-4. The genesis holds the parameters: parser identity, install policy fingerprint, image limits, candidate size limit, checker budget.
+4. The chain holds the parameters: parser identity, install policy fingerprint, image limits, candidate size limit, checker budget. Under G-A the genesis holds them as bound parameters. Under G-B they are governed parameters, and the binary holds two source frontends across the activation point.
 
 ### 3.8 Who pays for installation
 
@@ -183,12 +193,12 @@ Under the membrane model the deploy runs inside its own membrane `s`.
 |---|---|---|---|
 | Q-1 | **Where does the record live?** | (1) A datum on a channel derived from the fingerprint. (2) A value in the versioned registry. (3) A key space of its own in the history, outside the tuple space. | (1). It needs no new storage, the state root covers it, and state sync carries it. (2) mixes a name service with authority. (3) needs a new hashed structure. |
 | Q-2 | **Are the images in the state?** | (1) Digests only. (2) Images too. | (1). Images are derived caches (B2, B3). (2) makes the state large, and makes the encoded image bytes consensus data. |
-| Q-3 | **Who may use an installed language?** The capability name is a function of values that are public once the record exists (A8). Any deploy that holds the specification can install it again and get the name. | (1) Accept: an installed language is public. (2) Derive the name from the installer's random state as well, so that only the installer and those it gives the name to can use the language. | Needs a ruling. (1) matches A9 and the registry flow of section 3.4. (2) is an object-capability rule and makes a second installation a second record. |
+| Q-3 | **Who may use an installed language?** The capability name is a function of values that are public once the record exists (A8). Any deploy that holds the specification can install it again and get the name. | (1) Accept: an installed language is public. (2) Derive the name from the installer's random state as well, so that only the installer and those it gives the name to can use the language. | **Ruled 2026-12-10: (1), for now.** |
 | Q-4 | **Revocation.** The reference base can revoke by capability name, and that advances the generation (A9). | (1) No revocation on chain in the first release. (2) Revocation by a deploy that holds a revocation capability, recorded in the language record. | (1). |
 | Q-5 | **The install policy.** The inline policy is fixed in node code today (A3). | (1) Bound parameters at genesis. (2) Governed parameters. | (1) with gate G-A. |
 | Q-6 | **Which parser reads deploy source?** | (1) The generated parser only. (2) Two parsers, chosen by the deploy's `language` field (C1). (3) The legacy parser, extended with Module and Theory syntax. | (1) with gate G-A. (2) needs the field in the Rust type and in the signed bytes. This tranche did not establish whether the signature covers the field. |
-| Q-7 | **The compiler.** See S-1. | (1) Move the branch to the audited compiler. (2) Audit the profile for the `ca-canary` compiler. (3) Accept the refusals. | Needs a ruling. It conflicts with a decision already taken. |
-| Q-8 | **The gate.** | G-A, G-B, G-C (section 3.7) | G-A. |
+| Q-7 | **The compiler.** See S-1. | (1) Move the branch to the audited compiler. (2) Audit the profile for the `ca-canary` compiler. (3) Accept the refusals. | **Decided: (2).** Session A audits the profile for `nightly-2026-02-09`. |
+| Q-8 | **The gate.** | G-A, G-B, G-C (section 3.7) | **Ruled 2026-12-10 in part:** a new protocol version is necessary, so G-C is rejected. Open: activation at a fresh genesis only (G-A), or also at an activation point on a running shard (G-B). This record recommends G-A for the first shard. |
 | Q-9 | **Payment for generation.** | (1) No charge; limits only. (2) A fee that is a function of the image sizes, charged to `s`. (3) A deposit, returned at revocation. | (1) for the first release. Decide (2) together with the charging rule for tier-M checks. |
 | Q-10 | **Error replies.** | (1) Code only on chain. (2) Code and text, with the text fixed by the protocol version. | (1). |
 | Q-11 | **Merge.** Two branches can install the same language. Each stores an equal record on the same channel. The merged state then holds the record twice unless the merge treats it as one. A global count of installed languages (B5) is a second problem: every installation writes it, so any two installations conflict. | (1) The handler reads the record with a peek and tolerates duplicates, and the limit on the number of languages is removed on chain. (2) A merge rule for the record channel. | (1). This tranche did not read the merge code for this case. |
