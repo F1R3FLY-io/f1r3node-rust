@@ -193,10 +193,19 @@ pub fn recovery_fault(
         return Ok(Some("its committers do not hold a quorum"));
     }
 
-    let highest = committed
+    let named: Vec<&(ByteString, i32)> = committed
         .iter()
         .filter(|(hash, _)| !hash.is_empty())
-        .max_by_key(|(_, seq)| *seq);
+        .collect();
+    if named
+        .iter()
+        .any(|(hash, seq)| named.iter().any(|(other, at)| at == seq && other != hash))
+    {
+        return Ok(Some(
+            "its committers name two blocks of the validator at one sequence number",
+        ));
+    }
+    let highest = named.into_iter().max_by_key(|(_, seq)| *seq);
     let expected: ByteString = highest.map_or_else(ByteString::new, |(hash, _)| hash.clone());
     if *recovered_to != expected {
         return Ok(Some(
