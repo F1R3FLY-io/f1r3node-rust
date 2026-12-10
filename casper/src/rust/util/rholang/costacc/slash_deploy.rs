@@ -122,10 +122,23 @@ mod tests {
     /// proposer, its sequence number and the cited block alone.
     #[test]
     fn the_seed_derives_from_the_proposer_the_seq_num_and_the_cited_block() {
-        let (a, b) = (get_random_block_default(), get_random_block_default());
+        let linked = || {
+            let mut block = get_random_block_default();
+            block.justifications = vec![
+                models::rust::casper::protocol::casper_message::Justification {
+                    validator: block.sender.clone(),
+                    latest_block_hash: block.block_hash.clone(),
+                },
+            ];
+            block
+        };
+        let (a, b) = (linked(), linked());
+        let link = |block| proto_util::evidence_link(block).expect("the block names its sender");
         let evidence = EquivocationEvidence {
             first: proto_util::block_commitment(&a),
             second: proto_util::block_commitment(&b),
+            first_link: link(&a),
+            second_link: link(&b),
         };
         let pk = PublicKey::from_bytes(&[0x07; 32]);
 
@@ -144,6 +157,8 @@ mod tests {
             EquivocationEvidence {
                 first: evidence.second,
                 second: evidence.first,
+                first_link: evidence.second_link,
+                second_link: evidence.first_link,
             },
             pk,
             42,

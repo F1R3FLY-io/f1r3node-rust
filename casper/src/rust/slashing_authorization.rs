@@ -1,7 +1,8 @@
 //! Authorization of `Slash` system deploys.
 //!
 //! A slash carries its own evidence: two blocks one sender signed at one
-//! sequence number. The proposer and every receiver apply the same rule to
+//! sequence number, each with the previous block it names and the statements
+//! it carries. The proposer and every receiver apply the same rule to
 //! it, and the rule reads only the evidence and the stake a slash can take
 //! at the block's floor, its bonds and any stake in quarantine, so honest
 //! nodes reach the same verdict whatever order they saw the equivocation in
@@ -9,11 +10,13 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, EquivocationEvidence, ProcessedSystemDeploy, SystemDeployData,
+    BlockMessage, EquivocationEvidence, EvidenceLink, ProcessedSystemDeploy, Statement,
+    SystemDeployData,
 };
 use models::rust::validator::{self, Validator};
 use num_bigint::BigInt;
@@ -69,7 +72,10 @@ pub fn checked_next_seq(max_seq: u64) -> Option<i32> {
 /// The validator `evidence` proves equivocated on the chain `chain_id` of
 /// shard `shard_id`: both commitments hash to blocks their common sender
 /// signed for that chain, at one sequence number, and the two hashes differ
-/// and are in order.
+/// and are in order. The two blocks name one previous block, so they are where
+/// the sender's chains part, and a recovery separates them when exactly one
+/// carries a recovery statement: its sender recovered past the other, which
+/// is then no equivocation.
 pub fn equivocator_proven_by(
     evidence: &EquivocationEvidence,
     shard_id: &str,
@@ -105,40 +111,63 @@ pub fn equivocator_proven_by(
     {
         return reject("a block is not signed by its sender");
     }
+    let (Some(first_previous), Some(second_previous)) = (
+        proto_util::linked_previous(&evidence.first_link, first),
+        proto_util::linked_previous(&evidence.second_link, second),
+    ) else {
+        return reject("a block's previous block or statements are not shown");
+    };
+    if first_previous != second_previous {
+        return reject("the blocks do not name one previous block");
+    }
+    let recovers = |link: &EvidenceLink| {
+        link.statements
+            .iter()
+            .any(|statement| matches!(statement, Statement::Recovery { .. }))
+    };
+    if recovers(&evidence.first_link) != recovers(&evidence.second_link) {
+        return reject("a recovery separates the blocks");
+    }
     Ok(first.sender.clone())
 }
 
-/// The evidence for the equivocation `invalid` is stored with: the block and
-/// its sibling, ordered by hash.
+/// The evidence for the equivocation `invalid` is stored with: the pair of
+/// blocks below it and its sibling where the sender's two chains part, which
+/// name one previous block.
 fn evidence_for(
     invalid: &BlockMetadata,
+    dag: &KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
 ) -> Result<EquivocationEvidence, CasperError> {
-    let sibling = invalid.equivocates.as_ref().ok_or_else(|| {
+    let sibling = invalid.equivocates.clone().ok_or_else(|| {
         CasperError::RuntimeError(format!(
             "invalid block {} is stored without its pair",
             hex::encode(&invalid.block_hash)
         ))
     })?;
-    let commitment = |hash: &BlockHash| {
-        block_store
-            .get(hash)?
-            .map(|block| proto_util::block_commitment(&block))
-            .ok_or_else(|| {
-                CasperError::RuntimeError(format!(
-                    "block {} of a recorded equivocation is not in the block store",
-                    hex::encode(hash)
-                ))
-            })
+    let (mut a, mut b) = (invalid.block_hash.clone(), sibling);
+    loop {
+        match (dag.self_justification(&a)?, dag.self_justification(&b)?) {
+            (Some(below_a), Some(below_b)) if below_a != below_b => {
+                a = below_a;
+                b = below_b;
+            }
+            _ => break,
+        }
+    }
+    let body = |hash: &BlockHash| {
+        block_store.get(hash)?.ok_or_else(|| {
+            CasperError::RuntimeError(format!(
+                "block {} of a recorded equivocation is not in the block store",
+                hex::encode(hash)
+            ))
+        })
     };
-    let (low, high) = if invalid.block_hash < *sibling {
-        (&invalid.block_hash, sibling)
-    } else {
-        (sibling, &invalid.block_hash)
-    };
-    Ok(EquivocationEvidence {
-        first: commitment(low)?,
-        second: commitment(high)?,
+    proto_util::equivocation_evidence(&body(&a)?, &body(&b)?).ok_or_else(|| {
+        CasperError::RuntimeError(format!(
+            "a block of the equivocation recorded on {} does not name its sender",
+            hex::encode(&invalid.block_hash)
+        ))
     })
 }
 
@@ -167,7 +196,7 @@ pub fn authorized_slash_candidates(
         .map(|(offender, invalid)| {
             Ok(AuthorizedSlashCandidate {
                 offender,
-                evidence: evidence_for(&invalid, block_store)?,
+                evidence: evidence_for(&invalid, &snapshot.dag, block_store)?,
             })
         })
         .collect()
@@ -232,22 +261,27 @@ mod tests {
     use crypto::rust::signatures::secp256k1::Secp256k1;
     use crypto::rust::signatures::signatures_alg::SignaturesAlg;
     use models::rust::block_implicits::get_random_block_default;
-    use models::rust::casper::protocol::casper_message::BlockCommitment;
+    use models::rust::casper::protocol::casper_message::{BlockCommitment, Justification};
+    use prost::bytes::Bytes;
 
     use super::*;
 
     const SHARD: &str = "root";
     const CHAIN: [u8; 32] = [0xC1; 32];
+    const PREVIOUS: [u8; 32] = [0xAA; 32];
 
     /// A block of `shard` and `chain` at `seq_num` signed by the key
-    /// `secret`, distinguished by `nonce`.
-    fn signed_for(
+    /// `secret`, distinguished by `nonce`, naming `previous` as its sender's
+    /// previous block and carrying `statements`.
+    fn block_for(
         secret: &PrivateKey,
         seq_num: i32,
         nonce: u8,
         shard: &str,
         chain: &[u8],
-    ) -> BlockCommitment {
+        previous: &[u8],
+        statements: Vec<Statement>,
+    ) -> BlockMessage {
         let secp = Secp256k1;
         let mut block = get_random_block_default();
         block.sender = secp.to_public(secret).bytes.into();
@@ -256,30 +290,82 @@ mod tests {
         block.extra_bytes = vec![nonce].into();
         block.shard_id = shard.to_string();
         block.header.chain_id = chain.to_vec().into();
+        block.justifications = vec![Justification {
+            validator: block.sender.clone(),
+            latest_block_hash: Bytes::copy_from_slice(previous),
+        }];
+        block.body.statements = statements;
         let hash = proto_util::hash_block(&block);
         block.sig = secp.sign(&hash, &secret.bytes).into();
-        proto_util::block_commitment(&block)
+        block
     }
 
-    fn signed_commitment(secret: &PrivateKey, seq_num: i32, nonce: u8) -> BlockCommitment {
+    /// A block's commitment and link.
+    fn shown(block: &BlockMessage) -> (BlockCommitment, EvidenceLink) {
+        (
+            proto_util::block_commitment(block),
+            proto_util::evidence_link(block).expect("the block names its sender"),
+        )
+    }
+
+    fn signed_for(
+        secret: &PrivateKey,
+        seq_num: i32,
+        nonce: u8,
+        shard: &str,
+        chain: &[u8],
+    ) -> (BlockCommitment, EvidenceLink) {
+        shown(&block_for(
+            secret,
+            seq_num,
+            nonce,
+            shard,
+            chain,
+            &PREVIOUS,
+            Vec::new(),
+        ))
+    }
+
+    fn signed_commitment(
+        secret: &PrivateKey,
+        seq_num: i32,
+        nonce: u8,
+    ) -> (BlockCommitment, EvidenceLink) {
         signed_for(secret, seq_num, nonce, SHARD, &CHAIN)
     }
 
-    fn ordered(a: BlockCommitment, b: BlockCommitment) -> EquivocationEvidence {
-        if proto_util::commitment_hash(&a) < proto_util::commitment_hash(&b) {
-            EquivocationEvidence {
-                first: a,
-                second: b,
-            }
+    fn in_order(
+        (first, first_link): (BlockCommitment, EvidenceLink),
+        (second, second_link): (BlockCommitment, EvidenceLink),
+    ) -> EquivocationEvidence {
+        EquivocationEvidence {
+            first,
+            second,
+            first_link,
+            second_link,
+        }
+    }
+
+    fn ordered(
+        a: (BlockCommitment, EvidenceLink),
+        b: (BlockCommitment, EvidenceLink),
+    ) -> EquivocationEvidence {
+        if proto_util::commitment_hash(&a.0) < proto_util::commitment_hash(&b.0) {
+            in_order(a, b)
         } else {
-            EquivocationEvidence {
-                first: b,
-                second: a,
-            }
+            in_order(b, a)
         }
     }
 
     fn key(byte: u8) -> PrivateKey { PrivateKey::from_bytes(&[byte; 32]) }
+
+    fn recovery() -> Statement {
+        Statement::Recovery {
+            recovery_id: Bytes::from_static(&[7; 32]),
+            recovered_to: Bytes::copy_from_slice(&PREVIOUS),
+            unheard: Vec::new(),
+        }
+    }
 
     #[test]
     fn two_signed_blocks_at_one_sequence_number_prove_their_sender() {
@@ -294,6 +380,78 @@ mod tests {
         );
     }
 
+    /// Two recoveries at one sequence number are an equivocation like any
+    /// other; one recovery and a block it left behind are none, and neither
+    /// are two blocks that do not name one previous block, nor a block whose
+    /// previous block or statements its evidence does not show.
+    #[test]
+    fn a_slash_cites_where_the_chains_part_and_no_recovery_separates() {
+        let secret = key(0x11);
+        let plain = |nonce| {
+            shown(&block_for(
+                &secret,
+                4,
+                nonce,
+                SHARD,
+                &CHAIN,
+                &PREVIOUS,
+                Vec::new(),
+            ))
+        };
+        let recovering = |nonce| {
+            shown(&block_for(
+                &secret,
+                4,
+                nonce,
+                SHARD,
+                &CHAIN,
+                &PREVIOUS,
+                vec![recovery()],
+            ))
+        };
+        let elsewhere = shown(&block_for(
+            &secret,
+            4,
+            3,
+            SHARD,
+            &CHAIN,
+            &[0xBB; 32],
+            Vec::new(),
+        ));
+
+        let twin_recoveries = ordered(recovering(1), recovering(2));
+        assert_eq!(
+            equivocator_proven_by(&twin_recoveries, SHARD, &CHAIN),
+            Ok(twin_recoveries.first.sender.clone())
+        );
+
+        let mut hidden = ordered(plain(1), plain(2));
+        hidden.first_link.statements.push(recovery());
+        for (name, evidence, reason) in [
+            (
+                "one recovery",
+                ordered(plain(1), recovering(2)),
+                "a recovery separates the blocks",
+            ),
+            (
+                "different previous blocks",
+                ordered(plain(1), elsewhere),
+                "the blocks do not name one previous block",
+            ),
+            (
+                "statements the block does not carry",
+                hidden,
+                "a block's previous block or statements are not shown",
+            ),
+        ] {
+            assert_eq!(
+                equivocator_proven_by(&evidence, SHARD, &CHAIN),
+                Err(SlashAuthError::NotAnEquivocation { reason }),
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn evidence_that_is_not_an_equivocation_is_rejected() {
         let secret = key(0x11);
@@ -301,25 +459,24 @@ mod tests {
         let b = signed_commitment(&secret, 4, 2);
         let pair = ordered(a.clone(), b.clone());
 
-        let same_block = EquivocationEvidence {
-            first: a.clone(),
-            second: a.clone(),
-        };
+        let same_block = in_order(a.clone(), a.clone());
         let different_seq = ordered(a.clone(), signed_commitment(&secret, 5, 2));
         let different_sender = ordered(a.clone(), signed_commitment(&key(0x22), 4, 2));
         let unordered = EquivocationEvidence {
             first: pair.second.clone(),
             second: pair.first.clone(),
+            first_link: pair.second_link.clone(),
+            second_link: pair.first_link.clone(),
         };
         let mut forged = pair.clone();
-        forged.second.sig = signed_commitment(&key(0x22), 4, 2).sig;
+        forged.second.sig = signed_commitment(&key(0x22), 4, 2).0.sig;
         let mut altered_block = b.clone();
-        altered_block.post_state_hash = vec![0xAB; 32].into();
+        altered_block.0.post_state_hash = vec![0xAB; 32].into();
         let altered = ordered(a.clone(), altered_block);
         let short_sender = {
             let (mut a, mut b) = (a.clone(), b.clone());
-            a.sender = vec![0x04; 33].into();
-            b.sender = a.sender.clone();
+            a.0.sender = vec![0x04; 33].into();
+            b.0.sender = a.0.sender.clone();
             ordered(a, b)
         };
         let other_shard = ordered(a.clone(), signed_for(&secret, 4, 2, "other", &CHAIN));

@@ -13,9 +13,9 @@ use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    BlockCommitment, BlockMessage, Body, Bond, DeployData, EquivocationEvidence, HandoffRecord,
-    Header, Justification, JustificationEntry, ProcessedDeploy, ProcessedSystemDeploy,
-    RejectedDeploy, Statement, SystemDeployData, UnheardProof,
+    BlockCommitment, BlockMessage, Body, Bond, DeployData, EquivocationEvidence, EvidenceLink,
+    HandoffRecord, Header, Justification, JustificationEntry, ProcessedDeploy,
+    ProcessedSystemDeploy, RejectedDeploy, Statement, SystemDeployData, UnheardProof,
 };
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
@@ -895,6 +895,70 @@ pub(crate) fn proves_unheard(
     }
 }
 
+/// The proof, from `block`'s justifications and body, of the previous block
+/// its sender names and of the statements it carries; `None` for a block that
+/// does not name its sender.
+pub fn evidence_link(block: &BlockMessage) -> Option<EvidenceLink> {
+    let sorted = sorted_justifications(&block.justifications);
+    let index = sorted
+        .iter()
+        .position(|justification| justification.validator == block.sender)?;
+    let leaves: Vec<[u8; 32]> = sorted.iter().copied().map(justification_leaf).collect();
+    Some(EvidenceLink {
+        justification_count: justification_count(&block.justifications),
+        justifications_tree: crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves),
+        previous: JustificationEntry {
+            justification: sorted[index].clone(),
+            proof: crypto::rust::hash::merkle::build_proof(
+                &MERKLE_PARAMS,
+                &leaves,
+                u32::try_from(index).expect("an index below the justification count"),
+            )
+            .expect("an index below the justification count has a proof"),
+        },
+        statements: block.body.statements.clone(),
+    })
+}
+
+/// The previous block `link` shows the block `commitment` commits names for
+/// its sender, when the link holds for that commitment: the entry is the
+/// sender's and in its justifications root, and the statements are the ones
+/// its statements root commits.
+pub fn linked_previous<'a>(
+    link: &'a EvidenceLink,
+    commitment: &BlockCommitment,
+) -> Option<&'a BlockHash> {
+    let entry = &link.previous;
+    let holds = justifications_root_of(link.justification_count, &link.justifications_tree)
+        == commitment.justifications_root
+        && entry.justification.validator == commitment.sender
+        && crypto::rust::hash::merkle::verify_proof_at(
+            &MERKLE_PARAMS,
+            &link.justifications_tree,
+            &justification_leaf(&entry.justification),
+            &entry.proof,
+            link.justification_count,
+        )
+        && statements_root(&link.statements) == commitment.statements_root;
+    holds.then_some(&entry.justification.latest_block_hash)
+}
+
+/// The evidence that `a` and `b`, two blocks of one sender at one sequence
+/// number, equivocate: ordered by hash, each with its link.
+pub fn equivocation_evidence(a: &BlockMessage, b: &BlockMessage) -> Option<EquivocationEvidence> {
+    let (first, second) =
+        match commitment_hash(&block_commitment(a)) < commitment_hash(&block_commitment(b)) {
+            true => (a, b),
+            false => (b, a),
+        };
+    Some(EquivocationEvidence {
+        first: block_commitment(first),
+        second: block_commitment(second),
+        first_link: evidence_link(first)?,
+        second_link: evidence_link(second)?,
+    })
+}
+
 /// The committee handoff record a block's close-block deploy carries.
 pub fn handoff_record(block: &BlockMessage) -> Option<&HandoffRecord> {
     block
@@ -1433,17 +1497,34 @@ mod merkle_block_hash_tests {
         }
     }
 
+    /// A block of `sender` naming its previous block, as every block does.
+    fn linked_block(sender: Bytes) -> BlockMessage {
+        let mut block = empty_block();
+        block.justifications = vec![Justification {
+            validator: sender.clone(),
+            latest_block_hash: Bytes::from(vec![0u8; 32]),
+        }];
+        block.sender = sender;
+        block
+    }
+
+    fn evidence_in_order(first: &BlockMessage, second: &BlockMessage) -> EquivocationEvidence {
+        EquivocationEvidence {
+            first: block_commitment(first),
+            second: block_commitment(second),
+            first_link: evidence_link(first).expect("a linked block"),
+            second_link: evidence_link(second).expect("a linked block"),
+        }
+    }
+
     fn slash_evidence_pair(seed: u8) -> EquivocationEvidence {
-        let commitment = |nonce: u8| {
-            let mut b = empty_block();
+        let block = |nonce: u8| {
+            let mut b = linked_block(Bytes::new());
             b.seq_num = i32::from(seed);
             b.extra_bytes = Bytes::from(vec![nonce]);
-            block_commitment(&b)
+            b
         };
-        EquivocationEvidence {
-            first: commitment(0),
-            second: commitment(1),
-        }
+        evidence_in_order(&block(0), &block(1))
     }
 
     fn processed_system_deploy_slash(seed: u8) -> ProcessedSystemDeploy {
@@ -1560,15 +1641,11 @@ mod merkle_block_hash_tests {
 
     #[test]
     fn a_slash_cites_its_first_commitment_and_its_sender() {
-        let mut a = empty_block();
-        a.sender = Bytes::from(vec![0x04; 65]);
+        let mut a = linked_block(Bytes::from(vec![0x04; 65]));
         a.seq_num = 3;
         let mut b = a.clone();
         b.body.deploys = vec![processed_deploy(1)];
-        let evidence = models::rust::casper::protocol::casper_message::EquivocationEvidence {
-            first: block_commitment(&a),
-            second: block_commitment(&b),
-        };
+        let evidence = evidence_in_order(&a, &b);
 
         let senders = slash_evidence_senders([&evidence]);
 
@@ -2425,7 +2502,7 @@ mod merkle_block_hash_tests {
     /// dropped from or reordered in the preimage changes it.
     #[test]
     fn hash_block_populated_golden_hex() {
-        const EXPECTED: &str = "8ca211196a2ccbcff9ae50a50ee78677c1ad409d70b239b13b45b5a98af58132";
+        const EXPECTED: &str = "c947fbb4a635fc20bec315942151682931b47c17857fed7d4ab3b5707be7cffe";
         assert_eq!(
             hex::encode(hash_block(&populated_block())),
             EXPECTED,

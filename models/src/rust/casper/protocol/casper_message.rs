@@ -1451,12 +1451,54 @@ impl ProcessedDeploy {
     }
 }
 
-/// Two blocks one sender signed at one sequence number: proof of an
+/// Two blocks one sender signed at one sequence number, each with the
+/// previous block it names and the statements it carries: proof of an
 /// equivocation that needs nothing else to check.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EquivocationEvidence {
     pub first: BlockCommitment,
     pub second: BlockCommitment,
+    pub first_link: EvidenceLink,
+    pub second_link: EvidenceLink,
+}
+
+/// The entry of a block's justifications that names its sender's previous
+/// block, proven under the `justification_count` entries of
+/// `justifications_tree`, and every statement the block carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvidenceLink {
+    pub justification_count: u32,
+    pub justifications_tree: [u8; 32],
+    pub previous: JustificationEntry,
+    pub statements: Vec<Statement>,
+}
+
+impl EvidenceLink {
+    pub fn from_proto(proto: EvidenceLinkProto) -> Result<Self, String> {
+        Ok(Self {
+            justification_count: proto.justification_count,
+            justifications_tree: commitment_root("justificationsTree", &proto.justifications_tree)?,
+            previous: JustificationEntry::from_proto(
+                proto
+                    .previous
+                    .ok_or("an evidence link has no previous block entry")?,
+            )?,
+            statements: proto
+                .statements
+                .into_iter()
+                .map(Statement::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+        })
+    }
+
+    pub fn to_proto(&self) -> EvidenceLinkProto {
+        EvidenceLinkProto {
+            justification_count: self.justification_count,
+            justifications_tree: self.justifications_tree.to_vec().into(),
+            previous: Some(self.previous.to_proto()),
+            statements: self.statements.iter().map(Statement::to_proto).collect(),
+        }
+    }
 }
 
 /// The committee for `epoch`, and the blocks in which a quorum of the
@@ -1656,10 +1698,17 @@ impl SystemDeployData {
                         proto.ok_or_else(|| "Missing slash evidence commitment".to_string())?,
                     )
                 };
+                let link = |proto: Option<EvidenceLinkProto>| {
+                    EvidenceLink::from_proto(
+                        proto.ok_or_else(|| "Missing slash evidence link".to_string())?,
+                    )
+                };
                 Ok(Self::Slash {
                     evidence: Box::new(EquivocationEvidence {
                         first: commitment(slash.first)?,
                         second: commitment(slash.second)?,
+                        first_link: link(slash.first_link)?,
+                        second_link: link(slash.second_link)?,
                     }),
                     issuer_public_key: PublicKey::from_bytes(&slash.issuer_public_key),
                 })
@@ -1686,6 +1735,8 @@ impl SystemDeployData {
                         issuer_public_key: issuer_public_key.bytes.into(),
                         first: Some(evidence.first.to_proto()),
                         second: Some(evidence.second.to_proto()),
+                        first_link: Some(evidence.first_link.to_proto()),
+                        second_link: Some(evidence.second_link.to_proto()),
                     },
                 )),
             },
@@ -2674,6 +2725,28 @@ mod tests {
         );
     }
 
+    fn link(seed: u8) -> EvidenceLink {
+        EvidenceLink {
+            justification_count: u32::from(seed),
+            justifications_tree: [seed; 32],
+            previous: JustificationEntry {
+                justification: Justification {
+                    validator: Bytes::from(vec![0x04; 65]),
+                    latest_block_hash: Bytes::from(vec![seed; 32]),
+                },
+                proof: crypto::rust::hash::merkle::MerkleProof {
+                    index: u32::from(seed),
+                    siblings: vec![([seed + 1; 32], true)],
+                },
+            },
+            statements: vec![Statement::Recovery {
+                recovery_id: Bytes::from(vec![seed; 32]),
+                recovered_to: Bytes::from(vec![seed + 2; 32]),
+                unheard: Vec::new(),
+            }],
+        }
+    }
+
     fn commitment(seed: u8) -> BlockCommitment {
         BlockCommitment {
             header: Header {
@@ -2726,6 +2799,8 @@ mod tests {
             EquivocationEvidence {
                 first: commitment(1),
                 second: commitment(9),
+                first_link: link(1),
+                second_link: link(9),
             },
             PublicKey::from_bytes(b"issuer"),
         );

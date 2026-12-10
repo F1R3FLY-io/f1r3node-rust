@@ -69,9 +69,22 @@ fn key(byte: u8) -> PrivateKey { PrivateKey::from_bytes(&[byte; 32]) }
 
 fn public(key: &PrivateKey) -> Bytes { Secp256k1.to_public(key).bytes }
 
-/// A block at `seq_num` signed by `key`, told apart from its siblings by `nonce`.
+/// A block at `seq_num` signed by `key`, told apart from its siblings by
+/// `nonce`, naming one previous block as its siblings do.
 fn signed(key: &PrivateKey, seq_num: i32, nonce: u8) -> BlockMessage {
-    let mut b = block(nonce, public(key), seq_num, vec![], vec![]);
+    signed_on(key, seq_num, nonce, Bytes::from(vec![0xAA; 32]))
+}
+
+/// A block at `seq_num` signed by `key`, told apart by `nonce`, naming
+/// `previous` as its sender's previous block.
+fn signed_on(key: &PrivateKey, seq_num: i32, nonce: u8, previous: Bytes) -> BlockMessage {
+    let mut b = block(
+        nonce,
+        public(key),
+        seq_num,
+        vec![justification(public(key), previous)],
+        vec![],
+    );
     b.header.chain_id = Bytes::from_static(&CHAIN);
     b.sig_algorithm = Secp256k1::name();
     b.block_hash = proto_util::hash_block(&b);
@@ -80,15 +93,7 @@ fn signed(key: &PrivateKey, seq_num: i32, nonce: u8) -> BlockMessage {
 }
 
 fn evidence(a: &BlockMessage, b: &BlockMessage) -> EquivocationEvidence {
-    let (first, second) = if a.block_hash < b.block_hash {
-        (a, b)
-    } else {
-        (b, a)
-    };
-    EquivocationEvidence {
-        first: proto_util::block_commitment(first),
-        second: proto_util::block_commitment(second),
-    }
+    proto_util::equivocation_evidence(a, b).expect("both blocks name their sender")
 }
 
 fn slash(evidence: EquivocationEvidence, issuer: &Bytes) -> ProcessedSystemDeploy {
@@ -180,6 +185,46 @@ async fn an_offender_with_several_equivocations_is_one_candidate() {
     }]);
 }
 
+/// The offender signed two chains, a1 <- a2 and b1 <- b2, and both pairs are
+/// held as equivocations, the higher pair under the lower hash. The slash
+/// still cites a1 and b1: where the chains part, the only pair that names one
+/// previous block.
+#[tokio::test]
+async fn a_slash_cites_the_pair_where_the_offender_s_chains_part() {
+    let fixture = DetectorFixture::new().await;
+    let offender = key(0x11);
+    let (a1, b1) = (signed(&offender, 1, 1), signed(&offender, 1, 2));
+    let a2 = signed_on(&offender, 2, 3, a1.block_hash.clone());
+    let b2 = signed_on(&offender, 2, 4, b1.block_hash.clone());
+    let by_hash = |x: &BlockMessage, y: &BlockMessage| {
+        if x.block_hash < y.block_hash {
+            (x.clone(), y.clone())
+        } else {
+            (y.clone(), x.clone())
+        }
+    };
+    let (lower_1, higher_1) = by_hash(&a1, &b1);
+    let (lower_2, higher_2) = by_hash(&a2, &b2);
+    hold(&fixture, &lower_1, &higher_1);
+    hold(&fixture, &higher_2, &lower_2);
+    assert!(
+        lower_2.block_hash < higher_1.block_hash,
+        "the higher pair's stored equivocation has the lowest hash"
+    );
+
+    let candidates = authorized_slash_candidates(
+        &snapshot(&fixture),
+        &fixture.block_store,
+        &stakes(&[public(&offender)]),
+    )
+    .expect("candidates");
+
+    assert_eq!(candidates, vec![AuthorizedSlashCandidate {
+        offender: public(&offender),
+        evidence: evidence(&a1, &b1),
+    }]);
+}
+
 #[tokio::test]
 async fn an_offender_holding_no_stake_is_no_candidate() {
     let fixture = DetectorFixture::new().await;
@@ -247,7 +292,13 @@ fn a_received_slash_whose_evidence_is_not_an_equivocation_is_rejected() {
 
 /// A block `key` signed at `seq_num` for shard `shard` of chain `chain`.
 fn signed_elsewhere(key: &PrivateKey, seq_num: i32, shard: &str, chain: &[u8]) -> BlockMessage {
-    let mut b = block(2, public(key), seq_num, vec![], vec![]);
+    let mut b = block(
+        2,
+        public(key),
+        seq_num,
+        vec![justification(public(key), Bytes::from(vec![0xAA; 32]))],
+        vec![],
+    );
     b.shard_id = shard.to_string();
     b.header.chain_id = Bytes::copy_from_slice(chain);
     b.sig_algorithm = Secp256k1::name();

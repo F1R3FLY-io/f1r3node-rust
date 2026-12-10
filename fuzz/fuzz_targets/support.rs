@@ -29,8 +29,8 @@ use dashmap::{DashMap, DashSet};
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Body, EquivocationEvidence, F1r3flyState, Header, ProcessedSystemDeploy,
-    SystemDeployData,
+    BlockMessage, Body, EquivocationEvidence, F1r3flyState, Header, Justification,
+    ProcessedSystemDeploy, SystemDeployData,
 };
 use models::rust::validator::Validator;
 use parking_lot::RwLock;
@@ -51,7 +51,7 @@ pub fn key(index: u8) -> PrivateKey { PrivateKey::from_bytes(&[index.wrapping_ad
 pub fn public(key: &PrivateKey) -> Validator { Secp256k1.to_public(key).bytes.into() }
 
 /// A block `key` signs at `seq_num` for `shard` and `chain`, told apart from
-/// its siblings by `nonce`.
+/// its siblings by `nonce`, naming one previous block as its siblings do.
 pub fn signed_block(
     key: &PrivateKey,
     seq_num: i32,
@@ -60,6 +60,10 @@ pub fn signed_block(
     chain: &[u8],
 ) -> BlockMessage {
     let mut block = block_with_system_deploys(nonce, public(key), i64::from(seq_num), vec![]);
+    block.justifications = vec![Justification {
+        validator: public(key),
+        latest_block_hash: block_hash(0xAA),
+    }];
     block.seq_num = seq_num;
     block.shard_id = shard.to_string();
     block.header.chain_id = Bytes::copy_from_slice(chain);
@@ -72,15 +76,7 @@ pub fn signed_block(
 
 /// The evidence two blocks form, ordered by block hash.
 pub fn evidence(a: &BlockMessage, b: &BlockMessage) -> EquivocationEvidence {
-    let (first, second) = if a.block_hash <= b.block_hash {
-        (a, b)
-    } else {
-        (b, a)
-    };
-    EquivocationEvidence {
-        first: proto_util::block_commitment(first),
-        second: proto_util::block_commitment(second),
-    }
+    proto_util::equivocation_evidence(a, b).expect("both blocks name their sender")
 }
 
 pub fn slash_deploy(evidence: EquivocationEvidence, issuer: &Validator) -> ProcessedSystemDeploy {

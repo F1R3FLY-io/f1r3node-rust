@@ -107,7 +107,8 @@ fn promise(statement: &Statement) -> Option<Promise<'_>> {
 /// left out, weighed as finality weighs stake. It continues above the
 /// highest block they committed to, which every other committed block is
 /// at or below in the sender's chain, and no two name different blocks at
-/// one sequence number. A validator recovers at most once an epoch.
+/// one sequence number. A validator recovers at most once an epoch, and
+/// never below a block of its own that its floor finalizes.
 pub fn recovery_fault(
     block: &BlockMessage,
     dag: &KeyValueDagRepresentation,
@@ -240,6 +241,13 @@ pub fn recovery_fault(
         }
     }
 
+    let recovered_seq = own_latest.as_ref().map_or(0, |(_, seq)| *seq);
+    if finalized_above(floor_of(block), &block.sender, recovered_seq, dag)? {
+        return Ok(Some(
+            "a block of its validator above the one it recovers to is finalized",
+        ));
+    }
+
     let epoch = crate::rust::committee_handoff::FloorCommittees::epoch_of(
         block.body.state.block_number,
         epoch_length,
@@ -320,15 +328,17 @@ fn kept_by(
     }
 }
 
-/// The recovery `own` may sign as its next block, citing `justifications`:
-/// the committers among them hold a quorum of `committee` with the proofs it
-/// needs, and it continues above the highest block they committed to.
-/// `None` while they do not.
+/// The recovery `own` may sign as its next block, citing `justifications`
+/// over `floor`: the committers among them hold a quorum of `committee` with
+/// the proofs it needs, it continues above the highest block they committed
+/// to, and no block of `own` above that one is finalized at `floor`. `None`
+/// while that does not hold.
 pub fn recovery_statement(
     own: &[u8],
     recovery_id: &ByteString,
     justifications: &[models::rust::casper::protocol::casper_message::Justification],
     committee: &[models::rust::casper::protocol::casper_message::Bond],
+    floor: Option<&BlockHash>,
     dag: &KeyValueDagRepresentation,
     block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
     genesis: &crate::rust::committee_handoff::Genesis,
@@ -384,11 +394,56 @@ pub fn recovery_statement(
     else {
         return Ok(None);
     };
+    if finalized_above(floor, own, highest.as_ref().map_or(0, |(_, seq)| *seq), dag)? {
+        return Ok(None);
+    }
     Ok(Some(Statement::Recovery {
         recovery_id: recovery_id.clone(),
         recovered_to: highest.map_or_else(ByteString::new, |(hash, _)| hash),
         unheard,
     }))
+}
+
+/// The floor `block` commits.
+fn floor_of(block: &BlockMessage) -> Option<&BlockHash> {
+    block
+        .body
+        .state
+        .floor
+        .as_ref()
+        .map(|floor| &floor.floor_hash)
+}
+
+/// Whether a block of `target` above `seq` is finalized at `floor`. A floor
+/// this node does not hold is judged by the floor check, so it finalizes
+/// nothing here.
+fn finalized_above(
+    floor: Option<&BlockHash>,
+    target: &[u8],
+    seq: i32,
+    dag: &KeyValueDagRepresentation,
+) -> Result<bool, CasperError> {
+    let Some(floor) = floor else {
+        return Ok(false);
+    };
+    if !dag.contains(floor)? {
+        return Ok(false);
+    }
+    let target = ByteString::copy_from_slice(target);
+    let mut above = seq;
+    while let Some(next) = above.checked_add(1) {
+        above = next;
+        let held = dag.blocks_at(&target, above)?;
+        if held.is_empty() {
+            return Ok(false);
+        }
+        for hash in held {
+            if dag.is_dag_ancestor(&hash, floor)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// A commitment made in `since_epoch` binds until the end of the epoch after.
@@ -422,8 +477,9 @@ fn cited_latest(
 /// Why `block`'s recovery commitments are invalid, if they are. A block
 /// restates every commitment its sender's previous block carries that is
 /// still live, makes a new one only for a bonded target it holds no live one
-/// for, naming the target's block it cites as latest, and cites no block of a
-/// target above the sequence number it committed to.
+/// for, naming the target's block it cites as latest and no lower than any
+/// block of the target its floor finalizes, and cites no block of a target
+/// above the sequence number it committed to.
 pub fn commitments_fault(
     block: &BlockMessage,
     dag: &KeyValueDagRepresentation,
@@ -507,6 +563,11 @@ pub fn commitments_fault(
                      its epoch",
                 ));
             }
+            if finalized_above(floor_of(block), p.target, p.latest_seq, dag)? {
+                return Ok(Some(
+                    "its new recovery commitment names a block below one its floor finalizes",
+                ));
+            }
         }
         if cited_latest(block, p.target, dag)?.is_some_and(|(_, seq)| seq > p.latest_seq) {
             return Ok(Some(
@@ -567,14 +628,17 @@ pub fn cite_committed(
     Ok(())
 }
 
-/// The commitments this validator's next block carries: every live one its
-/// latest block carries, then one for each kept intent whose target it holds
-/// no live commitment for, naming the target's block `justifications` cite.
+/// The commitments this validator's next block carries over `floor`: every
+/// live one its latest block carries, then one for each kept intent whose
+/// target it holds no live commitment for, naming the target's block
+/// `justifications` cite, unless a later block of the target is finalized at
+/// `floor`.
 pub fn owed_commitments(
     own_latest: Option<&BlockHash>,
     intents: &[RecoveryIntent],
     justifications: &[models::rust::casper::protocol::casper_message::Justification],
     bonds: &[models::rust::casper::protocol::casper_message::Bond],
+    floor: Option<&BlockHash>,
     dag: &KeyValueDagRepresentation,
     genesis: &BlockHash,
     block_number: i64,
@@ -629,6 +693,9 @@ pub fn owed_commitments(
             }
             None => (ByteString::new(), 0),
         };
+        if finalized_above(floor, &intent.validator, latest_seq, dag)? {
+            continue;
+        }
         owed.push(Statement::RecoveryCommitment {
             target: intent.validator.clone(),
             recovery_id: intent.recovery_id.clone(),

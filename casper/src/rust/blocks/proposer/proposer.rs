@@ -1111,6 +1111,7 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
             &state.recovery_id,
             &justifications,
             &committee,
+            Some(&casper_snapshot.last_finalized_block),
             &casper_snapshot.dag,
             &self.block_store,
             &crate::rust::committee_handoff::Genesis::of(&genesis),

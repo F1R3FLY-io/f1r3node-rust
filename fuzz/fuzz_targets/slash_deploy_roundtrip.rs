@@ -1,17 +1,18 @@
 //! `slash_deploy_roundtrip` — proto idempotency for `SystemDeployData::Slash`.
 //!
 //! Invariant: `from_proto(slash.to_proto()) == slash` for every slash whose
-//! evidence is two arbitrary block commitments. No input is filtered: every
-//! commitment field takes any value of its type, and the slash carries it
-//! unchecked.
+//! evidence is two arbitrary block commitments and their links. No input is
+//! filtered: every field takes any value of its type, and the slash carries
+//! it unchecked.
 
 #![no_main]
 
+use crypto::rust::hash::merkle::MerkleProof;
 use crypto::rust::public_key::PublicKey;
 use libfuzzer_sys::fuzz_target;
 use models::rust::casper::protocol::casper_message::{
-    BlockCommitment, EquivocationEvidence, FinalizedFloor, Header, ProcessedSystemDeploy,
-    SystemDeployData,
+    BlockCommitment, EquivocationEvidence, EvidenceLink, FinalizedFloor, Header, Justification,
+    JustificationEntry, ProcessedSystemDeploy, Statement, SystemDeployData,
 };
 use prost::bytes::Bytes;
 
@@ -82,9 +83,50 @@ impl CommitmentInput {
 }
 
 #[derive(arbitrary::Arbitrary, Debug)]
+struct LinkInput {
+    justification_count: u32,
+    justifications_tree: [u8; 32],
+    validator: Vec<u8>,
+    previous: Vec<u8>,
+    index: u32,
+    siblings: Vec<([u8; 32], bool)>,
+    recovery: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+impl LinkInput {
+    fn link(self) -> EvidenceLink {
+        EvidenceLink {
+            justification_count: self.justification_count,
+            justifications_tree: self.justifications_tree,
+            previous: JustificationEntry {
+                justification: Justification {
+                    validator: self.validator.into(),
+                    latest_block_hash: self.previous.into(),
+                },
+                proof: MerkleProof {
+                    index: self.index,
+                    siblings: self.siblings,
+                },
+            },
+            statements: self
+                .recovery
+                .into_iter()
+                .map(|(recovery_id, recovered_to)| Statement::Recovery {
+                    recovery_id: recovery_id.into(),
+                    recovered_to: recovered_to.into(),
+                    unheard: Vec::new(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(arbitrary::Arbitrary, Debug)]
 struct Input {
     first: CommitmentInput,
     second: CommitmentInput,
+    first_link: LinkInput,
+    second_link: LinkInput,
     issuer_public_key: Vec<u8>,
 }
 
@@ -95,6 +137,8 @@ fuzz_target!(|input: Input| {
             EquivocationEvidence {
                 first: input.first.commitment(),
                 second: input.second.commitment(),
+                first_link: input.first_link.link(),
+                second_link: input.second_link.link(),
             },
             PublicKey::from_bytes(&Bytes::from(input.issuer_public_key)),
         ),
