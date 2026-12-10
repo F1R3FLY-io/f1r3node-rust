@@ -1,6 +1,11 @@
 //! Two blocks of one validator stand on different lines when a recovery lies
 //! above the block where their chains meet on exactly one side: the side with
 //! the recovery is the validator's chain, the other its stale history.
+//!
+//! A block counts as a recovery when it carries a recovery statement, whether
+//! or not the recovery is valid: that is in the block itself, so every node
+//! decides alike whatever it holds and in whichever order it received it. An
+//! invalid recovery makes its block invalid, which validation judges apart.
 
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
@@ -9,7 +14,7 @@ use shared::rust::store::key_value_store::KvStoreError;
 
 use super::recovery_commitment_index::RecoveryCommitmentIndex;
 
-pub fn carries_recovery(block: &BlockMessage) -> bool {
+fn carries_recovery(block: &BlockMessage) -> bool {
     block
         .body
         .statements
@@ -33,16 +38,17 @@ pub struct ChainEnd {
     recovery: Recovery,
 }
 
+/// Whether a block carries a recovery: known from the body of a block not yet
+/// held, read from the statement index for a held one.
 #[derive(Clone, Copy)]
 enum Recovery {
-    Judged(bool),
-    Held { invalid: bool },
+    Carried(bool),
+    Indexed,
 }
 
 impl ChainEnd {
-    /// `block`, not held yet; `recovers` when it carries a recovery judged
-    /// valid.
-    pub fn arriving(block: &BlockMessage, recovers: bool) -> Self {
+    /// `block`, not held yet.
+    pub fn arriving(block: &BlockMessage) -> Self {
         Self {
             hash: block.block_hash.clone(),
             block_number: block.body.state.block_number,
@@ -52,12 +58,11 @@ impl ChainEnd {
                 .iter()
                 .find(|justification| justification.validator == block.sender)
                 .map(|justification| justification.latest_block_hash.clone()),
-            recovery: Recovery::Judged(recovers),
+            recovery: Recovery::Carried(carries_recovery(block)),
         }
     }
 
-    /// A held block: it recovers when it carries a recovery and is not held
-    /// as an equivocation.
+    /// A held block, an equivocation included.
     pub fn held(metadata: &BlockMetadata) -> Self {
         Self {
             hash: metadata.block_hash.clone(),
@@ -68,17 +73,14 @@ impl ChainEnd {
                 .iter()
                 .find(|justification| justification.validator == metadata.sender)
                 .map(|justification| justification.latest_block_hash.clone()),
-            recovery: Recovery::Held {
-                invalid: metadata.is_invalid(),
-            },
+            recovery: Recovery::Indexed,
         }
     }
 
     fn recovers(&self, index: &RecoveryCommitmentIndex) -> Result<bool, KvStoreError> {
         match self.recovery {
-            Recovery::Judged(recovers) => Ok(recovers),
-            Recovery::Held { invalid: true } => Ok(false),
-            Recovery::Held { invalid: false } => Ok(index
+            Recovery::Carried(carried) => Ok(carried),
+            Recovery::Indexed => Ok(index
                 .commitments_of(self.block_number, &self.hash)?
                 .iter()
                 .any(|statement| matches!(statement, Statement::Recovery { .. }))),
@@ -91,7 +93,6 @@ impl ChainEnd {
 /// equivocation.
 pub fn twin_of(
     block: &BlockMessage,
-    recovers: bool,
     held: Vec<BlockHash>,
     lookup: impl Fn(&BlockHash) -> Result<Option<BlockMetadata>, KvStoreError>,
     index: &RecoveryCommitmentIndex,
@@ -105,7 +106,7 @@ pub fn twin_of(
             ))
         })?;
         let lines = recovered_side(
-            ChainEnd::arriving(block, recovers),
+            ChainEnd::arriving(block),
             ChainEnd::held(&metadata),
             &lookup,
             index,
@@ -260,8 +261,8 @@ mod tests {
         assert_eq!(held.side(&r3, &t3), None, "twin recoveries");
         assert_eq!(
             held.side(&x3, &q3),
-            None,
-            "a recovery held as an equivocation"
+            Some(Side::Second),
+            "a recovery held as an equivocation separates like any other"
         );
 
         let lookup = |hash: &BlockHash| Ok(held.blocks.get(hash).cloned());
@@ -271,19 +272,19 @@ mod tests {
             t3.block_hash.clone(),
         ];
         assert_eq!(
-            twin_of(&x3, false, at_three.clone(), lookup, &held.index).unwrap(),
+            twin_of(&x3, at_three.clone(), lookup, &held.index).unwrap(),
             None,
             "the stale block twins no recovery"
         );
         assert_eq!(
-            twin_of(&r3, true, at_three.clone(), lookup, &held.index).unwrap(),
+            twin_of(&r3, at_three.clone(), lookup, &held.index).unwrap(),
             Some(t3.block_hash.clone()),
             "a recovery twins another recovery, not the stale block"
         );
         assert_eq!(
-            twin_of(&q3, false, at_three, lookup, &held.index).unwrap(),
-            Some(x3.block_hash.clone()),
-            "a recovery judged invalid twins the stale block"
+            twin_of(&q3, at_three, lookup, &held.index).unwrap(),
+            Some(r3.block_hash.clone()),
+            "a recovery held as an equivocation twins the recoveries, not the stale block"
         );
     }
 }

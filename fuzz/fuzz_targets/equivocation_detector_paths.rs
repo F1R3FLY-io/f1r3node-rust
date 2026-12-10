@@ -72,7 +72,7 @@ fuzz_target!(|input: Input| {
     assert_eq!(
         snapshot
             .dag
-            .twin_of(&candidate, false)
+            .twin_of(&candidate)
             .expect("a fixture view reads without error"),
         expected_sibling
     );
@@ -86,7 +86,6 @@ fuzz_target!(|input: Input| {
         EquivocationDetector::equivocation_verdict(
             &snapshot.dag,
             &candidate,
-            false,
             input.requested_as_dependency
         )
         .expect("a fixture view reads without error"),

@@ -42,16 +42,13 @@ type CanonicalChildCache = HashMap<(BlockHash, Validator, i64), Option<BlockHash
 
 impl EquivocationDetector {
     /// The verdict on a block that equivocates: admissible when another block
-    /// has requested it as a dependency, ignorable otherwise. `recovers` when
-    /// `block` carries a recovery judged valid: its sender's blocks on the
-    /// line the recovery left behind are no twins of it.
+    /// has requested it as a dependency, ignorable otherwise.
     pub fn equivocation_verdict(
         dag: &KeyValueDagRepresentation,
         block: &BlockMessage,
-        recovers: bool,
         requested_as_dependency: bool,
     ) -> Result<ValidBlockProcessing, KvStoreError> {
-        let Some(sibling) = dag.twin_of(block, recovers)? else {
+        let Some(sibling) = dag.twin_of(block)? else {
             return Ok(Either::Right(ValidBlock::Valid));
         };
         tracing::warn!(
@@ -528,7 +525,7 @@ mod tests {
         for (held, seq) in [(&a3, 3), (&a2, 2), (&a1, 1)] {
             let sibling = block(&v, seq, hash(20 + seq as u8), None);
             assert_eq!(
-                dag.twin_of(&sibling, false).unwrap(),
+                dag.twin_of(&sibling).unwrap(),
                 Some(held.block_hash.clone()),
                 "seq {seq}"
             );
@@ -540,9 +537,9 @@ mod tests {
         let (dag, v, [_, a2, a3]) = chain_of_three();
         let next = block(&v, 4, hash(14), Some(a3.block_hash.clone()));
         let other = block(&validator(2), 2, hash(32), None);
-        assert_eq!(dag.twin_of(&a2, false).unwrap(), None);
-        assert_eq!(dag.twin_of(&next, false).unwrap(), None);
-        assert_eq!(dag.twin_of(&other, false).unwrap(), None);
+        assert_eq!(dag.twin_of(&a2).unwrap(), None);
+        assert_eq!(dag.twin_of(&next).unwrap(), None);
+        assert_eq!(dag.twin_of(&other).unwrap(), None);
     }
 
     #[test]
@@ -554,8 +551,7 @@ mod tests {
             (false, InvalidBlock::IgnorableEquivocation),
         ] {
             let verdict =
-                EquivocationDetector::equivocation_verdict(&dag, &sibling, false, requested)
-                    .unwrap();
+                EquivocationDetector::equivocation_verdict(&dag, &sibling, requested).unwrap();
             assert_eq!(verdict, Either::Left(BlockError::Invalid(expected)));
         }
     }

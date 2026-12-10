@@ -525,8 +525,8 @@ fn latest_of(node: &TestNode, validator: &Bytes) -> Option<Bytes> {
 /// Whichever of the two a node receives first, it keeps both as valid blocks
 /// and holds no equivocation; the recovery's line is the validator's latest,
 /// and the recovered validator goes on proposing while it holds the old
-/// block. A recovery judged invalid at that sequence number is still an
-/// equivocation of it.
+/// block. A block carrying a recovery that does not hold is no equivocation of
+/// the old block either, but invalid, and no node keeps it.
 #[tokio::test]
 async fn a_block_from_before_the_crash_is_kept_beside_the_recovery_without_an_equivocation() {
     use casper::rust::block_status::{BlockError, InvalidBlock};
@@ -572,9 +572,13 @@ async fn a_block_from_before_the_crash_is_kept_beside_the_recovery_without_an_eq
         .sign_block(&misdirected);
     admit(&mut nodes[3], &stale).await;
     assert_eq!(
-        nodes[3].add_block(misdirected).await.expect("process"),
-        Either::Left(BlockError::Invalid(InvalidBlock::IgnorableEquivocation))
+        nodes[3]
+            .add_block(misdirected.clone())
+            .await
+            .expect("process"),
+        Either::Left(BlockError::Invalid(InvalidBlock::InvalidStatement))
     );
+    assert!(!nodes[3].contains(&misdirected.block_hash));
 
     admit(&mut restored, &stale).await;
     let next = propose(&restored, &lost_record)
@@ -582,6 +586,52 @@ async fn a_block_from_before_the_crash_is_kept_beside_the_recovery_without_an_eq
         .block_message_opt
         .expect("the recovered validator proposes while it holds its old block");
     assert_eq!(next.seq_num, recovery.seq_num + 1);
+}
+
+/// The validator signs two recoveries at one sequence number, which two
+/// nodes receive in opposite orders, so each holds a different one as the
+/// equivocation. They still agree on what follows: the validator's older
+/// block twins neither recovery, and the recovery line's next block is valid
+/// on both, beside an older block at its height.
+#[tokio::test]
+async fn nodes_holding_twin_recoveries_in_either_order_judge_what_follows_alike() {
+    use casper::rust::block_status::{BlockError, InvalidBlock};
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (mut nodes, mut restored, lost) = restored_after_losing_the_latest_block(&record).await;
+    let stale = signed_by_validator(&nodes[VALIDATOR], &record).await;
+    let stale_above = signed_by_validator(&nodes[VALIDATOR], &record).await;
+    let lost_record = directory.path().join("record-of-a-new-volume");
+    let recovery = recover(&mut nodes, &mut restored, &lost, &[1, 2, 3], &lost_record).await;
+    let mut twin = recovery.clone();
+    twin.extra_bytes = Bytes::from_static(b"twin recovery");
+    let twin = nodes[VALIDATOR]
+        .validator_id_opt
+        .clone()
+        .expect("validator")
+        .sign_block(&twin);
+
+    for (node, first, second) in [(1, &recovery, &twin), (2, &twin, &recovery)] {
+        admit(&mut nodes[node], first).await;
+        assert_eq!(
+            nodes[node]
+                .add_block(second.clone())
+                .await
+                .expect("process"),
+            Either::Left(BlockError::Invalid(InvalidBlock::IgnorableEquivocation))
+        );
+        admit(&mut nodes[node], &stale).await;
+        admit(&mut nodes[node], &stale_above).await;
+    }
+    let next = propose(&restored, &lost_record)
+        .await
+        .block_message_opt
+        .expect("the recovered validator's next block");
+    assert_eq!(next.seq_num, stale_above.seq_num);
+    for node in [1, 2] {
+        admit(&mut nodes[node], &next).await;
+    }
 }
 
 /// A validator that did not commit cites the recovering validator's old

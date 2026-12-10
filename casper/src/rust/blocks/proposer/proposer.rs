@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use block_storage::rust::dag::recovery_lines::{carries_recovery, ChainEnd, Side};
+use block_storage::rust::dag::recovery_lines::{ChainEnd, Side};
 use block_storage::rust::deploy::key_value_deploy_storage::{
     KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
 };
@@ -315,10 +315,10 @@ where
                     continue;
                 }
                 let held = casper_snapshot.dag.lookup_unsafe(&hash)?;
-                if casper_snapshot.dag.recovered_side(
-                    ChainEnd::arriving(&recorded, carries_recovery(&recorded)),
-                    ChainEnd::held(&held),
-                )? != Some(Side::First)
+                if casper_snapshot
+                    .dag
+                    .recovered_side(ChainEnd::arriving(&recorded), ChainEnd::held(&held))?
+                    != Some(Side::First)
                 {
                     return Ok(true);
                 }

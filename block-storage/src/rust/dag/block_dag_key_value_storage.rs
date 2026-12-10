@@ -66,7 +66,7 @@ use super::deploy_lifecycle_types::{
     TerminalRecord,
 };
 use super::recovery_commitment_index::RecoveryCommitmentIndex;
-use super::recovery_lines::{carries_recovery, recovered_side, twin_of, ChainEnd, Side};
+use super::recovery_lines::{recovered_side, twin_of, ChainEnd, Side};
 
 pub type DeployId = shared::rust::ByteString;
 
@@ -1012,16 +1012,10 @@ impl KeyValueDagRepresentation {
 
     /// The sender's other held block at `block`'s sequence number on `block`'s
     /// recovery line, the one with the lowest hash: the block that makes
-    /// `block` an equivocation. `recovers` when `block` carries a recovery
-    /// judged valid.
-    pub fn twin_of(
-        &self,
-        block: &BlockMessage,
-        recovers: bool,
-    ) -> Result<Option<BlockHash>, KvStoreError> {
+    /// `block` an equivocation.
+    pub fn twin_of(&self, block: &BlockMessage) -> Result<Option<BlockHash>, KvStoreError> {
         twin_of(
             block,
-            recovers,
             self.blocks_at(&block.sender, block.seq_num)?,
             |hash| self.lookup(hash),
             &self.recovery_commitments,
@@ -2150,8 +2144,7 @@ impl BlockDagKeyValueStorage {
     }
 
     /// The sender's other held block at `block`'s sequence number on the same
-    /// recovery line, the one with the lowest hash. `block` is judged valid or
-    /// settled, so a recovery it carries holds.
+    /// recovery line, the one with the lowest hash.
     fn held_sibling(&self, block: &BlockMessage) -> Result<Option<BlockHash>, KvStoreError> {
         if block.sender.is_empty() {
             return Ok(None);
@@ -2180,7 +2173,6 @@ impl BlockDagKeyValueStorage {
         };
         twin_of(
             block,
-            carries_recovery(block),
             held,
             |hash| self.block_metadata_index.read().get(hash),
             &self.recovery_commitments,
@@ -2190,20 +2182,14 @@ impl BlockDagKeyValueStorage {
     /// Whether `block` takes its sender's latest-message slot from `slot`. A
     /// block on a recovery the slot's chain lacks takes it, a block lacking a
     /// recovery the slot's chain holds never does, and otherwise the higher
-    /// sequence number does. `judged` is false for a block held as an
-    /// equivocation, whose recovery is unjudged.
-    fn takes_slot(
-        &self,
-        block: &BlockMessage,
-        judged: bool,
-        slot: &BlockMetadata,
-    ) -> Result<bool, KvStoreError> {
+    /// sequence number does.
+    fn takes_slot(&self, block: &BlockMessage, slot: &BlockMetadata) -> Result<bool, KvStoreError> {
         if slot.sender != block.sender {
             return Ok(block.seq_num >= slot.sequence_number);
         }
         Ok(
             match recovered_side(
-                ChainEnd::arriving(block, judged && carries_recovery(block)),
+                ChainEnd::arriving(block),
                 ChainEnd::held(slot),
                 |hash| self.block_metadata_index.read().get(hash),
                 &self.recovery_commitments,
@@ -2606,7 +2592,7 @@ impl BlockDagKeyValueStorage {
                                 }
                             }
                             match metadata {
-                                Some(slot) => self.takes_slot(block, !invalid, &slot)?,
+                                Some(slot) => self.takes_slot(block, &slot)?,
                                 None => true,
                             }
                         }
