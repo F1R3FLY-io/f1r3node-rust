@@ -5226,11 +5226,14 @@ blocked_by:
 tasks:
   - id: TASK-032-1
     title: "Register the A-LIN counters at zero and add the linearizer.advance timer"
-    status: in_progress
+    status: complete
+    completed_at: 2026-12-10
+    commit: 98234aa61e
     branch: ca/feature-alin-zero-counters-linearizer-timer
     pr_base_branch: ca-canary
     pull_request: 1234
     notes:
+      - "2026-12-10: PR #1234 merged into ca-canary as 98234aa61e."
       - "2026-12-09: review fixes in 2a3a3b86a0. The timer starts after the step holds the engine locks, immediately before Linearizer::advance. A step that fails after an emit logs the emitted blocks with partial=true and records no sample."
       - "2026-12-09: 0c5f41b958 adds V6Engine::catch_up. While its guard is held, emitting steps record no sample and log catch_up=true. The restore loop of PR #1307 (restore_approved) calls tick() and must hold this guard, or its catch-up steps enter the timer."
     acceptance:
