@@ -1,7 +1,7 @@
 > **Record of the F1R3Lang M1 takeover of 2026-12-09** (pgmcp epic 5996, milestone 7397).
 > A read-only design agent wrote this report after owner ruling c5996/ruling/OQ-multi-slot-20261209 (OQ7: build latent activation in M1). The orchestrator checked the corrections of section 1 against the code.
 > `[WORKSPACE_ROOT]` is the directory that holds the campaign checkouts.
-> **Status:** Design decided. The owner answered section 14 on 2026-12-09: OQ9 (c), OQ10 (a), OQ11 (a), OQ12 (a), OQ13 (b) and OQ14 (a). Each question in section 14 shows its answer. The guest driver of OQ9 gets a separate design pass (report 28).
+> **Status:** Design decided. The owner answered section 14 on 2026-12-09: OQ9 (c), OQ10 (a), OQ11 (a), OQ12 (a), OQ13 (b) and OQ14 (a). Each question in section 14 shows its answer. On 2026-12-10 the owner replaced OQ9 (c) with "lookahead only" (pgmcp c5996/ruling/lookahead-only-20261210): an FLT reduces only in lookahead, and no guest driver is built. Report 28 records the driver design that was not adopted. The owner answer OQ19 of report 28 changes the rights rule of sections 4.1, 5.3 and 5.6.
 
 # M1 design pass: latent FLT activation in lookahead
 
@@ -84,7 +84,7 @@ So ordinary evaluation never reduces an installed FLT, at the top level or laten
 - **Guest steps are invisible to the host in M1.** A guest step never changes the host state (SE:1396-1414, V).
 - **Agreement statement.** Remove the slots and the guest steps from a lookahead run. The result is a run of ordinary evaluation. Each ordinary run lifts to a lookahead run, or to a branch that aborts at an activation that is not admissible.
 - **"Modulo nondeterminism".** This covers the order of confined administrative COMMs (section 5.1).
-- **The remaining gap.** Ordinary evaluation drops active FLTs today. A program that runs a returned state outside lookahead loses its slots without a signal. The owner chose a guest driver for ordinary evaluation (OQ9), and report 28 designs it.
+- **Outside lookahead.** An FLT reduces only in lookahead (owner ruling of 2026-12-10, which replaces OQ9 (c)). Ordinary evaluation drops an active FLT, as the reducer does today, so the FLT stays inert. A program that runs a returned state outside lookahead runs only its host part. A trace with slots continues only through a new lookahead.
 
 ### 3.3 The activation rule
 
@@ -110,7 +110,7 @@ So ordinary evaluation never reduces an installed FLT, at the top level or laten
 - **Construct origin.** The handle in the construct request must also be equal to that grant (I).
 - **Lowering.** Walk the whole payload, nested receive and `new` bodies included. Each run-time selector that is bound outside P becomes a grant. A selector bound inside P gets no grant. Its activation aborts unless the caller supplies the handle with `using` (X1) or raw v4.
 - **v2 claims.** A claim on a Latent occurrence is now accepted (report 25 refused it). The claim admits the occurrence as inert, and its handle joins the activation grants.
-- **Rights.** A slot needs Reduce, as today (IP:156-174, V). An inert Latent occurrence needs only a live grant.
+- **Rights.** A slot needs Reduce, as today (IP:156-174, V). An inert Latent occurrence needs only a live grant. An activation under a live grant without Reduce stays inert: the root is not a slot, and the branch continues (owner answer OQ19 of report 28, 2026-12-10, after FLT FIPS lines 596-598). An explicit request whose top-level root lacks Reduce still fails with a capability error.
 - **Category.** A construct origin gives the root category of the request. Other origins use the claim category or the root constructor (OQ1).
 - **Grant normalization.** The provider sorts the grants and removes duplicates, so grant indexes stay stable across a continuation (I).
 - **Publication.** `InstalledLookaheadPublication` checks every slot handle again at produce commit (SV:1101-1113, V). It covers activated slots with no change.
@@ -171,6 +171,7 @@ admit_activation, for each root:
   grant ─► live owner and Reduce ─► checked_input and name check
         ─► retained bytes ─► canonical insert
         │
+        ├── the grant lacks Reduce ──► the root stays inert (OQ19)
         ├── a check refuses ──► the host edge aborts (one failure leaf)
         ▼
 next configuration: host state and slots in canonical order
@@ -211,7 +212,7 @@ Notes:
 
 - **Admission.** `initial` and `after_host_comm` receive the activations. `admit_activation` does these steps for each one:
   1. Select the grant (section 4.1).
-  2. Check the live owner and the Reduce right.
+  2. Check the live owner. If the grant lacks the Reduce right, the root stays inert, and steps 3 to 5 do not run (OQ19).
   3. Run the exact re-admission `checked_input` (IP:609, V) with the name check.
   4. Charge the retained bytes, as IP:613-620 does (V).
   5. Insert the slot in canonical order.
@@ -252,6 +253,7 @@ Notes:
 | Latent root that the scan finds in a body | inert under a v2 claim or a v4 grant |
 | Latent installed FLT (trampoline) | activates when its body runs |
 | Activation without exactly one grant | abort |
+| Activation under a grant without Reduce | inert (OQ19 of report 28) |
 | Activation that holds a name, or a construct error | abort |
 | Activation through EMethod, Match, If, Bundle or a cost-signed term | abort (OQ12) |
 | Live envelope before F1 | abort |
@@ -429,7 +431,7 @@ self.runtime
 1. **Confinement cost.** The confinement check scans the store once for each reply (I). Large states make settle slower.
 2. **Pre-scan drift.** The pre-scan copies part of the evaluator. A differential proptest guards it, but a later N change can still make it drift.
 3. **Abort where ordinary evaluation drops.** Activation through EMethod, Match or If aborts. Ordinary evaluation drops the root instead, so these branches differ (OQ12).
-4. **Unmetered guests.** A divergent guest spends no phlogiston (report 25 risk 4). Activation adds slots, so this risk grows. No slot limit exists (OQ13). Phlogiston bounds the activations, because each activation after the first saturation needs a metered host COMM. Report 28 defines the metering of guest steps.
+4. **Unmetered guests.** A divergent guest spends no phlogiston (report 25 risk 4). Activation adds slots, so this risk grows. No slot limit exists (OQ13). Phlogiston bounds the activations, because each activation after the first saturation needs a metered host COMM. Metering does not change: lookahead charges each committed sandbox COMM, and the theory limits bound each kernel operation, which is not metered (user decision 1 of 2026-10-16, the DR-131 extension, IP:126-151).
 5. **Output growth.** EveryTrace output grows with each slot (report 25 risk 5). Persistent receives make it grow fastest.
 6. **Published bytes.** An inserted slot moves later locators and markers. Published bytes change between builds (report 25 risk 12).
 7. **Late errors.** A template error appears only at activation, because the language parses the template then.
@@ -437,7 +439,7 @@ self.runtime
 9. **Construction work.** Sandbox services run `spawn_blocking` work for each construction. Only the COMM charge meters it (I).
 10. **Inert N observer.** The N observer seam does not work through `create_rho_runtime` (V). This can affect the live stepper. Tell the N owners.
 11. **Changed outputs.** Subjects with latent installed FLTs show a stalled trampoline today. After L1 they show slots or failures.
-12. **Returned states.** Until the guest driver of report 28 lands, ordinary evaluation drops the slots of a returned state without a signal. The design 23 continuation by running the last state then works only for host-only states.
+12. **Returned states.** Ordinary evaluation drops the slots of a returned state without a signal, because an FLT reduces only in lookahead (owner ruling of 2026-12-10). The design 23 continuation by running the last state works only for host-only states. A state with slots continues through a new lookahead.
 
 ## 14. Owner questions
 
@@ -449,6 +451,7 @@ self.runtime
   - (c) Add a host-side guest driver to ordinary evaluation.
 - Recommendation: (a) in M1, then a decision between (b) and (c) in M2.
 - Owner answer (2026-12-09): (c), in M1. Ordinary evaluation reduces each FLT by its guest rules. Report 28 designs the driver.
+- Owner ruling (2026-12-10) replaces that answer: "lookahead only!" An FLT reduces only in lookahead, and ordinary evaluation keeps the drop of option (a). No guest driver is built (pgmcp c5996/ruling/lookahead-only-20261210).
 
 **OQ10. Are trampoline COMMs administrative?**
 
