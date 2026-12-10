@@ -5616,6 +5616,7 @@ dependencies = [
  "mettail-rholang-frontend",
  "models",
  "num-bigint",
+ "pathmap 0.2.2",
  "postcard",
  "prattail",
  "prost 0.14.4",

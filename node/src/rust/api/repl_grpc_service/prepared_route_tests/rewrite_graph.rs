@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 
-use mettail_dovetail_runtime::{SemanticPremiseReceipt, SemanticTransitionReceipt};
+use mettail_dovetail_runtime::{
+    SemanticNormalizationStepReceiptV1, SemanticPremiseReceipt, SemanticTransitionReceipt,
+};
 use mettail_grammar_core::TheoryRuleProgramId;
 use mettail_rholang_codegen::ReflectedCodecBudget;
 use mettail_rholang_runtime::guard_discharge::LoweringOptions;
 use mettail_rholang_runtime::rholang_ast::RholangPreparationPolicy;
-use mettail_rholang_runtime::semantic_wire::decode_receipt_v1;
+use mettail_rholang_runtime::semantic_wire::{decode_receipt_v1, decode_step_results_v1};
 use mettail_rholang_runtime::EmptyRegistrySnapshot;
 use models::rhoapi::expr::ExprInstance;
 
@@ -88,6 +90,22 @@ fn reply(value: &Par) -> Reply {
     }
 }
 
+fn step_reply(value: &Par) -> Vec<(Par, SemanticNormalizationStepReceiptV1)> {
+    let [version, status, body, _usage] = list(value) else {
+        panic!("a step reply is [version, status, body, usage]")
+    };
+    assert_eq!(integer(version), 1, "reply wire version");
+    assert_eq!(integer(status), 0, "a graph step roster is proven");
+    let mut work = 0_u64;
+    let mut cancel = || false;
+    let mut budget = ReflectedCodecBudget::new(&mut work, 1_000_000, 1_000_000, &mut cancel);
+    decode_step_results_v1(body, &mut budget)
+        .expect("a proven step body is a list of [term, step receipt] pairs")
+        .into_iter()
+        .map(|result| (result.term.clone(), result.receipt))
+        .collect()
+}
+
 async fn graph_service() -> ReplGrpcServiceImpl {
     let mut composition = F1r3langComposition::new(
         Arc::new(EmptyRegistrySnapshot),
@@ -137,34 +155,37 @@ async fn labelled_outputs(service: &ReplGrpcServiceImpl) -> BTreeMap<String, Par
     labelled
 }
 
+async fn application_outputs() -> BTreeMap<String, Par> {
+    let service = graph_service().await;
+    let response = public_eval(&service, APPLICATION).await;
+    assert!(!response.output.contains("Error"), "{}", response.output);
+    labelled_outputs(&service).await
+}
+
 fn transition_premise(
-    receipt: &SemanticTransitionReceipt,
+    premises: &[SemanticPremiseReceipt],
 ) -> (TheoryRuleProgramId, TheoryRuleProgramId) {
     let [SemanticPremiseReceipt::Transition {
         rule,
         premise: 0,
         child_rule,
-    }] = receipt.premises.as_slice()
+    }] = premises
     else {
-        panic!(
-            "a family step has exactly one transition premise: {:?}",
-            receipt.premises
-        )
+        panic!("a family step has exactly one transition premise: {premises:?}")
     };
     (*rule, *child_rule)
 }
 
 #[tokio::test]
 async fn named_rewrite_graph_family_action_uses_public_route() {
-    let service = graph_service().await;
-    let response = public_eval(&service, APPLICATION).await;
-    assert!(!response.output.contains("Error"), "{}", response.output);
-    let labelled = labelled_outputs(&service).await;
+    let labelled = application_outputs().await;
     assert_eq!(labelled.keys().map(String::as_str).collect::<Vec<_>>(), [
         "construct app(0,z)",
         "construct app(mark(0),z)",
         "construct app(mark(mark(0)),z)",
         "fst app(mark(0),z)",
+        "step R app(mark(0),z)",
+        "step R app(mark(mark(0)),z)",
         "unnamed-lift app(mark(0),z)",
         "unnamed-lift app(mark(mark(0)),z)",
     ]);
@@ -180,7 +201,7 @@ async fn named_rewrite_graph_family_action_uses_public_route() {
         assert_eq!(receipt.action, first.action);
         assert_eq!(receipt.rule, first.rule);
         assert_eq!(receipt.language_fingerprint, first.language_fingerprint);
-        let (rule, child) = transition_premise(receipt);
+        let (rule, child) = transition_premise(&receipt.premises);
         assert_eq!(rule, receipt.rule);
         children.push(child);
     }
@@ -209,10 +230,70 @@ async fn named_rewrite_graph_family_action_uses_public_route() {
     assert_eq!(receipt.language_fingerprint, first.language_fingerprint);
     assert_ne!(receipt.action, first.action);
     assert_ne!(receipt.rule, first.rule);
-    let (rule, child) = transition_premise(receipt);
+    let (rule, child) = transition_premise(&receipt.premises);
     assert_eq!(rule, receipt.rule);
     assert!(
         !children.contains(&child),
         "Peel is not a member of the graph R"
+    );
+}
+
+#[tokio::test]
+async fn named_rewrite_graph_step_uses_public_route() {
+    let labelled = application_outputs().await;
+    let Reply::Proven(lifted) = reply(&labelled["fst app(mark(0),z)"]) else {
+        panic!("the family action fst is proven on app(mark(0),z)")
+    };
+    let mut from_action = Vec::with_capacity(lifted.len());
+    let mut members = Vec::with_capacity(lifted.len());
+    for (_, receipt) in &lifted {
+        from_action.push((
+            receipt.rule,
+            &receipt.premises,
+            &receipt.input,
+            &receipt.output,
+        ));
+        members.push(transition_premise(&receipt.premises));
+    }
+
+    let step = step_reply(&labelled["step R app(mark(0),z)"]);
+    let mut from_step = Vec::with_capacity(step.len());
+    for (term, receipt) in &step {
+        assert_eq!(term, &labelled["construct app(0,z)"]);
+        from_step.push((
+            receipt.rule,
+            &receipt.premises,
+            &receipt.before,
+            &receipt.after,
+        ));
+    }
+    from_action.sort_unstable();
+    from_step.sort_unstable();
+    assert_eq!(
+        from_step, from_action,
+        "the step of R and the family action fst prove the same steps"
+    );
+
+    let Reply::Proven(control) = reply(&labelled["unnamed-lift app(mark(mark(0)),z)"]) else {
+        panic!("the unnamed control is proven on app(mark(mark(0)),z)")
+    };
+    let [(_, peel)] = control.as_slice() else {
+        panic!("Peel is the one unnamed step of mark(mark(0))")
+    };
+    let (_, peel_rule) = transition_premise(&peel.premises);
+    let control_step = step_reply(&labelled["step R app(mark(mark(0)),z)"]);
+    let mut lifted_members = Vec::with_capacity(control_step.len());
+    for (term, receipt) in &control_step {
+        assert_eq!(term, &labelled["construct app(mark(0),z)"]);
+        let premise = transition_premise(&receipt.premises);
+        assert_eq!(premise.0, receipt.rule);
+        assert_ne!(premise.1, peel_rule, "Peel is not a member of the graph R");
+        lifted_members.push(premise);
+    }
+    members.sort_unstable();
+    lifted_members.sort_unstable();
+    assert_eq!(
+        lifted_members, members,
+        "the step of R lifts each member of R once on the control"
     );
 }
