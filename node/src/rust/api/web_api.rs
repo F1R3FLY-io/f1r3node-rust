@@ -94,7 +94,7 @@ pub trait WebApi {
     async fn prepare_deploy(&self, request: Option<PrepareRequest>) -> Result<PrepareResponse>;
 
     /// Deploy a contract
-    async fn deploy(&self, request: DeployRequest) -> Result<String>;
+    async fn deploy(&self, request: DeployRequest, owner: Option<[u8; 32]>) -> Result<String>;
 
     /// Get data at a par (parallel expression)
     async fn get_data_at_par(
@@ -149,6 +149,15 @@ pub trait WebApi {
     async fn deploy_finalization_status(
         &self,
         deploy_sig_hex: String,
+    ) -> Result<DeployFinalizationStatusJson>;
+
+    /// Reconcile a never-observed deploy (#1103): the caller POSTs the same
+    /// saved signed deploy JSON it submitted, and a sig the register has
+    /// never observed is judged against the floor of the adopted last
+    /// finalized block. The response carries that verdict basis.
+    async fn deploy_finalization_status_reconciled(
+        &self,
+        request: DeployRequest,
     ) -> Result<DeployFinalizationStatusJson>;
 
     /// Bulk snapshot of pending deploys (deploy_storage + rejected-recovery
@@ -222,6 +231,12 @@ pub struct DeployFinalizationStatusJson {
     /// Hex-encoded block hash. Absent (`null`) when the deploy has never
     /// been included in any block.
     pub latest_block_hash: Option<String>,
+    /// Verdict basis (#1103): hex-encoded hash and height of the floor of
+    /// the adopted last finalized block a reconciled never-observed verdict
+    /// was judged against. Absent (`null`) on pure register lookups and
+    /// when this node could not resolve a floor.
+    pub basis_block_hash: Option<String>,
+    pub basis_block_height: Option<i64>,
 }
 
 /// JSON-serializable view of a single pending deploy.
@@ -604,13 +619,15 @@ impl WebApi for WebApiImpl {
 
         // Advertise the floor admission and validity actually enforce — the
         // chain-adopted value; local conf only until casper is up.
-        let (min_phlo_price, epoch_length) = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => (
-                casper.casper_shard_conf().min_phlo_price.clone(),
-                casper.casper_shard_conf().epoch_length,
-            ),
-            None => (self.min_phlo_price.clone(), self.epoch_length),
-        };
+        let (min_phlo_price, epoch_length, casper_protocol_version) =
+            match self.engine_cell.get().await.with_casper() {
+                Some(casper) => (
+                    casper.casper_shard_conf().min_phlo_price.clone(),
+                    casper.casper_shard_conf().epoch_length,
+                    Some(casper.casper_shard_conf().casper_version),
+                ),
+                None => (self.min_phlo_price.clone(), self.epoch_length, None),
+            };
         let current_epoch = if epoch_length > 0 && lfb_number >= 0 {
             lfb_number / epoch_length as i64
         } else {
@@ -644,6 +661,8 @@ impl WebApi for WebApiImpl {
             max_user_deploys_per_block: pacing.map(|p| p.max_user_deploys_per_block),
             max_parent_depth: pacing.map(|p| p.max_parent_depth),
             max_phlo_limit: pacing.map(|p| p.max_phlo_limit),
+            casper_protocol_version,
+            accounting_authority_version: casper::rust::v6::ACCOUNTING_AUTHORITY_VERSION,
         })
     }
 
@@ -672,7 +691,7 @@ impl WebApi for WebApiImpl {
         Ok(PrepareResponse { names, seq_number })
     }
 
-    async fn deploy(&self, request: DeployRequest) -> Result<String> {
+    async fn deploy(&self, request: DeployRequest, owner: Option<[u8; 32]>) -> Result<String> {
         let signed_deploy = request.to_signed().map_err(|error| {
             eyre::Report::new(DeployValidationError {
                 message: error.to_string(),
@@ -686,6 +705,7 @@ impl WebApi for WebApiImpl {
             &self.trigger_propose_f,
             self.is_node_read_only,
             &self.shard_id,
+            owner,
         )
         .await
     }
@@ -904,7 +924,7 @@ impl WebApi for WebApiImpl {
         )
         .await?;
 
-        Ok(to_rho_data_response(pars, block, cost))
+        Ok(to_rho_data_response(pars, block, cost.cost))
     }
 
     async fn get_blocks_by_heights(
@@ -953,6 +973,34 @@ impl WebApi for WebApiImpl {
             state: deploy_state_json_label(status.state).to_string(),
             rejection_count: status.rejection_count,
             latest_block_hash: status.latest_block_hash.map(|h| hex::encode(&h)),
+            basis_block_hash: None,
+            basis_block_height: None,
+        })
+    }
+
+    async fn deploy_finalization_status_reconciled(
+        &self,
+        request: DeployRequest,
+    ) -> Result<DeployFinalizationStatusJson> {
+        let signed_deploy = request.to_signed().map_err(|error| {
+            eyre::Report::new(DeployValidationError {
+                message: error.to_string(),
+            })
+        })?;
+        let sig = signed_deploy.sig.clone();
+        let reconciled = BlockAPI::deploy_finalization_status_reconciled(
+            &self.engine_cell,
+            &sig,
+            Some(&signed_deploy),
+            &self.shard_id,
+        )
+        .await?;
+        Ok(DeployFinalizationStatusJson {
+            state: deploy_state_json_label(reconciled.status.state).to_string(),
+            rejection_count: reconciled.status.rejection_count,
+            latest_block_hash: reconciled.status.latest_block_hash.map(|h| hex::encode(&h)),
+            basis_block_hash: reconciled.basis.as_ref().map(|f| hex::encode(&f.hash)),
+            basis_block_height: reconciled.basis.as_ref().map(|f| f.block_number),
         })
     }
 
@@ -1147,11 +1195,15 @@ impl WebApi for WebApiImpl {
     async fn get_epoch(&self, block_hash: Option<String>) -> Result<EpochResponse> {
         let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
 
-        let epoch_length = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => casper.casper_shard_conf().epoch_length,
-            None => self.epoch_length,
-        } as i64;
-        let quarantine_length = self.quarantine_length as i64;
+        let (epoch_length, quarantine_length) = match self.engine_cell.get().await.with_casper() {
+            Some(casper) => {
+                let conf = casper.casper_shard_conf();
+                (conf.epoch_length, conf.quarantine_length)
+            }
+            None => (self.epoch_length, self.quarantine_length),
+        };
+        let epoch_length = i64::from(epoch_length);
+        let quarantine_length = i64::from(quarantine_length);
 
         let current_epoch = if epoch_length > 0 {
             block_number / epoch_length
@@ -1206,7 +1258,8 @@ impl WebApi for WebApiImpl {
         .await?;
 
         Ok(EstimateCostResponse {
-            cost,
+            cost: cost.cost,
+            charges: cost.charges,
             block_number,
             block_hash: resolved_hash,
             deployer_identity,
@@ -1664,6 +1717,14 @@ pub struct ApiStatus {
     /// Largest phlo limit a deploy may declare. `null` until casper is up.
     #[serde(rename = "maxPhloLimit")]
     pub max_phlo_limit: Option<i64>,
+    /// Casper protocol version of the shard, from its approved block. `null`
+    /// until casper is up.
+    #[serde(rename = "casperProtocolVersion")]
+    pub casper_protocol_version: Option<i64>,
+    /// Version of the node accounting module, independent of the protocol
+    /// version.
+    #[serde(rename = "accountingAuthorityVersion")]
+    pub accounting_authority_version: u32,
 }
 
 /// The chain values a deploy client needs to pace and window its deploys,
@@ -2004,7 +2065,11 @@ pub enum DeployerIdentity {
 /// Cost estimation response
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct EstimateCostResponse {
+    /// What the deploy is billed.
     pub cost: u64,
+    /// What the deploy charges before its refunds settle; its phlo limit must
+    /// cover this.
+    pub charges: u64,
     #[serde(rename = "blockNumber")]
     pub block_number: i64,
     #[serde(rename = "blockHash")]

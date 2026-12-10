@@ -61,7 +61,7 @@ use shared::rust::dag::dag_ops;
 use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
 
 use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
-use crate::rust::casper::CasperSnapshot;
+use crate::rust::casper::BlockValidationContext;
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
     CASPER_METRICS_SOURCE, REPEAT_DEPLOY_ANCESTOR_BODY_READS_METRIC,
@@ -374,7 +374,7 @@ impl Validate {
     pub async fn block_summary(
         block: &BlockMessage,
         genesis: &BlockMessage,
-        s: &mut CasperSnapshot,
+        s: &mut dyn BlockValidationContext,
         shard_id: &str,
         expiration_threshold: i32,
         max_number_of_parents: i32,
@@ -438,12 +438,12 @@ impl Validate {
                 .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
                 .collect();
             match crate::rust::finality::floor_context::FloorContext::derive(
-                &s.dag,
+                s.dag(),
                 block_store,
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.on_chain_state.shard_conf.fault_tolerance_threshold_ppm,
+                    s.shard_conf().fault_tolerance_threshold_ppm,
                 ),
             )
             .await
@@ -521,12 +521,12 @@ impl Validate {
                 .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
                 .collect();
             match crate::rust::finality::floor_context::FloorContext::derive(
-                &s.dag,
+                s.dag(),
                 block_store,
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.on_chain_state.shard_conf.fault_tolerance_threshold_ppm,
+                    s.shard_conf().fault_tolerance_threshold_ppm,
                 ),
             )
             .await
@@ -637,7 +637,7 @@ impl Validate {
     /// ancestor scan unchanged.
     pub fn repeat_deploy(
         block: &BlockMessage,
-        s: &mut CasperSnapshot,
+        s: &mut dyn BlockValidationContext,
         block_store: &KeyValueBlockStore,
         expiration_threshold: i32,
         floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
@@ -650,7 +650,7 @@ impl Validate {
 
         tracing::debug!(target: "f1r3fly.casper", "before-repeat-deploy-get-parents");
         let parents_start = Instant::now();
-        let parents_result = proto_util::get_parents_metadata(&s.dag, &block_metadata);
+        let parents_result = proto_util::get_parents_metadata(s.dag(), &block_metadata);
         metrics::histogram!(REPEAT_DEPLOY_PARENTS_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
             .record(parents_start.elapsed().as_secs_f64());
         let init_parents = match parents_result {
@@ -704,7 +704,7 @@ impl Validate {
                 }
                 let retry_start = Instant::now();
                 let retry_result =
-                    ctx.retry_gate_open(&s.dag, block_store, earliest_block_number, sig);
+                    ctx.retry_gate_open(s.dag(), block_store, earliest_block_number, sig);
                 metrics::histogram!(REPEAT_DEPLOY_RETRY_GATE_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                     .record(retry_start.elapsed().as_secs_f64());
                 match retry_result {
@@ -770,9 +770,9 @@ impl Validate {
         let covers_window = |cutoff: Option<i64>| cutoff.is_none_or(|c| c <= index_start);
         let watermark_start = Instant::now();
         let index_bounds = s
-            .dag
+            .dag()
             .carrier_index_watermark()
-            .and_then(|w| Ok((w, s.dag.carrier_index_prune_cutoff()?)));
+            .and_then(|w| Ok((w, s.dag().carrier_index_prune_cutoff()?)));
         metrics::histogram!(REPEAT_DEPLOY_CARRIER_WATERMARK_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
             .record(watermark_start.elapsed().as_secs_f64());
         let deploy_key_set: HashSet<Vec<u8>> = match index_bounds {
@@ -800,7 +800,7 @@ impl Validate {
                             return true;
                         }
                         row_reads.increment(1);
-                        match s.dag.carrier_index_proves_absence(sig) {
+                        match s.dag().carrier_index_proves_absence(sig) {
                             Ok(true) => {
                                 index_absences.increment(1);
                                 false
@@ -826,7 +826,7 @@ impl Validate {
                     .collect();
                 metrics::histogram!(REPEAT_DEPLOY_CARRIER_PROBES_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                     .record(probes_start.elapsed().as_secs_f64());
-                match s.dag.carrier_index_prune_cutoff() {
+                match s.dag().carrier_index_prune_cutoff() {
                     Ok(cutoff) if covers_window(cutoff) => scan_set,
                     Ok(cutoff) => {
                         tracing::debug!(
@@ -887,7 +887,7 @@ impl Validate {
         );
         let scan_start = Instant::now();
         let scan_result = proto_util::walk_blocks_in_scope(
-            &s.dag,
+            s.dag(),
             init_parents,
             earliest_block_number,
             proto_util::UnheldParent::Surface,
@@ -973,7 +973,7 @@ impl Validate {
     /// walk stops there too; a deploy below it fails the expiry check.
     pub fn deploy_seed_reuse(
         block: &BlockMessage,
-        s: &CasperSnapshot,
+        s: &dyn BlockValidationContext,
         block_store: &KeyValueBlockStore,
         floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
         deploy_lifespan: i64,
@@ -1020,7 +1020,7 @@ impl Validate {
         };
 
         let needing_scan = match proto_util::seeds_needing_scan(
-            &s.dag,
+            s.dag(),
             block_seeds.iter().map(|(seed, sig)| (seed, sig.as_ref())),
             scan_start,
         ) {
@@ -1046,13 +1046,13 @@ impl Validate {
         };
 
         let block_metadata = BlockMetadata::from_block(block, None, None, None);
-        let parents = match proto_util::get_parents_metadata(&s.dag, &block_metadata) {
+        let parents = match proto_util::get_parents_metadata(s.dag(), &block_metadata) {
             Ok(parents) => parents,
             Err(e) => return Either::Left(BlockError::from_validation_error(e)),
         };
         let mut reused: Option<(Bytes, Bytes)> = None;
         let scan = proto_util::walk_blocks_in_scope(
-            &s.dag,
+            s.dag(),
             parents,
             scan_start,
             proto_util::UnheldParent::Surface,
@@ -1156,10 +1156,13 @@ impl Validate {
     }
 
     /// Agnostic of non-parent justifications
-    pub fn block_number(b: &BlockMessage, s: &mut CasperSnapshot) -> ValidBlockProcessing {
+    pub fn block_number(
+        b: &BlockMessage,
+        s: &mut dyn BlockValidationContext,
+    ) -> ValidBlockProcessing {
         let parents: Vec<BlockMetadata> = match proto_util::parent_hashes(b)
             .iter()
-            .map(|parent_hash| match s.dag.lookup(parent_hash) {
+            .map(|parent_hash| match s.dag().lookup(parent_hash) {
                 Ok(Some(parent_metadata)) => Ok(parent_metadata),
                 Ok(None) => Err(KvStoreError::KeyNotFound(format!(
                     "Block dag store was missing {}",
@@ -1298,10 +1301,13 @@ impl Validate {
     /// Specifically, with efficient justifications, if a block B doesn't update its
     /// creator justification, this check will fail as expected. The exception is when
     /// B's creator justification is the genesis block.
-    pub fn sequence_number(b: &BlockMessage, s: &mut CasperSnapshot) -> ValidBlockProcessing {
+    pub fn sequence_number(
+        b: &BlockMessage,
+        s: &mut dyn BlockValidationContext,
+    ) -> ValidBlockProcessing {
         let creator_justification_seq_number =
             match proto_util::creator_justification_block_message(b) {
-                Some(justification) => match s.dag.lookup(&justification.latest_block_hash) {
+                Some(justification) => match s.dag().lookup(&justification.latest_block_hash) {
                     Ok(Some(block_metadata)) => block_metadata.sequence_number as i64,
                     Ok(None) => {
                         return Either::Left(BlockError::from_validation_error(CasperError::from(
@@ -1429,7 +1435,7 @@ impl Validate {
     pub fn parents(
         b: &BlockMessage,
         genesis: &BlockMessage,
-        s: &mut CasperSnapshot,
+        s: &mut dyn BlockValidationContext,
         max_number_of_parents: i32,
         max_parent_depth: i32,
         disable_validator_progress_check: bool,
@@ -1504,7 +1510,7 @@ impl Validate {
             let mut parent_numbers: Vec<(BlockHash, i64)> = Vec::with_capacity(parent_hashes.len());
             let mut frontier_known = true;
             for parent_hash in &parent_hashes {
-                match s.dag.lookup(parent_hash) {
+                match s.dag().lookup(parent_hash) {
                     Ok(Some(meta)) => parent_numbers.push((parent_hash.clone(), meta.block_number)),
                     // A parent with no metadata leaves the frontier unknown, and
                     // an anchor derived from a partial parent set could reject a
@@ -1554,7 +1560,7 @@ impl Validate {
         let validator = &b.sender;
 
         // Get validator's previous block (if any)
-        let prev_block_hash_opt = s.dag.latest_message_hash(validator);
+        let prev_block_hash_opt = s.dag().latest_message_hash(validator);
 
         match prev_block_hash_opt {
             // First block from this validator - always valid
@@ -1563,7 +1569,7 @@ impl Validate {
             // Validator has previous blocks - check progress requirement
             Some(prev_block_hash) => {
                 // Get previous block metadata
-                let prev_block_meta = match s.dag.lookup(&prev_block_hash) {
+                let prev_block_meta = match s.dag().lookup(&prev_block_hash) {
                     Ok(Some(meta)) => meta,
                     Ok(None) => {
                         return Either::Left(BlockError::from_validation_error(CasperError::from(
@@ -1607,7 +1613,7 @@ impl Validate {
                 // and no default.
                 let mut lowest_parent_height = b.body.state.block_number;
                 for parent_hash in &parent_hashes {
-                    match s.dag.lookup(parent_hash) {
+                    match s.dag().lookup(parent_hash) {
                         Ok(Some(meta)) => {
                             lowest_parent_height = lowest_parent_height.min(meta.block_number)
                         }
@@ -1620,7 +1626,7 @@ impl Validate {
                 let ancestor_hashes: Vec<BlockHash> =
                     match dag_ops::try_bf_traverse(vec![prev_block_hash.clone()], |hash| {
                         Ok::<_, shared::rust::store::key_value_store::KvStoreError>(
-                            match s.dag.lookup(hash)? {
+                            match s.dag().lookup(hash)? {
                                 Some(meta) if meta.block_number >= lowest_parent_height => {
                                     meta.parents.clone()
                                 }
@@ -1755,7 +1761,7 @@ impl Validate {
     /// verdict; a block without parents slashes nobody.
     pub async fn slash_deploy_authorization(
         block: &BlockMessage,
-        s: &CasperSnapshot,
+        s: &dyn BlockValidationContext,
         block_store: &KeyValueBlockStore,
         runtime_manager: &RuntimeManager,
         floor_ctx_slot: &mut Option<crate::rust::finality::floor_context::FloorContext>,
@@ -1776,12 +1782,12 @@ impl Validate {
                 .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
                 .collect();
             match crate::rust::finality::floor_context::FloorContext::derive(
-                &s.dag,
+                s.dag(),
                 block_store,
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.on_chain_state.shard_conf.fault_tolerance_threshold_ppm,
+                    s.shard_conf().fault_tolerance_threshold_ppm,
                 ),
             )
             .await
@@ -1802,8 +1808,8 @@ impl Validate {
             validate_received_slash_deploys(
                 block,
                 &slashable,
-                &s.on_chain_state.shard_conf.shard_name,
-                &s.chain_id,
+                &s.shard_conf().shard_name,
+                s.chain_id(),
             ),
         )
     }
@@ -1848,18 +1854,23 @@ impl Validate {
     /// lower sequence number. Both blocks are signed and `b` cites the
     /// previous one, so every node holding `b` reaches the same verdict. The
     /// sender's own entry is not compared: the equivocation check judges it.
+    /// A missing previous block or witness returns `Undecidable` with its hash.
     pub fn justification_regressions(
         b: &BlockMessage,
-        s: &mut CasperSnapshot,
+        s: &mut dyn BlockValidationContext,
     ) -> ValidBlockProcessing {
-        let previous = proto_util::creator_justification_block_message(b)
-            .map(|justification| s.dag.lookup_unsafe(&justification.latest_block_hash))
-            .transpose();
-        match previous {
-            Ok(None) => Either::Right(ValidBlock::Valid),
-            Ok(Some(previous)) => {
-                let new_lms = proto_util::to_latest_message_hashes(&b.justifications);
-                let cur_lms = proto_util::to_latest_message_hashes(&previous.justifications);
+        let predecessor_hash = match proto_util::creator_justification_block_message(b) {
+            Some(justification) => justification.latest_block_hash,
+            None => return Either::Right(ValidBlock::Valid),
+        };
+        match s.dag().lookup(&predecessor_hash) {
+            Ok(None) => Either::Left(BlockError::Undecidable(predecessor_hash)),
+            Ok(Some(cur_senders_block)) => {
+                let new_sender_block = b;
+                let new_lms =
+                    proto_util::to_latest_message_hashes(&new_sender_block.justifications);
+                let cur_lms =
+                    proto_util::to_latest_message_hashes(&cur_senders_block.justifications);
 
                 let log_warn =
                     |current_hash: &BlockHash, regressive_hash: &BlockHash, sender: &Validator| {
@@ -1884,16 +1895,26 @@ impl Validate {
                         continue;
                     };
 
-                    let new_justification = match s.dag.lookup_unsafe(new_justification_hash) {
-                        Ok(metadata) => metadata,
+                    let new_justification = match s.dag().lookup(new_justification_hash) {
+                        Ok(Some(metadata)) => metadata,
+                        Ok(None) => {
+                            return Either::Left(BlockError::Undecidable(
+                                new_justification_hash.clone(),
+                            ))
+                        }
                         Err(e) => {
                             return Either::Left(BlockError::from_validation_error(
                                 CasperError::from(e),
                             ))
                         }
                     };
-                    let cur_justification = match s.dag.lookup_unsafe(cur_justification_hash) {
-                        Ok(metadata) => metadata,
+                    let cur_justification = match s.dag().lookup(cur_justification_hash) {
+                        Ok(Some(metadata)) => metadata,
+                        Ok(None) => {
+                            return Either::Left(BlockError::Undecidable(
+                                cur_justification_hash.clone(),
+                            ))
+                        }
                         Err(e) => {
                             return Either::Left(BlockError::from_validation_error(
                                 CasperError::from(e),
@@ -1918,7 +1939,7 @@ impl Validate {
     pub async fn bonds_cache_from_floor(
         b: &BlockMessage,
         block_store: &KeyValueBlockStore,
-        snapshot: &CasperSnapshot,
+        snapshot: &dyn BlockValidationContext,
         runtime_manager: &RuntimeManager,
         floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
     ) -> ValidBlockProcessing {
@@ -1936,15 +1957,12 @@ impl Validate {
                     .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
                     .collect();
                 let floor = match crate::rust::finality::floor::finalized_floor(
-                    &snapshot.dag,
+                    snapshot.dag(),
                     block_store,
                     &parent_hashes,
                     &latest_messages,
                     crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                        snapshot
-                            .on_chain_state
-                            .shard_conf
-                            .fault_tolerance_threshold_ppm,
+                        snapshot.shard_conf().fault_tolerance_threshold_ppm,
                     ),
                 )
                 .await

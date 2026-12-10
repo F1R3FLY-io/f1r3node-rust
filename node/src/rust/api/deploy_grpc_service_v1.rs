@@ -7,8 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
-use casper::rust::api::block_api::{BlockAPI, BlocksByHeightsResponse, ExploratoryDeployRejection};
+use casper::rust::api::block_api::{
+    BlockAPI, BlocksByHeightsResponse, ExploratoryDeployRejection, PrunedStateError,
+};
 use casper::rust::api::block_report_api::BlockReportAPI;
+use casper::rust::api::deploy_reconciliation::ReconciledStatus;
 use casper::rust::api::graph_generator::{GraphConfig, GraphzGenerator};
 use casper::rust::casper::DeployError;
 use casper::rust::engine::engine_cell::EngineCell;
@@ -23,7 +26,8 @@ use models::casper::v1::{
     ContinuationAtNameResponse, DeployFinalizationStatusResponse, DeployResponse,
     EventInfoResponse, ExploratoryDeployResponse, FindDeployResponse, IsFinalizedResponse,
     LastFinalizedBlockResponse, MachineVerifyResponse, PendingDeploysResponse,
-    PrivateNamePreviewResponse, RhoDataResponse, StatusResponse, VisualizeBlocksResponse,
+    PrivateNamePreviewResponse, PrunedStateInfo, RhoDataResponse, StatusResponse,
+    VisualizeBlocksResponse,
 };
 use models::casper::{
     BlockQuery, BlocksQuery, BlocksQueryByHeight, BondStatusQuery, ContinuationAtNameQuery,
@@ -62,6 +66,19 @@ impl IntoServiceError for casper::rust::api::block_report_api::BlockReportError 
 
 const FIND_DEPLOY_RETRY_INTERVAL_MS: u64 = 100;
 const FIND_DEPLOY_MAX_ATTEMPTS: u8 = 80;
+
+/// Issue #1157: extract a [`PrunedStateError`] from an `eyre` chain so the
+/// gRPC handler can map it to the `pruned` oneof arm instead of folding
+/// its data into a prose `ServiceError.messages`.
+fn classify_pruned_state(err: &eyre::Error) -> Option<PrunedStateInfo> {
+    err.chain()
+        .find_map(|cause| cause.downcast_ref::<PrunedStateError>())
+        .map(|p| PrunedStateInfo {
+            target_block_hash: p.target_block_hash.clone(),
+            target_block_height: p.target_block_height,
+            retention_floor: p.retention_floor,
+        })
+}
 
 /// Flatten a [`BlocksByHeightsResponse`] into the ordered sequence of
 /// `BlockInfoResponse` items the `getBlocksByHeights` stream emits:
@@ -144,6 +161,31 @@ pub struct DeployGrpcServiceV1Impl {
 }
 
 impl DeployGrpcServiceV1Impl {
+    async fn reconcile_deploy(
+        &self,
+        sig: prost::bytes::Bytes,
+        proto: DeployDataProto,
+        permit: Option<DeployRequestPermit>,
+    ) -> eyre::Result<ReconciledStatus> {
+        let permit = match permit {
+            Some(permit) => permit,
+            None => self.deploy_limiter.try_acquire()?,
+        };
+        let engine = self.engine_cell.clone();
+        let shard = self.shard_id.clone();
+        crate::rust::web::shared_handlers::offload(move || async move {
+            let _permit = permit;
+            let deploy =
+                models::rust::casper::protocol::casper_message::DeployData::from_proto(proto)
+                    .map_err(
+                        |message| casper::rust::api::block_api::DeployValidationError { message },
+                    )?;
+            BlockAPI::deploy_finalization_status_reconciled(&engine, &sig, Some(&deploy), &shard)
+                .await
+        })
+        .await
+    }
+
     pub fn new(
         api_max_blocks_limit: i32,
         trigger_propose_f: Option<Arc<ProposeFunction>>,
@@ -215,6 +257,7 @@ impl DeployGrpcServiceV1Impl {
             &self.trigger_propose_f,
             self.is_node_read_only,
             &self.shard_id,
+            None,
         )
         .await
         {
@@ -225,6 +268,7 @@ impl DeployGrpcServiceV1Impl {
                         cause.downcast_ref::<DeployError>(),
                         Some(
                             DeployError::DuplicateDeploy(_)
+                                | DeployError::Evicted
                                 | DeployError::SeedReuse(_)
                                 | DeployError::PoolBusy { .. }
                                 | DeployError::AdmissionBusy
@@ -612,6 +656,15 @@ impl DeployService for DeployGrpcServiceV1Impl {
             }
             Err(e) => {
                 error!("Deploy service method error get_data_at_name: {}", e);
+                // Issue #1157: a pruned-state refusal takes the `pruned`
+                // oneof arm so the caller can route to an archive node.
+                if let Some(pruned) = classify_pruned_state(&e) {
+                    return Ok(tonic::Response::new(RhoDataResponse {
+                        message: Some(models::casper::v1::rho_data_response::Message::Pruned(
+                            pruned,
+                        )),
+                    }));
+                }
                 Ok(tonic::Response::new(RhoDataResponse {
                     message: Some(models::casper::v1::rho_data_response::Message::Error(
                         e.into_service_error(),
@@ -845,25 +898,35 @@ impl DeployService for DeployGrpcServiceV1Impl {
         }
     }
 
-    /// Query the finalization status of a deploy by its signature.
+    /// Query the finalization status of a deploy by its signature. When the
+    /// query carries the saved signed deploy (#1103), a sig the register has
+    /// never observed is reconciled against the floor of the adopted last
+    /// finalized block; the response names that basis.
     async fn deploy_finalization_status(
         &self,
-        request: tonic::Request<DeployFinalizationStatusQuery>,
+        mut request: tonic::Request<DeployFinalizationStatusQuery>,
     ) -> Result<tonic::Response<DeployFinalizationStatusResponse>, tonic::Status> {
+        let permit = request.extensions_mut().remove::<DeployRequestPermit>();
         let request = request.into_inner();
-        match casper::rust::api::block_api::BlockAPI::deploy_finalization_status(
-            &self.engine_cell,
-            &request.deploy_sig,
-        )
-        .await
-        {
-            Ok(status) => Ok(tonic::Response::new(DeployFinalizationStatusResponse {
+        let verdict = match request.deploy {
+            Some(proto) => {
+                self.reconcile_deploy(request.deploy_sig, proto, permit)
+                    .await
+            }
+            None => BlockAPI::deploy_finalization_status(&self.engine_cell, &request.deploy_sig)
+                .await
+                .map(ReconciledStatus::from_lookup),
+        };
+        match verdict {
+            Ok(reconciled) => Ok(tonic::Response::new(DeployFinalizationStatusResponse {
                 message: Some(
                     models::casper::v1::deploy_finalization_status_response::Message::Status(
                         DeployFinalizationStatusInfo {
-                            state: deploy_state_to_proto(status.state) as i32,
-                            rejection_count: status.rejection_count,
-                            latest_block_hash: status.latest_block_hash,
+                            state: deploy_state_to_proto(reconciled.status.state) as i32,
+                            rejection_count: reconciled.status.rejection_count,
+                            latest_block_hash: reconciled.status.latest_block_hash,
+                            basis_block_hash: reconciled.basis.as_ref().map(|f| f.hash.clone()),
+                            basis_block_height: reconciled.basis.as_ref().map(|f| f.block_number),
                         },
                     ),
                 ),
@@ -1003,7 +1066,7 @@ impl DeployService for DeployGrpcServiceV1Impl {
                             data_with_block_info,
                         ),
                     ),
-                    cost,
+                    cost: cost.cost,
                 }))
             }
             Err(e) => {
@@ -1022,6 +1085,19 @@ impl DeployService for DeployGrpcServiceV1Impl {
                             tonic::Status::deadline_exceeded(e.to_string())
                         }
                     });
+                }
+                // Issue #1157: a pruned-state refusal takes the typed
+                // `pruned` oneof arm so the client sees the retention
+                // floor and target height without parsing prose.
+                if let Some(pruned) = classify_pruned_state(&e) {
+                    return Ok(tonic::Response::new(ExploratoryDeployResponse {
+                        message: Some(
+                            models::casper::v1::exploratory_deploy_response::Message::Pruned(
+                                pruned,
+                            ),
+                        ),
+                        cost: 0,
+                    }));
                 }
                 Ok(tonic::Response::new(ExploratoryDeployResponse {
                     message: Some(
@@ -1069,6 +1145,24 @@ impl DeployService for DeployGrpcServiceV1Impl {
             })),
             Err(e) => {
                 error!("Deploy service method error get_event_by_hash: {}", e);
+                // Issue #1157: a pruned-state refusal from the block-report
+                // replay path takes the typed `pruned` oneof arm.
+                if let casper::rust::api::block_report_api::BlockReportError::PrunedState {
+                    target_block_hash,
+                    target_block_height,
+                    retention_floor,
+                } = &e
+                {
+                    return Ok(tonic::Response::new(EventInfoResponse {
+                        message: Some(models::casper::v1::event_info_response::Message::Pruned(
+                            PrunedStateInfo {
+                                target_block_hash: target_block_hash.clone(),
+                                target_block_height: *target_block_height,
+                                retention_floor: *retention_floor,
+                            },
+                        )),
+                    }));
+                }
                 Ok(tonic::Response::new(EventInfoResponse {
                     message: Some(models::casper::v1::event_info_response::Message::Error(
                         e.into_service_error(),
@@ -1182,13 +1276,15 @@ impl DeployService for DeployGrpcServiceV1Impl {
 
         // Advertise the values admission and validity actually enforce — the
         // chain-adopted ones; local conf only until casper is up.
-        let (min_phlo_price, epoch_length) = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => (
-                casper.casper_shard_conf().min_phlo_price.clone(),
-                casper.casper_shard_conf().epoch_length,
-            ),
-            None => (self.min_phlo_price.clone(), self.epoch_length),
-        };
+        let (min_phlo_price, epoch_length, casper_protocol_version) =
+            match self.engine_cell.get().await.with_casper() {
+                Some(casper) => (
+                    casper.casper_shard_conf().min_phlo_price.clone(),
+                    casper.casper_shard_conf().epoch_length,
+                    Some(casper.casper_shard_conf().casper_version),
+                ),
+                None => (self.min_phlo_price.clone(), self.epoch_length, None),
+            };
         let current_epoch = if epoch_length > 0 && lfb_number >= 0 {
             lfb_number / epoch_length as i64
         } else {
@@ -1228,6 +1324,8 @@ impl DeployService for DeployGrpcServiceV1Impl {
             max_user_deploys_per_block: pacing.map(|p| p.max_user_deploys_per_block),
             max_parent_depth: pacing.map(|p| p.max_parent_depth),
             max_phlo_limit: pacing.map(|p| p.max_phlo_limit),
+            casper_protocol_version,
+            accounting_authority_version: casper::rust::v6::ACCOUNTING_AUTHORITY_VERSION,
         };
 
         Ok(tonic::Response::new(StatusResponse {
@@ -1249,7 +1347,7 @@ fn deploy_state_to_proto(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
@@ -1279,7 +1377,7 @@ mod tests {
         }
     }
 
-    fn service() -> DeployGrpcServiceV1Impl {
+    pub(in crate::rust::api) fn service() -> DeployGrpcServiceV1Impl {
         let local = PeerNode::new(
             NodeIdentifier::new("0a0b0c0d00000000000000000000000000000000")
                 .expect("valid test node ID"),
@@ -1695,22 +1793,25 @@ mod tests {
             DeployServiceServer::new(service().with_deploy_limiter(limiter.clone())),
             limiter,
         );
-        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counter = reads.clone();
-        let body = axum::body::Body::from_stream(tokio_stream::once(()).map(move |()| {
-            counter.fetch_add(1, Ordering::SeqCst);
-            Ok::<_, std::convert::Infallible>(tonic::codegen::Bytes::from_static(
-                b"invalid protobuf",
-            ))
-        }));
-        let request = tonic::codegen::http::Request::builder()
-            .uri("/casper.v1.DeployService/doDeploy")
-            .header("content-type", "application/grpc")
-            .body(tonic::body::Body::new(body))
-            .unwrap();
-        let response = server.clone().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), axum::http::StatusCode::OK);
-        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        for path in [
+            "/casper.v1.DeployService/doDeploy",
+            "/casper.v1.DeployService/deployFinalizationStatus",
+        ] {
+            let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let counter = reads.clone();
+            let body = axum::body::Body::from_stream(tokio_stream::once(()).map(move |()| {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok::<_, std::convert::Infallible>(tonic::codegen::Bytes::new())
+            }));
+            let request = tonic::codegen::http::Request::builder()
+                .uri(path)
+                .header("content-type", "application/grpc")
+                .body(tonic::body::Body::new(body))
+                .unwrap();
+            let response = server.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), axum::http::StatusCode::OK);
+            assert_eq!(reads.load(Ordering::SeqCst), 0, "{path}");
+        }
         let mut client = DeployServiceClient::new(server);
         assert!(client
             .status(())
@@ -1719,6 +1820,45 @@ mod tests {
             .into_inner()
             .message
             .is_some());
+    }
+
+    #[tokio::test]
+    async fn ingress_status_query_uses_its_response_envelope_and_reuses_the_permit() {
+        use models::casper::v1::deploy_finalization_status_response::Message;
+        use models::casper::v1::deploy_service_client::DeployServiceClient;
+        use models::casper::v1::deploy_service_server::DeployServiceServer;
+
+        use crate::rust::api::grpc_package::DeployIngressService;
+
+        let limiter = DeployRequestLimiter::new(Some(1)).unwrap();
+        let permit = limiter.try_acquire().unwrap();
+        let server = DeployIngressService::new(
+            DeployServiceServer::new(service().with_deploy_limiter(limiter.clone())),
+            limiter.clone(),
+        );
+        let mut client = DeployServiceClient::new(server);
+        let deploy = signed_deploy_proto();
+        let query = DeployFinalizationStatusQuery {
+            deploy_sig: deploy.sig.clone(),
+            deploy: Some(deploy),
+        };
+
+        let response = client
+            .deploy_finalization_status(query.clone())
+            .await
+            .unwrap();
+        let Some(Message::Error(error)) = response.into_inner().message else {
+            panic!("expected the busy service error");
+        };
+        assert!(error.messages[0].starts_with("deploy_admission_busy:"));
+
+        drop(permit);
+        let response = client.deploy_finalization_status(query).await.unwrap();
+        let Some(Message::Error(error)) = response.into_inner().message else {
+            panic!("expected the missing Casper service error");
+        };
+        assert!(error.messages[0].contains("casper instance was not available"));
+        assert!(limiter.try_acquire().is_ok());
     }
 
     #[tokio::test]
@@ -1907,11 +2047,27 @@ mod tests {
         let finalization = service
             .deploy_finalization_status(tonic::Request::new(DeployFinalizationStatusQuery {
                 deploy_sig: vec![1u8, 2].into(),
+                deploy: None,
             }))
             .await
             .unwrap();
         assert!(matches!(
             finalization.into_inner().message.unwrap(),
+            models::casper::v1::deploy_finalization_status_response::Message::Error(_)
+        ));
+
+        // A query carrying a saved signed deploy (#1103) answers the same
+        // ServiceError before any reconciliation can run: the decode fails
+        // on the unsigned default proto.
+        let reconciled = service
+            .deploy_finalization_status(tonic::Request::new(DeployFinalizationStatusQuery {
+                deploy_sig: vec![1u8, 2].into(),
+                deploy: Some(DeployDataProto::default()),
+            }))
+            .await
+            .unwrap();
+        assert!(matches!(
+            reconciled.into_inner().message.unwrap(),
             models::casper::v1::deploy_finalization_status_response::Message::Error(_)
         ));
 
@@ -2155,5 +2311,36 @@ mod tests {
             }
             other => panic!("expected Unavailable, got {other:?}"),
         }
+    }
+
+    /// Issue #1157: the classifier pulls a `PrunedStateError` out of an
+    /// `eyre` chain even when wrapped — a reader that `.map_err`s or
+    /// `.wrap_err`s the typed refusal must not lose the `pruned` oneof
+    /// routing. The field data (`target_block_height`, `retention_floor`)
+    /// must survive the conversion: those are the values a client parses
+    /// off the response to decide whether to try an archive node.
+    #[test]
+    fn classify_pruned_state_extracts_fields_through_eyre_wrap() {
+        let target = prost::bytes::Bytes::from_static(b"target-block-hash-01234567890abcde");
+        let raw = eyre::Report::new(PrunedStateError {
+            target_block_hash: target.clone(),
+            target_block_height: 42,
+            retention_floor: 90,
+        });
+        let wrapped = raw.wrap_err("while serving exploratory deploy");
+
+        let info = classify_pruned_state(&wrapped).expect("must detect PrunedStateError");
+        assert_eq!(info.target_block_hash, target);
+        assert_eq!(info.target_block_height, 42);
+        assert_eq!(info.retention_floor, 90);
+    }
+
+    /// A non-pruned error must not be misclassified: the classifier must
+    /// walk the chain and return `None` so the generic `error` oneof arm
+    /// still fires. Otherwise every reader failure would read as "pruned".
+    #[test]
+    fn classify_pruned_state_returns_none_for_unrelated_errors() {
+        let unrelated = eyre::eyre!("not a retention event");
+        assert!(classify_pruned_state(&unrelated).is_none());
     }
 }

@@ -61,6 +61,7 @@ mod tests {
                 native_token_symbol: "F1R3".to_string(),
                 native_token_decimals: 8,
                 protocol_version: casper::rust::casper_conf::default_protocol_version(),
+                allow_pending_protocol: false,
             },
             genesis_ceremony: GenesisCeremony {
                 required_signatures: 0,
@@ -84,6 +85,9 @@ mod tests {
             mergeable_channels_gc_depth_buffer: 10,
             enable_block_store_gc: false,
             enable_history_pruning: false,
+            enable_cold_gc_bookkeeping: false,
+            enable_cold_gc_sweep: false,
+            enable_strict_missing_leaf: false,
             rejection_search_cap_from_height: None,
             rejection_search_group_branch_cap:
                 casper::rust::casper_conf::default_rejection_search_group_branch_cap(),
@@ -157,6 +161,7 @@ mod tests {
                 heartbeat_batch_size: 50,
                 heartbeat_failure_threshold: 3,
                 init_wait_loop_interval: Duration::from_secs(5),
+                pinned_bootstrap_backoff_cap: Duration::from_secs(600),
             },
             api_server: ApiServer {
                 host: "localhost".to_string(),
@@ -165,6 +170,7 @@ mod tests {
                 grpc_max_recv_message_size: 16 * 1024 * 1024,
                 port_http: 40403,
                 port_admin_http: 40405,
+                mempool_admin_socket: None,
                 http_max_body_bytes: 16 * 1024 * 1024,
                 deploy_max_inflight: None,
                 max_blocks_limit: 100,

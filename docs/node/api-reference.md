@@ -149,7 +149,9 @@ curl http://localhost:40403/api/status
   "deployLifespan": 300,
   "maxUserDeploysPerBlock": 128,
   "maxParentDepth": 25,
-  "maxPhloLimit": 20000000
+  "maxPhloLimit": 20000000,
+  "casperProtocolVersion": 7,
+  "accountingAuthorityVersion": 8
 }
 ```
 
@@ -176,7 +178,9 @@ curl http://localhost:40403/api/status
 | `deployLifespan` | int/null | Blocks a deploy stays includable after its `validAfterBlockNumber`. `null` until casper is up |
 | `maxUserDeploysPerBlock` | int/null | Most user deploys one block carries. `null` until casper is up |
 | `maxParentDepth` | int/null | How far below the tip a block may cite, in blocks. `null` until casper is up |
-| `maxPhloLimit` | int/null | Largest `phloLimit` a deploy may declare, the chain-adopted cap. `null` until casper is up |
+| `maxPhloLimit` | int/null | Largest `phloLimit` a deploy may declare, the chain-adopted cap. On protocol 7, the value is the smaller of that cap and the block demand cap of the shard resource policy. `null` until casper is up |
+| `casperProtocolVersion` | int/null | Casper protocol version of the shard, from its approved block. 7 is the cost-accounted protocol. `null` until casper is up |
+| `accountingAuthorityVersion` | int | Version of the node accounting module (8). It is independent of the protocol version |
 
 The values from `latestBlockNumber` to `maxParentDepth` let a deploy client, such as a
 [deploy queue](deploy-queue.md), choose `validAfterBlockNumber` and pace its deploys.
@@ -337,6 +341,7 @@ curl -X POST http://localhost:40413/api/deploy \
 | `200` | Deploy accepted; body is the deploy ID (hex string) |
 | `400` | Malformed JSON causes `invalid_request_body`. Invalid amounts after decoding, hexadecimal values, public keys, algorithms, and signatures cause `illegal_argument`. An invalid term causes `rholang_bad_term`. Admission failures cause `illegal_argument`: read-only node, shard ID mismatch, forbidden key, phlo price below minimum, or phlo limit above `maxPhloLimit`. A closed validity window or a past expiration timestamp causes `deploy_expired`. A `validAfterBlockNumber` above `latestBlockNumber + maxParentDepth` causes `invalid_deploy_window`. |
 | `409` | The node already holds the signature (`duplicate_deploy`) |
+| `410` | A local operator evicted this signed deploy (`deploy_evicted`) |
 | `413` | The deploy record is larger than `casper.deploy-admission.max-bytes` (`deploy_too_large`); do not retry |
 | `415` | Unsupported content type (`invalid_request_body`) |
 | `422` | Invalid JSON field type or value, including deploy parameter names and values, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`, `user_abort`) |
@@ -345,6 +350,13 @@ curl -X POST http://localhost:40413/api/deploy \
 | `503` | The deploy pool is at its record or byte limit (`deploy_pool_busy`), admission changed during its attempts or the submission limit is reached (`deploy_admission_busy`), or the node's validator is not bonded (`validator_not_bonded`). Retry the same signed deploy later, or send it to another validator |
 
 Deploy admission checks the node's validator against the last finalized block's committee. Proposal checks the selected parent's committee. These sets can differ during the finality gap after a bond change.
+
+##### Deploy admission headers
+
+| Header | Direction | Description |
+|--------|-----------|-------------|
+| `x-queue-admission` | request | Optional 64-digit hexadecimal admission receipt from a deploy queue. The validator stores the receipt with the newly admitted deploy, and a later `evict-owned` request on the local mempool socket compares against it. A value that is not 64 hexadecimal digits returns `400 Bad Request`. A duplicate submission keeps the receipt stored with the first admission. |
+| `x-deploy-refusal` | response | Set to `phlo_limit_above_cap` on a `400` response when `data.phloLimit` is above the node's `maxPhloLimit`. |
 
 ##### Deploy parameters
 
@@ -486,12 +498,88 @@ answers `Rejected`.
 | `state` | string | Deploy finalization state |
 | `rejection_count` | int | Number of times the deploy was rejected during finalization |
 | `latest_block_hash` | string/null | Hex block hash where the deploy was last seen; `null` if never included |
+| `basis_block_hash` | string/null | Verdict basis hash. This endpoint returns `null`. |
+| `basis_block_height` | int/null | Verdict basis height. This endpoint returns `null`. |
 
 | Status | Condition |
 |--------|-----------|
 | `200` | Status determined |
 | `400` | Signature is not valid hex (`invalid_hash`) |
 | `500` | Node-side failure |
+
+**Protocol 7.** The v6 executor runs each deploy in the canonical order, and the node gives each status from that execution.
+The block that carries the deploy can be at any position in the DAG, a side parent of a merge included.
+
+| `state` | Condition at protocol 7 |
+|---------|-------------------------|
+| `Finalized` | A canonical record at or below the verdict basis ran the deploy and the deploy completed. The node does not wait for the contestability bound. |
+| `Failed` | A canonical record at or below the verdict basis ran the deploy, the deploy did not complete, and the basis is past the contestability bound. The outcomes are `UserFailure`, `Exhausted`, `Conflicted` and `Overdrawn`. The signature cannot run again. |
+| `Expired` | The basis is past the contestability bound, and no canonical record ran the deploy. |
+| `Pending` | Every other case. This includes a basis that the executor has not fixed and a run in a record above the basis. It also includes an executor outcome that the node cannot read. |
+
+The [contestability bounds](../rev-stacks/decisions/FX-17.md#contestability-bounds) use the height of the floor of the node's adopted last finalized block (LFB).
+
+#### Waiting for a verdict when progress stops
+
+A deploy can stay `Pending` indefinitely if the verdict basis stops before the deploy meets a terminal rule. A client can set a deadline for its poll or watch. The deadline ends the client's wait and leaves the deploy status unchanged. The client can query the same signature later.
+
+Clients can compare `latestBlockNumber` and `lastFinalizedBlockNumber` across [node status responses](#get-apistatus) to report the progress that node observes. These fields give the next block number and the LFB height, respectively. The verdict basis can be below the LFB. Unchanged values show that this node observed no progress in those heights.
+
+`expirationTimestamp` controls admission and block validation. The verdict rules use finalized heights and deploy facts.
+
+#### `POST /api/deploy-finalization-status`
+
+Send the saved signed JSON used for [deploy submission](#post-apideploy).
+The HTTP and gRPC endpoints validate the deploy amounts, parameters, signature, and shard.
+If the lifecycle register has a record for the signature, the node returns that status.
+Otherwise, the node uses the floor of its adopted last finalized block as the verdict basis.
+
+An unknown deploy can return `Expired` when the floor height exceeds
+`validAfterBlockNumber + deployLifespan + maxParentDepth + 256`, with signed 64-bit saturating addition.
+The additional 256 blocks allow for floor lag on the merge path.
+The carrier index must also cover the first possible carrier height.
+It must show that the signature is absent at every indexed height. An indexed carrier awaiting validation keeps the status `Pending`.
+
+The status stays `Pending` at or below the bound and when contestability is unlimited.
+An unresolved floor, a restore gap, or incomplete carrier index coverage also keeps the status `Pending`.
+Admission and block validation use `expirationTimestamp`. Reconciliation uses finalized block heights.
+
+The finalizer retains carrier-index rows down to the reconciliation horizon plus two deploy lifespans.
+This covers a basis lag of up to one deploy lifespan.
+After the basis passes the bound, the rows remain provable for about one more lifespan.
+If the basis lags farther, or the query arrives after the rows are pruned, the answer stays `Pending`
+because absence is no longer provable.
+Use the `basis_block_height` from an earlier `Pending` response to query as soon as the basis passes the bound.
+
+```bash
+curl -X POST http://localhost:40403/api/deploy-finalization-status \
+  -H 'Content-Type: application/json' \
+  --data-binary @signed-deploy.json
+```
+
+```json
+{"state": "Expired", "rejection_count": 0, "latest_block_hash": null, "basis_block_hash": "3bfdf56f...", "basis_block_height": 1234}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `basis_block_hash` | string/null | Hex hash of the basis block. Register answers and queries with an unresolved floor return `null`. |
+| `basis_block_height` | int/null | Height of that basis block |
+
+The gRPC `deployFinalizationStatus` method shares the node's pre-decode request limit with `doDeploy`.
+When all slots are in use, the response carries the service error `deploy_admission_busy`.
+
+For `Pending`, keep the reservation. A register verdict of `Finalized` means the deploy already took effect.
+
+| Status | Condition |
+|--------|-----------|
+| `200` | Status determined |
+| `400` | Malformed JSON (`invalid_request_body`); invalid amounts, keys, signature, or a deploy of a foreign shard (`illegal_argument`) |
+| `413` | Request body exceeds the size limit |
+| `415` | Unsupported content type |
+| `422` | Invalid JSON field type or missing required field |
+| `500` | Node-side failure |
+| `503` | All signed deploy request slots are in use (`deploy_admission_busy`) |
 
 #### `GET /api/pending-deploys`
 
@@ -673,6 +761,12 @@ curl -X POST http://localhost:40453/api/explore-deploy-by-block-hash \
 
 Query data at a Rholang name in a specific block's post-state.
 
+At protocol 1, the node reads the state only when a deploy log in the block touches the name. Otherwise it returns no data.
+
+At protocol 7, the node reads the block's state for every name. A protocol 7 block's pre-state and post-state are both its proposer's attested root.
+That root has the effects of deploys at or below the attested canonical position, and not the effects of the block's own deploys.
+To read a deploy's result, wait for `Finalized` from the [deploy finalization status](#get-apideploy-finalization-statusdeploy_sig_hex). Then read at the last finalized block, and read again while the answer is empty.
+
 **Request body:**
 
 | Field | Type | Required | Description |
@@ -732,6 +826,7 @@ curl "http://localhost:40453/reporting/trace?blockHash=3bfdf56f...&forceReplay=f
 | `404` | Specified block not found (`block_not_found`) |
 | `422` | The block carries a deploy whose phlo limit is above `maxPhloLimit`, so it is not replayed. Genesis is exempt |
 | `500` | Node-side failure (`replay_failure`, `kv_store_error`, `lock_error`, `unknown_error`) |
+| `501` | The block is a protocol 7 block other than genesis. A protocol 7 block does not execute its own deploys: a later block applies them, so the node has no replay report for the block. The node does not retry the report |
 
 ---
 
@@ -877,7 +972,7 @@ curl http://localhost:40403/api/bond-status/04837a4cff...
 
 #### `GET /api/epoch`
 
-Current epoch info. Uses cached genesis config — no exploratory deploy required. **Available on all node types.**
+Current epoch info. Uses the epoch length and quarantine length adopted from the PoS contract at startup. No exploratory deploy runs per request. **Available on all node types.**
 
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
@@ -944,7 +1039,7 @@ curl http://localhost:40453/api/epoch/rewards
 
 #### `POST /api/estimate-cost`
 
-Estimate phlogiston cost of Rholang code without committing. Runs exploratory deploy and returns only the cost.
+Estimate phlogiston cost of Rholang code without committing. Runs exploratory deploy and returns its cost and charges. Use `charges` as the deploy's `phloLimit`, with some margin: a deploy runs out of phlo when its charges exceed the limit, and refunds are settled only after evaluation. Charges vary slightly between runs, because what a search costs depends on the order in which concurrent branches run.
 
 **Request body:**
 
@@ -964,14 +1059,15 @@ curl -X POST http://localhost:40453/api/estimate-cost \
 ```
 
 ```json
-{"cost": 204, "blockNumber": 3, "blockHash": "2ee3df7f...", "deployerIdentity": "provided"}
+{"cost": 204, "charges": 296, "blockNumber": 3, "blockHash": "2ee3df7f...", "deployerIdentity": "provided"}
 ```
 
 **Response fields:**
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `cost` | number | Estimated phlogiston (gas) cost |
+| `cost` | number | Estimated phlogiston (gas) cost: what the deploy is billed |
+| `charges` | number | Phlogiston the deploy charges before its refunds settle: what its `phloLimit` must cover |
 | `blockNumber` | number | Block number the estimate ran against |
 | `blockHash` | string | Block hash the estimate ran against |
 | `deployerIdentity` | string | Which identity produced the estimate: `"provided"` (the caller-supplied `deployer` key was used) or `"ephemeral"` (no `deployer` was passed, so the term ran under a process-wide random key). `"ephemeral"` may significantly underestimate the real deploy cost for identity-dependent terms |
@@ -1008,6 +1104,27 @@ curl -X POST http://localhost:40405/api/propose
 | `500` | Node-side propose failure (`unknown_error`, `replay_failure`) |
 | `503` | Propose refused until the node catches up (`history_incomplete`, `missing_block`) |
 
+### Local mempool operator API
+
+Set `api-server.mempool-admin-socket` in the HOCON configuration to an absolute Unix socket path in a private directory. The `run --api-mempool-admin-socket <path>` flag overrides that setting.
+The socket is disabled by default. If the configured socket cannot bind, node startup fails. When enabled, the node creates the socket with mode `0600` and keeps a sibling `.lock` file to coordinate restarts. It reclaims a stale socket after an unclean exit. The endpoint is available only on that socket.
+
+`POST /admin/deploys/{id}/evict` accepts a hex-encoded deploy ID and a JSON body with a non-empty `reason`.
+The operation removes a fresh local mempool entry. The local node refuses the same signed deploy until its
+block-height validity window closes. A proposal already in progress can still include it, and a peer block that
+includes it still goes through normal validation.
+
+| Status | Outcome |
+|--------|---------|
+| `200` | `removed` or `already_evicted` |
+| `400` | Invalid deploy ID or reason |
+| `404` | `not_found` |
+| `409` | `already_included` |
+| `503` | Casper is not ready |
+
+The same private socket accepts `POST /admin/deploys/{id}/evict-owned` with `reason` and `ownership_proof` (64 hexadecimal digits). The validator compares the receipt with the one persisted when the live deploy first entered its local pool. A duplicate submission preserves the original receipt. An unrelated receipt or an existing unowned admission returns HTTP 409 with `ownership_mismatch`. The operator can retry a successful removal with its original receipt. [Queue monitor contract](deploy-queue.md#monitor-activity)
+
+
 ---
 
 ## gRPC API
@@ -1024,12 +1141,13 @@ curl -X POST http://localhost:40405/api/propose
 | `lastFinalizedBlock` | `LastFinalizedBlockQuery` | `LastFinalizedBlockResponse` | Get the last finalized block. Returns full `BlockInfo` with deploys |
 | `isFinalized` | `IsFinalizedQuery` | `IsFinalizedResponse` | Check if a block is finalized. Returns bool |
 | `findDeploy` | `FindDeployQuery` | `FindDeployResponse` | Find block containing a deploy. Retries up to 80x with 100ms intervals while deploy propagates through DAG |
+| `deployFinalizationStatus` | `DeployFinalizationStatusQuery` | `DeployFinalizationStatusResponse` | Query the canonical-state finalization status of a deploy by its signature. Prefer this over `isFinalized` — a block can finalize while some of its deploys' effects are dropped during merge. The query optionally carries the saved signed `deploy` ([#1103](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1103)): a sig the node has never observed is then reconciled against the floor of the adopted last finalized block, and the response names that basis (`basisBlockHash` / `basisBlockHeight`). `Expired` answers only when the deploy is proven unable to execute. HTTP: `GET /api/deploy-finalization-status/{sig}`, `POST /api/deploy-finalization-status` |
 | `getDataAtName` | `DataAtNameByBlockQuery` | `RhoDataResponse` | Query data at a Rholang name in a specific block's post-state. Takes `Par` + block hash + `usePreStateHash` |
 | `listenForContinuationAtName` | `ContinuationAtNameQuery` | `ContinuationAtNameResponse` | Find processes waiting to receive on given channel names. Returns matching patterns and continuation bodies |
 | `exploratoryDeploy` | `ExploratoryDeployQuery` | `ExploratoryDeployResponse` | Execute Rholang read-only. No block created, no phlo consumed. Returns result `Par`s, block context, and cost. Readonly only |
 | `bondStatus` | `BondStatusQuery` | `BondStatusResponse` | Check if a public key is bonded. Validates that the key is a 65-byte uncompressed secp256k1 point; returns error on invalid input. HTTP: `GET /api/bond-status/{pubkey}` |
 | `previewPrivateNames` | `PrivateNamePreviewQuery` | `PrivateNamePreviewResponse` | Generate unforgeable names from deployer key + timestamp + validAfterBlockNumber. Allows clients to compute signatures over names before deploying. Max 1024 names |
-| `getEventByHash` | `ReportQuery` | `EventInfoResponse` | Get full block execution trace — every COMM/produce/consume event per deploy and system deploy. Takes block hash + `forceReplay` flag. Used for debugging and auditing |
+| `getEventByHash` | `ReportQuery` | `EventInfoResponse` | Get full block execution trace — every COMM/produce/consume event per deploy and system deploy, from block hash + `forceReplay` flag. Used for debugging and auditing. A protocol 7 block other than genesis has no report, so the reply is the `error` arm (HTTP `501`) |
 | `visualizeDag` | `VisualizeDagQuery` | `stream VisualizeBlocksResponse` | DAG visualization in DOT format. Takes depth + startBlockNumber + showJustificationLines |
 | `machineVerifiableDag` | `MachineVerifyQuery` | `MachineVerifyResponse` | Machine-parseable DAG representation |
 | `status` | `google.protobuf.Empty` | `StatusResponse` | Node status — version, address, peers, network, native token metadata, LFB number, isValidator, isReadOnly, isReady, epoch |

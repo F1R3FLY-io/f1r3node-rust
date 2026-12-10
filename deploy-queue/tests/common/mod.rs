@@ -30,6 +30,7 @@ pub struct FakeNode {
     pub deploy_answer: Arc<Mutex<(StatusCode, Value)>>,
     pub deploy_status: Arc<Mutex<Value>>,
     received: Arc<Mutex<Vec<DeployRequest>>>,
+    receipts: Arc<Mutex<Vec<Option<String>>>>,
     /// Text frames for every open event stream.
     pub events: broadcast::Sender<String>,
     /// Closes every open event stream, as a node restart would.
@@ -47,12 +48,16 @@ impl FakeNode {
                 json!({"state":"Pending","rejection_count":0,"latest_block_hash":null}),
             )),
             received: Arc::new(Mutex::new(Vec::new())),
+            receipts: Arc::new(Mutex::new(Vec::new())),
             events,
             disconnect,
         }
     }
 
     pub fn received(&self) -> Vec<DeployRequest> { self.received.lock().unwrap().clone() }
+
+    #[allow(dead_code)]
+    pub fn receipts(&self) -> Vec<Option<String>> { self.receipts.lock().unwrap().clone() }
 
     pub fn emit(&self, event: Value) { self.events.send(event.to_string()).unwrap(); }
 
@@ -61,6 +66,7 @@ impl FakeNode {
             .route("/api/status", get(status))
             .route("/api/deploy", post(take_deploy))
             .route("/api/deploy-finalization-status/{sig}", get(deploy_status))
+            .route("/api/deploy-finalization-status", post(reconcile))
             .route("/ws/events", get(events))
             .with_state(self);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -95,7 +101,21 @@ async fn deploy_status(State(node): State<FakeNode>) -> Json<Value> {
     Json(node.deploy_status.lock().unwrap().clone())
 }
 
-async fn take_deploy(State(node): State<FakeNode>, Json(request): Json<DeployRequest>) -> Response {
+async fn reconcile(Json(request): Json<DeployRequest>) -> Json<Value> {
+    request.to_signed().expect("forwarded signed deploy");
+    Json(json!({"state":"Expired","basis_block_hash":"ab","basis_block_height":9}))
+}
+
+async fn take_deploy(
+    State(node): State<FakeNode>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<DeployRequest>,
+) -> Response {
+    let receipt = headers
+        .get("x-queue-admission")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    node.receipts.lock().unwrap().push(receipt);
     node.received.lock().unwrap().push(request);
     let (code, body) = node.deploy_answer.lock().unwrap().clone();
     (code, Json(body)).into_response()
@@ -137,10 +157,26 @@ pub struct Queue {
 
 impl Queue {
     pub async fn start(node_url: &str, data_dir: &std::path::Path) -> Self {
+        Self::start_with(node_url, data_dir, false).await
+    }
+
+    #[allow(dead_code)]
+    pub async fn start_monitored(node_url: &str, data_dir: &std::path::Path) -> Self {
+        Self::start_with(node_url, data_dir, true).await
+    }
+
+    async fn start_with(
+        node_url: &str,
+        data_dir: &std::path::Path,
+        monitor_activity: bool,
+    ) -> Self {
         let node = NodeHttp::new(node_url).unwrap();
         let store = QueueStore::open(data_dir).unwrap();
         let (commands, receiver) = mpsc::channel(COMMAND_BUFFER);
-        let engine = Engine::new(store, node.clone(), commands.clone()).unwrap();
+        let mut engine = Engine::new(store, node.clone(), commands.clone()).unwrap();
+        if monitor_activity {
+            engine.enable_monitor_activity();
+        }
         let tasks = vec![
             tokio::spawn(async move { engine.run(receiver).await.unwrap() }),
             tokio::spawn({

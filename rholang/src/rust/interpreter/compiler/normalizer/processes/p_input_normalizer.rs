@@ -12,7 +12,9 @@ use uuid::Uuid;
 use crate::rust::interpreter::compiler::exports::{
     FreeMap, NameVisitInputs, NameVisitOutputs, ProcVisitInputs, ProcVisitOutputs,
 };
-use crate::rust::interpreter::compiler::normalize::{normalize_ann_proc, VarSort};
+use crate::rust::interpreter::compiler::normalize::{
+    normalize_ann_proc, normalize_ann_proc_in_place, VarSort,
+};
 use crate::rust::interpreter::compiler::normalizer::cost_accounting::pattern_guard::reject_cost_syntax_in_name_pattern;
 use crate::rust::interpreter::compiler::normalizer::cost_accounting::sig::{
     signature_to_wire, wire_signature_connective_used, wire_signature_locally_free,
@@ -29,6 +31,7 @@ use crate::rust::interpreter::util::filter_and_adjust_bitset;
 pub fn normalize_p_input<'ast>(
     receipts: &'ast Receipts<'ast>,
     body: &'ast AnnProc<'ast>,
+    source_span: SourceSpan,
     input: ProcVisitInputs,
     env: &HashMap<String, Par>,
     parser: &'ast rholang_parser::RholangParser<'ast>,
@@ -41,6 +44,21 @@ pub fn normalize_p_input<'ast>(
         return Err(InterpreterError::BugFoundError(
             "Expected at least one receipt".to_string(),
         ));
+    }
+
+    for receipt in receipts {
+        let Some(first_bind) = receipt.first() else {
+            continue;
+        };
+        let kind = |bind: &Bind| match bind {
+            Bind::Linear { .. } | Bind::Signed { .. } => 0u8,
+            Bind::Repeated { .. } => 1,
+            Bind::Peek { .. } => 2,
+        };
+        let first_kind = kind(first_bind);
+        if receipt.iter().skip(1).any(|bind| kind(bind) != first_kind) {
+            return Err(InterpreterError::MixedJoinBindKinds { source_span });
+        }
     }
 
     // Multiple receipt groups (separated by `;`) are desugared into nested
@@ -61,7 +79,7 @@ pub fn normalize_p_input<'ast>(
                 ),
                 span: body.span,
             });
-        return normalize_ann_proc(&desugared, input, env, parser);
+        return normalize_ann_proc_in_place(&desugared, input, env, parser);
     }
 
     let head_receipt = &receipts[0][0];
@@ -237,7 +255,7 @@ pub fn normalize_p_input<'ast>(
         };
 
         // Recursively normalize the desugared process
-        normalize_ann_proc(&final_proc, input, env, parser)
+        normalize_ann_proc_in_place(&final_proc, input, env, parser)
     } else {
         // Simple source handling - similar to original's else branch
 

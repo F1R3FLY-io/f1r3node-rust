@@ -8,9 +8,11 @@ use super::instances::rspace_history_reader_impl::RSpaceHistoryReaderImpl;
 use crate::rspace::errors::{HistoryError, HistoryRepositoryError};
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::history::checkpoint_writer::KvCheckpointWriter;
+use crate::rspace::history::cold_gc::{AuditReport, ColdGc, NoopColdGc, SweepReport};
 use crate::rspace::history::history::{History, HistoryInstances};
 use crate::rspace::history::history_reader::HistoryReader;
 use crate::rspace::history::history_repository_impl::HistoryRepositoryImpl;
+use crate::rspace::history::instances::radix_history::RadixHistory;
 use crate::rspace::history::prune_guard::PruneGuard;
 use crate::rspace::history::root_repository::RootRepository;
 use crate::rspace::history::roots_store::RootsStoreInstances;
@@ -61,10 +63,14 @@ pub trait HistoryRepository<C: Clone, P: Clone, A: Clone, K: Clone>: Send + Sync
     /// LFS bootstrap to register `emptyStateHashFixed` before genesis replay.
     fn record_root(&self, root: &Blake2b256Hash) -> Result<(), HistoryError>;
 
-    /// Pure lookup: returns true if the root is recorded in the store.
-    /// Companion to `record_root` for joiner-side LFS sync to check whether
-    /// a root has already been imported before fetching from peers.
+    /// True when this node holds the state at `root`: the root is recorded and
+    /// its trie has not been swept by history pruning. The empty root is
+    /// always held.
     fn contains_root(&self, root: &Blake2b256Hash) -> Result<bool, HistoryError>;
+
+    /// True when `root` was recorded here, whether or not its trie is still
+    /// held.
+    fn root_recorded(&self, root: &Blake2b256Hash) -> Result<bool, HistoryError>;
 
     /// Raw access to the LMDB-backed trie-node store. Used by rspace-history
     /// pruning (issue #923, Option D) to walk every node hash in the env
@@ -97,6 +103,66 @@ pub trait HistoryRepository<C: Clone, P: Clone, A: Clone, K: Clone>: Send + Sync
         &self,
         retained_roots: &[Blake2b256Hash],
     ) -> Result<HistoryPruneResult, HistoryError>;
+
+    /// Cold-store GC retention-set advance (issue #1181).
+    ///
+    /// Called by the casper GC driver immediately BEFORE
+    /// `prune_history_atomic`. The implementation delegates to its
+    /// `ColdGc`, which diffs `new_retention_set` against its persisted
+    /// record of the previous pass's retention set, invokes `on_expire`
+    /// for each retiring root, and persists the new set atomically.
+    ///
+    /// The implementation unions `new_retention_set` with its own
+    /// `PruneGuard` pinned-roots snapshot before calling the cold-GC
+    /// hook (issue #1225): a root that `do_checkpoint` committed but
+    /// the DAG walk has not yet reached is pinned, and must not be
+    /// retired by the cold-GC pass — doing so would decrement
+    /// refcounts on leaves the trie still references, and the
+    /// subsequent sweep would delete them. Pin age-out happens via
+    /// `PruneGuard::begin_pass` on the history-prune side; once a pin
+    /// is evicted, the next advance_retention retires its root
+    /// normally.
+    ///
+    /// Returns the retiring root hashes for driver-side observability.
+    /// A `NoopColdGc` implementation returns an empty Vec and performs
+    /// no side effects.
+    ///
+    /// Must run BEFORE `prune_history_atomic` so each retiring root's
+    /// trie nodes are still readable when `on_expire` walks them.
+    fn cold_gc_advance_retention(
+        &self,
+        new_retention_set: &[Blake2b256Hash],
+    ) -> Result<Vec<Blake2b256Hash>, HistoryError>;
+
+    /// Audit the cold-GC refcount invariant (issue #1181, Phase 2).
+    /// Reads the implementation's retention-set record, mark-walks
+    /// every root in it, and compares the resulting leaf counts
+    /// against the refcount store.
+    ///
+    /// Returns an [`AuditReport`][crate::rspace::history::cold_gc::AuditReport]
+    /// with divergence counts and a bounded sample of specific
+    /// divergences for operator debugging. A `NoopColdGc`
+    /// implementation returns an empty report and performs no walks.
+    ///
+    /// Intended as a periodic canary; run frequency is up to the
+    /// casper driver. Can be costly on a large retention window
+    /// because it walks every retained root.
+    fn cold_gc_audit(&self) -> Result<AuditReport, HistoryError>;
+
+    /// Delete every entry in the cold leaf store whose key no
+    /// retained root references (issue #1181, Phase 4). Operates in
+    /// place: LMDB does not shrink the file, but freed pages are
+    /// reused by future writes, so the cold store stops growing
+    /// unboundedly. Returns a [`SweepReport`] for driver-side
+    /// metrics; a `NoopColdGc` implementation returns the default
+    /// (zero) report.
+    ///
+    /// Must be called only when the cold-GC retention state is
+    /// consistent (an `advance_retention` pass with a non-empty
+    /// retention set has run at least once). The implementation
+    /// enforces this: an empty retention store causes a skipped
+    /// report rather than a destructive sweep.
+    fn cold_gc_sweep(&self) -> Result<SweepReport, HistoryError>;
 }
 
 /// Counters for one atomic prune pass.
@@ -148,20 +214,46 @@ where
         Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>,
         HistoryRepositoryError,
     > {
+        Self::lmdb_repository_with_cold_gc(
+            history_key_value_store,
+            roots_key_value_store,
+            cold_key_value_store,
+            Arc::new(NoopColdGc),
+            false,
+        )
+    }
+
+    /// Construct the repository with an explicit `ColdGc` implementation.
+    /// Callers that opt into cold-store GC bookkeeping (issue #1181)
+    /// pass an `LmdbColdGc` wired to dedicated sub-DBs; everyone else
+    /// uses [`lmdb_repository`][Self::lmdb_repository] which delegates
+    /// here with a `NoopColdGc`.
+    ///
+    /// `strict_missing_leaf` (issue #1225): when true, readers
+    /// constructed from this repository error on a missing cold-store
+    /// leaf instead of silently returning empty data. Wired from
+    /// `casper.enable-strict-missing-leaf`.
+    pub fn lmdb_repository_with_cold_gc(
+        history_key_value_store: Arc<dyn KeyValueStore>,
+        roots_key_value_store: Arc<dyn KeyValueStore>,
+        cold_key_value_store: Arc<dyn KeyValueStore>,
+        cold_gc: Arc<dyn ColdGc>,
+        strict_missing_leaf: bool,
+    ) -> Result<
+        Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>,
+        HistoryRepositoryError,
+    > {
         // Roots store
         let roots_repository = RootRepository {
             roots_store: Box::new(RootsStoreInstances::roots_store(roots_key_value_store.clone())),
         };
 
-        let current_root = roots_repository.current_root()?;
-
-        tracing::debug!(
-            "[HistoryRepository] lmdbRepository initialized with root={}",
-            current_root
-        );
-
-        // History store
-        let history = HistoryInstances::create(current_root, history_key_value_store.clone())?;
+        // Every space spawned from this repository resets to the root it
+        // works on, so the repository itself starts at the empty root.
+        let history = HistoryInstances::create(
+            RadixHistory::empty_root_node_hash(),
+            history_key_value_store.clone(),
+        )?;
 
         // Cold store
         // let cold_store =
@@ -171,13 +263,24 @@ where
         let exporter = RSpaceExporterStore::create(
             history_key_value_store.clone(),
             cold_key_value_store.clone(),
-            roots_key_value_store.clone(),
         );
         let importer = RSpaceImporterStore::create(
             history_key_value_store.clone(),
             cold_key_value_store.clone(),
             roots_key_value_store.clone(),
         );
+
+        // Adopt the cold-GC implementation's PruneGuard if it has
+        // one, so `do_checkpoint`'s `enter_write` and the sweep's
+        // `enter_sweep` fence against the SAME lock. Without this,
+        // the sweep would hold a lock the checkpoint writer does
+        // not acquire, letting a fresh `leaf_store.put_if_absent`
+        // race the sweep's delete batch (issue #1181, Phase 4 race
+        // fix). `NoopColdGc` returns `None` and the repository
+        // falls back to a private guard.
+        let prune_guard = cold_gc
+            .prune_guard()
+            .unwrap_or_else(|| Arc::new(PruneGuard::new()));
 
         Ok(Box::new(HistoryRepositoryImpl {
             current_history: Arc::new(Mutex::new(Box::new(history))),
@@ -190,7 +293,9 @@ where
             history_kv_store: history_key_value_store,
             rspace_exporter: Arc::new(exporter),
             rspace_importer: Arc::new(importer),
-            prune_guard: Arc::new(PruneGuard::new()),
+            prune_guard,
+            cold_gc,
+            strict_missing_leaf,
             _marker: PhantomData,
         }))
     }

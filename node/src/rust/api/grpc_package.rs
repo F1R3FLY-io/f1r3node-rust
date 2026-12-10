@@ -40,12 +40,16 @@ where
     }
 
     fn call(&mut self, mut request: http::Request<B>) -> Self::Future {
-        if request.uri().path() != "/casper.v1.DeployService/doDeploy" {
-            return Box::pin(self.inner.call(request));
-        }
+        let status_query = match request.uri().path() {
+            "/casper.v1.DeployService/doDeploy" => false,
+            "/casper.v1.DeployService/deployFinalizationStatus" => true,
+            _ => return Box::pin(self.inner.call(request)),
+        };
         let permit = match self.limiter.try_acquire() {
             Ok(permit) => permit,
-            Err(error) => return Box::pin(async move { Ok(deploy_busy_response(error)) }),
+            Err(error) => {
+                return Box::pin(async move { Ok(deploy_busy_response(error, status_query)) })
+            }
         };
         request.extensions_mut().insert(permit.clone());
         let response = self.inner.call(request);
@@ -56,20 +60,37 @@ where
     }
 }
 
-fn deploy_busy_response(error: DeployIngressBusy) -> http::Response<tonic::body::Body> {
-    use models::casper::v1::{deploy_response, DeployResponse};
+fn deploy_busy_response(
+    error: DeployIngressBusy,
+    status_query: bool,
+) -> http::Response<tonic::body::Body> {
+    use models::casper::v1::{
+        deploy_finalization_status_response, deploy_response, DeployFinalizationStatusResponse,
+        DeployResponse,
+    };
     use models::servicemodelapi::ServiceError;
 
-    let response = DeployResponse {
-        message: Some(deploy_response::Message::Error(ServiceError {
-            messages: vec![error.to_string()],
-        })),
+    let error = ServiceError {
+        messages: vec![error.to_string()],
     };
-    let mut codec =
-        tonic_prost::ProstCodec::<DeployResponse, models::casper::DeployDataProto>::default();
+    if status_query {
+        encode_grpc_response(DeployFinalizationStatusResponse {
+            message: Some(deploy_finalization_status_response::Message::Error(error)),
+        })
+    } else {
+        encode_grpc_response(DeployResponse {
+            message: Some(deploy_response::Message::Error(error)),
+        })
+    }
+}
+
+fn encode_grpc_response<M: prost::Message + Send + 'static>(
+    message: M,
+) -> http::Response<tonic::body::Body> {
+    let mut codec = tonic_prost::ProstCodec::<M, ()>::default();
     let body = tonic::codec::EncodeBody::new_server(
         codec.encoder(),
-        tokio_stream::once(Ok(response)),
+        tokio_stream::once(Ok(message)),
         None,
         Default::default(),
         None,
@@ -105,7 +126,8 @@ pub const FILE_DESCRIPTOR_SET: &[u8] =
 // value) is one past the frame cap, and h2 asserts on out-of-range values,
 // resetting every connection. The shipped default escapes only because
 // defaults.conf's "16M" parses as SI 16,000,000. Clamp the frame size only;
-// the message size itself is enforced unclamped by the per-service codecs.
+// the message size is enforced by each service's decoder in
+// `acquire_internal_server` and `acquire_external_server`.
 const HTTP2_FRAME_SIZE_MIN: u32 = 1 << 14;
 const HTTP2_FRAME_SIZE_MAX: u32 = (1 << 24) - 1;
 
@@ -175,16 +197,21 @@ pub async fn acquire_internal_server(
     // Create adapter wrappers that implement the proto-generated server traits
     // Note: These adapters need to be implemented separately to bridge between
     // the trait-based service implementations and the proto-generated server traits
-    let repl_server = ReplServer::new(repl_grpc_service);
-    let lsp_server = LspServer::new(lsp_grpc_service);
-    let propose_server = ProposeServiceServer::new(propose_grpc_service);
+    let repl_server =
+        ReplServer::new(repl_grpc_service).max_decoding_message_size(max_message_size);
+    let lsp_server = LspServer::new(lsp_grpc_service).max_decoding_message_size(max_message_size);
+    let propose_server =
+        ProposeServiceServer::new(propose_grpc_service).max_decoding_message_size(max_message_size);
     let limiter = deploy_grpc_service.deploy_limiter().clone();
-    let deploy_server =
-        DeployIngressService::new(DeployServiceServer::new(deploy_grpc_service), limiter);
+    let deploy_server = DeployIngressService::new(
+        DeployServiceServer::new(deploy_grpc_service).max_decoding_message_size(max_message_size),
+        limiter,
+    );
 
     let reflection_service = tonic_reflection::server::Builder::configure()
         .register_encoded_file_descriptor_set(FILE_DESCRIPTOR_SET)
-        .build_v1()?;
+        .build_v1()?
+        .max_decoding_message_size(max_message_size);
 
     // Build the server router with all services
     let router = configure_server(
@@ -235,12 +262,15 @@ pub fn acquire_external_server(
     // Note: These adapters need to be implemented separately to bridge between
     // the trait-based service implementations and the proto-generated server traits
     let limiter = deploy_grpc_service.deploy_limiter().clone();
-    let deploy_server =
-        DeployIngressService::new(DeployServiceServer::new(deploy_grpc_service), limiter);
+    let deploy_server = DeployIngressService::new(
+        DeployServiceServer::new(deploy_grpc_service).max_decoding_message_size(max_message_size),
+        limiter,
+    );
 
     let reflection_service = tonic_reflection::server::Builder::configure()
         .register_encoded_file_descriptor_set(FILE_DESCRIPTOR_SET)
-        .build_v1()?;
+        .build_v1()?
+        .max_decoding_message_size(max_message_size);
 
     // Build the server router with all services
     let router = configure_server(
@@ -429,5 +459,106 @@ mod tests {
              ({} panic(s) across {CONNECTIONS} connections): {panics:#?}",
             panics.len(),
         );
+    }
+}
+
+#[cfg(test)]
+mod decoder_limits {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use casper::rust::engine::engine_cell::EngineCell;
+    use models::casper::v1::deploy_response;
+    use models::casper::v1::deploy_service_client::DeployServiceClient;
+    use models::casper::DeployDataProto;
+    use tonic::transport::server::{Router, TcpIncoming};
+    use tonic::Code;
+
+    use super::{
+        acquire_external_server, acquire_internal_server, LspGrpcServiceImpl,
+        ProposeGrpcServiceV1Impl, ReplGrpcServiceImpl,
+    };
+    use crate::rust::api::deploy_grpc_service_v1::tests::service;
+    use crate::rust::api::repl_grpc_service::tests::create_test_runtime_with_stdout;
+
+    const MAX_MESSAGE_SIZE: usize = 256;
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    async fn assert_deploy_decoder_limit(router: Router) {
+        let incoming =
+            TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).expect("bind ephemeral port");
+        let addr = incoming.local_addr().expect("resolve bound address");
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(router.serve_with_incoming_shutdown(incoming, async move {
+            let _ = shutdown_rx.await;
+        }));
+
+        let mut client = DeployServiceClient::connect(format!("http://{addr}"))
+            .await
+            .expect("connect test client");
+
+        let response = client
+            .do_deploy(DeployDataProto::default())
+            .await
+            .expect("under-limit request reaches handler")
+            .into_inner();
+        assert!(matches!(
+            response.message,
+            Some(deploy_response::Message::Error(_))
+        ));
+
+        let error = client
+            .do_deploy(DeployDataProto {
+                term: "x".repeat(MAX_MESSAGE_SIZE * 4),
+                ..DeployDataProto::default()
+            })
+            .await
+            .expect_err("over-limit request must be rejected by tonic");
+        assert_eq!(error.code(), Code::OutOfRange);
+        assert!(error.message().contains("decoded message length too large"));
+
+        drop(client);
+        shutdown_tx.send(()).expect("stop test server");
+        server
+            .await
+            .expect("join test server")
+            .expect("serve test router");
+    }
+
+    #[tokio::test]
+    async fn internal_server_enforces_deploy_decoder_limit() {
+        let runtime = create_test_runtime_with_stdout().await;
+        let router = acquire_internal_server(
+            ReplGrpcServiceImpl::new(runtime),
+            service(),
+            ProposeGrpcServiceV1Impl::new(None, None, Arc::new(EngineCell::init())),
+            LspGrpcServiceImpl::new(),
+            MAX_MESSAGE_SIZE,
+            TIMEOUT,
+            TIMEOUT,
+            TIMEOUT,
+            TIMEOUT,
+            Duration::from_secs(60),
+            TIMEOUT,
+        )
+        .await
+        .expect("build internal API server");
+        assert_deploy_decoder_limit(router).await;
+    }
+
+    #[tokio::test]
+    async fn external_server_enforces_deploy_decoder_limit() {
+        let router = acquire_external_server(
+            service(),
+            MAX_MESSAGE_SIZE,
+            TIMEOUT,
+            TIMEOUT,
+            TIMEOUT,
+            TIMEOUT,
+            Duration::from_secs(60),
+            TIMEOUT,
+        )
+        .expect("build external API server");
+        assert_deploy_decoder_limit(router).await;
     }
 }

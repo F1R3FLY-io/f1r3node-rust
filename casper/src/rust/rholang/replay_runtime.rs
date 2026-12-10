@@ -11,6 +11,8 @@ use models::rust::casper::protocol::casper_message::{
     Event, ProcessedDeploy, ProcessedSystemDeploy, SystemDeployData,
 };
 use models::rust::validator::Validator;
+use rholang::rust::interpreter::accounting::costs::searches_cost;
+use rholang::rust::interpreter::accounting::has_cost::HasCost;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -493,6 +495,28 @@ impl ReplayRuntimeOps {
         metrics::histogram!(BLOCK_REPLAY_DEPLOY_DISCARD_EVENT_LOG_TIME_METRIC, "source" => CASPER_METRICS_SOURCE, "phase" => "user-deploy")
             .record(discard_start.elapsed().as_secs_f64());
 
+        // Replay follows the recorded COMMs instead of searching, so what the
+        // searches cost comes from play's log.
+        if user_eval_result.pays_for_search() && !self.runtime_ops.runtime.cost.searches_are_free()
+        {
+            let work = self
+                .runtime_ops
+                .runtime
+                .search_work(&fallback, processed_deploy.user_log.clone())
+                .await
+                .map_err(|error| match error {
+                    InterpreterError::RSpaceError(RSpaceError::SearchMismatch(detail)) => {
+                        CasperError::ReplayFailure(ReplayFailure::search_mismatch(detail))
+                    }
+                    error => CasperError::InterpreterError(error),
+                })?;
+            user_eval_result.charge_search(
+                searches_cost(&work),
+                processed_deploy.deploy.data.phlo_limit,
+                self.runtime_ops.runtime.cost().credits(),
+            );
+        }
+
         let eval_successful = user_eval_result.errors.is_empty();
 
         if !eval_successful {
@@ -837,13 +861,22 @@ impl ReplayRuntimeOps {
             // A deploy whose evaluation failed is allowed to leave recorded COMM events
             // unconsumed: the rollback restores the hot store, event log and produce counter, but
             // not the replay-data multimap, so leftover entries are expected rather than a
-            // divergence. Matched on the variant — an earlier form compared rendered text and
-            // never fired, because the message renders "Unused COMM event" while the guard tested
-            // for a lowercase "unused".
+            // divergence. They belong to the rolled-back deploy, so they are discarded here rather
+            // than left for the block's checkpoint to find. Matched on the variant — an earlier
+            // form compared rendered text and never fired, because the message renders "Unused
+            // COMM event" while the guard tested for a lowercase "unused".
             Err(InterpreterError::RSpaceError(RSpaceError::UnusedCommEvent { .. }))
                 if !eval_successful =>
             {
-                Ok(())
+                self.runtime_ops
+                    .runtime
+                    .rig(Vec::new())
+                    .await
+                    .map_err(|err| {
+                        ReplayFailure::internal_error(format!(
+                            "Discarding a failed deploy's unused COMM events failed: {err}"
+                        ))
+                    })
             }
             Err(err @ InterpreterError::RSpaceError(RSpaceError::UnusedCommEvent { .. })) => {
                 Err(ReplayFailure::unused_comm_event(err.to_string()))

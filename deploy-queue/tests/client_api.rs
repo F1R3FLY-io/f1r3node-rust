@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use common::{deploy, eventually, finalized_verdict, FakeNode, Queue};
 use deploy_queue::grpc::QueueGrpc;
-use deploy_queue::http::{router, HttpState};
+use deploy_queue::http::{router_with_cors, HttpState};
 use deploy_queue::node::NodeHttp;
 use deploy_queue::record::QueueState;
 use futures::StreamExt;
@@ -32,6 +32,14 @@ struct Served {
 }
 
 async fn serve(queue: &Queue, node_url: &str) -> Served {
+    serve_with_origin(queue, node_url, None).await
+}
+
+async fn serve_with_origin(
+    queue: &Queue,
+    node_url: &str,
+    origin: Option<http::HeaderValue>,
+) -> Served {
     let http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let http_address = http.local_addr().unwrap();
     let state = HttpState {
@@ -39,7 +47,11 @@ async fn serve(queue: &Queue, node_url: &str) -> Served {
         node: NodeHttp::new(node_url).unwrap(),
         metrics: PrometheusBuilder::new().build_recorder().handle(),
     };
-    tokio::spawn(async move { axum::serve(http, router(state)).await.unwrap() });
+    tokio::spawn(async move {
+        axum::serve(http, router_with_cors(state, origin))
+            .await
+            .unwrap()
+    });
 
     let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let grpc_address = incoming.local_addr().unwrap();
@@ -85,6 +97,90 @@ async fn get_json(url: String) -> (reqwest::StatusCode, Value) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn browser_can_submit_and_read_verdicts_only_from_the_configured_origin() {
+    use http::header::*;
+    const WALLET: &str = "https://wallet.example";
+    let node = FakeNode::new(10, 9);
+    let url = node.serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let queue = Queue::start(&url, dir.path()).await;
+    let served = serve_with_origin(&queue, &url, Some(WALLET.parse().unwrap())).await;
+    let client = reqwest::Client::new();
+    for (path, method) in [
+        ("/api/deploy", "POST"),
+        ("/api/deploy-finalization-status/abcd", "GET"),
+    ] {
+        let response = client
+            .request(http::Method::OPTIONS, format!("{}{path}", served.http))
+            .header(ORIGIN, WALLET)
+            .header(ACCESS_CONTROL_REQUEST_METHOD, method)
+            .header(ACCESS_CONTROL_REQUEST_HEADERS, "content-type")
+            .send()
+            .await
+            .unwrap();
+        assert!(response.status().is_success());
+        assert_eq!(response.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], WALLET);
+        assert_eq!(response.headers()[ACCESS_CONTROL_ALLOW_METHODS], method);
+        assert_eq!(
+            response.headers()[ACCESS_CONTROL_ALLOW_HEADERS],
+            "content-type"
+        );
+    }
+    let signed = deploy(5, "root", 1);
+    let submit = format!("{}/api/deploy", served.http);
+    for (body, expected) in [(request_body(&signed), 200), ("{}".to_string(), 400)] {
+        let response = client
+            .post(&submit)
+            .header(ORIGIN, WALLET)
+            .header(CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(response.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], WALLET);
+        assert_eq!(
+            response.headers()[ACCESS_CONTROL_EXPOSE_HEADERS],
+            "retry-after"
+        );
+    }
+    let verdict = format!(
+        "{}/api/deploy-finalization-status/{}",
+        served.http,
+        hex::encode(signed.sig.as_ref())
+    );
+    let response = client
+        .get(&verdict)
+        .header(ORIGIN, WALLET)
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+    assert_eq!(response.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], WALLET);
+    for (path, origin) in [
+        (verdict.clone(), "https://other.example"),
+        (format!("{}/queue/status", served.http), WALLET),
+    ] {
+        let response = client
+            .get(path)
+            .header(ORIGIN, origin)
+            .send()
+            .await
+            .unwrap();
+        assert!(!response.headers().contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+    queue.stop();
+    let response = client
+        .get(verdict)
+        .header(ORIGIN, WALLET)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 503);
+    assert_eq!(response.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], WALLET);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn http_intake_reports_the_queue_state_beside_the_node_status() {
     let node = FakeNode::new(10, 9);
     let url = node.clone().serve().await;
@@ -111,6 +207,39 @@ async fn http_intake_reports_the_queue_state_beside_the_node_status() {
     assert_eq!(code, 200);
     assert_eq!(status["state"], "Pending");
     assert_eq!(status["queue_state"], "submitted");
+
+    let reconcile = |data: String| {
+        reqwest::Client::new()
+            .post(format!("{}/api/deploy-finalization-status", served.http))
+            .header("content-type", "application/json")
+            .body(data)
+            .send()
+    };
+    let queued: Value = reconcile(request_body(&held))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(queued["queue_state"], "submitted");
+    let mut tampered = DeployRequest::from_signed(&held);
+    tampered.data.valid_after_block_number += 1;
+    assert_eq!(
+        reconcile(serde_json::to_string(&tampered).unwrap())
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    let expected = json!({"state":"Expired","basis_block_hash":"ab","basis_block_height":9});
+    let unknown = deploy(0, "root", 3);
+    let forwarded: Value = reconcile(request_body(&unknown))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(forwarded, expected);
 
     let (code, snapshot) = get_json(format!("{}/queue/status", served.http)).await;
     assert_eq!(code, 200);
@@ -354,6 +483,7 @@ async fn grpc_intake_answers_as_the_node_does() {
     let status = client
         .deploy_finalization_status(DeployFinalizationStatusQuery {
             deploy_sig: held.sig.clone(),
+            deploy: None,
         })
         .await
         .unwrap()
@@ -365,6 +495,22 @@ async fn grpc_intake_answers_as_the_node_does() {
         info.state,
         DeployFinalizationStateProto::DeployStatePending as i32
     );
+    let mut tampered = DeployData::to_proto_ref(&held);
+    tampered.valid_after_block_number += 1;
+    for invalid in [tampered, DeployData::to_proto_ref(&deploy(95, "root", 9))] {
+        let response = client
+            .deploy_finalization_status(DeployFinalizationStatusQuery {
+                deploy_sig: held.sig.clone(),
+                deploy: Some(invalid),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(matches!(
+            response.message,
+            Some(deploy_finalization_status_response::Message::Error(_))
+        ));
+    }
     queue.stop();
 }
 

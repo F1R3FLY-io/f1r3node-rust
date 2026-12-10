@@ -12,13 +12,14 @@ replication.
 
 | Area | Documents |
 |---|---|
-| Protocol | [Consensus Protocol](./CONSENSUS_PROTOCOL.md) (11-stage walkthrough) · [Block ingest](./BLOCK_INGEST.md) · the implementation walkthrough below |
+| Protocol | [Consensus Protocol](./CONSENSUS_PROTOCOL.md) (11-stage walkthrough) · [Block ingest](./BLOCK_INGEST.md) · [Execution and Resource Authorization](./execution-and-resource-authorization.md) · the implementation walkthrough below |
 | Safety | [Byzantine Fault Tolerance](./BYZANTINE_FAULT_TOLERANCE.md) · [Synchrony Constraint](./SYNC_CONSTRAINT.md) |
 | Philosophy | [Consensus Philosophy](./CONSENSUS_PHILOSOPHY.md) (principles P1–P6, remedy ladder, CBC relation) |
 | Vocabulary | [Casper Glossary](./GLOSSARY.md) (canonical casper-domain terms; repo-wide terms stay in [docs/Glossary.md](../Glossary.md)) |
 | Theory dossiers | [theory/](./theory/README.md) — fork choice, finalized floor, merge algebra, slashing |
 | Validation | [validation/](./validation/) — FV campaign gap analysis, merge-recovery validation plan, PR-280 FV review |
 | Design analyses | [Casper CbC repair plan](./design/cbc-repair-plan.md) · [LFS Block Requester analysis](./design/lfs-block-requester-analysis.md) · [Cost-accounting CbC and FV reconciliation](./design/cost-accounting-cbc-fv-reconciliation.md) · [Decision ledger](./design/decision-ledger/README.md) (decided 2026-09-16) |
+| Shard parameters | [Shard parameter governance](../designs/shard-parameter-governance.md) (proposed 2026-11-20) · [Replication boundary](../designs/replication-boundary.md) section 17 · [Consensus Protocol](./CONSENSUS_PROTOCOL.md) section 10 |
 | CbC claims | [Soak harness claim index](../claims/casper-soak-harness.md) · [Repeat-deploy carrier-index equivalence](../claims/repeat-deploy-carrier-index-equivalence.md) · [Replay liveness bound](../claims/replay-liveness-bound.md) |
 | CbC evidence | [Casper evidence records](./cbc-evidence/) |
 | Economic layer | `casper/src/main/resources/PoS.rhox` — the Rholang bond/slash/reward contract (see [Rholang macro docs](../rholang/16-rhox-macros.md)) |
@@ -259,10 +260,11 @@ If the visible block count exceeds `MAX_PARENT_MERGE_SCOPE_BLOCKS` (512) or the 
 
 ## Deploy Replay
 
-Deploys within a block are evaluated sequentially (matching Scala's `traverse`, not
-`parTraverse`). Each deploy uses a soft checkpoint for rollback on error. The play path
-records event logs; the replay path uses `ReplayRSpace` with the recorded event log as
-an oracle to force the same COMMs regardless of evaluation order.
+The current play and replay paths evaluate separate user deploys sequentially. Concurrent Rholang branches can run within one execution attempt.
+
+Each deploy uses a soft checkpoint for rollback on error. Play records an event log. `ReplayRSpace` uses that log to reproduce communication choices and check the resulting state.
+
+Bounded local replay concurrency and finalization concurrency are separate mechanisms. See [Execution and Resource Authorization](./execution-and-resource-authorization.md) for their completion boundaries and accounting conditions.
 
 The `RuntimeManager` coordinates play (`compute_state`) and replay (`replay_compute_state`):
 - Play: evaluates user deploys + system deploys, creates checkpoint, returns state hash

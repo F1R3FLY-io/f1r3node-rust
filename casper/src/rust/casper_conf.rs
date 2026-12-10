@@ -162,10 +162,20 @@ pub struct CasperConf {
 
     /// Delete finalized block bodies from the block store once no honest
     /// validator can still cite them. Piggybacks on the mergeable-channels
-    /// GC pass: a block is deleted at the same horizon
-    /// (`floor.block_number - block.block_number > max-parent-depth +
-    /// mergeable-channels-gc-depth-buffer`, and every active validator has
-    /// moved past it). Requires `enable-mergeable-channel-gc` to be on.
+    /// GC pass. A block is deleted when every active validator has moved
+    /// past it and its depth below the floor exceeds the sum of
+    /// `max-parent-depth`, `mergeable-channels-gc-depth-buffer` and
+    /// `deploy-lifespan`. The floor is the lowest floor of the local LFB and
+    /// of each active validator's latest block. `max-parent-depth` and
+    /// `deploy-lifespan` are the on-chain values. With the shipped values
+    /// (25, 10 and 300), nothing is deleted until the floor is about 335
+    /// blocks high.
+    ///
+    /// The same pass also deletes mergeable-channel data, and it uses this
+    /// deeper horizon when this flag is on. With the flag off, the pass
+    /// deletes mergeable-channel data at `max-parent-depth` plus
+    /// `mergeable-channels-gc-depth-buffer` below the local LFB floor.
+    /// Requires `enable-mergeable-channel-gc` to be on.
     #[serde(
         rename = "enable-block-store-gc",
         default = "default_enable_block_store_gc"
@@ -186,6 +196,64 @@ pub struct CasperConf {
         default = "default_enable_history_pruning"
     )]
     pub enable_history_pruning: bool,
+
+    /// Maintain per-leaf refcounts for the `rspace/cold` leaf store
+    /// (issue #1181). When on, every checkpoint commit walks the new
+    /// root's tree and increments refcounts, and every retention-window
+    /// slide walks each retiring root and decrements. Zero-valued
+    /// entries are physically removed from the refcount sub-DB.
+    /// Bookkeeping only in this release — a future commit lands the
+    /// live GC worker that deletes cold entries once their refcount
+    /// reaches zero.
+    ///
+    /// Shipped default off: first release of cold-store-mutating code,
+    /// and enabling on an existing node triggers a one-time init walk
+    /// that is proportional to the current retention window size.
+    #[serde(
+        rename = "enable-cold-gc-bookkeeping",
+        default = "default_enable_cold_gc_bookkeeping"
+    )]
+    pub enable_cold_gc_bookkeeping: bool,
+
+    /// Run the cold-store GC worker on every history-pruning pass
+    /// (issue #1181, Phase 4). Scans `rspace/cold` and deletes
+    /// entries no retained root references, in place. LMDB does not
+    /// shrink the file — reclaimed pages are reused by future
+    /// writes, so cold stops growing unboundedly but the on-disk
+    /// footprint is set by the high-water mark.
+    ///
+    /// Requires `enable-cold-gc-bookkeeping = true` to be meaningful;
+    /// if set true while bookkeeping is off, the sweep runs against
+    /// a `NoopColdGc` that deletes nothing (safe no-op), but
+    /// operators should fix the misconfiguration.
+    ///
+    /// Shipped default off: layer 2 of the opt-in rollout, enabled
+    /// after bookkeeping has soaked.
+    #[serde(
+        rename = "enable-cold-gc-sweep",
+        default = "default_enable_cold_gc_sweep"
+    )]
+    pub enable_cold_gc_sweep: bool,
+
+    /// Treat a missing cold-store leaf as an error instead of silently
+    /// returning an empty value (issue #1225 defense-in-depth).
+    /// `RSpaceHistoryReaderImpl::fetch_data` reads the trie to find
+    /// the cold-key hash, then reads the cold store for the actual
+    /// value. Before this flag, a cold-store miss returned
+    /// `Ok(Vec::new())` — matching the "no data at this channel"
+    /// shape and masking the real failure. With the flag on, the miss
+    /// returns `Err`, surfacing replay / merge divergence before it
+    /// propagates into state hashes.
+    ///
+    /// Default off: joiner / LFS-bootstrap paths may legitimately
+    /// have trie entries pointing at cold leaves they have not yet
+    /// synced. Enable after soak confirms those paths do not trip the
+    /// strict check at steady state.
+    #[serde(
+        rename = "enable-strict-missing-leaf",
+        default = "default_enable_strict_missing_leaf"
+    )]
+    pub enable_strict_missing_leaf: bool,
     #[serde(
         rename = "finalizer-oracle-cache-justifications",
         default = "default_finalizer_oracle_cache_justifications"
@@ -317,6 +385,21 @@ pub fn default_enable_block_store_gc() -> bool { true }
 /// pin shipped-vs-fallback agreement.
 pub fn default_enable_history_pruning() -> bool { false }
 
+/// Default off for the first release. The init pass on flag flip walks
+/// every currently-retained root's tree, so operators should expect a
+/// startup delay proportional to the retention window on the first run.
+/// Public so the node's config tests pin shipped-vs-fallback agreement.
+pub fn default_enable_cold_gc_bookkeeping() -> bool { false }
+
+/// Default off. Enable only after bookkeeping has been on long enough
+/// for the audit comparator to show a clean report. Flipping this on
+/// alone (without bookkeeping) is harmless but useless.
+pub fn default_enable_cold_gc_sweep() -> bool { false }
+
+/// Default off. Enable after soak confirms joiner / LFS-bootstrap
+/// paths do not trip strict missing-leaf errors at steady state.
+pub fn default_enable_strict_missing_leaf() -> bool { false }
+
 fn default_dag_hot_window_depth() -> i64 { 1024 }
 
 pub fn default_finalizer_oracle_cache_justifications() -> usize {
@@ -438,6 +521,9 @@ pub struct GenesisBlockData {
 
     #[serde(rename = "protocol-version", default = "default_protocol_version")]
     pub protocol_version: i64,
+
+    #[serde(rename = "allow-pending-protocol", default)]
+    pub allow_pending_protocol: bool,
 }
 
 pub fn default_protocol_version() -> i64 { crate::rust::casper::CASPER_PROTOCOL_VERSION }
@@ -725,6 +811,7 @@ mod native_token_validation_tests {
             native_token_symbol: "F1R3".into(),
             native_token_decimals: 8,
             protocol_version: default_protocol_version(),
+            allow_pending_protocol: false,
         }
     }
 

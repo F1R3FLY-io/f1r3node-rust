@@ -26,7 +26,9 @@ The migration epics, EPIC-003 through EPIC-008, used a local coordination file, 
 
 ## Active Coordination
 
+- **Heartbeat H1 coordination (2026-10-19).** `pi-session-heartbeat-h1-cbc` owns H1 implementation and TASK-021-28 after the runtime handoff. `claude-session-f1r3node-rust-71` runs the outside-sandbox checks. F1/F2 are the baseline at `ed9b3c996`. The [design](designs/deploy-heartbeat-wake.md) records the H1 prototype. Local coordination uses `docs/handoffs/channel-deploy-heartbeat-wake-2026-10-18.md`, not a published reference.
 - **Maintainer identity ratification (2026-11-13).** Status: implemented locally on `ci/maintainer-identity-ratificatio`, claimed by Codex. The maintainer selected active `ci-maintainers` membership as an additional authority for commit authors. Focused policy, workflow, queue, and release checks passed. The registry proposal was removed. Review, commit, App configuration, and rollout through `master` and `ca-canary` remain pending.
+- **Consensus boundary track (2026-10-12).** EPIC-025 tracks the design PR #627 and the implementation by Nama21yo: issue #624 with PR #651, and issue #625. Decision D7 layers the PR #651 lifecycle runtime under the ReplicationMedium contract. Our role on PR #651 and issue #625 is reviewer feedback only.
 
 ### TASK-031-2: Correct HTTP deploy validation errors
 
@@ -132,6 +134,130 @@ mr_status:
 <!-- Epics are ordered by priority. Work on the highest priority epic first. -->
 
 ---
+
+### EPIC-028: Cost-Accounting Direction and Reference Authority
+
+```yaml
+---
+epic_id: EPIC-028
+title: "Cost-Accounting Direction and Reference Authority"
+status: pending
+priority: p1
+user_story: US-017
+blocked_by: []
+created_at: 2026-10-14
+updated_at: 2026-12-02
+claimed_by: null
+claimed_at: null
+branch: docs/canonical-cost-accounting-resource-auth
+plan: docs/plans/cost-accounting-direction.md
+related_epics: [EPIC-017, EPIC-018, EPIC-025, EPIC-027, EPIC-032]
+source_prs: [216, 1032, 1041, 1114, 1118, 1201, 1227, 54, 1013]
+related_decisions: [D-01, D-05, D-09, D-12]
+origin: "The user requested a provisional conclusion and a documentation plan after a Zoom discussion. No meeting transcript or new decision accompanies this request."
+provisional_conclusion: "f1r3lang Cost Accounting 1.0 is the current design reference. Active runs end within one block. Stored code can fire in a later run, paid by its seal owner. The ledger mappings of these design decisions are not yet ratified."
+execution_contract:
+  scope: "Document direction, reference ownership, funding authority, signature scope, execution boundaries, and physical work bounds. Do not change runtime behavior."
+  authority: "Preserve the 2026-09-16 D-12 decision. New rules require the applicable maintainer and FIP approvals."
+  source_policy: "Compare the f1r3lang 1.0 design reference, the ledger decisions, the implemented release-train state, and a pinned PR #216 head. Record the protocol 7 FIP state and any approval."
+  meeting_policy: "Treat the Zoom recollection as a question until a shareable record or approved summary establishes its meaning."
+  completion_policy: "Complete only with source-bound documentation and recorded dispositions. Missing evidence and deferred decisions remain explicit."
+  git_policy: "Do not commit, push, merge, or create a PR without separate user authorization."
+  execution_policy: "Do not dispatch cloud runs or implement accounting changes under this documentation epic."
+files:
+  - docs/plans/cost-accounting-direction.md
+  - docs/execution-and-resource-authorization.md
+  - docs/casper/execution-and-resource-authorization.md
+  - docs/Glossary.md
+  - docs/casper/GLOSSARY.md
+  - docs/rholang/13-cost-model.md
+  - docs/casper/design/decision-ledger/12-deploy-cost-limits.md
+  - docs/casper/design/decision-ledger/README.md
+tasks:
+  - id: TASK-028-1
+    title: "Establish the reference registry and document owners"
+    status: pending
+    claimed_by: null
+    blocked_by: []
+    notes:
+      - "2026-10-16: the user identified the stall-loop design (publications cost-accounting/stall-loop-design.pdf, draft of 2026-10-16) as the outcome of the Zoom discussion. Its three recorded decisions name no approvers, so they are provisional evidence. The registry must record its revision and authority scope."
+      - "2026-10-18: the stall-loop design is at revision 2 (publications 0b3255fc83be09c6210e9902dbfc495366b72115, 2026-10-17). It names the reviewed PR #216 head as ccbee928, which matches the pin ccbee9287. A finalizer response to its section 5.10.1 (same commit) is evidence for the finalization boundary only. Branch feature/cost-accounted-ote (e7469fd47c7ec87bd1c957d202e1d28ac5218d0d) is a new candidate implementation of the v6 consensus core, based on dev, not on PR #216 (cost-accounting-direction.md)."
+      - "2026-12-02: the source record in the plan pins f1r3lang Cost Accounting 1.0 (publications 003fd75d) as the design reference, keeps stall-loop revision 2 as historical evidence, and records the protocol 7 FIP as under review (FIPS PR #23). Owners of the canonical accounting locations are still unassigned."
+    acceptance:
+      - "The registry locates the original paper, historical proposal, current candidate documents, applicable approved FIPs, and any shareable Zoom record."
+      - "Each source records its repository or publisher, full revision or version, path, authority scope, owner, and review status."
+      - "Each applicable FIP records its identifier, approval evidence, scope, and activation conditions. Unavailable sources remain explicit blockers."
+      - "Maintainers assign canonical locations for shared accounting specifications and Casper-specific rules. External documents remain referenced sources, not duplicate normative copies."
+  - id: TASK-028-2
+    title: "Compare the three accounting positions without inferring implementation"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-1]
+    notes:
+      - "2026-10-16: the stall-loop design reviews the PR #216 head branch feature/cost-accounted-rho, but it pins only the merge base 93e38575. The head was ccbee9287 on 2026-10-16. The plan maps its provisional answers to questions 1 to 7 (cost-accounting-direction.md, Provisional answers from the stall-loop design)."
+      - "2026-12-02: PR #216 head is 1b5a92f13 (2026-10-27). DR-133 to DR-135 postdate the earlier pin. PR #1032 integrated the cost-accounted executor into ca-canary on 2026-11-14. The comparison must pin f1r3lang 1.0, the ca-canary state, and this PR #216 head."
+    acceptance:
+      - "The comparison distinguishes the original proposal, the recorded D-12 requirements, and a pinned current PR #216 head."
+      - "The comparison covers cost fields, authenticated supply, admission reservations, COMM charges, settlement, and shared funding."
+      - "Each conclusion cites exact source sections and separates intended design, implementation evidence, and approval status."
+      - "The provisional conclusion is confirmed, revised, or left unresolved with an explicit reason."
+  - id: TASK-028-3
+    title: "Specify funding units and signature authority"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-2]
+    notes:
+      - "2026-12-02: f1r3lang 1.0 gives design answers for questions 3 to 6 (D14 to D16, D24, D25, D41, D47, D52, D120, D127). PR #1032 implements seals, payer attribution, and settlement on ca-canary. Delegation (PR #1041 on ca-canary, PR #54 draft on dev) needs its own authority record. The plan question table records the per-question state."
+    acceptance:
+      - "The contract distinguishes deploy, COMM, execution-fragment, and block funding without assuming one is the accepted payment unit."
+      - "The signature matrix distinguishes deployer, payer, cosigner, contract owner, proposer, and validator roles, including parties with several roles."
+      - "Each signature names its signed object, authorized action, domain, replay protection, and relationship to expenditure or consensus support."
+      - "The contract states whether funding and signatures are alternatives, combined conditions, or separate obligations."
+      - "The contract identifies payer attribution for stored continuations, shared-wallet reservations, failed bodies, exhaustion, refunds, and repeated settlement."
+  - id: TASK-028-4
+    title: "Specify completion boundaries and physical work bounds"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-2]
+    notes:
+      - "2026-10-18: issue #541 gives current-shard evidence. The play budget cannot stop one long deploy, and a carrier past the parent-depth horizon makes the deploy play again without a charge. Its option A (a recorded effective limit for each deploy) is a candidate truncation boundary (cost-accounting-direction.md, section Evidence from current-shard issues)."
+      - "2026-12-02: issues #541, #1050, and #1090 are closed. PR #1081, #1091, #1092, #1094, and #1173 add a phlo cap, nesting and match budgets, size-dependent charges, and search charges on dev. PR #1174 bounds the merge rejection search as validator work. Protocol 7 envelopes and the close do not pay for searches (FX-20 D5 and D6, interim, open until step B6)."
+    acceptance:
+      - "The contract distinguishes completed evaluation, application completion, block validation, finalization, and stored continuations."
+      - "Any proposed partial execution states its stopping point, persisted state, resume authority, deterministic replay, and settlement boundary."
+      - "Economic authorization and physical bounds are separate. The analysis covers work within each COMM, native calls, storage, replay, and concurrency."
+      - "The evidence plan names passing and failing scenarios for exhaustion, cancellation, continuation activation, repeated replay, and repeated settlement."
+      - "The analysis does not infer termination, execution correctness, or finality from payment or multiple signatures."
+  - id: TASK-028-5
+    title: "Obtain a recorded disposition for the D-12 extension"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-3, TASK-028-4]
+    notes:
+      - "2026-12-02: open approvals: ledger mappings of D132 (nested failure), D120 and D127 (stored-code bounds), D24 and D25 (compound seals), D99 and D101 (void blocks, proposer-visible slashability), the multi-wallet mapping that D-12 requires, and the delegation authority of PR #1041. The protocol 7 FIP is under review (FIPS PR #23), not approved."
+    acceptance:
+      - "Maintainers choose a D-12 extension or a separate decision for each rule that needs approval."
+      - "Each proposed change has an approval, rejection, or deferral with linked proof under the applicable decision process."
+      - "Any applicable approved FIP maps explicitly to affected accounting and Casper rules. Later amendments do not silently replace earlier decisions."
+      - "The record preserves D-12's cost-field decision unless an explicit accepted amendment changes it. Deferred items retain owners and blockers."
+  - id: TASK-028-6
+    title: "Publish consistent canonical documentation and acceptance evidence"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-028-5]
+    acceptance:
+      - "The platform reference, Casper binding, cost model, glossaries, and D-12 follow-up reflect the recorded dispositions."
+      - "Canonical links identify where detailed accounting specifications live and distinguish historical evidence from current authority."
+      - "Reference checks pass. The change receives a technical review and an English prose review."
+      - "The epic and US-017 link the accepted documentation and remaining obligations. Documentation completion does not imply implementation or activation."
+---
+```
+
+**Plan:** [Cost-Accounting Direction and Reference Plan](plans/cost-accounting-direction.md).
+**User story:** [US-017](UserStories.md#us-017-traceable-cost-accounting-direction).
+**Decision follow-up:** [D-12 section 10](casper/design/decision-ledger/12-deploy-cost-limits.md#10-provisional-direction-follow-up).
+
+All six tasks remain pending. This record schedules the source reviews instead of performing them now.
 
 ### EPIC-030: Verified Soak Segment Cleanup
 
@@ -250,6 +376,18 @@ tasks:
       - "A manual workflow selects the node revision and 1 to 20 repetitions on one 64 GB runner."
       - "The benchmark has a 45-minute test limit and retains revision identities, timing measurements, and failure logs."
       - "Runner cleanup covers successful, failed, and cancelled manual runs."
+  - id: TASK-030-4
+    title: "Run the cleanup gate on Bash 3.2"
+    status: pending
+    finding: "scripts/ci/check-soak-cleanup.sh builds the batch status arguments with mapfile, which Bash 3.2 does not have. Stock macOS Bash 3.2 exits 4. CI uses Bash 5. Review of PR #1232 at 7fea01ecc."
+    deferred: "The gate is a member of the signed cleanup set. Make this change with the next change that needs a new cleanup recording, so that one set approval covers both."
+    files:
+      - scripts/ci/check-soak-cleanup.sh
+      - scripts/ci/test-soak-cleanup.sh
+    acceptance:
+      - "The gate builds the batch arguments with a read loop that Bash 3.2 supports."
+      - "A test runs the gate with Bash 3.2 when it is available."
+      - "A new cleanup recording and one set approval cover the change."
 ```
 
 ---
@@ -278,6 +416,197 @@ tasks:
       - "Tests reject foreign sources, edited merge trees, single-parent additions, forks, and invalid metadata."
       - "A pull_request_target workflow runs only base code and posts CA Daily Provenance on the event head SHA."
       - "The ca-daily queue requires CA Daily Provenance, and the existing workflow invariant checks pass."
+```
+
+---
+
+### EPIC-025: Pluggable State Machine Replication Boundary
+
+```yaml
+---
+epic_id: EPIC-025
+title: "Pluggable State Machine Replication Boundary"
+renumbered: "EPIC-022 until 2026-10-11. Renumbered to EPIC-025, with TASK-022-n to TASK-025-n, because dev uses EPIC-022 for OCI CI Spend Alerting and Runner Cleanup. Its story moved from US-010 to US-011, because ci/testnet-deployment uses US-010 for the test net."
+status: in_progress
+priority: p1
+user_story: US-011
+blocked_by: []
+created_at: 2026-10-05
+updated_at: 2026-11-20
+claimed_by: claude-session-aa467dea
+claimed_at: 2026-10-05T14:00:00Z
+branch: docs/shard-parameter-governance
+pr_base_branch: dev
+consolidated: "2026-10-12. This epic is the single epic for the design (PR #627) and the implementation track: issue #624 with PR #651 (TASK-025-2), and issue #625 (TASK-025-7). Nama21yo writes #624, #625, and PR #651."
+related_prs:
+  - "#627: design documents, draft, branch feature/consensus-neutral-boundary. Merged into docs/shard-parameter-governance on 2026-11-20, which supersedes it."
+  - "#651: lifecycle runtime and CBC Casper adapter, branch feature/consensus-runtime-cordial"
+related_issues: ["#624", "#625"]
+origin: "Four replication mechanisms are planned for F1R3FLY shards: CBC Casper (implemented), Cordial Miners, Casanova, and the RGB peer-clique sidecar with Bitcoin single-use-seal anchoring. Today node services reach CBC Casper directly. RGB SoW2 workstream WS5 requires a shard consensus selection framework."
+related_docs:
+  - docs/artifacts/f1r3fly-consensus-neutral-sm.md
+  - docs/casper/CONSENSUS_PROTOCOL.md
+related_external: "Rholang-RGB docs/sow-2.md (WS5) and docs/design/architecture.md"
+execution_contract:
+  base_branch: dev
+  base_revision: b5cbb51d1
+  scope: "Define one replication boundary that all four mechanisms can implement, move node services onto it, and keep CBC Casper behavior unchanged."
+  design_policy: "No code change before maintainer approval of the TASK-025-1 design document. PR #651 started before this policy and is outside it. Its review aligns it with D7."
+  git_policy: "Commits require /quick-commit consent. The user runs push, merge, and PR operations."
+coupling_survey:
+  date: 2026-10-05
+  consumers: "Only the node and fuzz crates depend on casper. comm PacketHandler and runtime_manager are already neutral."
+  leaks:
+    - "node/src/rust/runtime/setup.rs constructs Estimator and CliqueOracleImpl and calls update_fork_choice_tips_if_stuck."
+    - "node/src/rust/instances/heartbeat_proposer.rs contains latest-message, bonds, justification, and finalization-lag logic."
+    - "The gRPC and HTTP APIs serialize justifications, bonds, and faultTolerance."
+    - "casper util/rholang/interpreter_util.rs takes CasperSnapshot and the finality floor types."
+    - "block-storage KeyValueDagRepresentation, a CBC DAG type, is part of the Casper trait signatures."
+    - "The PoS contract stores the neutral shard parameters (deploy lifespan, minimum phlo price) beside the Casper parameters, and hash_set_casper adopts all of them into CasperShardConf (added 2026-11-20)."
+tasks:
+  - id: TASK-025-1
+    title: "Write the replication boundary design document"
+    status: in_progress
+    claimed_by: claude-session-aa467dea
+    claimed_at: 2026-10-05T14:00:00Z
+    blocked_by: []
+    acceptance:
+      - "The document extends docs/artifacts/f1r3fly-consensus-neutral-sm.md and maps the needs of CBC Casper, Cordial Miners, Casanova, and the RGB peer-clique sidecar."
+      - "The document resolves the OrderingMedium question of section 12 of the note."
+      - "The document assigns each coupling-survey leak to a task and states the migration order."
+      - "Each supported mechanism has a glossary in the form of docs/casper/GLOSSARY.md, and docs/Glossary.md defines the shared boundary terms."
+      - "The document adds the lifecycle layer of PR #651 (decision D7). Sections 5, 7, 12, and 13 use the PR #651 names for lifecycle and configuration, and section 13 uses the task numbers of 2026-10-12."
+      - "A maintainer approves the document before code changes start."
+    decisions_2026_10_05:
+      - "D1: the core trait is ReplicationMedium."
+      - "D2: a shard binds one mechanism at start. The binding never changes, and no runtime switching exists."
+      - "D3: the deploy pool and the rejected-deploy buffer are generic node services. A medium has no deploy submission method."
+      - "D4: anchoring is available to every mechanism. RGB anchors to Bitcoin layer 1 and to Lightning state channels."
+      - "D5: each mechanism has its own glossary."
+      - "D6: the boundary states the coalition rule of each medium in the vocabulary of semitopology (Gabbay, arXiv:2402.03253). MembershipView gets an optional CoalitionStructure field, a proposal for maintainer review."
+    decisions_2026_10_12:
+      - "D7: two layers. ConsensusRuntime, ConsensusAdapter, and consensus.protocol from PR #651 are the lifecycle layer: admission, deadlines, readiness, supervision, and shutdown. ReplicationMedium is the semantic contract that an adapter supplies: commits, finality, membership, and capabilities. The design changes to match the code where the names differ."
+    deliverables:
+      - docs/designs/replication-boundary.md
+      - docs/peer-clique/GLOSSARY.md
+      - docs/casanova/GLOSSARY.md
+      - docs/cordial-miners/GLOSSARY.md
+      - "docs/Glossary.md (nine boundary terms)"
+      - "docs/casper/GLOSSARY.md (boundary mapping)"
+      - "docs/artifacts/f1r3fly-consensus-neutral-sm.md (RGB and Casanova corrections, section 12 resolved)"
+      - "docs/semitopology/GLOSSARY.md and README.md (D6)"
+      - "docs/Glossary.md (four coalition terms: membership view, coalition structure, actionable coalition, intertwined coalition structure)"
+      - "docs/designs/replication-boundary.md section 16 (coalition structure) and open questions 5 to 7"
+      - "Coalition structure mappings in the CBC Casper, peer-clique, Casanova, and Cordial Miners glossaries"
+    work_log: docs/work-logs/task-025-1-2026-10-05.md
+    review_status: "Draft complete. The D7 update is complete (2026-10-12). Maintainer approval is pending."
+  - id: TASK-025-2
+    title: "Add the shared lifecycle runtime and the CBC Casper adapter (issue #624, PR #651)"
+    status: review
+    claimed_by: "Nama21yo (external contributor)"
+    blocked_by: ["PR #651"]
+    rescoped: "2026-10-12. Before, this task was the interface crate and the CBC Casper adapter. PR #651 delivers the lifecycle part, and the semantic types moved to TASK-025-3. This task also takes the parts of the former TASK-025-3 (factory and binding) and TASK-025-4 (heartbeat move) that PR #651 delivers."
+    our_role: "Reviewer feedback only. No commits to the PR branch."
+    delivered_in_pr_651:
+      - "consensus/api and consensus/runtime: bounded admission, command deadlines, readiness phases, TaskScope supervision, and drain and cleanup budgets."
+      - "The CBC Casper adapter in node/src/rust/consensus/casper owns startup, recovery, workers, native decoding, store identity checks, and the existing APIs."
+      - "node/src/rust/consensus/factory.rs and the cbc-casper Cargo feature select the compiled protocol. consensus.protocol = \"cbc-casper\" is the default."
+      - "node/src/rust/consensus/manifest.rs binds the data directory to the protocol and the chain before readiness."
+      - "setup.rs and node_runtime.rs no longer construct Casper lifecycle types. heartbeat_proposer.rs moved into the Casper adapter."
+    review_history:
+      - "2026-10-06: multi-agent review on c60ef99fc confirmed three major findings and one minor finding."
+      - "2026-10-12: commits 65df8298e, 1a32c8f38, 7334a090a, and 0cde12068 fix the four findings, each with tests."
+    acceptance:
+      - "The acceptance criteria of issue #624 pass."
+      - "A ci-heavy run on the current head passes, and the PR passes the dev merge queue."
+      - "The Casper network acceptance suite passes, or maintainers accept a documented host limitation."
+      - "The interface names agree with D7, or maintainers approve the documented differences."
+  - id: TASK-025-3
+    title: "Add the semantic boundary types and the binding-mismatch test"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-025-1, TASK-025-2]
+    rescoped: "2026-10-12. Before, this task was the factory and the shard binding, which PR #651 delivers (TASK-025-2)."
+    acceptance:
+      - "consensus/api defines CommitRecord, FinalityEvent, MembershipView, and the ReplicationMedium contract, with no DAG parent, justification, bond, or equivocation types."
+      - "The CBC Casper adapter supplies these types with no behavior change."
+      - "A test starts a node with one protocol and restarts it with another. The node refuses the restart (design section 14)."
+  - id: TASK-025-4
+    title: "Move proposal timing behind the medium"
+    status: pending
+    priority: p3
+    claimed_by: null
+    blocked_by: [TASK-025-3]
+    rescoped: "2026-10-12. PR #651 moves heartbeat_proposer.rs into the Casper adapter, so the host no longer starts it. This task keeps only the change to medium-driven timing."
+    acceptance:
+      - "The adapter drives proposal timing through the medium tick of design section 7. The latest-message, bonds, and finalization-lag logic stays inside the CBC implementation."
+  - id: TASK-025-5
+    title: "Add the neutral API endpoints and typed not-supported errors"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-025-3]
+    rescoped: "2026-10-12. PR #651 gives the Casper adapter all existing APIs. This task adds the neutral endpoints of design section 11."
+    acceptance:
+      - "The node serves deploy status, commit lookup, last finalized commit, finality stream, state queries, and the membership view through neutral endpoints."
+      - "The gRPC and HTTP APIs carry justifications, bonds, and faultTolerance only through a CBC-scoped extension. Existing CBC clients keep wire compatibility."
+      - "A Casper-only query on another protocol returns a typed error: gRPC Unimplemented or HTTP 501. Issue #625 uses the same errors."
+  - id: TASK-025-6
+    title: "Separate the execution glue from CBC snapshot and finality types"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-025-3]
+    acceptance:
+      - "interpreter_util.rs takes boundary types instead of CasperSnapshot and the finality floor types."
+  - id: TASK-025-7
+    title: "Integrate Cordial Miners through its own adapter (issue #625)"
+    status: pending
+    claimed_by: "Nama21yo (external contributor)"
+    blocked_by: [TASK-025-2]
+    added: "2026-10-12. PR #651 removed its Cordial commits (cbb058d28). The adapter comes in a separate PR."
+    our_role: "Reviewer feedback only."
+    acceptance:
+      - "The acceptance criteria of issue #625 pass."
+      - "The adapter uses the TASK-025-3 types when they exist, and the TASK-025-5 not-supported errors."
+  - id: TASK-025-8
+    title: "Prove the boundary with a test-only second mechanism and a soak"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-025-3, TASK-025-4, TASK-025-5, TASK-025-6]
+    renumbered: "TASK-025-7 until 2026-10-12."
+    acceptance:
+      - "A test-only second mechanism runs the node wiring tests without CBC code. PR #651 already runs the host tests with --no-default-features."
+      - "The full test suite passes and a soak on the merged change gives the same consensus results as before the change."
+  - id: TASK-025-9
+    title: "Design shard parameter governance and complete the consensus-neutral boundary specification"
+    status: in_progress
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-11-20T21:22:44Z
+    branch: docs/shard-parameter-governance
+    pr_base_branch: dev
+    blocked_by: []
+    origin: "Maintainer standup of 2026-11-20 (metaweta, spreston8, jeffrey-l-turner). A running shard cannot change a validation-critical parameter without a new genesis. This does not block the test net. It blocks the production launch."
+    acceptance:
+      - "docs/designs/shard-parameter-governance.md classifies every validation-critical parameter and setting as bound, governed, aligned, or node-local, with its source and its side of the boundary."
+      - "The design compares off-chain governance, on-chain governance with node checks, and on-chain governance with Rholang checks, and the two activation approaches. It selects none."
+      - "The design states the visibility rule for slash and neglect verdicts."
+      - "docs/designs/replication-boundary.md section 17 places shard parameters at the boundary."
+      - "docs/Glossary.md and docs/casper/GLOSSARY.md define the governance terms."
+      - "The architecture documents (f1r3fly_architecture.md, CONSENSUS_PROTOCOL.md, CONSENSUS_PHILOSOPHY.md, and docs/casper/README.md) point to the design and state the current facts."
+      - "The design records the D-01 protocol-version conflict for the versioning follow-up on ca-canary and ca-release, and does not resolve it."
+      - "metaweta and spreston8 review the pull request. The maintainers select options in a later review."
+      - "The designs separate neutral and CBC Casper parameters in storage, adoption, and authorization (governance design section 6.1, boundary design sections 13 and 17)."
+  - id: TASK-025-10
+    title: "Move the neutral shard parameters to a neutral store and a neutral adoption service"
+    status: pending
+    claimed_by: null
+    blocked_by: [TASK-025-9]
+    origin: "Leak added 2026-11-20. The PoS contract stores the neutral shard parameters, and hash_set_casper adopts them into CasperShardConf."
+    acceptance:
+      - "A neutral store holds the neutral shard parameters. The PoS contract keeps only the CBC Casper namespace."
+      - "A neutral node service adopts the neutral values. The CBC Casper adapter adopts only its namespace, and no neutral service reads CasperShardConf."
+      - "A shard that started before the move keeps its genesis values with no behavior change."
+      - "The test-only stub mechanism gets the neutral values and passes the deploy validity tests."
+---
 ```
 
 ---
@@ -631,6 +960,23 @@ tasks:
       - "A /harmonize run with the fixed tooling keeps the frontmatter, the local STE prose, and resolvable links, and adds no STE Check findings."
       - "CLAUDE.md and AGENTS.md link the epic, user story, and ToDos standards and state the repository tasking conventions. AGENTS.md also carries the sections that harmonize adds to CLAUDE.md."
       - "The guidance states where a value stream is recorded, after the maintainer chooses the user story, the epic, or both."
+  - id: TASK-023-16
+    title: "Finish the integration pin hotfix and preserve historical evidence"
+    status: in_progress
+    priority: p0
+    claimed_by: codex-session-pr1009-followup
+    claimed_at: 2026-11-13T01:21:41Z
+    branch: hotfix/system-integration-log-window-pin-cbda724b0b240dec701f82ecc5837de22c59a7c1
+    pr_base_branch: master
+    pull_request: 1009
+    decision: "The user approved the pin update, link-check fix, evidence refresh, and PR description update on this branch."
+    notes:
+      - "CI run 43350215944 exposed a pre-existing receipt-verifier cancellation test race. The test now waits for detached worker cleanup before asserting that no peer entries remain."
+    acceptance:
+      - "All three harness pins name system-integration 54f89b684fb64aa0357e23d266d734782f17cb62, which contains the PR #182 merge e155ed6d22466747a8fa73d3a2e8d0acf84e59bb."
+      - "The immutable prior ledger retains its bytes and is excluded from current-path link checks. Current evidence links remain checked."
+      - "Cleanup verification passes and renewed acceptance payloads are prepared without changing existing signatures."
+      - "The PR description covers the consensus fix, pin update, validation, and remaining maintainer review."
   - id: TASK-023-15
     title: "Require explicit merge requests and protect workflow revision selection"
     status: in_progress
@@ -1319,6 +1665,8 @@ tasks:
       - "Each fix behavior has a test that fails before its change and passes after it."
       - "Two consecutive integration preflights pass test_load with 0 unfinalized deploys in every phase."
       - "A 24-hour soak shows a test_load failure rate lower than soak 37640235959 on the same base."
+    notes:
+      - "2026-10-25: the empty-heartbeat candidate is PR #768 (F1, F2, and H1, TASK-021-28). H1 removed the failing high phases but failed its finalization p95 threshold (design section 5.2), so it needs a revision. Issue #24 measures this task's gate on dev first (issue #764)."
     candidate_fix_empty_heartbeat_blocks: "If the soak shows that the heartbeat lane builds many empty blocks in the failing phases, suppress empty heartbeat blocks while user deploys are pending or finality advances. This changes proposer behavior and the liveness mechanism that the discharged heartbeat proposal amplification bound claim covers, so it needs its own pending claim, a TDD plan, and evidence that finality still advances without deploys."
     candidate_fix_api_lfb: "If the measurement implicates the API path, bond_status and exploratory_deploy read the stored LFB (dag.last_finalized_block) instead of computing it. This changes cbc=mandatory casper code, so it needs a pending claim and a TDD cycle first, with a test that two overlapping LFB requests apply the finalization effect once for each block."
   - id: TASK-021-14
@@ -1496,6 +1844,35 @@ tasks:
       - "An evidence-copy test with a stale session directory that is still written copies only the files of the failed session."
       - "A maintainer accepts the review package for both CbC-mandatory files."
       - "A daily soak after the merge has .subprocess-data near 1 MB after each segment, and residual-writers.txt names why the owner match missed."
+  - id: TASK-021-28
+    title: "Revise and verify the H1 heartbeat amplification claim"
+    status: in_progress
+    claimed_by: pi-session-heartbeat-h1-cbc
+    claimed_at: 2026-10-18T21:32:01Z
+    branch: fix/issue-24-deploy-heartbeat-wake
+    pr_base_branch: dev
+    blocked_by: []
+    scope: "H1 implementation, claim revision, and source-bound verification. The runtime owner transferred H1 on 2026-10-18 after F1/F2 landed at ed9b3c996."
+    design: docs/designs/deploy-heartbeat-wake.md
+    stage: "H1 acceptance at 0a4acca7a is recorded from the maintainer handoff with its stated limits. Performance and separate display-projection acceptance remain open. External policy/read-back audit is requested."
+    notes:
+      - "H1 claim: 9a7294eafa86da423339f522ec6742c28b763bc3:docs/claims/heartbeat-proposal-amplification-bound.md. Verification record: 9a7294eafa86da423339f522ec6742c28b763bc3:docs/casper/validation/heartbeat-h1-verification-2026-10-19.md."
+      - "Renumbered from TASK-021-26 on 2026-10-25. The ID collided with the soak disk task that dev merged first. The claim spec and the validation records of 2026-10-19 keep TASK-021-26, because evidence ledgers pin them."
+      - "2026-10-21 comparison (issue #24 comment 6319658249, design section 5.2): H1 failed the finalization p95 threshold of design section 5.1. H1 had 26.8 s, and F1/F2 had 24.7 s. The slow share and the block rate passed."
+      - "2026-10-23 standup plan (issue #764, design section 7): H1 goes into dev and, through ca-sync, into the release train. It merges only after it meets all three thresholds. The revision continues on this branch, or on a new fix/ branch that is promoted to master for a weekend soak."
+      - "2026-11-26 plan (user): PR #768 stays in draft. F1 and F2 go forward separately on current dev. F1 wakes the heartbeat when a deploy arrives and autopropose is off. F2 rechecks at the end of the cooldown. Both keep the cooldown. H1 adds an exception to the cooldown and has not qualified yet."
+      - "2026-11-26 evidence state: no paired H1 result is newer than the 2026-10-21 comparison. The cost-accounting changes on ca-canary and ca-release removed the quadratic active-set work from the PoS epoch close and rewrote withdrawal scheduling. A-LIN stops the accounting protocol from adopting a finalized block that does not extend the main chain of the previous finalized block. None of these changes shows the H1 latency on dev or master, which use legacy PoS."
+      - "2026-11-26 CA port blocker: the accounting proposer can build a block that carries execution records and no new deploys. Block creation marks those records cited. The H1 rejection after the build can then discard the block, and later proposals skip the records. Keep H1 off on the accounting path until the deploy-only check runs before those updates. A test must show that the ordinary heartbeat still publishes record-only blocks."
+      - "2026-11-26 step 1 (dev): run new CI and a timing comparison for F1 and F2 on current dev. Compare a revised H1 with that F1 and F2 baseline over at least 20 matched high phases. H1 must meet all three recorded thresholds. Renew the correctness evidence for the updated code. The proposer.rs record is older than the dev merge ce70d8ee1."
+      - "2026-11-26 merge requirement: qualify the same F1/F2 change on dev and ca-canary before merging it into dev. Apply the same requirement to a future H1 candidate."
+      - "2026-11-26 step 2 (master and ca-canary): after the change merges to dev, run Promote and Back-merge from master with operation=promote, then with operation=ca-sync. The sync takes the current dev tip. Mergify merges the sync after its review and CI. The sync needs no soak before the merge."
+      - "2026-11-26 step 3 (ca-release): before a canary revision with H1 on is promoted, verify that order and execution both advance under load and that A-LIN records zero holds. The promoted ca-release commit needs its own successful 60-hour soak before the tag."
+    acceptance:
+      - "The revised claim is pending before H1 code begins, and the prior evidence remains unchanged in history."
+      - "The implementation satisfies the routine-block bound, the request-credit bound, and the nonempty exemption under the configured cooldown."
+      - "Tests cover mode expiry, re-entry, failed requests, actual block classification, and recovery timing after exempt blocks."
+      - "Source-bound evidence covers heartbeat_proposer.rs and the proposer.rs nonempty-request enforcement. No historical discharge is reused for H1."
+      - "Required verification and maintainer acceptance complete before this task is marked complete."
 ---
 ```
 
@@ -4011,6 +4388,21 @@ tasks:
       - "Scope checks stop at the first matching deploy through any."
       - "Snapshot, admission, quarantine, retry, and metric regression tests pass."
       - "The pull request targets dev and records the test results and claim evidence."
+  - id: TASK-012-34
+    title: "Report the chain quarantine length in the epoch API"
+    status: in_progress
+    issues: [1111]
+    pr_base_branch: dev
+    branch: fix/1111-chain-quarantine-length
+    claimed_by: human-Nama21yo@users.noreply.github.com
+    claimed_at: 2026-12-01
+    notes: "AI-assisted implementation and review. The follow-up adds TLA+ refutation, Rocq construction, source digests, and a decoder regression for parallel Rholang terms. The consensus getter now returns all six parameters in one query; genesis must be regenerated. Results are in docs/cbc-evidence/runs/chain-quarantine-1212-single-query/report.json. CLAIM-CHAIN-QUARANTINE-LENGTH-001 remains pending independent acceptance; the older Casper buffer claim is not discharged."
+    acceptance:
+      - "Startup reads the quarantine length from the approved chain state and adopts it over local configuration."
+      - "The epoch API reports the adopted quarantine length for finalized and explicitly selected blocks."
+      - "The consensus getter returns quarantine length as its sixth field in one query; genesis must be regenerated."
+      - "Regression tests cover divergent local settings, zero, malformed results, and integer bounds."
+      - "Focused tests, formatting, compilation, and Clippy pass."
 ---
 ```
 
@@ -4813,6 +5205,267 @@ tasks:
 
 ---
 
+### EPIC-032: Protocol 7 Replay-Pressure Soak Profile (Issue #24 Comparison)
+
+```yaml
+epic_id: EPIC-032
+title: "Protocol 7 Replay-Pressure Soak Profile (Issue #24 Comparison)"
+status: pending
+priority: p2
+user_story: US-016
+issues: [24, 1213]
+owner: jeffrey-l-turner
+reviewer: dylon
+branch: ca/feature-protocol-7-replay-pressure-soak
+pr_base_branch: ca-canary
+pull_request: 1201
+design: docs/designs/replay-pressure-soak.md
+ratified: "2026-12-01, https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6133298759"
+blocked_by:
+  - "PR #1118 merges into ca-canary, then the back-merge and ca-sync."
+tasks:
+  - id: TASK-032-1
+    title: "Register the A-LIN counters at zero and add the linearizer.advance timer"
+    status: in_progress
+    branch: ca/feature-alin-zero-counters-linearizer-timer
+    pr_base_branch: ca-canary
+    pull_request: 1234
+    notes:
+      - "2026-12-09: review fixes in 2a3a3b86a0. The timer starts after the step holds the engine locks, immediately before Linearizer::advance. A step that fails after an emit logs the emitted blocks with partial=true and records no sample."
+      - "2026-12-09: 0c5f41b958 adds V6Engine::catch_up. While its guard is held, emitting steps record no sample and log catch_up=true. The restore loop of PR #1307 (restore_approved) calls tick() and must hold this guard, or its catch-up steps enter the timer."
+    acceptance:
+      - "A clean node exports v6.linearizer.alin-holds and finalizer.commit.alin-violations with the value 0 from node start."
+      - "The candidate records the time of each linearization step that emits blocks (v6.linearizer.advance.time), with the n of that step: the user deploys of the emitted blocks."
+      - "Tests show the zero series on a clean node and an increase after an A-LIN event."
+  - id: TASK-032-2
+    title: "Implement the replay_pressure campaign profile and its run adapter"
+    status: complete
+    completed_at: 2026-12-09
+    commit: a26b74e9e5
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-09T16:30:00Z
+    decision: "2026-12-09: the user chose the design scope with a check script: no TLA+ model and no workflow file. The work stays on this branch."
+    notes:
+      - "Files: scripts/casper-soak/src/profiles/replay_pressure.rs, scripts/casper-soak/src/bin/casper-replay-pressure.rs, scripts/casper-soak/tests/replay_pressure.rs, and scripts/casper-soak/check-replay-pressure.sh."
+      - "The required nodes are the four validators and the readonly node. Identity capture covers all six nodes."
+      - "A ramp step is valid when the submitter stays at its target rate. A valid step without pressure is sustained."
+      - "The plan must match the ratified pins: suite 54f89b68, rates 1 to 8 with 600-second steps, the 10/60/10-minute fixed phases, 900-second scaling steps, and the topology. Other values are invalid input."
+      - "The adapter writes a complete conf/rust.conf. The candidate file changes only casper.genesis-block-data.protocol-version from 1 to 7. The suite reads conf/rust.conf from its checkout, so each role needs its own suite checkout."
+    acceptance:
+      - "scripts/casper-soak/src/profiles/replay_pressure.rs implements identity, prepare, generate, collect, and classify."
+      - "The run adapter supplies the candidate protocol-version = 7 overlay and the binary paths to the pinned suite."
+      - "Tests cover the identity, coverage, rate-ramp, and verdict rules, including the scaling verdict."
+      - "The report includes R², residuals, and the leave-one-sample-out and leave-one-step-out slopes in the fit range after the fixed-cost rule. Tests cover constant log(time), an omission that changes whether the slope meets its limit, and a flagged better verdict that waits for ci-maintainer review."
+      - "A missing sample is unknown and never a zero or a passing value."
+  - id: TASK-032-3
+    title: "Add the profile claim and its CbC evidence"
+    status: complete
+    completed_at: 2026-12-09
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-09T18:00:00Z
+    decision: "2026-12-09: the user chose a standalone claim. CLAIM-CASPER-SOAK-009 is not registered in verification-plan.jsonc, so CLAIM-CASPER-SOAK-001 stays unchanged."
+    notes:
+      - "Claim: docs/claims/casper-soak-replay-pressure.md. Review report: docs/casper/cbc-evidence/runs/casper-replay-pressure-20261209-01/report.json."
+      - "The refutation tier is controlled-fixtures-pass. The claim has no TLA+ model."
+      - "Review package casper-replay-pressure-20261209-01 at 49ef335c69. jltatbeach accepted it in PR #1201 review 6265291926. The acceptance package casper-replay-pressure-acceptance-20261209-01 and the four discharged ledgers carry the new claim digest."
+    acceptance:
+      - "A new claim under docs/claims/ uses the existing harness contract."
+      - "The profile source is cbc=mandatory and has current verification records."
+  - id: TASK-032-5
+    title: "Log one baseline sample for each merge computation"
+    status: complete
+    completed_at: 2026-12-02
+    notes:
+      - "PR #1236 merged into dev as 97bd8eb454 on 2026-12-02. The commit is on master and ca-canary. This status was recorded on 2026-12-09."
+      - "The line logs the stage times in seconds (branches_seconds, conflicts_map_seconds, rejection_options_seconds) and the block count as scope_blocks. The TASK-032-4 record producer converts the times to the nanosecond fields of the profile and maps scope_blocks to block_count."
+    branch: feat/merge-sample-line
+    pr_base_branch: dev
+    pull_request: 1236
+    acceptance:
+      - "Each resolver pass of a merge computation writes one f1r3fly.merge.sample line with n (user deploys in the resolver merge set, without the dependents of late chains), the branches, conflicts_map, and rejection_options times, the scope anchor hash, and the number of merged blocks."
+      - "Tests show one line for each resolver pass, also for a retried merge, and n equal to the user deploys of the merge set."
+      - "The change reaches master through promotion before TASK-032-4 runs."
+  - id: TASK-032-4
+    title: "Run the issue #1213 comparison and post the scaling verdict"
+    status: pending
+    blocked_by: [TASK-032-1, TASK-032-2, TASK-032-5]
+    notes:
+      - "2026-12-09: the runner needs the system-integration CAPACITY_EVIDENCE_DIR hook (INBOX request in system-integration docs/ToDos.md), then a suite repin."
+      - "2026-12-09: proposed design Amendment 3 runs each stage on its own shard. The profile checks ceremony, identity, and smoke for each session. The amendment needs ratification on PR #1201, and CLAIM-CASPER-SOAK-009 needs a new review package and acceptance."
+      - "2026-12-09: the evidence hook is on system-integration main as 407bf1ed (PR #239, promoted in PR #240). Commit 902cd654e5 on ca/feature-protocol-7-replay-pressure-soak repins the profile and the design. That branch has no open pull request because PR #1201 merged. PR #1328 repins CI on dev. The ca/* branches get that pin after promotion and ca-sync."
+      - "2026-12-09: the collector reads timer samples only from the measured window, and skips log lines with catch_up=true or partial=true."
+      - "2026-12-09: review package casper-replay-pressure-20261209-02 is out of date after the repin. Build one new package after the runner exists."
+    acceptance:
+      - "The candidate pin contains PRs #1118 and #1234 on ca-canary. The stock master baseline pin contains PR #1236 after promotion."
+      - "The run plan pins the candidate, the master baseline, the shared rate, and the durations before the paired runs."
+      - "Docker and subprocess verdicts are reported separately."
+      - "The slope verdict for each provider is posted on issue #1213."
+```
+
+**Context:** Issue #24 closes when this profile shows that the Protocol 7 A-LIN path scales as O(n) and the regular-train merge scales as O(n²). The design records the decisions of 2026-11-29 and 2026-12-01.
+
+---
+
+### EPIC-034: BountyMesh Primary CI Runners with OCI Fallback
+
+```yaml
+epic_id: EPIC-034
+title: "BountyMesh Primary CI Runners with OCI Fallback"
+status: pending
+priority: p2
+user_story: US-018
+branch: ci/depin-runner-provider
+pr_base_branch: dev
+created_at: 2026-10-27
+updated_at: 2026-12-04
+claimed_by: null
+claimed_at: null
+blocked_by:
+  - "BountyMesh provisioningdeployment conventions are a draft. The CI runner tags dgx-spark and dgx-spark-cluster are proposals."
+  - "BountyMesh CPU runners on Docker are planned. Their repository is not yet in the workspace."
+decision: "2026-10-27: the user chose BountyMesh as the DePIN provider, DePIN as the primary provider with automatic OCI fallback, and OCI for the merge recovery soaks."
+tasks:
+  - id: TASK-031-8
+    title: "Profile and benchmark the BountyMesh host against the OCI runners"
+    status: in_progress
+    priority: p2
+    claimed_by: claude-session-5dae053b
+    claimed_at: 2026-10-28T04:45:00Z
+    blocked_by: []
+    decision: "2026-10-28: the user chose to emulate the OCI amd64 shape on the BountyMesh host, to measure only the heavy Integration Pipeline jobs and the Docker image builds, and to use the dev head. cargo build and cargo test stay on the GitHub-hosted runners."
+    notes:
+      - "2026-10-27: the user asked to profile and benchmark the current BountyMesh host before the routing and fallback work, because this host will run the jobs that the OCI runners run now."
+      - "The first host is x86_64 bare metal: AMD Threadripper PRO 5995WX, 128 threads, 995 GB RAM, 915 GB ext4. It is not DGX Spark. The results can change the architecture routing of TASK-031-2."
+      - "launch-runner.sh in the system-integration repository sets the OCI shapes. This repository does not set them."
+      - "Only amd64 is compared now. arm64 is compared when a BountyMesh arm64 host is available."
+      - "system-integration ci/oci-runners/state.env sets the OCI shapes: amd64 VM.Standard.E6.Flex with 16 OCPUs (32 threads) and 48 GB, arm64 VM.Standard.A1.Flex with 16 OCPUs and 32 GB."
+      - "The Docker image builds do not run on OCI. They run on the persistent f1r3fly-rust-ci runners."
+      - "Each emulated job runs in a privileged Docker-in-Docker container with a 32 CPU and 48 GB limit, so the node containers of the docker provider also get the limit. A plain cgroup limit does not cover containers that dockerd starts."
+    acceptance:
+      - "A hardware profile of the BountyMesh host and of each OCI runner shape (amd64 and arm64) records the CPU model, threads, RAM, disk type, and network throughput to GitHub and to the container registry"
+      - "The dev head runs on the BountyMesh host in the emulated OCI amd64 shape and without a limit: the Docker image build and each amd64 heavy Integration Pipeline job, with three runs for each measurement. Recent OCI runs of the same jobs give the OCI times."
+      - "A table in docs/discoveries/ gives the wall-clock time of each measurement on each provider, with the median and the spread, and the run IDs and the head SHA"
+      - "The table records the job startup time on each provider, from queue to first step"
+      - "The discovery states how many concurrent heavy runs the host supports before the median job time is more than the OCI median, and TASK-031-5 uses this value as its concurrency limit"
+
+  - id: TASK-031-1
+    title: "Runner provider variable, ci-DePIN label, and one shared resolver"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: []
+    notes:
+      - "2026-10-27: the user asked for a per-pull-request label, so BountyMesh can be tested on one pull request at a time."
+    acceptance:
+      - "A repository variable selects bountymesh or oci. An unset variable selects bountymesh."
+      - "A ci-DePIN label on a pull request of this repository selects bountymesh for that pull request, whatever the variable says"
+      - "The resolver reads the current labels of the pull request, as Resolve Target reads ci-heavy, so a rerun applies a label change"
+      - "Adding or removing ci-DePIN reruns CI through the CI Heavy Label workflow, with no push"
+      - "One resolver step gives the runner labels to every workflow that launches ephemeral runners, except merge-recovery-soak.yml"
+      - "A script test covers the unset, bountymesh, oci, and invalid values, and a pull request with and without ci-DePIN. An invalid value fails the run with an error annotation."
+
+  - id: TASK-031-2
+    title: "Architecture routing for BountyMesh runners"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: ["TASK-031-8"]
+    notes:
+      - "BountyMesh GPU compute is NVIDIA DGX Spark (GB10), which is an aarch64 platform. The amd64 jobs of the heavy Integration Pipeline cannot run on it."
+      - "2026-10-27: the user reported that BountyMesh will soon support CPU runners on Docker. Their repository is not yet in the workspace. The routing must use these runners when they declare the job architecture."
+    acceptance:
+      - "The resolver routes each job by its architecture to a BountyMesh runner label that declares that architecture, and to OCI when no BountyMesh label declares it"
+      - "Until BountyMesh CPU runners are available, arm64 jobs use the DGX Spark labels and amd64 jobs use OCI"
+      - "The run summary names the provider of each runner job"
+
+  - id: TASK-031-3
+    title: "BountyMesh runner registration and job isolation"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: ["BountyMesh provisioningdeployment conventions"]
+    notes:
+      - "DGX Spark units are persistent hosts, not single-use VMs. Isolation must come from the runner mode, not from host deletion."
+      - "The planned BountyMesh CPU runners on Docker need the same registration and isolation controls."
+    acceptance:
+      - "Each BountyMesh runner takes one job and then deregisters (GitHub ephemeral runner mode), and the next job starts with a clean workspace and no containers or volumes of the previous job"
+      - "Runner registration uses a short-lived token from a GitHub App. No long-lived registration token is stored on a unit."
+      - "A dispatched heavy run on BountyMesh labels completes, and the run summary shows the unit hostname and the provider"
+
+  - id: TASK-031-4
+    title: "Automatic BountyMesh fallback when the OCI quota is exceeded"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: []
+    decision: "2026-12-04: the user chose one trigger for the fallback: an OCI launch that fails with LimitExceeded. The run does not track or estimate the remaining quota. A GitHub App is not necessary, because the launch job in _integration-pipeline.yml makes the decision."
+    notes:
+      - "2026-12-04: run 47441473967 of pull request #1253 failed at Launch Ephemeral Runners with OCI LimitExceeded. The integration jobs then stayed in the queue for run-<id> runners that did not start."
+      - "This task replaces the earlier trigger (no BountyMesh runner online, or a start timeout) with LimitExceeded. Each run tries OCI first. After a LimitExceeded failure, the run uses BountyMesh. Thus no state is kept between runs."
+      - "launch-runner.sh is in the system-integration repository. A distinct exit code for LimitExceeded is a change in that repository. Until that change is pinned, the launch step finds LimitExceeded in the launcher output."
+      - "Jobs get their runs-on labels when they start. The integration matrices therefore read the labels from an output of the launch job."
+      - "The fallback has an effect only for an architecture that has a registered BountyMesh runner (TASK-031-3). At this time that is arm64 on DGX Spark. The amd64 jobs need the planned BountyMesh CPU runners."
+      - "The concurrency limit of TASK-031-5 must apply before the fallback sends jobs to shared BountyMesh units."
+    acceptance:
+      - "The launch step identifies an OCI launch that fails with LimitExceeded, separately from other launch failures"
+      - "After a LimitExceeded failure, the launch job does not fail. It gives the BountyMesh runner labels for each affected architecture as a job output."
+      - "Each other launch failure fails the run, as before"
+      - "The integration matrices read their runs-on labels from the output of the launch job"
+      - "The existing tag step and end-of-run cleanup terminate the OCI VMs that OCI accepted before the LimitExceeded failure"
+      - "The run summary records the provider of each architecture and the reason for the fallback"
+      - "A script test covers a launch with no failure, a LimitExceeded failure, a partial launch with a LimitExceeded failure, and a different launch failure"
+      - "When TASK-031-3 is complete, a dispatched run with a LimitExceeded failure completes its arm64 jobs on BountyMesh runners. The run ID and head SHA are recorded in this task."
+
+  - id: TASK-031-5
+    title: "Cleanup and cost limits for BountyMesh runners"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: ["TASK-031-3"]
+    acceptance:
+      - "A scheduled check removes offline or stale BountyMesh runner registrations, as the OCI reaper does for OCI instances"
+      - "A limit on concurrent BountyMesh jobs keeps units available for OTLaaS tenancy, and a job above the limit falls back to OCI"
+
+  - id: TASK-031-6
+    title: "Check and evidence parity"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: ["TASK-031-3", "TASK-031-4"]
+    acceptance:
+      - "A heavy Integration Pipeline run with BountyMesh as the primary provider publishes the same required checks and artifacts as an OCI run of the same commit"
+      - "The run IDs of both runs and the head SHA are recorded in this task"
+
+  - id: TASK-031-7
+    title: "Document the runner provider"
+    status: pending
+    priority: p2
+    claimed_by: null
+    blocked_by: []
+    acceptance:
+      - "docs/ci.md describes the variable, its values, the architecture routing, the fallback, and the credentials and tailnet access that each provider needs"
+      - "docs/ci.md states that the merge recovery soaks always use OCI"
+```
+
+**Context:** The heavy Integration Pipeline depends on one cloud provider and its daily instance quota. BountyMesh units become the primary CI runners, and OCI stays the fallback and the soak platform. BountyMesh compute is persistent DGX Spark hardware on a Tailscale tailnet, so job isolation, registration credentials, and capacity for OTLaaS tenancy need explicit controls. DGX Spark is aarch64, so amd64 jobs stay on OCI until the planned BountyMesh CPU runners on Docker are available.
+
+**Scope:**
+
+- Included: the provider variable and resolver, architecture routing, BountyMesh runner registration, the OCI fallback, cleanup and capacity limits, parity evidence, and the documentation
+- Excluded: the merge recovery soaks, which stay on OCI, and the BountyMesh provisioning conventions, which the provisioningdeployment repository owns
+
+```yaml cross-reference
+reference:
+  purpose: current
+  repository: https://gitlab.com/smart-assets.io/BountyForge/bountymesh/provisioningdeployment
+  checkout: ../../../SA/BountyForge/BountyMesh/provisioningdeployment
+  revision: dev
+  path: README.md
+  url: https://gitlab.com/smart-assets.io/BountyForge/bountymesh/provisioningdeployment/-/blob/dev/README.md
+```
+
+---
+
 ## Epic Dependency Graph
 
 ```text
@@ -4823,6 +5476,7 @@ EPIC-017 handoff + PR #216 merged into dev ─> EPIC-018 post-merge formal harne
 EPIC-020 (node log and accept-path limits, complete 2026-10-06) ─> merged to dev before PR #447
 EPIC-017 harness + PR #441 stage metrics ─> EPIC-021 (issue #24 root cause, fix/issue-24 -> dev)
 EPIC-021 evidence + EPIC-025 boundary (PR #651) ─> EPIC-027 (issue #24 close-out, perf/issue-24-adaptive-execution -> dev)
+PR #1118 + PR #1201 ratification ─> EPIC-032 (issue #24 comparison, ca/feature-protocol-7-replay-pressure-soak -> ca-canary)
 EPIC-019 (node observation, PR #447 -> dev) ─> EPIC-017 TASK-017-12 node prerequisite (soak branch)
 EPIC-011 (TLA exhaustive baseline, complete) ─> EPIC-012 / TASK-012-22
 EPIC-012 (open-issue PR queue)              (all other lanes start independently)

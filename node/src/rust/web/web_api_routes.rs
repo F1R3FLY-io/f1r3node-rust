@@ -14,6 +14,7 @@ use crate::rust::api::web_api::{
 };
 use crate::rust::web::shared_handlers::{
     self, offload, ApiErrorResponse, AppError, AppJson, AppPath, AppQuery, AppState,
+    PrunedStateErrorResponse,
 };
 
 #[derive(Debug, Deserialize)]
@@ -79,6 +80,10 @@ impl WebApiRoutes {
             .route(
                 "/deploy-finalization-status/{deploy_sig_hex}",
                 get(deploy_finalization_status_handler),
+            )
+            .route(
+                "/deploy-finalization-status",
+                post(deploy_finalization_status_reconciled_handler),
             )
             .route("/pending-deploys", get(pending_deploys_handler))
             .route("/balance/{address}", get(balance_handler))
@@ -161,9 +166,10 @@ pub async fn prepare_deploy_post_handler(
     responses(
         (status = 200, description = "Channel data at the given name in the specified block", body = RhoDataResponse),
         (status = 400, description = "Malformed request body or invalid block hash (`invalid_request_body`, `invalid_hash`)", body = ApiErrorResponse),
+        (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
+        (status = 410, description = "Target state swept past this node's rspace-history retention floor (`pruned_state`); consult an archive", body = PrunedStateErrorResponse),
         (status = 415, description = "Unsupported content type (`invalid_request_body`)", body = ApiErrorResponse),
         (status = 422, description = "Invalid JSON field type or value (`invalid_request_body`)", body = ApiErrorResponse),
-        (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
         (status = 500, description = "Node-side failure (`interpreter_internal_error`)", body = ApiErrorResponse),
     ),
     tag = "WebAPI"
@@ -375,6 +381,41 @@ pub async fn deploy_finalization_status_handler(
     let web_api = app_state.web_api.clone();
     match offload(move || async move { web_api.deploy_finalization_status(deploy_sig_hex).await })
         .await
+    {
+        Ok(response) => Json(response).into_response(),
+        Err(e) => AppError(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/deploy-finalization-status",
+    request_body = models::rust::deploy_request::DeployRequest,
+    responses(
+        (
+            status = 200,
+            description = "Canonical-state finalization status. For a signature absent from the register, the node checks the floor of its adopted last finalized block and the carrier index. The response reports the basis in `basis_block_hash` and `basis_block_height`. An unresolved verdict stays Pending.",
+            body = crate::rust::api::web_api::DeployFinalizationStatusJson
+        ),
+        (status = 400, description = "Malformed JSON (`invalid_request_body`); invalid amounts, keys, signature, or shard mismatch (`illegal_argument`)", body = ApiErrorResponse),
+        (status = 413, description = "Request body exceeds the size limit", body = ApiErrorResponse),
+        (status = 415, description = "Unsupported content type (`invalid_request_body`)", body = ApiErrorResponse),
+        (status = 422, description = "Invalid JSON field type or value (`invalid_request_body`)", body = ApiErrorResponse),
+        (status = 503, description = "Deploy request capacity is occupied", body = ApiErrorResponse),
+        (status = 500, description = "Node-side failure (`runtime_error`)", body = ApiErrorResponse),
+    ),
+    tag = "WebAPI"
+)]
+pub async fn deploy_finalization_status_reconciled_handler(
+    State(app_state): State<AppState>,
+    shared_handlers::DeployJson(request, permit): shared_handlers::DeployJson,
+) -> Response {
+    let web_api = app_state.web_api.clone();
+    match offload(move || async move {
+        let _permit = permit;
+        web_api.deploy_finalization_status_reconciled(request).await
+    })
+    .await
     {
         Ok(response) => Json(response).into_response(),
         Err(e) => AppError(e).into_response(),
@@ -771,7 +812,9 @@ mod tests {
         ) -> eyre::Result<crate::rust::api::web_api::PrepareResponse> {
             unimplemented!()
         }
-        async fn deploy(&self, _: DeployRequest) -> eyre::Result<String> { unimplemented!() }
+        async fn deploy(&self, _: DeployRequest, _: Option<[u8; 32]>) -> eyre::Result<String> {
+            unimplemented!()
+        }
         async fn get_data_at_par(
             &self,
             _: DataAtNameByBlockHashRequest,
@@ -835,6 +878,12 @@ mod tests {
         async fn deploy_finalization_status(
             &self,
             _: String,
+        ) -> eyre::Result<crate::rust::api::web_api::DeployFinalizationStatusJson> {
+            unimplemented!()
+        }
+        async fn deploy_finalization_status_reconciled(
+            &self,
+            _: DeployRequest,
         ) -> eyre::Result<crate::rust::api::web_api::DeployFinalizationStatusJson> {
             unimplemented!()
         }
@@ -1232,6 +1281,16 @@ mod router_tests {
         async fn propose(&self) -> eyre::Result<String> { Ok("proposed".to_string()) }
 
         async fn propose_result(&self) -> eyre::Result<String> { Ok("result".to_string()) }
+
+        async fn evict_pending_deploy(
+            &self,
+            _: Vec<u8>,
+            _: Option<[u8; 32]>,
+        ) -> eyre::Result<
+            Option<block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction>,
+        > {
+            unimplemented!()
+        }
     }
 
     struct StubNodeDiscovery;
@@ -1275,6 +1334,16 @@ mod router_tests {
 
     struct CannedWebApi {
         is_ready: bool,
+        deployed_owners: std::sync::Mutex<Vec<Option<[u8; 32]>>>,
+    }
+
+    impl CannedWebApi {
+        fn new(is_ready: bool) -> Self {
+            Self {
+                is_ready,
+                deployed_owners: std::sync::Mutex::new(Vec::new()),
+            }
+        }
     }
 
     #[async_trait::async_trait]
@@ -1308,6 +1377,8 @@ mod router_tests {
                 max_user_deploys_per_block: Some(4),
                 max_parent_depth: Some(25),
                 max_phlo_limit: Some(20_000_000),
+                casper_protocol_version: Some(7),
+                accounting_authority_version: 8,
             })
         }
 
@@ -1321,7 +1392,8 @@ mod router_tests {
             })
         }
 
-        async fn deploy(&self, _: DeployRequest) -> eyre::Result<String> {
+        async fn deploy(&self, _: DeployRequest, owner: Option<[u8; 32]>) -> eyre::Result<String> {
+            self.deployed_owners.lock().unwrap().push(owner);
             Ok("deploy-accepted".to_string())
         }
 
@@ -1385,6 +1457,21 @@ mod router_tests {
                 state: "Finalized".to_string(),
                 rejection_count: 0,
                 latest_block_hash: Some("aa".to_string()),
+                basis_block_hash: None,
+                basis_block_height: None,
+            })
+        }
+
+        async fn deploy_finalization_status_reconciled(
+            &self,
+            _: DeployRequest,
+        ) -> eyre::Result<DeployFinalizationStatusJson> {
+            Ok(DeployFinalizationStatusJson {
+                state: "Expired".to_string(),
+                rejection_count: 0,
+                latest_block_hash: None,
+                basis_block_hash: Some("bb".to_string()),
+                basis_block_height: Some(7),
             })
         }
 
@@ -1515,6 +1602,7 @@ mod router_tests {
         ) -> eyre::Result<EstimateCostResponse> {
             Ok(EstimateCostResponse {
                 cost: 55,
+                charges: 70,
                 block_number: 5,
                 block_hash: "aa".to_string(),
                 deployer_identity: if deployer.is_some() {
@@ -1560,6 +1648,10 @@ mod router_tests {
     fn app_state() -> AppState { app_state_with_readiness(true) }
 
     fn app_state_with_readiness(is_ready: bool) -> AppState {
+        app_state_with_web_api(Arc::new(CannedWebApi::new(is_ready)))
+    }
+
+    fn app_state_with_web_api(web_api: Arc<CannedWebApi>) -> AppState {
         let engine_cell = EngineCell::init();
         let block_report_api = BlockReportAPI::new(
             casper::rust::reporting_casper::noop(),
@@ -1595,7 +1687,7 @@ mod router_tests {
 
         AppState::new(
             Arc::new(StubAdminWebApi),
-            Arc::new(CannedWebApi { is_ready }),
+            web_api,
             Arc::new(block_report_api),
             RPConfCell::new(rp_conf),
             Arc::new(ConnectionsCell::new()),
@@ -1608,7 +1700,7 @@ mod router_tests {
     fn router() -> Router { WebApiRoutes::create_router().with_state(app_state()) }
 
     #[tokio::test]
-    async fn ingress_shared_permit_rejects_both_http_deploy_routes_before_reading_the_body() {
+    async fn ingress_shared_permit_rejects_signed_deploy_routes_before_reading_the_body() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         use crate::rust::api::DeployRequestLimiter;
@@ -1618,7 +1710,11 @@ mod router_tests {
         let permit = limiter.try_acquire().unwrap();
         let router = Routes::create_main_routes(false, 1024)
             .with_state(app_state().with_deploy_limiter(limiter.clone()));
-        for uri in ["/api/deploy", "/api/v1/deploy"] {
+        for uri in [
+            "/api/deploy",
+            "/api/v1/deploy",
+            "/api/deploy-finalization-status",
+        ] {
             let reads = Arc::new(AtomicUsize::new(0));
             let counter = reads.clone();
             let body = Body::from_stream(futures::stream::once(async move {
@@ -1807,6 +1903,60 @@ mod router_tests {
         assert_eq!(json["error"], "invalid_request_body");
     }
 
+    async fn post_deploy(router: Router, body: &str, receipt: Option<&str>) -> StatusCode {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/deploy")
+            .header("content-type", "application/json");
+        if let Some(receipt) = receipt {
+            request = request.header("x-queue-admission", receipt);
+        }
+        router
+            .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn deploy_route_forwards_a_valid_queue_admission_receipt() {
+        let web_api = Arc::new(CannedWebApi::new(true));
+        let router = crate::rust::web::routes::Routes::create_main_routes(false, 1024)
+            .with_state(app_state_with_web_api(web_api.clone()));
+        let body = serde_json::json!({
+            "data": {
+                "term": "Nil",
+                "timestamp": 1,
+                "phloPrice": "1",
+                "phloLimit": 100,
+                "validAfterBlockNumber": 0,
+                "shardId": "root",
+            },
+            "deployer": "04aa",
+            "signature": "bb",
+            "sigAlgorithm": "secp256k1",
+        })
+        .to_string();
+        let proof = [0x5a; 32];
+
+        assert_eq!(
+            post_deploy(router.clone(), &body, None).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            post_deploy(router.clone(), &body, Some(&hex::encode(proof))).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            post_deploy(router, &body, Some("not-hex")).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(*web_api.deployed_owners.lock().unwrap(), [
+            None,
+            Some(proof)
+        ]);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn deploy_and_explore_deploy_routes_answer() {
         let deploy_body = serde_json::json!({
@@ -1930,6 +2080,23 @@ mod router_tests {
         let (status, json) = get_response("/deploy-finalization-status/ccdd").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["state"], "Finalized");
+        assert_eq!(json.get("basis_block_hash"), Some(&serde_json::Value::Null));
+        assert_eq!(
+            json.get("basis_block_height"),
+            Some(&serde_json::Value::Null)
+        );
+
+        // #1103: POSTing the saved signed deploy reconciles a
+        // never-observed sig and names the verdict basis.
+        let (status, json) = post_response(
+            "/deploy-finalization-status",
+            r#"{"data":{"term":"Nil","timestamp":1,"phloPrice":"1","phloLimit":90000,"validAfterBlockNumber":0,"shardId":"root"},"deployer":"04aa","signature":"bb11","sigAlgorithm":"secp256k1"}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["state"], "Expired");
+        assert_eq!(json["basis_block_hash"], "bb");
+        assert_eq!(json["basis_block_height"], 7);
 
         let (status, json) = get_response("/pending-deploys?deployer=04aa").await;
         assert_eq!(status, StatusCode::OK);
@@ -2015,6 +2182,7 @@ mod router_tests {
             post_response("/estimate-cost?block_hash=aa", r#"{"term":"Nil"}"#).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["cost"], 55);
+        assert_eq!(json["charges"], 70);
         assert_eq!(json["deployerIdentity"], "ephemeral");
     }
 

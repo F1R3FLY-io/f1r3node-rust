@@ -1,80 +1,91 @@
 # CbC Evidence: casper/src/rust/api/block_api.rs
 
-The named maintainer accepted CLAIM-CASPER-NODE-OBSERVATION-005 at revision `1a9839b0e` on 2026-10-01 (PR #447, comment 5924422936). This record is discharged for the Batch E bytes of the file. The registration gap stays recorded in `registration_gap`.
+## Claim CLAIM-DEPLOY-RECONCILIATION-001
+
+- **Status:** pending
+- **Adapter:** rust-regression
+- **Commit:** 3adb6942037fa14ef624c97791770db3cea4cf43
+- **Verified:** 2026-11-27T10:24:57Z
+
+Claim:
+
+> The reconciliation API checks the query identity and uses the adopted floor. Signature-only requests use the register.
 
 ```json
 {
   "artifact": {
     "path": "casper/src/rust/api/block_api.rs",
-    "id": "casper-src-rust-api-block-api-rs",
-    "commit": "1a9839b0e52e494e20ab13c0a79a55bd2164e34f",
+    "commit": "827c848418824b6e28b94d83befb299a48eb7e7b",
     "commit_is_base": true,
-    "working_tree": false,
-    "sha256": "fe33e07118d43ab733870ac54840e648d4196a5890188b1b5343b5593d60cd26",
-    "sha256_at_registration": "7c1553e367da17fe05b96aec1ce721afcc03e63c1a1c7d10d9ef06d7d2883892",
-    "sha256_before_refresh": "fe33e07118d43ab733870ac54840e648d4196a5890188b1b5343b5593d60cd26",
-    "sha256_before_verification_refresh": "fe33e07118d43ab733870ac54840e648d4196a5890188b1b5343b5593d60cd26"
+    "working_tree": true
   },
-  "claim": "docs/claims/casper-node-display-projection.md",
-  "claim_ids": [
-    "CLAIM-CASPER-NODE-OBSERVATION-005"
-  ],
-  "claim_digests": {
-    "docs/claims/casper-node-display-projection.md": "6310f626415a6ba2d1250e2d656fdcb576415c6153deda1a26da55c617b8faad"
-  },
-  "status": "discharged",
-  "scope": "batch-e-acceptance-01",
-  "claim_sha256_at_registration": "a016b2c43ee5c7b2e24c2944e4a329fddcb6c3056f9321be9054b21007e56e4c",
-  "previous_record": {
-    "artifact": "casper/src/rust/api/block_api.rs",
-    "path": "docs/cbc-evidence/casper-src-rust-api-block-api-rs.md",
-    "sha256": "26ad08ce8dfb5c8a03d1caacb920fe0839db023e2a82e78e278e66bb8d055435",
-    "commit": "1a9839b0e52e494e20ab13c0a79a55bd2164e34f"
-  },
+  "claim": "Signed reconciliation checks identity and reads the adopted floor. Signature-only requests use the register.",
+  "adapter": "tlc-rocq-rust-binding",
+  "status": "pending",
   "evidence": {
-    "kind": "tiered-evidence-accepted",
-    "ref": "docs/cbc-evidence/runs/casper-node-display-projection-batch-e-01/report.json",
-    "sha256": "52f766491135dcf59b72d935e8ef697251fba1cebbe2a5d3f11ae5d47f87393a"
+    "kind": "verification-report",
+    "ref": "docs/cbc-evidence/protocol-7-pr-1118.md"
+  },
+  "tiers": {
+    "refutation": "pending",
+    "construction": "pending",
+    "binding": "recorded"
+  },
+  "verified_at": "2026-12-03T15:56:00Z",
+  "claim_id": "CLAIM-DEPLOY-RECONCILIATION-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "1e38c1e9-4f95-4a41-afaa-6fdcf9eb65fc",
+  "inputs": {
+    "artifact": "casper/src/rust/api/block_api.rs",
+    "source_sha256": "0ba994c6540d006eb16104ec6d7f7d99c446a6f895ded68a5cb23f5499929537",
+    "claim": {
+      "path": "docs/claims/deploy-reconciliation.md",
+      "sha256": "aaade0deafda4545fce67f39e78ef49f6faea6aeeb4012de3035ebdce9b949d6"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/protocol-7-pr-1118.md": "7ebddb6e79af66bd6e0ddcbc680d32fa43f5cf5ba241f5c6bc8ecc5bec709788"
+  }
+}
+```
+
+
+## Claim CLAIM-PROTOCOL-7-STATE-READ-001
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/api/block_api.rs",
+    "commit": "827c848418824b6e28b94d83befb299a48eb7e7b",
+    "commit_is_base": true,
+    "working_tree": true
+  },
+  "claim": "Protocol 7 data and continuation reads use the validated attested root.",
+  "adapter": "tlc-rocq-rust-binding",
+  "status": "discharged",
+  "evidence": {
+    "kind": "verification-report",
+    "ref": "docs/cbc-evidence/protocol-7-pr-1118.md"
   },
   "tiers": {
     "refutation": "recorded",
-    "construction": "recorded-partial",
+    "construction": "recorded",
     "binding": "recorded"
   },
-  "soak": "pending",
-  "waiver": null,
-  "verified_at": "2026-10-01T03:59:08+00:00",
-  "previous_refresh_record": {
-    "path": "docs/cbc-evidence/casper-src-rust-api-block-api-rs.md",
-    "commit": "7b023678c8ab6e32fe8266624cf10e087ef89d57",
-    "sha256": "fd3ca83ed505c1c6bc710fd91531962ba7329d187067393178291b51548baf37"
+  "verified_at": "2026-12-03T15:55:59Z",
+  "claim_id": "CLAIM-PROTOCOL-7-STATE-READ-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "e81c0f38-44ce-4f45-8d5a-91a1ed5d6f78",
+  "inputs": {
+    "artifact": "casper/src/rust/api/block_api.rs",
+    "source_sha256": "0ba994c6540d006eb16104ec6d7f7d99c446a6f895ded68a5cb23f5499929537",
+    "claim": {
+      "path": "docs/claims/protocol-7-state-read.md",
+      "sha256": "6bec83f946654add531a1ba8948875a2e57f6871aaa889dd24fd21fa5f469694"
+    }
   },
-  "claim_digests_before_refresh": {
-    "docs/claims/casper-node-display-projection.md": "ace855346324009b5f08972b5c12e043abaf8889ff40501b525d0fa09cd49dce"
-  },
-  "refreshed_at": "2026-10-01T01:06:08.639Z",
-  "refresh_scope": "batch-e-final-source-evidence-renewal",
-  "claim_digests_before_verification_refresh": {
-    "docs/claims/casper-node-display-projection.md": "ace855346324009b5f08972b5c12e043abaf8889ff40501b525d0fa09cd49dce"
-  },
-  "verification_refresh_record": {
-    "path": "docs/cbc-evidence/casper-src-rust-api-block-api-rs.md",
-    "commit": "c83b16f30b28fd9ef3fb7dcdccaa1ff4876cbd03",
-    "sha256": "2047073ddca9b4248d7499e08f658a629db281c6a5bbe2a68525509e295795ad"
-  },
-  "verification_observation": {
-    "scope": "batch-e-final-source-verification-20261001-01",
-    "refutation": "bounded-models-passed",
-    "construction": "scoped-integer-proofs-passed-with-declared-gaps",
-    "binding": "named-source-tests-passed-not-refinement",
-    "adapter_discharge": false
-  },
-  "acceptance": {
-    "claim_id": "CLAIM-CASPER-NODE-OBSERVATION-005",
-    "accepted_by": "jltatbeach",
-    "record": "https://github.com/F1R3FLY-io/f1r3node-rust/pull/447#issuecomment-5924422936",
-    "revision": "1a9839b0e52e494e20ab13c0a79a55bd2164e34f",
-    "reviewed_at": "2026-10-01T03:56:25Z"
+  "evidence_files": {
+    "docs/cbc-evidence/protocol-7-pr-1118.md": "7ebddb6e79af66bd6e0ddcbc680d32fa43f5cf5ba241f5c6bc8ecc5bec709788"
   }
 }
 ```

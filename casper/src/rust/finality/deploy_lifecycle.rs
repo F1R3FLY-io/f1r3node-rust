@@ -22,6 +22,15 @@
 //! - **Expired** ⟺ beyond the bound, not on that lineage, and no failed
 //!   execution in the closure.
 //!
+//! At protocol 7 the v6 executor runs every envelope of the canonical order,
+//! so the verdicts use its persisted outcomes ([`ExecutionFacts`]) and not
+//! the lineage. A basis that the executor has not fixed gives no verdict.
+//! - **Finalized** ⟺ a canonical record at or below the basis completed the
+//!   sig.
+//! - **Failed** ⟺ beyond the bound, and that record ran the sig without
+//!   completing it (UserFailure, Exhausted, Conflicted or Overdrawn).
+//! - **Expired** ⟺ beyond the bound, and no canonical record ran the sig.
+//!
 //! A sig whose lineage segment crosses this node's restore horizon stays
 //! Pending: "not on the lineage" is unknowable over an unreadable segment,
 //! and only a readable re-application above the horizon can settle it.
@@ -55,6 +64,39 @@ use crate::rust::safety::clique_oracle::FtThreshold;
 /// the unlimited sentinel means nothing is ever provably uncitable.
 pub(crate) fn citability_horizon(max_parent_depth: i32) -> Option<i64> {
     (max_parent_depth != i32::MAX).then_some(i64::from(max_parent_depth))
+}
+
+pub(crate) fn reconciliation_horizon(max_parent_depth: i32) -> Option<i64> {
+    use crate::rust::util::rholang::interpreter_util::MAX_FLOOR_DISTANCE_BLOCKS;
+
+    citability_horizon(max_parent_depth)
+        .filter(|&depth| depth >= 0)
+        .map(|depth| depth + MAX_FLOOR_DISTANCE_BLOCKS)
+}
+
+pub(crate) fn carrier_prune_cutoff(
+    lfb_height: i64,
+    deploy_lifespan: i64,
+    max_parent_depth: i32,
+) -> i64 {
+    let cutoff = lfb_height.saturating_sub(deploy_lifespan);
+    match reconciliation_horizon(max_parent_depth) {
+        Some(horizon) => cutoff
+            .saturating_sub(horizon)
+            .saturating_sub(deploy_lifespan),
+        None => cutoff,
+    }
+}
+
+pub(crate) fn contestability_bound(
+    valid_after: i64,
+    deploy_lifespan: i64,
+    inclusions: impl Iterator<Item = i64>,
+    horizon: Option<i64>,
+) -> Option<i64> {
+    let horizon = horizon?;
+    let last_carrier = inclusions.fold(valid_after.saturating_add(deploy_lifespan), i64::max);
+    Some(last_carrier.saturating_add(horizon))
 }
 
 /// True iff `block_hash`'s committed state contains `sig`'s effect: some
@@ -318,12 +360,35 @@ pub(crate) async fn verdict_basis(
     block_store: &KeyValueBlockStore,
     ftt: FtThreshold,
 ) -> Result<BlockHash, CasperError> {
+    Ok(verdict_basis_floor(dag, block_store, ftt).await?.hash)
+}
+
+/// [`verdict_basis`] with the height kept, for rules that report the basis
+/// they judged against (the on-demand reconciliation of #1103). The floor
+/// walks are cached per block, so a resolved basis is one cache read.
+pub(crate) async fn verdict_basis_floor(
+    dag: &KeyValueDagRepresentation,
+    block_store: &KeyValueBlockStore,
+    ftt: FtThreshold,
+) -> Result<super::floor::Floor, CasperError> {
     let lfb = dag.last_finalized_block();
-    Ok(floor_of_block(dag, block_store, &lfb, ftt).await?.hash)
+    floor_of_block(dag, block_store, &lfb, ftt).await
 }
 
 /// Writes every verdict `basis` now decides. `memo` only spares re-reading
 /// lineage an earlier settle read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecutionFact {
+    Unsettled,
+    NotRun,
+    Completed,
+    RanIncomplete,
+}
+
+pub trait ExecutionFacts: Send + Sync {
+    fn fact(&self, sig: &[u8], basis: &BlockHash) -> ExecutionFact;
+}
+
 pub(crate) fn settle(
     dag: &KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
@@ -331,23 +396,30 @@ pub(crate) fn settle(
     deploy_lifespan: i64,
     citability_horizon: Option<i64>,
     memo: &mut LineageMemo,
+    facts: Option<&dyn ExecutionFacts>,
 ) -> Result<Settled, CasperError> {
     let rows = dag.open_lifecycle_rows().map_err(CasperError::from)?;
-    let (pass, walked) = SettlePass::walk(
-        dag,
-        block_store,
-        basis,
-        &rows,
-        deploy_lifespan,
-        citability_horizon,
-        memo,
-    )?;
+    let (pass, walked) = match facts {
+        Some(_) => (
+            SettlePass::unwalked(dag, basis, deploy_lifespan, citability_horizon)?,
+            0,
+        ),
+        None => SettlePass::walk(
+            dag,
+            block_store,
+            basis,
+            &rows,
+            deploy_lifespan,
+            citability_horizon,
+            memo,
+        )?,
+    };
     // One row's failure costs that row, never the rows after it: each is
     // retried by the next settle.
     let mut terminal = Vec::new();
     for (sig, row) in rows {
         let sig = Bytes::from(sig);
-        match pass.settle_row(dag, &sig, &row) {
+        match pass.settle_row(dag, &sig, &row, facts) {
             Ok(Some(record)) => terminal.push((sig, record)),
             Ok(None) => {}
             Err(e) => {
@@ -382,6 +454,22 @@ struct SettlePass {
 }
 
 impl SettlePass {
+    fn unwalked(
+        dag: &KeyValueDagRepresentation,
+        basis: &BlockHash,
+        deploy_lifespan: i64,
+        citability_horizon: Option<i64>,
+    ) -> Result<Self, CasperError> {
+        Ok(Self {
+            basis: basis.clone(),
+            basis_height: dag.block_number_unsafe(basis).map_err(CasperError::from)?,
+            applied_at: HashMap::new(),
+            gap_lowest_read: None,
+            deploy_lifespan,
+            citability_horizon,
+        })
+    }
+
     /// Walks the basis's lineage down to the lowest open `valid_after`, or
     /// only down to the last walk's start when that walk still answers every
     /// open sig. Returns the pass and the number of blocks walked.
@@ -474,6 +562,7 @@ impl SettlePass {
         dag: &KeyValueDagRepresentation,
         sig: &Bytes,
         row: &LifecycleEvents,
+        facts: Option<&dyn ExecutionFacts>,
     ) -> Result<Option<TerminalRecord>, CasperError> {
         let Some(valid_after) = row.valid_after else {
             dag.discard_lifecycle_events_if(sig, |current| {
@@ -482,7 +571,18 @@ impl SettlePass {
             .map_err(CasperError::from)?;
             return Ok(None);
         };
-        let state = if self
+        let state = if let Some(facts) = facts {
+            match facts.fact(sig, &self.basis) {
+                ExecutionFact::Unsettled => None,
+                ExecutionFact::Completed => Some(TerminalState::Finalized),
+                ExecutionFact::RanIncomplete => self
+                    .past_contest_bound(row, valid_after)
+                    .then_some(TerminalState::Failed),
+                ExecutionFact::NotRun => self
+                    .past_contest_bound(row, valid_after)
+                    .then_some(TerminalState::Expired),
+            }
+        } else if self
             .applied_at
             .get(sig)
             .is_some_and(|height| *height >= valid_after)
@@ -509,17 +609,7 @@ impl SettlePass {
         row: &LifecycleEvents,
         valid_after: i64,
     ) -> Result<Option<TerminalState>, CasperError> {
-        let Some(bound) = self.citability_horizon else {
-            return Ok(None);
-        };
-        let decide_at = row
-            .events
-            .iter()
-            .filter(|e| matches!(e.kind, LifecycleEventKind::Included { .. }))
-            .map(|e| e.height)
-            .fold(valid_after + self.deploy_lifespan, i64::max)
-            + bound;
-        if self.basis_height <= decide_at {
+        if !self.past_contest_bound(row, valid_after) {
             return Ok(None);
         }
         for event in &row.events {
@@ -530,6 +620,21 @@ impl SettlePass {
             }
         }
         Ok(Some(TerminalState::Expired))
+    }
+
+    fn past_contest_bound(&self, row: &LifecycleEvents, valid_after: i64) -> bool {
+        let inclusions = row
+            .events
+            .iter()
+            .filter(|e| matches!(e.kind, LifecycleEventKind::Included { .. }))
+            .map(|e| e.height);
+        contestability_bound(
+            valid_after,
+            self.deploy_lifespan,
+            inclusions,
+            self.citability_horizon,
+        )
+        .is_some_and(|decide_at| self.basis_height > decide_at)
     }
 
     /// A record names a carrier at or below the record's own height, so the
@@ -690,11 +795,43 @@ fn settle_at_lfb(
         deploy_lifespan,
         citability_horizon,
         memo,
+        None,
     )
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn contestability_bound_saturates_at_both_expiry_additions() {
+        let bound = |valid_after, lifespan, inclusion, horizon| {
+            super::contestability_bound(valid_after, lifespan, [inclusion].into_iter(), horizon)
+        };
+        assert_eq!(bound(5, 10, 12, Some(4)), Some(19));
+        assert_eq!(bound(5, 10, 20, Some(4)), Some(24));
+        assert_eq!(bound(i64::MAX - 2, 3, 12, Some(1)), Some(i64::MAX));
+        assert_eq!(bound(5, 10, i64::MAX - 1, Some(2)), Some(i64::MAX));
+        assert_eq!(bound(5, 10, 12, None), None);
+    }
+
+    #[test]
+    fn carrier_pruning_keeps_the_first_carrier_through_the_reconciliation_window() {
+        let (valid_after, lifespan, depth) = (1000, 300, 25);
+        let bound = valid_after + lifespan + super::reconciliation_horizon(depth).unwrap();
+        let lfb_at_end_of_retention = bound + 1 + lifespan;
+        assert_eq!(
+            super::carrier_prune_cutoff(lfb_at_end_of_retention, lifespan, depth),
+            valid_after + 1
+        );
+        assert_eq!(
+            super::carrier_prune_cutoff(lfb_at_end_of_retention + 1, lifespan, depth),
+            valid_after + 2
+        );
+        assert_eq!(
+            super::carrier_prune_cutoff(lfb_at_end_of_retention, lifespan, i32::MAX),
+            lfb_at_end_of_retention - lifespan
+        );
+    }
+
     use models::rust::block_implicits::get_random_block;
     use models::rust::casper::protocol::casper_message::{BlockMessage, RejectedDeploy};
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
@@ -875,6 +1012,7 @@ mod tests {
             10,
             Some(10),
             &mut LineageMemo::default(),
+            None,
         )
         .expect("settle at genesis")
         .terminal_sigs();
@@ -905,6 +1043,7 @@ mod tests {
             10,
             Some(10),
             &mut LineageMemo::default(),
+            None,
         )
         .expect("settle at c's floor")
         .terminal_sigs();
@@ -1743,6 +1882,7 @@ mod settle_and_release_tests {
                     1,
                     Some(1),
                     &mut LineageMemo::default(),
+                    None,
                 )
                 .expect("settle");
                 assert_ne!(
@@ -1854,6 +1994,7 @@ mod settle_and_release_tests {
             1,
             Some(1),
             &mut LineageMemo::default(),
+            None,
         )
         .expect("settle")
         .terminal_sigs();
@@ -2349,6 +2490,177 @@ mod stage_metric_tests {
         assert_eq!(
             samples.get(DEPLOY_LIFECYCLE_CARRIER_PRUNE_TIME_METRIC),
             Some(&vec![2.0])
+        );
+    }
+}
+
+#[cfg(test)]
+mod protocol_7_settle_tests {
+    use super::*;
+
+    struct FixedFact(ExecutionFact);
+
+    impl ExecutionFacts for FixedFact {
+        fn fact(&self, _sig: &[u8], _basis: &BlockHash) -> ExecutionFact { self.0 }
+    }
+
+    async fn side_parent_carrier() -> (
+        block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage,
+        KeyValueBlockStore,
+        Bytes,
+        BlockHash,
+    ) {
+        use block_storage::rust::dag::block_dag_key_value_storage::{
+            BlockDagKeyValueStorage, InsertMode,
+        };
+
+        let mut kvm =
+            rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager::new();
+        let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm)
+            .await
+            .expect("block store");
+        let dag_storage = BlockDagKeyValueStorage::new(&mut kvm)
+            .await
+            .expect("dag storage");
+        let mk = |number: i64,
+                  seq: i32,
+                  parents: Vec<BlockHash>,
+                  deploys: Vec<models::rust::casper::protocol::casper_message::ProcessedDeploy>| {
+            models::rust::block_implicits::get_random_block(
+                Some(number),
+                Some(seq),
+                None,
+                None,
+                None,
+                None,
+                Some(number),
+                Some(parents),
+                Some(Vec::new()),
+                Some(deploys),
+                Some(Vec::new()),
+                None,
+                Some("test".to_string()),
+                None,
+            )
+        };
+        let deploy = crate::rust::util::construct_deploy::basic_deploy_data(
+            1,
+            None,
+            Some("test".to_string()),
+        )
+        .expect("deploy data");
+        let sig = deploy.sig.clone();
+        let carried =
+            models::rust::casper::protocol::casper_message::ProcessedDeploy::empty(deploy);
+
+        let genesis = mk(0, 0, Vec::new(), Vec::new());
+        let main = mk(1, 1, vec![genesis.block_hash.clone()], Vec::new());
+        let side = mk(1, 2, vec![genesis.block_hash.clone()], vec![carried]);
+        let mut merge = mk(
+            2,
+            3,
+            vec![main.block_hash.clone(), side.block_hash.clone()],
+            Vec::new(),
+        );
+        merge.body.merge_base = main.block_hash.clone();
+        let c = mk(3, 4, vec![merge.block_hash.clone()], Vec::new());
+        let d = mk(4, 5, vec![c.block_hash.clone()], Vec::new());
+        let e = mk(5, 6, vec![d.block_hash.clone()], Vec::new());
+        for block in [&genesis, &main, &side, &merge, &c, &d, &e] {
+            block_store.put_block_message(block).expect("store block");
+        }
+        dag_storage
+            .insert(&genesis, InsertMode::Approved)
+            .expect("insert genesis");
+        for block in [&main, &side, &merge, &c, &d, &e] {
+            dag_storage
+                .insert(block, InsertMode::Normal)
+                .expect("insert block");
+        }
+        (dag_storage, block_store, sig, e.block_hash.clone())
+    }
+
+    async fn settle_with_fact(fact: ExecutionFact, adopt: bool) -> Option<TerminalState> {
+        let (dag_storage, block_store, sig, tip) = side_parent_carrier().await;
+        if adopt {
+            dag_storage
+                .record_directly_finalized(tip, 0.5, |_| async { Ok(()) })
+                .await
+                .expect("adopt the tip");
+        }
+        let dag = dag_storage.get_representation().expect("dag");
+        let lfb = dag.last_finalized_block();
+        settle(
+            &dag,
+            &block_store,
+            &lfb,
+            1,
+            Some(1),
+            &mut LineageMemo::default(),
+            Some(&FixedFact(fact)),
+        )
+        .expect("settle");
+        dag.deploy_terminal(&sig)
+            .expect("terminal lookup")
+            .map(|record| record.state)
+    }
+
+    #[tokio::test]
+    async fn a_completed_run_in_a_side_parent_is_finalized_at_protocol_7() {
+        assert_eq!(
+            settle_with_fact(ExecutionFact::Completed, true).await,
+            Some(TerminalState::Finalized)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_completed_run_is_finalized_before_the_contestability_bound() {
+        assert_eq!(
+            settle_with_fact(ExecutionFact::Completed, false).await,
+            Some(TerminalState::Finalized)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_run_is_failed_only_past_the_contestability_bound() {
+        assert_eq!(
+            settle_with_fact(ExecutionFact::RanIncomplete, false).await,
+            None
+        );
+        assert_eq!(
+            settle_with_fact(ExecutionFact::RanIncomplete, true).await,
+            Some(TerminalState::Failed)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_deploy_that_never_ran_expires_only_past_the_contestability_bound() {
+        assert_eq!(settle_with_fact(ExecutionFact::NotRun, false).await, None);
+        assert_eq!(
+            settle_with_fact(ExecutionFact::NotRun, true).await,
+            Some(TerminalState::Expired)
+        );
+    }
+
+    #[tokio::test]
+    async fn no_verdict_is_written_while_the_executor_has_not_fixed_the_basis() {
+        assert_eq!(settle_with_fact(ExecutionFact::Unsettled, true).await, None);
+    }
+
+    #[tokio::test]
+    async fn the_lineage_rule_leaves_a_side_parent_carrier_unfinalized() {
+        let (dag_storage, block_store, sig, tip) = side_parent_carrier().await;
+        dag_storage
+            .record_directly_finalized(tip, 0.5, |_| async { Ok(()) })
+            .await
+            .expect("adopt the tip");
+        let dag = dag_storage.get_representation().expect("dag");
+        settle_at_lfb(&dag, &block_store, 1, Some(1), &mut LineageMemo::default()).expect("settle");
+        assert_ne!(
+            dag.deploy_terminal(&sig)
+                .expect("terminal lookup")
+                .map(|record| record.state),
+            Some(TerminalState::Finalized)
         );
     }
 }

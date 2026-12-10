@@ -402,9 +402,12 @@ jobs:
           check "SYSTEM_INTEGRATION_REF (oci-validation.env vs _integration-pipeline.yml)" \
             "$(envval SYSTEM_INTEGRATION_REF "$env_file")" \
             "$(yval SYSTEM_INTEGRATION_REF "$pipe_yml")"
-          check "SYSTEM_INTEGRATION_REF (oci-validation.env vs merge-recovery-soak.yml)" \
-            "$(envval SYSTEM_INTEGRATION_REF "$env_file")" \
-            "$(yval SYSTEM_INTEGRATION_REF "$soak_yml")"
+          if grep -Eq '^[[:space:]]*SYSTEM_INTEGRATION_REF:' "$soak_yml"; then
+            echo "::error::$soak_yml must read SYSTEM_INTEGRATION_REF from $env_file, not declare it"
+            fail=1
+          else
+            echo "ok: $soak_yml reads SYSTEM_INTEGRATION_REF from $env_file"
+          fi
 
           for key in OCI_CLI_INSTALLER_URL OCI_CLI_INSTALLER_SHA256 OCI_CLI_INSTALLER_PY_SHA256 OCI_CLI_VERSION; do
             check "$key (oci-validation.yml vs _integration-pipeline.yml)" \
@@ -925,7 +928,7 @@ jobs:
     name: Soak Harness Tests
     needs: build_base
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -1085,6 +1088,7 @@ jobs:
           # gateway states) from failing hosting-domain checks.
           args: >-
             --no-progress
+            --exclude-path '(^|/)history/[^/]+\.md$'
             --exclude '^https?://'
             --include '^https?://(www\.)?github\.com'
             --include '^https?://raw\.githubusercontent\.com'
@@ -1185,7 +1189,7 @@ jobs:
   # casper is the one crate whose suite does not fit the shared test-job
   # limit, so it runs as two nextest count-partition shards. Uninstrumented,
   # the shards took 16-35 minutes on 2026-11-11 and shard 2 reached 45; the
-  # instrumented run here is slower, hence 60. Larger GitHub-hosted runners
+  # instrumented run here is slower, hence 90. Larger GitHub-hosted runners
   # are not an option: the org's plan does not support them, and OCI
   # ephemeral runners are reserved for the ci-heavy pipeline (shared daily
   # instance quota).
@@ -1193,7 +1197,7 @@ jobs:
     name: Test (casper ${{ matrix.partition }}/2)
     needs: [build_base, static_checks]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -1394,7 +1398,7 @@ jobs:
   # pipeline's per-arch matrix jobs into one ruleset gate per arch. They use
   # `contains(...)` (not `startswith`) because reusable-workflow job names are
   # prefixed with the caller job name ("Integration Pipeline / Integration Tests (...)").
-  # Each gate checks only its two architecture slots. A failure in another
+  # Each gate checks only the slots of its architecture. A failure in another
   # architecture does not change this gate's result.
   integration_tests_amd64:
     name: Integration Gate (amd64)
@@ -1430,8 +1434,8 @@ jobs:
             --paginate \
             --jq '.jobs[] | select(.name | contains("Integration Tests (amd64-")) | "\(.conclusion // "pending")\t\(.name)"')
           slot_count=$(printf '%s\n' "$slots" | grep -c . || true)
-          if [ "$slot_count" -ne 4 ]; then
-            echo "Expected 4 amd64 integration test slots (docker, subprocess, plus the two ucc legs), but found $slot_count:"
+          if [ "$slot_count" -ne 6 ]; then
+            echo "Expected 6 amd64 integration test slots (docker, subprocess, the two slash legs, and the two ucc legs), but found $slot_count:"
             printf '%s\n' "$slots"
             exit 1
           fi
@@ -1477,8 +1481,8 @@ jobs:
             --paginate \
             --jq '.jobs[] | select(.name | contains("Integration Tests (arm64-")) | "\(.conclusion // "pending")\t\(.name)"')
           slot_count=$(printf '%s\n' "$slots" | grep -c . || true)
-          if [ "$slot_count" -ne 2 ]; then
-            echo "Expected 2 arm64 integration test slots, but found $slot_count:"
+          if [ "$slot_count" -ne 4 ]; then
+            echo "Expected 4 arm64 integration test slots (docker, subprocess, and the two slash legs), but found $slot_count:"
             printf '%s\n' "$slots"
             exit 1
           fi

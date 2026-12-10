@@ -14,6 +14,7 @@ use rspace_plus_plus::rspace::internal::{Datum, Row, WaitingContinuation};
 use rspace_plus_plus::rspace::rspace_interface::{
     ContResult, ISpace, MaybeConsumeResult, MaybeProduceResult, RSpaceResult,
 };
+use rspace_plus_plus::rspace::search_charge::{self, SearchCharger, SearchWork};
 use rspace_plus_plus::rspace::trace::event::Produce;
 use rspace_plus_plus::rspace::trace::Log;
 use rspace_plus_plus::rspace::util::unpack_option;
@@ -21,7 +22,7 @@ use rspace_plus_plus::rspace::util::unpack_option;
 use crate::rust::interpreter::accounting::comm_ledger::comm_cells;
 use crate::rust::interpreter::accounting::costs::{
     comm_body_copy_bytes, comm_copy_cost, comm_data_copy_bytes, comm_event_storage_cost,
-    event_storage_cost, storage_cost_consume, storage_cost_produce, Cost,
+    event_storage_cost, search_cost, storage_cost_consume, storage_cost_produce, Cost,
 };
 use crate::rust::interpreter::accounting::rev_stack::seal;
 use crate::rust::interpreter::accounting::{_cost, membrane};
@@ -52,6 +53,18 @@ fn consume_id_bytes(continuation: &TaggedContinuation) -> Result<Vec<u8>, Interp
     }
 }
 
+tokio::task_local! {
+    static REISSUE: ();
+}
+
+/// Runs `operation`, a persistent send or receive issued again after its COMM
+/// fired. Its first issue paid for its storage, so it pays none.
+pub async fn reissued<F: std::future::Future>(operation: F) -> F::Output {
+    REISSUE.scope((), operation).await
+}
+
+fn is_reissue() -> bool { REISSUE.try_with(|_| ()).is_ok() }
+
 impl ChargingRSpace {
     pub fn charging_rspace<T>(
         space: T,
@@ -64,6 +77,7 @@ impl ChargingRSpace {
         struct ChargingRSpace<T> {
             space: T,
             cost: _cost,
+            search_charger: SearchCharger,
         }
 
         #[async_trait]
@@ -88,17 +102,20 @@ impl ChargingRSpace {
                 let (consume_storage, reserve) =
                     consume_issue(&channels, &patterns, &continuation, persist);
                 let channels_count = channels.len() as i64;
-                if !precharged {
+                let reissue = is_reissue() && self.cost.storage_left_in_space().is_none();
+                if !precharged && !reissue {
                     self.cost
                         .charge_reserving(consume_storage.clone(), reserve)?;
                 }
 
                 let id = consume_id_bytes(&continuation)?;
                 if self.cost.storage_left_in_space().is_some() {
-                    let consume_res = self
-                        .space
-                        .consume(channels, patterns, continuation, persist, peeks)
-                        .await?;
+                    let consume_res = search_charge::charged(
+                        self.search_charger.clone(),
+                        self.space
+                            .consume(channels, patterns, continuation, persist, peeks),
+                    )
+                    .await?;
                     match consume_res.as_ref() {
                         Some((cont, data_list)) => {
                             left_in_space_match(cont, data_list, &Trigger::Consume, &self.cost)?
@@ -116,10 +133,12 @@ impl ChargingRSpace {
                     }
                     return Ok(consume_res);
                 }
-                let consume_res = self
-                    .space
-                    .consume(channels, patterns, continuation, persist, peeks)
-                    .await?;
+                let consume_res = search_charge::charged(
+                    self.search_charger.clone(),
+                    self.space
+                        .consume(channels, patterns, continuation, persist, peeks),
+                )
+                .await?;
 
                 handle_result(
                     consume_res
@@ -156,7 +175,11 @@ impl ChargingRSpace {
                             .charge_reserving(produce_storage.clone(), reserve)?;
                     }
                     with_rule(&self.cost, |rule| rule.announce_datum(&id, seal::current()));
-                    let produce_res = (self.space.produce(channel, data, persist)).await?;
+                    let produce_res = search_charge::charged(
+                        self.search_charger.clone(),
+                        self.space.produce(channel, data, persist),
+                    )
+                    .await?;
                     match produce_res.as_ref() {
                         Some((cont, data_list, _)) => left_in_space_match(
                             cont,
@@ -184,13 +207,17 @@ impl ChargingRSpace {
                 }
 
                 let (produce_storage, reserve) = produce_issue(&channel, &data, persist);
-                if !precharged {
+                if !precharged && !is_reissue() {
                     self.cost
                         .charge_reserving(produce_storage.clone(), reserve)?;
                 }
 
                 let id = data.random_state.clone();
-                let produce_res = (self.space.produce(channel, data, persist)).await?;
+                let produce_res = search_charge::charged(
+                    self.search_charger.clone(),
+                    self.space.produce(channel, data, persist),
+                )
+                .await?;
                 handle_result(
                     produce_res
                         .as_ref()
@@ -279,16 +306,14 @@ impl ChargingRSpace {
                 pattern: Vec<BindPattern>,
             ) -> Result<Option<(TaggedContinuation, Vec<ListParWithRandom>)>, RSpaceError>
             {
-                let consume_res = self
-                    .space
-                    .consume(
-                        channel,
-                        pattern,
-                        TaggedContinuation::default(),
-                        false,
-                        BTreeSet::new(),
-                    )
-                    .await?;
+                let consume_res = search_charge::uncharged(self.space.consume(
+                    channel,
+                    pattern,
+                    TaggedContinuation::default(),
+                    false,
+                    BTreeSet::new(),
+                ))
+                .await?;
                 Ok(unpack_option(&consume_res))
             }
 
@@ -329,6 +354,16 @@ impl ChargingRSpace {
                 self.space.check_replay_data().await
             }
 
+            fn require_search_charging(&self) { self.space.require_search_charging() }
+
+            async fn search_work(
+                &self,
+                pre_state: &SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
+                term_log: std::ops::Range<usize>,
+            ) -> Result<Vec<SearchWork>, RSpaceError> {
+                self.space.search_work(pre_state, term_log).await
+            }
+
             async fn is_replay(&self) -> bool { self.space.is_replay().await }
 
             async fn update_produce(&self, produce: Produce) -> () {
@@ -343,7 +378,16 @@ impl ChargingRSpace {
             }
         }
 
-        ChargingRSpace { space, cost }
+        space.require_search_charging();
+        let search_charger: SearchCharger = {
+            let cost = cost.clone();
+            Arc::new(move |work| cost.searches_are_free() || cost.charge(search_cost(work)).is_ok())
+        };
+        ChargingRSpace {
+            space,
+            cost,
+            search_charger,
+        }
     }
 }
 
@@ -394,10 +438,11 @@ fn handle_result(
             hold_replayed_comm(cont, data_list)?;
             let consume_id_bytes = consume_id_bytes(&cont.continuation)?;
 
-            // We refund for non-persistent continuations, and for the persistent continuation triggering the comm.
-            // That persistent continuation is going to be charged for (without refund) once it has no matches in TS.
+            // Only what the COMM removes is refunded. A persistent receive or
+            // send stays, so it keeps the storage its first issue paid for,
+            // whichever side triggered the COMM.
             let triggered_by_consume = consume_id_bytes == triggered_by_id_bytes;
-            if !cont.persistent || triggered_by_consume {
+            if !cont.persistent {
                 let refund =
                     storage_cost_consume(&cont.channels, &cont.patterns, &cont.continuation);
                 let payer = if triggered_by_consume {
@@ -415,7 +460,7 @@ fn handle_result(
             let mut refunded = false;
             for (data, channel) in data_list.iter().zip(cont.channels.iter()) {
                 let triggered_by_datum = data.removed_datum.random_state == triggered_by_id_bytes;
-                if data.persistent && !triggered_by_datum {
+                if data.persistent {
                     continue;
                 }
                 let refund = storage_cost_produce(channel, &data.removed_datum);

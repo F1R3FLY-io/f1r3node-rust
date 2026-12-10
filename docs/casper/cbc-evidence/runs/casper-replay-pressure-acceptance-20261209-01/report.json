@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "status": "accepted-replay-pressure-profile-binding",
+  "claim_ids": [
+    "CLAIM-CASPER-SOAK-009"
+  ],
+  "claim_discharge": "discharged",
+  "phase": "pre_task_032_4",
+  "scope": "harness-profile",
+  "registry": "standalone",
+  "approval": {
+    "acceptor": "jltatbeach",
+    "where": "PR #1201 review 6265291926",
+    "url": "https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6265291926",
+    "state": "APPROVED",
+    "submitted_at": "2026-12-09T17:01:12Z",
+    "review_body_sha256": "490a748a8f73ef0da260a358269a6886d15e4c0a430863b3c5e68415b51e5f91",
+    "reviewed_revision": "49ef335c695cc55a51b987ecb84972f2a38c91bd",
+    "review_package": "casper-replay-pressure-20261209-01",
+    "recorded_at": "2026-12-09T17:02:26Z"
+  },
+  "review": {
+    "report": "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261209-01/report.json",
+    "sha256": "358182f4f33eddf4dfcdb5fda556bc784cab1431d6d663c55d1a963590b68e11",
+    "bytes_unchanged": true,
+    "reviewed_claim_sha256": "8aeac6f107ae5062ed490eb775ff4b9dd62f4cebb53764e0b7656c1e7bb26ef0",
+    "sources_unchanged": true
+  },
+  "source_digests": {
+    "scripts/casper-soak/src/profiles/replay_pressure.rs": "0a6ffb752bfe7b49066f545a282e80bf9badf5861e5e0259c11456d55792b81d",
+    "scripts/casper-soak/src/bin/casper-replay-pressure.rs": "dabed1a839bf0bf13866e437dbfda8b10622efb23b98b6949939f5209ce71740",
+    "scripts/casper-soak/tests/replay_pressure.rs": "67d64c89bd8b5d20cf0b7bf8c4948f794bc21e54cd633a988ab8c042d33fa58b",
+    "scripts/casper-soak/check-replay-pressure.sh": "4bf4890dfc5454426cf042dfabb97e32fa131908710a5947ebb86b18d73062ce"
+  },
+  "claim_digests": {
+    "docs/claims/casper-soak-replay-pressure.md": "6e362c54c0beec250121c0e66be7d9acca77313736c11707e125bdf2affa0547"
+  },
+  "metadata_only_change": {
+    "path": "docs/claims/casper-soak-replay-pressure.md",
+    "before": "8aeac6f107ae5062ed490eb775ff4b9dd62f4cebb53764e0b7656c1e7bb26ef0",
+    "after": "6e362c54c0beec250121c0e66be7d9acca77313736c11707e125bdf2affa0547",
+    "description": "Record the acceptance. No contract, artifact, or compiled-source changes."
+  },
+  "previous_ledgers": {
+    "commit": "49ef335c695cc55a51b987ecb84972f2a38c91bd",
+    "docs/casper/cbc-evidence/scripts-casper-soak-src-profiles-replay-pressure-rs.md": "73b72434f84e465d5cdb9d039bcedb6b0539f6f4f5deca3dd91f181b8b2ef546",
+    "docs/casper/cbc-evidence/scripts-casper-soak-src-bin-casper-replay-pressure-rs.md": "a3ba7977ab62922bbc2c9e4738787992d0217c5c232f29d7aa7bd503a1bc453b",
+    "docs/casper/cbc-evidence/scripts-casper-soak-tests-replay-pressure-rs.md": "6b4fbf97bb1e3f7db4691fc7aa22686113568780ef4024d6bb93443a5f4f86cc",
+    "docs/casper/cbc-evidence/scripts-casper-soak-check-replay-pressure-sh.md": "a9d69e466a2667836b21b0eea7778699f373180ac791783a3fdcfb82402ea48a"
+  },
+  "tiers": {
+    "refutation": "controlled-fixtures-pass",
+    "construction": "not-applicable",
+    "binding": "passed"
+  },
+  "soak": "pending",
+  "remaining_obligations": [
+    "TASK-032-4 paired comparison with a candidate that passes the setup smoke"
+  ],
+  "node_execution": false,
+  "waiver": null
+}

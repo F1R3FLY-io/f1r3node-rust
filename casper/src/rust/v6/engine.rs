@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::{
@@ -13,6 +13,7 @@ use models::rust::casper::protocol::casper_message::{
     BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, ProcessedDeploy,
 };
 use prost::bytes::Bytes;
+use shared::rust::shared::f1r3fly_event::DeployAdmission;
 use shared::rust::store::key_value_store::KvStoreError;
 
 use super::backend::ExecutionBackend;
@@ -39,6 +40,7 @@ use crate::rust::blocks::proposer::propose_result::BlockCreatorResult;
 use crate::rust::blocks::proposer::proposer::DeploySelection;
 use crate::rust::casper::CasperSnapshot;
 use crate::rust::errors::CasperError;
+use crate::rust::finality::deploy_lifecycle::{ExecutionFact, ExecutionFacts};
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validator_identity::ValidatorIdentity;
@@ -71,7 +73,14 @@ pub struct V6Engine<R: ExecutionRecord = BlockRecord> {
     wake: tokio::sync::Notify,
     started: AtomicBool,
     held: parking_lot::Mutex<Option<BlockHash>>,
+    catching_up: AtomicUsize,
     conservation: Option<Arc<Conservation>>,
+}
+
+pub struct CatchUp<'a>(&'a AtomicUsize);
+
+impl Drop for CatchUp<'_> {
+    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
 }
 
 impl V6Engine<BlockRecord> {
@@ -197,6 +206,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
             wake: tokio::sync::Notify::new(),
             started: AtomicBool::new(false),
             held: parking_lot::Mutex::new(None),
+            catching_up: AtomicUsize::new(0),
             conservation,
         })
     }
@@ -231,6 +241,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         let engine = self.clone();
         tokio::spawn(async move {
             loop {
+                engine.retry_deferred_inclusion_checks();
                 loop {
                     match engine.tick().await {
                         Ok(true) => continue,
@@ -244,6 +255,18 @@ impl<R: ExecutionRecord> V6Engine<R> {
                 engine.wake.notified().await;
             }
         });
+    }
+
+    pub fn retry_deferred_inclusion_checks(&self) {
+        let dropped = self.core.lock().retry_deferred_inclusion_checks();
+        for check in dropped {
+            tracing::debug!(
+                target: "f1r3fly.v6",
+                block = %hex::encode(&check.block),
+                deferrals = check.deferrals,
+                "v6 inclusion check dropped: the block never reached the block store"
+            );
+        }
     }
 
     pub fn set_price_hook(&self, hook: Arc<dyn PriceHook>) { *self.price_hook.write() = hook; }
@@ -284,6 +307,10 @@ impl<R: ExecutionRecord> V6Engine<R> {
     }
 
     pub fn canonical_len(&self) -> usize { self.core.lock().canonical_len() }
+
+    pub fn execution_fact(&self, envelope: &[u8], basis: &BlockHash) -> ExecutionFact {
+        self.core.lock().execution_fact(envelope, basis)
+    }
 
     pub fn resident(&self) -> usize { self.core.lock().resident() }
 
@@ -402,8 +429,11 @@ impl<R: ExecutionRecord> V6Engine<R> {
         self.report_evidence();
     }
 
-    async fn check_inclusion(&self, check: InclusionCheck) -> Result<(), CasperError> {
-        let block = self.load(&check.block)?;
+    async fn check_inclusion(
+        &self,
+        check: InclusionCheck,
+        block: BlockMessage,
+    ) -> Result<(), CasperError> {
         let started = std::time::Instant::now();
         let screened = self
             .inclusion
@@ -575,20 +605,37 @@ impl<R: ExecutionRecord> V6Engine<R> {
         Ok(None)
     }
 
-    pub async fn tick(&self) -> Result<bool, CasperError> {
+    pub fn catch_up(&self) -> CatchUp<'_> {
+        self.catching_up.fetch_add(1, Ordering::SeqCst);
+        CatchUp(&self.catching_up)
+    }
+
+    pub fn linearize(&self) -> Result<bool, CasperError> {
         let dag = self.dag_storage.get_representation()?;
         let lfb = self.dag_storage.order_floor()?;
-        let advance = {
+        let (advance, started) = {
             let core = self.core.lock();
+            let mut linearizer = self.linearizer.lock();
             let emitted = |block: &BlockHash| core.is_emitted(block);
-            self.linearizer.lock().advance(&dag, &lfb, &emitted)?
+            let started = std::time::Instant::now();
+            (linearizer.advance(&dag, &lfb, &emitted)?, started)
         };
         let holding = matches!(advance, Advance::Hold { .. });
         let mut progressed = false;
         match advance {
             Advance::Emitted(blocks) => {
+                let mut n = 0usize;
+                let mut emitted = Vec::with_capacity(blocks.len());
+                let mut failure = None;
                 for hash in blocks {
-                    let block = self.load(&hash)?;
+                    let block = match self.load(&hash) {
+                        Ok(block) => block,
+                        Err(error) => {
+                            failure = Some(error);
+                            break;
+                        }
+                    };
+                    n += block.body.deploys.len();
                     let records = block
                         .body
                         .v6
@@ -596,7 +643,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
                         .and_then(|b| b.decode_records::<R>().ok())
                         .unwrap_or_default();
                     self.core.lock().emit(EmittedBlock {
-                        hash,
+                        hash: hash.clone(),
                         sender: block.sender.clone(),
                         block_number: block.body.state.block_number,
                         unreadable: block
@@ -614,7 +661,32 @@ impl<R: ExecutionRecord> V6Engine<R> {
                             .collect(),
                         records,
                     });
+                    emitted.push(hash);
                     progressed = true;
+                }
+                if !emitted.is_empty() {
+                    let elapsed = started.elapsed().as_secs_f64();
+                    let partial = failure.is_some();
+                    let catch_up = self.catching_up.load(Ordering::SeqCst) > 0;
+                    if !partial && !catch_up {
+                        metrics::histogram!(
+                            crate::rust::metrics_constants::V6_LINEARIZER_ADVANCE_TIME_METRIC,
+                            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+                        )
+                        .record(elapsed);
+                    }
+                    tracing::info!(
+                        target: "f1r3fly.v6",
+                        n,
+                        elapsed_seconds = elapsed,
+                        partial,
+                        catch_up,
+                        blocks = %emitted.iter().map(hex::encode).collect::<Vec<_>>().join(","),
+                        "linearized blocks"
+                    );
+                }
+                if let Some(error) = failure {
+                    return Err(error);
                 }
             }
             Advance::Hold { previous, proposed } => {
@@ -639,6 +711,11 @@ impl<R: ExecutionRecord> V6Engine<R> {
         if !holding {
             *self.held.lock() = None;
         }
+        Ok(progressed)
+    }
+
+    pub async fn tick(&self) -> Result<bool, CasperError> {
+        let mut progressed = self.linearize()?;
         let (action, fixed_before) = {
             let mut core = self.core.lock();
             let before = core.canonical_len();
@@ -692,8 +769,13 @@ impl<R: ExecutionRecord> V6Engine<R> {
         }
         let check = self.core.lock().next_inclusion_check();
         if let Some(check) = check {
-            self.check_inclusion(check).await?;
-            progressed = true;
+            match self.block_store.get(&check.block)? {
+                Some(block) => {
+                    self.check_inclusion(check, block).await?;
+                    progressed = true;
+                }
+                None => self.core.lock().defer_inclusion_check(check),
+            }
         }
         self.report_evidence();
         if let Some(error) = self.core.lock().take_store_error() {
@@ -745,27 +827,53 @@ impl<R: ExecutionRecord> V6Engine<R> {
         }
         let records = pack_records(earlier_records, &self.limits);
 
-        let envelopes: Vec<ProcessedDeploy> = if self.admits_envelopes(snapshot, &attestation)? {
-            let pool = self.deploy_storage.read_all()?;
-            let in_scope = |sig: &Bytes| snapshot.deploys_in_scope.contains(sig);
-            select_envelopes(pool, &SelectionContext {
-                next_block_number,
-                deploy_lifespan: conf.deploy_lifespan,
-                now_millis,
-                shard_id: &conf.shard_name,
-                min_phlo_price: effective_price(
-                    &**self.price_hook.read(),
-                    conf.min_phlo_price.clone(),
-                ),
-                in_scope: &in_scope,
-                limits: &self.limits,
-            })
-            .into_iter()
-            .map(ProcessedDeploy::empty)
-            .collect()
-        } else {
-            Vec::new()
-        };
+        let (envelopes, admission): (Vec<ProcessedDeploy>, Option<DeployAdmission>) =
+            if self.admits_envelopes(snapshot, &attestation)? {
+                let pool = self.deploy_storage.read_all()?;
+                let in_scope = |sig: &Bytes| snapshot.deploys_in_scope.contains(sig);
+                let selection = select_envelopes(pool, &SelectionContext {
+                    next_block_number,
+                    deploy_lifespan: conf.deploy_lifespan,
+                    now_millis,
+                    shard_id: &conf.shard_name,
+                    min_phlo_price: effective_price(
+                        &**self.price_hook.read(),
+                        conf.min_phlo_price.clone(),
+                    ),
+                    in_scope: &in_scope,
+                    limits: &self.limits,
+                });
+                let lfb_number = snapshot
+                    .dag
+                    .block_number(&snapshot.last_finalized_block)?
+                    .ok_or_else(|| {
+                        CasperError::RuntimeError(
+                            "the snapshot's last finalized block is not in its DAG".to_string(),
+                        )
+                    })?;
+                let admission = DeployAdmission {
+                    cap: if selection.limited {
+                        selection.envelopes.len()
+                    } else {
+                        self.limits.max_envelopes
+                    },
+                    cap_hit: selection.limited,
+                    byte_cap_hit: false,
+                    cap_source: "normal".to_string(),
+                    backpressure: false,
+                    finality_lag: snapshot.max_block_num - lfb_number,
+                };
+                (
+                    selection
+                        .envelopes
+                        .into_iter()
+                        .map(ProcessedDeploy::empty)
+                        .collect(),
+                    Some(admission),
+                )
+            } else {
+                (Vec::new(), None)
+            };
         let envelopes = screen_offers(
             &*self.inclusion,
             &self.deploy_storage,
@@ -844,7 +952,13 @@ impl<R: ExecutionRecord> V6Engine<R> {
             block,
             attestation.root.clone(),
             attestation.root,
-            None,
+            admission,
         ))
+    }
+}
+
+impl<R: ExecutionRecord> ExecutionFacts for V6Engine<R> {
+    fn fact(&self, sig: &[u8], basis: &BlockHash) -> ExecutionFact {
+        self.execution_fact(sig, basis)
     }
 }

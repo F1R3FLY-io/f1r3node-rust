@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use block_storage::rust::dag::block_dag_key_value_storage::{DeployId, KeyValueDagRepresentation};
+use block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
@@ -26,8 +27,9 @@ use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporter;
 
 use super::types::MultiParentCasperImpl;
 use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
+use crate::rust::blocks::ingest::ingest_step::IngestStep;
 use crate::rust::casper::{
-    Casper, CasperShardConf, CasperSnapshot, DeployError, MultiParentCasper,
+    Casper, CasperShardConf, CasperSnapshot, DeployError, IncomingValidation, MultiParentCasper,
 };
 use crate::rust::errors::CasperError;
 use crate::rust::safety::initial_fault;
@@ -62,12 +64,40 @@ impl Casper for MultiParentCasperImpl {
     }
 
     async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
-        super::snapshot::compute_snapshot(self).await
+        let snapshot = super::snapshot::compute_snapshot(self).await?;
+        super::block_admission::record_pending_deploys_view(self, &snapshot);
+        Ok(snapshot)
+    }
+
+    #[tracing::instrument(level = "info", skip(self, block), fields(block_hash = %PrettyPrinter::build_string_bytes(&block.block_hash)))]
+    async fn validate(&self, block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+        let mut context = IngestStep::ValidationSetup
+            .time(|| super::validation_dispatcher::incoming_context(self))?;
+        let verdict = IngestStep::Validation
+            .time_async(super::validation_dispatcher::dispatch_validate(
+                self,
+                block,
+                &mut context,
+            ))
+            .await;
+        Ok(IncomingValidation {
+            dag: context.dag,
+            verdict,
+        })
     }
 
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
         super::block_admission::admit_dag_contains(self, hash)
     }
+
+    fn state_root_recorded(
+        &self,
+        root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError> {
+        self.runtime_manager.root_recorded(root)
+    }
+
+    fn signed_heights(&self) -> Vec<(Validator, i64)> { self.ingest.view().signed_heights() }
 
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
         super::block_admission::admit_get_approved_block(self)
@@ -80,8 +110,9 @@ impl Casper for MultiParentCasperImpl {
     fn deploy(
         &self,
         deploy: Signed<DeployData>,
+        owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError> {
-        super::block_admission::admit_deploy(self, deploy)
+        super::block_admission::admit_deploy(self, deploy, owner)
     }
 
     async fn estimator(
@@ -92,15 +123,6 @@ impl Casper for MultiParentCasperImpl {
     }
 
     fn get_version(&self) -> i64 { self.casper_shard_conf.casper_version }
-
-    #[tracing::instrument(level = "info", skip(self, block, snapshot), fields(block_hash = %PrettyPrinter::build_string_bytes(&block.block_hash)))]
-    async fn validate(
-        &self,
-        block: &BlockMessage,
-        snapshot: &mut CasperSnapshot,
-    ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-        super::validation_dispatcher::dispatch_validate(self, block, snapshot).await
-    }
 
     async fn validate_self_created(
         &self,
@@ -237,5 +259,13 @@ impl MultiParentCasper for MultiParentCasperImpl {
 
     async fn list_pending_deploys(&self) -> Result<Vec<(Signed<DeployData>, bool)>, CasperError> {
         super::block_admission::admit_list_pending_deploys(self).await
+    }
+
+    fn evict_pending_deploy(
+        &self,
+        sig: &[u8],
+        owner: Option<[u8; 32]>,
+    ) -> Result<MempoolEviction, CasperError> {
+        super::block_admission::evict_pending_deploy(self, sig, owner)
     }
 }

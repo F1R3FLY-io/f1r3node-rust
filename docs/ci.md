@@ -135,6 +135,24 @@ The `DA` count can be different from the line totals that `cargo llvm-cov report
 4. Check formatting
 5. Run clippy
 
+### Markdown Link Check
+
+The job checks local links and repository-hosting URLs. It excludes one immutable copy of the prior validation ledger: `docs/cbc-evidence/history/f373d6ce5659b6b342c6e7f3e5993b84d770e0e108c24f58a080ac5cfd745f58-casper-src-rust-validate-rs.md`.
+That copy retains links relative to the original ledger directory. Its bytes and content digest remain unchanged. Current ledgers and other history files still receive link checks.
+
+PR #1009 uses the integration harness pin of `master`, system-integration `54f89b684fb64aa0357e23d266d734782f17cb62`. It descends from merge `e155ed6d22466747a8fa73d3a2e8d0acf84e59bb`, which includes the standalone recreation fix from PR #182.
+The fix replaces stale Docker handles and preserves retired logs and their test ownership.
+
+```yaml cross-reference
+reference:
+  purpose: evidence
+  repository: https://github.com/F1R3FLY-io/system-integration
+  checkout: ../../system-integration
+  revision: 54f89b684fb64aa0357e23d266d734782f17cb62
+  path: integration-tests/test/infra/providers/docker.py
+  url: https://github.com/F1R3FLY-io/system-integration/blob/54f89b684fb64aa0357e23d266d734782f17cb62/integration-tests/test/infra/providers/docker.py
+```
+
 ### Commit Policy
 
 The job verifies commit identities in pull requests. It reads the pull request head SHA, so it has no cache step. A cache step in the same job matches the CodeQL rule `actions/cache-poisoning/poisonable-step`. The step fetches commit objects only.
@@ -312,11 +330,14 @@ A fork head that a maintainer pushes to a branch of this repository is accepted.
 | Build Docker Image (*arch*) | Build |
 | Launch Ephemeral Runners | Setup |
 | Integration Tests (*arch*-*provider*) | Integration test |
+| Integration Tests (*arch*-*provider*, slash) | Integration test |
 | Integration Tests (*arch*-*provider*, ucc) | Integration test |
 | Reclaim Ephemeral Runners | Setup |
 | Smoke Test (Docker Standalone), (Docker Shard), (Local Standalone) | Integration test |
 
-The input `oci_tests` (default `true`) controls Launch Ephemeral Runners. When it is `false`, the integration and UCC tests and Reclaim Ephemeral Runners skip too. The image build and the smoke tests always run.
+The input `oci_tests` (default `true`) controls Launch Ephemeral Runners. When it is `false`, the integration, slash, and UCC tests and Reclaim Ephemeral Runners skip too. The image build and the smoke tests always run.
+
+The slash legs run `test_slash.py` and `test_validator_lifecycle.py` for each architecture and provider. The main integration job deselects these two files. The two files take about 50 minutes in sequence, and the main job ran close to its 90-minute limit on arm64 with them.
 
 ## Old and new check names
 
@@ -353,7 +374,13 @@ When the push run reuses a merge group or pull request result, both Integration 
 
 ## Promotion from dev to master
 
-Run `just promote` to open the promotion pull request. The command runs `.github/scripts/open-promotion-pr.sh`. It creates a temporary `promote/<UTC timestamp>` branch at the `origin/dev` commit and opens the pull request to `master` with your `gh` login.
+Run `just promote` to open the promotion pull request. The command runs `.github/scripts/open-promotion-pr.sh`. It creates a temporary `promote/<UTC timestamp>` branch at the `origin/dev` commit and opens the pull request to `master` with your `gh` login. The pull request has the `ci-heavy` label, so the heavy pipeline runs on it. `just ca-promote` also adds the label.
+
+GitHub applies closing keywords only to pull requests into `master`, so a `Closes #N` line in a pull request into `dev` does not close the issue. The promotion body therefore lists a `Closes #N` line for each issue that a promoted pull request closes in its current description. GitHub closes those issues when the promotion merges. The script ignores fenced code blocks, inline code, HTML comments, and issues in other repositories.
+
+The script recognizes `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, and `resolved`, with an optional colon. As on GitHub, each issue needs its own keyword: `Closes #10, closes #11` closes both issues, but `Closes #10, #11` closes only issue #10. The script finds the promoted pull requests from their `Merge pull request #N` merge commits, which the Mergify `merge` method creates.
+
+Before the merge, remove the line of an issue that must stay open, for example a tracking issue. If the script cannot read the closing issues of a promoted pull request, the body names that pull request. Close its issues by hand after the merge. A `ca-canary` to `ca-release` promotion lists no issues, because `ca-release` is not the default branch.
 
 You can also use the **Promote and Back-merge** workflow:
 
@@ -374,6 +401,16 @@ Do not open a promotion with head `dev`. The repository deletes the head branch 
 ## Back-merge from master to dev
 
 After a `hotfix/` pull request merges into `master`, merge `master` back into `dev`. Run `just backmerge` to open the back-merge pull request. The command runs `.github/scripts/open-backmerge-pr.sh`. It creates a temporary `backmerge/master-<12-character SHA>` branch at the `origin/master` commit. It then opens the pull request to `dev` with your `gh` login. If `dev` already contains `master`, the command does nothing.
+
+The rulesets require an up-to-date head. After the script opens the pull request, it comments `@Mergifyio update` on the URL that `gh pr create` printed. When `dev` has commits that `master` does not have, Mergify merges `dev` into the branch. The required checks thus run on the merged result before the queue. The queue runs them again only if `dev` changes before the merge. The `ca-backmerge` and `ca-sync` commands use the same script and do the same.
+
+The `mergify[bot]` merge commit already has a ratified identity. The promotion app identity does not, so the script does not create the merge commit itself. If the comment fails, the script prints a warning. Post the comment by hand.
+
+By default, Mergify accepts `update` from a sender with write permission, or from the author of a fork pull request. The promotion app has no repository role, and its pull requests do not come from a fork. The `commands_restrictions` rule in `.mergify.yml` therefore also accepts `update` from the promotion app on its own pull requests. The head must be a `backmerge/master-*`, `backmerge/ca-release-*`, or `ca/sync-dev-*` branch. Mergify reads this rule from `master`.
+
+A posted comment does not prove that Mergify did the update. If the pull request stays behind, read the Mergify reply on the pull request.
+
+The `opened` event starts CI on the first head. The Mergify update then starts CI on the new head, and the concurrency group cancels the first run.
 
 You can also run the **Promote and Back-merge** workflow from `master` with **operation** set to `backmerge`. It runs the same script with the promotion app token. The pull request body then names the user who started the workflow and asks a different member of `@F1R3FLY-io/ci-maintainers` to approve.
 

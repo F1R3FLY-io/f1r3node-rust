@@ -214,7 +214,7 @@ Returns the active validator set with stake from the PoS contract at `rho:system
 
 ### `GET /api/epoch`
 
-Returns current epoch info. `epochLength` and `quarantineLength` are from genesis configuration (cached at startup). `currentEpoch` and `blocksUntilNextEpoch` are derived from the block number. No exploratory deploy — available on both validators and readonly nodes.
+Returns current epoch info. `epochLength` and `quarantineLength` come from the PoS contract values adopted at startup. `currentEpoch` and `blocksUntilNextEpoch` are derived from the block number. No exploratory deploy runs per request. The endpoint is available on both validators and readonly nodes.
 
 ```json
 {"currentEpoch": 15, "epochLength": 100, "quarantineLength": 10, "blocksUntilNextEpoch": 3, "lastFinalizedBlockNumber": 1497, "blockHash": "abc..."}
@@ -226,7 +226,7 @@ Current epoch rewards from the PoS contract. Readonly only.
 
 ### `POST /api/estimate-cost`
 
-Estimate phlogiston cost of Rholang code. Takes `{"term": "..."}`, returns `{"cost": 39, ...}`. Readonly only.
+Estimate phlogiston cost of Rholang code. Takes `{"term": "..."}`, returns `{"cost": 39, "charges": 52, ...}`. `cost` is what the deploy is billed; `charges` is what its `phloLimit` must cover. Readonly only.
 
 ### `GET /api/validator/{pubkey}`
 

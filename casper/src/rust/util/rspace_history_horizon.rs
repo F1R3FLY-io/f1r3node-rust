@@ -42,11 +42,39 @@ use std::collections::HashSet;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use shared::rust::store::key_value_store::KvStoreError;
 
 use crate::rust::casper::CasperShardConf;
+use crate::rust::util::bounded_cache::BoundedCache;
+
+pub(crate) type StateRootsCache = BoundedCache<BlockHash, [Blake2b256Hash; 2]>;
+
+fn state_roots(block: &BlockMessage) -> [Blake2b256Hash; 2] {
+    [
+        Blake2b256Hash::from_bytes_prost(&block.body.state.post_state_hash),
+        Blake2b256Hash::from_bytes_prost(&block.body.state.pre_state_hash),
+    ]
+}
+
+fn block_state_roots(
+    block_hash: &BlockHash,
+    cache: Option<&StateRootsCache>,
+    load: impl FnOnce() -> Result<Option<[Blake2b256Hash; 2]>, KvStoreError>,
+) -> Result<Option<[Blake2b256Hash; 2]>, KvStoreError> {
+    if let Some(roots) = cache.and_then(|cache| cache.get(block_hash)) {
+        return Ok(Some((*roots).clone()));
+    }
+    let Some(roots) = load()? else {
+        return Ok(None);
+    };
+    if let Some(cache) = cache {
+        cache.insert(block_hash.clone(), std::sync::Arc::new(roots.clone()));
+    }
+    Ok(Some(roots))
+}
 
 /// Compute the set of rspace roots a joiner needs in its local roots store
 /// before transitioning to Running. Walks every block in the DAG with
@@ -82,6 +110,24 @@ pub fn compute_forward_horizon_roots(
     casper_shard_conf: &CasperShardConf,
     min_block_number: i64,
 ) -> Result<Vec<Blake2b256Hash>, KvStoreError> {
+    compute_forward_horizon_roots_cached(
+        dag,
+        block_store,
+        lfb,
+        casper_shard_conf,
+        min_block_number,
+        None,
+    )
+}
+
+pub(crate) fn compute_forward_horizon_roots_cached(
+    dag: &KeyValueDagRepresentation,
+    block_store: &KeyValueBlockStore,
+    lfb: &BlockMessage,
+    casper_shard_conf: &CasperShardConf,
+    min_block_number: i64,
+    cache: Option<&StateRootsCache>,
+) -> Result<Vec<Blake2b256Hash>, KvStoreError> {
     if casper_shard_conf.max_parent_depth == i32::MAX {
         // Depth check disabled — joiner can validate against any historical
         // block. Fall back to no horizon sync; caller can opt into full
@@ -108,8 +154,16 @@ pub fn compute_forward_horizon_roots(
     for layer in layers.iter().rev() {
         for block_hash in layer {
             visited += 1;
-            let block = match block_store.get(block_hash)? {
-                Some(b) => b,
+            let block_roots = match block_state_roots(block_hash, cache, || {
+                if block_hash == &lfb.block_hash {
+                    Ok(Some(state_roots(lfb)))
+                } else {
+                    block_store
+                        .get(block_hash)
+                        .map(|block| block.as_ref().map(state_roots))
+                }
+            })? {
+                Some(roots) => roots,
                 None => {
                     absent += 1;
                     tracing::warn!(
@@ -121,13 +175,10 @@ pub fn compute_forward_horizon_roots(
                     continue;
                 }
             };
-            let post = Blake2b256Hash::from_bytes_prost(&block.body.state.post_state_hash);
-            if seen.insert(post.clone()) {
-                roots.push(post);
-            }
-            let pre = Blake2b256Hash::from_bytes_prost(&block.body.state.pre_state_hash);
-            if seen.insert(pre.clone()) {
-                roots.push(pre);
+            for root in block_roots {
+                if seen.insert(root.clone()) {
+                    roots.push(root);
+                }
             }
         }
     }
@@ -314,6 +365,9 @@ pub fn compute_gc_retention_roots(
 ///
 /// The `i32::MAX` sentinel disables the depth check, so parents may sit at any
 /// depth and no finite state window is sound; the honest bound is genesis.
+///
+/// Prefer [`state_retention_floor`] for reader-side use: same math, naming
+/// that matches the retention-window vocabulary the API callers see.
 pub fn lfs_min_state_block_number(
     start_block_number: i64,
     max_parent_depth: i32,
@@ -326,9 +380,80 @@ pub fn lfs_min_state_block_number(
     std::cmp::max(0, start_block_number - parent_reach)
 }
 
+/// Canonical rspace-history retention floor every reader consults.
+///
+/// Issue #1157: APIs that read state by root (exploratory_deploy,
+/// get_data_at_par, block reports, state-sync peer serving) must give an
+/// explicit "pruned below height N" answer for a root below the window,
+/// mirroring PR #1097's `BlockPrunedError` for block bodies. "The window"
+/// here is the floor computed by this function.
+///
+/// The formula is identical to [`lfs_min_state_block_number`] — one
+/// implementation, two names — because the retention window a READER
+/// enforces must match the window the SWEEPER uses. The
+/// `enable-history-pruning` sweep calls [`lfs_min_state_block_number`]
+/// with `(LFB_height, max_parent_depth, depth_buffer)`; any reader that
+/// derived a different floor would surface `MissingNode` for roots that
+/// legitimately survived the sweep (or declare "pruned" above the actual
+/// swept range). Two names, one source: callers whose vocabulary is "LFS
+/// state window" keep [`lfs_min_state_block_number`]; callers whose
+/// vocabulary is "retention window" reach for this one.
+///
+/// Determinism: the window is a pure function of the shard-governed
+/// parameters `max_parent_depth` and `mergeable_channels_gc_depth_buffer`
+/// plus a per-block anchor — so two honest validators with the same
+/// `CasperShardConf` and the same anchor derive the same floor. For
+/// readers the anchor is the local LFB (node-local, but identical across
+/// honest nodes once both have finalized it); for validation on an
+/// incoming block the anchor is the block's parent-frontier max (see
+/// `validate::parents`).
+///
+/// The `i32::MAX` sentinel disables the parent-depth check — no finite
+/// window is sound, so the honest floor is genesis.
+pub fn state_retention_floor(
+    anchor_block_number: i64,
+    max_parent_depth: i32,
+    depth_buffer: i32,
+) -> i64 {
+    lfs_min_state_block_number(anchor_block_number, max_parent_depth, depth_buffer)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    #[test]
+    fn cached_block_roots_skip_repeat_body_reads_and_retry_missing_bodies() {
+        let cache = StateRootsCache::new(4);
+        let reads = Cell::new(0);
+        let hash = BlockHash::from_static(b"anchor");
+        let absent = BlockHash::from_static(b"later");
+        let load = |block| {
+            reads.set(reads.get() + 1);
+            Ok(block)
+        };
+        let expected = [Blake2b256Hash::new(b"post"), Blake2b256Hash::new(b"pre")];
+
+        assert_eq!(
+            block_state_roots(&hash, Some(&cache), || load(Some(expected.clone()))).unwrap(),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            block_state_roots(&hash, Some(&cache), || load(None)).unwrap(),
+            Some(expected.clone())
+        );
+        assert_eq!(reads.get(), 1);
+        assert!(block_state_roots(&absent, Some(&cache), || load(None))
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            block_state_roots(&absent, Some(&cache), || load(Some(expected.clone()))).unwrap(),
+            Some(expected)
+        );
+        assert_eq!(reads.get(), 3);
+    }
 
     /// The seed only helps if the blocks it names are downloaded, and one block
     /// deeper than that: resolving the frontier reads each band block's own MAIN
@@ -414,6 +539,32 @@ mod tests {
     fn min_block_number_with_the_depth_check_disabled_reaches_genesis() {
         assert_eq!(lfs_min_block_number(200, 50, i32::MAX, 10), 0);
         assert_eq!(lfs_min_block_number(200, 50, i32::MAX, 0), 0);
+    }
+
+    /// Issue #1157: the retention window a reader enforces must be the same
+    /// window the sweeper uses. One implementation; the two names are
+    /// vocabulary-only.
+    #[test]
+    fn state_retention_floor_agrees_with_lfs_min_state_block_number() {
+        // Representative shard geometries.
+        for &(anchor, depth, buffer) in &[
+            (109_i64, 15_i32, 10_i32),
+            (200, 100, 10),
+            (300, 200, 0),
+            (10, 100, 10),       // genesis clamp
+            (200, i32::MAX, 10), // sentinel: no finite window
+            (0, 15, 10),         // genesis anchor
+        ] {
+            assert_eq!(
+                state_retention_floor(anchor, depth, buffer),
+                lfs_min_state_block_number(anchor, depth, buffer),
+                "state_retention_floor must equal lfs_min_state_block_number at \
+                 ({}, {}, {})",
+                anchor,
+                depth,
+                buffer
+            );
+        }
     }
 }
 

@@ -2,10 +2,10 @@ use std::collections::HashSet;
 
 use axum::body::{Body, Bytes};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
-use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::extract::{DefaultBodyLimit, FromRequest, Path, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, MethodRouter};
 use axum::Router;
 use futures::{SinkExt, StreamExt, TryStreamExt};
 use metrics_exporter_prometheus::PrometheusHandle;
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 use tokio_tungstenite::tungstenite;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::engine::EngineHandle;
 use crate::error::IntakeError;
@@ -43,14 +44,42 @@ pub struct HttpState {
     pub metrics: PrometheusHandle,
 }
 
-pub fn router(state: HttpState) -> Router {
+pub fn router(state: HttpState) -> Router { router_with_cors(state, None) }
+
+fn browser_route(
+    route: MethodRouter<HttpState>,
+    method: Method,
+    origin: Option<&HeaderValue>,
+) -> MethodRouter<HttpState> {
+    let Some(origin) = origin else { return route };
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list([origin.clone()]))
+        .allow_methods([method])
+        .allow_headers([header::CONTENT_TYPE])
+        .expose_headers([header::RETRY_AFTER]);
+    route
+        .layer::<_, std::convert::Infallible>(axum::middleware::map_response(
+            |mut response: Response| async move {
+                let headers = response.headers_mut();
+                headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
+                headers.remove(header::ACCESS_CONTROL_ALLOW_CREDENTIALS);
+                headers.remove(header::ACCESS_CONTROL_EXPOSE_HEADERS);
+                response
+            },
+        ))
+        .layer(cors)
+}
+
+pub fn router_with_cors(state: HttpState, origin: Option<HeaderValue>) -> Router {
+    let submit = browser_route(post(deploy_handler), Method::POST, origin.as_ref());
     Router::new()
-        .route("/api/deploy", post(deploy_handler))
-        .route("/api/v1/deploy", post(deploy_handler))
+        .route("/api/deploy", submit.clone())
+        .route("/api/v1/deploy", submit)
         .route(
             "/api/deploy-finalization-status/{deploy_sig_hex}",
-            get(deploy_status_handler),
+            browser_route(get(deploy_status_handler), Method::GET, origin.as_ref()),
         )
+        .route("/api/deploy-finalization-status", post(reconcile_handler))
         .route("/ws/deploys", get(watch_handler))
         .route("/ws/events", get(events_proxy_handler))
         .route("/queue/status", get(queue_status_handler))
@@ -90,7 +119,11 @@ fn intake_error_response(error: IntakeError) -> Response {
 
 /// Takes a deploy in the node's `/api/deploy` shape and answers as the node
 /// would: the deploy id on success, the node's error envelope otherwise.
-async fn deploy_handler(State(state): State<HttpState>, body: Bytes) -> Response {
+async fn deploy_handler(
+    State(state): State<HttpState>,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    body: Bytes,
+) -> Response {
     let request: DeployRequest = match serde_json::from_slice(&body) {
         Ok(request) => request,
         Err(e) => {
@@ -106,7 +139,11 @@ async fn deploy_handler(State(state): State<HttpState>, body: Bytes) -> Response
         Ok(deploy) => deploy,
         Err(e) => return intake_error_response(IntakeError::IllegalArgument(e.to_string())),
     };
-    match state.engine.intake(deploy).await {
+    match state
+        .engine
+        .intake(deploy, peer.map(|peer| peer.0 .0.ip()))
+        .await
+    {
         Ok(sig) => Json(format!("Success!\nDeployId is: {}", hex::encode(sig))).into_response(),
         Err(e) => intake_error_response(e),
     }
@@ -115,6 +152,8 @@ async fn deploy_handler(State(state): State<HttpState>, body: Bytes) -> Response
 /// The node's deploy-status body, plus the queue's own state and detail.
 #[derive(Debug, Serialize)]
 struct QueueDeployStatus {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phlo_refused_at_ms: Option<i64>,
     state: &'static str,
     rejection_count: u32,
     latest_block_hash: Option<String>,
@@ -125,6 +164,7 @@ struct QueueDeployStatus {
 impl From<DeployView> for QueueDeployStatus {
     fn from(view: DeployView) -> Self {
         Self {
+            phlo_refused_at_ms: view.phlo_refused_at_ms,
             state: view.state.status_label(),
             rejection_count: view.rejection_count,
             latest_block_hash: view.latest_block_hash.map(hex::encode),
@@ -147,6 +187,32 @@ async fn deploy_status_handler(
             None,
         );
     };
+    status_or_proxy(&state, sig, request).await
+}
+
+async fn reconcile_handler(State(state): State<HttpState>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let bytes = match Bytes::from_request(Request::from_parts(parts.clone(), body), &()).await {
+        Ok(bytes) => bytes,
+        Err(e) => return error_response(e.status(), "invalid_request_body", e.body_text(), None),
+    };
+    let copy = Request::from_parts(parts.clone(), Body::from(bytes.clone()));
+    let deploy = match Json::<DeployRequest>::from_request(copy, &()).await {
+        Ok(Json(request)) => match request.to_signed() {
+            Ok(deploy) => deploy,
+            Err(e) => return intake_error_response(IntakeError::IllegalArgument(e.to_string())),
+        },
+        Err(e) => return error_response(e.status(), "invalid_request_body", e.body_text(), None),
+    };
+    status_or_proxy(
+        &state,
+        deploy.sig.to_vec(),
+        Request::from_parts(parts, Body::from(bytes)),
+    )
+    .await
+}
+
+async fn status_or_proxy(state: &HttpState, sig: Sig, request: Request) -> Response {
     match state.engine.status(sig).await {
         Ok(Some(view)) => Json(QueueDeployStatus::from(view)).into_response(),
         Ok(None) => proxy(&state.node, request).await,
@@ -221,11 +287,15 @@ async fn watch(mut socket: WebSocket, engine: EngineHandle, sigs: Vec<Sig>) {
     while !open.is_empty() {
         match updates.recv().await {
             Ok(transition) if open.contains(&transition.sig) => {
-                if transition.view.state.is_terminal() {
+                if transition
+                    .view
+                    .as_ref()
+                    .is_none_or(|view| view.state.is_terminal())
+                {
                     open.remove(&transition.sig);
                 }
                 if socket
-                    .send(transition_message(&transition.sig, Some(transition.view)))
+                    .send(transition_message(&transition.sig, transition.view))
                     .await
                     .is_err()
                 {
@@ -404,6 +474,7 @@ mod tests {
     #[test]
     fn queue_status_speaks_the_node_vocabulary() {
         let status = QueueDeployStatus::from(DeployView {
+            phlo_refused_at_ms: None,
             state: crate::record::QueueState::Rejected,
             rejection_count: 0,
             latest_block_hash: None,

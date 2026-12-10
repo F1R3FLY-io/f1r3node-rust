@@ -17,6 +17,7 @@ pub const GET_BLOCK_API_METRICS_SOURCE: &str = "f1r3fly.block-api.get-block";
 pub const REPORTING_RUNTIME_METRICS_SOURCE: &str = "f1r3fly.rholang.reportingRuntime";
 
 // Casper counter metrics
+pub const SNAPSHOT_RETIRED_PARENT_SKIPPED_METRIC: &str = "snapshot.retired_parent.skipped";
 pub const BLOCK_HASH_RECEIVED_METRIC: &str = "block.hash.received";
 pub const BLOCK_REQUEST_RECEIVED_METRIC: &str = "block.request.received";
 pub const BLOCK_REQUESTS_TOTAL_METRIC: &str = "block.requests.total";
@@ -32,6 +33,7 @@ pub const BLOCK_INGEST_EVICTIONS_METRIC: &str = "block.ingest.evictions";
 pub const BLOCK_INGEST_DROPPED_METRIC: &str = "block.ingest.dropped";
 pub const BLOCK_INGEST_NEEDS_DROPPED_METRIC: &str = "block.ingest.needs.dropped";
 pub const BLOCK_INGEST_PRUNED_RESPONSES_METRIC: &str = "block.ingest.pruned-responses";
+pub const BLOCK_INGEST_LOCAL_BODY_MISSING_METRIC: &str = "block.ingest.local-body-missing";
 pub const BLOCK_INGEST_BELOW_HORIZON_METRIC: &str = "block.ingest.below-horizon";
 pub const BLOCK_INGEST_INSERTS_PENDING_METRIC: &str = "block.ingest.inserts-pending";
 pub const BLOCK_INGEST_LANE_DROPS_METRIC: &str = "block.ingest.lane-drops";
@@ -58,6 +60,10 @@ pub const PROPOSER_QUEUE_DEPTH_METRIC: &str = "proposer.queue.depth";
 pub const HEARTBEAT_CHECKS_METRIC: &str = "heartbeat.checks";
 // Counter: proposals that a heartbeat check triggered.
 pub const HEARTBEAT_PROPOSALS_METRIC: &str = "heartbeat.proposals";
+// Counter: heartbeat wakes from a new deploy when no propose function reacts to it.
+pub const HEARTBEAT_DEPLOY_WAKE_METRIC: &str = "heartbeat.deploy-wake";
+// Counter: heartbeat checks run when a timer shortened to the end of the self-propose cooldown fires.
+pub const HEARTBEAT_COOLDOWN_RECHECK_METRIC: &str = "heartbeat.cooldown-recheck";
 pub const PROPOSER_QUEUE_REJECTED_TOTAL_METRIC: &str = "proposer.queue.rejected.total";
 pub const INIT_BLOCK_MESSAGE_QUEUE_PENDING_METRIC: &str = "init.block-message.queue.pending";
 pub const INIT_TUPLE_SPACE_QUEUE_PENDING_METRIC: &str = "init.tuple-space.queue.pending";
@@ -472,6 +478,7 @@ pub const COMMIT_LFB_REFUSALS_METRIC: &str = "finalizer.commit.refusals";
 pub const COMMIT_LFB_ALIN_VIOLATIONS_METRIC: &str = "finalizer.commit.alin-violations";
 pub const V6_VOID_BLOCKS_METRIC: &str = "v6.void-blocks";
 pub const V6_LINEARIZER_ALIN_HOLDS_METRIC: &str = "v6.linearizer.alin-holds";
+pub const V6_LINEARIZER_ADVANCE_TIME_METRIC: &str = "v6.linearizer.advance.time";
 pub const FINALIZATION_EVENTS_REPLAYED_METRIC: &str = "finalizer.events.replayed";
 // Counter: cycles that ended with a trigger pending, so another cycle follows.
 pub const FINALIZER_RUN_RERUNS_METRIC: &str = "finalizer.run.reruns";
@@ -537,3 +544,12 @@ pub const DEPLOY_LIFECYCLE_RELEASE_FAILURES_METRIC: &str = "deploy-lifecycle.rel
 pub const DEPLOY_LIFECYCLE_SETTLE_ROW_FAILURES_METRIC: &str =
     "deploy-lifecycle.settle.row-failures";
 pub const DEPLOY_ADMISSION_REFUSED_METRIC: &str = "deploy-admission.refused";
+
+pub fn register_zero_series() {
+    for name in [
+        V6_LINEARIZER_ALIN_HOLDS_METRIC,
+        COMMIT_LFB_ALIN_VIOLATIONS_METRIC,
+    ] {
+        metrics::counter!(name, "source" => CASPER_METRICS_SOURCE).increment(0);
+    }
+}

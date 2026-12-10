@@ -9,7 +9,7 @@ F1r3fly uses **CBC Casper** (Correct-by-Construction Casper), a proof-of-stake c
 **Properties:**
 - **Multi-parent DAG** — each block can reference multiple parents (one per validator). Forks are merged, not discarded.
 - **Mathematical finality** — blocks are finalized when the clique oracle proves >2/3 of stake agrees and will never disagree. Deterministic, not probabilistic.
-- **Concurrent execution** — RSpace tuple space enables parallel deploy processing within blocks.
+- **Execution concurrency** — Rholang branches can run concurrently within one execution attempt. The current play and replay paths evaluate separate user deploys sequentially.
 
 **Pipeline:**
 1. Deploy arrives → pool
@@ -37,6 +37,8 @@ F1r3fly uses **CBC Casper** (Correct-by-Construction Casper), a proof-of-stake c
 ---
 
 ## Contents
+
+See [Execution and Resource Authorization](./execution-and-resource-authorization.md) for completion boundaries, validator workloads, concurrency levels, and PR #216 accounting conditions.
 
 - [1. Node Startup & Genesis](#1-node-startup--genesis)
 - [2. Block Proposal](#2-block-proposal)
@@ -77,10 +79,13 @@ GenesisValidator ───────┘
 Genesis creates the first block containing:
 - Initial validator bonds (from `bonds.txt`)
 - Initial wallet balances (from `wallets.txt`)
-- Shard configuration (fault tolerance threshold, synchrony constraint threshold — **locked in forever**)
+- Shard parameters in the proof-of-stake contract (section 10 lists them)
+- The protocol version (`protocol-version`). On the ca-* branches, a new genesis uses protocol 7 by default. Section 10 lists the versions.
 - System contracts (PoS, vault, registry)
 
-**Why this matters**: The synchrony constraint threshold and fault tolerance threshold are on-chain parameters written into the genesis block's state. Changing them requires a new genesis (new network).
+**Why this matters**: These shard parameters are on-chain values. Every node adopts them at startup, whatever its local configuration says. No method changes them on a running shard, so a change requires a new genesis (new network).
+
+The synchrony constraint threshold is not one of them. It is a node-local proposer setting. The [shard parameter governance design](../designs/shard-parameter-governance.md) proposes a change path without a new genesis.
 
 ### Key Design Point
 
@@ -141,6 +146,14 @@ Before building a block, the proposer verifies:
 **Why deterministic ordering?** All validators must select identical deploys for identical parent sets, or state hashes diverge and blocks get rejected.
 
 ### Step 4: Execute Deploys
+
+The current play path awaits each user deploy before it starts the next deploy. Parallel Rholang branches can overlap within that execution attempt.
+
+Evaluation completion can leave unmatched receives in RSpace. It does not establish application completion or finalization.
+
+The proposal budget can defer unexecuted deploys after an executed prefix. Replay checks the sequence that the block carries.
+
+See the [completion boundaries](./execution-and-resource-authorization.md#completion-boundaries) and [concurrency levels](./execution-and-resource-authorization.md#concurrency-levels).
 
 For each selected deploy:
 1. Execute Rholang via `RhoRuntime` (play runtime)
@@ -355,6 +368,19 @@ Finalization determines when a block is **mathematically irreversible**. Once fi
 ### Trigger
 
 Finalization runs asynchronously after each valid block is added to the DAG. Every cycle runs on the casper instance's one finalizer task, one cycle at a time, so the LFB has one writer; reading the LFB never advances it. After every cycle, the same task writes the deploy verdicts the floor of the persisted LFB decides and releases the pool copy of every deploy with a verdict. The floor, not the LFB, is the verdict basis: two blocks at one height can both be finalized, and the merge above them can reject the deploys of the one it does not base on, so only the floor's state is settled. Snapshot creation does not wait for a cycle.
+
+#### Settlement without a new block
+
+The finalizer must write every deploy verdict that the current basis and available facts decide, even when the shard produces no new blocks. The same finalizer task must also run settlement when any of these conditions occurs.
+
+- At startup, when the node has loaded the persisted state for its adopted last finalized block (LFB).
+- When missing basis data becomes available.
+- When the protocol 7 executor persists facts that can decide a verdict at the current basis.
+- After a retryable failure to settle verdicts or release settled deploys from the pool. The finalizer must schedule its own retry with backoff.
+
+Settlement uses the floor of the current persisted LFB. It leaves an undecided deploy `Pending` until the rules for a terminal verdict are met. A retry preserves any verdict already written and releases any remaining pool copy.
+
+The current runtime runs settlement at the end of each finalization cycle, including cycles that leave the LFB at the same height. The independent settlement triggers and retries above are pending implementation.
 
 ### Algorithm (`floor.rs::floor_of_view` + `finalization_runner.rs`)
 
@@ -574,11 +600,31 @@ All consensus parameters are defined in HOCON configuration files:
 Operator config files are minimal overrides — HOCON's fallback semantics merge them on top of the built-in defaults automatically.
 
 **Genesis-locked parameters** (cannot change after network creation):
-- `fault-tolerance-threshold` and `synchrony-constraint-threshold` — written into the genesis block's on-chain state
-- `max-parent-depth`, `deploy-lifespan`, `min-phlo-price`, `genesis-block-data.epoch-length`, `max-phlo-limit` — baked into the PoS contract and exposed via its `getConsensusParameters` getter. Validity rules (parent spread, expiry, repeat-deploy, phlo floor, epoch judgements, phlo cap) fork on these, so every node reads them back at casper construction and adopts the on-chain values unconditionally over local configuration; a chain whose values are absent or out of range fails startup rather than falling back. Immutable until an on-chain parameter-upgrade mechanism exists.
+- `fault-tolerance-threshold` — written into the proof-of-stake contract as an integer in parts per million and exposed via its `getFaultToleranceThresholdPpm` getter. Every node adopts the on-chain value at casper construction.
+- `max-parent-depth`, `deploy-lifespan`, `min-phlo-price`, `epoch-length`, `max-phlo-limit` — baked into the PoS contract and exposed via its `getConsensusParameters` getter. Validity rules fork on these: parent spread, expiry, repeat-deploy, phlo floor, phlo cap, and the slash authorization and neglect epochs. Every node reads them back at casper construction and always adopts the on-chain values. If a value is absent or out of range, startup fails. No method changes them on a running shard.
 - `native-token-name`, `native-token-symbol`, `native-token-decimals` — baked into the `TokenMetadata` Rholang contract at `rho:system:tokenMetadata` with nonce `i64::MAX`, making them immutable via the registry's `insertSigned` protocol
 
+- `quarantine-length` — enforced by the PoS contract and returned as the sixth field of `getConsensusParameters`. Every node adopts it at Casper construction and reports it through `/api/epoch`. The standalone `getQuarantineLength` getter remains available.
+- `bond-minimum`, `bond-maximum`, `number-of-active-validators` — macro parameters of the PoS contract. The contract enforces them in state.
+
 Changing any of these requires a new genesis (new network).
+The six-field `getConsensusParameters` contract also requires regenerated genesis.
+A genesis contract that returns the earlier five-field tuple is incompatible with this decoder and fails startup.
+
+**Protocol versions.** The genesis block records the protocol version of the shard. The ceremony master writes the configured `protocol-version`, and each approver compares it with its own value. Every node then compares the version of each received block with the version of the approved block. Ledger entry [D-01](./design/decision-ledger/01-protocol-version-authority.md) states these rules. A new protocol version activates only through a fresh genesis.
+
+| Version | Meaning | Activation | Status |
+|---|---|---|---|
+| 7 | Cost-accounted protocol: order then execute, the shard resource policy, and the D-04, D-08, and D-10 positions | Fresh genesis after FIP approval | Ratified 2026-09-16 ([D-01](./design/decision-ledger/01-protocol-version-authority.md)). FIP approval pending: on the ca-* branches, the activation row `PROTOCOL_V7_ACTIVATION` is `Testing`, and each protocol 7 genesis makes a test shard. Before 2026-11-20, `ca-canary` named this protocol 6 (`PROTOCOL_V6`) |
+| 1 | The protocol before cost accounting | Existing shards. The `dev` to `master` train tests it | Supported |
+
+The **accounting authority version** is 8. It versions the node accounting module, not the Casper protocol. The constant `ACCOUNTING_AUTHORITY_VERSION` holds it, and the status API reports it as `accountingAuthorityVersion` beside the protocol version of the shard (`casperProtocolVersion`). The two numbers change independently.
+
+**Node-local settings that validity reads.** Two settings are local but change block validity, so every validator must set the same value:
+- `max-number-of-parents` — `Validate::parents` returns `InvalidParents` for a block with more parents.
+- The standalone run mode — it sets `disable_validator_progress_check`, which skips the progress check.
+
+The `synchrony-constraint-threshold`, the synchrony recovery settings, and the `height-constraint-threshold` are proposer gates. They are node-local, and validators can use different values. The [shard parameter governance design](../designs/shard-parameter-governance.md) section 5 classifies every validation-critical setting and proposes how a running shard changes a governed value.
 
 **Native token metadata** is exposed via `/api/status` (`nativeTokenName`, `nativeTokenSymbol`, `nativeTokenDecimals`) and queryable on-chain by any Rholang contract. Joiners verify their config matches the on-chain values at startup; a mismatch causes the node to exit with a structured error event (`native_token_metadata_mismatch`).
 

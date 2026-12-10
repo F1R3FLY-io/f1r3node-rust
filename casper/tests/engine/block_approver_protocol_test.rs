@@ -5,6 +5,7 @@ use std::error::Error;
 use std::sync::Arc;
 
 use casper::rust::engine::block_approver_protocol::BlockApproverProtocol;
+use casper::rust::v6::resource_policy::PROTOCOL_V7;
 use crypto::rust::public_key::PublicKey;
 use models::rust::block_implicits::get_random_block;
 use models::rust::casper::protocol::casper_message::{
@@ -38,7 +39,14 @@ impl TestContext {
     }
 
     async fn create_protocol() -> Result<Self, Box<dyn Error>> {
-        let params = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+        Self::create_protocol_at(None).await
+    }
+
+    async fn create_protocol_at(version: Option<i64>) -> Result<Self, Box<dyn Error>> {
+        let mut params = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+        if let Some(version) = version {
+            params.2.version = version;
+        }
         let genesis_params = params.2.clone();
 
         let mut genesis_builder = GenesisBuilder::new();
@@ -90,6 +98,7 @@ impl TestContext {
             // protocol with matching values on both sides.
             Vec::new(),
             None,
+            genesis_params.version,
             node.tle.clone(),
             Arc::new(node.rp_conf.clone()),
         )?;
@@ -224,10 +233,54 @@ async fn block_approver_protocol_should_successfully_validate_correct_candidate(
         ctx.protocol.native_token_decimals,
         &ctx.protocol.fs_bundle,
         ctx.protocol.consensus_fs_snapshot_cadence,
+        ctx.protocol.protocol_version,
     )
     .await;
 
     assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn fresh_node_replays_genesis_before_its_pre_state_root_is_stored() {
+    use casper::rust::genesis::genesis::Genesis;
+    use casper::rust::util::rholang::runtime_manager::RuntimeManager;
+    use rholang::rust::interpreter::external_services::ExternalServices;
+    use rholang::rust::interpreter::system_processes::BlockData;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+    use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
+
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, None),
+        ))
+        .await
+        .expect("genesis");
+    let block = &genesis.genesis_block;
+    let mut store_manager = InMemoryStoreManager::new();
+    let stores = store_manager.r_space_stores().await.expect("rspace stores");
+    let mergeable_store = RuntimeManager::mergeable_store(&mut store_manager)
+        .await
+        .expect("mergeable store");
+    let (runtime_manager, _) = RuntimeManager::create_with_history(
+        stores,
+        mergeable_store,
+        Genesis::default_mergeable_tags_arc(),
+        ExternalServices::noop(),
+    );
+
+    let actual = runtime_manager
+        .replay_compute_state(
+            &RuntimeManager::empty_state_hash_fixed(),
+            block.body.deploys.clone(),
+            Vec::new(),
+            &BlockData::from_block(block),
+            None,
+            true,
+        )
+        .await
+        .expect("a fresh node replays genesis");
+
+    assert_eq!(actual, block.body.state.post_state_hash);
 }
 
 #[tokio::test]
@@ -265,6 +318,7 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_bonds() 
         ctx.protocol.native_token_decimals,
         &ctx.protocol.fs_bundle,
         ctx.protocol.consensus_fs_snapshot_cadence,
+        ctx.protocol.protocol_version,
     )
     .await;
 
@@ -306,6 +360,7 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_vaults()
         ctx.protocol.native_token_decimals,
         &ctx.protocol.fs_bundle,
         ctx.protocol.consensus_fs_snapshot_cadence,
+        ctx.protocol.protocol_version,
     )
     .await;
 
@@ -351,6 +406,7 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_blessed_
         ctx.protocol.native_token_decimals,
         &ctx.protocol.fs_bundle,
         ctx.protocol.consensus_fs_snapshot_cadence,
+        ctx.protocol.protocol_version,
     )
     .await;
 
@@ -389,6 +445,7 @@ async fn block_approver_protocol_should_reject_candidate_with_a_different_phlo_c
         ctx.protocol.native_token_decimals,
         &ctx.protocol.fs_bundle,
         ctx.protocol.consensus_fs_snapshot_cadence,
+        ctx.protocol.protocol_version,
     )
     .await;
 
@@ -468,6 +525,7 @@ async fn block_approver_protocol_rejects_candidate_when_local_fs_bundle_mismatch
         ctx.protocol.native_token_decimals,
         &local_bundle,
         None,
+        ctx.protocol.protocol_version,
     )
     .await;
 
@@ -492,4 +550,70 @@ async fn block_approver_protocol_rejects_candidate_when_local_fs_bundle_mismatch
              `&[]` posture"
         ),
     }
+}
+
+async fn validate_at(ctx: &TestContext, protocol_version: i64) -> Result<(), String> {
+    let unapproved = TestContext::create_unapproved(ctx.required_sigs, &ctx.node.genesis);
+    BlockApproverProtocol::<TransportLayerTestImpl>::validate_candidate(
+        &ctx.node.runtime_manager,
+        &unapproved.candidate,
+        ctx.protocol.required_sigs,
+        ctx.protocol.deploy_timestamp,
+        &ctx.protocol.vaults,
+        &ctx.protocol.bonds_bytes,
+        ctx.protocol.minimum_bond.clone(),
+        ctx.protocol.maximum_bond.clone(),
+        ctx.protocol.epoch_length,
+        ctx.protocol.quarantine_length,
+        ctx.protocol.number_of_active_validators,
+        ctx.protocol.fault_tolerance_threshold_ppm,
+        ctx.protocol.max_parent_depth,
+        ctx.protocol.deploy_lifespan,
+        ctx.protocol.min_phlo_price.clone(),
+        ctx.protocol.max_phlo_limit,
+        SHARD_ID,
+        &ctx.protocol.pos_multi_sig_public_keys,
+        ctx.protocol.pos_multi_sig_quorum,
+        &ctx.protocol.native_token_name,
+        &ctx.protocol.native_token_symbol,
+        ctx.protocol.native_token_decimals,
+        &ctx.protocol.fs_bundle,
+        ctx.protocol.consensus_fs_snapshot_cadence,
+        protocol_version,
+    )
+    .await
+}
+
+#[tokio::test]
+#[serial]
+async fn a_protocol_7_validator_approves_a_protocol_7_genesis_candidate() {
+    let ctx = TestContext::create_protocol_at(Some(PROTOCOL_V7))
+        .await
+        .unwrap();
+    assert_eq!(ctx.protocol.protocol_version, PROTOCOL_V7);
+    assert_eq!(validate_at(&ctx, PROTOCOL_V7).await, Ok(()));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_protocol_1_validator_rejects_a_protocol_7_genesis_candidate() {
+    let ctx = TestContext::create_protocol_at(Some(PROTOCOL_V7))
+        .await
+        .unwrap();
+    let err = validate_at(&ctx, 1).await.unwrap_err();
+    assert_eq!(
+        err,
+        format!("Candidate protocol version mismatch: expected 1, got {PROTOCOL_V7}")
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_protocol_7_validator_rejects_a_protocol_1_genesis_candidate() {
+    let ctx = TestContext::create_protocol().await.unwrap();
+    let err = validate_at(&ctx, PROTOCOL_V7).await.unwrap_err();
+    assert_eq!(
+        err,
+        format!("Candidate protocol version mismatch: expected {PROTOCOL_V7}, got 1")
+    );
 }

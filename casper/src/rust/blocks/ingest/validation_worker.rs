@@ -1,7 +1,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use block_storage::rust::dag::block_dag_key_value_storage::{BlockDagKeyValueStorage, InsertMode};
+use block_storage::rust::dag::block_dag_key_value_storage::{
+    BlockDagKeyValueStorage, InsertMode, KeyValueDagRepresentation,
+};
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use comm::rust::rp::connect::ConnectionsCell;
 use comm::rust::rp::rp_conf::RPConf;
@@ -16,9 +18,8 @@ use shared::rust::store::key_value_store::MissingBlockContext;
 use tokio::sync::{mpsc, Semaphore};
 
 use super::ingest_state::WorkOutcome;
-use super::ingest_step::IngestStep;
 use crate::rust::block_status::{BlockError, InvalidBlock};
-use crate::rust::casper::Casper;
+use crate::rust::casper::{Casper, IncomingValidation};
 use crate::rust::errors::CasperError;
 // The block processor's source label is part of the exported names that the
 // monitoring rules read.
@@ -51,10 +52,13 @@ pub const ANNOUNCE_MAX_IN_FLIGHT: usize = 128;
 /// GC has made, so the exemption tracks reality rather than birth
 /// circumstance. A truly genesis-rooted node that has never GC'd stays at
 /// zero and records the deferral as `InvalidTransaction` — a missing block
-/// there is local corruption, not sync.
+/// there is local corruption, not sync. History pruning cuts state history
+/// independently of the anchor, so a state root this node recorded and later
+/// pruned (`state_pruned_here`) defers at any anchor.
 pub(crate) fn guard_deferral(
     status: ValidBlockProcessing,
     effective_anchor_number: i64,
+    state_pruned_here: bool,
 ) -> ValidBlockProcessing {
     match status {
         Either::Left(BlockError::Undecidable(hash)) if effective_anchor_number == 0 => {
@@ -63,7 +67,9 @@ pub(crate) fn guard_deferral(
                 MissingBlockContext::new("genesis-rooted node refuses deferral"),
             )))
         }
-        Either::Left(BlockError::AwaitingState(root)) if effective_anchor_number == 0 => {
+        Either::Left(BlockError::AwaitingState(root))
+            if effective_anchor_number == 0 && !state_pruned_here =>
+        {
             Either::Left(BlockError::BlockException(CasperError::Other(format!(
                 "state root {} missing on a genesis-rooted node — local corruption, not sync",
                 root
@@ -176,6 +182,30 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
 
     pub fn block_store(&self) -> &KeyValueBlockStore { &self.block_store }
 
+    /// Classify an `Undecidable(missing)` result from validation. The DAG
+    /// metadata is retained past body pruning (and after an LFS restore the
+    /// metadata exists for blocks whose bodies were never fetched), so a
+    /// validation walk that needs the body — the `deploy_seed_reuse` walk
+    /// and the `merge_name_seeds` walk in `interpreter_util` — surfaces as
+    /// `BlockNotHeld` → `Undecidable`. Pre-#1176 that routed through
+    /// `is_satisfied`'s metadata-level check and looped against the same
+    /// absent body until quarantine; `AwaitingPrunedBody` surfaces the
+    /// locally pruned case so `ingest_state` cascade-evicts dependents and
+    /// records a local below-horizon floor.
+    ///
+    /// A storage error during either read is conservatively treated as "do
+    /// not know": the normal `AwaitingBlock` path keeps the block held so
+    /// the condition is not falsely upgraded to a cascade.
+    fn classify_undecidable(&self, missing: BlockHash) -> WorkOutcome {
+        let dag_retains = self.dag.contains(&missing).unwrap_or(false);
+        let body_absent = !self.block_store.contains_key(&missing).unwrap_or(true);
+        if dag_retains && body_absent {
+            WorkOutcome::AwaitingPrunedBody(missing)
+        } else {
+            WorkOutcome::AwaitingBlock(missing)
+        }
+    }
+
     /// Validate `block` and carry out the verdict's effects.
     pub async fn validate(
         &self,
@@ -205,34 +235,19 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
         metrics::histogram!(BLOCK_SIZE_METRIC, "source" => BLOCK_PROCESSOR_METRICS_SOURCE)
             .record(block.to_proto().encoded_len() as f64);
         let effective_anchor_number = casper.effective_anchor_number();
-        let mut snapshot = match IngestStep::ValidationSetup
-            .time_async(casper.get_snapshot())
-            .await
-        {
-            Ok(snapshot) => snapshot,
-            Err(CasperError::BlockNotHeld(missing, site)) => {
-                let guarded = guard_deferral(
-                    Either::Left(BlockError::Undecidable(missing.clone())),
-                    effective_anchor_number,
-                );
-                if !matches!(guarded, Either::Left(BlockError::Undecidable(_))) {
-                    return Err(CasperError::BlockNotHeld(missing, site));
-                }
-                tracing::warn!(
-                    "Snapshot for block {} needs {}, which this node does not hold. Walk: {}",
-                    PrettyPrinter::build_string_bytes(&block.block_hash),
-                    PrettyPrinter::build_string_bytes(&missing),
-                    site.accessor()
-                );
-                return Ok((guarded, WorkOutcome::AwaitingBlock(missing)));
+        let IncomingValidation { dag, verdict } = casper.validate(block).await?;
+        let status = match verdict {
+            Ok(status) => status,
+            Err(error) if error.is_availability() => {
+                Either::Left(BlockError::from_validation_error(error))
             }
             Err(error) => return Err(error),
         };
-
-        let status = IngestStep::Validation
-            .time_async(casper.validate(block, &mut snapshot))
-            .await?;
-        let status = match guard_deferral(status, effective_anchor_number) {
+        let state_pruned_here = match &status {
+            Either::Left(BlockError::AwaitingState(root)) => casper.state_root_recorded(root)?,
+            _ => false,
+        };
+        let status = match guard_deferral(status, effective_anchor_number, state_pruned_here) {
             // A storage failure says nothing about the block: it is retried,
             // never recorded as a verdict.
             Either::Left(BlockError::BlockException(CasperError::KvStoreError(error))) => {
@@ -257,7 +272,7 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
                     PrettyPrinter::build_string_bytes(&block.block_hash),
                     PrettyPrinter::build_string_bytes(missing)
                 );
-                WorkOutcome::AwaitingBlock(missing.clone())
+                self.classify_undecidable(missing.clone())
             }
             Either::Left(BlockError::AwaitingState(root)) => {
                 tracing::warn!(
@@ -269,7 +284,7 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
                 WorkOutcome::AwaitingState(root.clone())
             }
             Either::Left(BlockError::Invalid(invalid)) => {
-                self.judge_invalid(casper.as_ref(), block, invalid, &snapshot)?
+                self.judge_invalid(casper.as_ref(), block, invalid, &dag)?
             }
             // A block that raised an exception is recorded as an invalid
             // transaction, so blocks built on it are not stalled behind it.
@@ -283,7 +298,7 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
                     casper.as_ref(),
                     block,
                     &InvalidBlock::InvalidTransaction,
-                    &snapshot,
+                    &dag,
                 )?
             }
             // Not a verdict on the block: it is retried, and the blocks that
@@ -311,9 +326,9 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
         casper: &(dyn Casper + Send + Sync),
         block: &BlockMessage,
         invalid: &InvalidBlock,
-        snapshot: &crate::rust::casper::CasperSnapshot,
+        dag: &KeyValueDagRepresentation,
     ) -> Result<WorkOutcome, CasperError> {
-        casper.handle_invalid_block(block, invalid, &snapshot.dag)?;
+        casper.handle_invalid_block(block, invalid, dag)?;
         self.announcer.announce(block);
         Ok(if self.dag.contains(&block.block_hash)? {
             WorkOutcome::Settled
@@ -466,11 +481,18 @@ mod tests {
 
         fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
 
+        fn state_root_recorded(&self, _root: &Blake2b256Hash) -> Result<bool, CasperError> {
+            Ok(false)
+        }
+
+        fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> { Vec::new() }
+
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> { Ok(&self.anchor) }
 
         fn deploy(
             &self,
             _deploy: Signed<DeployData>,
+            _owner: Option<[u8; 32]>,
         ) -> Result<Either<DeployError, DeployId>, CasperError> {
             unimplemented!("judge does not deploy")
         }
@@ -484,14 +506,13 @@ mod tests {
 
         fn get_version(&self) -> i64 { 1 }
 
-        async fn validate(
-            &self,
-            _block: &BlockMessage,
-            _snapshot: &mut crate::rust::casper::CasperSnapshot,
-        ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-            Ok(Either::Left(BlockError::BlockException(
-                CasperError::KvStoreError(KvStoreError::IoError("disk read failed".into())),
-            )))
+        async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+            Ok(IncomingValidation {
+                dag: self.dag.get_representation()?,
+                verdict: Ok(Either::Left(BlockError::BlockException(
+                    CasperError::KvStoreError(KvStoreError::IoError("disk read failed".into())),
+                ))),
+            })
         }
 
         async fn validate_self_created(
@@ -605,21 +626,102 @@ mod tests {
         let missing = BlockHash::from(vec![7u8; 32]);
         let undecidable = || Either::Left(BlockError::Undecidable(missing.clone()));
         assert!(matches!(
-            guard_deferral(undecidable(), 0),
+            guard_deferral(undecidable(), 0, false),
             Either::Left(BlockError::BlockException(CasperError::BlockNotHeld(..)))
         ));
         assert!(matches!(
-            guard_deferral(undecidable(), 5),
+            guard_deferral(undecidable(), 5, false),
             Either::Left(BlockError::Undecidable(_))
         ));
-        let root = Blake2b256Hash::new(b"root");
+        let awaiting = || Either::Left(BlockError::AwaitingState(Blake2b256Hash::new(b"root")));
         assert!(matches!(
-            guard_deferral(Either::Left(BlockError::AwaitingState(root.clone())), 0),
+            guard_deferral(awaiting(), 0, false),
             Either::Left(BlockError::BlockException(_))
         ));
         assert!(matches!(
-            guard_deferral(Either::Left(BlockError::AwaitingState(root)), 5),
+            guard_deferral(awaiting(), 5, false),
             Either::Left(BlockError::AwaitingState(_))
         ));
+        assert!(matches!(
+            guard_deferral(awaiting(), 0, true),
+            Either::Left(BlockError::AwaitingState(_))
+        ));
+    }
+
+    /// `classify_undecidable` routes `Undecidable(missing)` to
+    /// `AwaitingPrunedBody` only when the local DAG retains metadata for
+    /// `missing` AND the local block store does not hold its body. Every
+    /// other combination — genuine missing, body present, both missing —
+    /// stays on the normal `AwaitingBlock` path (#1176).
+    #[tokio::test]
+    async fn classify_undecidable_routes_only_metadata_without_body_to_pruned() {
+        let mut manager = InMemoryStoreManager::new();
+        let dag = BlockDagKeyValueStorage::new(&mut manager).await.unwrap();
+        let block_store = KeyValueBlockStore::create_from_kvm(&mut manager)
+            .await
+            .unwrap();
+        // The approved block seeds the DAG so admissions can reference it.
+        let anchor = block(0);
+        dag.insert(&anchor, InsertMode::Approved).unwrap();
+
+        // A block whose metadata is in the DAG and whose body is on disk —
+        // the normal held-ancestor case.
+        let held = block(1);
+        dag.insert(&held, InsertMode::Normal).unwrap();
+        block_store.put_block_message(&held).unwrap();
+
+        // A block whose metadata is in the DAG but whose body is not on
+        // disk — the #1176 shape.
+        let pruned = block(2);
+        dag.insert(&pruned, InsertMode::Normal).unwrap();
+
+        // Two genuinely-missing hashes: one that shows nowhere, one whose
+        // body is on disk but whose metadata is not (an LFS artifact shape
+        // the classifier should still not treat as pruned).
+        let missing_everywhere = BlockHash::from(vec![9u8; 32]);
+        let orphan_body = block(3);
+        block_store.put_block_message(&orphan_body).unwrap();
+
+        let local = PeerNode {
+            id: NodeIdentifier {
+                key: Bytes::from_static(b"local"),
+            },
+            endpoint: Endpoint {
+                host: "host".to_string(),
+                tcp_port: 40400,
+                udp_port: 40400,
+            },
+        };
+        let validation = Validation::new(
+            block_store,
+            dag,
+            Arc::new(TransportLayerStub::new()),
+            ConnectionsCell {
+                peers: Arc::new(std::sync::Mutex::new(Connections::empty())),
+            },
+            create_rp_conf_ask(local, None, None),
+            None,
+        );
+
+        assert_eq!(
+            validation.classify_undecidable(held.block_hash.clone()),
+            WorkOutcome::AwaitingBlock(held.block_hash.clone()),
+            "metadata + body present stays on the normal path"
+        );
+        assert_eq!(
+            validation.classify_undecidable(pruned.block_hash.clone()),
+            WorkOutcome::AwaitingPrunedBody(pruned.block_hash.clone()),
+            "metadata-retained + body-absent is the #1176 shape"
+        );
+        assert_eq!(
+            validation.classify_undecidable(missing_everywhere.clone()),
+            WorkOutcome::AwaitingBlock(missing_everywhere),
+            "a hash the DAG does not hold is a genuine missing dependency, not a prune"
+        );
+        assert_eq!(
+            validation.classify_undecidable(orphan_body.block_hash.clone()),
+            WorkOutcome::AwaitingBlock(orphan_body.block_hash),
+            "a body without DAG metadata is not treated as pruned"
+        );
     }
 }
