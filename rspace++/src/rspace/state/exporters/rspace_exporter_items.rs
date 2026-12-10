@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use shared::rust::{Byte, ByteVector};
@@ -12,6 +13,14 @@ use crate::rspace::state::rspace_exporter::RSpaceExporter;
 pub struct StoreItems<KeyHash, Value> {
     pub items: Vec<(KeyHash, Value)>,
     pub last_path: Vec<(KeyHash, Option<Byte>)>,
+}
+
+pub const STORE_ITEM_OVERHEAD_BYTES: u64 = 48;
+
+pub struct BoundedPage {
+    pub history: StoreItems<Blake2b256Hash, ByteVector>,
+    pub data: StoreItems<Blake2b256Hash, ByteVector>,
+    pub page_take: Option<i32>,
 }
 
 pub struct RSpaceExporterItems;
@@ -68,6 +77,84 @@ impl RSpaceExporterItems {
         };
 
         Ok((history, data))
+    }
+
+    pub fn get_history_and_data_within(
+        exporter: Arc<dyn RSpaceExporter>,
+        start_path: Vec<(Blake2b256Hash, Option<Byte>)>,
+        skip: i32,
+        take: i32,
+        max_bytes: u64,
+    ) -> Result<BoundedPage, RadixTreeError> {
+        let page_take = if max_bytes == 0 {
+            None
+        } else {
+            Self::page_take_within(exporter.as_ref(), start_path.clone(), skip, take, max_bytes)?
+        };
+        let (history, data) =
+            Self::get_history_and_data(exporter, start_path, skip, page_take.unwrap_or(take))?;
+        Ok(BoundedPage {
+            history,
+            data,
+            page_take,
+        })
+    }
+
+    pub fn page_take_within(
+        exporter: &dyn RSpaceExporter,
+        start_path: NodePath,
+        skip: i32,
+        take: i32,
+        max_bytes: u64,
+    ) -> Result<Option<i32>, RadixTreeError> {
+        let layout = exporter.get_page_layout(start_path, skip, take)?;
+        let mut seen = HashSet::new();
+        let mut cost = |key: &Blake2b256Hash, is_leaf: bool| -> Result<u64, RadixTreeError> {
+            if !seen.insert((key.clone(), is_leaf)) {
+                return Ok(0);
+            }
+            let items = if is_leaf {
+                exporter.get_data_items(vec![key.clone()])
+            } else {
+                exporter.get_history_items(vec![key.clone()])
+            }
+            .map_err(RadixTreeError::KvStoreError)?;
+            Ok(items
+                .iter()
+                .map(|(_, value)| value.len() as u64 + STORE_ITEM_OVERHEAD_BYTES)
+                .sum())
+        };
+
+        let mut bytes = 0u64;
+        let mut leaf = 0usize;
+        let mut fitting_nodes = 0usize;
+        for (index, node) in layout.node_keys.iter().enumerate() {
+            let leaves_before = layout
+                .leaves_before_node
+                .get(index)
+                .copied()
+                .unwrap_or(leaf);
+            while leaf < leaves_before {
+                bytes += cost(&layout.leaf_keys[leaf], true)?;
+                leaf += 1;
+            }
+            bytes += cost(node, false)?;
+            if bytes > max_bytes {
+                break;
+            }
+            fitting_nodes = index + 1;
+        }
+        if fitting_nodes == layout.node_keys.len() {
+            while leaf < layout.leaf_keys.len() && bytes <= max_bytes {
+                bytes += cost(&layout.leaf_keys[leaf], true)?;
+                leaf += 1;
+            }
+            if bytes <= max_bytes || fitting_nodes <= 1 {
+                return Ok(None);
+            }
+            return Ok(Some(fitting_nodes as i32 - 1));
+        }
+        Ok(Some(fitting_nodes.max(1) as i32))
     }
 
     pub fn last_path(nodes: &[TrieNode<Blake2b256Hash>]) -> Option<NodePath> {

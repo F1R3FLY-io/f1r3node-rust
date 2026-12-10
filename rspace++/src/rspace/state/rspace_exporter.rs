@@ -9,7 +9,7 @@ use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::history::radix_tree::{
     ExportData, ExportDataSettings, sequential_export_with_lookup,
 };
-use crate::rspace::shared::trie_exporter::{NodePath, TrieExporter, TrieNode};
+use crate::rspace::shared::trie_exporter::{NodePath, PageLayout, TrieExporter, TrieNode};
 
 pub trait RSpaceExporter: TrieExporter + Send + Sync {}
 
@@ -28,6 +28,37 @@ pub fn node_cursor(root_hash: Blake2b256Hash, prefix: &[u8]) -> NodePath {
             .map(|chunk| (Blake2b256Hash::from_bytes(chunk.to_vec()), None)),
     );
     path
+}
+
+fn create_last_prefix(
+    prefix_vec: Vec<Blake2b256Hash>,
+) -> Result<Option<ByteVector>, RadixTreeError> {
+    if prefix_vec.is_empty() {
+        Ok(None) // Start from root
+    } else {
+        // Max prefix length = 127 bytes.
+        // Prefix coded 5 Blake256 elements (0 - size, 1..4 - value of prefix).
+        if prefix_vec.len() < 5 {
+            return Err(RadixTreeError::PrefixError(
+                "RSpace Exporter: Invalid path during export".to_string(),
+            ));
+        }
+
+        let Some(&size_byte) = prefix_vec[0].bytes().first() else {
+            return Err(RadixTreeError::PrefixError(
+                "RSpace Exporter: Invalid path during export".to_string(),
+            ));
+        };
+        let (size_prefix, vec): (usize, Vec<Blake2b256Hash>) =
+            (size_byte as usize & 0xff, prefix_vec[1..].to_vec());
+
+        let mut prefix128 = vec[0].bytes();
+        prefix128.extend(vec[1].bytes());
+        prefix128.extend(vec[2].bytes());
+        prefix128.extend(vec[3].bytes());
+
+        Ok(Some(prefix128.iter().take(size_prefix).cloned().collect()))
+    }
 }
 
 pub struct RSpaceExporterInstance;
@@ -63,6 +94,47 @@ impl RSpaceExporterInstance {
         Self::traverse(start_path, skip, take, get_from_history, false).map(|(nodes, _)| nodes)
     }
 
+    pub fn try_page_layout_with_lookup(
+        start_path: NodePath,
+        skip: i32,
+        take: i32,
+        get_from_history: impl Fn(&ByteVector) -> Result<Option<ByteVector>, RadixTreeError>,
+    ) -> Result<PageLayout, RadixTreeError> {
+        let Some(((root_hash, _), prefix_path)) = start_path.split_first() else {
+            return Ok(PageLayout::default());
+        };
+        let last_prefix =
+            create_last_prefix(prefix_path.iter().map(|(hash, _)| hash.clone()).collect())?;
+        let settings = ExportDataSettings {
+            flag_node_prefixes: false,
+            flag_node_keys: true,
+            flag_node_values: false,
+            flag_leaf_prefixes: false,
+            flag_leaf_values: true,
+        };
+        let (data, _) = sequential_export_with_lookup(
+            root_hash.bytes(),
+            last_prefix,
+            skip,
+            take,
+            get_from_history,
+            settings,
+        )?;
+        Ok(PageLayout {
+            node_keys: data
+                .node_keys
+                .into_iter()
+                .map(Blake2b256Hash::from_bytes)
+                .collect(),
+            leaf_keys: data
+                .leaf_values
+                .into_iter()
+                .map(Blake2b256Hash::from_bytes)
+                .collect(),
+            leaves_before_node: data.leaves_before_node,
+        })
+    }
+
     pub fn try_traverse_history_with_leaf_keys(
         start_path: Vec<(Blake2b256Hash, Option<Byte>)>,
         skip: i32,
@@ -86,37 +158,6 @@ impl RSpaceExporterInstance {
             flag_leaf_prefixes,
             flag_leaf_values: true,
         };
-
-        fn create_last_prefix(
-            prefix_vec: Vec<Blake2b256Hash>,
-        ) -> Result<Option<ByteVector>, RadixTreeError> {
-            if prefix_vec.is_empty() {
-                Ok(None) // Start from root
-            } else {
-                // Max prefix length = 127 bytes.
-                // Prefix coded 5 Blake256 elements (0 - size, 1..4 - value of prefix).
-                if prefix_vec.len() < 5 {
-                    return Err(RadixTreeError::PrefixError(
-                        "RSpace Exporter: Invalid path during export".to_string(),
-                    ));
-                }
-
-                let Some(&size_byte) = prefix_vec[0].bytes().first() else {
-                    return Err(RadixTreeError::PrefixError(
-                        "RSpace Exporter: Invalid path during export".to_string(),
-                    ));
-                };
-                let (size_prefix, vec): (usize, Vec<Blake2b256Hash>) =
-                    (size_byte as usize & 0xff, prefix_vec[1..].to_vec());
-
-                let mut prefix128 = vec[0].bytes();
-                prefix128.extend(vec[1].bytes());
-                prefix128.extend(vec[2].bytes());
-                prefix128.extend(vec[3].bytes());
-
-                Ok(Some(prefix128.iter().take(size_prefix).cloned().collect()))
-            }
-        }
 
         fn construct_nodes(
             leaf_keys: Vec<Vec<u8>>,
@@ -176,6 +217,7 @@ impl RSpaceExporterInstance {
                 node_values: _,
                 leaf_prefixes,
                 leaf_values: leaf_keys,
+                leaves_before_node: _,
             } = data;
 
             let leaves: LeafKeys = leaf_keys

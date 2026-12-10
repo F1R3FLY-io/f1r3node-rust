@@ -55,6 +55,7 @@ pub fn create_rp_conf_ask(
         default_timeout: default_timeout.unwrap_or(Duration::from_millis(1)),
         max_num_of_connections: 20,
         clear_connections: clear_connections.unwrap_or(ClearConnectionsConf::new(1)),
+        max_stream_message_size: 0,
     }
 }
 

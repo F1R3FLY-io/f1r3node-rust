@@ -136,6 +136,7 @@ fn forged_chunk(absent_root: &Blake2b256Hash, held_root: &Blake2b256Hash) -> Sto
         last_path: path,
         history_items: vec![(held_root.clone(), Bytes::from_static(b"garbage"))],
         data_items: vec![],
+        page_take: 0,
     }
 }
 
@@ -263,6 +264,7 @@ async fn chunks_that_are_not_imported_do_not_hold_off_the_deadline() {
         last_path: unasked,
         history_items: vec![],
         data_items: vec![],
+        page_take: 0,
     };
     let sender = tokio::spawn(async move {
         loop {
@@ -406,6 +408,7 @@ async fn two_empty_horizon_chunks_do_not_record_an_absent_root() {
                 last_path,
                 history_items: vec![],
                 data_items: vec![],
+                page_take: 0,
             })
             .await
             .unwrap();
@@ -599,6 +602,7 @@ async fn an_empty_answer_for_a_root_ends_the_sync() {
             last_path: path,
             history_items: vec![],
             data_items: vec![],
+            page_take: 0,
         })
         .await
         .unwrap();
