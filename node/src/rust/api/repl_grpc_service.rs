@@ -164,6 +164,11 @@ impl ReplGrpcServiceImpl {
             storage_printer::pretty_print(&runtime).await
         };
 
+        #[cfg(feature = "mettail-frontend")]
+        if errors.is_empty() {
+            runtime.create_checkpoint().await;
+        }
+
         let error_str = if errors.is_empty() {
             String::new()
         } else {
@@ -196,6 +201,7 @@ pub fn create_repl_grpc_service(runtime: RhoRuntimeImpl) -> impl Repl {
 #[cfg(all(test, feature = "mettail-frontend"))]
 mod prepared_route_tests {
     mod projection;
+    mod registry_pin;
     mod rewrite_graph;
 
     use std::sync::atomic::{AtomicUsize, Ordering};

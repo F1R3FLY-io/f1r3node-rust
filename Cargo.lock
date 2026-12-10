@@ -4045,6 +4045,7 @@ dependencies = [
  "metrics 0.23.1",
  "metrics-exporter-influx",
  "metrics-exporter-prometheus",
+ "mettail-elab",
  "mettail-grammar-core",
  "models",
  "num-bigint",

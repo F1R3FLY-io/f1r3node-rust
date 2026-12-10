@@ -6,9 +6,8 @@ use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use mettail_rholang_runtime::guard_discharge::LoweringOptions;
 use mettail_rholang_runtime::guard_par_substrate::SubstrateGuardMatcher;
 use mettail_rholang_runtime::language_install::{
-    language_runtime_definitions, EmptyRegistrySnapshot, LanguageInstallPolicy,
-    LanguageInstallService, RegistrySnapshot, RholangLanguageRuntime,
-    LANGUAGE_CAPABILITY_ABI_CURRENT,
+    language_runtime_definitions, LanguageInstallPolicy, LanguageInstallService, RegistrySnapshot,
+    RholangLanguageRuntime, LANGUAGE_CAPABILITY_ABI_CURRENT,
 };
 use mettail_rholang_runtime::rholang_ast::{RholangPreparationPolicy, RholangProgramFrontend};
 use mettail_rholang_runtime::speculation::search::TraceMode;
@@ -23,6 +22,10 @@ use rholang::rust::interpreter::rho_runtime::{
     bootstrap_registry, validate_extra_system_processes, RhoRuntime, RhoRuntimeImpl,
 };
 use rholang::rust::interpreter::system_processes::{Definition, FixedChannels};
+
+use crate::rust::runtime::registry_pin::{
+    PinnedVersionedRegistry, RegistryPinError, RegistryPins, REGISTRY_PINS_ENVIRONMENT,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EvalRegistryState {
@@ -194,6 +197,8 @@ pub struct F1r3langEvaluation {
 pub struct F1r3langComposition {
     pub definitions: Vec<Definition>,
     pub evaluation: F1r3langEvaluation,
+    pub(crate) registry_pins: Option<Arc<PinnedVersionedRegistry>>,
+    pub(crate) install_service: Arc<LanguageInstallService>,
 }
 
 /// Public inline languages retain the ordinary guest-right ceiling. The
@@ -210,15 +215,21 @@ pub(crate) fn inline_language_install_policy() -> LanguageInstallPolicy {
 
 impl F1r3langComposition {
     /// Explicit startup policy. Missing or invalid limits disable startup, not meters.
-    /// This initial route supports inline modules; registry reads remain unavailable.
+    /// This route supports inline modules and exact Registry modules pinned at startup.
     pub fn from_environment() -> Result<Self, String> {
         let read = |name: &str| std::env::var(name).ok();
         // Disabled by the DR-131 extension to F1R3Lang (user decision 1): the
         // host policy has no lookahead host-work limit.
         // let (preparation, funding, lookahead_work) = host_policy(&read)?;
         let (preparation, funding) = host_policy(&read)?;
-        Self::new(
-            Arc::new(EmptyRegistrySnapshot),
+        let pins = match std::env::var(REGISTRY_PINS_ENVIRONMENT) {
+            Ok(setting) => RegistryPins::from_setting(Some(setting.as_str())),
+            Err(std::env::VarError::NotPresent) => RegistryPins::from_setting(None),
+            Err(std::env::VarError::NotUnicode(_)) => Err(RegistryPinError::NotUnicode),
+        }
+        .map_err(|error| error.to_string())?;
+        Self::with_registry_pins(
+            pins,
             inline_language_install_policy(),
             preparation,
             funding,
@@ -235,6 +246,45 @@ impl F1r3langComposition {
         // Disabled by the DR-131 extension to F1R3Lang (user decision 1).
         // lookahead_work: HostWorkLimits,
     ) -> Result<Self, String> {
+        Self::build(snapshot, None, policy, preparation, funding)
+    }
+
+    pub fn with_registry_pins(
+        pins: RegistryPins,
+        policy: LanguageInstallPolicy,
+        preparation: RholangPreparationPolicy,
+        funding: i64,
+    ) -> Result<Self, String> {
+        let registry = Arc::new(PinnedVersionedRegistry::new(pins));
+        Self::build(
+            registry.clone(),
+            Some(registry),
+            policy,
+            preparation,
+            funding,
+        )
+    }
+
+    pub(crate) async fn fill_registry_pins(
+        &self,
+        runtime: &mut RhoRuntimeImpl,
+    ) -> Result<(), String> {
+        match &self.registry_pins {
+            Some(registry) => registry
+                .fill(&self.install_service, runtime)
+                .await
+                .map_err(|error| error.to_string()),
+            None => Ok(()),
+        }
+    }
+
+    fn build(
+        snapshot: Arc<dyn RegistrySnapshot>,
+        registry_pins: Option<Arc<PinnedVersionedRegistry>>,
+        policy: LanguageInstallPolicy,
+        preparation: RholangPreparationPolicy,
+        funding: i64,
+    ) -> Result<Self, String> {
         if funding <= 0 || funding == i64::MAX {
             return Err("F1R3Lang requires a positive finite host-funded evaluation budget".into());
         }
@@ -250,7 +300,7 @@ impl F1r3langComposition {
         //     );
         // }
         let service = Arc::new(LanguageInstallService::new(snapshot, policy));
-        let runtime = Arc::new(RholangLanguageRuntime::new(service));
+        let runtime = Arc::new(RholangLanguageRuntime::new(service.clone()));
         let mut definitions = language_runtime_definitions(runtime.clone());
         let lookahead = LookaheadEngine::new()
             .with_trace_mode(TraceMode::EveryTrace)
@@ -272,6 +322,8 @@ impl F1r3langComposition {
                 matcher,
                 lookahead,
             },
+            registry_pins,
+            install_service: service,
         })
     }
 }
@@ -327,6 +379,7 @@ fn host_policy(
 
 #[cfg(test)]
 mod tests {
+    use mettail_rholang_runtime::language_install::EmptyRegistrySnapshot;
     use rholang::rust::interpreter::external_services::ExternalServices;
     use rholang::rust::interpreter::rho_runtime::create_runtime_from_kv_store_for_epoch;
     use rspace_plus_plus::rspace::hashing::stable_hash_provider::EventCodecEpoch;

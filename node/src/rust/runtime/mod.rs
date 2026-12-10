@@ -4,6 +4,8 @@ pub mod servers_instances;
 pub mod setup;
 #[cfg(feature = "mettail-frontend")]
 pub mod f1r3lang;
+#[cfg(feature = "mettail-frontend")]
+pub mod registry_pin;
 
 /// Unactivated source routes may not silently select the legacy compiler.
 pub(crate) fn require_legacy_source_route(route: &str) -> Result<(), String> {

@@ -6,7 +6,7 @@ publish = false
 
 [features]
 default = []
-mettail-frontend = ["dep:mettail-rholang-runtime"]
+mettail-frontend = ["dep:mettail-rholang-runtime", "dep:mettail-elab"]
 schnorr_secp256k1_experimental = [
     "crypto/schnorr_secp256k1_experimental",
     "casper/schnorr_secp256k1_experimental",
@@ -18,6 +18,7 @@ doctest = false
 
 [dependencies]
 mettail-rholang-runtime = { package = "rholang-runtime", path = "../../mettail-module-dev/mettail-rust/rholang-runtime", optional = true, default-features = false, features = ["rholang-runtime"] }
+mettail-elab = { path = "../../mettail-module-dev/mettail-rust/mettail-elab", optional = true }
 models = { path = "../models" }
 crypto = { path = "../crypto" }
 rholang = { path = "../rholang" }

@@ -293,6 +293,10 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         super::f1r3lang::ensure_eval_registry(&mut runtime)
             .await
             .map_err(CasperError::Other)?;
+        f1r3lang
+            .fill_registry_pins(&mut runtime)
+            .await
+            .map_err(CasperError::Other)?;
         // Disabled by the DR-131 extension to F1R3Lang (user decision 1 of
         // 2026-10-16): the binding takes no host-work limits, so it has no
         // error case. The former call passed

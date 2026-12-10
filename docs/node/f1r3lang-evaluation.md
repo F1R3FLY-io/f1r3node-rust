@@ -33,6 +33,16 @@ it does not claim to undo external effects or successful language installations
 already performed by system services. Request cancellation/unwind recovery is
 not an additional guarantee of this composition.
 
+A request that completes without errors commits the eval RSpace with one
+RSpace checkpoint. The service makes this commit after it computes the storage
+text of the response, so the commit does not change that response. The storage
+text of a later response shows only the RSpace entries that the later request
+reads or changes. Entries that only earlier requests changed stay in the
+committed RSpace, and a later request can read them. A restart keeps the state
+of each successful request, which includes its Registry publications. The
+[Registry startup pins](#registry-startup-pins) read these committed
+publications.
+
 ## Host policy
 
 The server requires all of these environment settings at startup. There is no
@@ -56,6 +66,37 @@ export F1R3LANG_MAX_SOURCE_BYTES=1048576
 export F1R3LANG_MAX_IMPORT_ENTRIES=1024
 export F1R3LANG_MAX_IMPORT_NODES=1000000
 export F1R3LANG_MAX_IMPORT_BYTES=16777216
+```
+
+The server also reads one optional setting at startup. The source program
+cannot change it.
+
+| Setting | Meaning |
+| --- | --- |
+| `F1R3LANG_REGISTRY_PINS` | Comma-separated exact `rho:lib` URIs of the Registry modules that startup pins. An absent, empty, or whitespace-only value gives no pins. |
+
+Startup removes the whitespace around each entry. Each entry must pass these
+checks, in this order, or startup refuses:
+
+1. The entry is not empty.
+2. Each byte of the entry is in `[A-Za-z0-9:._-]`.
+3. The entry has the form `rho:lib:1.0.0:<public-key>:<project>:<version>`.
+   The namespace must be `lib`, and the service version must be `1.0.0`.
+4. The public key is lowercase hexadecimal with an even number of digits.
+5. The version is one exact version in canonical form, such as `1.0.0` or
+   `1.0.0-rc1`. Patterns such as `*`, `1.*` and `1.0` refuse. The forms
+   `01.0.0` and `1.0.0-rc.1` also refuse.
+
+A value that is not valid Unicode, a repeated URI, or more than 256 entries
+also refuses startup. Because each accepted entry names one exact version, a
+pin resolves only to that version.
+
+The REPL evaluates each request with the placeholder deployer key `00`. A
+module that a REPL request publishes thus has a URI of the form
+`rho:lib:1.0.0:00:<project>:<version>`. For example:
+
+```sh
+export F1R3LANG_REGISTRY_PINS='rho:lib:1.0.0:00:pin-base:1.0.0, rho:lib:1.0.0:00:pin-pair:1.0.0'
 ```
 
 Cost accounting meters only COMMs (compute) and stored bytes (storage). The
@@ -225,13 +266,134 @@ can publish a GSLT value through the versioned registry, retrieve it by its
 explicit `rho:lib` URI and version, and pass the retrieved value to `install!`.
 The application itself still receives exactly one checked MeTTaIL preparation.
 
+## Registry startup pins
+
+Registry startup pins give `install!` a fixed set of Registry modules. The
+operator lists exact `rho:lib` URIs in the optional `F1R3LANG_REGISTRY_PINS`
+setting (see [Host policy](#host-policy)). Startup reads each listed module once
+from the committed eval registry and checks it. Startup then keeps the checked
+modules in one immutable snapshot for the life of the process. `install!`
+resolves a Registry module only through this snapshot. With no pins, the
+snapshot is empty, and each Registry lookup finds nothing.
+
+### Fill
+
+Startup fills the snapshot after it installs or reuses the versioned registry,
+and before the REPL service exists. The fill has these steps:
+
+1. The node generates one trusted Rholang program. For each pinned URI, the
+   program calls the public `lookupVersion` method with `Nil` as the notify
+   channel.
+2. The legacy compiler compiles this program. Each reply channel is an
+   unforgeable name that only the node holds. The program is not admitted
+   application source.
+3. The interpreter evaluates the program under an RSpace soft checkpoint.
+   Startup reads the replies and then always restores the soft checkpoint.
+   The fill thus changes no eval RSpace state and makes no commit.
+4. Startup decodes each reply as a closed canonical value.
+5. Startup accepts two payload forms: a `mettail-registry-module/1` record map,
+   or a `mettail-ddl-ast/2` value of a `Module`. Startup elaborates a `Module`
+   value under its real URI with the compiled host profile. The result is a
+   record with an empty `source` string and `Nil` signatures.
+6. Startup orders the pins by their imports. The order of the entries in the
+   setting does not change the result.
+7. For each record, startup runs the Registry graph check of install by URI.
+   This check installs no language.
+8. Startup logs the URI, the module name, the export names, and the content
+   commitment of each pin.
+
+### Refusals
+
+A refused fill stops the node before the REPL service exists. The node logs
+the error and exits with status 1. The eval RSpace stays unchanged. A failure
+to compile or evaluate the fill program refuses startup. Each refusal in the
+table below also names the URI of the refused pin.
+
+| Condition | Error text |
+| --- | --- |
+| No published version, a deprecated version, or a publication that no request committed | `is not published, is deprecated, or is not committed in the eval registry` |
+| A reply that is not a closed canonical value | `is not a closed canonical value` |
+| A value that is not a Registry module record or a DDL `Module`, which includes a bare `module/1` value | `is not a registry module` |
+| A Registry import that is not also pinned | `is not configured in F1R3LANG_REGISTRY_PINS` |
+| A file import or a relative import | `is not a Registry reference` |
+| An import cycle, a self-import, or an import of a module in a cycle | `contain an import cycle or depend on one` |
+| A DDL `Module` that does not elaborate | `does not elaborate` |
+| A failed Registry graph check, such as a stale dependency commitment | `cannot install by URI` |
+
+### Snapshot rules
+
+- Before the fill, each snapshot query refuses. The installer then reports
+  `RegistryUnavailable`.
+- A module lookup matches the exact URI string. It does not trim the string,
+  fold case, or match version patterns. A miss gives `RegistryModuleNotFound`
+  for install by URI and `InvalidSurfaceDdl` for an inline import.
+- A language lookup finds no record. A named-language reference thus gives
+  `RegistryLanguageNotFound`. Pins supply no named languages and no rights.
+  Only the host policy grants rights.
+- Trust means equality against the startup pin. A payload passes only if its
+  signed payload bytes and its signatures are equal to those of the pin. This
+  is not a signature check. Signer checks stay with Casper. A failure gives
+  `RegistryTrustFailure`.
+- The snapshot does not change after the fill. Later requests that publish,
+  deprecate, or approve versions have no effect on it until the next start.
+
+### Durability and deprecation
+
+Each successful REPL request commits the eval RSpace (see
+[Request contract](#request-contract)). A module that an earlier request
+published is thus available to the next start.
+
+If a request deprecates a pinned version, the next start refuses that pin with
+`is not published`. This refusal is intentional. Approve the version again, or
+remove the pin, before the restart.
+
+### Limits
+
+- A Registry module with a `language/4` export, that is, a projection, cannot
+  install by URI. The Registry graph check cannot lower projections yet.
+  Startup refuses such a pin with `cannot install by URI`. The Regex
+  application has projections, so it cannot use a pin until MeTTaIL removes
+  this limit.
+- Startup time increases with the number of pins. The fill makes one
+  evaluation for all pins, and one elaboration and one graph check for each
+  pin.
+
+**CAUTION:** Restrict access to the REPL service when the node uses Registry
+pins. Every REPL client publishes with the same placeholder key `00`. The
+registry keeps the first publication of a version and refuses a second one.
+Thus any REPL client can supply the content of a pinned URI before its first
+publication. Casper signer checks do not apply to the REPL.
+
+### Focused checks
+
+The unit tests in `node/src/rust/runtime/registry_pin.rs` check the setting,
+the fill program, the payload forms, the import order, the graph check, and the
+snapshot rules. The public-route tests in
+`node/src/rust/api/repl_grpc_service/prepared_route_tests/registry_pin.rs`
+publish modules through the actual `Repl::eval` service, restart the node, and
+install the pinned modules by URI. A property test applies random later
+Registry operations and checks that the snapshot stays constant.
+
+```sh
+cargo +nightly-2026-09-03 test --locked -p node \
+  --no-default-features --features mettail-frontend --lib \
+  rust::runtime::registry_pin \
+  -- --test-threads=1
+cargo +nightly-2026-09-03 test --locked -p node \
+  --no-default-features --features mettail-frontend --lib \
+  rust::api::repl_grpc_service::prepared_route_tests::registry_pin \
+  -- --nocapture --test-threads=1
+```
+
 ## Deliberate boundaries
 
-The installed-language service still receives an empty immutable
-`RegistrySnapshot`; it does not directly resolve arbitrary registry URIs on
-behalf of `install!`. The in-Rholang publish/retrieve path above is distinct
-from that host snapshot interface. Filesystem loading remains unavailable;
-no filesystem I/O implementation is introduced.
+The installed-language service receives the immutable startup pin snapshot. It
+resolves only the exact URIs that the operator pinned, and it does not read the
+eval registry during an installation. Trust means equality against the startup
+pin. It is not a signature check, and signer checks stay with Casper. The
+in-Rholang publish/retrieve path above is distinct from this host snapshot
+interface. Filesystem loading remains unavailable. No filesystem I/O
+implementation is introduced.
 
 Signed deploys, exploratory deploys and queries implemented by exploratory
 source execution, bond-status queries, and legacy LSP validation explicitly refuse under this
@@ -253,6 +415,7 @@ from trusted baseline startup and separately built tools:
 | Casper runtime queries | Public exploratory and bond-status routes refused |
 | Standalone Rholang CLI binary | Separate legacy tool, not used by the node eval client or service |
 | Source artifact builder | Existing trusted genesis/bootstrap source remains baseline startup, not admitted application source |
+| Registry pin fill | A node-generated trusted program, compiled by the legacy compiler under a reverted soft checkpoint. It is not admitted application source. |
 
 This distinction does not claim that legacy parser code is removed from the
 binary or that arbitrary historical-chain replay is supported by the new
@@ -308,6 +471,10 @@ cargo +nightly-2026-09-03 test --locked -p node \
   rust::api::repl_grpc_service::prepared_route_tests \
   -- --nocapture --test-threads=1
 ```
+
+The group also runs `public_lookahead_continues_a_returned_state` and
+`public_zero_bound_returns_the_subject_trace`. These two tests use host
+processes only.
 
 The application source is the sibling workspace file
 `../mettail-module-dev/mettail-rust/rholang-runtime/tests/fixtures/regex_gslt_application.rho`.
