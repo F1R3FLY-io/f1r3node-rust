@@ -5,12 +5,13 @@
 //! reference; the trait method is a one-line delegate in `traits.rs`.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::{
     DeployId, InsertMode, KeyValueDagRepresentation,
 };
 use block_storage::rust::deploy::key_value_deploy_storage::{
-    DeployPreparationError, PoolRefusal, PreparedInsertResult,
+    DeployPreparationError, MempoolEviction, PoolRefusal, PreparedInsertResult,
 };
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
@@ -22,8 +23,8 @@ use rspace_plus_plus::rspace::history::Either;
 use shared::rust::store::key_value_store::KvStoreError;
 
 use super::snapshot::record_dag_cardinality_metrics;
-use super::types::MultiParentCasperImpl;
-use crate::rust::casper::{Casper, CasperSnapshot, DeployError};
+use super::types::{MultiParentCasperImpl, PendingDeploysView};
+use crate::rust::casper::{CasperSnapshot, DeployError};
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{CASPER_METRICS_SOURCE, DEPLOY_ADMISSION_REFUSED_METRIC};
 use crate::rust::util::rholang::interpreter_util;
@@ -44,6 +45,7 @@ pub(crate) fn admit_get_approved_block(
 pub(crate) fn admit_deploy(
     this: &MultiParentCasperImpl,
     deploy: Signed<DeployData>,
+    owner: Option<[u8; 32]>,
 ) -> Result<Either<DeployError, DeployId>, CasperError> {
     let max_phlo_limit = this.casper_shard_conf.max_phlo_limit;
     if deploy.data.phlo_limit > max_phlo_limit {
@@ -53,8 +55,19 @@ pub(crate) fn admit_deploy(
         }));
     }
     let deploy_id = deploy.sig.to_vec();
-    // This fast path avoids parsing known deploys; reserve_deploy performs the authoritative check.
-    if deploy_is_known(this, &deploy_id)? {
+    // A peer can include a locally evicted deploy while its marker still exists.
+    if this
+        .block_dag_storage
+        .deploy_canonical_appearance(&deploy_id)?
+        .is_some()
+    {
+        return Ok(Either::Left(DeployError::duplicate_deploy(deploy_id)));
+    }
+    if this.deploy_storage.is_locally_evicted(&deploy_id)? {
+        return Ok(Either::Left(DeployError::Evicted));
+    }
+    let rejected_deploys = this.rejected_deploy_buffer.lock()?.clone();
+    if this.deploy_storage.contains_sig(&deploy_id)? || rejected_deploys.contains_sig(&deploy_id)? {
         return Ok(Either::Left(DeployError::duplicate_deploy(deploy_id)));
     }
 
@@ -65,9 +78,27 @@ pub(crate) fn admit_deploy(
     };
     let parse_started_at = std::time::Instant::now();
 
-    // Try to parse the deploy term
-    match interpreter_util::mk_term(&deploy.data.term, normalizer_env) {
-        Err(interpreter_error) => {
+    let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        interpreter_util::mk_term(&deploy.data.term, normalizer_env)
+    }));
+    match parsed {
+        Err(panic) => {
+            let reason = panic
+                .downcast_ref::<&str>()
+                .map(|reason| reason.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "no reason given".to_string());
+            tracing::warn!(
+                target: "f1r3fly.casper.deploy",
+                reason = %reason,
+                "Deploy term panicked the parser; refused as a parsing error"
+            );
+            Ok(Either::Left(DeployError::parsing_error(format!(
+                "Error in parsing term: \nthe parser failed on this term: {}",
+                reason
+            ))))
+        }
+        Ok(Err(interpreter_error)) => {
             tracing::debug!(
                 target: "f1r3fly.casper.deploy.timing",
                 parse_ms = parse_started_at.elapsed().as_millis(),
@@ -78,10 +109,10 @@ pub(crate) fn admit_deploy(
                 interpreter_error
             ))))
         }
-        Ok(_parsed_term) => {
+        Ok(Ok(_parsed_term)) => {
             let parse_elapsed_ms = parse_started_at.elapsed().as_millis();
             let add_started_at = std::time::Instant::now();
-            let deploy_result = add_deploy(this, deploy)?;
+            let deploy_result = add_deploy(this, deploy, owner)?;
             tracing::debug!(
                 target: "f1r3fly.casper.deploy.timing",
                 parse_ms = parse_elapsed_ms,
@@ -93,27 +124,28 @@ pub(crate) fn admit_deploy(
     }
 }
 
-fn deploy_is_known(
+pub(crate) fn evict_pending_deploy(
     this: &MultiParentCasperImpl,
-    deploy_id: &DeployId,
-) -> Result<bool, CasperError> {
-    if this.deploy_storage.contains_sig(deploy_id)? {
-        return Ok(true);
+    sig: &[u8],
+    owner: Option<[u8; 32]>,
+) -> Result<MempoolEviction, CasperError> {
+    if this.validator_id.is_none() {
+        return Ok(MempoolEviction::NotFound);
     }
-    if this
-        .block_dag_storage
-        .deploy_canonical_appearance(deploy_id)?
-        .is_some()
-    {
-        return Ok(true);
+    let dag = this.block_dag_storage.get_representation()?;
+    if dag.deploy_canonical_appearance(sig)?.is_some() {
+        return Ok(MempoolEviction::AlreadyIncluded);
     }
-    let rejected_deploys = this.rejected_deploy_buffer.lock()?.clone();
-    rejected_deploys.contains_sig(deploy_id).map_err(Into::into)
+    if dag.deploy_terminal(sig)?.is_some() {
+        return Ok(MempoolEviction::NotFound);
+    }
+    this.deploy_storage.evict(sig, owner).map_err(Into::into)
 }
 
 fn reserve_deploy(
     this: &MultiParentCasperImpl,
     deploy: &Signed<DeployData>,
+    owner: Option<[u8; 32]>,
 ) -> Result<Option<DeployError>, CasperError> {
     const MAX_ATTEMPTS: usize = 3;
     let deploy_id = deploy.sig.to_vec();
@@ -168,7 +200,7 @@ fn reserve_deploy(
             .record_deploy_admitted(&deploy_id, deploy.data.valid_after_block_number)?;
         let insert = this
             .deploy_storage
-            .add_prepared_if_unchanged(prepared, &pool, limits);
+            .add_prepared_if_unchanged(prepared, &pool, limits, owner);
         let insert = match insert {
             Ok(result) => result,
             Err(KvStoreError::MapFull) => {
@@ -183,6 +215,7 @@ fn reserve_deploy(
         };
         match insert {
             PreparedInsertResult::Inserted => return Ok(None),
+            PreparedInsertResult::Evicted => return Ok(Some(DeployError::Evicted)),
             PreparedInsertResult::AlreadyPresent => {
                 return Ok(Some(DeployError::duplicate_deploy(deploy_id)));
             }
@@ -267,9 +300,10 @@ pub(crate) async fn admit_handle_valid_block(
 pub(crate) fn add_deploy(
     this: &MultiParentCasperImpl,
     deploy: Signed<DeployData>,
+    owner: Option<[u8; 32]>,
 ) -> Result<Either<DeployError, DeployId>, CasperError> {
     let deploy_id = deploy.sig.to_vec();
-    if let Some(error) = reserve_deploy(this, &deploy)? {
+    if let Some(error) = reserve_deploy(this, &deploy, owner)? {
         return Ok(Either::Left(error));
     }
 
@@ -333,7 +367,7 @@ fn stored_deploy_is_pending_for_snapshot(
 /// did": the validity window closed on block height, the expiration timestamp
 /// passed, or the deploy is already in the merge scope.
 fn stored_deploy_is_queued(
-    snapshot: &CasperSnapshot,
+    view: &PendingDeploysView,
     earliest_block_number: i64,
     current_time_millis: i64,
     deploy: &Signed<DeployData>,
@@ -344,9 +378,59 @@ fn stored_deploy_is_queued(
         return false;
     }
 
-    let already_in_scope = snapshot.deploys_in_scope.contains(&deploy.sig)
-        && !snapshot.rejected_in_scope.contains(&deploy.sig);
+    let already_in_scope = view.deploys_in_scope.contains(&deploy.sig)
+        && !view.rejected_in_scope.contains(&deploy.sig);
     !already_in_scope
+}
+
+fn pending_deploys_view_of(snapshot: &CasperSnapshot) -> PendingDeploysView {
+    PendingDeploysView {
+        last_finalized_block: snapshot.last_finalized_block.clone(),
+        latest_messages: snapshot.dag.latest_message_hashes(),
+        latest_block_number: snapshot.dag.latest_block_number(),
+        deploy_lifespan: snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        deploys_in_scope: snapshot.deploys_in_scope.clone(),
+        rejected_in_scope: snapshot.rejected_in_scope.clone(),
+    }
+}
+
+pub(crate) fn record_pending_deploys_view(
+    this: &MultiParentCasperImpl,
+    snapshot: &CasperSnapshot,
+) -> Arc<PendingDeploysView> {
+    let view = Arc::new(pending_deploys_view_of(snapshot));
+    *this.pending_deploys_view.lock() = Some(view.clone());
+    view
+}
+
+fn view_matches_dag(view: &PendingDeploysView, dag: &KeyValueDagRepresentation) -> bool {
+    view.last_finalized_block == dag.last_finalized_block()
+        && view.latest_block_number == dag.latest_block_number()
+        && view.latest_messages == dag.latest_message_hashes()
+}
+
+fn current_pending_deploys_view(
+    this: &MultiParentCasperImpl,
+) -> Result<Option<Arc<PendingDeploysView>>, CasperError> {
+    let Some(view) = this.pending_deploys_view.lock().clone() else {
+        return Ok(None);
+    };
+    let dag = this.block_dag_storage.get_representation()?;
+    Ok(view_matches_dag(&view, &dag).then_some(view))
+}
+
+async fn pending_deploys_view(
+    this: &MultiParentCasperImpl,
+) -> Result<Arc<PendingDeploysView>, CasperError> {
+    if let Some(view) = current_pending_deploys_view(this)? {
+        return Ok(view);
+    }
+    let _refresh = this.pending_deploys_refresh.lock().await;
+    if let Some(view) = current_pending_deploys_view(this)? {
+        return Ok(view);
+    }
+    let snapshot = super::snapshot::compute_snapshot(this).await?;
+    Ok(record_pending_deploys_view(this, &snapshot))
 }
 
 /// C15 / Arch-3: extracted from `Casper::has_pending_deploys_in_storage_for_snapshot`
@@ -419,11 +503,10 @@ pub(crate) async fn admit_has_pending_deploys_in_storage_for_snapshot(
 pub(crate) async fn admit_list_pending_deploys(
     this: &MultiParentCasperImpl,
 ) -> Result<Vec<(Signed<DeployData>, bool)>, CasperError> {
-    let snapshot = this.get_snapshot().await?;
-    let latest_block_number = snapshot.dag.latest_block_number();
+    let view = pending_deploys_view(this).await?;
     let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
-        latest_block_number,
-        snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        view.latest_block_number,
+        view.deploy_lifespan,
     )?;
     let current_time_millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -454,12 +537,7 @@ pub(crate) async fn admit_list_pending_deploys(
         if buffered_sigs.contains(&deploy.sig) {
             continue;
         }
-        if stored_deploy_is_queued(
-            &snapshot,
-            earliest_block_number,
-            current_time_millis,
-            &deploy,
-        ) {
+        if stored_deploy_is_queued(&view, earliest_block_number, current_time_millis, &deploy) {
             out.push((deploy, false));
         }
     }
@@ -470,12 +548,7 @@ pub(crate) async fn admit_list_pending_deploys(
     // is only purged when a proposal runs, so a node that is not proposing
     // would report it indefinitely.
     for deploy in rejected {
-        if stored_deploy_is_queued(
-            &snapshot,
-            earliest_block_number,
-            current_time_millis,
-            &deploy,
-        ) {
+        if stored_deploy_is_queued(&view, earliest_block_number, current_time_millis, &deploy) {
             out.push((deploy, true));
         }
     }

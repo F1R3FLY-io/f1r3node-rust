@@ -11,7 +11,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
     BlockDagKeyValueStorage, DeployId, KeyValueDagRepresentation,
 };
 use block_storage::rust::deploy::key_value_deploy_storage::{
-    DeployPoolLimits, KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
+    DeployPoolLimits, KeyValueDeployStorage, KeyValueRejectedDeployBuffer, MempoolEviction,
 };
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::signatures::signed::Signed;
@@ -56,6 +56,7 @@ pub enum DeployError {
     UnknownSignatureAlgorithm(String),
     SignatureVerificationFailed,
     DuplicateDeploy(DeployId),
+    Evicted,
     /// Another deploy, named by its sig, already has this deploy's name seed.
     SeedReuse(DeployId),
     InvalidFreshness,
@@ -117,6 +118,7 @@ impl Display for DeployError {
             DeployError::DuplicateDeploy(deploy_id) => {
                 write!(f, "Deploy already known: {}", hex::encode(deploy_id))
             }
+            DeployError::Evicted => write!(f, "deploy_evicted: an operator removed this signed deploy from the local mempool"),
             DeployError::SeedReuse(holder) => write!(
                 f,
                 "seed_reuse: deploy {} has the same deployer, timestamp and valid-after block, \
@@ -140,6 +142,11 @@ impl Display for DeployError {
     }
 }
 
+pub struct IncomingValidation {
+    pub dag: KeyValueDagRepresentation,
+    pub verdict: Result<crate::rust::ValidBlockProcessing, CasperError>,
+}
+
 #[async_trait]
 pub trait Casper {
     async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError>;
@@ -157,6 +164,10 @@ pub trait Casper {
         &self,
         root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
     ) -> Result<bool, CasperError>;
+
+    /// The highest height each validator has signed on a block this node
+    /// received, whether or not the node has processed it.
+    fn signed_heights(&self) -> Vec<(Validator, i64)>;
 
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError>;
 
@@ -185,6 +196,7 @@ pub trait Casper {
     fn deploy(
         &self,
         deploy: Signed<DeployData>,
+        owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError>;
 
     async fn estimator(
@@ -194,11 +206,7 @@ pub trait Casper {
 
     fn get_version(&self) -> i64;
 
-    async fn validate(
-        &self,
-        block: &BlockMessage,
-        snapshot: &mut CasperSnapshot,
-    ) -> Result<Either<BlockError, ValidBlock>, CasperError>;
+    async fn validate(&self, block: &BlockMessage) -> Result<IncomingValidation, CasperError>;
 
     /// Validate a self-created block, skipping the expensive checkpoint replay and bonds_cache
     /// steps since both were already computed during `block_creator::create`.
@@ -267,6 +275,12 @@ pub trait MultiParentCasper: Casper + Send + Sync {
     fn rejected_deploy_buffer_contains_sig(&self, _sig: &[u8]) -> Result<bool, CasperError> {
         Ok(false)
     }
+
+    fn evict_pending_deploy(
+        &self,
+        sig: &[u8],
+        owner: Option<[u8; 32]>,
+    ) -> Result<MempoolEviction, CasperError>;
 
     fn runtime_manager(&self) -> Arc<RuntimeManager>;
 
@@ -529,13 +543,14 @@ pub async fn hash_set_casper(
             MultiParentCasperImpl::MAX_JUDGED_TWINS,
         )),
         committee_exit_proofs: Arc::new(dashmap::DashMap::new()),
+        pending_deploys_view: Arc::new(parking_lot::Mutex::new(None)),
+        pending_deploys_refresh: Arc::new(tokio::sync::Mutex::new(())),
     })
 }
 
 /**
  * Casper snapshot is a state that is changing in discrete manner with each new block added.
- * This class represents full information about the state. It is required for creating new blocks
- * as well as for validating blocks.
+ * It captures the state used to create a local block.
  */
 #[derive(Clone)]
 pub struct CasperSnapshot {
@@ -570,6 +585,23 @@ pub struct CasperSnapshot {
     /// The genesis block hash: the chain every block of this node's shard
     /// names in its header.
     pub chain_id: BlockHash,
+}
+
+pub trait BlockValidationContext: Send + Sync {
+    fn dag(&self) -> &KeyValueDagRepresentation;
+    fn chain_id(&self) -> &BlockHash;
+    fn last_finalized_block(&self) -> &BlockHash;
+    fn shard_conf(&self) -> &CasperShardConf;
+}
+
+impl BlockValidationContext for CasperSnapshot {
+    fn dag(&self) -> &KeyValueDagRepresentation { &self.dag }
+
+    fn chain_id(&self) -> &BlockHash { &self.chain_id }
+
+    fn last_finalized_block(&self) -> &BlockHash { &self.last_finalized_block }
+
+    fn shard_conf(&self) -> &CasperShardConf { &self.on_chain_state.shard_conf }
 }
 
 impl CasperSnapshot {
@@ -958,6 +990,8 @@ pub mod test_helpers {
             Ok(false)
         }
 
+        fn signed_heights(&self) -> Vec<(Validator, i64)> { Vec::new() }
+
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
             Err(CasperError::RuntimeError(
                 "get_approved_block not implemented for TestCasperWithSnapshot".to_string(),
@@ -967,6 +1001,7 @@ pub mod test_helpers {
         fn deploy(
             &self,
             _deploy: Signed<DeployData>,
+            _owner: Option<[u8; 32]>,
         ) -> Result<Either<DeployError, DeployId>, CasperError> {
             Ok(Either::Right(DeployId::default()))
         }
@@ -980,12 +1015,11 @@ pub mod test_helpers {
 
         fn get_version(&self) -> i64 { 1 }
 
-        async fn validate(
-            &self,
-            _block: &BlockMessage,
-            _snapshot: &mut CasperSnapshot,
-        ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-            Ok(Either::Right(ValidBlock::Valid))
+        async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+            Ok(IncomingValidation {
+                dag: self.snapshot.dag.clone(),
+                verdict: Ok(Either::Right(ValidBlock::Valid)),
+            })
         }
 
         async fn validate_self_created(
@@ -1052,6 +1086,14 @@ pub mod test_helpers {
 
         async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> {
             Ok(self.pending_deploy_count > 0)
+        }
+
+        fn evict_pending_deploy(
+            &self,
+            _sig: &[u8],
+            _owner: Option<[u8; 32]>,
+        ) -> Result<MempoolEviction, CasperError> {
+            Ok(MempoolEviction::NotFound)
         }
     }
 }

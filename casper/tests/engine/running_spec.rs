@@ -12,7 +12,7 @@ use casper::rust::blocks::ingest::block_ingest::Stores;
 use casper::rust::blocks::ingest::ingest_state::{IngestInput, IngestState, Refusal, Refused};
 use casper::rust::blocks::ingest::peer_reputation::STRIKE_THRESHOLD;
 use casper::rust::casper::{
-    Casper, CasperShardConf, CasperSnapshot, DeployError, MultiParentCasper,
+    Casper, CasperShardConf, CasperSnapshot, DeployError, IncomingValidation, MultiParentCasper,
 };
 use casper::rust::engine::engine::Engine;
 use casper::rust::engine::engine_cell::EngineCell;
@@ -100,6 +100,17 @@ mod tests {
         async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> {
             self.inner.has_pending_deploys_in_storage().await
         }
+
+        fn evict_pending_deploy(
+            &self,
+            sig: &[u8],
+            owner: Option<[u8; 32]>,
+        ) -> Result<
+            block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction,
+            CasperError,
+        > {
+            self.inner.evict_pending_deploy(sig, owner)
+        }
     }
 
     #[async_trait]
@@ -119,6 +130,10 @@ mod tests {
             self.inner.state_root_recorded(root)
         }
 
+        fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> {
+            self.inner.signed_heights()
+        }
+
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
             self.inner.get_approved_block()
         }
@@ -126,11 +141,12 @@ mod tests {
         fn deploy(
             &self,
             deploy: crypto::rust::signatures::signed::Signed<DeployData>,
+            owner: Option<[u8; 32]>,
         ) -> Result<
             Either<DeployError, block_storage::rust::dag::block_dag_key_value_storage::DeployId>,
             CasperError,
         > {
-            self.inner.deploy(deploy)
+            self.inner.deploy(deploy, owner)
         }
 
         async fn estimator(
@@ -142,12 +158,8 @@ mod tests {
 
         fn get_version(&self) -> i64 { self.inner.get_version() }
 
-        async fn validate(
-            &self,
-            block: &BlockMessage,
-            snapshot: &mut CasperSnapshot,
-        ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-            self.inner.validate(block, snapshot).await
+        async fn validate(&self, block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+            self.inner.validate(block).await
         }
 
         async fn validate_self_created(

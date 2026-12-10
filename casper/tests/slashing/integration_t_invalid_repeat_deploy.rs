@@ -53,7 +53,7 @@ async fn integration_t_invalid_repeat_deploy() {
 
     // Step 1: nodes[0] proposes b1 normally with d1.
     let d1 = construct_deploy::basic_deploy_data(0, None, Some(shard_id.clone())).expect("d1");
-    nodes[0].casper.deploy(d1.clone()).expect("deploy d1");
+    nodes[0].casper.deploy(d1.clone(), None).expect("deploy d1");
     let b1 = nodes[0].create_block_unsafe(&[]).await.expect("create b1");
     // nodes[0] processes b1 back into its own DAG so the snapshot
     // for proposing b2 sees b1 as the parent (not genesis). Without
