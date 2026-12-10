@@ -200,6 +200,7 @@ pub fn create_repl_grpc_service(runtime: RhoRuntimeImpl) -> impl Repl {
 
 #[cfg(all(test, feature = "mettail-frontend"))]
 mod prepared_route_tests {
+    mod lookahead_roster;
     mod projection;
     mod registry_pin;
     mod rewrite_graph;

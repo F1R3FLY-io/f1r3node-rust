@@ -208,6 +208,18 @@ Use a v2 request with an explicit binding:
 The surface form `x!(state)[k]` has no owner binding for a received value.
 The node refuses that request.
 
+A subject can hold an installed FLT as data: in a PathMap key, in a map value
+or in a zipper cursor. The public source has no PathMap or zipper literal.
+A program can get these values from lookahead replies and from PathMap methods.
+A v2 request needs one owner binding for each such FLT, at its child path.
+For example, `failure.set("k", flag)` on the empty `failure` value of a reply
+gives a map. In `@"held"!(map)`, the value of `"k"` is child 1 of datum 0, and
+datum 0 is child 1 of the send:
+`@"^spec-all-v2"!([2, { @"held"!(map) }, [[[1, 1], *language, "Category", 0]]], *x)`.
+The binding keeps the FLT inert. The FLT stays data, and no step reduces it.
+Its owner must be live, but the owner needs no `Reduce` right.
+The node checks the owner again before it publishes the reply.
+
 The sandbox has no construct service. Thus, in lookahead, a receive body or a
 `new` body that holds an installed FLT with a run-time selector does not run.
 
@@ -216,6 +228,11 @@ The node refuses a request in these conditions:
 
 - An owner binding is forged or revoked.
 - The owner bindings do not cover each installed FLT in the subject.
+- A v1 request has an installed FLT in its subject.
+- An owner binding names a latent installed FLT. A latent FLT is in a receive
+  body, a `new` body, a match case body or guard, or a branch of a conditional.
+  Lookahead does not yet activate a latent FLT.
+- An owner binding names an installed FLT in a pattern.
 - A state contains a system continuation.
 - A state contains a waiting receive with cost authority.
 - The host cannot pay for the sandbox COMMs at settlement.
@@ -525,6 +542,15 @@ cargo +nightly-2026-09-03 test --locked -p node \
 The group also runs `public_lookahead_continues_a_returned_state` and
 `public_zero_bound_returns_the_subject_trace`. These two tests use host
 processes only.
+
+The group also runs the five tests of `prepared_route_tests::lookahead_roster`.
+They install a small `Flag` language and send subjects that hold its FLTs in
+PathMap keys, map values and zipper cursors. The PathMaps come from a first
+lookahead reply and from the PathMap methods `set` and `readZipperAt`, because
+the public source has no PathMap literal. They check the inert result of a
+complete set of owner bindings and the refusal of a partial set. They also
+check the v1 refusal and the refusal of a binding on a latent FLT. A host-only
+subject with PathMaps and a zipper passes with no binding.
 
 The application source is the sibling workspace file
 `../mettail-module-dev/mettail-rust/rholang-runtime/tests/fixtures/regex_gslt_application.rho`.
