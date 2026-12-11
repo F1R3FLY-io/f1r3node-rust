@@ -7,25 +7,25 @@ The controlled fixtures pass at the per-session revision. The binding waits for 
   "artifact": {
     "path": "scripts/casper-soak/tests/replay_pressure.rs",
     "id": "scripts-casper-soak-tests-replay-pressure-rs",
-    "commit": "ac00ee223365f4ddc47b50191b23efbd645054ea",
+    "commit": "ba8fb77522e8ccefc2ceed0b4828e32731ad0f75",
     "commit_is_base": true,
     "working_tree": false,
-    "sha256": "a341ded39d8d1cb1f1e8405c94c2f3fbed0b8adced11f46a60b4be49c6a7fa93"
+    "sha256": "9c653b6c76b63a07b32bfdc94df7447497b4ca5750322d5f4a9a5259e26e1342"
   },
   "claim": "docs/claims/casper-soak-replay-pressure.md",
   "claim_ids": [
     "CLAIM-CASPER-SOAK-009"
   ],
   "claim_digests": {
-    "docs/claims/casper-soak-replay-pressure.md": "514cd94511e6f71a7032c84b39c59b8be14b4819618eb7302dd5e698d58ea28a"
+    "docs/claims/casper-soak-replay-pressure.md": "d66619fabe8d23c69fafcd8277b00801ab8e8c24bcab0463268d0479a1a4eb5d"
   },
   "adapter": "embedded",
   "status": "pending",
   "scope": "controlled-replay-pressure-profile",
   "evidence": {
     "kind": "controlled-fixtures-awaiting-binding-review",
-    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261209-02/report.json",
-    "sha256": "bce3c496fbaf415efae3c000294bfb57a86310e5752444347dd4785e56615d2e"
+    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261210-01/report.json",
+    "sha256": "372d5c2b382cf85f5649cab6880ec85131d5d518a5f05c04369f2395a1831740"
   },
   "tiers": {
     "refutation": "controlled-fixtures-pass",
@@ -37,14 +37,14 @@ The controlled fixtures pass at the per-session revision. The binding waits for 
   },
   "soak": "pending",
   "waiver": null,
-  "verified_at": "2026-12-09T17:52:27Z",
+  "verified_at": "2026-12-10T22:42:09Z",
   "pending": [
     "human-binding-acceptance"
   ],
   "previous_ledger": {
-    "commit": "ac00ee223365f4ddc47b50191b23efbd645054ea",
+    "commit": "ba8fb77522e8ccefc2ceed0b4828e32731ad0f75",
     "path": "docs/casper/cbc-evidence/scripts-casper-soak-tests-replay-pressure-rs.md",
-    "sha256": "79c049c8d8ad0e221d5e178e8eb7ee361db126a3a9640b18bbed82f900d3de5e"
+    "sha256": "28459bfd607dfa106675ee541f76a09e1e974d79f80741dd5dfb83197100db6c"
   }
 }
 ```

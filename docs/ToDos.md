@@ -5330,7 +5330,8 @@ tasks:
     pull_request: 1327
     notes:
       - "2026-12-10: the mode, 10 new fixture tests (34 in total), the claim text, and the check script are done. check-replay-pressure.sh passes."
-      - "Remaining: a new review package for CLAIM-CASPER-SOAK-009 and a new maintainer acceptance."
+      - "2026-12-10: review package casper-replay-pressure-20261210-01 at ba8fb77522. The check script exits 0, the 34 tests pass, and the sources do not change during the check. The four ledgers are pending against the new report."
+      - "Remaining: a new maintainer acceptance of CLAIM-CASPER-SOAK-009 on PR #1327."
     acceptance:
       - "The mode checks the revert, the cross-build observer, coverage, and the gain verdict of the design."
       - "The replay-pressure claim gets the new statements, and its CbC evidence is verified and accepted again."
