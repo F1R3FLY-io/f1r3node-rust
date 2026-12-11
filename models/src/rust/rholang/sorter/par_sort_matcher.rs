@@ -7,7 +7,7 @@ use super::send_sort_matcher::SendSortMatcher;
 use super::sortable::Sortable;
 use crate::rhoapi::{
     Bundle, Connective, CostSignedTerm, CostStack, Expr, GUnforgeable, If, Match, New, Par,
-    Receive, Send,
+    Receive, Send, UseBlock,
 };
 use crate::rust::rholang::sorter::bundle_sort_matcher::BundleSortMatcher;
 use crate::rust::rholang::sorter::connective_sort_matcher::ConnectiveSortMatcher;
@@ -17,6 +17,7 @@ use crate::rust::rholang::sorter::if_sort_matcher::IfSortMatcher;
 use crate::rust::rholang::sorter::match_sort_matcher::MatchSortMatcher;
 use crate::rust::rholang::sorter::new_sort_matcher::NewSortMatcher;
 use crate::rust::rholang::sorter::receive_sort_matcher::ReceiveSortMatcher;
+use crate::rust::rholang::sorter::reified_sorter::sort_use_block;
 use crate::rust::rholang::sorter::score_tree::{Score, ScoreAtom, Tree};
 use crate::rust::rholang::sorter::unforgeable_sort_matcher::UnforgeableSortMatcher;
 
@@ -137,6 +138,10 @@ impl ParSortMatcher {
             par.cost_stacks.iter().map(sort_stack).collect();
         ScoredTerm::sort_vec(&mut cost_stacks);
 
+        let mut use_blocks: Vec<ScoredTerm<UseBlock>> =
+            par.use_blocks.iter().map(sort_use_block).collect();
+        ScoredTerm::sort_vec(&mut use_blocks);
+
         let (send_terms, send_scores) = split_scored_terms(sends);
         let (receive_terms, receive_scores) = split_scored_terms(receives);
         let (news_terms, news_scores) = split_scored_terms(news);
@@ -149,6 +154,7 @@ impl ParSortMatcher {
         let (cost_signed_term_terms, cost_signed_term_scores) =
             split_scored_terms(cost_signed_terms);
         let (cost_stack_terms, cost_stack_scores) = split_scored_terms(cost_stacks);
+        let (use_block_terms, use_block_scores) = split_scored_terms(use_blocks);
 
         let sorted_par = Par {
             sends: send_terms,
@@ -162,6 +168,7 @@ impl ParSortMatcher {
             conditionals: conditional_terms,
             cost_signed_terms: cost_signed_term_terms,
             cost_stacks: cost_stack_terms,
+            use_blocks: use_block_terms,
             locally_free: par.locally_free.clone(),
             connective_used: par.connective_used,
         };
@@ -184,6 +191,7 @@ impl ParSortMatcher {
                         .chain(conditional_scores)
                         .chain(cost_signed_term_scores)
                         .chain(cost_stack_scores)
+                        .chain(use_block_scores)
                         .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                             connective_used_score,
                         )]),

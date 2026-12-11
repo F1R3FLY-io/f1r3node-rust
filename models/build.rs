@@ -104,6 +104,8 @@ fn main() {
     let modified_content = without_derived_serde(&modified_content, "ReceiveBind");
     let modified_content = without_derived_serde(&modified_content, "TaggedContinuation");
     let modified_content = without_derived_serde(&modified_content, "ListParWithRandom");
+    let modified_content = without_derived_serde(&modified_content, "Send");
+    let modified_content = without_derived_serde(&modified_content, "New");
 
     fs::write(file_path, modified_content).expect("Unable to write file");
 }

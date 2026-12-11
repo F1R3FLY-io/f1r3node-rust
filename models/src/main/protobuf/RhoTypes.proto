@@ -47,6 +47,12 @@ message Par {
   bool connective_used = 10;
   repeated CostSignedTerm cost_signed_terms = 13;
   repeated CostStack cost_stacks = 14;
+  repeated UseBlock use_blocks = 15;
+}
+
+message UseBlock {
+  Par space = 1 [(scalapb.field).no_box = true];
+  Par body = 2 [(scalapb.field).no_box = true];
 }
 
 message CostSignature {
@@ -175,6 +181,12 @@ message Send {
       [(scalapb.field).type =
            "coop.rchain.models.AlwaysEqual[scala.collection.immutable.BitSet]"];
   bool connective_used = 6;
+  SendParams params = 8;
+}
+
+message SendParams {
+  repeated Par positional = 1;
+  map<string, Par> named = 2;
 }
 
 message ReceiveBind {
@@ -183,6 +195,12 @@ message ReceiveBind {
   Var remainder = 3;
   int32 freeCount = 4;
   CostSignature cost_signature = 5;
+  QuerySpec query_spec = 6;
+}
+
+message QuerySpec {
+  repeated Par payload = 1;
+  map<string, Par> named = 2;
 }
 
 message BindPattern {
@@ -235,6 +253,11 @@ message New {
   bytes locallyFree = 5
       [(scalapb.field).type =
            "coop.rchain.models.AlwaysEqual[scala.collection.immutable.BitSet]"];
+  repeated SpaceAnnotation space_types = 6;
+}
+
+message SpaceAnnotation {
+  Par space = 1;
 }
 
 message MatchCase {
@@ -343,7 +366,15 @@ message Expr {
     // itself under β-WHNF (same as ELambda). Typechecker arrives in a later
     // phase; for now Pi flows through the pipeline as an opaque value.
     EPi e_pi_body = 46;
+
+    EFree e_free_body = 47;
+    SendParams e_params_body = 48;
   }
+}
+
+message EFree {
+  string theory = 1;
+  repeated Par args = 2;
 }
 
 message GBigRational {

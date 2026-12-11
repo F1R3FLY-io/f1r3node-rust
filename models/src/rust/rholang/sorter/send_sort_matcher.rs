@@ -1,6 +1,7 @@
 // See models/src/main/scala/coop/rchain/models/rholang/sorter/SendSortMatcher.scala
 
 use super::par_sort_matcher::ParSortMatcher;
+use super::reified_sorter::sort_send_params;
 use super::score_tree::{Score, ScoreAtom, ScoredTerm, Tree};
 use super::sortable::Sortable;
 use crate::rhoapi::{Par, Send};
@@ -21,12 +22,18 @@ impl Sortable<Send> for SendSortMatcher {
             .map(|p| ParSortMatcher::sort_match(p))
             .collect();
 
+        let (sorted_params, params_score) = match s.params.as_ref().map(sort_send_params) {
+            Some(sorted) => (Some(sorted.term), Some(sorted.score)),
+            None => (None, None),
+        };
+
         let sorted_send = Send {
             chan: Some(sorted_chan.term),
             data: sorted_data.clone().into_iter().map(|p| p.term).collect(),
             persistent: s.persistent,
             locally_free: s.locally_free.clone(),
             connective_used: s.connective_used,
+            params: sorted_params,
         };
 
         let persistent_score: i64 = if s.persistent { 1 } else { 0 };
@@ -42,6 +49,7 @@ impl Sortable<Send> for SendSortMatcher {
             .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                 connective_used_score,
             )])
+            .chain(params_score)
             .collect(),
         );
 

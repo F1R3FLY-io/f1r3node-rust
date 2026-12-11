@@ -12,6 +12,7 @@ use crate::rhoapi::{
     KeyValuePair, Par, Var,
 };
 use crate::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
+use crate::rust::rholang::sorter::reified_sorter::{sort_efree, sort_eparams};
 use crate::rust::rholang::sorter::score_tree::{Score, ScoreAtom, Tree};
 use crate::rust::rholang::sorter::var_sort_matcher::VarSortMatcher;
 
@@ -918,6 +919,10 @@ impl Sortable<Expr> for ExprSortMatcher {
                         ),
                     )
                 }
+
+                ExprInstance::EFreeBody(free) => sort_efree(free),
+
+                ExprInstance::EParamsBody(params) => sort_eparams(params),
             },
 
             // TODO get rid of Empty nodes in Protobuf unless they represent sth indeed optional - OLD

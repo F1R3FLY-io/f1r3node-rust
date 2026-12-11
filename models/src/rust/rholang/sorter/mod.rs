@@ -8,6 +8,7 @@ pub mod new_sort_matcher;
 pub mod ordering;
 pub mod par_sort_matcher;
 pub mod receive_sort_matcher;
+pub mod reified_sorter;
 pub mod score_tree;
 pub mod send_sort_matcher;
 pub mod sortable;

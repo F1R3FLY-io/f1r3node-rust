@@ -2,6 +2,7 @@
 
 use super::cost_accounting_sorter::sort_signature;
 use super::par_sort_matcher::ParSortMatcher;
+use super::reified_sorter::sort_query_spec;
 use super::score_tree::{Score, ScoreAtom, ScoredTerm, Tree};
 use super::sortable::Sortable;
 use super::var_sort_matcher::VarSortMatcher;
@@ -36,6 +37,10 @@ impl ReceiveSortMatcher {
         };
 
         let sorted_signature = bind.cost_signature.as_ref().map(sort_signature);
+        let (sorted_query, query_score) = match bind.query_spec.as_ref().map(sort_query_spec) {
+            Some(sorted) => (Some(sorted.term), Some(sorted.score)),
+            None => (None, None),
+        };
         ScoredTerm {
             term: ReceiveBind {
                 patterns: sorted_patterns
@@ -47,6 +52,7 @@ impl ReceiveSortMatcher {
                 remainder: bind.remainder,
                 free_count: bind.free_count,
                 cost_signature: sorted_signature.as_ref().map(|s| s.term.clone()),
+                query_spec: sorted_query,
             },
             score: Tree::Node(
                 vec![sorted_channel.score]
@@ -54,6 +60,7 @@ impl ReceiveSortMatcher {
                     .chain(sorted_patterns.into_iter().map(|p| p.score))
                     .chain(vec![sorted_remainder.score].into_iter())
                     .chain(sorted_signature.map(|s| s.score))
+                    .chain(query_score)
                     .collect(),
             ),
         }

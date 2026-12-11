@@ -1,6 +1,7 @@
 // See models/src/main/scala/coop/rchain/models/rholang/sorter/NewSortMatcher.scala
 
 use super::par_sort_matcher::ParSortMatcher;
+use super::reified_sorter::sort_space_types;
 use super::score_tree::{ScoreAtom, ScoredTerm, Tree};
 use super::sortable::Sortable;
 use crate::rhoapi::{New, Par};
@@ -45,6 +46,8 @@ impl Sortable<New> for NewSortMatcher {
             )]
         };
 
+        let (space_types, annotation_score) = sort_space_types(&n.space_types);
+
         ScoredTerm {
             term: New {
                 bind_count: n.bind_count,
@@ -52,6 +55,7 @@ impl Sortable<New> for NewSortMatcher {
                 uri: sorted_uri,
                 injections: n.injections.clone(),
                 locally_free: n.locally_free.clone(),
+                space_types,
             },
             score: Tree::Node(
                 std::iter::once(Tree::<ScoreAtom>::create_leaf_from_i64(Score::NEW as i64))
@@ -61,6 +65,7 @@ impl Sortable<New> for NewSortMatcher {
                     .chain(uri_score.into_iter())
                     .chain(injections_score.into_iter())
                     .chain(std::iter::once(sorted_par.score))
+                    .chain(annotation_score)
                     .collect(),
             ),
         }

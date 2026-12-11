@@ -251,6 +251,8 @@ impl Score {
     pub const ELAMBDA: i32 = 123;
     pub const EAPP: i32 = 124;
     pub const EPI: i32 = 125;
+    pub const EFREE: i32 = 126;
+    pub const EPARAMS: i32 = 127;
 
     // Other
     pub const QUOTE: i32 = 203;
@@ -296,6 +298,10 @@ impl Score {
     pub const COST_SIG_NAME: i32 = 316;
     pub const COST_SIG_UNIT: i32 = 317;
     pub const COST_SIG_SIGNER: i32 = 318;
+    pub const USE_BLOCK: i32 = 319;
+    pub const SEND_PARAMS: i32 = 320;
+    pub const QUERY_SPEC: i32 = 321;
+    pub const SPACE_ANNOTATION: i32 = 322;
 
     pub const PAR: i32 = 999;
 }
