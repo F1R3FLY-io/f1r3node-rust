@@ -1,0 +1,1869 @@
+{
+  "schema": "reified-rspaces-model-map/2",
+  "phase": "P1",
+  "title": "Reified RSpaces P1: Rust items of the storage substrate, the fix rules FR-1 to FR-9, the round-2 rules FR-1', FR-5', FR-7' and FR-9' the round-3 rule FR-10 and decision 36 (replay reproduces play), and the formal models that cover them",
+  "design": "p1-design-report §5(a), plan decision 19 (D1-D7), P1 fix rules FR-1 to FR-9, the round-2 rules FR-1', FR-5', FR-7' and FR-9' and the round-3 rule FR-10 (prompts/p1-fix-rules.md, plan decision 30), and decision 36 (it amends decision 19: an unpaired replay fire stages and fails at commit)",
+  "code_base": "The host code that the models cite is the tree of this branch on the ca-canary base 4ae48140c. The P1 items are in new files. The line numbers below are informative. The checker finds each item by its scope and name. An item with \"status\": \"pending\" is code that another change still writes. Changed by the base change to ca-canary (decision 153): the host code is the code of the base 4ae48140c. Before, it was the campaign tree after the merge of feature/cost-accounted-rho at 4d67b5ccc (HEAD 6f7a80da3 before the merge).",
+  "checker": "scripts/verify-reified/check-model-map.py",
+  "formal_files": {
+    "rocq": [
+      "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "formal/rocq/reified_rspaces/theories/VolatileSweep.v"
+    ],
+    "tla": [
+      "formal/tlaplus/reified_rspaces/CheckpointReplay.tla",
+      "formal/tlaplus/reified_rspaces/TxnLockCoverage.tla"
+    ]
+  },
+  "headlines": {
+    "H1": {
+      "kind": "rocq",
+      "name": "commit_trace_eq_host",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "A commit makes the same observer calls, events and status as the host run of the same operations. Changed by the base change to ca-canary (decision 157): the observer is an abstract parameter of the theory. The branch is the instance that accepts every call and gives no directive, and the charges of cost mapping C1.1 are not observer calls."
+    },
+    "H2": {
+      "kind": "rocq",
+      "name": "commit_state_eq_host",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "A commit leaves the same store as the host run (data and continuation lists up to permutation)."
+    },
+    "H3": {
+      "kind": "rocq",
+      "name": "counter_timing_play_replay",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "The play counter closure gives the same COMM counts as the replay increment-first rule."
+    },
+    "H4": {
+      "kind": "rocq",
+      "name": "verify_sound_complete",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "verify looks up only the trigger key of the fire (FR-3). It pairs a COMM exactly when the log holds the trigger event and an unpaired recorded occurrence remains, and recorded_comms reports the same copies. Decision 36: a fire whose log lacks the trigger event stages unpaired, with no pairing and no binding change, and an unpaired fire never commits: it emits no event or effect and leaves the bindings and the store. The any-key rule before FR-3 and the literal design rule both over-pair. Changed by the base change to ca-canary (decision 156): the code pairs a COMM only at the recorded row at the cursor of the job (rules R3 and R5), which is stricter than the free occurrence of the model. RiggedSpaceReplayOrder.tla checks that pairing (G3)."
+    },
+    "H5": {
+      "kind": "rocq",
+      "name": "replay_pairs_each_comm_once",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "Replay pairs every recorded COMM occurrence at most once."
+    },
+    "H6": {
+      "kind": "rocq",
+      "name": "view_commit_coherent",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "The staged view equals the committed store."
+    },
+    "H7": {
+      "kind": "rocq",
+      "name": "joins_lockstep_preserved",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "The join entries stay in lockstep with the waiting continuations."
+    },
+    "H8": {
+      "kind": "rocq",
+      "name": "sub_order_between",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "Sub-orders follow the parent order, precede its successors, and are contiguous and unique."
+    },
+    "H9": {
+      "kind": "rocq",
+      "name": "abort_inert",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "A drop, an access error and a commit after a store swap change no store, binding, observer call, event or generation. The reads of the aborted session stay cached, but FR-1 admits only fresh canonical keys, so the checkpoint succeeds with the same history map. Changed by the base change to ca-canary (decision 157): the observer is an abstract parameter of the theory. The branch is the instance that accepts every call and gives no directive, and the charges of cost mapping C1.1 are not observer calls."
+    },
+    "H10": {
+      "kind": "rocq",
+      "name": "coverage_total",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "Every store change of a commit has its event."
+    },
+    "H11": {
+      "kind": "rocq",
+      "name": "peek_reproduces_trace_eq_host",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "FR-10 and decision 45 (Rule E): a staged transaction with the re-stores of a consume-side peek fire right after the fire commits with the observer calls, events, status and bindings of the host run in which the reducer's produce_peeks sends the removed records again, and the stores are equal (data and continuation lists up to permutation). A committed fire never stores a datum, the receipt carries the stored persist flags, a fire removes its stored non-persistent records in the view also for a peek, the re-stores are exactly HEAD's produce_peeks, each re-store has the identity of the removed record and is a staged Store, and a peek fire with its re-stores keeps every data list up to permutation. After a produce-side fire, HEAD's re-produces are the re-offer of the incoming datum plus the re-stores. The decision 30 re-offer conjuncts are unchanged. Changed by the base change to ca-canary (decision 157): the observer is an abstract parameter of the theory. The branch is the instance that accepts every call and gives no directive, and the charges of cost mapping C1.1 are not observer calls."
+    },
+    "H12": {
+      "kind": "rocq",
+      "name": "reporting_trace_is_replay_trace",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "The reporting mode stages and commits as the replay mode does."
+    },
+    "H13": {
+      "kind": "rocq",
+      "name": "sweep_exact",
+      "file": "formal/rocq/reified_rspaces/theories/VolatileSweep.v",
+      "statement": "Decision 159: after a read-only validation, the sweep removes exactly the data of the volatile channels and keeps every waiting continuation and join entry, so under lockstep each waiting continuation keeps the join entry of each of its channels. Through the handle, a sweep in a context that holds an open transaction of the same handle fails closed with NestedTransaction and leaves the store as it was (FR-9'). In any other context the handle runs exactly this sweep."
+    },
+    "H14": {
+      "kind": "rocq",
+      "name": "delete_absent_identity",
+      "file": "formal/rocq/reified_rspaces/theories/VolatileSweep.v",
+      "statement": "A history delete of an absent key changes nothing, in make_actions and in the duplicate-checking checkpoint."
+    },
+    "H15": {
+      "kind": "rocq",
+      "name": "sweep_root_neutral",
+      "file": "formal/rocq/reified_rspaces/theories/VolatileSweep.v",
+      "statement": "Under FR-1 (canonical cache keys) and collision-free history keys, the checkpoint after the sweep succeeds, and its trie is the trie of the checkpoint without the swept data keys (decision 159). A deploy that cached only swept data keys keeps the trie and its root. The checkpoint model rejects two actions on one key."
+    },
+    "H16": {
+      "kind": "rocq",
+      "name": "leaf_count_is_length",
+      "file": "formal/rocq/reified_rspaces/theories/VolatileSweep.v",
+      "statement": "After a successful checkpoint, the root leaf record count is the length of the data list."
+    },
+    "H17": {
+      "kind": "rocq",
+      "name": "non_canonical_fails_closed",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "FR-1': a group that is not non-decreasing fails with NonCanonicalChannelOrder, and a non-decreasing group passes, also when it repeats a channel. Each permutation class has exactly one member that passes, its sorted list. A non-canonical read or stage fails before any store or cache effect, every access caches only fresh canonical keys, and a successful session stages exactly the operations of stage_all, each with canonical groups."
+    },
+    "H18": {
+      "kind": "rocq",
+      "name": "canonical_reads_root_neutral",
+      "file": "formal/rocq/reified_rspaces/theories/VolatileSweep.v",
+      "statement": "A non-canonical read fails. Reads of canonical keys change no stored list, keep the cache duplicate free, canonical and read-through, and leave the checkpoint trie with the same leaf at every history key, so the root is unchanged."
+    },
+    "H20": {
+      "kind": "rocq",
+      "name": "parent_order_single_txn",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "FR-5 and FR-5': sub_order is injective. A second commit under one parent in one evaluation scope fails before any effect. A scope reset (begin_evaluation_scope), a store swap and a session change each reset the tracker. Every run of commits in one scope emits pairwise distinct sub-orders of fresh parents. Two evaluations of one deploy that a reset separates both commit under the same parent path, and without a reset the second commit fails."
+    },
+    "H21": {
+      "kind": "rocq",
+      "name": "view_identity_is_store_identity",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "FR-2: view lookups and the installed guard respect store identity, the staged view agrees with the committed store after the same writes, and an Ord-keyed view disagrees for two channels with one store identity."
+    },
+    "H22": {
+      "kind": "rocq",
+      "name": "checkpoint_rejects_duplicate_key_actions",
+      "file": "formal/rocq/reified_rspaces/theories/VolatileSweep.v",
+      "statement": "The checkpoint refuses two actions on one history key, as RadixHistory::process does. Two cached permutations of one group, or a read of a permuted key next to its cached group, make the checkpoint fail. Under FR-1' the sorted list is the unique canonical member of its permutation class, also when a group repeats a channel. So with collision freedom up to order the canonical cache keys have distinct history keys (key_injective)."
+    },
+    "H23": {
+      "kind": "rocq",
+      "name": "replay_reproduces_play_run",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "Decision 36: play and replay stage the same operations from the same view. When the bindings of replay hold the IO events and the COMMs that play commits (the commit log of play), replay stages exactly the operations of play, and its commit makes the observer calls of play (directive queries erased), the events, the status and the store of play. An operation that play rejects (an out-of-phlo charge) fails replay at the same call after the same prefix. Changed by the base change to ca-canary (decision 157): the observer is an abstract parameter of the theory. The branch is the instance that accepts every call and gives no directive, and the charges of cost mapping C1.1 are not observer calls."
+    },
+    "H28": {
+      "kind": "rocq",
+      "name": "coverage_commit",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "P9 (amendment A10): with the leaf-hash, decoded-row and event-multiplicity premises, the index of the log of each commit names the channel of each changed data leaf and the group of each changed continuation leaf and join (channel coverage; H10 is the record coverage)."
+    },
+    "H29": {
+      "kind": "rocq",
+      "name": "two_block_replay_preserves_roots",
+      "file": "formal/rocq/reified_rspaces/theories/EventCorrelation.v",
+      "statement": "P9 (amendment A10): with a hash premise, a validator that resets to a root before each of two blocks and replays each block with the commit log of play gets the events, the statuses, the stores and the roots of play (H23 once for each block)."
+    },
+    "T1": {
+      "kind": "tla",
+      "name": "ReplayPrefixEqual",
+      "file": "formal/tlaplus/reified_rspaces/CheckpointReplay.tla",
+      "statement": "The replay log is a prefix of the play log, and equals it when the replay completes."
+    },
+    "T2": {
+      "kind": "tla",
+      "name": "SameRootIffSameState",
+      "file": "formal/tlaplus/reified_rspaces/CheckpointReplay.tla",
+      "statement": "Two checkpoints have the same root exactly when they have the same hot store state."
+    },
+    "T3": {
+      "kind": "tla",
+      "name": "PairedOnce",
+      "file": "formal/tlaplus/reified_rspaces/CheckpointReplay.tla",
+      "statement": "Replay pairs a COMM at most as often as the play log records it."
+    },
+    "T4": {
+      "kind": "tla",
+      "name": "NoVolatileResidue",
+      "file": "formal/tlaplus/reified_rspaces/CheckpointReplay.tla",
+      "statement": "No history trie holds a datum of a volatile channel. Decision 159: the waiting continuations and the join entries of a volatile channel stay, and they are no residue."
+    },
+    "T5": {
+      "kind": "tla",
+      "name": "Serializable",
+      "file": "formal/tlaplus/reified_rspaces/TxnLockCoverage.tla",
+      "statement": "With FR-4 lock coverage, every interleaving of space transactions and host operations equals a serial order of the committed units, also for groups that repeat a channel (FR-1'). UncoveredChannelUnsafe and UnjoinedChannelUnsafe refute it."
+    },
+    "T6": {
+      "kind": "tla",
+      "name": "ReplayOutcomeEqual",
+      "file": "formal/tlaplus/reified_rspaces/CheckpointReplay.tla",
+      "statement": "Decision 36: an honest block (its log is the commit log of play) is never rejected, and its replayed deploy ends with the failure and the spending of play, also when the deploy runs out of phlo inside a transaction."
+    },
+    "T7": {
+      "kind": "tla",
+      "name": "MergeFindsJoins",
+      "file": "formal/tlaplus/reified_rspaces/CheckpointReplay.tla",
+      "statement": "Decision 159: for an honest block, the pre-state trie or the post-state trie holds the join entry of each consume that the merge of ca-canary counts as affected, because the data-only sweep keeps the join entries of the volatile channels. FullSweepUnsafe, a sweep that also removes the waiting continuations and the join entries, refutes it."
+    }
+  },
+  "rules": {
+    "FR-1": {
+      "title": "Canonical channel order",
+      "review": "D1",
+      "items": [
+        "require_canonical",
+        "canonical_group_key",
+        "group_identity",
+        "TxnCore::admit_group",
+        "TxnCore::read_continuations",
+        "TxnCore::read_joins",
+        "TxnView::load_joins",
+        "sweep_volatile_channels",
+        "SpaceTxnError::NonCanonicalChannelOrder"
+      ],
+      "covers": [
+        "H9",
+        "H13",
+        "H15",
+        "H17",
+        "H18",
+        "H22"
+      ],
+      "amended_by": "FR-1'"
+    },
+    "FR-1'": {
+      "title": "Canonical order allows repeats (round 2)",
+      "review": "D1",
+      "amends": "FR-1",
+      "items": [
+        "require_canonical",
+        "canonical_group_key",
+        "group_identity",
+        "TxnCore::admit_group",
+        "TxnView::load_joins",
+        "sweep_volatile_channels",
+        "SpaceTxnError::NonCanonicalChannelOrder"
+      ],
+      "covers": [
+        "H9",
+        "H13",
+        "H15",
+        "H17",
+        "H18",
+        "H22",
+        "T5"
+      ]
+    },
+    "FR-2": {
+      "title": "Store identity",
+      "review": "D2",
+      "items": [
+        "channel_key",
+        "group_identity",
+        "TxnView",
+        "installed_channels"
+      ],
+      "covers": [
+        "H21"
+      ]
+    },
+    "FR-3": {
+      "title": "Trigger-key replay pairing",
+      "review": "D3",
+      "items": [
+        "HostTxn::recorded_comms",
+        "SpaceTxnError::ReplayDivergence"
+      ],
+      "covers": [
+        "H4",
+        "H5",
+        "T3"
+      ],
+      "note": "Decision 36 (it amends decision 19) keeps the trigger-key rule and changes only the consequence of no pairing: the fire fails at commit (H4, H23, T6). Rigged replay on ca-canary checks the staged outcome of each operation against its recorded row before any effect of the operation (check_outcome in ReplayBackend::apply_produce and ReplayBackend::apply_consume, rules R3 and R5 of the replay design)."
+    },
+    "FR-4": {
+      "title": "Lock coverage",
+      "review": "D4",
+      "items": [
+        "LockCoverage",
+        "LockCoverage::of",
+        "LockCoverage::require",
+        "TxnCore::admit_group",
+        "TxnCore::stage_produce",
+        "TxnCore::stage_consume",
+        "SpaceTxnError::UnlockedChannel"
+      ],
+      "covers": [
+        "T5"
+      ]
+    },
+    "FR-5": {
+      "title": "One transaction per parent order",
+      "review": "D5",
+      "items": [
+        "CommittedParents::admit",
+        "TxnRegistration::admit_parent",
+        "HandleState",
+        "commit_staged",
+        "SpaceTxnError::ParentOrderReused"
+      ],
+      "covers": [
+        "H8",
+        "H20"
+      ],
+      "amended_by": "FR-5'"
+    },
+    "FR-5'": {
+      "title": "Parent tracking per root evaluation scope (round 2)",
+      "review": "D5",
+      "amends": "FR-5",
+      "items": [
+        "SpaceStoreHandle::begin_evaluation_scope",
+        "CommittedParents::admit",
+        "TxnRegistration::admit_parent",
+        "HandleState",
+        "commit_staged"
+      ],
+      "covers": [
+        "H20"
+      ]
+    },
+    "FR-6": {
+      "title": "Checked counters",
+      "review": "D6",
+      "items": [
+        "counter_room",
+        "TxnView::staged_count",
+        "TxnCore::next_delta",
+        "SpaceTxnError::CounterOverflow"
+      ],
+      "covers": [
+        "H3",
+        "H9"
+      ]
+    },
+    "FR-7": {
+      "title": "Build-independent checks",
+      "review": "D7",
+      "items": [
+        "commit_operation",
+        "check_event_correlation",
+        "check_removed_records"
+      ],
+      "covers": [
+        "H6",
+        "H10"
+      ],
+      "amended_by": "FR-7'"
+    },
+    "FR-7'": {
+      "title": "Always-on checks cost O(changed entries) (round 2)",
+      "review": "D7",
+      "amends": "FR-7",
+      "items": [
+        "commit_operation",
+        "check_event_correlation",
+        "check_removed_records"
+      ],
+      "covers": [
+        "H6",
+        "H10"
+      ],
+      "note": "The checks now inspect only the entries that an operation changes. Their decisions and failure semantics (Inconsistent, EventCoverage) are unchanged, so the model is unchanged."
+    },
+    "FR-8": {
+      "title": "Sweep bookkeeping",
+      "review": "D8",
+      "items": [
+        "sweep_volatile_channels",
+        "SweepReport"
+      ],
+      "covers": [],
+      "unmodeled": "The counts and the replay estimate have no store effect. H13 covers the removals."
+    },
+    "FR-9": {
+      "title": "Nested begin",
+      "review": "hazard",
+      "items": [
+        "TxnRegistration::register",
+        "TxnContext",
+        "HandleState",
+        "SpaceTxnError::NestedTransaction"
+      ],
+      "covers": [],
+      "unmodeled": "A guard at begin with no store effect. It is outside the Rocq and TLA+ models.",
+      "amended_by": "FR-9'"
+    },
+    "FR-9'": {
+      "title": "The sweep honors the nested-transaction guard (round 2)",
+      "review": "hazard",
+      "amends": "FR-9",
+      "items": [
+        "SpaceStoreHandle::sweep_volatile",
+        "HandleState",
+        "TxnContext",
+        "SpaceTxnError::NestedTransaction"
+      ],
+      "covers": [
+        "H13"
+      ]
+    },
+    "FR-10": {
+      "title": "Peek fires re-offer the sent value (round 3)",
+      "review": "P4 arbitration A1",
+      "decision": "plan decision 30",
+      "supersedes": "The storing of the incoming datum of a produce-side peek fire (P1 §6, plan decision 19).",
+      "items": [
+        "TxnCore::stage_produce",
+        "TxnView::apply_fire_to_view",
+        "PlayBackend::apply_op",
+        "PlayBackend::produce_fire",
+        "ReplayBackend::apply_op",
+        "ReplayBackend::apply_produce",
+        "check_peeks",
+        "removed_records",
+        "fired_receipt"
+      ],
+      "covers": [
+        "H6",
+        "H10",
+        "H11"
+      ]
+    }
+  },
+  "items": [
+    {
+      "item": "TxnCore::stage_produce",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnCore",
+      "kind": "fn",
+      "name": "stage_produce",
+      "line": 2715,
+      "role": "Stages one produce: lock coverage of the channel (phase A), the fired group (admit_group), the join channels (phase B), then the view loads, the cursor step and the view effects (design §1.4, FR-1, FR-3, FR-4). Changed by the base change to ca-canary (decision 156): in rigged replay the cursor step takes the recorded row of the produce at the cursor of the job (rules R3, R6 and R7), and the staged entry keeps that row for the commit. A miss or a disagreement with the row ends the record, and the call stages nothing.",
+      "rocq": [
+        "stage",
+        "stage_all",
+        "pfire_ok",
+        "pair_step",
+        "vput_datum",
+        "vpf_loop",
+        "play_counters_closure",
+        "access",
+        "stage_keys",
+        "op_groups",
+        "vpf_effects",
+        "reoffer_store_staged",
+        "stage_fire",
+        "stage_fire_some",
+        "replay_stage_sim"
+      ],
+      "tla": [
+        "PlayStage",
+        "ReplayStage",
+        "Stage",
+        "CoveredAt",
+        "Mult",
+        "Need",
+        "ReplayApply"
+      ],
+      "covers": [
+        "H1",
+        "H3",
+        "H4",
+        "H5",
+        "H6",
+        "H7",
+        "H9",
+        "H11",
+        "H17",
+        "T1",
+        "T3",
+        "T5",
+        "H23",
+        "H29",
+        "T6"
+      ]
+    },
+    {
+      "item": "TxnCore::stage_consume",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnCore",
+      "kind": "fn",
+      "name": "stage_consume",
+      "line": 2893,
+      "role": "Stages one consume: admit_group (arity, canonical order, lock coverage in both phases, installed guard) before any hot-store access, then fire against stored data or park the continuation and its joins (FR-1, FR-4).",
+      "rocq": [
+        "stage",
+        "stage_all",
+        "consume_args_ok",
+        "cfire_ok",
+        "pair_step",
+        "vstore_wk",
+        "vcf_loop",
+        "vput_joins",
+        "access",
+        "stage_keys",
+        "op_groups",
+        "stage_fire",
+        "stage_fire_some",
+        "replay_stage_sim"
+      ],
+      "tla": [
+        "PlayStage",
+        "ReplayStage",
+        "Stage",
+        "CoveredAt",
+        "Mult",
+        "Need",
+        "ReplayApply"
+      ],
+      "covers": [
+        "H1",
+        "H4",
+        "H5",
+        "H6",
+        "H7",
+        "H9",
+        "H11",
+        "H17",
+        "T1",
+        "T3",
+        "T5",
+        "H23",
+        "H29",
+        "T6"
+      ]
+    },
+    {
+      "item": "StagedFire",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "struct",
+      "name": "StagedFire",
+      "line": 2012,
+      "role": "A staged produce-side fire: the channels and the key of the fired group, the waiting continuation, the candidates, the staged COMM, the removed records and the position of the continuation. Changed by the base change to ca-canary (decision 156): the fire holds no recorded COMM. In rigged replay the staged entry of the operation holds its recorded row, and check_outcome compares the staged COMM with the COMM of that row at the commit (rules R3 and R5).",
+      "rocq": [
+        "Staged",
+        "stage_fire"
+      ],
+      "tla": [
+        "ReplayApply"
+      ],
+      "covers": [
+        "H4",
+        "H23",
+        "H29"
+      ]
+    },
+    {
+      "item": "StagedConsumeFire",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "struct",
+      "name": "StagedConsumeFire",
+      "line": 2037,
+      "role": "A staged consume-side fire: the key of its group, the candidates, the staged COMM and the removed records. Changed by the base change to ca-canary (decision 156): the fire holds no recorded COMM, as StagedFire holds none.",
+      "rocq": [
+        "Staged",
+        "stage_fire"
+      ],
+      "tla": [
+        "ReplayApply"
+      ],
+      "covers": [
+        "H4",
+        "H23",
+        "H29"
+      ]
+    },
+    {
+      "item": "PlayBackend::apply_op",
+      "required": true,
+      "mode": "play",
+      "file": "rspace++/src/rspace/rspace/space_play.rs",
+      "scope": "PlayBackend",
+      "kind": "fn",
+      "name": "apply_op",
+      "line": 72,
+      "role": "Commits one staged operation through the host play call sequence (design §2.1).",
+      "rocq": [
+        "commit_op",
+        "commit_play_produce",
+        "commit_play_consume",
+        "space_prelude",
+        "space_pf_loop",
+        "space_cf_loop",
+        "host_play_produce",
+        "host_play_consume",
+        "fire_stores_no_datum",
+        "replay_commit_op_sim",
+        "replay_produce_sim",
+        "replay_consume_sim"
+      ],
+      "tla": [
+        "PlayCommit"
+      ],
+      "covers": [
+        "H1",
+        "H2",
+        "H3",
+        "H6",
+        "H10",
+        "H28",
+        "H11",
+        "T1",
+        "T2",
+        "H23",
+        "H29",
+        "T6"
+      ]
+    },
+    {
+      "item": "PlayBackend::produce_fire",
+      "required": false,
+      "mode": "play",
+      "file": "rspace++/src/rspace/rspace/space_play.rs",
+      "scope": "PlayBackend",
+      "kind": "fn",
+      "name": "produce_fire",
+      "line": 189,
+      "role": "The play commit of a produce-side fire (source, fire), as process_match_found of ops_produce.rs. Changed by the base change to ca-canary (decision 157): it makes no observer call, and it logs the COMM only, because PlayBackend::apply_produce logs the produce before the search charges (cost mapping C1.1). Then it removes the continuation unless it persists, and the matched non-persistent records with the joins that no waiter keeps (remove_matched_datum_and_join), also for a peek fire (decision 45). FR-10: it never stores the incoming datum. It returns fired_receipt with the flags of the host.",
+      "rocq": [
+        "commit_play_produce",
+        "space_pf_loop",
+        "fire_stores_no_datum",
+        "fired_receipt",
+        "wrap_flags",
+        "receipt_flags_are_persist"
+      ],
+      "tla": [
+        "PlayCommit"
+      ],
+      "covers": [
+        "H1",
+        "H2",
+        "H10",
+        "H28",
+        "H11"
+      ]
+    },
+    {
+      "item": "ReplayBackend::apply_op",
+      "required": true,
+      "mode": "replay",
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayBackend",
+      "kind": "fn",
+      "name": "apply_op",
+      "line": 542,
+      "role": "Commits one staged operation through the host replay call sequence (design §2.2). Changed by the base change to ca-canary (decision 156): every operation of a rigged replay commit has its recorded row, and an operation without one fails with RowDivergence. apply_produce and apply_consume commit the operation against that row, and each fire removes the bindings of its COMM.",
+      "rocq": [
+        "commit_op",
+        "commit_replay_produce",
+        "commit_replay_consume",
+        "unbind",
+        "host_replay_produce",
+        "host_replay_consume",
+        "rig",
+        "fire_stores_no_datum",
+        "replay_commit_op_sim",
+        "unpaired_fire_inert"
+      ],
+      "tla": [
+        "ReplayCommit",
+        "Rig"
+      ],
+      "covers": [
+        "H1",
+        "H2",
+        "H3",
+        "H5",
+        "H10",
+        "H28",
+        "H11",
+        "T1",
+        "T3",
+        "H4",
+        "H23",
+        "H29",
+        "T6"
+      ]
+    },
+    {
+      "item": "ReplayBackend::apply_produce",
+      "required": false,
+      "mode": "replay",
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayBackend",
+      "kind": "fn",
+      "name": "apply_produce",
+      "line": 775,
+      "role": "The replay commit of a produce (replay_rspace.rs locked_produce and handle_match): the read-only checks, check_outcome of the staged outcome against the recorded row, the issue charge, the log of the produce, which steps the counter of a non-persistent produce, COMMIT-ROW, then the store of the datum or the fire, and the result charge. Decision 36: a fire whose recorded row is not the same COMM fails with ReplayDivergence before any effect. A fire logs the COMM, removes the continuation unless it persists, removes the matched records and their joins, also for a peek fire (decision 45), and removes the bindings of the COMM. FR-10: it never stores the incoming datum. It returns fired_receipt with the produce of the recorded COMM.",
+      "rocq": [
+        "commit_replay_produce",
+        "space_pf_loop",
+        "unbind",
+        "fire_stores_no_datum",
+        "fired_receipt",
+        "wrap_flags",
+        "receipt_flags_are_persist",
+        "unpaired_fire_inert",
+        "replay_produce_sim"
+      ],
+      "tla": [
+        "ReplayCommit",
+        "ReplayApply"
+      ],
+      "covers": [
+        "H1",
+        "H2",
+        "H3",
+        "H5",
+        "H10",
+        "H28",
+        "H11",
+        "H4",
+        "H23",
+        "H29",
+        "T6"
+      ]
+    },
+    {
+      "item": "ReplayBackend::apply_consume",
+      "required": false,
+      "mode": "replay",
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayBackend",
+      "kind": "fn",
+      "name": "apply_consume",
+      "line": 859,
+      "role": "The replay commit of a consume (replay_rspace.rs locked_consume): the read-only checks, check_outcome of the staged outcome against the recorded row, the issue charge, the log of the consume, COMMIT-ROW, then the park of the continuation or the fire, and the result charge. Decision 36: a fire whose recorded row is not the same COMM fails with ReplayDivergence before any effect. A fire logs the COMM, removes the stored non-persistent records and removes the bindings of the COMM.",
+      "rocq": [
+        "commit_replay_consume",
+        "unpaired_fire_inert",
+        "replay_consume_sim"
+      ],
+      "tla": [
+        "ReplayCommit"
+      ],
+      "covers": [
+        "H1",
+        "H4",
+        "H23",
+        "H29",
+        "T6"
+      ]
+    },
+    {
+      "item": "ReportingRspace::begin",
+      "required": true,
+      "mode": "reporting",
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReportingRspace",
+      "kind": "fn",
+      "name": "begin_phase_a",
+      "line": 1091,
+      "role": "The reporting mode: begin_replay with SpaceMode::Reporting, so apply_op is ReplayBackend::apply_op (design §2.3).",
+      "rocq": [
+        "backend",
+        "with_mode"
+      ],
+      "tla": [],
+      "covers": [
+        "H12"
+      ]
+    },
+    {
+      "item": "begin_replay",
+      "required": false,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "begin_replay",
+      "line": 932,
+      "role": "Opens a replay or reporting transaction over ReplayBackend.",
+      "rocq": [
+        "backend",
+        "txn_begin"
+      ],
+      "tla": [
+        "ReplayBegin"
+      ],
+      "covers": [
+        "H9",
+        "H12"
+      ]
+    },
+    {
+      "item": "commit_staged",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "commit_staged",
+      "line": 3699,
+      "role": "Applies the staged operations in order under sub_order(parent, i). StoreSwapped rejects the commit before any operation, and TxnRegistration::admit_parent rejects a second commit under one parent (FR-5). A failure of operation i keeps operations 0..i (decision D6). Changed by the base change to ca-canary (decision 156): in rigged replay, a fire whose recorded row does not hold its COMM fails here with ReplayDivergence, with the same prefix. Let k be the first staged operation without a recorded row, or the operation at which the record of the job ended in staging. The commit applies the operations before k and charges the issue of k. When the record of k ended at its COMM row, the IO row of k also commits, with no store and no fire. Then the job keeps a cut ticket, and the commit fails with RecordCut (step 7 of a space job). The record ends normally when k is the second operation and the first one is the leading anchor, with a stored row, and parked (rules R6 and R7).",
+      "rocq": [
+        "commit_run",
+        "txn_lifecycle",
+        "sub_order",
+        "commit_gate",
+        "run_calls",
+        "replay_sim_gen",
+        "view_commit_coherent"
+      ],
+      "tla": [
+        "PlayCommit",
+        "ReplayCommit",
+        "Commit"
+      ],
+      "covers": [
+        "H1",
+        "H2",
+        "H8",
+        "H9",
+        "H20",
+        "T1",
+        "T5",
+        "H6",
+        "H23",
+        "H29",
+        "T6"
+      ]
+    },
+    {
+      "item": "commit_operation",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "commit_operation",
+      "line": 3624,
+      "role": "Commits one staged operation: apply_op applies it, after the state check of the entries that it removes (ready_produce, ready_consume), and then the event correlation is checked. Both checks cost O(changed entries) and run in every build profile, so debug and release commit identical results (FR-7').",
+      "rocq": [
+        "commit_op",
+        "view_store",
+        "covered"
+      ],
+      "tla": [],
+      "covers": [
+        "H6",
+        "H10",
+        "H28"
+      ]
+    },
+    {
+      "item": "HostTxn::commit",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "HostTxn",
+      "kind": "fn",
+      "name": "commit",
+      "line": 4241,
+      "role": "Closes the transaction, clears the counter delta, commits the staged operations and releases the locks and the registration. Changed by the base change to ca-canary (decision 156): the transaction holds no staged pairing. The commit runs through commit_holding, and after the locks and the registration drop, the wakers of the rows that the commit made ready run (AFTER-COMMIT of the replay design).",
+      "rocq": [
+        "txn_lifecycle",
+        "commit_run"
+      ],
+      "tla": [
+        "PlayCommit",
+        "ReplayCommit",
+        "Commit"
+      ],
+      "covers": [
+        "H1",
+        "H2",
+        "H9",
+        "T5"
+      ]
+    },
+    {
+      "item": "TxnView",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "struct",
+      "name": "TxnView",
+      "line": 1469,
+      "role": "The staged view overlay with the counter delta (design §1.3). Every map is keyed by the store identity (FR-2).",
+      "rocq": [
+        "View",
+        "view_store",
+        "vcount",
+        "vdelta",
+        "view_get",
+        "overlay"
+      ],
+      "tla": [],
+      "covers": [
+        "H6",
+        "H7",
+        "H21"
+      ]
+    },
+    {
+      "item": "check_event_correlation",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "check_event_correlation",
+      "line": 1929,
+      "role": "Correlates the staged effects of one operation with the events that its commit emits, in every build profile (FR-7, FR-7'). By H6 the staged effects are the effects of the commit, so H10 shows that the check never fails for a staged transaction.",
+      "rocq": [
+        "covered",
+        "effect"
+      ],
+      "tla": [],
+      "covers": [
+        "H10",
+        "H28"
+      ]
+    },
+    {
+      "item": "sub_order",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "sub_order",
+      "line": 675,
+      "role": "The order of operation i of a transaction: parent.path ++ [(i, SUB_OPERATION_TAG)] (decision D3).",
+      "rocq": [
+        "sub_order",
+        "SUB_OPERATION_TAG",
+        "order_lt",
+        "path_lt"
+      ],
+      "tla": [],
+      "covers": [
+        "H8"
+      ]
+    },
+    {
+      "item": "SUB_OPERATION_TAG",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "const",
+      "name": "SUB_OPERATION_TAG",
+      "line": 671,
+      "role": "The path tag 2 of a sub-order. ReductionContext uses 0 and 1.",
+      "rocq": [
+        "SUB_OPERATION_TAG"
+      ],
+      "tla": [],
+      "covers": [
+        "H8"
+      ]
+    },
+    {
+      "item": "sweep_volatile_channels",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "sweep_volatile_channels",
+      "line": 4418,
+      "role": "The volatile sweep of every host mode (design §3.1): the validation of plan_sweep (installed guard, require_canonical on every stored join group, crossing groups, persisted keys) before any mutation, the data loop, and the post check of check_swept. Decision 159: the sweep removes only the data, and the waiting continuations and the join entries of the swept channels stay, because the merger of ca-canary looks up the join record of each logged consume. SweepReport counts the swept channels and the removed records.",
+      "rocq": [
+        "sweep_volatile",
+        "groups",
+        "validate",
+        "post_ok",
+        "remove_all_data",
+        "canonical"
+      ],
+      "tla": [
+        "Sweep",
+        "PlayDeployEnd",
+        "ReplayDeployEnd"
+      ],
+      "covers": [
+        "H13",
+        "H14",
+        "H15",
+        "T2",
+        "T4",
+        "T7"
+      ]
+    },
+    {
+      "item": "RSpace::sweep_volatile",
+      "required": true,
+      "mode": "play",
+      "file": "rspace++/src/rspace/rspace/space_play.rs",
+      "scope": "RSpace",
+      "kind": "fn",
+      "name": "sweep_volatile",
+      "line": 314,
+      "role": "The play host sweep: consume_lock on the swept channels, the history reader at the current root, then sweep_volatile_channels.",
+      "rocq": [
+        "sweep_volatile"
+      ],
+      "tla": [
+        "PlayDeployEnd"
+      ],
+      "covers": [
+        "H13",
+        "H15",
+        "T4",
+        "T7"
+      ]
+    },
+    {
+      "item": "ReplayRSpace::sweep_volatile",
+      "required": true,
+      "mode": "replay",
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayRSpace",
+      "kind": "fn",
+      "name": "sweep_volatile",
+      "line": 1062,
+      "role": "The replay host sweep through sweep_replay.",
+      "rocq": [
+        "sweep_volatile"
+      ],
+      "tla": [
+        "ReplayDeployEnd"
+      ],
+      "covers": [
+        "H13",
+        "H15",
+        "T4",
+        "T7"
+      ]
+    },
+    {
+      "item": "ReportingRspace::sweep_volatile",
+      "required": true,
+      "mode": "reporting",
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReportingRspace",
+      "kind": "fn",
+      "name": "sweep_volatile",
+      "line": 1103,
+      "role": "The reporting host sweep: sweep_replay over the inner replay space.",
+      "rocq": [
+        "sweep_volatile"
+      ],
+      "tla": [
+        "ReplayDeployEnd"
+      ],
+      "covers": [
+        "H13",
+        "H15",
+        "T4",
+        "T7"
+      ]
+    },
+    {
+      "item": "SpaceStoreHandle::sweep_volatile",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceStoreHandle",
+      "kind": "fn",
+      "name": "sweep_volatile",
+      "line": 978,
+      "role": "Runs the sweep of the host through the handle. It fails closed with NestedTransaction, before any lock or hot-store access, when the current task holds an open transaction of this handle (FR-9').",
+      "rocq": [
+        "sweep_volatile",
+        "handle_sweep"
+      ],
+      "tla": [
+        "PlayDeployEnd",
+        "ReplayDeployEnd"
+      ],
+      "covers": [
+        "H13"
+      ]
+    },
+    {
+      "item": "RadixTreeImpl::delete",
+      "required": false,
+      "file": "rspace++/src/rspace/history/radix_tree.rs",
+      "scope": "RadixTreeImpl",
+      "kind": "fn",
+      "name": "delete",
+      "line": 1088,
+      "role": "The delete of a key in the radix tree: an absent key is \"Not found\" (Ok(None)), and the caller leaves the item unchanged.",
+      "rocq": [
+        "tdelete",
+        "tlookup"
+      ],
+      "tla": [],
+      "covers": [
+        "H14"
+      ]
+    },
+    {
+      "item": "RadixTreeImpl::make_actions",
+      "required": false,
+      "file": "rspace++/src/rspace/history/radix_tree.rs",
+      "scope": "RadixTreeImpl",
+      "kind": "fn",
+      "name": "make_actions",
+      "line": 1150,
+      "role": "Applies the history actions of a checkpoint to a node of the radix tree. A delete that finds no key changes no item, and clearing_delete_actions drops the deletes of a group on an empty item, so a delete of an absent key leaves the node unchanged.",
+      "rocq": [
+        "apply_action",
+        "make_actions"
+      ],
+      "tla": [],
+      "covers": [
+        "H14"
+      ]
+    },
+    {
+      "item": "root_leaf_records",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "root_leaf_records",
+      "line": 4277,
+      "role": "The record count of the data leaf of a channel at a history root (the outer frame, decision D5).",
+      "rocq": [
+        "root_leaf_record_count",
+        "data_leaf"
+      ],
+      "tla": [],
+      "covers": [
+        "H16"
+      ]
+    },
+    {
+      "item": "RSpace::root_leaf_record_count",
+      "required": true,
+      "mode": "play",
+      "file": "rspace++/src/rspace/rspace/space_play.rs",
+      "scope": "RSpace",
+      "kind": "fn",
+      "name": "root_leaf_record_count",
+      "line": 306,
+      "role": "The play host count at the current history root.",
+      "rocq": [
+        "root_leaf_record_count",
+        "checkpoint",
+        "changes"
+      ],
+      "tla": [],
+      "covers": [
+        "H16"
+      ]
+    },
+    {
+      "item": "ReplayRSpace::root_leaf_record_count",
+      "required": true,
+      "mode": "replay",
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayRSpace",
+      "kind": "fn",
+      "name": "root_leaf_record_count",
+      "line": 1058,
+      "role": "The replay host count through replay_root_leaf_record_count.",
+      "rocq": [
+        "root_leaf_record_count"
+      ],
+      "tla": [],
+      "covers": [
+        "H16"
+      ]
+    },
+    {
+      "item": "ReportingRspace::root_leaf_record_count",
+      "required": true,
+      "mode": "reporting",
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReportingRspace",
+      "kind": "fn",
+      "name": "root_leaf_record_count",
+      "line": 1099,
+      "role": "The reporting host count over the inner replay space.",
+      "rocq": [
+        "root_leaf_record_count"
+      ],
+      "tla": [],
+      "covers": [
+        "H16"
+      ]
+    },
+    {
+      "item": "SpaceStoreHandle::root_leaf_record_count",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceStoreHandle",
+      "kind": "fn",
+      "name": "root_leaf_record_count",
+      "line": 971,
+      "role": "The handle entry point. It delegates to the host.",
+      "rocq": [
+        "root_leaf_record_count"
+      ],
+      "tla": [],
+      "covers": [
+        "H16"
+      ]
+    },
+    {
+      "item": "require_canonical",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "require_canonical",
+      "line": 1246,
+      "role": "Admits a group whose channel keys are non-decreasing (FR-1'). A group can repeat a channel. Any other order fails with NonCanonicalChannelOrder. One channel is always canonical.",
+      "rocq": [
+        "group_check",
+        "canonical",
+        "nondecreasing",
+        "first_error",
+        "ck_canonical",
+        "isort",
+        "sorted_unique_canonical"
+      ],
+      "tla": [],
+      "covers": [
+        "H15",
+        "H17",
+        "H18",
+        "H22"
+      ]
+    },
+    {
+      "item": "canonical_group_key",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "canonical_group_key",
+      "line": 1254,
+      "role": "FR-1: the key of a non-empty canonical group (group_identity, then require_canonical). Every staged group and every continuations read goes through it.",
+      "rocq": [
+        "group_check",
+        "canonical",
+        "op_groups",
+        "key_canonical"
+      ],
+      "tla": [],
+      "covers": [
+        "H17",
+        "H22"
+      ]
+    },
+    {
+      "item": "TxnCore::admit_group",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnCore",
+      "kind": "fn",
+      "name": "admit_group",
+      "line": 2473,
+      "role": "FR-1 and FR-4: arity, canonical order, lock coverage and the installed guard of a staged group, in that order and before any hot-store access.",
+      "rocq": [
+        "access",
+        "op_groups",
+        "first_error"
+      ],
+      "tla": [
+        "CoveredAt",
+        "Stage"
+      ],
+      "covers": [
+        "H17",
+        "T5"
+      ]
+    },
+    {
+      "item": "TxnCore::read_continuations",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnCore",
+      "kind": "fn",
+      "name": "read_continuations",
+      "line": 2496,
+      "role": "FR-1: SpaceTxn::continuations checks the canonical group key before the hot-store read.",
+      "rocq": [
+        "access",
+        "touch"
+      ],
+      "tla": [],
+      "covers": [
+        "H9",
+        "H17"
+      ]
+    },
+    {
+      "item": "TxnCore::read_joins",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnCore",
+      "kind": "fn",
+      "name": "read_joins",
+      "line": 2508,
+      "role": "FR-1: SpaceTxn::joins loads the joins key of the channel, then checks each returned group.",
+      "rocq": [
+        "access",
+        "touch"
+      ],
+      "tla": [],
+      "covers": [
+        "H9",
+        "H17"
+      ]
+    },
+    {
+      "item": "TxnView::load_joins",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnView",
+      "kind": "fn",
+      "name": "load_joins",
+      "line": 1536,
+      "role": "Loads the join groups of a channel through the hot store and rejects a non-canonical stored group (FR-1).",
+      "rocq": [
+        "access",
+        "stage_keys",
+        "touch"
+      ],
+      "tla": [],
+      "covers": [
+        "H9",
+        "H17",
+        "H18"
+      ]
+    },
+    {
+      "item": "SpaceTxnError::NonCanonicalChannelOrder",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceTxnError",
+      "kind": "variant",
+      "name": "NonCanonicalChannelOrder",
+      "line": 224,
+      "role": "FR-1': a channel group is not sorted (non-decreasing) by channel hash, so a decreasing pair exists (also a non-canonical stored join group in a sweep). A repeated channel is canonical.",
+      "rocq": [
+        "GroupErr",
+        "group_check",
+        "nondecreasing",
+        "validate"
+      ],
+      "tla": [],
+      "covers": [
+        "H13",
+        "H17"
+      ]
+    },
+    {
+      "item": "channel_key",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "channel_key",
+      "line": 1227,
+      "role": "FR-2: the store identity of a channel, stable_hash_provider::hash(channel), the key of every substrate map and set.",
+      "rocq": [
+        "store_get",
+        "view_get",
+        "installed_by_sid"
+      ],
+      "tla": [],
+      "covers": [
+        "H21"
+      ]
+    },
+    {
+      "item": "group_identity",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "group_identity",
+      "line": 1232,
+      "role": "FR-2: the store identity of a group, its channel keys in group order.",
+      "rocq": [
+        "stage_writes",
+        "group_check",
+        "view_get"
+      ],
+      "tla": [],
+      "covers": [
+        "H17",
+        "H21"
+      ]
+    },
+    {
+      "item": "installed_channels",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "installed_channels",
+      "line": 1427,
+      "role": "FR-2: the installed-channel guard set, keyed by store identity.",
+      "rocq": [
+        "installed_by_sid"
+      ],
+      "tla": [],
+      "covers": [
+        "H21"
+      ]
+    },
+    {
+      "item": "HostTxn::recorded_comms",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "HostTxn",
+      "kind": "fn",
+      "name": "recorded_comms",
+      "line": 3984,
+      "role": "FR-3 on ca-canary (rules CR-4, CR-5 and R5 of the replay design): the COMM of the recorded row of the queried operation at the cursor of the transaction. A stored row names no COMM, a matched row names its COMM, and no row gives none. The cursor Free names no COMM, because the record of the job holds no later row.",
+      "rocq": [
+        "available",
+        "verify",
+        "trigger_key"
+      ],
+      "tla": [],
+      "covers": [
+        "H4"
+      ]
+    },
+    {
+      "item": "SpaceTxnError::ReplayDivergence",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceTxnError",
+      "kind": "variant",
+      "name": "ReplayDivergence",
+      "line": 209,
+      "role": "FR-3 and decision 36: a replay fire that its recorded row does not pair, and the operations before it stay applied (D6). Changed by the base change to ca-canary (decision 156): check_outcome raises it at the commit of the operation, before its issue charge, when the staged outcome does not fit the recorded row: a fire on a stored row or on a row with another COMM, or a store or a park on a matched row (rules R3 and R5).",
+      "rocq": [
+        "pair_step",
+        "verify",
+        "Status",
+        "unpaired_fire_inert",
+        "stage_without_trigger_unpaired",
+        "commit_replay_produce",
+        "commit_replay_consume"
+      ],
+      "tla": [
+        "ReplayStage",
+        "ReplayApply",
+        "ReplayCommit"
+      ],
+      "covers": [
+        "H4",
+        "T3",
+        "H23",
+        "H29",
+        "T6"
+      ]
+    },
+    {
+      "item": "LockCoverage",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "struct",
+      "name": "LockCoverage",
+      "line": 1273,
+      "role": "FR-4: the exact stripes that begin holds, in phase A and phase B.",
+      "rocq": [],
+      "tla": [
+        "CoveredAt",
+        "Begin",
+        "LockIndInv"
+      ],
+      "covers": [
+        "T5"
+      ]
+    },
+    {
+      "item": "LockCoverage::of",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "LockCoverage",
+      "kind": "fn",
+      "name": "of",
+      "line": 1280,
+      "role": "FR-4: records the channel keys of phase B (decision 94).",
+      "rocq": [],
+      "tla": [
+        "Begin"
+      ],
+      "covers": [
+        "T5"
+      ]
+    },
+    {
+      "item": "LockCoverage::require",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "LockCoverage",
+      "kind": "fn",
+      "name": "require",
+      "line": 1292,
+      "role": "FR-4: a touched channel must have its stripe in the phase that the host uses for it (Produced: phase A, Joined: phase B, Consumed: both). Otherwise staging fails with UnlockedChannel.",
+      "rocq": [],
+      "tla": [
+        "CoveredAt",
+        "Stage",
+        "HostStripes"
+      ],
+      "covers": [
+        "T5"
+      ]
+    },
+    {
+      "item": "SpaceTxnError::UnlockedChannel",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceTxnError",
+      "kind": "variant",
+      "name": "UnlockedChannel",
+      "line": 228,
+      "role": "FR-4: the transaction does not hold the stripe of a touched channel in the phase that the host uses for it.",
+      "rocq": [],
+      "tla": [
+        "Stage",
+        "CoveredAt"
+      ],
+      "covers": [
+        "T5"
+      ]
+    },
+    {
+      "item": "CommittedParents::admit",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "CommittedParents",
+      "kind": "fn",
+      "name": "admit",
+      "line": 804,
+      "role": "Admits one commit per parent order in the current evaluation scope (FR-5). A commit with another session or another store Arc resets the tracker first (FR-5').",
+      "rocq": [
+        "commit_gate",
+        "Tracker",
+        "same_scope",
+        "scope_parents"
+      ],
+      "tla": [],
+      "covers": [
+        "H20"
+      ]
+    },
+    {
+      "item": "SpaceStoreHandle::begin_evaluation_scope",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceStoreHandle",
+      "kind": "fn",
+      "name": "begin_evaluation_scope",
+      "line": 962,
+      "role": "Resets the tracker of committed parents at the start of a root evaluation (FR-5'). Changed by the base change to ca-canary (decision 157): DebruijnInterpreter::begin_root_evaluation calls it when DebruijnInterpreter::inj starts a root evaluation, in play, replay and reporting. inj is the only root entry of the reducer.",
+      "rocq": [
+        "handle_step",
+        "tracker_reset",
+        "run_calls"
+      ],
+      "tla": [],
+      "covers": [
+        "H20"
+      ]
+    },
+    {
+      "item": "TxnRegistration::admit_parent",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnRegistration",
+      "kind": "fn",
+      "name": "admit_parent",
+      "line": 862,
+      "role": "FR-5: commit_staged admits the parent order after the StoreSwapped check and before any operation.",
+      "rocq": [
+        "commit_gate",
+        "run_calls"
+      ],
+      "tla": [],
+      "covers": [
+        "H20"
+      ]
+    },
+    {
+      "item": "HandleState",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "struct",
+      "name": "HandleState",
+      "line": 829,
+      "role": "The state that the clones of a handle share: the contexts with an open transaction (FR-9, FR-9') and the tracker of committed parents (FR-5, FR-5').",
+      "rocq": [
+        "Tracker",
+        "handle_sweep"
+      ],
+      "tla": [],
+      "covers": [
+        "H13",
+        "H20"
+      ]
+    },
+    {
+      "item": "SpaceTxnError::ParentOrderReused",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceTxnError",
+      "kind": "variant",
+      "name": "ParentOrderReused",
+      "line": 231,
+      "role": "FR-5: a transaction already committed under the current parent operation order.",
+      "rocq": [
+        "commit_gate"
+      ],
+      "tla": [],
+      "covers": [
+        "H20"
+      ]
+    },
+    {
+      "item": "counter_room",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "counter_room",
+      "line": 3131,
+      "role": "FR-6: checked room for one more produce counter increment before any effect.",
+      "rocq": [
+        "incr",
+        "bump"
+      ],
+      "tla": [],
+      "covers": [
+        "H3",
+        "H9"
+      ]
+    },
+    {
+      "item": "TxnView::staged_count",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnView",
+      "kind": "fn",
+      "name": "staged_count",
+      "line": 1760,
+      "role": "FR-6: the staged counter host + delta with checked arithmetic.",
+      "rocq": [
+        "vcount",
+        "vdelta"
+      ],
+      "tla": [],
+      "covers": [
+        "H3"
+      ]
+    },
+    {
+      "item": "TxnCore::next_delta",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnCore",
+      "kind": "fn",
+      "name": "next_delta",
+      "line": 2520,
+      "role": "FR-6: the staged increment of a non-persistent produce with checked arithmetic.",
+      "rocq": [
+        "vbump",
+        "incr"
+      ],
+      "tla": [],
+      "covers": [
+        "H3"
+      ]
+    },
+    {
+      "item": "SpaceTxnError::CounterOverflow",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceTxnError",
+      "kind": "variant",
+      "name": "CounterOverflow",
+      "line": 233,
+      "role": "FR-6: a produce counter would exceed i32::MAX. The operation fails before any effect.",
+      "rocq": [
+        "bump",
+        "abort_inert"
+      ],
+      "tla": [],
+      "covers": [
+        "H3",
+        "H9"
+      ]
+    },
+    {
+      "item": "check_removed_records",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "check_removed_records",
+      "line": 3225,
+      "role": "The state check of FR-7 and FR-7': before any effect of an operation, each record that it removes sits at the position where the staged view held it (Inconsistent otherwise). It costs O(changed entries) and runs in every build profile.",
+      "rocq": [
+        "host_rm_valid",
+        "hpos",
+        "view_store"
+      ],
+      "tla": [],
+      "covers": [
+        "H2",
+        "H6"
+      ]
+    },
+    {
+      "item": "SweepReport",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "struct",
+      "name": "SweepReport",
+      "line": 511,
+      "role": "FR-8: the sweep counts, the swept channels and the removed data. Changed by the base change to ca-canary (decision 159): the sweep removes no waiting continuation and no join entry, so the report counts none.",
+      "rocq": [],
+      "tla": [],
+      "covers": [],
+      "unmodeled": "FR-8 bookkeeping has no store effect. sweep_volatile_channels (H13) carries the removals that it counts."
+    },
+    {
+      "item": "TxnRegistration::register",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnRegistration",
+      "kind": "fn",
+      "name": "register",
+      "line": 846,
+      "role": "FR-9: begin fails closed with NestedTransaction before it takes any lock when the current task already holds an open transaction of the handle.",
+      "rocq": [],
+      "tla": [],
+      "covers": [],
+      "unmodeled": "FR-9 is a guard at begin with no store effect. The Rocq lifecycle and the TLA+ model have at most one open transaction for each actor. The FR-9' guard of the sweep is modeled (handle_sweep, H13)."
+    },
+    {
+      "item": "TxnContext",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "struct",
+      "name": "TxnContext",
+      "line": 766,
+      "role": "The execution context of an open transaction: the tokio task, or the thread without a task.",
+      "rocq": [
+        "handle_sweep"
+      ],
+      "tla": [],
+      "covers": [
+        "H13"
+      ]
+    },
+    {
+      "item": "SpaceTxnError::NestedTransaction",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceTxnError",
+      "kind": "variant",
+      "name": "NestedTransaction",
+      "line": 235,
+      "role": "FR-9: the current task already holds an open transaction of this handle.",
+      "rocq": [
+        "handle_sweep",
+        "SweepErr"
+      ],
+      "tla": [],
+      "covers": [
+        "H13"
+      ]
+    },
+    {
+      "item": "TxnView::apply_fire_to_view",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnView",
+      "kind": "fn",
+      "name": "apply_fire_to_view",
+      "line": 1840,
+      "role": "The view effects of a produce-side fire: the continuation removal, the removed records and the fired joins. FR-10 removed its key and incoming parameters, so it never stores the incoming datum.",
+      "rocq": [
+        "vpf_effects",
+        "vpf_loop",
+        "vremove_continuation"
+      ],
+      "tla": [],
+      "covers": [
+        "H6",
+        "H11"
+      ]
+    },
+    {
+      "item": "check_peeks",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "check_peeks",
+      "line": 1350,
+      "role": "The peeks rule of a fire: no peeks, or every bind. Any other peek set is MixedArrowJoin. It decides nothing about the removal, because every fire removes its stored non-persistent records (decision 45, Rule E).",
+      "rocq": [
+        "peeks_ok"
+      ],
+      "tla": [],
+      "covers": [
+        "H11"
+      ]
+    },
+    {
+      "item": "removed_records",
+      "required": false,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "removed_records",
+      "line": 1410,
+      "role": "The stored records that a fire removes: the non-persistent stored candidates, also for a peek fire (decision 45, Rule E). The incoming datum is never a removed record.",
+      "rocq": [
+        "fire_view_removes",
+        "np_recs",
+        "space_pf_loop",
+        "space_cf_loop",
+        "removable"
+      ],
+      "tla": [],
+      "covers": [
+        "H2",
+        "H6",
+        "H11"
+      ]
+    },
+    {
+      "item": "fired_receipt",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": null,
+      "kind": "fn",
+      "name": "fired_receipt",
+      "line": 3511,
+      "role": "fired_receipt(comm, wrapped, candidates, produce) builds the receipt of a fire from the host's wrap_result. Every result keeps the persist flag of the host (decision 45, Rule E), so a non-persistent result tells the agent that the fire removed or spent its datum. The commit fails with Inconsistent when the result count differs from the candidates.",
+      "rocq": [
+        "fired_receipt",
+        "wrap_flags",
+        "receipt_flags_are_persist",
+        "head_reproduces_produce"
+      ],
+      "tla": [],
+      "covers": [
+        "H11"
+      ]
+    }
+  ]
+}

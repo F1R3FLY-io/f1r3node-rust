@@ -1,0 +1,655 @@
+{
+  "schema": "reified-rspaces-model-map/2",
+  "phase": "P8",
+  "title": "P8: the spaces that user agents implement (design v2, plan decision 77). Step 1 (W1 and W5): the use-context of an agent and the write rule of an agent reference (SpaceRefs.v A1), the matcher state codec, the matcher process and the sink. Step 2 (W2 and W7): the call of a send on an agent space (TS-1 to TS-3) and the R7 replies to agent-minted names (SpaceRefs.v A2). Step 3 (W3 and W6): the translation of a receive (AgentTranslation.v A3 to A8) and the native consume of a handle. Step 4 (W4): the translation of `new`: the agent-minted names (SpaceRefs.v A9) and the resume term (AgentTranslation.v A10). Step 6 (W9): AgentSpaces.tla, the model of routing under agent contexts, joins, references, replay, the body receive and the reference agent (A11 to A17).",
+  "design": "P8 design v2 (.reified-rspaces-work/p8/design-v2.md), sections 3, 4, 7 and 9. The headline ids are the ids of the P8 phase of formal/reified-rspaces-invariant-map.json. The agent routes of route (AG-1) re-prove the P4 headlines route_total_deterministic and route_rules, so the P4 map holds route, agent_parts and UseKind. The agent arms of single_target (P8 step 3, TR-1 and TR-2) re-prove the P5 headline query_source_routes_inner_channel, so the P5 map holds single_bind_route.",
+  "code_base": "The items are in the P8 commits of this repository. The line numbers are informative. The checker finds each item by its scope and name.",
+  "checker": "scripts/verify-reified/check-model-map.py",
+  "formal_files": {
+    "rocq": [
+      "formal/rocq/reified_rspaces/theories/SpaceRefs.v",
+      "formal/rocq/reified_rspaces/theories/AgentTranslation.v"
+    ],
+    "tla": [
+      "formal/tlaplus/reified_rspaces/AgentSpaces.tla"
+    ]
+  },
+  "headlines": {
+    "A1": {
+      "kind": "rocq",
+      "name": "agent_ref_requires_write_flag",
+      "file": "formal/rocq/reified_rspaces/theories/SpaceRefs.v",
+      "statement": "A use block enters the context of a user agent exactly when the evaluated reference has a call channel under the bundle rule of eval_send; under a bundle without the write flag it fails with HandleNotWritable."
+    },
+    "A2": {
+      "kind": "rocq",
+      "name": "r7_agent_reply_bundle_exact",
+      "file": "formal/rocq/reified_rspaces/theories/SpaceRefs.v",
+      "statement": "For every single bundle, the R7 backend makes the call on a user agent exactly when the bundle has both flags and its body is an agent-tagged tuple, with the agent and the raw channel of the tuple; every other bundle routes to the default space, as in HEAD (R7A-1)."
+    },
+    "A3": {
+      "kind": "rocq",
+      "name": "offsets_partition",
+      "file": "formal/rocq/reified_rspaces/theories/AgentTranslation.v",
+      "statement": "The ranges [off_i, off_i + f_i) of the binds of a translated receive partition the binder positions [0, total): every position below total has exactly one owner bind (TR-3)."
+    },
+    "A4": {
+      "kind": "rocq",
+      "name": "env_keys_disjoint_union",
+      "file": "formal/rocq/reified_rspaces/theories/AgentTranslation.v",
+      "statement": "The env keys of the binds of a translated receive are disjoint, and their union is the key set {0, ..., total - 1} of the map pattern of the body receive (MO-3, TR-6)."
+    },
+    "A5": {
+      "kind": "rocq",
+      "name": "body_equivalence",
+      "file": "formal/rocq/reified_rspaces/theories/AgentTranslation.v",
+      "statement": "The body receive binds, in binder order, exactly the values that the native receive binds: the matched values of every bind in bind order (TR-6)."
+    },
+    "A6": {
+      "kind": "rocq",
+      "name": "guard_fold_sound",
+      "file": "formal/rocq/reified_rspaces/theories/AgentTranslation.v",
+      "statement": "The guard of the owner bind of TR-4, over the placeholders of that bind, has the value of the native guard over the values of every bind, so the matcher filters as the native guard check does."
+    },
+    "A7": {
+      "kind": "rocq",
+      "name": "matcher_sound_complete",
+      "file": "formal/rocq/reified_rspaces/theories/AgentTranslation.v",
+      "statement": "The matcher op replies (true, env) exactly when the spatial match of the injected matcher succeeds and the guard of the bind passes, and env maps the global position of each binder of the bind to its value (MO-3)."
+    },
+    "A8": {
+      "kind": "rocq",
+      "name": "matcher_state_roundtrip",
+      "file": "formal/rocq/reified_rspaces/theories/AgentTranslation.v",
+      "statement": "The codec of a matcher state is exact: a consistent state decodes from its encoding and from its matcher id, a decoded state re-encodes to the same bytes, and the encoding is injective (TR-5, MO-2)."
+    },
+    "A9": {
+      "kind": "rocq",
+      "name": "tag_untag_id",
+      "file": "formal/rocq/reified_rspaces/theories/SpaceRefs.v",
+      "statement": "An agent-minted name is one bundle with both flags around the agent-tagged tuple of its agent and its raw channel: both bundle rules give the tuple, the tuple routes to its agent with its raw channel under every context (R4), and the R7 backend reads the same parts from the name (R7A-1) (TN-3)."
+    },
+    "A10": {
+      "kind": "rocq",
+      "name": "resume_binds_innermost",
+      "file": "formal/rocq/reified_rspaces/theories/AgentTranslation.v",
+      "statement": "The resume term of a translated new binds every binder of the new in its order: each target evaluates to the bound name of its binder or to the agent-minted name of the reply of its rank, and BoundVar(k - 1 - j) reads binder j after the match, as in a native new (TN-3)."
+    },
+    "A11": {
+      "kind": "tla",
+      "name": "RoutingIsolation",
+      "file": "formal/tlaplus/reified_rspaces/AgentSpaces.tla",
+      "statement": "Under every use-context, also the context of an agent, a name of a native space routes to that space and an agent-minted name routes to its agent, so no call of an agent carries a name of another space (R3, R4)."
+    },
+    "A12": {
+      "kind": "tla",
+      "name": "SystemChannelsDefault",
+      "file": "formal/tlaplus/reified_rspaces/AgentSpaces.tla",
+      "statement": "Under every use-context, also the context of an agent, system channels, default objects and other unforgeable names route to the default space, so no call of an agent carries one (R1)."
+    },
+    "A13": {
+      "kind": "tla",
+      "name": "JoinSameSpace",
+      "file": "formal/tlaplus/reified_rspaces/AgentSpaces.tla",
+      "statement": "A receive aborts with CrossSpaceJoin exactly when its binds route to two spaces, and a receive whose binds route to one space runs on that space (TR-1)."
+    },
+    "A14": {
+      "kind": "tla",
+      "name": "HandleUnwrapExact",
+      "file": "formal/tlaplus/reified_rspaces/AgentSpaces.tla",
+      "statement": "A space reference names a space exactly when it is bare or under one bundle with the write flag, and the space is the unwrapped reference (AG-4)."
+    },
+    "A15": {
+      "kind": "tla",
+      "name": "ReplayEquivalence",
+      "file": "formal/tlaplus/reified_rspaces/AgentSpaces.tla",
+      "statement": "Each call and each send of an agent is an ordinary event of the default space, so the replay of the call log gives the state of the agent, its sends and the runs of each body, also for an agent that breaks its obligations."
+    },
+    "A16": {
+      "kind": "tla",
+      "name": "BodyAtMostOnceLinear",
+      "file": "formal/tlaplus/reified_rspaces/AgentSpaces.tla",
+      "statement": "The body receive of a translated receive is persistent only for <=, so the body of a linear receive runs at most once, also when the agent sends to it again (TR-6, ASO-2)."
+    },
+    "A17": {
+      "kind": "tla",
+      "name": "NoMatchRemains",
+      "file": "formal/tlaplus/reified_rspaces/AgentSpaces.tla",
+      "statement": "The reference agent keeps no stored consume whose matchers accept distinct stored messages after a method completes (ASO-1); a faulty agent that stores a consume without a try breaks it."
+    }
+  },
+  "items": [
+    {
+      "item": "call_channel",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/scope.rs",
+      "kind": "fn",
+      "name": "call_channel",
+      "line": 163,
+      "role": "The call channel of an agent under the bundle rule of eval_send (AG-4).",
+      "rocq": [
+        "call_channel"
+      ],
+      "tla": [
+        "Classify"
+      ],
+      "covers": [
+        "A1",
+        "A14"
+      ]
+    },
+    {
+      "item": "DebruijnInterpreter::space_ref",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "space_ref",
+      "line": 475,
+      "role": "Evaluate and classify a space reference; an agent reference must have a call channel (AG-4).",
+      "rocq": [
+        "enter_use",
+        "call_channel"
+      ],
+      "tla": [
+        "Classify"
+      ],
+      "covers": [
+        "A1",
+        "A14"
+      ]
+    },
+    {
+      "item": "DebruijnInterpreter::eval_use",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "eval_use",
+      "line": 379,
+      "role": "use s { P }: the write rule of an agent reference, and from step 4 the context of the agent (AG-2).",
+      "rocq": [
+        "enter_use"
+      ],
+      "tla": [
+        "Classify"
+      ],
+      "covers": [
+        "A1",
+        "A14"
+      ]
+    },
+    {
+      "item": "MatcherState",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "struct",
+      "name": "MatcherState",
+      "line": 105,
+      "role": "The canonical state of a matcher capability (TR-5).",
+      "rocq": [
+        "to_sp",
+        "from_sp",
+        "consistent",
+        "encode",
+        "decode"
+      ],
+      "tla": [],
+      "covers": [
+        "A8"
+      ]
+    },
+    {
+      "item": "matcher_state_of",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "fn",
+      "name": "matcher_state_of",
+      "line": 236,
+      "role": "The state of a bare uppercase X id (MO-2).",
+      "rocq": [
+        "state_of_id",
+        "matcher_id"
+      ],
+      "tla": [],
+      "covers": [
+        "A8"
+      ]
+    },
+    {
+      "item": "MatcherProcess",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "struct",
+      "name": "MatcherProcess",
+      "line": 316,
+      "role": "The process MATCHER_OP (MO-1 to MO-4). The model AgentSpaces.tla states the obligation ASO-1 of the reference agent (NoMatchRemains) over the answers of the matchers (Accepts, Find); the algorithm of the agent is the Rholang example examples/reified_rspaces/agent_hashmap_bag.rho.",
+      "rocq": [
+        "matcher_reply",
+        "guard_ok",
+        "placeholders",
+        "env_of"
+      ],
+      "tla": [
+        "Accepts",
+        "Find"
+      ],
+      "covers": [
+        "A7",
+        "A6",
+        "A17"
+      ]
+    },
+    {
+      "item": "sink",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "fn",
+      "name": "sink",
+      "line": 450,
+      "role": "The process SINK_OP (SK-1): it drops every message.",
+      "rocq": [],
+      "tla": [],
+      "covers": [],
+      "unmodeled": "The sink has no effect, so no model state changes; its arity and remainder are pinned by the definition tests."
+    },
+    {
+      "item": "r7_route",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/execution.rs",
+      "kind": "fn",
+      "name": "r7_route",
+      "line": 89,
+      "role": "The route of the produce of a system process: no context, and the bundle with both flags of an agent-minted name routes to its agent (R7A-1).",
+      "rocq": [
+        "r7_agent_bundle",
+        "r7_produce"
+      ],
+      "tla": [],
+      "covers": [
+        "A2"
+      ]
+    },
+    {
+      "item": "DebruijnInterpreter::produce_agent_reply",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/execution.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "produce_agent_reply",
+      "line": 66,
+      "role": "R7A-1: the Seq scan of the data and of raw, and the call of TS-1, which produce_reply routes again (R1 to the default space, R4 to an inner agent). A reply of a system process is never persistent.",
+      "rocq": [
+        "r7_produce"
+      ],
+      "tla": [],
+      "covers": [
+        "A2"
+      ]
+    },
+    {
+      "item": "produce_call",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "fn",
+      "name": "produce_call",
+      "line": 487,
+      "role": "The call A'!(sink, \"produce\", raw, [d...]) of a send on an agent space (TS-1, AG-4).",
+      "rocq": [],
+      "tla": [
+        "Send"
+      ],
+      "covers": [
+        "A11",
+        "A15"
+      ]
+    },
+    {
+      "item": "DebruijnInterpreter::route_send",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "route_send",
+      "line": 610,
+      "role": "T_send: the checks of TS-3, then the call routes as an ordinary send with no use-context (AG-4).",
+      "rocq": [],
+      "tla": [],
+      "covers": [],
+      "unmodeled": "AgentSpaces.tla (P8 step 6, design v2 section 13) models the calls of a translation (RoutingIsolation, ReplayEquivalence). SpaceRefs.v models the route of the call (route with no context, AG-4)."
+    },
+    {
+      "item": "DebruijnInterpreter::route_send_from",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "route_send_from",
+      "line": 623,
+      "role": "The send loop of route_send from a given use-context: T_send turns an agent route into the call, which routes with no use-context (TS-1 to TS-3, AG-4). The call of a translated receive enters it with no use-context and with its data scanned (TR-7).",
+      "rocq": [],
+      "tla": [
+        "Send",
+        "Route",
+        "Raw"
+      ],
+      "covers": [
+        "A11",
+        "A12"
+      ]
+    },
+    {
+      "item": "DebruijnInterpreter::dispatch_send",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "dispatch_send",
+      "line": 575,
+      "role": "The operation of a routed send: the HEAD produce on the default space, or a produce on a collection of a native space.",
+      "rocq": [],
+      "tla": [],
+      "covers": [],
+      "unmodeled": "A dispatch of a route that route_send_from computed: the HEAD produce or the space operation of the route, which the P4 and P5 maps model."
+    },
+    {
+      "item": "translate_receive",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "fn",
+      "name": "translate_receive",
+      "line": 1105,
+      "role": "T_recv: the matcher receives, the body receive and the call of a receive on an agent space (TR-3 to TR-7).",
+      "rocq": [
+        "offsets",
+        "env_of",
+        "union_env",
+        "body_binding",
+        "matcher_id"
+      ],
+      "tla": [
+        "Receive"
+      ],
+      "covers": [
+        "A3",
+        "A4",
+        "A5",
+        "A8",
+        "A16",
+        "A15"
+      ]
+    },
+    {
+      "item": "offsets_of",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "fn",
+      "name": "offsets_of",
+      "line": 966,
+      "role": "The offsets and the total of the binds (TR-3).",
+      "rocq": [
+        "offsets_from",
+        "offsets",
+        "total"
+      ],
+      "tla": [],
+      "covers": [
+        "A3"
+      ]
+    },
+    {
+      "item": "place_guard",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "fn",
+      "name": "place_guard",
+      "line": 992,
+      "role": "The owner bind of a guard (TR-4).",
+      "rocq": [
+        "position",
+        "index_owners",
+        "place_guard",
+        "owner"
+      ],
+      "tla": [],
+      "covers": [
+        "A6"
+      ]
+    },
+    {
+      "item": "guard_indices",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "fn",
+      "name": "guard_indices",
+      "line": 582,
+      "role": "The free BoundVar indices of a guard by a charged walk with binder depth (TR-4).",
+      "rocq": [],
+      "tla": [],
+      "covers": [],
+      "unmodeled": "AgentTranslation.v takes the indices of a guard as the section function indices; prop_guard_placement checks the walk against the BoundVars of generated guards."
+    },
+    {
+      "item": "body_pattern",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "fn",
+      "name": "body_pattern",
+      "line": 1018,
+      "role": "The map pattern {\"g\": FreeVar(g)} of the body receive (TR-6).",
+      "rocq": [
+        "body_binding"
+      ],
+      "tla": [],
+      "covers": [
+        "A4",
+        "A5"
+      ]
+    },
+    {
+      "item": "env_forwarder",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/handle.rs",
+      "kind": "fn",
+      "name": "env_forwarder",
+      "line": 667,
+      "role": "The body of a native consume that a translation describes: the env map to the body capability (HC-3).",
+      "rocq": [
+        "union_env",
+        "body_binding"
+      ],
+      "tla": [],
+      "covers": [
+        "A5"
+      ]
+    },
+    {
+      "item": "consume_method",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/handle.rs",
+      "kind": "fn",
+      "name": "consume_method",
+      "line": 498,
+      "role": "The handle method consume: strict matcher decode, HC-2, the read rule, and the native consume or join (W6).",
+      "rocq": [
+        "state_of_id"
+      ],
+      "tla": [],
+      "covers": [
+        "A8"
+      ]
+    },
+    {
+      "item": "describes_one_receive",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/handle.rs",
+      "kind": "fn",
+      "name": "describes_one_receive",
+      "line": 625,
+      "role": "HC-2: the matcher states describe one receive.",
+      "rocq": [],
+      "tla": [],
+      "covers": [],
+      "unmodeled": "AgentSpaces.tla (P8 step 6, design v2 section 13) models the handle consume of a wrapper agent; the handle tests check each mismatch case of HC-2."
+    },
+    {
+      "item": "DebruijnInterpreter::agent_consume",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "agent_consume",
+      "line": 818,
+      "role": "T_recv in the reducer: the Seq scan of the raw channels, the matcher receives, the body receive, and last the call on the agent (TR-7).",
+      "rocq": [],
+      "tla": [
+        "Receive",
+        "JoinOutcome"
+      ],
+      "covers": [
+        "A13",
+        "A16",
+        "A15"
+      ]
+    },
+    {
+      "item": "one_agent",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "kind": "fn",
+      "name": "one_agent",
+      "line": 1554,
+      "role": "TR-1: the one agent of a join whose channels all route to one user agent, by the equality of sorted references (AG-3), with each read reserved.",
+      "rocq": [],
+      "tla": [
+        "JoinOutcome"
+      ],
+      "covers": [
+        "A13"
+      ]
+    },
+    {
+      "item": "agent_bind",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "kind": "fn",
+      "name": "agent_bind",
+      "line": 1574,
+      "role": "The bind of a translated receive: the pattern and the raw channel of a bind that routes to a user agent.",
+      "rocq": [],
+      "tla": [
+        "Raw",
+        "Receive"
+      ],
+      "covers": [
+        "A11",
+        "A13"
+      ]
+    },
+    {
+      "item": "DebruijnInterpreter::reified_new",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "reified_new",
+      "line": 901,
+      "role": "The hook of eval_new: in the context of an agent every plain binder is an agent binder and the new runs T_new; every other new allocates as before (W4, section 16).",
+      "rocq": [
+        "binder",
+        "agents"
+      ],
+      "tla": [],
+      "covers": [
+        "A10"
+      ]
+    },
+    {
+      "item": "DebruijnInterpreter::agent_new",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "agent_new",
+      "line": 966,
+      "role": "T_new: the draws of HEAD and the native allocation jobs (TN-1), P_closed in the wrapper of the context (TN-3), and the synthesized Par with no use-context (TN-4).",
+      "rocq": [
+        "targets",
+        "resume_env",
+        "match_env"
+      ],
+      "tla": [],
+      "covers": [
+        "A10"
+      ]
+    },
+    {
+      "item": "DebruijnInterpreter::eval_new_space",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "eval_new_space",
+      "line": 410,
+      "role": "new x : s in P: an annotation or a context of a user agent makes an agent binder, and a new with agent binders runs T_new (W4).",
+      "rocq": [
+        "binder"
+      ],
+      "tla": [],
+      "covers": [
+        "A10"
+      ]
+    },
+    {
+      "item": "translate_new",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "fn",
+      "name": "translate_new",
+      "line": 1285,
+      "role": "T_new: the reply names (TN-2), the resume term (TN-3) and the gensym calls (TN-4).",
+      "rocq": [
+        "targets_from",
+        "targets",
+        "eval_target",
+        "resume_env",
+        "expected_from"
+      ],
+      "tla": [],
+      "covers": [
+        "A10"
+      ]
+    },
+    {
+      "item": "agent_minted_name",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "fn",
+      "name": "agent_minted_name",
+      "line": 1224,
+      "role": "The agent-minted name bundle{(AGENT_TAG, A, raw)} of a reply (TN-3).",
+      "rocq": [
+        "agent_minted_name",
+        "agent_tuple"
+      ],
+      "tla": [],
+      "covers": [
+        "A9",
+        "A10"
+      ]
+    },
+    {
+      "item": "levels_below",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+      "kind": "fn",
+      "name": "levels_below",
+      "line": 1250,
+      "role": "The bit set of the binder levels below a count: the locally_free set of a resume receive.",
+      "rocq": [],
+      "tla": [],
+      "covers": [],
+      "unmodeled": "The models read no locally_free set (SpaceRefs.v, AgentTranslation.v); prop_resume_binds_innermost runs the substitution of the reducer, which recomputes the bit sets."
+    }
+  ]
+}

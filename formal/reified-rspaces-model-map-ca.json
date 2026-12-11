@@ -1,0 +1,1227 @@
+{
+  "schema": "reified-rspaces-model-map/2",
+  "phase": "CA",
+  "title": "CA: the rigged replay order of spaces on the ca-canary base (RiggedSpaceReplayOrder.tla). The items are the order state of a rigged log with LOCATE, NEED, CHECK-READY, PARK, COMMIT-ROW and AFTER-COMMIT (R.4), its build at each rig and its report (base edits E2 to E4), the recorded rows and the cursor of a transaction (rule R3), the admission of recorded fires (rule R5), the anchor and the declarations of rule R0, the park seam of the runtime and the reducer (R.5), the failure and refusal traces (rules R6 and R7), and the order of the charges of one operation (steps 1 and 7 of R.4).",
+  "design": "Decision 156 (rules R0 to R7, the cut at a COMM row and base edit E4), decision 158 (rule R6: a job whose staging fails after CHECK-READY commits what it staged), and the design sections design.md#ca2-rigged-replay-order and design.md#ca3-correctness-of-the-rigged-replay-order (the lemmas L1 to L10 of R.6). The headline ids are the ids of the CA phase of formal/reified-rspaces-invariant-map.json.",
+  "code_base": "The items are code of the replay design on the ca-canary base 4ae48140c in this repository: the restored replay host, the base edits of replay_rspace.rs, the substrate, the play host, the runtime, the reducer hooks and the plans. The line numbers are informative. The checker finds each item by its scope and name.",
+  "checker": "scripts/verify-reified/check-model-map.py",
+  "formal_files": {
+    "rocq": [],
+    "tla": [
+      "formal/tlaplus/reified_rspaces/RiggedSpaceReplayOrder.tla"
+    ]
+  },
+  "headlines": {
+    "G1": {
+      "kind": "tla",
+      "name": "NoStall",
+      "file": "formal/tlaplus/reified_rspaces/RiggedSpaceReplayOrder.tla",
+      "statement": "When replay of an honest log of a successful play ends, no job is parked (lemma L6 of R.6)."
+    },
+    "G2": {
+      "kind": "tla",
+      "name": "NoFailClosed",
+      "file": "formal/tlaplus/reified_rspaces/RiggedSpaceReplayOrder.tla",
+      "statement": "Replay of an honest log of a successful play cuts no job, so it never fails closed on that log (lemma L6)."
+    },
+    "G3": {
+      "kind": "tla",
+      "name": "Agreement",
+      "file": "formal/tlaplus/reified_rspaces/RiggedSpaceReplayOrder.tla",
+      "statement": "On an honest log, each used position was used by the job that logged it in play (lemma L3), and when replay of a successful play ends, replay reaches the final state of play (lemma L5)."
+    },
+    "G4": {
+      "kind": "tla",
+      "name": "ExactRows",
+      "file": "formal/tlaplus/reified_rspaces/RiggedSpaceReplayOrder.tla",
+      "statement": "When replay of an honest log of a successful play ends, replay has used every position of the log (lemmas L5 and L10)."
+    },
+    "G5": {
+      "kind": "tla",
+      "name": "CoverageHolds",
+      "file": "formal/tlaplus/reified_rspaces/RiggedSpaceReplayOrder.tla",
+      "statement": "On an honest log, at each commit every earlier event on a channel that the staging read is used (lemma L2)."
+    },
+    "G6": {
+      "kind": "tla",
+      "name": "InOrderUse",
+      "file": "formal/tlaplus/reified_rspaces/RiggedSpaceReplayOrder.tla",
+      "statement": "On an honest log, the used positions of each channel form a prefix of its positions in the log (lemma L4)."
+    },
+    "G7": {
+      "kind": "tla",
+      "name": "LinearWakes",
+      "file": "formal/tlaplus/reified_rspaces/RiggedSpaceReplayOrder.tla",
+      "statement": "A job stages at most twice, plus once for each growth of its lock keys, and its wait entries fire at most once for each key of each park (lemma L8 and the cost bound of R.6)."
+    },
+    "G8": {
+      "kind": "tla",
+      "name": "VerdictAgreement",
+      "file": "formal/tlaplus/reified_rspaces/RiggedSpaceReplayOrder.tla",
+      "statement": "When replay of an honest log ends, replay fails exactly when play failed and with the cost of play (lemmas L7 and L9). It does not reject the block, because the walk of legacy replay finds the notes of each IO event (cost mapping C1.5)."
+    },
+    "G9": {
+      "kind": "tla",
+      "name": "RecordComplete",
+      "file": "formal/tlaplus/reified_rspaces/RiggedSpaceReplayOrder.tla",
+      "statement": "When replay ends, an honest log of a successful play leaves no dormant ticket, and replay accepts a log only when every job used its whole record (lemma L10 and base edit E4)."
+    }
+  },
+  "items": [
+    {
+      "item": "OrderState",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "kind": "struct",
+      "name": "OrderState",
+      "line": 138,
+      "role": "The order state of one rigged log (R.4 of the replay design): the event and the channels of each log position, by_event (each IO event hash to its positions, with its first unused position), by_chan (each channel hash to its positions), the used positions, prefix (the count of used positions of each channel), waits (each channel to the parked tickets that wait on it, by the count that each needs), the tickets of the parked, woken and cut jobs, and the dormant tickets. ReplayRSpace holds it in its field order (base edit E2).",
+      "rocq": [],
+      "tla": [
+        "Positions",
+        "Prefix",
+        "Entries"
+      ],
+      "covers": [
+        "G6",
+        "G7"
+      ]
+    },
+    {
+      "item": "OrderState::build",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "OrderState",
+      "kind": "fn",
+      "name": "build",
+      "line": 168,
+      "role": "Builds the order state of a rigged log in O(L), with no position used. A produce names its channel, a consume its channels, and a COMM its consume and produce channels. The trigger of a COMM is the latest earlier position of an IO event of one of its participants.",
+      "rocq": [],
+      "tla": [
+        "Init",
+        "CommEvent"
+      ],
+      "covers": [
+        "G3",
+        "G6"
+      ]
+    },
+    {
+      "item": "OrderState::locate",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "OrderState",
+      "kind": "fn",
+      "name": "locate",
+      "line": 234,
+      "role": "LOCATE (rule R1): the earliest unused log position of an IO event whose hash is a candidate of the job, its anchor or its declared own operation. With no such position, CHECK-READY gives the job a dormant ticket.",
+      "rocq": [],
+      "tla": [
+        "Locate",
+        "Cands"
+      ],
+      "covers": [
+        "G3",
+        "G9"
+      ]
+    },
+    {
+      "item": "OrderState::need",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "OrderState",
+      "kind": "fn",
+      "name": "need",
+      "line": 243,
+      "role": "NEED(c, p): the count of the log positions below p that name the channel c, by binary search over by_chan. A wait entry waits for exactly this count.",
+      "rocq": [],
+      "tla": [
+        "Need"
+      ],
+      "covers": [
+        "G1",
+        "G7"
+      ]
+    },
+    {
+      "item": "OrderState::next_projection",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "OrderState",
+      "kind": "fn",
+      "name": "next_projection",
+      "line": 255,
+      "role": "The next position after a given position of the projection of the log on the lock keys of a job (rule R3).",
+      "rocq": [],
+      "tla": [
+        "NextProj"
+      ],
+      "covers": [
+        "G3",
+        "G6"
+      ]
+    },
+    {
+      "item": "OrderState::check_ready",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "OrderState",
+      "kind": "fn",
+      "name": "check_ready",
+      "line": 270,
+      "role": "CHECK-READY (rule R2): the first row of the job when every log position below it is used on each channel of its lock-key set. Otherwise the ticket of the job: dormant without a first row, and parked with one entry (channel, NEED) for each missing channel.",
+      "rocq": [],
+      "tla": [
+        "Try",
+        "Missing",
+        "Entries"
+      ],
+      "covers": [
+        "G1",
+        "G2",
+        "G5",
+        "G6",
+        "G7"
+      ]
+    },
+    {
+      "item": "OrderState::row_positions",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "OrderState",
+      "kind": "fn",
+      "name": "row_positions",
+      "line": 302,
+      "role": "The recorded row of an operation (rule R3): at the first row of the job for the first operation, and otherwise at the next position of the projection on the lock keys. The position must hold the unused IO event of the operation. The row is matched when the next position of the projection is an unused COMM whose trigger is the row, and stored otherwise. No row ends the record.",
+      "rocq": [],
+      "tla": [
+        "Row",
+        "NextProj"
+      ],
+      "covers": [
+        "G2",
+        "G3",
+        "G4"
+      ]
+    },
+    {
+      "item": "OrderState::check_row",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "OrderState",
+      "kind": "fn",
+      "name": "check_row",
+      "line": 338,
+      "role": "The check of a recorded row at the commit, before any effect of the operation: its positions are unused, its IO position holds the event of the operation, and the COMM position of a matched row holds a COMM. Otherwise the commit fails with Inconsistent.",
+      "rocq": [],
+      "tla": [
+        "Row"
+      ],
+      "covers": [
+        "G3"
+      ]
+    },
+    {
+      "item": "OrderState::park",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "OrderState",
+      "kind": "fn",
+      "name": "park",
+      "line": 396,
+      "role": "PARK under the write lock of the order state: it drops each entry of the ticket that the used prefix now meets, and with no entry left it gives the waker back (Retry). Otherwise the waker waits, and each entry waits on its channel by its need. A park replaces the earlier ticket of the same first row. A dormant ticket has no first row, so it never wakes: its waker drops, and the ticket stays for the report.",
+      "rocq": [],
+      "tla": [
+        "Park",
+        "GoDormant"
+      ],
+      "covers": [
+        "G1",
+        "G7",
+        "G9"
+      ]
+    },
+    {
+      "item": "OrderState::cut",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "OrderState",
+      "kind": "fn",
+      "name": "cut",
+      "line": 432,
+      "role": "Keeps the cut ticket of a job whose record ended early (rule R3). It replaces the earlier ticket of the same first row and waits on no channel, and check_replay_data reports it.",
+      "rocq": [],
+      "tla": [
+        "Commit"
+      ],
+      "covers": [
+        "G9"
+      ]
+    },
+    {
+      "item": "OrderState::commit_row",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "OrderState",
+      "kind": "fn",
+      "name": "commit_row",
+      "line": 453,
+      "role": "COMMIT-ROW of one log position: it marks the position used, moves the first unused position of its event, drops the ticket of the job at its first row, counts one more used position on each channel of the event, and collects the waker of each parked ticket whose last entry this meets. A position that is used twice fails with Inconsistent.",
+      "rocq": [],
+      "tla": [
+        "Commit",
+        "RCommit",
+        "Prefix"
+      ],
+      "covers": [
+        "G1",
+        "G4",
+        "G6",
+        "G7"
+      ]
+    },
+    {
+      "item": "OrderState::leftover",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "OrderState",
+      "kind": "fn",
+      "name": "leftover",
+      "line": 512,
+      "role": "The tickets that are left, for check_replay_data (base edit E4): the tickets with a first row in log order, then the dormant tickets.",
+      "rocq": [],
+      "tla": [
+        "Reported"
+      ],
+      "covers": [
+        "G9"
+      ]
+    },
+    {
+      "item": "ReplayBackend::check_ready",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayBackend",
+      "kind": "fn",
+      "name": "check_ready",
+      "line": 562,
+      "role": "CHECK-READY of rigged replay under the read lock of the order state: the first row of the job, or NotReady with its ticket.",
+      "rocq": [],
+      "tla": [
+        "Try"
+      ],
+      "covers": [
+        "G1",
+        "G2",
+        "G5"
+      ]
+    },
+    {
+      "item": "ReplayBackend::recorded_row",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayBackend",
+      "kind": "fn",
+      "name": "recorded_row",
+      "line": 578,
+      "role": "The recorded row of a staged operation: its positions from the order state, and the COMM of a matched row from the rigged log, which rig set together with the order state.",
+      "rocq": [],
+      "tla": [
+        "Row",
+        "RecFire"
+      ],
+      "covers": [
+        "G3"
+      ]
+    },
+    {
+      "item": "ReplayBackend::cut",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayBackend",
+      "kind": "fn",
+      "name": "cut",
+      "line": 617,
+      "role": "Keeps the cut ticket of a job in the order state, under its write lock (rule R3).",
+      "rocq": [],
+      "tla": [
+        "Commit"
+      ],
+      "covers": [
+        "G9"
+      ]
+    },
+    {
+      "item": "ReplayBackend::commit_io_row",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayBackend",
+      "kind": "fn",
+      "name": "commit_io_row",
+      "line": 629,
+      "role": "The cut at the COMM row of an operation (step 7 of R.4, decision 156): the check of the IO row, the log of the event with its walk notes, and COMMIT-ROW of the IO position, with no store, no fire and no result charge. So the walk of legacy replay finds the notes of each IO event that play logged (cost mapping C1.5).",
+      "rocq": [],
+      "tla": [
+        "Commit",
+        "Unnoted"
+      ],
+      "covers": [
+        "G8"
+      ]
+    },
+    {
+      "item": "check_outcome",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "kind": "fn",
+      "name": "check_outcome",
+      "line": 688,
+      "role": "The staged outcome against the recorded row: a store or a park needs a stored row, and a fire needs a matched row with the same COMM. Otherwise the operation fails with ReplayDivergence before any effect (decision 36, rules R3 and R5).",
+      "rocq": [],
+      "tla": [
+        "RSteps",
+        "RecFire"
+      ],
+      "covers": [
+        "G3"
+      ]
+    },
+    {
+      "item": "ReplayBackend::apply_produce",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayBackend",
+      "kind": "fn",
+      "name": "apply_produce",
+      "line": 775,
+      "role": "Step 7 of R.4 for a produce in rigged replay: check_outcome, the issue charge, the log and the notes of the event, COMMIT-ROW of the IO position, then the store of the datum or the recorded fire with COMMIT-ROW of the COMM position, and the result charge.",
+      "rocq": [],
+      "tla": [
+        "RCommit",
+        "Apply"
+      ],
+      "covers": [
+        "G3",
+        "G4",
+        "G8"
+      ]
+    },
+    {
+      "item": "ReplayBackend::apply_consume",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayBackend",
+      "kind": "fn",
+      "name": "apply_consume",
+      "line": 859,
+      "role": "Step 7 of R.4 for a consume in rigged replay: check_outcome, the issue charge, the log and the notes of the event, COMMIT-ROW of the IO position, then the park of the continuation or the recorded fire with COMMIT-ROW of the COMM position, and the result charge.",
+      "rocq": [],
+      "tla": [
+        "RCommit",
+        "Apply"
+      ],
+      "covers": [
+        "G3",
+        "G4",
+        "G8"
+      ]
+    },
+    {
+      "item": "park_replay",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "kind": "fn",
+      "name": "park_replay",
+      "line": 1026,
+      "role": "PARK of a replay space under the write lock of its order state.",
+      "rocq": [],
+      "tla": [
+        "Park"
+      ],
+      "covers": [
+        "G1"
+      ]
+    },
+    {
+      "item": "ReplayRSpace::park",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReplayRSpace",
+      "kind": "fn",
+      "name": "park",
+      "line": 1070,
+      "role": "The park of the replay host (SpaceTxnHost::park).",
+      "rocq": [],
+      "tla": [
+        "Park"
+      ],
+      "covers": [
+        "G1"
+      ]
+    },
+    {
+      "item": "ReportingRspace::park",
+      "required": false,
+      "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+      "scope": "ReportingRspace",
+      "kind": "fn",
+      "name": "park",
+      "line": 1111,
+      "role": "The park of the reporting host, on the order state of its inner replay space.",
+      "rocq": [],
+      "tla": [
+        "Park"
+      ],
+      "covers": [
+        "G1"
+      ]
+    },
+    {
+      "item": "ReplayRSpace::rig",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace.rs",
+      "scope": "ReplayRSpace",
+      "kind": "fn",
+      "name": "rig",
+      "line": 383,
+      "role": "Base edit E3: each rig builds the order state again from the rigged log and drops the earlier state, so a pooled runtime and a later deploy start with no used position and no ticket.",
+      "rocq": [],
+      "tla": [
+        "Init"
+      ],
+      "covers": [
+        "G4",
+        "G9"
+      ]
+    },
+    {
+      "item": "ReplayRSpace::check_replay_data",
+      "required": true,
+      "file": "rspace++/src/rspace/replay_rspace.rs",
+      "scope": "ReplayRSpace",
+      "kind": "fn",
+      "name": "check_replay_data",
+      "line": 487,
+      "role": "Base edit E4: reports each leftover ticket, with the unused replay data, as UnusedCommEvent. Casper accepts UnusedCommEvent only for a failed deploy.",
+      "rocq": [],
+      "tla": [
+        "Reported",
+        "Accepted"
+      ],
+      "covers": [
+        "G9"
+      ]
+    },
+    {
+      "item": "RecordedRow",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "kind": "struct",
+      "name": "RecordedRow",
+      "line": 82,
+      "role": "A recorded row of rigged replay: the log position of the IO event of one operation, and its outcome (RowOutcome): stored, or matched with its COMM and the position of that COMM.",
+      "rocq": [],
+      "tla": [
+        "Row"
+      ],
+      "covers": [
+        "G3"
+      ]
+    },
+    {
+      "item": "JobKey",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "kind": "struct",
+      "name": "JobKey",
+      "line": 124,
+      "role": "The candidate identities of a replay job (rule R1): the event hash of its anchor, of its declared own operation, or both. The first row of the job is the earliest unused log position with one of these hashes.",
+      "rocq": [],
+      "tla": [
+        "Cands"
+      ],
+      "covers": [
+        "G3",
+        "G7"
+      ]
+    },
+    {
+      "item": "ReplayTicket",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "kind": "struct",
+      "name": "ReplayTicket",
+      "line": 142,
+      "role": "A replay job that has not finished: its job key, its first row (none for a dormant job), and each missing channel with the count of positions that it needs. check_replay_data reports each ticket that is left.",
+      "rocq": [],
+      "tla": [
+        "Entries",
+        "Parking"
+      ],
+      "covers": [
+        "G1",
+        "G9"
+      ]
+    },
+    {
+      "item": "SpaceTxnError::NotReady",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceTxnError",
+      "kind": "variant",
+      "name": "NotReady",
+      "line": 239,
+      "role": "CHECK-READY found the job not ready: its predecessors are not used, or the log has no candidate row of it. The transaction applied nothing, and the job parks its ticket.",
+      "rocq": [],
+      "tla": [
+        "Parking",
+        "GoDormant"
+      ],
+      "covers": [
+        "G1"
+      ]
+    },
+    {
+      "item": "SpaceTxnError::RecordCut",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceTxnError",
+      "kind": "variant",
+      "name": "RecordCut",
+      "line": 247,
+      "role": "The record of the job ended before its last operation: the commit applied the rows before that operation and left a cut ticket, and the job ends without an error.",
+      "rocq": [],
+      "tla": [
+        "Commit"
+      ],
+      "covers": [
+        "G9"
+      ]
+    },
+    {
+      "item": "SpaceStoreHandle::park",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "SpaceStoreHandle",
+      "kind": "fn",
+      "name": "park",
+      "line": 986,
+      "role": "The park of a ticket through the handle. It fails with NestedTransaction before it parks when the current task holds an open transaction of the handle, so no parked job holds a stripe.",
+      "rocq": [],
+      "tla": [
+        "Park"
+      ],
+      "covers": [
+        "G1"
+      ]
+    },
+    {
+      "item": "ReplayCursor",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "kind": "struct",
+      "name": "ReplayCursor",
+      "line": 2327,
+      "role": "The cursor of a rigged replay transaction over the projection of the log on its lock keys (rule R3): Unread before the first stage call, Anchored after a matched leading anchor (rule CR-5), Following a row, Free after a stored leading anchor (rules R6 and R7), and Ended after a stage call found no row that fits its operation (rule CR-6).",
+      "rocq": [],
+      "tla": [
+        "RSteps"
+      ],
+      "covers": [
+        "G3",
+        "G8"
+      ]
+    },
+    {
+      "item": "TxnCore::lookup",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnCore",
+      "kind": "fn",
+      "name": "lookup",
+      "line": 2551,
+      "role": "The recorded row of an operation at the cursor: Unread takes the first row of the job, Anchored and Following take the next row on the lock keys, and Free, Ended, play and a transaction before CHECK-READY have no row. The lookup reserves nothing and never waits.",
+      "rocq": [],
+      "tla": [
+        "Row",
+        "NextProj"
+      ],
+      "covers": [
+        "G3"
+      ]
+    },
+    {
+      "item": "TxnCore::cursor_step",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnCore",
+      "kind": "fn",
+      "name": "cursor_step",
+      "line": 2616,
+      "role": "The cursor step of a stage call (rules R3, R6 and R7): a store or a park with a stored row, and a fire with a matched row, follow the row. Any other row, or no row, ends the record with RecordEnded, and a disagreement keeps the IO position of the row for the cut. The cursor Free follows no row.",
+      "rocq": [],
+      "tla": [
+        "RSteps"
+      ],
+      "covers": [
+        "G2",
+        "G3",
+        "G8"
+      ]
+    },
+    {
+      "item": "is_declared",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "kind": "fn",
+      "name": "is_declared",
+      "line": 3659,
+      "role": "Rule R0: whether a staged operation is the operation that its job declared.",
+      "rocq": [],
+      "tla": [
+        "Cands"
+      ],
+      "covers": [
+        "G5"
+      ]
+    },
+    {
+      "item": "commit_staged",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "kind": "fn",
+      "name": "commit_staged",
+      "line": 3699,
+      "role": "Step 7 of R.4 and the end rule. A rigged replay transaction commits only after CHECK-READY, and the first operation of a space transaction must be its job's own: the marked leading anchor or the declared operation (rule R0). The operations before the first operation without a row commit. The record ends normally after a stored leading anchor that parked (rules R6 and R7). Otherwise the issue of the operation at the end is charged, its IO row commits when its record ended at its COMM row, and the job keeps a cut ticket (RecordCut).",
+      "rocq": [],
+      "tla": [
+        "Commit",
+        "RCommit"
+      ],
+      "covers": [
+        "G3",
+        "G4",
+        "G8",
+        "G9"
+      ]
+    },
+    {
+      "item": "TxnHold::drop",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "TxnHold",
+      "kind": "fn",
+      "name": "drop",
+      "line": 3858,
+      "role": "AFTER-COMMIT: the hold of a committed transaction drops its stripes and its registration first, and then runs the waker of each job that the rows of the commit made ready.",
+      "rocq": [],
+      "tla": [
+        "Commit"
+      ],
+      "covers": [
+        "G1"
+      ]
+    },
+    {
+      "item": "HostTxn::recorded_comms",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "HostTxn",
+      "kind": "fn",
+      "name": "recorded_comms",
+      "line": 3984,
+      "role": "Rules CR-4, CR-5 and R5: the COMM of the recorded row of an operation at the cursor. A stored row names no COMM, a matched row names its COMM, and no row gives none. The cursor Free names no COMM, because the record of the job holds no later row.",
+      "rocq": [],
+      "tla": [
+        "Row",
+        "RecFire"
+      ],
+      "covers": [
+        "G3"
+      ]
+    },
+    {
+      "item": "HostTxn::declare_own",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "HostTxn",
+      "kind": "fn",
+      "name": "declare_own",
+      "line": 4083,
+      "role": "Rule R0: declares the own first operation of the job. The declaration fails closed with InvalidOperation after a read other than the config channel, or a second time.",
+      "rocq": [],
+      "tla": [
+        "Cands",
+        "StagesToLocate",
+        "OwnOp"
+      ],
+      "covers": [
+        "G5",
+        "G7"
+      ]
+    },
+    {
+      "item": "HostTxn::check_ready",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "HostTxn",
+      "kind": "fn",
+      "name": "check_ready",
+      "line": 4103,
+      "role": "CHECK-READY of rigged replay, after phase B: the job key holds the anchor and the declared operation, and the lock-key set is the coverage of phase B. A ready job keeps its first row for the cursor, and a job that is not ready fails with NotReady. In play it passes.",
+      "rocq": [],
+      "tla": [
+        "Try",
+        "ReadSet"
+      ],
+      "covers": [
+        "G1",
+        "G2",
+        "G5"
+      ]
+    },
+    {
+      "item": "HostTxn::mark_leading_anchor",
+      "required": true,
+      "file": "rspace++/src/rspace/space_store_handle.rs",
+      "scope": "HostTxn",
+      "kind": "fn",
+      "name": "mark_leading_anchor",
+      "line": 4212,
+      "role": "Rule CR-5: marks the only staged operation as the leading anchor. In rigged replay a stored row of the anchor makes the cursor Free, because the record ends after it (rules R6 and R7), and a matched row makes it Anchored.",
+      "rocq": [],
+      "tla": [
+        "Commit",
+        "RSteps"
+      ],
+      "covers": [
+        "G8",
+        "G9"
+      ]
+    },
+    {
+      "item": "PlayBackend::apply_produce",
+      "required": true,
+      "file": "rspace++/src/rspace/rspace/space_play.rs",
+      "scope": "PlayBackend",
+      "kind": "fn",
+      "name": "apply_produce",
+      "line": 151,
+      "role": "Step 7 of R.4 for a produce in play: the checks, the issue charge, the log of the event, the search charges, then the store of the datum or the fire, and the result charge. The log comes before the search charges.",
+      "rocq": [],
+      "tla": [
+        "PlayOps",
+        "LogAndSearch"
+      ],
+      "covers": [
+        "G8"
+      ]
+    },
+    {
+      "item": "PlayBackend::apply_consume",
+      "required": true,
+      "file": "rspace++/src/rspace/rspace/space_play.rs",
+      "scope": "PlayBackend",
+      "kind": "fn",
+      "name": "apply_consume",
+      "line": 222,
+      "role": "Step 7 of R.4 for a consume in play: the checks, the issue charge, the log of the event, the search charges, then the park of the continuation or the fire, and the result charge. The log comes before the search charges.",
+      "rocq": [],
+      "tla": [
+        "PlayOps",
+        "LogAndSearch"
+      ],
+      "covers": [
+        "G8"
+      ]
+    },
+    {
+      "item": "run_job",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+      "kind": "fn",
+      "name": "run_job",
+      "line": 322,
+      "role": "Runs one space job. A job of rigged replay that is not ready ends with JobEnd::NotReady and its ticket, and a job whose record ends early ends with JobEnd::Cut, without an error.",
+      "rocq": [],
+      "tla": [
+        "Try",
+        "Commit"
+      ],
+      "covers": [
+        "G1",
+        "G9"
+      ]
+    },
+    {
+      "item": "DebruijnInterpreter::space_job",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "space_job",
+      "line": 1270,
+      "role": "R.5: a job of rigged replay that is not ready parks a step that runs the job again with the same environment, so the job keeps its charges and resumes at CHECK-READY. A cut job dispatches nothing.",
+      "rocq": [],
+      "tla": [
+        "Park",
+        "Try"
+      ],
+      "covers": [
+        "G1"
+      ]
+    },
+    {
+      "item": "DebruijnInterpreter::park_space_step",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "park_space_step",
+      "line": 1306,
+      "role": "R.5: parks a step on its ticket. The waker spawns the step in the deferred-dispatch scope of the caller and pushes its handle, so the drain of inj awaits the step, and the step keeps the seal, the funding, the firing and the seq history of the caller. A Retry runs the waker at once.",
+      "rocq": [],
+      "tla": [
+        "Park",
+        "Commit"
+      ],
+      "covers": [
+        "G1"
+      ]
+    },
+    {
+      "item": "DebruijnInterpreter::finish_new",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+      "scope": "DebruijnInterpreter",
+      "kind": "fn",
+      "name": "finish_new",
+      "line": 1174,
+      "role": "R.5: an allocation job that is not ready parks the rest of the new. The parked step runs the allocation again, and then it finishes the new.",
+      "rocq": [],
+      "tla": [
+        "Park"
+      ],
+      "covers": [
+        "G1"
+      ]
+    },
+    {
+      "item": "anchor::source",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/anchor.rs",
+      "kind": "fn",
+      "name": "source",
+      "line": 324,
+      "role": "A(J): the identity of the anchor of a job. It depends only on the random state and the stored seal of the job, so CHECK-READY locates the first row of an anchored job before the job reads the state (rule R1).",
+      "rocq": [],
+      "tla": [
+        "AnchorId"
+      ],
+      "covers": [
+        "G3",
+        "G7"
+      ]
+    },
+    {
+      "item": "anchor::stage",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/anchor.rs",
+      "kind": "fn",
+      "name": "stage",
+      "line": 346,
+      "role": "Rule R0: the anchor is a non-peek consume of the persistent config record on C(sid). In play it fires and leaves the record in place. In rigged replay it follows its recorded row (rule R5): a stored row parks it, and any other row fires it. A space without exactly one persistent config record is Inconsistent, and this check runs before the recorded row decides, so rigged replay raises the error of play at the same place (rule R6).",
+      "rocq": [],
+      "tla": [
+        "AnchorOp",
+        "Fires"
+      ],
+      "covers": [
+        "G3",
+        "G5"
+      ]
+    },
+    {
+      "item": "anchor::stage_stored",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/anchor.rs",
+      "kind": "fn",
+      "name": "stage_stored",
+      "line": 400,
+      "role": "Rules R6 and R7: stores the anchor, which parks with no COMM. The record of the job ends after it.",
+      "rocq": [],
+      "tla": [
+        "AnchorOp",
+        "PlayStored"
+      ],
+      "covers": [
+        "G8",
+        "G9"
+      ]
+    },
+    {
+      "item": "Cx::excludes",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "scope": "Cx",
+      "kind": "fn",
+      "name": "excludes",
+      "line": 1353,
+      "role": "Rules R5 and R7: rigged replay stages a fire only when the recorded row of the operation holds its COMM, and play skips each fire whose hold an earlier staging refused. A site asks after every check that can refuse or fail the fire, so replay meets each error of play at the same place (rule R6).",
+      "rocq": [],
+      "tla": [
+        "PlayFire",
+        "RSteps"
+      ],
+      "covers": [
+        "G3"
+      ]
+    },
+    {
+      "item": "Cx::anchor_before",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "scope": "Cx",
+      "kind": "fn",
+      "name": "anchor_before",
+      "line": 1672,
+      "role": "Rule R0: when the plan declared its own first operation and nothing is staged, stages the anchor before a first operation that is not the declared one. A re-offer of a stored persistent record is never the job's own, so as a first operation it stages the anchor first (rule CR-19 case 3).",
+      "rocq": [],
+      "tla": [
+        "Plan",
+        "Cands"
+      ],
+      "covers": [
+        "G5",
+        "G7"
+      ]
+    },
+    {
+      "item": "stage_anchor",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "kind": "fn",
+      "name": "stage_anchor",
+      "line": 2417,
+      "role": "Rule R0: stages the anchor of the transaction (anchor::stage) as a host row. In play the anchor fires with the config record, and in rigged replay it follows its recorded row.",
+      "rocq": [],
+      "tla": [
+        "AnchorOp",
+        "Plan"
+      ],
+      "covers": [
+        "G5"
+      ]
+    },
+    {
+      "item": "stage_bump",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "kind": "fn",
+      "name": "stage_bump",
+      "line": 2433,
+      "role": "Rule R0 for the counter bump of a collection operation: a counter take is never a declared own operation, so a declared plan that staged nothing stages its anchor before the bump. The bump lists each staged operation right after its stage call, so a record end of rigged replay keeps the followed prefix (rule CR-6).",
+      "rocq": [],
+      "tla": [
+        "CtrOp",
+        "Plan"
+      ],
+      "covers": [
+        "G7"
+      ]
+    },
+    {
+      "item": "charge_first_row",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "kind": "fn",
+      "name": "charge_first_row",
+      "line": 2484,
+      "role": "Step 1 of R.4: the nesting checks and the issue of the first row of the job, the declared own operation or the anchor, before CHECK-READY. A job that charged its first row charges nothing more (JobCharges::charge_first), so a job that resumes after a park charges it once.",
+      "rocq": [],
+      "tla": [
+        "Start"
+      ],
+      "covers": [
+        "G8"
+      ]
+    },
+    {
+      "item": "prepare_collection_op",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "kind": "fn",
+      "name": "prepare_collection_op",
+      "line": 3039,
+      "role": "Rule R0 and step 1 of R.4: before the classification reads the joins, the transaction declares the own first operation of the plan, and the job charges the issue of its first row. The checks that read only the config and the input follow, and CHECK-READY runs after them in run_plan.",
+      "rocq": [],
+      "tla": [
+        "Cands",
+        "Start"
+      ],
+      "covers": [
+        "G5",
+        "G7",
+        "G8"
+      ]
+    },
+    {
+      "item": "GenericSpace::prepare_create",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "scope": "GenericSpace",
+      "kind": "fn",
+      "name": "prepare_create",
+      "line": 4125,
+      "role": "Rule R0 and R.5 for the creation of a space: a creation declares its config produce as its own first operation, so it stages no anchor, and it charges the issue of that produce before CHECK-READY (step 1 of R.4). On an honest log a creation has no predecessor, so a creation that is not ready in rigged replay fails with RowDivergence of its first operation (decision D21) and does not park. A staging error after the config produce commits the staged operations (rule R6).",
+      "rocq": [],
+      "tla": [],
+      "covers": [],
+      "unmodeled": "RiggedSpaceReplayOrder.tla has no creation job: its job kinds are offer, remove, take, join, put, puty, put2, counter, cell, chained, peek and atake. So no job of the model declares the config produce of a new space, and no rule of the model fails a creation that is not ready with RowDivergence (decision D21)."
+    },
+    {
+      "item": "run_plan",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "kind": "fn",
+      "name": "run_plan",
+      "line": 3214,
+      "role": "CHECK-READY before any staging: a job that is not ready fails with NotReady, and the runtime parks it. The staging starts with the anchor, unless the plan declared its own first operation and the record does not start with the anchor (rule R0). A record end keeps the staged prefix, and hold_staging and stage_failure apply rules R6 and R7.",
+      "rocq": [],
+      "tla": [
+        "Try",
+        "Commit",
+        "Plan"
+      ],
+      "covers": [
+        "G1",
+        "G2",
+        "G5"
+      ]
+    },
+    {
+      "item": "check_leases",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "kind": "fn",
+      "name": "check_leases",
+      "line": 3162,
+      "role": "Rule TH-9 (decision 158): a transaction with two or more theory leases fails with NestedCommitGuard. The check runs after the whole staging, so the job commits what it staged and then raises the error (rule R6).",
+      "rocq": [],
+      "tla": [
+        "LeaseErr",
+        "PlayStage"
+      ],
+      "covers": [
+        "G8"
+      ]
+    },
+    {
+      "item": "hold_staging",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "kind": "fn",
+      "name": "hold_staging",
+      "line": 3394,
+      "role": "Rules R6 and R7: a staging that failed with nothing staged stores its first row, and a staging that succeeded with nothing staged stages the anchor. In play under the v6 meter, a refused hold excludes the last fire of the program and stages again, and with no such fire left the job stores its anchor alone.",
+      "rocq": [],
+      "tla": [
+        "Plan",
+        "PlayJob",
+        "PlayStored",
+        "PlayFire"
+      ],
+      "covers": [
+        "G3",
+        "G8",
+        "G9"
+      ]
+    },
+    {
+      "item": "stage_first_stored",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "kind": "fn",
+      "name": "stage_first_stored",
+      "line": 3501,
+      "role": "Rule R6: stores the first row of a job whose staging failed with nothing staged: the declared own operation, or the anchor.",
+      "rocq": [],
+      "tla": [
+        "PlayStored",
+        "FailStaging",
+        "FirstRow"
+      ],
+      "covers": [
+        "G8"
+      ]
+    },
+    {
+      "item": "stage_failure",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+      "kind": "fn",
+      "name": "stage_failure",
+      "line": 3524,
+      "role": "Rule R6 (decision 158): the transaction of a staging that failed after CHECK-READY commits the operations that it staged, as play staged them, and the job then raises the error.",
+      "rocq": [],
+      "tla": [
+        "PlayJob",
+        "Commit"
+      ],
+      "covers": [
+        "G8"
+      ]
+    },
+    {
+      "item": "scan::declared",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/disciplines/scan.rs",
+      "kind": "fn",
+      "name": "declared",
+      "line": 179,
+      "role": "Rule R0 for the scan plans, which the bag and set disciplines declare (BagDiscipline::declared, SetDiscipline::declared): a send declares the store or the fire of its datum, and a receive declares the park or the fire of its consume. A settle and a join declare nothing.",
+      "rocq": [],
+      "tla": [
+        "DeclaredKinds",
+        "OwnId"
+      ],
+      "covers": [
+        "G7"
+      ]
+    },
+    {
+      "item": "first_row_of",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+      "kind": "fn",
+      "name": "first_row_of",
+      "line": 1355,
+      "role": "Rule R0 for the VectorDB plan (VectorDbDiscipline::declared): a receive declares its consume with its policy continuation. A send, a settle, a join, and a receive whose query does not parse declare nothing.",
+      "rocq": [],
+      "tla": [
+        "DeclaredKinds",
+        "OwnId"
+      ],
+      "covers": [
+        "G7"
+      ]
+    },
+    {
+      "item": "run_join_with",
+      "required": true,
+      "file": "rholang/src/rust/interpreter/spaces/join.rs",
+      "kind": "fn",
+      "name": "run_join_with",
+      "line": 554,
+      "role": "Rule R0 for the join engine: RUN-JOIN passes the declared own first operation of the open transaction to run_plan (PlanSpec), so run_plan and Cx::anchor_before apply rule R0 to a join operation as to a family plan.",
+      "rocq": [],
+      "tla": [
+        "Cands",
+        "Plan"
+      ],
+      "covers": [
+        "G7"
+      ]
+    }
+  ]
+}
