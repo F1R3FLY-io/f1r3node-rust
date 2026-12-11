@@ -16,6 +16,7 @@ pub struct RPConf {
     pub default_timeout: Duration,
     pub max_num_of_connections: usize,
     pub clear_connections: ClearConnectionsConf,
+    pub max_stream_message_size: u64,
 }
 
 impl RPConf {
@@ -36,7 +37,13 @@ impl RPConf {
             default_timeout,
             max_num_of_connections,
             clear_connections: ClearConnectionsConf::new(num_of_connections_pinged),
+            max_stream_message_size: 0,
         }
+    }
+
+    pub fn with_max_stream_message_size(mut self, max_stream_message_size: u64) -> Self {
+        self.max_stream_message_size = max_stream_message_size;
+        self
     }
 
     pub fn check_chain_id(

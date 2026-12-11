@@ -230,6 +230,7 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                 last_path,
                 history_items,
                 data_items,
+                page_take,
             } = message;
             let Some(wanted) = self.requests.received(&start_path) else {
                 tracing::debug!("LFS forward-horizon: ignoring chunk for unknown/stale path");
@@ -263,16 +264,18 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                     history_items: bytes(history_items),
                     data_items: bytes(data_items),
                 };
-                match RSpaceImporterInstance::validate_subtree_items(
-                    &page.history_items,
-                    &page.data_items,
-                    page.path.clone(),
-                    &last_path,
-                    PAGE_SIZE,
-                    0,
-                    kind,
-                    importer,
-                ) {
+                match RSpaceImporterInstance::page_take(PAGE_SIZE, page_take).and_then(|take| {
+                    RSpaceImporterInstance::validate_subtree_items(
+                        &page.history_items,
+                        &page.data_items,
+                        page.path.clone(),
+                        &last_path,
+                        take,
+                        0,
+                        kind,
+                        importer,
+                    )
+                }) {
                     Ok(()) => Ok(page),
                     Err(error) => Err((page.path, error)),
                 }

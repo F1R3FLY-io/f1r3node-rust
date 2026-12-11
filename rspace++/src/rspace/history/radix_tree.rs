@@ -311,6 +311,7 @@ pub struct ExportData {
     pub node_values: Vec<ByteVector>,
     pub leaf_prefixes: Vec<ByteVector>,
     pub leaf_values: Vec<ByteVector>,
+    pub leaves_before_node: Vec<usize>,
 }
 
 impl ExportData {
@@ -327,6 +328,7 @@ impl ExportData {
             node_values,
             leaf_prefixes,
             leaf_values,
+            leaves_before_node: Vec::new(),
         }
     }
 }
@@ -458,10 +460,12 @@ pub(crate) fn sequential_export_with_lookup(
 
     let mut skip = skip_size;
     let mut take = take_size;
+    let mut leaf_count = 0usize;
     if last_prefix.is_none() {
         if skip > 0 {
             skip -= 1;
         } else {
+            exp_data.leaves_before_node.push(leaf_count);
             if settings.flag_node_prefixes {
                 exp_data.node_prefixes.push(Vec::new());
             }
@@ -506,6 +510,7 @@ pub(crate) fn sequential_export_with_lookup(
             Item::EmptyItem => {}
             Item::Leaf { prefix, value } => {
                 if skip <= 0 {
+                    leaf_count += 1;
                     if settings.flag_leaf_prefixes {
                         exp_data.leaf_prefixes.push(item_prefix(prefix));
                     }
@@ -526,6 +531,7 @@ pub(crate) fn sequential_export_with_lookup(
                 if skip > 0 {
                     skip -= 1;
                 } else {
+                    exp_data.leaves_before_node.push(leaf_count);
                     if settings.flag_node_prefixes {
                         exp_data.node_prefixes.push(child_prefix.clone());
                     }
