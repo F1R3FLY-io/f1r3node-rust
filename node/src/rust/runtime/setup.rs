@@ -336,6 +336,9 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
     ),
     CasperError,
 > {
+    rholang::rust::interpreter::spaces::families::check_space_kinds().map_err(|broken| {
+        CasperError::Other(format!("the registry of space kinds is broken: {broken}"))
+    })?;
     info!(data_dir = ?conf.storage.data_dir, "Initializing key-value store manager");
 
     // Clone before moving conf.storage.data_dir into the kv-store manager —
@@ -976,6 +979,8 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         is_ready.clone(),
         reports,
     ));
+
+    rholang::rust::interpreter::spaces::families::install_space_services(is_validator);
 
     // Clone trigger_propose_f_opt before passing to api_servers since we'll use it later for web_api, admin_web_api, and return value
     let trigger_propose_f_opt_for_web_api = trigger_propose_f_opt.clone();

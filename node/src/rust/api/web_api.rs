@@ -2391,6 +2391,7 @@ fn expr_from_par_proto(par: Par) -> Option<RhoExpr> {
         || !par.receives.is_empty()
         || !par.news.is_empty()
         || !par.matches.is_empty()
+        || !par.use_blocks.is_empty()
         || !par.connectives.is_empty();
 
     let exprs = par.exprs.into_iter().filter_map(expr_from_expr_proto);
@@ -2470,6 +2471,21 @@ fn expr_from_expr_proto(expr: Expr) -> Option<RhoExpr> {
             data: tuple
                 .ps
                 .into_iter()
+                .filter_map(expr_from_par_proto)
+                .collect(),
+        },
+        ExprInstance::EFreeBody(free) => RhoExpr::ExprTuple {
+            data: free
+                .args
+                .into_iter()
+                .filter_map(expr_from_par_proto)
+                .collect(),
+        },
+        ExprInstance::EParamsBody(params) => RhoExpr::ExprTuple {
+            data: params
+                .positional
+                .into_iter()
+                .chain(params.named.into_values())
                 .filter_map(expr_from_par_proto)
                 .collect(),
         },
