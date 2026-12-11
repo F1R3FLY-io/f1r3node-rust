@@ -433,6 +433,19 @@ The guard runs the workflow file and the script from the base branch, not from t
 
 The guard uses the workflow of the base branch. It protects pull requests to `dev` after this workflow is on `dev`, and pull requests to `master` after the next promotion. The close happens a few seconds after the pull request opens. Only a ruleset blocks a direct push to `master` or `dev` at all times. The change of the human bypass actors from `always` to `pull_request` is still open (TASK-023-13).
 
+## When to extend or add a soak profile
+
+Use a [soak profile](Glossary.md#soak-profile) to exercise node behavior under sustained load or over time. Add or update soak coverage for each new feature.
+
+Consider soak coverage for a new or changed end-to-end transaction flow.
+Also consider it for recurring integration test failures that point to node behavior under load or over time.
+If a failure points to the harness or runner, investigate that component.
+
+Extend an existing profile when its workload, observations, and pass criteria fit the case.
+Add a profile when the case needs different test conditions, observations, or pass criteria.
+
+See [Soak gates](#soak-gates) for the release train gate criteria.
+
 ## Release train branches
 
 The cost-accounting release train of issue #764 adds two long-lived branches. `ca-canary` has the role of `dev`, and `ca-release` has the role of `master`. Issue #791 tracks the CI work for them.
