@@ -235,6 +235,18 @@ impl MultiParentCasper for AcceptingCasper {
         Ok(false)
     }
 
+    async fn recovery_progress(
+        &self,
+    ) -> Result<
+        Option<(
+            models::rust::casper::protocol::casper_message::RecoveryState,
+            casper::rust::recovery::RecoveryProgress,
+        )>,
+        CasperError,
+    > {
+        Ok(None)
+    }
+
     fn normalized_initial_fault(
         &self,
         _weights: std::collections::HashMap<Validator, num_bigint::BigInt>,

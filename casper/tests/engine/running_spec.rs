@@ -66,6 +66,18 @@ mod tests {
             self.inner.note_recovery_intent(intent)
         }
 
+        async fn recovery_progress(
+            &self,
+        ) -> Result<
+            Option<(
+                models::rust::casper::protocol::casper_message::RecoveryState,
+                casper::rust::recovery::RecoveryProgress,
+            )>,
+            CasperError,
+        > {
+            self.inner.recovery_progress().await
+        }
+
         fn normalized_initial_fault(
             &self,
             weights: std::collections::HashMap<

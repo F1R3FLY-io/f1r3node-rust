@@ -2163,6 +2163,196 @@ async fn a_committer_whose_previous_block_cited_a_later_block_is_slashed_for_com
     );
 }
 
+/// The metric `name`'s value in `snapshotter`, counter or gauge, summed over
+/// the labels `label` matches.
+fn metric(
+    snapshotter: &metrics_util::debugging::Snapshotter,
+    name: &str,
+    label: Option<(&str, &str)>,
+) -> f64 {
+    use metrics_util::debugging::DebugValue;
+    snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .filter(|(key, ..)| {
+            key.key().name() == name
+                && label.is_none_or(|(k, v)| {
+                    key.key()
+                        .labels()
+                        .any(|label| label.key() == k && label.value() == v)
+                })
+        })
+        .map(|(_, _, _, value)| match value {
+            DebugValue::Counter(count) => count as f64,
+            DebugValue::Gauge(gauge) => gauge.into_inner(),
+            DebugValue::Histogram(_) => 0.0,
+        })
+        .sum()
+}
+
+/// While the validator recovers, its node reports how far: no committer, one
+/// short of a quorum, then a quorum, when it signs its recovery. The recovery
+/// metrics follow the same steps.
+#[tokio::test]
+async fn a_recovering_validator_reports_its_progress_and_counts_its_steps() {
+    use casper::rust::casper::{Casper, MultiParentCasper};
+    use casper::rust::metrics_constants::*;
+    use casper::rust::recovery::{sign_intent, snapshot_progress};
+    use metrics_util::debugging::DebuggingRecorder;
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (mut nodes, mut restored, lost) = restored_after_losing_the_latest_block(&record).await;
+    let stale = signed_by_validator(&nodes[VALIDATOR], &record).await;
+    let chain = nodes[1].genesis.block_hash.clone();
+    let state = RecoveryState {
+        recovery_id: vec![7; 32].into(),
+        anchor_hash: chain.clone(),
+    };
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    admit(&mut restored, &lost).await;
+    let own = lost.sender.clone();
+    let progress = |node: &TestNode| {
+        let node_store = node.block_store.clone();
+        let casper = node.casper.clone();
+        let id = state.recovery_id.clone();
+        let own = own.clone();
+        async move {
+            let snapshot = casper.get_snapshot().await.expect("snapshot");
+            snapshot_progress(&snapshot, &own, &id, &node_store).expect("progress")
+        }
+    };
+    let intent = sign_intent(
+        &nodes[VALIDATOR]
+            .validator_id_opt
+            .clone()
+            .expect("validator"),
+        &state,
+        &chain,
+    );
+    let new_record = directory.path().join("record-of-a-new-volume");
+
+    let none = progress(&restored).await;
+    assert_eq!((none.committers, none.quorum), (0, false));
+    assert_eq!(
+        propose(&restored, &new_record)
+            .await
+            .propose_result
+            .not_ready_reason(),
+        Some(NotReadyReason::Recovering)
+    );
+    assert_eq!(metric(&snapshotter, RECOVERY_RECOVERING_METRIC, None), 1.0);
+
+    assert!(!nodes[1]
+        .casper
+        .note_recovery_intent(sign_intent(
+            &nodes[VALIDATOR]
+                .validator_id_opt
+                .clone()
+                .expect("validator"),
+            &state,
+            &vec![9; 32].into(),
+        ))
+        .expect("intent"));
+    for (peer, expected_committers, quorum) in [(1, 1, false), (2, 2, true)] {
+        assert!(nodes[peer]
+            .casper
+            .note_recovery_intent(intent.clone())
+            .expect("intent"));
+        let peer_record = directory.path().join(format!("peer-{peer}"));
+        let committing = propose(&nodes[peer], &peer_record)
+            .await
+            .block_message_opt
+            .expect("the peer proposes");
+        for node in nodes.iter_mut().skip(1).chain([&mut restored]) {
+            if !node.contains(&committing.block_hash) {
+                admit(node, &committing).await;
+            }
+        }
+        let now = progress(&restored).await;
+        assert_eq!(
+            (now.committers, now.quorum),
+            (expected_committers, quorum),
+            "after peer {peer}"
+        );
+        assert_eq!(now.committed_stake, (10 * expected_committers).into());
+        assert_eq!(now.committee_stake, 30.into());
+        if !quorum {
+            assert_eq!(
+                propose(&restored, &new_record)
+                    .await
+                    .propose_result
+                    .not_ready_reason(),
+                Some(NotReadyReason::Recovering)
+            );
+            // The nodes share one recorder: read the gauges right after the
+            // recovering node's own attempt.
+            assert_eq!(metric(&snapshotter, RECOVERY_RECOVERING_METRIC, None), 1.0);
+            assert_eq!(
+                metric(&snapshotter, RECOVERY_COMMITTED_STAKE_METRIC, None),
+                10.0
+            );
+        }
+    }
+    let restating = propose(&nodes[1], &directory.path().join("peer-1"))
+        .await
+        .block_message_opt
+        .expect("the first peer proposes again, restating its commitment");
+    assert_eq!(commitments(&restating).len(), 1);
+    for node in nodes.iter_mut().skip(2).chain([&mut restored]) {
+        admit(node, &restating).await;
+    }
+    let recovery = propose(&restored, &new_record)
+        .await
+        .block_message_opt
+        .expect("a quorum lets the validator recover");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+        admit(node, &stale).await;
+    }
+    propose(&restored, &new_record)
+        .await
+        .block_message_opt
+        .expect("the recovered validator proposes");
+
+    assert_eq!(
+        metric(
+            &snapshotter,
+            RECOVERY_INTENTS_RECEIVED_METRIC,
+            Some(("outcome", "kept"))
+        ),
+        2.0
+    );
+    assert_eq!(
+        metric(
+            &snapshotter,
+            RECOVERY_INTENTS_RECEIVED_METRIC,
+            Some(("outcome", "refused"))
+        ),
+        1.0
+    );
+    assert_eq!(
+        metric(&snapshotter, RECOVERY_COMMITMENTS_MADE_METRIC, None),
+        2.0
+    );
+    assert_eq!(metric(&snapshotter, RECOVERY_COMPLETED_METRIC, None), 1.0);
+    assert_eq!(metric(&snapshotter, RECOVERY_RECOVERING_METRIC, None), 0.0);
+    assert_eq!(
+        metric(&snapshotter, RECOVERY_SEPARATED_LINES_METRIC, None),
+        3.0,
+        "the old block meets the recovery on each of three peers"
+    );
+}
+
 /// A node that holds its own validator's recovery intent commits nothing for
 /// it: a commitment would hold its next block to an older one of its blocks.
 #[tokio::test]

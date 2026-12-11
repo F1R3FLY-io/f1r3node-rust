@@ -297,6 +297,7 @@ where
             // peers can tell, so it waits until a quorum of them has
             // committed, and then signs its recovery.
             let Some(state) = self.propose_effect_handler.recovery_state()? else {
+                crate::rust::recovery::report_progress(None);
                 return Ok(None);
             };
             let formable = self.propose_effect_handler.recovery_formable(
@@ -306,6 +307,7 @@ where
             )?;
             return Ok((!formable).then_some(NotReadyReason::Recovering));
         };
+        crate::rust::recovery::report_progress(None);
         let own: prost::bytes::Bytes = self.validator.public_key.bytes.clone().into();
         // A block of this key on the line its recovery left behind is its own
         // stale history, not another signer's.
@@ -1027,7 +1029,47 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
         });
         if recovers {
             self.block_store.clear_recovery_state()?;
+            metrics::counter!(
+                crate::rust::metrics_constants::RECOVERY_COMPLETED_METRIC,
+                "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+            )
+            .increment(1);
         }
+        let previous = block
+            .justifications
+            .iter()
+            .find(|justification| justification.validator == block.sender)
+            .map(|justification| {
+                self.block_store
+                    .get(&justification.latest_block_hash)?
+                    .ok_or_else(|| {
+                        CasperError::BlockNotHeld(
+                            justification.latest_block_hash.clone(),
+                            shared::rust::store::key_value_store::MissingBlockContext::new(
+                                "the signed block's previous block",
+                            ),
+                        )
+                    })
+            })
+            .transpose()?;
+        let made = block
+            .body
+            .statements
+            .iter()
+            .filter(|statement| {
+                matches!(
+                    statement,
+                    models::rust::casper::protocol::casper_message::Statement::RecoveryCommitment { .. }
+                ) && previous
+                    .as_ref()
+                    .is_none_or(|previous| !previous.body.statements.contains(statement))
+            })
+            .count();
+        metrics::counter!(
+            crate::rust::metrics_constants::RECOVERY_COMMITMENTS_MADE_METRIC,
+            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+        )
+        .increment(made as u64);
 
         // store block
         self.block_store.put_block_message(block)?;
@@ -1082,46 +1124,14 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
         own: &[u8],
         state: &RecoveryState,
     ) -> Result<bool, CasperError> {
-        let genesis = self
-            .block_store
-            .get(&casper_snapshot.chain_id)?
-            .ok_or_else(|| {
-                CasperError::BlockNotHeld(
-                    casper_snapshot.chain_id.clone(),
-                    shared::rust::store::key_value_store::MissingBlockContext::new(
-                        "recovery genesis",
-                    ),
-                )
-            })?;
-        let committee = casper_snapshot
-            .on_chain_state
-            .bonds_map
-            .iter()
-            .map(|(validator, stake)| {
-                Ok(models::rust::casper::protocol::casper_message::Bond {
-                    validator: validator.clone(),
-                    stake: shared::rust::token_amount::TokenAmount::new(stake.clone())
-                        .map_err(|error| CasperError::RuntimeError(format!("stake: {error}")))?,
-                })
-            })
-            .collect::<Result<Vec<_>, CasperError>>()?;
-        let justifications: Vec<_> = casper_snapshot.justifications.iter().cloned().collect();
-        Ok(crate::rust::recovery::recovery_statement(
+        let progress = crate::rust::recovery::snapshot_progress(
+            casper_snapshot,
             own,
             &state.recovery_id,
-            &justifications,
-            &committee,
-            &casper_snapshot.dag,
             &self.block_store,
-            &crate::rust::committee_handoff::Genesis::of(&genesis),
-            crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                casper_snapshot
-                    .on_chain_state
-                    .shard_conf
-                    .fault_tolerance_threshold_ppm,
-            ),
-        )?
-        .is_some())
+        )?;
+        crate::rust::recovery::report_progress(Some(&progress));
+        Ok(progress.quorum)
     }
 }
 

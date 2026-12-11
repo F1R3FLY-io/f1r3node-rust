@@ -188,6 +188,11 @@ pub async fn send_recovery_intent<T: TransportLayer + Send + Sync + ?Sized>(
     transport
         .send_message_to_peers(connections_cell, conf, Arc::new(request.to_proto()), None)
         .await?;
+    metrics::counter!(
+        crate::rust::metrics_constants::RECOVERY_INTENTS_SENT_METRIC,
+        "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+    )
+    .increment(1);
     Ok(())
 }
 

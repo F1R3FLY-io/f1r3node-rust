@@ -103,6 +103,71 @@ fn promise(statement: &Statement) -> Option<Promise<'_>> {
     }
 }
 
+/// A block that commits to a validator's recovery, and the block of the
+/// validator it names, with its sequence number.
+pub struct Committer {
+    pub block: BlockMessage,
+    pub latest_hash: ByteString,
+    pub latest_seq: i32,
+}
+
+/// The committers to `own`'s recovery `recovery_id` among `justifications`,
+/// in validator order: the cited blocks of other validators that carry a
+/// commitment to `own` with that id.
+pub fn committers(
+    own: &[u8],
+    recovery_id: &ByteString,
+    justifications: &[models::rust::casper::protocol::casper_message::Justification],
+    genesis: &BlockHash,
+    dag: &KeyValueDagRepresentation,
+    block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
+) -> Result<Vec<Committer>, CasperError> {
+    let mut sorted: Vec<_> = justifications.iter().collect();
+    sorted.sort_by(|a, b| a.validator.cmp(&b.validator));
+    let mut committers = Vec::new();
+    for justification in sorted {
+        if justification.validator.as_ref() == own || justification.latest_block_hash == *genesis {
+            continue;
+        }
+        let cited = dag.lookup_unsafe(&justification.latest_block_hash)?;
+        let commitment = dag
+            .recovery_commitments
+            .commitments_of(cited.block_number, &justification.latest_block_hash)?
+            .into_iter()
+            .find_map(|statement| match statement {
+                Statement::RecoveryCommitment {
+                    target,
+                    recovery_id: id,
+                    latest_hash,
+                    latest_seq,
+                    ..
+                } if target.as_ref() == own && id == *recovery_id => {
+                    Some((latest_hash, latest_seq))
+                }
+                _ => None,
+            });
+        let Some((latest_hash, latest_seq)) = commitment else {
+            continue;
+        };
+        let block = block_store
+            .get(&justification.latest_block_hash)?
+            .ok_or_else(|| {
+                CasperError::BlockNotHeld(
+                    justification.latest_block_hash.clone(),
+                    shared::rust::store::key_value_store::MissingBlockContext::new(
+                        "recovery committer block",
+                    ),
+                )
+            })?;
+        committers.push(Committer {
+            block,
+            latest_hash,
+            latest_seq,
+        });
+    }
+    Ok(committers)
+}
+
 /// Why `block`'s recovery is invalid, if it carries one. Its committers are
 /// the senders of the blocks it cites that carry a commitment to its sender
 /// with its recovery id. They must hold a quorum of its bonds, the sender
@@ -136,49 +201,22 @@ pub fn recovery_fault(
         return Ok(Some("it carries two recoveries"));
     }
 
-    let mut signed = Vec::new();
-    let mut committed: Vec<(ByteString, i32)> = Vec::new();
-    for justification in &block.justifications {
-        if justification.validator == block.sender
-            || justification.latest_block_hash == genesis.hash
-        {
-            continue;
-        }
-        let cited = dag.lookup_unsafe(&justification.latest_block_hash)?;
-        let commitment = dag
-            .recovery_commitments
-            .commitments_of(cited.block_number, &justification.latest_block_hash)?
-            .into_iter()
-            .find_map(|statement| match statement {
-                Statement::RecoveryCommitment {
-                    target,
-                    recovery_id: committed_id,
-                    latest_hash,
-                    latest_seq,
-                    ..
-                } if target == block.sender && committed_id == *recovery_id => {
-                    Some((latest_hash, latest_seq))
-                }
-                _ => None,
-            });
-        let Some(commitment) = commitment else {
-            continue;
-        };
-        let cited_block = block_store
-            .get(&justification.latest_block_hash)?
-            .ok_or_else(|| {
-                CasperError::BlockNotHeld(
-                    justification.latest_block_hash.clone(),
-                    shared::rust::store::key_value_store::MissingBlockContext::new(
-                        "recovery committer block",
-                    ),
-                )
-            })?;
-        signed.push(crate::rust::util::proto_util::block_commitment(
-            &cited_block,
-        ));
-        committed.push(commitment);
-    }
+    let found = committers(
+        &block.sender,
+        recovery_id,
+        &block.justifications,
+        &genesis.hash,
+        dag,
+        block_store,
+    )?;
+    let signed: Vec<_> = found
+        .iter()
+        .map(|committer| crate::rust::util::proto_util::block_commitment(&committer.block))
+        .collect();
+    let committed: Vec<(ByteString, i32)> = found
+        .into_iter()
+        .map(|committer| (committer.latest_hash, committer.latest_seq))
+        .collect();
     let committee: Vec<_> = block
         .body
         .state
@@ -336,45 +374,24 @@ pub fn recovery_statement(
     genesis: &crate::rust::committee_handoff::Genesis,
     threshold: crate::rust::safety::clique_oracle::FtThreshold,
 ) -> Result<Option<Statement>, CasperError> {
-    let mut sorted: Vec<_> = justifications.to_vec();
-    sorted.sort_by(|a, b| a.validator.cmp(&b.validator));
     let mut blocks = Vec::new();
     let mut highest: Option<(ByteString, i32)> = None;
-    for justification in &sorted {
-        if justification.validator.as_ref() == own
-            || justification.latest_block_hash == genesis.hash
+    for committer in committers(
+        own,
+        recovery_id,
+        justifications,
+        &genesis.hash,
+        dag,
+        block_store,
+    )? {
+        if !committer.latest_hash.is_empty()
+            && highest
+                .as_ref()
+                .is_none_or(|(_, seq)| committer.latest_seq > *seq)
         {
-            continue;
+            highest = Some((committer.latest_hash, committer.latest_seq));
         }
-        let Some(cited) = dag.lookup(&justification.latest_block_hash)? else {
-            continue;
-        };
-        let commitment = dag
-            .recovery_commitments
-            .commitments_of(cited.block_number, &justification.latest_block_hash)?
-            .into_iter()
-            .find_map(|statement| match statement {
-                Statement::RecoveryCommitment {
-                    target,
-                    recovery_id: id,
-                    latest_hash,
-                    latest_seq,
-                    ..
-                } if target.as_ref() == own && id == *recovery_id => {
-                    Some((latest_hash, latest_seq))
-                }
-                _ => None,
-            });
-        let (Some((latest_hash, latest_seq)), Some(block)) = (
-            commitment,
-            block_store.get(&justification.latest_block_hash)?,
-        ) else {
-            continue;
-        };
-        if !latest_hash.is_empty() && highest.as_ref().is_none_or(|(_, seq)| latest_seq > *seq) {
-            highest = Some((latest_hash, latest_seq));
-        }
-        blocks.push(block);
+        blocks.push(committer.block);
     }
     let others: Vec<_> = committee
         .iter()
@@ -391,6 +408,131 @@ pub fn recovery_statement(
         recovered_to: highest.map_or_else(ByteString::new, |(hash, _)| hash),
         unheard,
     }))
+}
+
+/// How far a validator's recovery has come: its committers, their stake and
+/// the committee's with the validator left out, and whether they hold the
+/// quorum its recovery needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryProgress {
+    pub committers: usize,
+    pub committed_stake: num_bigint::BigInt,
+    pub committee_stake: num_bigint::BigInt,
+    pub quorum: bool,
+}
+
+/// The progress of `own`'s recovery `recovery_id` over `justifications` and
+/// `committee`, weighed as [`recovery_statement`] weighs it.
+#[allow(clippy::too_many_arguments)]
+pub fn recovery_progress(
+    own: &[u8],
+    recovery_id: &ByteString,
+    justifications: &[models::rust::casper::protocol::casper_message::Justification],
+    committee: &[models::rust::casper::protocol::casper_message::Bond],
+    dag: &KeyValueDagRepresentation,
+    block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
+    genesis: &crate::rust::committee_handoff::Genesis,
+    threshold: crate::rust::safety::clique_oracle::FtThreshold,
+) -> Result<RecoveryProgress, CasperError> {
+    let blocks: Vec<BlockMessage> = committers(
+        own,
+        recovery_id,
+        justifications,
+        &genesis.hash,
+        dag,
+        block_store,
+    )?
+    .into_iter()
+    .map(|committer| committer.block)
+    .collect();
+    let others: Vec<_> = committee
+        .iter()
+        .filter(|bond| bond.validator.as_ref() != own)
+        .cloned()
+        .collect();
+    let stake_of = |validator: &ByteString| {
+        others
+            .iter()
+            .find(|bond| bond.validator == *validator)
+            .map_or_else(num_bigint::BigInt::default, |bond| bond.stake.to_bigint())
+    };
+    Ok(RecoveryProgress {
+        committers: blocks.len(),
+        committed_stake: blocks.iter().map(|block| stake_of(&block.sender)).sum(),
+        committee_stake: others.iter().map(|bond| bond.stake.to_bigint()).sum(),
+        quorum: crate::rust::committee_handoff::quorum_proofs(&blocks, &others, genesis, threshold)
+            .is_some(),
+    })
+}
+
+/// The progress of `own`'s recovery `recovery_id` in `snapshot`: its
+/// justifications, against the committee its bonds name.
+pub fn snapshot_progress(
+    snapshot: &crate::rust::casper::CasperSnapshot,
+    own: &[u8],
+    recovery_id: &ByteString,
+    block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
+) -> Result<RecoveryProgress, CasperError> {
+    let genesis = block_store.get(&snapshot.chain_id)?.ok_or_else(|| {
+        CasperError::BlockNotHeld(
+            snapshot.chain_id.clone(),
+            shared::rust::store::key_value_store::MissingBlockContext::new("recovery genesis"),
+        )
+    })?;
+    let justifications: Vec<_> = snapshot.justifications.iter().cloned().collect();
+    recovery_progress(
+        own,
+        recovery_id,
+        &justifications,
+        &committee_of(&snapshot.on_chain_state.bonds_map)?,
+        &snapshot.dag,
+        block_store,
+        &crate::rust::committee_handoff::Genesis::of(&genesis),
+        crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+            snapshot
+                .on_chain_state
+                .shard_conf
+                .fault_tolerance_threshold_ppm,
+        ),
+    )
+}
+
+/// Sets the recovery gauges: whether this node's validator recovers, and the
+/// stake that has committed to its recovery.
+pub fn report_progress(progress: Option<&RecoveryProgress>) {
+    use num_traits::ToPrimitive;
+
+    use crate::rust::metrics_constants::{
+        CASPER_METRICS_SOURCE, RECOVERY_COMMITTED_STAKE_METRIC, RECOVERY_RECOVERING_METRIC,
+    };
+    metrics::gauge!(RECOVERY_RECOVERING_METRIC, "source" => CASPER_METRICS_SOURCE)
+        .set(if progress.is_some() { 1.0 } else { 0.0 });
+    let committed = progress
+        .map(|progress| {
+            progress
+                .committed_stake
+                .to_f64()
+                .expect("a BigInt always converts to a float")
+        })
+        .unwrap_or(0.0);
+    metrics::gauge!(RECOVERY_COMMITTED_STAKE_METRIC, "source" => CASPER_METRICS_SOURCE)
+        .set(committed);
+}
+
+/// The committee a snapshot's bonds name, as a block's bonds list it.
+pub fn committee_of(
+    bonds_map: &std::collections::HashMap<models::rust::validator::Validator, num_bigint::BigInt>,
+) -> Result<Vec<models::rust::casper::protocol::casper_message::Bond>, CasperError> {
+    bonds_map
+        .iter()
+        .map(|(validator, stake)| {
+            Ok(models::rust::casper::protocol::casper_message::Bond {
+                validator: validator.clone(),
+                stake: shared::rust::token_amount::TokenAmount::new(stake.clone())
+                    .map_err(|error| CasperError::RuntimeError(format!("stake: {error}")))?,
+            })
+        })
+        .collect()
 }
 
 /// The floor `block` commits.

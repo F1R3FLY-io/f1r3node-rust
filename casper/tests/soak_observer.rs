@@ -253,6 +253,18 @@ impl MultiParentCasper for AttachedCasper {
         Ok(false)
     }
 
+    async fn recovery_progress(
+        &self,
+    ) -> Result<
+        Option<(
+            models::rust::casper::protocol::casper_message::RecoveryState,
+            casper::rust::recovery::RecoveryProgress,
+        )>,
+        CasperError,
+    > {
+        Ok(None)
+    }
+
     fn attach_observer(
         &self,
         binding: ObserverBinding,

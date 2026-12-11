@@ -49,6 +49,17 @@ impl EquivocationDetector {
         requested_as_dependency: bool,
     ) -> Result<ValidBlockProcessing, KvStoreError> {
         let Some(sibling) = dag.twin_of(block)? else {
+            if dag
+                .blocks_at(&block.sender, block.seq_num)?
+                .iter()
+                .any(|held| *held != block.block_hash)
+            {
+                metrics::counter!(
+                    crate::rust::metrics_constants::RECOVERY_SEPARATED_LINES_METRIC,
+                    "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+                )
+                .increment(1);
+            }
             return Ok(Either::Right(ValidBlock::Valid));
         };
         tracing::warn!(

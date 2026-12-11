@@ -831,6 +831,11 @@ pub(crate) fn dispatch_handle_invalid_block(
                             "Keeping evidence of a false recovery commitment"
                         );
                         this.block_store.put_lie(&block.sender, &evidence)?;
+                        metrics::counter!(
+                            crate::rust::metrics_constants::RECOVERY_LIES_KEPT_METRIC,
+                            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+                        )
+                        .increment(1);
                     }
                     Ok(None) => {}
                     Err(error) => tracing::warn!(

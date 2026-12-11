@@ -506,6 +506,24 @@ impl WebApi for WebApiImpl {
             0
         };
         let pacing = DeployPacing::read(&self.engine_cell).await?;
+        let recovery = match self.engine_cell.get().await.with_casper() {
+            Some(casper) => match casper.recovery_progress().await {
+                Ok(progress) => progress.map(|(state, progress)| RecoveryStatus {
+                    recovery_id: hex::encode(&state.recovery_id),
+                    anchor_hash: hex::encode(&state.anchor_hash),
+                    committers: u32::try_from(progress.committers)
+                        .expect("fewer than 2^32 committers"),
+                    committed_stake: progress.committed_stake.to_string(),
+                    committee_stake: progress.committee_stake.to_string(),
+                    quorum: progress.quorum,
+                }),
+                Err(error) => {
+                    warn!("Could not read this validator's recovery progress: {error}");
+                    None
+                }
+            },
+            None => None,
+        };
         let propose_readiness = match &self.proposer_state_ref_opt {
             Some(state) => state
                 .read()
@@ -549,6 +567,7 @@ impl WebApi for WebApiImpl {
             max_parent_depth: pacing.map(|p| p.max_parent_depth),
             max_phlo_limit: pacing.map(|p| p.max_phlo_limit),
             propose_readiness,
+            recovery,
         })
     }
 
@@ -1606,10 +1625,36 @@ pub struct ApiStatus {
     pub max_phlo_limit: Option<i64>,
     /// Whether this node's last proposal attempt was free to sign: `ready`,
     /// or why it was held: `history_incomplete`, `behind_network`,
-    /// `own_block_pending`, `foreign_signer`. `null` on a node without a
-    /// proposer and before its first attempt.
+    /// `own_block_pending`, `recovering`, `foreign_signer`. `null` on a node
+    /// without a proposer and before its first attempt.
     #[serde(rename = "proposeReadiness")]
     pub propose_readiness: Option<String>,
+    /// The recovery of this node's validator, while a restore that lost its
+    /// signing record holds it; `null` otherwise.
+    pub recovery: Option<RecoveryStatus>,
+}
+
+/// A validator's recovery: which one, from which anchor, and how much of its
+/// committee has committed to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RecoveryStatus {
+    /// Hex.
+    #[serde(rename = "recoveryId")]
+    pub recovery_id: String,
+    /// The block the restore started from, hex.
+    #[serde(rename = "anchorHash")]
+    pub anchor_hash: String,
+    /// Peers whose latest block this node holds commits to the recovery.
+    pub committers: u32,
+    /// Their stake, and the committee's with this validator left out, as
+    /// decimal strings.
+    #[serde(rename = "committedStake")]
+    pub committed_stake: String,
+    #[serde(rename = "committeeStake")]
+    pub committee_stake: String,
+    /// Whether the committers hold the quorum the recovery needs; the
+    /// validator signs its recovery at its next proposal once they do.
+    pub quorum: bool,
 }
 
 /// The chain values a deploy client needs to pace and window its deploys,

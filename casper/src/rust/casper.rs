@@ -278,6 +278,18 @@ pub trait MultiParentCasper: Casper + Send + Sync {
         intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
     ) -> Result<bool, CasperError>;
 
+    /// This node's validator's pending recovery and how far it has come;
+    /// `None` while it does not recover.
+    async fn recovery_progress(
+        &self,
+    ) -> Result<
+        Option<(
+            models::rust::casper::protocol::casper_message::RecoveryState,
+            crate::rust::recovery::RecoveryProgress,
+        )>,
+        CasperError,
+    >;
+
     /// The shard's genesis block hash when this node holds or has learned it.
     fn genesis_block_hash(&self) -> Result<Option<BlockHash>, CasperError>;
 
@@ -1082,6 +1094,18 @@ pub mod test_helpers {
             _: models::rust::casper::protocol::casper_message::RecoveryIntent,
         ) -> Result<bool, CasperError> {
             Ok(false)
+        }
+
+        async fn recovery_progress(
+            &self,
+        ) -> Result<
+            Option<(
+                models::rust::casper::protocol::casper_message::RecoveryState,
+                crate::rust::recovery::RecoveryProgress,
+            )>,
+            CasperError,
+        > {
+            Ok(None)
         }
 
         fn normalized_initial_fault(

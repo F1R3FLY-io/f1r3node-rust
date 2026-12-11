@@ -153,7 +153,8 @@ curl http://localhost:40403/api/status
   "maxUserDeploysPerBlock": 128,
   "maxParentDepth": 25,
   "maxPhloLimit": 20000000,
-  "proposeReadiness": "ready"
+  "proposeReadiness": "ready",
+  "recovery": null
 }
 ```
 
@@ -182,7 +183,8 @@ curl http://localhost:40403/api/status
 | `maxUserDeploysPerBlock` | int/null | Most user deploys one block carries. `null` until casper is up |
 | `maxParentDepth` | int/null | How far below the tip a block may cite, in blocks. `null` until casper is up |
 | `maxPhloLimit` | int/null | Largest `phloLimit` a deploy may declare, the chain-adopted cap. `null` until casper is up |
-| `proposeReadiness` | string/null | Whether the last proposal attempt was free to sign: `ready`, or the `not_ready` reason that held it (`history_incomplete`, `behind_network`, `own_block_pending`, `foreign_signer`). `null` on a node without a proposer and before its first attempt |
+| `proposeReadiness` | string/null | Whether the last proposal attempt was free to sign: `ready`, or the `not_ready` reason that held it (`history_incomplete`, `behind_network`, `own_block_pending`, `recovering`, `foreign_signer`). `null` on a node without a proposer and before its first attempt |
+| `recovery` | object/null | The recovery of this node's validator, while a restore that lost its signing record holds it; `null` otherwise. `recoveryId` and `anchorHash` (hex) name the recovery and the block the restore started from. `committers` is the number of peers whose latest block this node holds commits to it; `committedStake` and `committeeStake` (decimal strings) are their stake and the committee's with this validator left out. `quorum` is `true` once the committers hold the quorum the recovery needs: the validator then signs its recovery at its next proposal |
 
 The values from `latestBlockNumber` to `maxParentDepth` let a deploy client, such as a
 [deploy queue](deploy-queue.md), choose `validAfterBlockNumber` and pace its deploys.

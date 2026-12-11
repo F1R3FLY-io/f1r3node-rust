@@ -529,3 +529,18 @@ pub const DEPLOY_LIFECYCLE_RELEASE_FAILURES_METRIC: &str = "deploy-lifecycle.rel
 pub const DEPLOY_LIFECYCLE_SETTLE_ROW_FAILURES_METRIC: &str =
     "deploy-lifecycle.settle.row-failures";
 pub const DEPLOY_ADMISSION_REFUSED_METRIC: &str = "deploy-admission.refused";
+
+// Validator recovery. Gauges: 1 while this node's validator recovers, and the
+// stake that has committed to its recovery.
+pub const RECOVERY_RECOVERING_METRIC: &str = "recovery.recovering";
+pub const RECOVERY_COMMITTED_STAKE_METRIC: &str = "recovery.committed-stake";
+// Counters: intents this node sent; intents it received, labelled `outcome`
+// kept or refused; commitments its blocks made; recoveries it signed; blocks
+// that met a held block of their sender at their sequence number on another
+// line; false commitments it kept proof of.
+pub const RECOVERY_INTENTS_SENT_METRIC: &str = "recovery.intents.sent";
+pub const RECOVERY_INTENTS_RECEIVED_METRIC: &str = "recovery.intents.received";
+pub const RECOVERY_COMMITMENTS_MADE_METRIC: &str = "recovery.commitments.made";
+pub const RECOVERY_COMPLETED_METRIC: &str = "recovery.completed";
+pub const RECOVERY_SEPARATED_LINES_METRIC: &str = "recovery.separated-lines";
+pub const RECOVERY_LIES_KEPT_METRIC: &str = "recovery.lies-kept";

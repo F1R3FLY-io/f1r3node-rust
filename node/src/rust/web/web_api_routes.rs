@@ -1234,6 +1234,7 @@ mod router_tests {
                 max_parent_depth: Some(25),
                 max_phlo_limit: Some(20_000_000),
                 propose_readiness: None,
+                recovery: None,
             })
         }
 
