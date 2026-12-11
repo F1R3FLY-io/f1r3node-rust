@@ -241,8 +241,12 @@ equations gets its theory sorts when it installs, also without a projection.
 A theory with legacy `relations` gets no theory sorts, so lookahead refuses
 its FLTs.
 
-The sandbox has no construct service. Thus, in lookahead, a receive body or a
-`new` body that holds an installed FLT with a run-time selector does not run.
+The sandbox has the construct and pattern services of the language runtime.
+A lookahead step is one rewrite transition (owner rule OQ10 (a)), so the
+COMMs of these services and of their replies are not trace steps. Thus a
+receive body or a `new` body that holds an installed FLT with a run-time
+selector runs as in ordinary evaluation. Until latent activation exists, the
+FLT is then dropped without a signal, as ordinary evaluation drops it.
 
 A refused request puts no datum on `x`. The node puts one report on `^spec-err`.
 The node refuses a request in these conditions:
