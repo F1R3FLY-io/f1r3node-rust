@@ -236,9 +236,9 @@ one language need a claim for each slot of that language,
 that language. The node checks the owner of each slot and each grant again
 before it publishes the reply.
 
-Lookahead needs the theory sorts of a language. A theory with rewrites or
-equations gets its theory sorts when it installs, also without a projection.
-A theory with legacy `relations` gets no theory sorts, so lookahead refuses
+Lookahead needs the theory sorts of a language. A theory gets them when it
+has a projection, an `oslf` section or a named rewrite block. A theory with
+only plain equations and rewrites has no theory sorts, so lookahead refuses
 its FLTs.
 
 The sandbox has the construct and pattern services of the language runtime.
