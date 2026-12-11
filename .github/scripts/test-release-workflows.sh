@@ -21,16 +21,16 @@ def fail_if(condition, message)
 end
 
 def pinned_action?(reference, action, workflow_path)
-  return true if reference.match?(/\A#{Regexp.escape(action)}@[0-9a-f]{40}\z/)
   name, version = reference.split("@", 2)
   return false unless name == action && version
+  full_sha = version.match?(/\A[0-9a-f]{40}\z/)
   lock_path = File.join(File.dirname(workflow_path), "actions.lock")
-  return false unless File.file?(lock_path)
-  lock = YAML.load_file(lock_path)
-  key = "#{name.downcase}@#{version}"
+  lock = File.file?(lock_path) ? YAML.load_file(lock_path) : {}
   workflow = ".github/workflows/#{File.basename(workflow_path)}"
-  listed = Array(lock.dig("workflows", workflow)).include?(key)
-  listed && lock.dig("dependencies", key, "commit").to_s.match?(/\Asha1-[0-9a-f]{40}\z/)
+  entries = lock.dig("workflows", workflow)
+  return full_sha if entries.nil?
+  key = "#{name.downcase}@#{version}"
+  entries.include?(key) && lock.dig("dependencies", key, "commit").to_s.match?(/\Asha1-[0-9a-f]{40}\z/)
 end
 
 release_path, evidence_path, soakin_path, canary_path, oci_path, soak_path, ci_path, train_path, pre_push_path = ARGV

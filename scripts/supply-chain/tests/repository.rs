@@ -33,13 +33,62 @@ fn workflows(directory: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn unpinned(contents: &str) -> Vec<String> {
+fn external(contents: &str) -> Vec<String> {
     let uses = Regex::new(r#"(?m)^\s*(?:-\s*)?uses:\s*["']?([^\s"']+)"#).unwrap();
-    let pin = Regex::new(r"@[0-9a-f]{40}$").unwrap();
     uses.captures_iter(contents)
         .map(|m| m[1].to_owned())
-        .filter(|action| !action.starts_with("./") && !pin.is_match(action))
+        .filter(|action| !action.starts_with("./"))
         .collect()
+}
+
+fn full_sha(action: &str) -> bool { Regex::new(r"@[0-9a-f]{40}$").unwrap().is_match(action) }
+
+fn reusable_workflow(action: &str) -> bool { Regex::new(r"\.ya?ml@").unwrap().is_match(action) }
+
+fn unpinned(contents: &str) -> Vec<String> {
+    external(contents)
+        .into_iter()
+        .filter(|action| !full_sha(action))
+        .collect()
+}
+
+fn pin_failures(lock: &Yaml, workflow: &str, contents: &str) -> Vec<String> {
+    let covered = !lock["workflows"][workflow].is_badvalue();
+    external(contents)
+        .into_iter()
+        .filter(|action| {
+            if reusable_workflow(action) || !covered {
+                !full_sha(action)
+            } else {
+                !locked(lock, workflow, action)
+            }
+        })
+        .collect()
+}
+
+fn open_lock_dependencies(lock: &Yaml) -> Vec<String> {
+    let commit = Regex::new(r"^sha1-[0-9a-f]{40}$").unwrap();
+    let pinned = |key: &str| {
+        lock["dependencies"][key]["commit"]
+            .as_str()
+            .is_some_and(|value| commit.is_match(value))
+    };
+    let mut failures = vec![];
+    if let Some(dependencies) = lock["dependencies"].as_hash() {
+        for (key, entry) in dependencies {
+            let key = key.as_str().unwrap_or_default();
+            if !pinned(key) {
+                failures.push(key.to_owned());
+            }
+            for used in entry["uses"].as_vec().into_iter().flatten() {
+                let used = used.as_str().unwrap_or_default();
+                if !pinned(used) {
+                    failures.push(format!("{key} uses {used}"));
+                }
+            }
+        }
+    }
+    failures
 }
 
 fn lock_key(action: &str) -> String {
@@ -78,11 +127,12 @@ fn all_workflows_pin_external_actions() {
     for file in files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
         let workflow = format!(".github/workflows/{name}");
-        for action in unpinned(&fs::read_to_string(&file).unwrap()) {
-            if !locked(&lock, &workflow, &action) {
-                failures.push(format!("{name}: {action}"));
-            }
+        for action in pin_failures(&lock, &workflow, &fs::read_to_string(&file).unwrap()) {
+            failures.push(format!("{name}: {action}"));
         }
+    }
+    for dependency in open_lock_dependencies(&lock) {
+        failures.push(format!("actions.lock: {dependency}"));
     }
     assert!(
         failures.is_empty(),
@@ -120,6 +170,35 @@ fn a_tag_reference_needs_a_lock_entry_for_its_workflow() {
         ".github/workflows/ci.yml",
         "owner/tool@v1.2.3"
     ));
+}
+
+#[test]
+fn a_covered_workflow_needs_a_lock_entry_for_each_action() {
+    let commit = "1".repeat(40);
+    let other = "2".repeat(40);
+    let lock = YamlLoader::load_from_str(&format!(
+        "workflows:\n    '.github/workflows/ci.yml':\n        - 'owner/tool@v1.2.3'\n        - 'owner/bare@{commit}'\ndependencies:\n    'owner/tool@v1.2.3':\n        ref: 'v1.2.3'\n        commit: 'sha1-{commit}'\n        uses:\n            - 'owner/inner@v3'\n    'owner/bare@{commit}':\n        ref: 'main'\n        commit: 'sha1-{commit}'\n    'owner/flows/.github/workflows/build.yml@v1.2.3':\n        ref: 'v1.2.3'\n        commit: 'sha1-{commit}'\n"
+    ))
+    .unwrap()
+    .remove(0);
+    let covered = ".github/workflows/ci.yml";
+    let contents = format!(
+        "uses: owner/tool@v1.2.3\nuses: owner/bare@{commit}\nuses: owner/bare@{other}\nuses: owner/flows/.github/workflows/build.yml@v1.2.3\nuses: owner/flows/.github/workflows/build.yml@{other}\nuses: ./local\n"
+    );
+    assert_eq!(pin_failures(&lock, covered, &contents), [
+        format!("owner/bare@{other}"),
+        "owner/flows/.github/workflows/build.yml@v1.2.3".to_owned(),
+    ]);
+    assert_eq!(
+        pin_failures(&lock, ".github/workflows/other.yml", &contents),
+        [
+            "owner/tool@v1.2.3",
+            "owner/flows/.github/workflows/build.yml@v1.2.3"
+        ]
+    );
+    assert_eq!(open_lock_dependencies(&lock), [
+        "owner/tool@v1.2.3 uses owner/inner@v3"
+    ]);
 }
 
 #[test]

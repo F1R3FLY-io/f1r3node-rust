@@ -19,3 +19,6 @@ The harness binary was built on Linux with `cargo build --locked -p casper-soak`
 The unsigned approval and the signature stayed outside the worktree.
 `scripts/cbc.sh accept-set` imported the signed approval.
 After the import, `scripts/ci/check-soak-cleanup.sh` reported status `accepted` with 0 gaps.
+
+`admission-accepted.json` retains that result for the 25 artifacts, from a run at control revision `0f24c29977`.
+`status.json` retains the earlier diagnostic from the record run, which started outside the worktree root.
