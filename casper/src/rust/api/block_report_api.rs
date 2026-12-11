@@ -4,16 +4,12 @@ use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
-use models::casper::{
-    BlockEventInfo, DeployInfoWithEventData, ReportProto, SingleReport,
-    SystemDeployInfoWithEventData,
-};
+use models::casper::{BlockEventInfo, DeployInfoWithEventData, SystemDeployInfoWithEventData};
 use models::rust::block_hash::BlockHash;
-use models::rust::casper::protocol::casper_message::{BlockMessage, SystemDeployData};
+use models::rust::casper::protocol::casper_message::BlockMessage;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::Either;
-use rspace_plus_plus::rspace::reporting_transformer::ReportingTransformer;
 use shared::rust::store::key_value_store::KvStoreError;
 use shared::rust::store::key_value_typed_store::KeyValueTypedStore;
 use shared::rust::ByteString;
@@ -22,8 +18,7 @@ use tokio::sync::Semaphore;
 use crate::rust::api::block_api::BlockAPI;
 use crate::rust::engine::engine_cell::EngineCell;
 use crate::rust::report_store::ReportStore;
-use crate::rust::reporting_casper::ReportingCasper;
-use crate::rust::reporting_proto_transformer::{to_proto_phase, ReportingProtoTransformer};
+use crate::rust::reporting_casper::{self, ReplayResult, ReportCaptureBuffer, ReportingCasper};
 use crate::rust::safety_oracle::CliqueOracleImpl;
 use crate::rust::util::proto_util;
 use crate::rust::validate::Validate;
@@ -147,8 +142,6 @@ pub struct BlockReportAPI {
     /// One permit for the whole node: report generation replays a block, so
     /// concurrent replays are what this API exists to bound.
     block_report_semaphore: Arc<Semaphore>,
-    /// Transformer for converting reporting events to protobuf format
-    report_transformer: Arc<ReportingProtoTransformer>,
     /// When true, allows block reports on validator nodes (bypasses read-only check)
     dev_mode: bool,
     /// Height window of the report cache below the last finalized block; 0
@@ -156,6 +149,9 @@ pub struct BlockReportAPI {
     report_cache_retention: u32,
     /// First height that may still hold reports below the window.
     report_prune_cursor: Arc<std::sync::Mutex<i64>>,
+    report_capture: Option<ReportCaptureBuffer>,
+    capture_verify_every: u32,
+    capture_verify_seq: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl BlockReportAPI {
@@ -175,11 +171,19 @@ impl BlockReportAPI {
             block_store,
             oracle,
             block_report_semaphore: Arc::new(Semaphore::new(1)),
-            report_transformer: Arc::new(ReportingProtoTransformer::new()),
             dev_mode,
             report_cache_retention: 0,
             report_prune_cursor: Arc::new(std::sync::Mutex::new(0)),
+            report_capture: None,
+            capture_verify_every: 0,
+            capture_verify_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
+    }
+
+    pub fn with_report_capture(mut self, buffer: ReportCaptureBuffer, verify_every: u32) -> Self {
+        self.report_capture = Some(buffer);
+        self.capture_verify_every = verify_every;
+        self
     }
 
     /// Keep cached reports only for blocks at most `blocks` heights below the
@@ -195,12 +199,27 @@ impl BlockReportAPI {
         block: &BlockMessage,
         casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
     ) -> ApiErr<BlockEventInfo> {
+        let report_result = self.trace_block(block, casper).await?;
+        self.event_info_from_replay(block, casper, report_result)
+            .await
+    }
+
+    async fn trace_block(
+        &self,
+        block: &BlockMessage,
+        casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
+    ) -> ApiErr<ReplayResult> {
         let report_result = self
             .reporting_casper
             .trace(block, is_genesis(casper, block)?)
             .await
             .map_err(|e| BlockReportError::ReplayFailed(e))?;
 
+        Self::check_post_state(block, &report_result)?;
+        Ok(report_result)
+    }
+
+    fn check_post_state(block: &BlockMessage, report_result: &ReplayResult) -> ApiErr<()> {
         let expected_post_state = proto_util::post_state_hash(block);
         if report_result.post_state_hash.as_slice() != expected_post_state.as_ref() {
             // A replay that succeeded yet produced divergent state is a state-integrity signal, not
@@ -223,6 +242,15 @@ impl BlockReportAPI {
             });
         }
 
+        Ok(())
+    }
+
+    async fn event_info_from_replay(
+        &self,
+        block: &BlockMessage,
+        casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
+        report_result: ReplayResult,
+    ) -> ApiErr<BlockEventInfo> {
         let light_block = BlockAPI::get_light_block_info(casper.as_ref(), block)
             .await
             .map_err(|e| BlockReportError::BlockInfoError(e.to_string()))?;
@@ -288,6 +316,12 @@ impl BlockReportAPI {
             }
         }
 
+        if !force_replay {
+            if let Some(report) = self.report_from_capture(block, casper).await {
+                return self.cache_generated_report(block, casper, report).await;
+            }
+        }
+
         // History GC retains the floor itself. Archive nodes skip the
         // height check and verify the requested pre-state below.
         if let Some(retention_floor) =
@@ -315,7 +349,15 @@ impl BlockReportAPI {
         }
 
         let report = self.replay_block(block, casper).await?;
+        self.cache_generated_report(block, casper, report).await
+    }
 
+    async fn cache_generated_report(
+        &self,
+        block: &BlockMessage,
+        casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
+        report: BlockEventInfo,
+    ) -> ApiErr<BlockEventInfo> {
         let window = self.report_window(casper).await?;
         if let Some((dag, window_start)) = &window {
             let block_number = dag
@@ -337,6 +379,186 @@ impl BlockReportAPI {
         }
 
         Ok(report)
+    }
+
+    async fn report_from_capture(
+        &self,
+        block: &BlockMessage,
+        casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
+    ) -> Option<BlockEventInfo> {
+        let encoded = self.report_capture.as_ref()?.take(&block.block_hash)?;
+        let reject = |reason: String| {
+            metrics::counter!("block_report.capture_rejected", "source" => "casper").increment(1);
+            tracing::warn!(
+                target: "f1r3fly.casper.reporting",
+                block = %hex::encode(&block.block_hash),
+                reason = %reason,
+                "Captured report rejected; replaying the block"
+            );
+        };
+        let mut report = match <BlockEventInfo as prost::Message>::decode(encoded.as_slice()) {
+            Ok(report) => report,
+            Err(error) => {
+                reject(format!("decode failed: {}", error));
+                return None;
+            }
+        };
+        let expected_post_state = proto_util::post_state_hash(block);
+        if report.post_state_hash.as_ref() != expected_post_state.as_ref() {
+            reject("post-state differs from the block".to_string());
+            return None;
+        }
+        match BlockAPI::get_light_block_info(casper.as_ref(), block).await {
+            Ok(light_block) => report.block_info = Some(light_block).into(),
+            Err(error) => {
+                reject(format!("light block info: {}", error));
+                return None;
+            }
+        }
+        metrics::counter!("block_report.capture_used", "source" => "casper").increment(1);
+        let verify = self.capture_verify_every > 0
+            && self
+                .capture_verify_seq
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .is_multiple_of(u64::from(self.capture_verify_every));
+        if verify {
+            self.verify_captured_report(block, casper, &report).await;
+        }
+        Some(report)
+    }
+
+    async fn verify_captured_report(
+        &self,
+        block: &BlockMessage,
+        casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
+        captured: &BlockEventInfo,
+    ) {
+        let replayed = match self.trace_block(block, casper).await {
+            Ok(replayed) => replayed,
+            Err(error) => {
+                metrics::counter!("block_report.capture_verify_failed", "source" => "casper")
+                    .increment(1);
+                tracing::warn!(
+                    target: "f1r3fly.casper.reporting",
+                    block = %hex::encode(&block.block_hash),
+                    error = %error,
+                    "Captured report verification replay failed"
+                );
+                return;
+            }
+        };
+        let replayed_deploys = self.create_deploy_report(&replayed.deploy_report_result);
+        let replayed_system =
+            self.create_system_deploy_report(&replayed.system_deploy_report_result);
+        let deploy_diff = if replayed_deploys.len() == captured.deploys.len() {
+            replayed_deploys
+                .iter()
+                .zip(captured.deploys.iter())
+                .position(|(left, right)| {
+                    left.deploy_info != right.deploy_info
+                        || !reporting_casper::same_single_reports(&left.report, &right.report)
+                })
+        } else {
+            Some(usize::MAX)
+        };
+        let system_diff = if replayed_system.len() == captured.system_deploys.len() {
+            replayed_system
+                .iter()
+                .zip(captured.system_deploys.iter())
+                .position(|(left, right)| {
+                    left.system_deploy != right.system_deploy
+                        || !reporting_casper::same_single_reports(&left.report, &right.report)
+                })
+        } else {
+            Some(usize::MAX)
+        };
+        let post_state_match =
+            replayed.post_state_hash.as_slice() == captured.post_state_hash.as_ref();
+        if deploy_diff.is_none() && system_diff.is_none() && post_state_match {
+            metrics::counter!("block_report.capture_verify_match", "source" => "casper")
+                .increment(1);
+            tracing::info!(
+                target: "f1r3fly.casper.reporting",
+                block = %hex::encode(&block.block_hash),
+                deploys = captured.deploys.len(),
+                "Captured report matches the replayed report"
+            );
+        } else {
+            metrics::counter!("block_report.capture_verify_mismatch", "source" => "casper")
+                .increment(1);
+            let mut details = Vec::new();
+            if let Some(index) = system_diff.filter(|index| *index != usize::MAX) {
+                let (left, right) = (&replayed_system[index], &captured.system_deploys[index]);
+                details.push(format!(
+                    "system[{}] data_equal={} replayed_vs_captured: {}",
+                    index,
+                    left.system_deploy == right.system_deploy,
+                    reporting_casper::describe_single_reports_diff(&left.report, &right.report)
+                ));
+            }
+            if let Some(index) = deploy_diff.filter(|index| *index != usize::MAX) {
+                let (left, right) = (&replayed_deploys[index], &captured.deploys[index]);
+                details.push(format!(
+                    "deploy[{}] info_equal={} replayed_vs_captured: {}",
+                    index,
+                    left.deploy_info == right.deploy_info,
+                    reporting_casper::describe_single_reports_diff(&left.report, &right.report)
+                ));
+            }
+            let legacy_self = match self.trace_block(block, casper).await {
+                Ok(again) => {
+                    let again_deploys = self.create_deploy_report(&again.deploy_report_result);
+                    let again_system =
+                        self.create_system_deploy_report(&again.system_deploy_report_result);
+                    let deploys_same = again_deploys.len() == replayed_deploys.len()
+                        && again_deploys
+                            .iter()
+                            .zip(replayed_deploys.iter())
+                            .all(|(a, b)| {
+                                a.deploy_info == b.deploy_info
+                                    && reporting_casper::same_single_reports(&a.report, &b.report)
+                            });
+                    let system_same = again_system.len() == replayed_system.len()
+                        && again_system
+                            .iter()
+                            .zip(replayed_system.iter())
+                            .all(|(a, b)| {
+                                a.system_deploy == b.system_deploy
+                                    && reporting_casper::same_single_reports(&a.report, &b.report)
+                            });
+                    if let Some(index) = system_diff.filter(|index| *index != usize::MAX) {
+                        if let (Some(again_one), Some(right)) =
+                            (again_system.get(index), captured.system_deploys.get(index))
+                        {
+                            details.push(format!(
+                                "system[{}] replayed_again_vs_captured: {}",
+                                index,
+                                reporting_casper::describe_single_reports_diff(
+                                    &again_one.report,
+                                    &right.report
+                                )
+                            ));
+                        }
+                    }
+                    format!("deploys_same={} system_same={}", deploys_same, system_same)
+                }
+                Err(error) => format!("second replay failed: {}", error),
+            };
+            tracing::error!(
+                target: "f1r3fly.casper.reporting",
+                block = %hex::encode(&block.block_hash),
+                deploy_diff = ?deploy_diff,
+                system_diff = ?system_diff,
+                post_state_match,
+                replayed_deploys = replayed_deploys.len(),
+                captured_deploys = captured.deploys.len(),
+                replayed_system = replayed_system.len(),
+                captured_system = captured.system_deploys.len(),
+                legacy_vs_legacy = %legacy_self,
+                details = %details.join(" | "),
+                "Captured report differs from the replayed report"
+            );
+        }
     }
 
     /// The DAG and the first height of the report window, or `None` when
@@ -573,80 +795,14 @@ impl BlockReportAPI {
         &self,
         result: &[crate::rust::reporting_casper::SystemDeployReportResult],
     ) -> Vec<SystemDeployInfoWithEventData> {
-        result
-            .iter()
-            .map(|sd| {
-                let system_deploy_proto =
-                    SystemDeployData::to_proto(sd.processed_system_deploy.clone());
-
-                let report: Vec<SingleReport> = sd
-                    .events
-                    .iter()
-                    .map(|batch| {
-                        let events: Vec<ReportProto> = batch
-                            .events
-                            .iter()
-                            .map(|event| {
-                                ReportingTransformer::transform_event(
-                                    self.report_transformer.as_ref(),
-                                    event,
-                                )
-                            })
-                            .collect();
-
-                        SingleReport {
-                            events,
-                            phase: to_proto_phase(batch.phase),
-                        }
-                    })
-                    .collect();
-
-                SystemDeployInfoWithEventData {
-                    system_deploy: Some(system_deploy_proto).into(),
-                    report,
-                }
-            })
-            .collect()
+        reporting_casper::system_deploy_reports_to_proto(result)
     }
 
-    /// Create deploy report from replay results
     fn create_deploy_report(
         &self,
         result: &[crate::rust::reporting_casper::DeployReportResult],
     ) -> Vec<DeployInfoWithEventData> {
-        result
-            .iter()
-            .map(|p| {
-                let deploy_info = p.processed_deploy.clone().to_deploy_info();
-
-                let report: Vec<SingleReport> = p
-                    .events
-                    .iter()
-                    .map(|batch| {
-                        let events: Vec<ReportProto> = batch
-                            .events
-                            .iter()
-                            .map(|event| {
-                                ReportingTransformer::transform_event(
-                                    self.report_transformer.as_ref(),
-                                    event,
-                                )
-                            })
-                            .collect();
-
-                        SingleReport {
-                            events,
-                            phase: to_proto_phase(batch.phase),
-                        }
-                    })
-                    .collect();
-
-                DeployInfoWithEventData {
-                    deploy_info: Some(deploy_info).into(),
-                    report,
-                }
-            })
-            .collect()
+        reporting_casper::deploy_reports_to_proto(result)
     }
 }
 
