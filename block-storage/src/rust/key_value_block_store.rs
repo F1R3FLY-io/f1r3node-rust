@@ -56,6 +56,8 @@ pub struct KeyValueBlockStore {
     store_approved_block: Arc<dyn KeyValueStore>,
     approved_block_key: [u8; 1],
     pending: Arc<PendingBlocks>,
+    #[cfg(feature = "test-internals")]
+    test_body_reads: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 thread_local! {
@@ -87,6 +89,8 @@ impl KeyValueBlockStore {
             store_approved_block,
             approved_block_key: [42],
             pending: Arc::new(PendingBlocks::new(pending_limits)),
+            #[cfg(feature = "test-internals")]
+            test_body_reads: Arc::default(),
         }
     }
 
@@ -105,6 +109,9 @@ impl KeyValueBlockStore {
     }
 
     pub fn get(&self, block_hash: &BlockHash) -> Result<Option<BlockMessage>, KvStoreError> {
+        #[cfg(feature = "test-internals")]
+        self.test_body_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let bytes = self.store.get_one(&block_hash.to_vec())?;
         if bytes.is_none() {
             return Ok(self.pending.get(block_hash));
@@ -131,6 +138,12 @@ impl KeyValueBlockStore {
                 .get_encoded(block_hash)
                 .map(|encoded| encoded.to_vec())),
         }
+    }
+
+    #[cfg(feature = "test-internals")]
+    pub fn test_body_reads(&self) -> usize {
+        self.test_body_reads
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /**

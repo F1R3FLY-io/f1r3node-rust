@@ -918,15 +918,12 @@ impl WebApi for WebApiImpl {
             value: RholangValue::String(address.clone()),
         }];
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let response_hash = block_hash.clone();
+        let (pars, block, _cost) = BlockAPI::query_state(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
-            false,
+            block_hash,
             self.dev_mode,
-            None,
             parameters,
         )
         .await?;
@@ -941,8 +938,8 @@ impl WebApi for WebApiImpl {
         Ok(BalanceResponse {
             address,
             balance,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: response_hash.unwrap_or(block.block_hash),
         })
     }
 
