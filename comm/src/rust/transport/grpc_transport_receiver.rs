@@ -862,6 +862,7 @@ impl GrpcTransportReceiver {
                 // Long enough for large block transfers, bounded so a slow
                 // peer cannot hold a request open indefinitely.
                 .timeout(super::GRPC_REQUEST_TIMEOUT)
+                .max_concurrent_streams(super::f1r3fly_server::HTTP2_MAX_CONCURRENT_STREAMS)
                 // TCP keepalive - handled by F1r3flyServer configuration above
                 // TCP nodelay - handled by F1r3flyServer configuration above
                 // HTTP/2 keepalive interval - handled by F1r3flyServer configuration above

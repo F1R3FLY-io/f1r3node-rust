@@ -591,3 +591,78 @@ mod tests {
         }
     }
 }
+
+mod orphaned_channels {
+    use std::collections::HashSet;
+
+    use comm::rust::rp::connect::disconnect_orphaned_channels;
+    use comm::rust::transport::transport_layer::{Blob, PeerStreamQueue, TransportLayer};
+    use models::routing::Protocol;
+
+    use super::*;
+
+    struct ChanneledTransport {
+        channeled: HashSet<PeerNode>,
+        queued: HashSet<PeerNode>,
+        disconnected: Mutex<Vec<PeerNode>>,
+    }
+
+    #[async_trait::async_trait]
+    impl TransportLayer for ChanneledTransport {
+        async fn send(&self, _peer: &PeerNode, _msg: &Protocol) -> Result<(), CommError> { Ok(()) }
+
+        async fn broadcast(&self, _peers: &[PeerNode], _msg: &Protocol) -> Result<(), CommError> {
+            Ok(())
+        }
+
+        async fn stream(&self, _peer: &PeerNode, _blob: &Blob) -> Result<(), CommError> { Ok(()) }
+
+        async fn stream_mult(&self, _peers: &[PeerNode], _blob: &Blob) -> Result<(), CommError> {
+            Ok(())
+        }
+
+        fn queued_stream_bytes(&self) -> usize { 0 }
+
+        fn peer_stream_queue(&self, peer: &PeerNode) -> PeerStreamQueue {
+            PeerStreamQueue {
+                packets: usize::from(self.queued.contains(peer)),
+                bytes: 0,
+                capacity: 100,
+            }
+        }
+
+        async fn disconnect(&self, peer: &PeerNode) -> Result<(), CommError> {
+            self.disconnected.lock().unwrap().push(peer.clone());
+            Ok(())
+        }
+
+        async fn get_channeled_peers(&self) -> Result<HashSet<PeerNode>, CommError> {
+            Ok(self.channeled.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_orphaned_channel_with_queued_packets_is_kept_until_they_are_sent() {
+        let connections = mk_connections(&[peer("connected")]);
+        let mut transport = ChanneledTransport {
+            channeled: [peer("connected"), peer("idle"), peer("exporting")].into(),
+            queued: [peer("exporting")].into(),
+            disconnected: Mutex::new(Vec::new()),
+        };
+
+        let disconnected = disconnect_orphaned_channels(&connections, &transport)
+            .await
+            .unwrap();
+
+        assert_eq!(disconnected, vec![peer("idle")]);
+        assert_eq!(*transport.disconnected.lock().unwrap(), vec![peer("idle")]);
+
+        transport.queued.clear();
+        transport.channeled.remove(&peer("idle"));
+        let disconnected = disconnect_orphaned_channels(&connections, &transport)
+            .await
+            .unwrap();
+
+        assert_eq!(disconnected, vec![peer("exporting")]);
+    }
+}

@@ -41,6 +41,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 pub const TCP_KEEPALIVE: Duration = Duration::from_secs(600);
 pub const HTTP2_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 pub const HTTP2_KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(5);
+pub const HTTP2_MAX_CONCURRENT_STREAMS: u32 = 48;
 
 /// Timeout for handing a completed handshake off to the connection channel.
 /// The channel is bounded (`mpsc::channel(10)`); if the receiver (tonic's

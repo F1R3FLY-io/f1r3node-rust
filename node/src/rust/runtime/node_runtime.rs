@@ -1051,7 +1051,6 @@ async fn clear_connections_loop(
     node_discovery: Arc<dyn comm::rust::discovery::node_discovery::NodeDiscovery + Send + Sync>,
     node_conf: NodeConf,
 ) -> eyre::Result<()> {
-    use comm::rust::transport::transport_layer::TransportLayer;
     use tokio::time::sleep;
 
     let mut liveness = comm::rust::rp::connect::PeerLivenessTracker::new(
@@ -1140,38 +1139,15 @@ async fn clear_connections_loop(
             }
         }
 
-        // Clean up orphaned channels - channels for peers no longer in ConnectionsCell
-        let updated_conns = match connections.read() {
-            Ok(conns) => conns,
-            Err(e) => {
-                tracing::warn!("Failed to read connections for orphaned cleanup: {}", e);
-                sleep(node_conf.peers_discovery.cleanup_interval).await;
-                continue;
-            }
-        };
-
-        match transport.get_channeled_peers().await {
-            Ok(channeled_peers) => {
-                let connection_set: std::collections::HashSet<_> =
-                    updated_conns.iter().cloned().collect();
-                let orphaned_peers: Vec<_> = channeled_peers
-                    .iter()
-                    .filter(|p| !connection_set.contains(*p))
-                    .cloned()
-                    .collect();
-
-                if !orphaned_peers.is_empty() {
-                    tracing::debug!("Disconnecting {} orphaned channels", orphaned_peers.len());
-                    for peer in orphaned_peers {
-                        tracing::debug!("Orphaned channel cleanup: {}", peer);
-                        if let Err(e) = transport.disconnect(&peer).await {
-                            tracing::warn!("Failed to disconnect orphaned peer {}: {}", peer, e);
-                        }
-                    }
+        match comm::rust::rp::connect::disconnect_orphaned_channels(&connections, &transport).await
+        {
+            Ok(disconnected) => {
+                if !disconnected.is_empty() {
+                    tracing::debug!("Disconnected {} orphaned channels", disconnected.len());
                 }
             }
             Err(e) => {
-                tracing::warn!("Failed to get channeled peers: {}", e);
+                tracing::warn!("Orphaned channel cleanup failed: {}", e);
             }
         }
 

@@ -491,6 +491,32 @@ where
     Ok((failed_count, failed_peers))
 }
 
+pub async fn disconnect_orphaned_channels<T>(
+    connections_cell: &ConnectionsCell,
+    transport: &T,
+) -> Result<Vec<PeerNode>, CommError>
+where
+    T: TransportLayer + Sync + ?Sized,
+{
+    let connected = connections_cell.read()?.to_set();
+    let mut disconnected = Vec::new();
+    for peer in transport.get_channeled_peers().await? {
+        if connected.contains(&peer) {
+            continue;
+        }
+        let queued = transport.peer_stream_queue(&peer).packets;
+        if queued > 0 {
+            tracing::debug!(%peer, queued, "Keeping the orphaned channel until its queue is sent");
+            continue;
+        }
+        match transport.disconnect(&peer).await {
+            Ok(()) => disconnected.push(peer),
+            Err(e) => warn!("Failed to disconnect orphaned peer {}: {}", peer, e),
+        }
+    }
+    Ok(disconnected)
+}
+
 /// Reset connections by removing all current connections
 pub fn reset_connections(connections_cell: &ConnectionsCell) -> Result<(), CommError> {
     connections_cell.flat_modify(|conns| conns.remove_conns(conns.clone().into_vec()))?;
