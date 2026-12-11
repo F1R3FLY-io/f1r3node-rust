@@ -320,3 +320,24 @@ async fn report_captured_during_validation_equals_report_replay() {
     let captured = capture_during_validation(&node, &child_block).await;
     assert_same_report(&replayed, &captured);
 }
+
+#[test]
+fn capture_buffer_evicts_the_oldest_blocks_beyond_its_capacity() {
+    let buffer = reporting_casper::ReportCaptureBuffer::new(3);
+    let hash = |index: u8| prost::bytes::Bytes::from(vec![index; 32]);
+    for index in 0..5u8 {
+        buffer.insert(hash(index), vec![index; 10]);
+    }
+    assert_eq!(buffer.len(), 3);
+    assert_eq!(buffer.take(&hash(0)), None);
+    assert_eq!(buffer.take(&hash(1)), None);
+    assert_eq!(buffer.take(&hash(4)), Some(vec![4; 10]));
+    assert_eq!(buffer.take(&hash(4)), None);
+    assert_eq!(buffer.len(), 2);
+
+    buffer.insert(hash(2), vec![7; 4]);
+    assert_eq!(buffer.len(), 2);
+    assert_eq!(buffer.take(&hash(2)), Some(vec![7; 4]));
+    assert_eq!(buffer.take(&hash(3)), Some(vec![3; 10]));
+    assert!(buffer.is_empty());
+}
