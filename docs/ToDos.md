@@ -5226,11 +5226,14 @@ blocked_by:
 tasks:
   - id: TASK-032-1
     title: "Register the A-LIN counters at zero and add the linearizer.advance timer"
-    status: in_progress
+    status: complete
+    completed_at: 2026-12-10
+    commit: 98234aa61e
     branch: ca/feature-alin-zero-counters-linearizer-timer
     pr_base_branch: ca-canary
     pull_request: 1234
     notes:
+      - "2026-12-10: PR #1234 merged into ca-canary as 98234aa61e."
       - "2026-12-09: review fixes in 2a3a3b86a0. The timer starts after the step holds the engine locks, immediately before Linearizer::advance. A step that fails after an emit logs the emitted blocks with partial=true and records no sample."
       - "2026-12-09: 0c5f41b958 adds V6Engine::catch_up. While its guard is held, emitting steps record no sample and log catch_up=true. The restore loop of PR #1307 (restore_approved) calls tick() and must hold this guard, or its catch-up steps enter the timer."
     acceptance:
@@ -5300,6 +5303,52 @@ tasks:
       - "The run plan pins the candidate, the master baseline, the shared rate, and the durations before the paired runs."
       - "Docker and subprocess verdicts are reported separately."
       - "The slope verdict for each provider is posted on issue #1213."
+  - id: TASK-032-6
+    title: "Add the envelope and seal-attribution series for the seal-interning soak"
+    status: complete
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-10T21:00:00Z
+    completed_at: 2026-12-10
+    commit: c57a3feb51
+    branch: ca/feature-throughput-scaling-suite
+    pr_base_branch: ca/perf-seal-interning
+    pull_request: 1327
+    notes:
+      - "2026-12-10: the maintainer approved docs/designs/seal-interning-throughput-soak.md. Amendment 1 uses v6.envelope.time, because Protocol 7 replay does not record block.replay.phase.user-deploys.*."
+      - "The timer adds four regions: dispatch, handle_result, eval_cost_signed_term, and seal::admits_comm. The accumulator is in MembraneMeter, so no new task-local grows spawned futures."
+      - "reduce.rs is cbc=mandatory. The reduce.rs waiver covers this change: ba8fb77522 extended it to the seal-attribution spans, together with the PR #1322 seal-entry memo."
+    acceptance:
+      - "Each play and replay envelope records v6.envelope.time, accounting.seal-attribution.time, and accounting.seal-attribution.spans with a phase label."
+      - "A test plays and replays a block with a COMM and checks the samples."
+      - "Each block replay writes one 'replayed block envelopes' log line with the block sums (added with TASK-032-7)."
+  - id: TASK-032-7
+    title: "Add the same-protocol seal-interning mode to the replay-pressure profile"
+    status: complete
+    completed_at: 2026-12-11
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-10T22:00:00Z
+    branch: ca/feature-throughput-scaling-suite
+    pull_request: 1327
+    notes:
+      - "2026-12-10: the mode, 10 new fixture tests (34 in total), the claim text, and the check script are done. check-replay-pressure.sh passes."
+      - "2026-12-10: review package casper-replay-pressure-20261210-01 at ba8fb77522. The check script exits 0, the 34 tests pass, and the sources do not change during the check. The four ledgers are pending against the new report."
+      - "2026-12-11: jltatbeach accepted the binding in PR #1327 comment 7619265061 at f8d0faea03 and signed the acceptance payload in the cbc-acceptance namespace. The acceptance package casper-replay-pressure-acceptance-20261210-01 and the four discharged ledgers carry the new claim digest."
+      - "2026-12-11: the review of PR #1327 found that the first payload copied an incorrect limit: no CI workflow runs the replay-pressure fixtures. jltatbeach signed a corrected payload. Package casper-replay-pressure-acceptance-20261210-02 supersedes -01, and the four ledgers point to it."
+    acceptance:
+      - "The mode checks the revert, the cross-build observer, coverage, and the gain verdict of the design."
+      - "The replay-pressure claim gets the new statements, and its CbC evidence is verified and accepted again."
+  - id: TASK-032-8
+    title: "Add the seal deploy kind to the system-integration capacity harness and repin"
+    status: pending
+    notes:
+      - "Cross-repository: the change is in system-integration. Record the request in its docs/ToDos.md INBOX."
+  - id: TASK-032-9
+    title: "Build the baseline revert, the cross-build observer adapter, and the L1 sweep for both roles"
+    status: pending
+    blocked_by: [TASK-032-6, TASK-032-7, TASK-032-8]
+    notes:
+      - "The baseline is the candidate head with 9482dc11c7, e5e178df76, and c1f93b1f3a reverted. The revert conflicts in dispatch.rs, reduce.rs, and seal.rs must keep the four timer regions."
+      - "The adapter must write the overlay for the baseline in the seal-interning mode, start the readonly node with the other binary, and make replay_block observations from the 'replayed block envelopes' log lines in the measured window."
 ```
 
 **Context:** Issue #24 closes when this profile shows that the Protocol 7 A-LIN path scales as O(n) and the regular-train merge scales as O(n²). The design records the decisions of 2026-11-29 and 2026-12-01.

@@ -2,7 +2,7 @@
 
 ```yaml
 claim_id: CLAIM-CASPER-SOAK-009
-status: pending
+status: discharged
 adapter: embedded
 scope: harness-profile
 profile_implementation: controlled-transcript
@@ -17,7 +17,7 @@ artifacts:
 refutation: controlled-fixtures-pass
 construction: not-applicable
 construction_assumptions: null
-binding: pending
+binding: passed
 soak: pending
 registry: standalone
 ```
@@ -122,12 +122,37 @@ Each ceremony, identity, and smoke record names its stage.
 The profile checks each node identity against the genesis of the ceremony in the same session.
 This rule follows the proposed Amendment 3 of the [design](../designs/replay-pressure-soak.md#amendment-3-proposed-2026-12-09).
 
+## Seal-interning mode
+
+The [seal-interning design](../designs/seal-interning-throughput-soak.md) adds a same-protocol mode to this profile.
+The plan selects the mode with `"mode": "seal-interning"`.
+
+- Both roles use the same Protocol 7 overlay and the labels for protocol 7 and accounting authority 8.
+- The baseline revision is the revert commit, and the revert covers exactly the three performance commits.
+- The workload contains the `seal` kind. The plan has no scaling ramp.
+- A changed file outside the performance files, or an empty revert, blocks the run before launch.
+- The sessions are `setup_smoke`, `rate_ramp`, and `fixed_rate`.
+- In the `fixed_rate` session, the readonly node runs the binary of the other role.
+- A-LIN applies to both roles. A baseline A-LIN event is a baseline failure.
+- Each role needs one `cross_build` record from the readonly node. A replay mismatch, an invalid block, or an observer stall is a product failure.
+- Each role needs `replay_block` records from every validator and at least 500 distinct blocks. Otherwise the run is `incomplete`.
+
+The gain verdict is `faster` when the candidate is qualified and these conditions are true:
+
+- The seal-attribution time per deploy, candidate over baseline, is at most 1/15.
+- The upper end of the 95% bootstrap interval of that ratio is at most 1/15.
+- The envelope time per deploy, candidate over baseline, is at most 1.
+- The sustained rate of the candidate is at least the sustained rate of the baseline.
+
+The bootstrap resamples whole blocks with a generator that the plan seed selects, so a run gives the same interval each time.
+The run adapter does not support this mode yet. TASK-032-9 adds that support.
+
 ## Controlled implementation
 
 The standalone `casper-replay-pressure` binary calls the profile plan checks, the generator, the collector, and the classifier.
 Shared compiled sources and accepted claims stay unchanged.
 
-The 24 fixture tests use synthetic transcripts with known slopes.
+The 34 fixture tests use synthetic transcripts with known slopes and known gains.
 They cover:
 
 - A complete pair with a `better` verdict, R² of 1, and no flags.
@@ -143,6 +168,10 @@ They cover:
 - A constant log(time), and an omission that crosses the baseline limit and flags a `better` verdict.
 - Transport defects: a conflicting copy, a different run ID, a sequence regression, and a repeated position.
 - The overlay, the adapter, and the fit, spread, and limit functions.
+- In the seal-interning mode: a pair with a 20-times gain, the revert plan values, a revert outside the performance files, and an empty revert.
+- In the seal-interning mode: an observer that runs the wrong build, a cross-build mismatch, an observer stall, and a missing cross-build record.
+- In the seal-interning mode: fewer than 500 replayed blocks, a validator without blocks, a gain below 15 times, a slower replay, and a higher baseline rate.
+- In the seal-interning mode: a baseline A-LIN event, observations of the other mode, and a deterministic bootstrap.
 
 `check-replay-pressure.sh` runs these tests in release mode.
 It also checks the profile identity against the source digests and confirms that no source changed during the check.
@@ -160,7 +189,7 @@ That file is an artifact of the discharged harness claim, and a change to it nee
 
 ## Verification review
 
-The [review report](../casper/cbc-evidence/runs/casper-replay-pressure-20261209-01/report.json) binds the four artifacts, this specification, and the check result.
+The [review report](../casper/cbc-evidence/runs/casper-replay-pressure-20261210-01/report.json) binds the four artifacts, this specification, and the check result.
 
 ## Phase obligations
 
@@ -172,17 +201,20 @@ Passing harness verification does not convert that result into a passing soak.
 
 ## Human acceptance
 
-On 2026-12-09, jltatbeach accepted the bounded binding in PR #1201 review 6265291926 at revision `49ef335c69`:
+On 2026-12-11, jltatbeach accepted the bounded binding in a PR #1327 comment at revision `f8d0faea03`:
 
-> I accept Claim009's bounded replay-pressure harness binding
+> I accept the bounded replay-pressure harness binding of CLAIM-CASPER-SOAK-009, including the seal-interning mode, as recorded in review package casper-replay-pressure-20261210-01 at f8d0faea03ec21d21f2df5ff8412bd4d06ca096a.
 
-That revision contains one review package, `casper-replay-pressure-20261209-01`.
-The [acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261209-01/report.json) binds this specification, the four unchanged artifacts, and the unchanged review report.
+jltatbeach also signed the acceptance payload with an SSH key in the `cbc-acceptance` namespace.
+The payload binds this specification, the four artifacts, the four pending ledgers, and the review package `casper-replay-pressure-20261210-01`.
+The first signed payload, in package `casper-replay-pressure-acceptance-20261210-01`, copied an incorrect limit from the review report.
+That limit said that CI runs the replay-pressure fixtures. No CI workflow runs them.
+jltatbeach signed a corrected payload in package `casper-replay-pressure-acceptance-20261210-02`. The review report bytes stay unchanged.
+The [acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261210-02/report.json) records the corrected payload, the signature, the erratum, and the digests after this metadata-only change.
 
-The per-session rules of the proposed Amendment 3 changed the profile, its tests, the check script, and this specification.
-This acceptance therefore does not apply to the current revision.
-A new review package and a new acceptance are necessary after the change is committed.
+The acceptance of 2026-12-09 in PR #1201 review 6265291926 applied to revision `49ef335c69`.
+This acceptance replaces it for the current revision.
 
 This discharge covers only the controlled harness binding.
-Node correctness, the suite adapters, live execution, and the paired comparison stay outside this discharge.
+Node correctness, the suite adapters, the system-integration seal deploy kind, live execution, and the paired comparison stay outside this discharge.
 The soak stays `pending` until TASK-032-4.
