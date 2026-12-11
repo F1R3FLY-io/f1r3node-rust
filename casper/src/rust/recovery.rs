@@ -107,8 +107,7 @@ fn promise(statement: &Statement) -> Option<Promise<'_>> {
 /// left out, weighed as finality weighs stake. It continues above the
 /// highest block they committed to, which every other committed block is
 /// at or below in the sender's chain, and no two name different blocks at
-/// one sequence number. A validator recovers at most once an epoch, and
-/// never below a block of its own that its floor finalizes.
+/// one sequence number. A validator recovers at most once an epoch.
 pub fn recovery_fault(
     block: &BlockMessage,
     dag: &KeyValueDagRepresentation,
@@ -241,13 +240,6 @@ pub fn recovery_fault(
         }
     }
 
-    let recovered_seq = own_latest.as_ref().map_or(0, |(_, seq)| *seq);
-    if finalized_above(floor_of(block), &block.sender, recovered_seq, dag)? {
-        return Ok(Some(
-            "a block of its validator above the one it recovers to is finalized",
-        ));
-    }
-
     let epoch = crate::rust::committee_handoff::FloorCommittees::epoch_of(
         block.body.state.block_number,
         epoch_length,
@@ -328,17 +320,15 @@ fn kept_by(
     }
 }
 
-/// The recovery `own` may sign as its next block, citing `justifications`
-/// over `floor`: the committers among them hold a quorum of `committee` with
-/// the proofs it needs, it continues above the highest block they committed
-/// to, and no block of `own` above that one is finalized at `floor`. `None`
-/// while that does not hold.
+/// The recovery `own` may sign as its next block, citing `justifications`:
+/// the committers among them hold a quorum of `committee` with the proofs it
+/// needs, and it continues above the highest block they committed to.
+/// `None` while they do not.
 pub fn recovery_statement(
     own: &[u8],
     recovery_id: &ByteString,
     justifications: &[models::rust::casper::protocol::casper_message::Justification],
     committee: &[models::rust::casper::protocol::casper_message::Bond],
-    floor: Option<&BlockHash>,
     dag: &KeyValueDagRepresentation,
     block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
     genesis: &crate::rust::committee_handoff::Genesis,
@@ -394,9 +384,6 @@ pub fn recovery_statement(
     else {
         return Ok(None);
     };
-    if finalized_above(floor, own, highest.as_ref().map_or(0, |(_, seq)| *seq), dag)? {
-        return Ok(None);
-    }
     Ok(Some(Statement::Recovery {
         recovery_id: recovery_id.clone(),
         recovered_to: highest.map_or_else(ByteString::new, |(hash, _)| hash),

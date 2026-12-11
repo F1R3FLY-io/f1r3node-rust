@@ -3723,7 +3723,6 @@ pub async fn create_with_progress(
                     &state.recovery_id,
                     &cited,
                     &block_bonds,
-                    Some(&ctx.floor.hash),
                     &casper_snapshot.dag,
                     block_store,
                     &committee_handoff::Genesis::of(&genesis),
