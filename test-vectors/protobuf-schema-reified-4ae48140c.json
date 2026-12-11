@@ -1,0 +1,25 @@
+{
+  "name": "protobuf_schema_reified_4ae48140c",
+  "base_revision": "4ae48140c with the Reified fields",
+  "digest": "Blake2b-256 of the file bytes of 4ae48140c with the Reified fields (base edit E13). Only models/src/main/protobuf/RhoTypes.proto and models/build.rs differ from 4ae48140c.",
+  "scope": "every .proto file outside target/ and .git/, models/build.rs and models/src/rust/serde_helpers.rs",
+  "files": {
+    "comm/src/main/protobuf/coop/rchain/comm/protocol/kademlia.proto": "1bcb0c0ed3ad1b229598281dfb0815ddec2fde25407fd77a195b0ae54412467b",
+    "comm/src/scalapb/scalapb.proto": "4a63f2530aa81a8551b995ab8382c1a42f063289c4a3d340f8de5a950d7d1cab",
+    "models/build.rs": "30b016d1a60da52c83f5b137c8fd6324d0b99c77ae3a9ea2e24525e0d40296d2",
+    "models/src/main/protobuf/CasperMessage.proto": "bf2ff06d96978ef14c6654534e200a174b838f4a2b108a2e029f910cc0d1f515",
+    "models/src/main/protobuf/DeployQueueV1.proto": "b32605349193199e55610df2e9bb2410e4b02f31ed2b0b7a7bcd771ecc181b85",
+    "models/src/main/protobuf/DeployServiceCommon.proto": "a7662ab51ec12871514a126217d45aed32ed11adebf5eb4c118279a3fb98d544",
+    "models/src/main/protobuf/DeployServiceV1.proto": "63c7ea5b12553f732469e5114f77e1559d1c4ba584b12d7fcd19167deca2e655",
+    "models/src/main/protobuf/ProposeServiceCommon.proto": "9112917185389ee9932860536783b3657e9f513149576962e3849d25f8b921da",
+    "models/src/main/protobuf/ProposeServiceV1.proto": "a4a9baa4291a35839e439733e6412c7524205678210c7a854e3475a1c14ddbe8",
+    "models/src/main/protobuf/RhoTypes.proto": "c8b6763625cb1daa5b48217ccade76788188236cbab7ce7575c0db4284222b81",
+    "models/src/main/protobuf/routing.proto": "7b07d7ac762186dc858be56d22cd14b6a04c0bd18bac12ee3bd8e06b9c88abb2",
+    "models/src/main/protobuf/ServiceError.proto": "233d2df033e9b168d481a8ec643db45fca9a54b0ba787e651c013ecd0a021335",
+    "models/src/rust/serde_helpers.rs": "3cc4844dca682869bf8f2b6f63162eca8bea9548404011736fa74be4480140a7",
+    "models/src/scalapb/scalapb.proto": "4a63f2530aa81a8551b995ab8382c1a42f063289c4a3d340f8de5a950d7d1cab",
+    "node/src/main/protobuf/lsp.proto": "49fc5f98b321e57254e806414e22c6ffab35043d010948bdb4c6ff0db5396698",
+    "node/src/main/protobuf/repl.proto": "2242f53638b6a2e9837859ea143fee3517874fd9561406023807a6396cd288b0",
+    "node/src/scalapb/scalapb.proto": "4a63f2530aa81a8551b995ab8382c1a42f063289c4a3d340f8de5a950d7d1cab"
+  }
+}

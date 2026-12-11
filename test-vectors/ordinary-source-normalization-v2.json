@@ -1,0 +1,1140 @@
+{
+  "capture_command": "two identical runs, debug test binary, RRS_CAPTURE_SOURCES_OUT, in the checkout; entries restricted to the 211 sources that origin/ca-canary 4ae48140c tracks",
+  "captured_at_revision": "ca/feature-reified-rspaces on 4ae48140c (origin/ca-canary), plan phase M6",
+  "entries": {
+    "casper/src/main/resources/AuthKey.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "5a0f1bcfb601ac2b2a7d56d6e0a20d965a034ad1fc601f0bd1535550882dcbc6",
+      "source_blake2b256": "155f6db44ae9a2aa98c66227d5b3ae79508797e88ef497fe1eaadb838bbbf565",
+      "stable_hash": "68d98dd2eb6884804c0dd0e931e173b853255b5983cd19b18cb4ca5200ab32e0"
+    },
+    "casper/src/main/resources/Buffer.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "a88c606f247a0971f0cfd94d07a36f325e942e9aa1f23bad0fe5068223601c59",
+      "source_blake2b256": "3eedd3c5e8bcdd254df72b998f7b9c6489da9c284270762fb6021650c76d6a1a",
+      "stable_hash": "b82ebb69e2977087476b954bae4f212695698deccd03356ebcfb3209270c1d05"
+    },
+    "casper/src/main/resources/Dir.rho": {
+      "outcome": "error",
+      "source_blake2b256": "d8230d3557c7e12db6c327678171e320917bb8a5c76fd0b8df1d17ad85a4d62c"
+    },
+    "casper/src/main/resources/Either.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "9f8ba7518d578d0558063e2c6a4288f4b9a49b80f299a2a38be2efb2c0b0e248",
+      "source_blake2b256": "c3883297da1b71bbb48f086cea518f915c1b08eb01144e115fc5bfb86cf5a151",
+      "stable_hash": "81e723bdfbe133e7a4ef56904f20b0f43d9d33b3190ab40c48a01bad0b851c8e"
+    },
+    "casper/src/main/resources/File.rho": {
+      "outcome": "error",
+      "source_blake2b256": "a2c556810e4224b3ea6fa8b0ca721e5be65260f6811d64b13de5391e7d19d09a"
+    },
+    "casper/src/main/resources/Fs.rho": {
+      "outcome": "error",
+      "source_blake2b256": "d767c54beb88ccd2ff2f5fc93599fd4a7618cbeb97d645138e4930b943cc2499"
+    },
+    "casper/src/main/resources/ListOps.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "7a4b5c1352b437101c69e282e2c936c31130c6f12fb9a74ba9e52fb160dfd334",
+      "source_blake2b256": "ed72b1408de9a48491b3eac532466d5a1ddca8b2103fc71158c41be86fbe9571",
+      "stable_hash": "3fee60f5e7444de1576cb40f9a6ea7ae67b771db7c3c963af18bef40db910ac2"
+    },
+    "casper/src/main/resources/MakeMint.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "1b2d37a9e8818ebe9c5383c8fba8d8d237b9f9eb82a1fdbdfeeed8662457a8fc",
+      "source_blake2b256": "ea1947271faec7eeefd8b8e6888a48dc86d18058a98cbecd3398fe48e44bdd98",
+      "stable_hash": "e53367b103bf481c9e43037ebe7d1f2f4f3dd0fd4f4f9ed95adb0ec74d924797"
+    },
+    "casper/src/main/resources/MultiSigSystemVault.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "660e9fe12788d10e8712c38af0b94df1c5bb75471980c07c913c507df58785b8",
+      "source_blake2b256": "f114b243acd7524f21eed93fe0046943763f1a88dabb6da4613a2dd5f86a8b1b",
+      "stable_hash": "26cb14cf951c2e8abdc6d4dee8f33f8f6c1eae9fb53131a8e5f3ea6fe3d806cf"
+    },
+    "casper/src/main/resources/NonNegativeNumber.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "27097ad7ba06471cbccd8f59e47e7e1b426ecf24b727dc7e28d4007be79474ee",
+      "source_blake2b256": "a581a2e9bee409f03dfe12272277faa3e4d34b41c87aa96447ed258ecac0a1ec",
+      "stable_hash": "6ae4bc0b6e618e4343490476fb2a7b4ccd689a5c03cd2c295e256dacbf5822a0"
+    },
+    "casper/src/main/resources/PoS.rhox": {
+      "outcome": "ok",
+      "prost_blake2b256": "2598054240fec5fa2cce3ffc89254dba6a14fbaa7c1f698b9554f00e60fb124f",
+      "source_blake2b256": "59eab5bec6338b4baab1d2b76bf25694d039ccf4ab80458006a9b4187810b3f0",
+      "stable_hash": "3bcbd16442b9826cefa970b37718e063ffa4d453e780bd03b71431fbdfad1fe8"
+    },
+    "casper/src/main/resources/PoSV6.rhox": {
+      "outcome": "ok",
+      "prost_blake2b256": "b90632f4bdf7d904731abc2db59d77bb80da5f39e83b427497568714453cb00a",
+      "source_blake2b256": "f11abfef8908445fba45bb79b2a572eb832d70f55abca9682e28d72dfe20ef77",
+      "stable_hash": "fa10478e0624c99c017858592e3ee81bca63319b09d67db01a78f6c09c65c620"
+    },
+    "casper/src/main/resources/Registry.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "e34dfcf77477fa1a0af7042fce8a7a20d62787576d2558ff5d54239b356fa095",
+      "source_blake2b256": "880b755194c17c573ec4d65b244486c9c587c9b1e739985ac918484b25c11639",
+      "stable_hash": "26920614bf8f5ce810e9af34f983116e32cc599b3ba7bc232636d69c2c08e356"
+    },
+    "casper/src/main/resources/RegistryRealLifeTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "b542a6ae55c0ed3ac2e547400e1bf2213ac66f542b2e17b8d3dfc9d9a025a750",
+      "source_blake2b256": "3257967a82aeb6f97299f21a8c020afcfed064f077bb88cbba4d842c5cafecd2",
+      "stable_hash": "712a6e06c944e1cfeae0867b15b25c37f32489f2d9b95e26d7368605e5c92c5c"
+    },
+    "casper/src/main/resources/Stack.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "a99f1355d6961509f9d97d78b977c66863b7f5e5174166ec82dbd06be0e6ae2a",
+      "source_blake2b256": "1840b1204bd1e06393c5db659ee79fa0802d5839cc5ec591254347960f4d2649",
+      "stable_hash": "689afa37d21572210dfcbcd9f1770b34820094db9e7210b78c10e29d606d408e"
+    },
+    "casper/src/main/resources/Stdin.rho": {
+      "outcome": "error",
+      "source_blake2b256": "598b3422f535542418a0ae287b5f5a18cf0f963dd181b62fe681cb6868938064"
+    },
+    "casper/src/main/resources/Stdout.rho": {
+      "outcome": "error",
+      "source_blake2b256": "a0453a15cdc91df5438d55a5def93be27ad26a9457272b2fb96fea39dc907285"
+    },
+    "casper/src/main/resources/Stream.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "3f64786dee0396f649ae6317b99e1a527d9deb61f7d0338b0b3fbbe1d7790174",
+      "source_blake2b256": "727a8cb8ec8a4b66ff214c20dfb15131ec25ca39fcdc65983865e29bac9167c4",
+      "stable_hash": "7b5ccf5cda57ec5a1e4b3f89dbe0bde5575226583eb52c7a542204bd72c83424"
+    },
+    "casper/src/main/resources/SystemVault.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "ff11f564007616fb55b78f8646b8faacbadc34fdee6a958858fa7311997e7d00",
+      "source_blake2b256": "abe6e71b62585bd6798efb0a2714b03302f363660255544eebe0dd3054256faa",
+      "stable_hash": "b0ab93559575e7fa48eb1101347315afca304ad24f67c29e1e3807bc4b86bbad"
+    },
+    "casper/src/main/resources/SystemVaultV6.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "748dd2f927cbef5e85fd4b3489899ede5be61f57e5095019aca080c87a04459c",
+      "source_blake2b256": "139cd24cae3a60b15069c8a4f93fcaaf93ea89188a932e278b69d4e2083411fd",
+      "stable_hash": "8f044b003a0f312988a03147458a62069200b6adb58b6f797ae04c1ae7c2d104"
+    },
+    "casper/src/main/resources/TokenMetadata.rhox": {
+      "outcome": "ok",
+      "prost_blake2b256": "56c783f1394e83c6a3a59f8a696397ef741d2ee81ad8c0637e8b4acf5a5b7f60",
+      "source_blake2b256": "42a16b00f8e177abb18d166e2cc91911a0a31abaff1dae61c1c5e8d04aa4a54f",
+      "stable_hash": "7eabd460ec00b7dc3202bc0058e30690e96c2c04481c6ea930c35f844744ac74"
+    },
+    "casper/src/main/resources/VersionedRegistry.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "0e451aced3b5cf03c68c549a64a894db5f7f9b1047a9fc712e16f026e11bc225",
+      "source_blake2b256": "f994eaceb981496689f3048ea05cc65e6370bbe2add51034f4e7eeb4153a285f",
+      "stable_hash": "58f2de4716afa53360d8cb04a27f4fdbd13509b033282f04b28b27c2b02f0f9e"
+    },
+    "casper/src/main/resources/match_example.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "6580ca33831cb7cf7546ab4938ad8e773db183f1e6321a22f525c9fed3e710d7",
+      "source_blake2b256": "85ae1eb9d4da77f48feb3ccdd991b20755d35796a9bb30c5a4434f5c03c0cc93",
+      "stable_hash": "947c80a4b498be25725ea14c7b657eefe678498486084b2b4d2a43e3465ece4f"
+    },
+    "casper/src/test/resources/ActiveValidatorsCapTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "003e36b84a53575cc07a31e5f55d363501866d3af8c55858f6205296671636c1",
+      "source_blake2b256": "08fcb2b365f795eb9a5dca906fb0000f7190663b752fd65778d830c0010598b5",
+      "stable_hash": "10e5d8aae65af66f59722bf55c737419c21eaf6f4469aaf904e8dc76ece52f28"
+    },
+    "casper/src/test/resources/AuthKeyTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "53d9fb860d91aeeef8a4881038cc5abb64dd165c8a6816dced0d1bc61dc6aabf",
+      "source_blake2b256": "f19d42247e830ad78fb4eea0cf938387963bcbac0708b561e151e58284f29b3d",
+      "stable_hash": "f289cd2a40e82f731f116f89fa38f9e3aaccc1e5a304f2a3d4294dc3b63de462"
+    },
+    "casper/src/test/resources/BlockDataContractTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "9ce28abf68c9a50ea785895ae6df024fc2f3a499f5326949dd5f93d2208a542a",
+      "source_blake2b256": "a1545e9540d046fa7565dae632a7f105b6e138358af5750e2173eeeb7460e278",
+      "stable_hash": "95d572113ebd980b7976df7dafc2f053f80a2b32e6f5802a9c03a9674ea81bb9"
+    },
+    "casper/src/test/resources/EitherTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "dda02b7c98730c4ef6fa1b870c9929a2425e08cad782f38e254b7ec7d6fafce2",
+      "source_blake2b256": "656864556a8db1367db84ca1d2d3c7f4db065a62729a6d76269ae89a22dc2caa",
+      "stable_hash": "71aa31569653da01ce56c11c98a9eece29f7430a558567fcd0feb6575fb0284b"
+    },
+    "casper/src/test/resources/FailingResultCollectorTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "edafc5a15c7654daddd6ec3773b5c2db962dfbb5327fb21ad099af4b30da2d96",
+      "source_blake2b256": "19380cc836156cd88208baef7a94ec3d967b75302a2d8948731185f7ba2d3a33",
+      "stable_hash": "fb387fd26145716fcee721f6be8d01f329e9b7462271c9a9e4b3d80bdd6dcebf"
+    },
+    "casper/src/test/resources/ListOpsTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "6978234deb41aa5f608fac7387df4f15fd460f52b342145905fb4d3ef2b65d77",
+      "source_blake2b256": "296eb4472d29b440dc511094c29404c90b768029eda188df9c580d4fd2a1d9fb",
+      "stable_hash": "2116eaa0f2bc56078626fd4567a658e97415a85d251186811f93b2dc93b2034d"
+    },
+    "casper/src/test/resources/MakeMintTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "0d2119857991c930e520f7186ebd01ca42a62fc72b6439488e3a5e729ef38006",
+      "source_blake2b256": "d7e6901fd8081d60ce4b4c05207db2a8488603310b337064933b0a8f403fe093",
+      "stable_hash": "2c214cf53520d0d7e8d9c556047ab8fdfcc9a900dcfb062f0f5a21d6d95b25e1"
+    },
+    "casper/src/test/resources/MultiSigSystemVaultTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "902878db63803bf7ce5fb51d4176d9b35a703987abc47f011fed87a481cf7d8d",
+      "source_blake2b256": "8d6bca791a43349a35c1505b6f2546b0c14cf880229c65fc4666ba5595b357cf",
+      "stable_hash": "bd066692d98543fd5d2e7806656056619052b09037940322a63ac5c39f85db33"
+    },
+    "casper/src/test/resources/NonNegativeNumberTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "4bbfc91d4cfc4e9af3cf8deaae03f6e2c06d356b0e1566b48ef2ed31999d81be",
+      "source_blake2b256": "139b8cc3efb3de3c4e81b90c6738c767878f9a46623cf40b1cd7ea1acb134de5",
+      "stable_hash": "3cb92a25a1aec569fdd62470dff64dc9e079c0626772a80654c9b69579f666cf"
+    },
+    "casper/src/test/resources/PoSDelegationReviewTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "0a310112368db3efd4f61ce6fa32d36c2b06673503ac36deff95e75c7591fe14",
+      "source_blake2b256": "ed6c0c557b82815dd1187422792a136ca0b63a4e82a13bf6bfa9ef682ca495a1",
+      "stable_hash": "adcb2ecc7dc2352e0e6ce674fc927212ec448dc6acd2fb633f6d777c3f5469e4"
+    },
+    "casper/src/test/resources/PoSDelegationScalabilityTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "1d43c6858a8456d2fd9c1cda0e8ba99ba9fd85ac7acb7b37f10e778572bece0a",
+      "source_blake2b256": "73e817364aaf8e87fcf932940365ddd564d3c2eb9e5f96b3eb9e5a38a6b918ea",
+      "stable_hash": "705c9fadf5b76b439f8754529f3feb37f22787ac558462299ca9f08bc0b08818"
+    },
+    "casper/src/test/resources/PoSTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "c21850624db43dcafc766c8351a7d51b07d5fd93c523f544d3e1302ec89525ff",
+      "source_blake2b256": "4a4de54f7f8ae555f436ce4f10ee976e01c1dd11e8081d0c1b778cbcdca346b0",
+      "stable_hash": "cd162ac0b43fd4623f183d7cf33a891648f495f5d9c3be1f8d7bc01f15ec0188"
+    },
+    "casper/src/test/resources/RegistryOpsTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "c1df7376e608c879d7e58540e000214e417f3e7ffbd58b663256c1a096d10e00",
+      "source_blake2b256": "ad0e71d79a825d8e628531bcf991ee64a83ace160eed1f4dded6304af22748c5",
+      "stable_hash": "bebeda10082e9e18b4d0f81b6be1b38a70180d15b178f4f58dd81b33ce017bd4"
+    },
+    "casper/src/test/resources/RegistryTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "9b7a6d1ff06846a97ca06644adbfdecd6767db93050077b79ac5b4a53564c340",
+      "source_blake2b256": "2321649a7e14797687392de7b5dee7050260e282c8d2f752ab3c16414e09fc3d",
+      "stable_hash": "68e2aefe03551b1064ab641310bf11460142eb7b7f6a578bdd3c38a574d807e3"
+    },
+    "casper/src/test/resources/RhoSpecContract.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "7f50c20454f9e588318f6990f7c85979e7a302a0777379da60e3863a31610e78",
+      "source_blake2b256": "a09cb4d734416629c6829caabdd236a9e03d3476a7345be96a48e1146e88c10e",
+      "stable_hash": "65e9bbf16985bc2b76bbf99ad52554c0984fb1731d1d9dd5ad3571a580615ed2"
+    },
+    "casper/src/test/resources/RhoSpecContractTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "bc67f347adb73e225377287435e26233132348c02d59d389211b8f1af1b72467",
+      "source_blake2b256": "3c5ac1bf9309e0898fc4d75a2709ba895b8a4f1d555bf5ca63c1f2ee75459453",
+      "stable_hash": "19334d6f15e9b3f61464c82ac120b797aab11a17d75d5e75cb55d9d6504c03c8"
+    },
+    "casper/src/test/resources/StackTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "a3e8a34cb1207f215208f76ff7b8a37e618c2821878084da4ebfe324dc6c0038",
+      "source_blake2b256": "6e6d95d095d1c3506cbc82c8d5b159d65dfcc2a800e21a2d7f85e1a709903e37",
+      "stable_hash": "6fbd4f27140b6c3f566af80029e712174352a18d6f977a01e16bfe07032bc8e9"
+    },
+    "casper/src/test/resources/StringEscapeSpec.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "c886f6c1ab8a8b66c067382fe0620fc577f5ae504af6ec1dff253f07c0d0623d",
+      "source_blake2b256": "ef5df3393037f36cb40b87f8bf8f6692f2311216ead8ec0a3fdc5fe5b18642bb",
+      "stable_hash": "289796d15547d5c22f63c8e671a4ce782eca28a7f5c196028c31c8c467ff0f8c"
+    },
+    "casper/src/test/resources/SystemVaultTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "72276de03748d10c195d95a1c6eb07ed8ee7db5f01b2e093212374207f9b889f",
+      "source_blake2b256": "e1887ea644eb99ee49d460b49b92a61824a544b858e4417aef1ee51da4a217ed",
+      "stable_hash": "b7d3c0319a34b49b7e96222e5ca1791d3d7854ec8aeb11783aa44f49887af926"
+    },
+    "casper/src/test/resources/TimeoutResultCollectorTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8",
+      "source_blake2b256": "03f6256fdb219baceb3fe4ca4897aca70680a58510672458b4c8615cc7ddfa9e",
+      "stable_hash": "aecfdceb8b630b5b00668d229221f876b3be1630703c4615a642db2c666b4fd7"
+    },
+    "casper/src/test/resources/TokenMetadataTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "0cd1f16d0a4410cb7dce76edff3bbd633d251e9b04fbc5060d2b8eedbfc1f574",
+      "source_blake2b256": "19a4163bbde85942d8a90ccff4bda36d0d6370596b8560c45b74bc1e8e665142",
+      "stable_hash": "b3a7022cdf144c953170d2f5e034b5e1f40ceb6ba32645244d5858417e88a5be"
+    },
+    "casper/src/test/resources/TreeHashMapTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "fa6838d39316ee4fee1ffb1f754ba93b96cdb3cf100a96c762ca4b4e8097e207",
+      "source_blake2b256": "90639afb49a4cd1094f764254cfa5c270230c759a978b86c00a5b147bdf85fe4",
+      "stable_hash": "2dadd2a181ae811b2b0f561fa38352b5795fec0c5abbf2015bae4cd57ed98018"
+    },
+    "casper/src/test/resources/VaultAddressTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "664cb5be99c7228b21e01fc42c6af21825447d7cf38e3df017f2599199dd1447",
+      "source_blake2b256": "1781c68efb9fb4750244d4d730d98f46954b3afa7435091b300fd6e1a93323cf",
+      "stable_hash": "9254099290602516a9690843d69c078b8da3833b4070a9f6200f90441f84a3d2"
+    },
+    "casper/src/test/resources/VersionedRegistryTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "c262fb5b91a0f8c8c5e3c32a6e4963d209ac8dd251e7964ec8eeccc6bdac4ce2",
+      "source_blake2b256": "8a3a50c28dbde2ca91a46cc287869632168e7ce2525fb062a105277ea1ff8fde",
+      "stable_hash": "83a8030680eb19598d4391a4816e7c304a75a2ad4bfefeca68f968f71bda0696"
+    },
+    "casper/tests/resources/bridge-v2.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "bf741f923b8372c76e1f39a7c13b0198e05f3c173c5f6df9cc7d31c6637380fd",
+      "source_blake2b256": "04f5523021bd8a84892ce4652172246fcc3e09da693fc40bcc9c25c4db040bc5",
+      "stable_hash": "19d9cb88dadf794731738d370395822a686b224ea4e9c6508c9280a95bac04ce"
+    },
+    "casper/tests/resources/bridge.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "2183655a6c5c1e38c3159ca39900da8993ef3e511f56c539f9b8b0a99d02f2f1",
+      "source_blake2b256": "e98f5a24c2b4e1a95e4ac3da91598bf4894e50b9cad10d83c26111563fb0a5f1",
+      "stable_hash": "0f413ccdab5e124b68b5bdc6a30f9d1b02887d94a219b21c64a1c21e96d95df2"
+    },
+    "docker/resources/hello_world_again.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "fb041cbf951af9291df78a2d59ba89f81189d722a5f7366021953d3f7bede7f6",
+      "source_blake2b256": "fc91e8c225a30ba519dfde81a58fd736a3b7a12c10ae6db8e3283e2b1892206d",
+      "stable_hash": "49a629bec62930f9902124220b8bc967138766881177857c0889f9a8499528e9"
+    },
+    "docker/resources/nil.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8",
+      "source_blake2b256": "d7f8208cca703e2587b965a50a619dc253474d453b877d48259d53525e6a7d47",
+      "stable_hash": "aecfdceb8b630b5b00668d229221f876b3be1630703c4615a642db2c666b4fd7"
+    },
+    "docker/resources/simpleInsertTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "4a33bbdd5d0325309f57d815af3d5e261eecc3396fac93536582d821950e1be6",
+      "source_blake2b256": "ce39231a7ef2114bb034af62cff9cfa20a7ab9053253d3c58ea7911a589ce0ce",
+      "stable_hash": "88c7e8e85effa116ca23a2cd8448e56af5f0fff5d1df62644922b7c8a5005770"
+    },
+    "docker/resources/simpleLookupTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "bb6d7dbb8d59fe91304465cdf3e08c8b9b14c028b7692b551b9addb7d51ee331",
+      "source_blake2b256": "5bb8fb14fcaeb714e0abceee5c27be167a58a8e0bac51b8d34b7eb930ecdbad9",
+      "stable_hash": "f17ed50e3baad22d22f41084e72c03c44c66fcf54d079abf9945e54f9788561d"
+    },
+    "examples/hello_world.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "47a0bd4d16e3409beaba2b6b1623b2a64516e3fe76916abe8099df61d97e2453",
+      "source_blake2b256": "3b2703fce7ab0f3daf52a8c6abe7b388f99547745432770547bad712fcb0d74a",
+      "stable_hash": "4c8e436400221cfe5c6f8dcfeff88e543d64ec9b4b915b376397f9d1f9c0703c"
+    },
+    "examples/where_match_fallthrough.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "8258234033ea735d853018bc3b0d21bfecea2e8518e3609ea0d5bdee3d27253f",
+      "source_blake2b256": "bd2dc872fcd51e583da901cb06a458b476b2f51776747858b1d0dea777427051",
+      "stable_hash": "0537d0f84b8eff38dc1cb24bb133eaa762bee3238971da3767c092aeef3d5b0a"
+    },
+    "examples/where_receive_guard.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "bafc8940fe8f28662e4e96fe03a47c0ce4bcaeaba623aad569e043ec7e921df5",
+      "source_blake2b256": "2bb242ea053d207241a656dc47ce59cdf58873dcbc6c5f96568ac2808793e304",
+      "stable_hash": "cb2cf851cd3ecf44d6bbaadb4d4da36bea7715ca5145e6071b8812230a445437"
+    },
+    "rholang/examples/EvalTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "73a881b99dd58f7175471a6a2096986122c1a1f493652c1fe7a0ea1e717fcc2b",
+      "source_blake2b256": "b72cfece0bbbaaa88f53f6b3d94b39e766b67a4d4705e951960e25a161f9d2fe",
+      "stable_hash": "c9e9d09c94906ca6b78d874da273e4b1f57527f02e80f6785ac408215fc271be"
+    },
+    "rholang/examples/block-data.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "b6b4c126af26dfbc3a91975764d07a47e17a3a01d2c7560cafbf6768cde048a4",
+      "source_blake2b256": "db18aff3e0c17db154dce56017e192d2d959d1f877c78ea27ad975a83356b76b",
+      "stable_hash": "7060d84dee74fb819a6df93396e110bf9153e49b60ec64ede43fc13e1852e718"
+    },
+    "rholang/examples/bond/bond.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "23c0fa55653b83466a554543a24bb303bd6283b3c1c60292d3553da2c952a974",
+      "source_blake2b256": "ae17724b57c51ed4dea1ead19114463a96f9f9ef0fbb4357f7fa0b0ef328f007",
+      "stable_hash": "2271a3294f9b7e3ceecb63998b36d8b901da0fdd71e56d2fc829616cf4ece996"
+    },
+    "rholang/examples/dupe.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "818cb61eb1533180d71e22680b9ebd8ab0eb96a103f227a52556b825084f7891",
+      "source_blake2b256": "a9639d6118e3caae02228d734bcc24164e63d50684c771d01b95e5d211bf585a",
+      "stable_hash": "d6d6bd77ac8688060b93cd602792b3b5482b83230bcbf390666d4261bbd6c0c7"
+    },
+    "rholang/examples/fileinteract.rho": {
+      "outcome": "error",
+      "source_blake2b256": "bf2323b87cf275940ff381e2eb2942aede3142c7168c27ec4b85979af33305c8"
+    },
+    "rholang/examples/fileio_buffer_loop.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "feafb06c2e0ef33090ad48fdcaade7a4f21d1e4b6a9ecffc3debe0ebba56cb18",
+      "source_blake2b256": "18a4cd0192698dfd163d9620333a9b32228fb2a993e48ba922d03ce63d85031d",
+      "stable_hash": "431e3ddbb42b6ae984202e60bdf3d63bcf97add3c902f48d731ff07d68779e0a"
+    },
+    "rholang/examples/fileio_chown_consensus.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "bd2757dbd52777ce401a1bf32aeb88577fdf8fa06cca4ed942d535d53f4428b7",
+      "source_blake2b256": "3b9e125cb8c77bb6015b46f9c4bd3e59b3c99e648bf31814c8fa9b6c4407fe3c",
+      "stable_hash": "5838516958af11cd5994d934847078c2fa9f1017ea2631b8e6044b90274882b2"
+    },
+    "rholang/examples/fileio_cross_fs_isolation.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "0610c425db9f7f94fcfe910f72c63ae459650b3e799ccf7ec5de3a5323e6e199",
+      "source_blake2b256": "810939b552cbfc7dcda868966bbe8042ba37ab646c95be1e9a7190468661844b",
+      "stable_hash": "cb5835e794fdc2500401c26c68132353652aee33b621b1ef375f48d2d6dd59fd"
+    },
+    "rholang/examples/fileio_lockrange.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "5a58cac5b4a9624bede301ec95ad7eae906b5319798d166e9626cbcdf5963539",
+      "source_blake2b256": "63a76eff02f3721dd5a070ab2500b70860a438533ec89075e88a57a479d910b7",
+      "stable_hash": "86543b4e92a920c8ec96825aac0664e8ba5e7359d3b4f3a697ecb25ac751bead"
+    },
+    "rholang/examples/fileio_membrane.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "754b95f62d20177fdd83f92146de778e57cd1c68bb58fcfa88a927a4dbf65a25",
+      "source_blake2b256": "2a14ba0a8c7b5a84548c8439dcb53986cabf3cbe660bf3cfd5a685dc888093d3",
+      "stable_hash": "bbbad46b265af3f29e4f0ee7d833cd485f6aad4d8dfeb510d2e8fd5a7f43a335"
+    },
+    "rholang/examples/fileio_parallel.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "cfdd1a136daaf81f11b74454784b13b3ce978e5f7e7ba57770a4d243552c651d",
+      "source_blake2b256": "712685e8f679803aac769edafd4c71c702e18c8e24552af70b5774bfd17aa461",
+      "stable_hash": "29dc13530f1fd0dc13dd221d2281a400066b1ec1ad1f6c202b9b37520ee60a29"
+    },
+    "rholang/examples/fileio_readonly_forwarder.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "df1238f4ed85eda5708328964b7c92dd213dc7601bcd14c5e6ec215e7832c4c1",
+      "source_blake2b256": "14ad55e6886b45416712b8f9556e65cee78b3caf52d6317c8fc916fc3a44bbf5",
+      "stable_hash": "128d70160e92b63b258395995b5797d220c7c4ed0b7dec4dd4a2033f893e79e6"
+    },
+    "rholang/examples/fileio_rows.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "c14ec1ce77f0d746714412309a2544319e363cb956b6ec615b4cc5ad2603bfe9",
+      "source_blake2b256": "269d3bf602346f6b7d545583afd20768ad3b9d401c29a62bb2d2ffac674c5c4f",
+      "stable_hash": "4ccd9ef52a6244f0b92c358c0e7393cd00673a2793e7e99767523f3b02ba9afd"
+    },
+    "rholang/examples/fileio_static.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "a2a4d9dd70f5504dbf378c2b106739132bceed8637e2bbb99b4582532bf14b59",
+      "source_blake2b256": "81d6057488b9299290570d91914cd4079d3d41e6fce495eae36dfcf5fce55476",
+      "stable_hash": "37827380ec333a1bcd11cb8140dc191f0d8b1b8499dea79d97233b0b055fc992"
+    },
+    "rholang/examples/fileio_stdio.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "f155d9c4ec87588056f81f2de49bb64db1f0bdccd133d0c3fab835fb5b1b75c0",
+      "source_blake2b256": "a6c84ba48d23c8fe519dfd76bbec5fe59718cbcac76c71667b0ddc5786820f8b",
+      "stable_hash": "5dfedc40b8915e554e2d0084cfc656050a93379e5458f1dd73f2c77824973037"
+    },
+    "rholang/examples/filestore.rho": {
+      "outcome": "error",
+      "source_blake2b256": "11142ec2e4803ebb467071a60a0d0981698cbc8c55b2c777f100db37c152f6a2"
+    },
+    "rholang/examples/fuseMap.rho": {
+      "outcome": "error",
+      "source_blake2b256": "6bbffefb137dee969f57ba85fe14b577940ef212b3994e680ba320676c53ebd8"
+    },
+    "rholang/examples/fuseRead.rho": {
+      "outcome": "error",
+      "source_blake2b256": "fb94ba6795bfb4055e6a357649ab4671eb5f5625d9b981f2d8a53b3bc5db08ea"
+    },
+    "rholang/examples/fuseWrite.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "bc8da387800e42d155f61136cda03c15ca4bb32e13ec66890a01063afd8578a0",
+      "source_blake2b256": "34130dbd9348c86ee0b482275908b96d2c5935daeb9d5ae7322f4fdf1bff93fa",
+      "stable_hash": "f32798cca79d37dd8d0523d3507fd25eaead1f2e4a6ad9728cfd13413812e2dc"
+    },
+    "rholang/examples/hello_world_again.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "fb041cbf951af9291df78a2d59ba89f81189d722a5f7366021953d3f7bede7f6",
+      "source_blake2b256": "fc91e8c225a30ba519dfde81a58fd736a3b7a12c10ae6db8e3283e2b1892206d",
+      "stable_hash": "49a629bec62930f9902124220b8bc967138766881177857c0889f9a8499528e9"
+    },
+    "rholang/examples/linking/v0.1/LinkedArrayAndMapExample.rho": {
+      "outcome": "error",
+      "source_blake2b256": "86911008dc9f9d52f01f864e7f5bb839bc8bde076791090628b8415501f1f4df"
+    },
+    "rholang/examples/linking/v0.1/packages/BalanceMap.rho": {
+      "outcome": "error",
+      "source_blake2b256": "c7675735a2dbe01e9108e88b5009e4304d9a9f4ae1b7a61b0f21162b22a3df8b"
+    },
+    "rholang/examples/linking/v0.1/packages/IArrayApi.rho": {
+      "outcome": "error",
+      "source_blake2b256": "c630326f2c4206064756aa64f219dbef9e01136a90a41e36e35d627d2fb31bb2"
+    },
+    "rholang/examples/linking/v0.1/packages/IMapApi.rho": {
+      "outcome": "error",
+      "source_blake2b256": "6cd3baaef7f464a8c4246dd0573e156165b5701a17546118894734ba96a3d6b0"
+    },
+    "rholang/examples/linking/v0.1/packages/LinkedListApi.rho": {
+      "outcome": "error",
+      "source_blake2b256": "d256c4a2662285ed62c527ed3eadeb333e7f868fa0a78390b6443d4023f61cfb"
+    },
+    "rholang/examples/linking/v0.1/packages/MakeBrandPair.rho": {
+      "outcome": "error",
+      "source_blake2b256": "6fccb527be232b8480b3f1b251887a05e6c1f9057b2a2575844a07a0144ff505"
+    },
+    "rholang/examples/linking/v0.1/packages/MakeMint.rho": {
+      "outcome": "error",
+      "source_blake2b256": "ad62e35137b81ca1cad573162d6e9d646c37b0990801ce1d0acc53fa590e0afc"
+    },
+    "rholang/examples/linking/v0.1/packages/NonNegativeNumber.rho": {
+      "outcome": "error",
+      "source_blake2b256": "d4b592fbbdd397c54f50ea58018da057037635c53c811accfba492c3724c2c94"
+    },
+    "rholang/examples/linking/v0.1/packages/TestSet.rho": {
+      "outcome": "error",
+      "source_blake2b256": "d5fe2f9bf65943571b67b1dae94bda10f49c4c10c73575d5564db262309ac856"
+    },
+    "rholang/examples/linking/v0.1/packages/X.rho": {
+      "outcome": "error",
+      "source_blake2b256": "8e67f0106be9022b55f099651c029aed5528296caf3ae29dbcc0e6ecd544039a"
+    },
+    "rholang/examples/linking/v0.1/packages/Y.rho": {
+      "outcome": "error",
+      "source_blake2b256": "09807029c8c49bab6376c1af8da85bd9274bb0c072aff3dcb45afbbe10237cad"
+    },
+    "rholang/examples/linking/v0.1/tests/BalanceMap_test.rho": {
+      "outcome": "error",
+      "source_blake2b256": "49302ca95c51dfd679e0d4336a11054c3d5f2c6cb8ad33ba61319fca08c2ddab"
+    },
+    "rholang/examples/linking/v0.1/tests/IArray_test.rho": {
+      "outcome": "error",
+      "source_blake2b256": "6221eecf4eadd202110a983dcb80492e5f32dc1f525a11eefb17c825ce254f95"
+    },
+    "rholang/examples/linking/v0.1/tests/IMap_test.rho": {
+      "outcome": "error",
+      "source_blake2b256": "97f9d84da9ce8c3ad0fd2af8457c7509d313fec28d583f29a24137db8685e0c8"
+    },
+    "rholang/examples/linking/v0.1/tests/LeftBrace_test.rho": {
+      "outcome": "error",
+      "source_blake2b256": "cf3b0a21bb1bb92d3d273582bb6caa29a77c90c5c92c5c75c1d600e464874693"
+    },
+    "rholang/examples/linking/v0.1/tests/LinkedList_test.rho": {
+      "outcome": "error",
+      "source_blake2b256": "2b1269171e8d4805d37125a01b4bbabede132fb2358c6e74c53d16bcdbe5a84f"
+    },
+    "rholang/examples/linking/v0.1/tests/MakeMint_test.rho": {
+      "outcome": "error",
+      "source_blake2b256": "d59bb4a7dd2f15c5955b6ff74561c12f0ec8708bf4513984e533084b40bd71e9"
+    },
+    "rholang/examples/linking/v0.1/tests/NonNegativeNumber_test.rho": {
+      "outcome": "error",
+      "source_blake2b256": "da16f18816051e43902192c334bde3bad8c4a262f251ba596e19ad8abb775c98"
+    },
+    "rholang/examples/linking/v0.1/tests/RightBrace_test.rho": {
+      "outcome": "error",
+      "source_blake2b256": "64aa46983091496593dccea1ca21ba35f16b247390f2d59387160efb9f6239b3"
+    },
+    "rholang/examples/linking/v0.1/tests/SealUnsealTest.rho": {
+      "outcome": "error",
+      "source_blake2b256": "301961c073d3a8c22757bcdcfad3fdac36552599727899ffd5bd6d2d0b93fe86"
+    },
+    "rholang/examples/linking/v0.1/tests/XY_test.rho": {
+      "outcome": "error",
+      "source_blake2b256": "99f266143b191edcc0062c104ec8c0e04aa25c86474249d802fbb8a6687fff0c"
+    },
+    "rholang/examples/linking/v0.2/packages/LinkedList.rho": {
+      "outcome": "error",
+      "source_blake2b256": "40e360f16a7012077b4f786f177446bf061af46657706c4a066f7e7c2c4070e2"
+    },
+    "rholang/examples/linking/v0.2/packages/MakeBrandPair.rho": {
+      "outcome": "error",
+      "source_blake2b256": "dfb8b0fd18a74b38dc76da58f958e6cefe7e50ea255fccf885d7b99397fd8d62"
+    },
+    "rholang/examples/linking/v0.2/packages/MakeMint.rho": {
+      "outcome": "error",
+      "source_blake2b256": "42272ec1c3744a1bdd214d3a9b580ac23a68076d1789be17dfc1d58435198433"
+    },
+    "rholang/examples/linking/v0.2/packages/NamedFields.rho": {
+      "outcome": "error",
+      "source_blake2b256": "c87cb6792c0a39add3ba0f0272ed16cb2fc829afcc1ecbcf6e12f9c3b2345364"
+    },
+    "rholang/examples/linking/v0.2/packages/NonNegativeNumber.rho": {
+      "outcome": "error",
+      "source_blake2b256": "dae84d512b5cb396c31204ab668644394f5bd700eb9c02f30270ff20e040bb2c"
+    },
+    "rholang/examples/linking/v0.2/packages/RhoClass.rho": {
+      "outcome": "error",
+      "source_blake2b256": "b9e35ec60731cf38c42f0787c63441ce4c53bd6d5011b6fce26d2b6c8e92bc48"
+    },
+    "rholang/examples/linking/v0.2/packages/TestSet.rho": {
+      "outcome": "error",
+      "source_blake2b256": "45b9f9ec4d3afa48d196abc16bd6de099d236a4eb4c09dd565ce3cbbc68ec42a"
+    },
+    "rholang/examples/linking/v0.2/tests/LinkedListTest.rho": {
+      "outcome": "error",
+      "source_blake2b256": "b9bf9d261a7ab37f42b6f2782a576e7988280bf85080dc1ecfa12b8784c65464"
+    },
+    "rholang/examples/linking/v0.2/tests/MakeBrandPairTest.rho": {
+      "outcome": "error",
+      "source_blake2b256": "abd2b162fa247aa63263eb9bc212b4be398effecf66c132ec802f9354e7793ed"
+    },
+    "rholang/examples/linking/v0.2/tests/MakeMintTest.rho": {
+      "outcome": "error",
+      "source_blake2b256": "42361574c959ac81c28c598ba97c54b6554d04697b31b57857cde26f16517434"
+    },
+    "rholang/examples/linking/v0.2/tests/NamedFieldsTest.rho": {
+      "outcome": "error",
+      "source_blake2b256": "418fe1ca3b186ecdef2291c3da26112b2e570f5cc70d2d352ddcd83e7a79c9d4"
+    },
+    "rholang/examples/linking/v0.2/tests/NonNegativeNumberTest.rho": {
+      "outcome": "error",
+      "source_blake2b256": "c412a5f74995ef719f5b2eed724e36ceda8a53ce832444154d60f42a15275fa2"
+    },
+    "rholang/examples/longfast.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "a7b6ea8c64e3119744e4c3a26d766a0c21604a976db3b2351e292203755d6d6b",
+      "source_blake2b256": "881f85e108a6b06d9eb3422836b14bc47266fba1f6856ee1f3827b7042aff63f",
+      "stable_hash": "9686614813f138c1924fdf53569964b67c04374f9b5d402c599588ac37f09c8f"
+    },
+    "rholang/examples/longslow.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "65e21265134833434eb55ef96a66dd317bf0847729c99bfa7442dc46a6de969c",
+      "source_blake2b256": "2506ba706bdccb706180c44020102a5dd4a1196dc4e335229e07fed7527002fa",
+      "stable_hash": "b717f4180288f584a457953ca27e65c5942d86bf676b2e11373d9a38abc05baa"
+    },
+    "rholang/examples/loopback.rho": {
+      "outcome": "error",
+      "source_blake2b256": "996e8ed204edef66e9ba4c24ab1cfdbb053992bf2c61297936dd7593dca95224"
+    },
+    "rholang/examples/numeric-types.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "174e7befd2fc7010f104cea2d2bb3587dda2de889af8ed44745b841a6bac898a",
+      "source_blake2b256": "aae47753c0b2bd41679a543eab028c1a2b66c7c85b1e3d5ac8c9c929179dc7be",
+      "stable_hash": "b5892d8136b041d38fc29784267d35be966099a96c333ed62461a4c58ecbb77e"
+    },
+    "rholang/examples/old/HelloWorld.rho": {
+      "outcome": "error",
+      "source_blake2b256": "3dbe5c351682b8aacd31563f28d4bcc25ab782fd5835083bbfcb18e419f6110c"
+    },
+    "rholang/examples/old/ListProcTest.rho": {
+      "outcome": "error",
+      "source_blake2b256": "db1bed399b4e03a6e6cbcc5acfce069472fccf6084809fc2e101466064dfe019"
+    },
+    "rholang/examples/old/MethodTest.rho": {
+      "outcome": "error",
+      "source_blake2b256": "a54a04b17961478b64d985d2f3846e683c925f7c9b08bd1bfed3979c1db5a77e"
+    },
+    "rholang/examples/old/auction_end.rho": {
+      "outcome": "error",
+      "source_blake2b256": "bc0c5443d84e64be4986588d970fbe489a5d235f5de85c5269883dbb6808a728"
+    },
+    "rholang/examples/old/log_time.rho": {
+      "outcome": "error",
+      "source_blake2b256": "c6f8e6bd4dd5a0b576b681349dc88dcdcfcb6f9d10292946aa6f9edb6dd942d0"
+    },
+    "rholang/examples/old/regular/Cell1.rho": {
+      "outcome": "error",
+      "source_blake2b256": "61de2bba839f12e282b8f221a861cf908ddf5b9a24fcb47c5b37d2d66c155f12"
+    },
+    "rholang/examples/old/regular/Cell2.rho": {
+      "outcome": "panic",
+      "source_blake2b256": "fa50cff981c78f43fb9801d30530fb3f4430486224aae24c97f4fa91039c37ee"
+    },
+    "rholang/examples/old/regular/Cell3.rho": {
+      "outcome": "error",
+      "source_blake2b256": "bc7f4174bf4b9d4fa2757bb2a2c10cf6b11f65f367d692e7af8ed78cb1374e60"
+    },
+    "rholang/examples/old/regular/token.rho": {
+      "outcome": "error",
+      "source_blake2b256": "e08ba72331e99112dcbcb9a617f478bfbb529c069251c2e42f22e6e98a52d49e"
+    },
+    "rholang/examples/old/sugar/Cell1.rho": {
+      "outcome": "error",
+      "source_blake2b256": "5f6e405843b47a7708ff042c1b2893fb3cebf7b74f8faee0f7e663f90fa86e01"
+    },
+    "rholang/examples/old/sugar/Cell2.rho": {
+      "outcome": "panic",
+      "source_blake2b256": "31786174721b5b83976a328abdc3dcc28f83c01440ff0f62f49c8f026676b3a2"
+    },
+    "rholang/examples/old/sugar/Cell3.rho": {
+      "outcome": "error",
+      "source_blake2b256": "7f30d6832693540ab857ae2e28c8bd6eb8721a1c74ecba65f58fc5451edf8ff7"
+    },
+    "rholang/examples/pathmap-demo.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "c74256cf8156914d0ad308bb0dd5eac3092fc00de3ed6a5d14c17fecf2a9c34b",
+      "source_blake2b256": "21aa4116bb127ce0654872fb1ac194c08b67f165084b6b057cdf0ca526d44354",
+      "stable_hash": "dc9bd141c105305a13f3d389dbd39fb9380186d6c1ecc477949e8b525f236cd1"
+    },
+    "rholang/examples/pathmap-immutability-test.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "db960a774ec87294c02628cd2948fd3dcf90a9d937c5ebc8e39591e588ac531c",
+      "source_blake2b256": "9b9eeb1864ac4d7c7a0bc6a016ca1808f7472aca1dd612d580721412370c5f2c",
+      "stable_hash": "aeba6f767201818443d27fcaac6e5c7258b933d24963999fe26c10452162cebf"
+    },
+    "rholang/examples/performance/loop_recursive.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "e70108318521fb62c497539c22692b7001901dcdcda3d13206a5ec9e73b03640",
+      "source_blake2b256": "e5026d0f41b408e014cafee15d2de21c3b748fa684bcccc9d683fd942c19ada4",
+      "stable_hash": "f6c258ad86c9ad8aef233bb4da52121e4ab259a64f232e593e87bcddd0b74072"
+    },
+    "rholang/examples/shortfast.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "36675ec91e185198173403050cf335c0b9f21bc230d384b3913ff062dc5ec1b6",
+      "source_blake2b256": "5f5e7d3486e309d56d1e6fe774994876dc6075b6d2e6a9ae5b0e5dbf56e06f23",
+      "stable_hash": "7d18e1961790f45d920754a6fccb17d7654027abc8bff58cdf5195050c5ced9b"
+    },
+    "rholang/examples/shortslow.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "b57da68f95d8bb1a34d38927d16e015718915a22b07f158b851be38e598c1071",
+      "source_blake2b256": "aa427f2ac724b66698ade1d2c2161511f6e2964d43e3c75f7e02f19c77999005",
+      "stable_hash": "472c82b3f271c7ea447c4810736a2a1e491c4182a422e34d9867105f243c9b26"
+    },
+    "rholang/examples/simpleInsertCall.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "d867e06bb7638cb12cef4f8f406a1345e16f9eea46becedc26d081c7598ec270",
+      "source_blake2b256": "86c9b5c19ce21030091c06e7ebc71a78734b28ca38d1110a5005f86a6c2bd368",
+      "stable_hash": "5d16595acf0ba4be697df283484d373363e161f8fe1bbb37f4ff619229f8677b"
+    },
+    "rholang/examples/simpleInsertTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "4a33bbdd5d0325309f57d815af3d5e261eecc3396fac93536582d821950e1be6",
+      "source_blake2b256": "ce39231a7ef2114bb034af62cff9cfa20a7ab9053253d3c58ea7911a589ce0ce",
+      "stable_hash": "88c7e8e85effa116ca23a2cd8448e56af5f0fff5d1df62644922b7c8a5005770"
+    },
+    "rholang/examples/simpleLookupTest.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "bb6d7dbb8d59fe91304465cdf3e08c8b9b14c028b7692b551b9addb7d51ee331",
+      "source_blake2b256": "5bb8fb14fcaeb714e0abceee5c27be167a58a8e0bac51b8d34b7eb930ecdbad9",
+      "stable_hash": "f17ed50e3baad22d22f41084e72c03c44c66fcf54d079abf9945e54f9788561d"
+    },
+    "rholang/examples/stderr.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "4952e6fb352cb7d721e74a9898813e54d9355e13a85d205c516b861538e0479f",
+      "source_blake2b256": "4c18ccb92ce94358da82b4e7cec78127f597b6b38906de775b0fa91a94dc48f7",
+      "stable_hash": "dd0241c4ae92ea1c5d228b86991541a2a40bf33e6911eac0939a86c352bce9aa"
+    },
+    "rholang/examples/stderrAck.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "67d14e0150d4b6a28f6aab8568a285cb7f327e758771f407cb5b439cb32161a8",
+      "source_blake2b256": "b0cdc6cb812d62e54855a97193da8f3e230edcc4b3c908a337a32eb7e9fb35f2",
+      "stable_hash": "e65f566ac7d3c7a15f62c4b1cd872764a71e6ee6ba5662bad3430ddc0db799ba"
+    },
+    "rholang/examples/stdout.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "041eb136d6181c39a93d0c746c227e8ddeb22f24f57c471e51ecc7609d2de105",
+      "source_blake2b256": "fc2c61bddeed319fdb288c46cbd408954d8dfeabd6590db122bf0dc9b2624989",
+      "stable_hash": "a3f99171635b1bdf5890bcb01cc4e929ad2c834faa36d1f0583889aa4d2c1f3b"
+    },
+    "rholang/examples/stdoutAck.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "fdbd4297805ecfdbc88c2371be3fbe53946635a9d48697132be5a4371846940e",
+      "source_blake2b256": "e73764a9c5929fe2c4fc0f737e33d3fbfd0fb3e93b73e54f1881f4a6bfa39e5c",
+      "stable_hash": "69619439c816fc649d1e142d3f81180f70dbd795e4f025e4aae44d7ce87189ef"
+    },
+    "rholang/examples/system-contract/chroma-db/01-create-collection.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "0a6dcc6bc67943f03427825c0ad6feda1f1a2906830b3199c98790a483c40651",
+      "source_blake2b256": "0463f9996b5aeb4a5c6f35b402f0eaa14dcdc829267d4d554cdfea3aaa1358f6",
+      "stable_hash": "b21634dd4e8f04ea0fb51ce627fc7a7cfc5b16eddf36e1df83eb4c23d0119c2d"
+    },
+    "rholang/examples/system-contract/chroma-db/02-create-collection-meta.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "b4996d32f3673002b22fedec663ddd259870118de3e473a36ef759ca0229537b",
+      "source_blake2b256": "0aa7e9dffa12f62ed4689e555cb66b7b16a1ed20302397075dac2b6ff45894e3",
+      "stable_hash": "3cd0ba1c9a6103fa5f198bbad00c3d160e479844168c71a558320212a887a009"
+    },
+    "rholang/examples/system-contract/chroma-db/03-get-collection-meta.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "2effba54816c140b3d27c1e3d6daaa0fedee44c223c6f024538c742700f17d7c",
+      "source_blake2b256": "1fc142e583286f22fa8af2dee73fee882739c7f71321c8bc5357d8d503695e9b",
+      "stable_hash": "bae9989b723a17a8f6be5db6d6d9d6a60dfa9a05648713aa12ea626cd8772bfc"
+    },
+    "rholang/examples/system-contract/chroma-db/04-upsert-entries.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "52d3ba764f76a203532705cdaf4d2e9bd3180f99b21e68c165d6cbe0a18dd137",
+      "source_blake2b256": "31f6497462536ddb137a2a4a345f30446a53c344aebcfb5d946d5916831fbfd5",
+      "stable_hash": "32ce8d1a3f1b1414705375da05869bc733e755bbd1f5ff174488aa9adf24dd11"
+    },
+    "rholang/examples/system-contract/chroma-db/05-query-entries.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "b200c19916d6102fbde25f3a8ed6b899319b4904faa4fe4ff88803954e713203",
+      "source_blake2b256": "392bb4e591307f89de8a471c9a3832e9af795c7abec3ae35d3b541e9be23bb2a",
+      "stable_hash": "70e7facbb7c782efb326cd3250cdf114ee03872e81f24eba230f446664de74a4"
+    },
+    "rholang/examples/system-contract/chroma-db/06-delete-entries.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "4a92914b874ea6aa36836e20537bc6e43b223efd0db51203c5b4928cf05d5f8b",
+      "source_blake2b256": "07dc7c534ffd27e4bc1b226d8d0a35317d5c932a2bacd82f5e0a6ac327e7870b",
+      "stable_hash": "1769db1082f38ac18cf5b9da15ad4438c35a49ca968d56044c5beab2b22cfe34"
+    },
+    "rholang/examples/system-contract/chroma-db/07-unified-example.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "2128d48aeebed6e5aded7398d1e51f02d252feb0cd9c5b5c08474b29c1770cfe",
+      "source_blake2b256": "72d88cbf8642fbe2994db2ee46d5f049b0ce7337a9b1ebfc04db4137f840fbee",
+      "stable_hash": "5a9f2508e3f420a1909dc7680d2c5c7275ec7449e537a234683d73261faa65e7"
+    },
+    "rholang/examples/test-ollama-sequential.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "3b3c14f6ea187698d6ab442c880cd0d5964357d62df421da9b1350c53a1fa312",
+      "source_blake2b256": "50b05ebf862c2259307bf87b8028b9e65bf24f140f58e347755a36080ff5223e",
+      "stable_hash": "7a0750f8a937e4761913332e417997f07d6f2b1ee9d6c287a89e66b9d389a773"
+    },
+    "rholang/examples/test-ollama-simple.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "99500a2718f3653218c87e9c1683696b74a6de48cfcf55100fc27a1451afdb65",
+      "source_blake2b256": "2f44c2e8102fca721d84c9418a399489c9a3a538c81648181e95c589859fb8b1",
+      "stable_hash": "ee5ef843c540e25b5f7f7ce6d6af9305d7a09de6a36426f57f1df686e992abf4"
+    },
+    "rholang/examples/tut-ai.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "73a881b99dd58f7175471a6a2096986122c1a1f493652c1fe7a0ea1e717fcc2b",
+      "source_blake2b256": "b72cfece0bbbaaa88f53f6b3d94b39e766b67a4d4705e951960e25a161f9d2fe",
+      "stable_hash": "c9e9d09c94906ca6b78d874da273e4b1f57527f02e80f6785ac408215fc271be"
+    },
+    "rholang/examples/tut-bytearray-methods.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "cea0748c5351dca08427f84915c46fe42be6f2cefbaa7752ed80bd4908e9021d",
+      "source_blake2b256": "7cac33b79404bc9431c93b447de0cd111e4858373057eb1482ee1060b66538b4",
+      "stable_hash": "c71ff38d3255f7a60a25b457dd679f6f0150fe1885c8e241e1bae5395b2c149a"
+    },
+    "rholang/examples/tut-hash-functions.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "70158b98757577fc5af50f30c0b60ac3344265f9033a42e29cef3579e8efe0b9",
+      "source_blake2b256": "4b6e3b0388ed6c5357296422f514820359f7dc9a5cffb056b9c24363412ce488",
+      "stable_hash": "4bf95308a2693cee213fba548f1a2bd3cc6ae950e38131729896728582e5da7d"
+    },
+    "rholang/examples/tut-hello-again.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "ae055539020c214316feabcef94c144272391a9d3dc0e19908a5022261d8d3f0",
+      "source_blake2b256": "8b71315c7d3e3415d7a06d37ac1e8fcfb7a1f4522b7dbd75463a1bd504373f77",
+      "stable_hash": "67af7ad73329d11178f1fc6ea0f325642d871f524f5f2ae4856055991d8ed9a6"
+    },
+    "rholang/examples/tut-hello.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "6168395658e8899019d4cda39340546f3e74f57603c6fb6135c1c119acb3781d",
+      "source_blake2b256": "e4ef2efe5074b70598e44400c8adb8a93379a4a3f754cb54e588fec5d2af5780",
+      "stable_hash": "73f1456ad7eb68793da0ab8be1ae6647fab840fc9fc3cf6d220ad5350f25b480"
+    },
+    "rholang/examples/tut-lists-methods.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "70d9c948a9957e7d7c859a00f426492bfb0ce2e319f95d4e6a3fa11f551d38f1",
+      "source_blake2b256": "347b01510c9049302a9e4324b561d80185270f958d4bf4f0c91b469abd96c6e0",
+      "stable_hash": "8544da20e39c7c85d15e06006d08c230201ea8ca0e2b4b8b721a621ac775c8b7"
+    },
+    "rholang/examples/tut-maps-methods.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "7c3928877ae7981b73d11a3a2f3a898cf8922851d565e55c7852fc08e41edf1d",
+      "source_blake2b256": "3f092eab0d823f02a3bc1c811fb07d2040565acb30d4a35095824a6e12074961",
+      "stable_hash": "a53db7401ef0a46f765437feca7e8fd9be00d06beff71c26c9dbec5e0048da5e"
+    },
+    "rholang/examples/tut-ollama.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "19f0b79e8e5a9057b3e891e737ce52c6b14ba0fd95567baaeba0b213e263e339",
+      "source_blake2b256": "6eba3ea5e0afa8b8b18321625548040b67c666c8ce52dafa3a6f4c652b7aff16",
+      "stable_hash": "b8ee3cd1d8425d624b87e34b356d3f654ca1a2c45a6d526e336448f76c53d261"
+    },
+    "rholang/examples/tut-parens.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "7e68e99547eec1c3ac669797298eafa1e6c7b40ba314243b69fbe440cd53efa2",
+      "source_blake2b256": "ca4e81399086c3721ba89ddd3ef7e44c644463d46950da801302a52fef0308b1",
+      "stable_hash": "8831d3076b8a1a5f7d3803308ad5dd077fcc5544434aeabe2e636c4f955b4b2a"
+    },
+    "rholang/examples/tut-pathmap-all-methods.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "f4c5441045ff339692820cf3a7c2dac512b69b0e0cb595d92910c79decc18804",
+      "source_blake2b256": "77ad060930dc911f1462ed300432453debc711257f5122608df054fcc3aadd39",
+      "stable_hash": "c9aacade1a9b3efcfe123ef1cc9274ff967007d43802cfdc26d609101b0d984e"
+    },
+    "rholang/examples/tut-pathmap-zippers.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "4250a470848aa62daf576cbe3a7f4ff7f7c7ecbb96a044aa5a5ae93247dc177a",
+      "source_blake2b256": "b1f9c0599a0d1ef9f9e1950ca5d53244f514eb09f5aea010bea1176ec052c1df",
+      "stable_hash": "a8e25334d71cff73fe23f888a584b056edcfe2c07a7a90f84681d0d38bbed0f5"
+    },
+    "rholang/examples/tut-philosophers.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "4a5247cc5b2fe9bd6d02603208e43d1a132d517e4ad72530e767129e82973e39",
+      "source_blake2b256": "503803d5de066c0fd53b8a545140762a7e2b81dc0751c791d7208944ae52fd57",
+      "stable_hash": "738f0de24de75b0c902142dbb4697ef45512bdb0ba90b13f08aa8fe5864c87d3"
+    },
+    "rholang/examples/tut-prime.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "6eff3a2dbc16c93e37293e709c198246934923713d17f44b88d1a1f66aaa41fb",
+      "source_blake2b256": "d845403acbc77ecba4e91a564adc6310425522fa4cf742ca9ff156db1b4d023b",
+      "stable_hash": "2d2469915f630e0953e20de1c1547756cf577e13a23d00b81d30675c381bd5d5"
+    },
+    "rholang/examples/tut-rcon-or.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "5f862ad29558e4a40aff7ea6945884d6f8c89e36fb3bf8b68a94988b0bbbb5f5",
+      "source_blake2b256": "e258bbfd77e601d9f55cac329fe596451e3631cce971983b15ac00d6915d1fc9",
+      "stable_hash": "c5d9a63b2ebb0171bb0936faa4788e39e196330ce252b5fa0d1cbbae71452a53"
+    },
+    "rholang/examples/tut-rcon.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "f5d2e641862528056926fe2b7d8ae22c669a923b3129c29ce9f5023b8cc563de",
+      "source_blake2b256": "8e313a1a42434d23ea325464ec503b05f617b7fff17515c8184ea298fcba0c9f",
+      "stable_hash": "8ac3c613ba652dea61b39801c79f0f47ddc26c4b42197a4e617a1da7693a6c01"
+    },
+    "rholang/examples/tut-registry-split2.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "ac55713ff19ccec2be6d786631f92462b8a411a5fd70c476bfbf9bbdf733a703",
+      "source_blake2b256": "34e0f4743912aaf2a9fbcd8e87ab2ea1b9db3676f69abd3a26ec9af175a7d0e0",
+      "stable_hash": "f65023a2ef811a6b3c76ffbedab7af786fbcb8866adf6c2943482c34aec01f73"
+    },
+    "rholang/examples/tut-registry.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "07f45998e1d1c97d236a7930940961245c4fc8eb48d8fc9d58cc29c545a48e3d",
+      "source_blake2b256": "212e0ff1ed4a650df6dfb4849a113d154067984cd543875db2ee7c032064a758",
+      "stable_hash": "02ce77fefb78bdee69b3a3e0880cbb948e0a8e0585578cd337aebfc6a13f0afb"
+    },
+    "rholang/examples/tut-sets-methods.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "94073e234112315879ba8ece616a9ad0f0637c1d28ae5ae9a9afbf7d31c3ab6f",
+      "source_blake2b256": "01067d804695d503e6622fd5734d1a640d8061f22490a349e628e5e3ec28b702",
+      "stable_hash": "856eb54d97ea1807cc63f1bb707c75469752e2ae7d2ba7371cfdc614b3dccab9"
+    },
+    "rholang/examples/tut-strings-methods.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "302cef3311d5f12fd07e8fa1261c72b143f620a45a2a10274505326bbf267554",
+      "source_blake2b256": "1dfc6d1661e8556d0bdbf7dc3ec347fe5583fa9325891839f96f57634c9a62ce",
+      "stable_hash": "aa7adbc8ec0239a968ef092fd7e5934556bb35ab25fc5a5241ab20d53789ea51"
+    },
+    "rholang/examples/tut-tuples-methods.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "b05648751869840898cd0dced3c083f57b634aeab90bf1f001bf0f47a5324cc8",
+      "source_blake2b256": "21f0830d2fb1b1228cfd4343a4853d3ed68d8aa39dc35f2bdee9aebabdf346ab",
+      "stable_hash": "445d9140a01b52c98a041db2d97d5f43f5d3645bc6056b544f033b9dd99bdfda"
+    },
+    "rholang/examples/user-crud-example.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "b281b5e20fb13a7c2551df4c8021ea2ce15b32bfd8566ac6e9e23ebaef98680d",
+      "source_blake2b256": "f1ae92e3b62fbc23c967c29e7f8a3ba7804b122108aae4b5cb2cf9c418bba763",
+      "stable_hash": "78335f8d5a8b7cf049432010c4a9e1550b184b843dcf9855cfa29061a623fa80"
+    },
+    "rholang/examples/vault_demo/1.know_ones_vaultaddress.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "b2eb9ab6b2e554adef2e2ca7575a619e7e029359f5426c2ceb23945705d4b404",
+      "source_blake2b256": "d4985a5f4e4bc18359a8448f6beecc742a9b3eaa8a63dfaab40e9283c4848a01",
+      "stable_hash": "1701ac6ae649fcecd44b3a300cc678d13c33eefdc15ea5cec8bb6e86e5b36afd"
+    },
+    "rholang/examples/vault_demo/2.check_balance.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "b10195fbe1f5db353e93615d6e5c09fac8ddd21b8a8830abeb4b1b09df0dd856",
+      "source_blake2b256": "c3bfbc18fcb3b7518aef8556553ff486c2e61cf3116187255836f58030974b0f",
+      "stable_hash": "36b7f1a6b651d449d7f3af9c9d233e8a382c629d484deb836a824968b93ff7f1"
+    },
+    "rholang/examples/vault_demo/3.transfer_funds.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "a1db1f71712c44c51a0beab6926a7712b8adddd738be4dff7656d4024369d1eb",
+      "source_blake2b256": "d0efca324de30f9030067d12443de4c40f5c0745662338d5a3619190a8e7ed46",
+      "stable_hash": "2111243ca0c425e4ddbabea42a89a477311c332c3ecb85d56eac112b28eb8ceb"
+    },
+    "rholang/examples/zipper-navigation-demo.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "9c92ef2e3de5f30834ce143aecc902e4d2c4ae28223e44753092d493da61f2bf",
+      "source_blake2b256": "6ca104632ad3853bd42d389f6057cb771713a835a0b836cf0e6ea1a7808c8407",
+      "stable_hash": "1359286e4c180fdf7471b530405bb7635270de57a17d75ae56a4d4aa89a226b3"
+    },
+    "rholang/src/main/k/rholang/tests/Free-Variables/Finding-free-vars-with-logical-and-between processes.rho": {
+      "outcome": "error",
+      "source_blake2b256": "432edefc8c14681fc76e96b73037d53a7ddee523788aefae8a24f5d41563b013"
+    },
+    "rholang/src/main/k/rholang/tests/Free-Variables/Finding-free-vars-with-logical-and-between-channels.rho": {
+      "outcome": "error",
+      "source_blake2b256": "e652820f32dc83c7841847285ea8586fc912070ca8d43298c3b9c80e07dfe8c0"
+    },
+    "rholang/src/main/k/rholang/tests/Free-Variables/Finding-free-vars-with-logical-or-between processes.rho": {
+      "outcome": "error",
+      "source_blake2b256": "a2e42968f153d39af350eda6011a722618a1592e1b43f3cd8feac808ff7ddee9"
+    },
+    "rholang/src/main/k/rholang/tests/Free-Variables/Finding-free-vars-with-logical-or-between-channels.rho": {
+      "outcome": "error",
+      "source_blake2b256": "0d35e6becca9c6be663eb81d13ed52264610174b91eff5f8ea2b08306247fbf2"
+    },
+    "rholang/src/main/k/rholang/tests/Free-Variables/Free-vars-in-matching.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "3aec4e5d9039ec2c7940c460b7b0d423f9b0ceb8bbfdeb6b1c20f5596c1ea77a",
+      "source_blake2b256": "d6d7df926b608d924c4b6a78690d2474f06ff62817017f2c7ddc5aec11e8849f",
+      "stable_hash": "a33064f18b3150390fb06e3a7572250ad642356897af198cddfb41f89ef134d3"
+    },
+    "rholang/src/main/k/rholang/tests/Free-Variables/Free-vars-in-the-TF-matching.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "cf86d0e969761299646ed23f709bd065b57a3acbec7f6633b37e470f792695f5",
+      "source_blake2b256": "fe8a13325d016b862775252a44d1da750a17befbb2accbb4f37fbbf677a43e39",
+      "stable_hash": "17d9fcff623cb5fc75659ba2ac672078e66a08bed29df876c1fb74d934510ea7"
+    },
+    "rholang/src/main/k/rholang/tests/Global-Program-Structure/Free-variable-in-program.rho": {
+      "outcome": "error",
+      "source_blake2b256": "cadd2c99433791453d863955a43e6281f618b850cf41e4dc4e764735cbaaa070"
+    },
+    "rholang/src/main/k/rholang/tests/Global-Program-Structure/Logical-and-in-program.rho": {
+      "outcome": "error",
+      "source_blake2b256": "9f1151b17cb2b9c78c87f162e23027c364e0b84ed62be97ea15100f014232f32"
+    },
+    "rholang/src/main/k/rholang/tests/Global-Program-Structure/Logical-or-in-program.rho": {
+      "outcome": "error",
+      "source_blake2b256": "83ab1b3ce46e19789d23d09aa72c30d03a90cf59b6bbcfc44eaf81db5e945b57"
+    },
+    "rholang/src/main/k/rholang/tests/Global-Program-Structure/Other-instances-of-HigherProc.rho": {
+      "outcome": "error",
+      "source_blake2b256": "b785ccad082c27398e9fe66582c3c1c4b385f9bd71075a98333112509368869f"
+    },
+    "rholang/src/main/k/rholang/tests/Process-Functionality/ground-processes.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "930a15b934cdf72ead6e83bf1c9d6fbdba48f42a5ba5a79f8fabf8625b6e0f81",
+      "source_blake2b256": "e84fa2ad7dc7f949462710ff6ec85577c11dcbc70478334d8795b280fa76a84a",
+      "stable_hash": "4108574be6e07a8f759cd0b7d0ca220e6bebc909e403552c6584721e3308f9ca"
+    },
+    "rholang/src/main/k/rholang/tests/Process-Functionality/new.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "3d64e363ff94b5a74018b5e231de3103017285018a375a7424065116f5562250",
+      "source_blake2b256": "3ef735eccf0868e76d26e5539ad0dd8e81a2d124211c070c08143c2e0cc0ea13",
+      "stable_hash": "a76949d3386ff20df8923562a81143d2c046f00be5bbbe3f03accff5d4d0b379"
+    },
+    "rholang/src/main/k/rholang/tests/Process-Functionality/parallel-processes.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "256042c2436bc7b2840753a435caed3c7bc00841febd92c0476b570410f7a16c",
+      "source_blake2b256": "fc28973c29964869fcbab01aa52a4f6b45d3f7cf58e75d3cc0f23a16e14d14e0",
+      "stable_hash": "aeaa212375b5ac0d5a9037fb9bc99b86bb9755db18035fc965c5f5a042f4694d"
+    },
+    "rholang/src/main/k/rholang/tests/Process-Functionality/sends-and-receives-separate-into-in-and-out-cells.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "9ac3714b6a48e950eb68086afe9f223ab3166cfea9a3cf8063057c5bd69ea539",
+      "source_blake2b256": "3da8831204a5a6a693a7934131e4f223a228bcf7a73ec45f1ab3e11ca505b067",
+      "stable_hash": "4cb99d71e9154a64e0532b67e95d0a1b8e67be1d42240112da3b163e94b037ca"
+    },
+    "rholang/src/main/k/rholang/tests/Process-Functionality/simple-match.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "046dedb4761422e46150ff792fb9928fde1d7f766b6c00099d2dce827914222e",
+      "source_blake2b256": "9467638bcd4186fed95d6ca0ffe80e7259d48a868fcd3c99287fc4e22670ca5a",
+      "stable_hash": "5ec8231dc1fe171ba13b0498647ba280dde3526484608df3347e96e66b2fe5ff"
+    },
+    "rholang/src/main/k/rholang/tests/Sending-Receiving/infinite-sends-and-receives.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "e8e38a7892c9143ef8dc51d01cabf52d41ba1d2ce031e4d4c10b9379a281926a",
+      "source_blake2b256": "97a99198a29267b0fbc7048591b9c5c7d437cef0dcfe4fa74ae1f12b4c22e9d1",
+      "stable_hash": "9ad31ab19aef4459e86a7f17159bcad0ab695369e9ac61d1ede6f85541455a95"
+    },
+    "rholang/src/main/k/rholang/tests/Sending-Receiving/logical-and-within-patterns.rho": {
+      "outcome": "error",
+      "source_blake2b256": "708942488e4c82c9989dc962c3f22e1b87376eb49c05a4fb7909dba36394c8f7"
+    },
+    "rholang/src/main/k/rholang/tests/Sending-Receiving/logical-or-within-patterns.rho": {
+      "outcome": "error",
+      "source_blake2b256": "9477ef7b42c4adc64d9e8f8f88503b243604a5c9b1739a1be319940786d0d190"
+    },
+    "rholang/src/main/k/rholang/tests/Sending-Receiving/persistent-receives.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "fc4ab5a9758f394fdb8ecfcd2436d2ff5657bbaf56eec40b8e7d868443c7cac6",
+      "source_blake2b256": "42559d83b47a2f0ed80ae2b28200aed719938b7bfd5b46c472ed393bbc4cd545",
+      "stable_hash": "2f85512c2bf53cd8a357151bab30c325a2bbc125a285a3ef259964d71aec0115"
+    },
+    "rholang/src/main/k/rholang/tests/Sending-Receiving/persistent-sends.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "a18e540dd93368151bbc334434951852146d5f6a16a02ecfc036946494872927",
+      "source_blake2b256": "4a0f8b9dfbcc74a808d2baecf585281b36b8b651beae80879b4033cb8ee44219",
+      "stable_hash": "257fe26d92a98f7b13b2270b1e4daaca16a0d7dff6a52d622eb71dcf33a24bf4"
+    },
+    "rholang/src/main/k/rholang/tests/Sending-Receiving/sending-and-receiving-arities.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "1632cf5919aa244d5ff6de13c045fe138a95affcedebd03fae2a35a3c267beb8",
+      "source_blake2b256": "351c4b614721311d0b9a2fc0e0610a5bbf676efa481b6723677a298dd255628f",
+      "stable_hash": "be157e3dc5772ab39f3136c7cab399474e10e9fd0e9225a671e3ecb9ae212870"
+    },
+    "rholang/src/main/k/rholang/tests/Sending-Receiving/std-send-and-receive.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "d53aa3910620a770703bce2ef062365f165d1a399d29b98589e7cdc50b801abf",
+      "source_blake2b256": "3b59cc8ba4a3b18522994849449f9923c4ae35dad4dc799d4a2f967f0a67b407",
+      "stable_hash": "f941f83a56a8dcb6b317d74491620ba87dfa063a79a51bdbaa0b343298118ab4"
+    },
+    "rholang/src/main/k/rholang/tests/Std-Pattern-Matching/match-within-a-match.rho": {
+      "outcome": "error",
+      "source_blake2b256": "2d00687ddfe60823625cc45129b6d51ef4769f43659d8ca2847d13d92c4db15b"
+    },
+    "rholang/src/main/k/rholang/tests/Std-Pattern-Matching/matching-parallel-processes.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "55868d6dbae7099a91face6081cbbae264feebc2d2bebe6816a75b34de8e073c",
+      "source_blake2b256": "5e28bd05d0c52b338399dd0078d237f90dbc73a4b30251865f64fba8e5d0f0d6",
+      "stable_hash": "471811e99d0d669d93d7b064d12be13662e9e0c7e29e5f1f94f0189ebc9591b8"
+    },
+    "rholang/src/main/k/rholang/tests/Std-Pattern-Matching/matching-with-the-new-construct.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "3a68a2d621441cac0ebfdfe251b8b26dcdacbe7f377bfe73390f66fc055a66fe",
+      "source_blake2b256": "9204f6a5221788d36d5e96b31ea3a57b8d3ef2ee19993a757a119564a84a1ff8",
+      "stable_hash": "9ae04914041c03b8aee33a3110d38bb9013065c14622559e4923563d9f3ba1b5"
+    },
+    "rholang/src/main/k/rholang/tests/Wildcards-vs-Variables/Wildcard-matching-2.rho": {
+      "outcome": "error",
+      "source_blake2b256": "04dc4220cffb078e2eb365249db89bbd89d8ee1e8ab732a913e4ddcf814667c5"
+    },
+    "rholang/src/main/k/rholang/tests/Wildcards-vs-Variables/Wildcard-matching.rho": {
+      "outcome": "error",
+      "source_blake2b256": "3db56046d497c1e374c10046b0630f3123843ce7352c00e4d3a410a4290fda34"
+    },
+    "rholang/src/main/k/rholang/tests/Wildcards-vs-Variables/Wildcard-placement.rho": {
+      "outcome": "error",
+      "source_blake2b256": "cd03eee1f523deb5bc4ab126e44464fc67bef0a563cfa776f2fb36cdbde9b36e"
+    },
+    "rholang/src/test/resources/failure_tests/unbound_name_test.rho": {
+      "outcome": "error",
+      "source_blake2b256": "e346e9d2a66ba45c87215db1db171a310864c10cb726c419dc497a1e7b3c7558"
+    },
+    "rholang/src/test/resources/tests/mercury-tut/coat_check_test.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "992a56612ed8ea8e574cd34226c01accbe247e60213c09a2321b4a17520b561a",
+      "source_blake2b256": "6bedb6aa1049def3144b7730f5f7c45f08351ee76f9ce423122cc02de5011d7a",
+      "stable_hash": "81f088100e8acc4dc3603de1ea0f68fe5fad3292fed1cde3005cafc4ddaeb0f7"
+    },
+    "rholang/src/test/resources/tests/mercury-tut/contract_test.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "d10e3db1be1c1ab01e8ce7e6c1d18849c9e42813c4abf69846fb9a027abbc767",
+      "source_blake2b256": "123c81d6046a3b09eaf29354c3f67cf270f6ddcfcc363a0024c7d5616182933d",
+      "stable_hash": "b24e1d6ba1ce4a10b44b6c55ae7dd777bf85b66c2b3bfdccecd8cb724f1c7521"
+    },
+    "rholang/src/test/resources/tests/mercury-tut/convenience_methods_test.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "6bea7bf062904eda5bd1d577e4cdec63883eaa99c586b5abb41418c14941bda4",
+      "source_blake2b256": "bddeaab836953778552ba12fefdf602a84e925f79d26a4e8bfd09200480af822",
+      "stable_hash": "c184172b7dc39b652de937f5ab6e2d5cda0bf87eec3260312101982a0a8f4040"
+    },
+    "rholang/src/test/resources/tests/mercury-tut/deadlock_test.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "98cf440dc227fb4ef28c101a93d6f948cd30eb8fdcbb744a410238673057daf8",
+      "source_blake2b256": "0a7e84bce42075bff8974f6e0d1ed794cc6f945677fffd9a5eab39c708d85097",
+      "stable_hash": "f06880f40dc3890b35db4d1e729da894bdc8fe68a0bbd1b071e846baac70f931"
+    },
+    "rholang/src/test/resources/tests/mercury-tut/iteration_test.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "eac877a36de68eb080562d037611bb405ddaea5aefe31b7a400b52304cbd3a96",
+      "source_blake2b256": "00825df5ce604814d6388c75e5c41cd64de4fac6db419cfc827e65764d7552d1",
+      "stable_hash": "5cc3cbf6d17cb625038b94d410df74cf48e6b44cf2b5e1eb1293d152b7b97970"
+    },
+    "rholang/src/test/resources/tests/mercury-tut/mutable_state_test.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "75cded4b33ed2c3aca93464129b3170971cf23c77b175f78033b776f911a45e0",
+      "source_blake2b256": "d46a9adad9db79fd506f8f32459db1cae2b8027a50dcefc88c2b754a6d5912ea",
+      "stable_hash": "9e234a9f6f09c62f8d065073a5e9a0d782af5dc2c3c5739261e459ae7cb6d374"
+    },
+    "rholang/src/test/resources/tests/mercury-tut/receiving_test.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "f65ceeb25ec50b5ce4c28808a3b4a5243d88172b997a0a8a5ac06cb161519766",
+      "source_blake2b256": "9c6a64ee3c06b185c98273e210fbecc2106011d3d834cce73a8ceb2d7d99bfd0",
+      "stable_hash": "38b3cbd83c316d378201ac3716af0af1f52173fa52eb6a0116f6636ce722add4"
+    },
+    "rholang/src/test/resources/tests/test-matches.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "8404de15f3c714fb89fc63c3d1d1f780e139526ebdc3f6c91cc58dd6cfbb11ff",
+      "source_blake2b256": "f8a5bad6320decad30fec3d6172b926d114b972e19ce374510de5e40cac358e0",
+      "stable_hash": "31319963935e34e62ecbc96224b7b2cd69377f5ea56ce07371e9b8ee8e32e9e5"
+    },
+    "rholang/src/test/resources/tests/tut-coat-check.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "408ad8a7dd71132c6ab23a8ea534c8bc9edd655cce0f1d33b3ebd355153c8338",
+      "source_blake2b256": "11ab876bd2fcf30c59c1fb16a861eaf5ea619b71e2c351bcdf482dbf30d64050",
+      "stable_hash": "611a6e1b726453c96943ea473fd98acdaac195956a9752443bfc63c988076359"
+    },
+    "rholang/src/test/resources/tests/tut-iterate.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "804b331d4b6fad8dc388223f17b62d022738a84f8afd65ff6d5b588d29c51ac7",
+      "source_blake2b256": "d338a62171b6b8c02e4933ffd7aa143646ac83919e2f398d233aafe607de086a",
+      "stable_hash": "6eeae5a582c66431835a869c10e6290daf4291b6c2ea6dd8d39d498afb30b040"
+    },
+    "rholang/src/test/resources/tests/tut-make-cell.rho": {
+      "outcome": "ok",
+      "prost_blake2b256": "ffc7b62265df53609c0b6019c1fd9f1fe1d04d3c8c14e10dac93f509066d069e",
+      "source_blake2b256": "3f7ad55a4cda4b7ccd974949548a43f21817653dfeade27843a22b870b79f71e",
+      "stable_hash": "37e31de8ee10344e223ef66723b06cb8f2a8d256aa59956f1245081f1fcf1365"
+    }
+  },
+  "name": "ordinary_source_normalization_v2",
+  "rule": "every entry with outcome ok must normalize to identical prost and stable hashes under the current parser",
+  "template_values": [
+    "initialBonds={}",
+    "posMultiSigPublicKeys=[]",
+    "resourcePolicyGetter=",
+    "*=0"
+  ]
+}

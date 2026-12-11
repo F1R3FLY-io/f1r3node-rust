@@ -1,0 +1,114 @@
+{
+  "capture_command": "two identical runs, debug test binary, RRS_CAPTURE_FLOATS_OUT, in the checkout",
+  "captured_at_revision": "ca/feature-reified-rspaces on 4ae48140c (origin/ca-canary), plan phase M6",
+  "forms": [
+    {
+      "name": "trailing_dot",
+      "outcome": "ok",
+      "prost_blake2b256": "fc4dbf1489055bae84de001b1eef27e580756195bbc0cbcf7dedde10b39e9132",
+      "source": "@\"rrs-float\"!(5.)",
+      "stable_hash": "1dd05c3f43729e2ddcc36a0018bab2bea257a222cc541ec4171e25ce99d9dd50"
+    },
+    {
+      "name": "dot_exponent",
+      "outcome": "ok",
+      "prost_blake2b256": "5eee65b841aee8913b19f79e42e417bea6e5b74a1a13509e0b790f1a92a917d3",
+      "source": "@\"rrs-float\"!(5.e3)",
+      "stable_hash": "3c8c72d85a7e45fc29a46a6502de9b08557b47eb961f693b3486c3ea30eaa525"
+    },
+    {
+      "name": "decimal",
+      "outcome": "ok",
+      "prost_blake2b256": "71b9003c41cac30952c59811d887d1efd2eaa6377db40d900ba9ad6dd8bf826d",
+      "source": "@\"rrs-float\"!(5.25)",
+      "stable_hash": "0b4e5b389be91527a69196275607efb6047eb3d6710ca1adfd8077260058a251"
+    },
+    {
+      "name": "exponent",
+      "outcome": "ok",
+      "prost_blake2b256": "5eee65b841aee8913b19f79e42e417bea6e5b74a1a13509e0b790f1a92a917d3",
+      "source": "@\"rrs-float\"!(5e3)",
+      "stable_hash": "3c8c72d85a7e45fc29a46a6502de9b08557b47eb961f693b3486c3ea30eaa525"
+    },
+    {
+      "name": "neg_exponent",
+      "outcome": "ok",
+      "prost_blake2b256": "6a795680e7e7877facfdd728244dc75166554db02a9cafe18c391b8eef61c8f0",
+      "source": "@\"rrs-float\"!(5E-3)",
+      "stable_hash": "91a7278dc6f711de9e5200585f242655ffd9e87c6e4f5212bb505d43eee60693"
+    },
+    {
+      "name": "leading_dot",
+      "outcome": "ok",
+      "prost_blake2b256": "bb540a499f3515a3c5c4fc8f7489ac3e47c61dbc21a0fed7e91e062484ebbec4",
+      "source": "@\"rrs-float\"!(.5)",
+      "stable_hash": "d2cb05ab5a2b866e7149134cb4e168b6d1387991231d76dfc077c5fba9fbb313"
+    },
+    {
+      "name": "negative",
+      "outcome": "ok",
+      "prost_blake2b256": "5fdcb739851877afe70612534e77d82d9809e193904ccd848b2047e6d4abf5db",
+      "source": "@\"rrs-float\"!(-2.5)",
+      "stable_hash": "55239d9cc2e974ff9c5f6ab739b6aa44bf7fe506c819485e9e89c995026f6690"
+    },
+    {
+      "name": "suffixed",
+      "outcome": "ok",
+      "prost_blake2b256": "258b6d1da3790bc547584063bb890612d40bc8907c33308d98d2c8e9a9a10ede",
+      "source": "@\"rrs-float\"!(1.5f32)",
+      "stable_hash": "5b4af5133dbfb0bdd89b82206546dedb8b392e738d6518969d422fdf2eaf5db0"
+    },
+    {
+      "name": "list",
+      "outcome": "ok",
+      "prost_blake2b256": "2b60e61bfd827a4976d71409634cfb71405ece48e77d870fd0274ae2c2d58294",
+      "source": "@\"rrs-float\"!([1., .25, 3.e-1])",
+      "stable_hash": "be7ff13fa8e404fb34cc78619557b7ecf852c84bf52a6f97845b7fb77784e160"
+    },
+    {
+      "name": "arithmetic",
+      "outcome": "ok",
+      "prost_blake2b256": "7d25c8c9895dec85c497b3e6af24a1e3024b5079f1975b2b76be8acc28b8533a",
+      "source": "@\"rrs-float\"!(1.5 + 2.)",
+      "stable_hash": "12d3d133efaef81db9e6f0eacd6f7e73157632692a06e1ee2d9212eec6685995"
+    },
+    {
+      "error_variant": "ParserError",
+      "name": "sync_dot",
+      "outcome": "error",
+      "source": "@\"rrs-float-x\"!?(1).5"
+    },
+    {
+      "error_variant": "ParserError",
+      "name": "sync_dot_new",
+      "outcome": "error",
+      "source": "new x in { x!?(1).5 }"
+    },
+    {
+      "name": "string",
+      "outcome": "ok",
+      "prost_blake2b256": "e28e6b409501001acabad81016c125e9a64a74a31eae53e42c00ece6d70e2875",
+      "source": "@\"rrs-float\"!(\"5.5\")",
+      "stable_hash": "a1f65e386929664f5164a6855a9640a387bcc0b71da8159d4184e2f6166492fe"
+    },
+    {
+      "name": "comment",
+      "outcome": "ok",
+      "prost_blake2b256": "bcce9f281e3e700cfa3427dde118add55340dfe83d404b1dcf6b0d51e2b7933b",
+      "source": "@\"rrs-float\"!(1) // 5.5",
+      "stable_hash": "cdabce22b70a264f12e29e56730a89bc67948a90f5732192875ac480d1b423bd"
+    },
+    {
+      "name": "backtick",
+      "outcome": "ok",
+      "prost_blake2b256": "d0cc9f20537bf6617d4accaa456e5b893d3998e8e5dcb7794ffaabea3ce17c41",
+      "source": "new r(`rho:registry:ops:1.0.0`) in { Nil }",
+      "stable_hash": "cec83f7d4188cfa04515dcb9f5f021922d14e919aebf169d566a1a3af87bc0c6"
+    }
+  ],
+  "name": "ordinary_float_forms_v2",
+  "parser_revision": "9b984638955e30236d06b31bac4669f4df78fc34",
+  "parser_source": "git+https://github.com/F1R3FLY-io/rholang-rs?rev=9b984638955e30236d06b31bac4669f4df78fc34#9b984638955e30236d06b31bac4669f4df78fc34",
+  "rule": "Each form with outcome ok must normalize to the same prost and stable hashes. A rejected form can become accepted, which is a conservative extension. An accepted form must never become rejected.",
+  "rustc_version": "rustc 1.95.0-nightly (6efa357bf 2026-02-08)"
+}

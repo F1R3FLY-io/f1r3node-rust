@@ -1,0 +1,2025 @@
+{
+  "capture_command": "ten identical runs, debug test binary, RUST_TEST_THREADS=4, RRS_CAPTURE_ORDINARY_OUT, in the checkout",
+  "captured_at_revision": "ca/feature-reified-rspaces on 4ae48140c (origin/ca-canary), plan phase M6",
+  "code_identical_to": "the working tree of ca/feature-reified-rspaces on 4ae48140c at the M6 capture",
+  "deterministic_candidates": {
+    "continuations": {
+      "bodies": [
+        {
+          "body": {
+            "par": "\"rrs-dc-fired\"!(1, x-1)"
+          },
+          "guard": null,
+          "has_seal": false
+        },
+        {
+          "body": {
+            "par": "\"rrs-dc-fired\"!(0, x-1)"
+          },
+          "guard": null,
+          "has_seal": false
+        },
+        {
+          "body": {
+            "par": "\"rrs-dc-fired\"!(5, x-1)"
+          },
+          "guard": null,
+          "has_seal": false
+        },
+        {
+          "body": {
+            "par": "\"rrs-dc-fired\"!(3, x-1)"
+          },
+          "guard": null,
+          "has_seal": false
+        },
+        {
+          "body": {
+            "par": "\"rrs-dc-fired\"!(2, x-1)"
+          },
+          "guard": null,
+          "has_seal": false
+        },
+        {
+          "body": {
+            "par": "\"rrs-dc-fired\"!(4, x-1)"
+          },
+          "guard": null,
+          "has_seal": false
+        }
+      ],
+      "fired_sorted": [
+        "3e4d22f8580eb30af510cb2a58017a39be88992b606de78645d5fed0a1f7ff29",
+        "43cd9927374a71378b2cc0738c55d62fcea034f11b2c1967ea6ad9b9f59d8c25",
+        "5e147affa5a12fdf4a67eea68842b353529ff7dc1e42666e90bccc27c7fe7446",
+        "7db839669b846ab2e89cf809b6b88be0f69d8683c7ef1709f5974d092784fd14",
+        "8b283e2e8e5541dc39ee8b38d21dee0c2aa2b5e4aeab9575ea1653a0f655db05",
+        "9260d1a3f6eaf20bdac938519c0feda297471c80c9e94039f358cd9ee4597b89"
+      ],
+      "ranked_hashes": [
+        "9260d1a3f6eaf20bdac938519c0feda297471c80c9e94039f358cd9ee4597b89",
+        "5e147affa5a12fdf4a67eea68842b353529ff7dc1e42666e90bccc27c7fe7446",
+        "8b283e2e8e5541dc39ee8b38d21dee0c2aa2b5e4aeab9575ea1653a0f655db05",
+        "43cd9927374a71378b2cc0738c55d62fcea034f11b2c1967ea6ad9b9f59d8c25",
+        "7db839669b846ab2e89cf809b6b88be0f69d8683c7ef1709f5974d092784fd14",
+        "3e4d22f8580eb30af510cb2a58017a39be88992b606de78645d5fed0a1f7ff29"
+      ],
+      "sends": [
+        "@\"rrs-dc-cont\"!(0)",
+        "@\"rrs-dc-cont\"!(1)",
+        "@\"rrs-dc-cont\"!(2)",
+        "@\"rrs-dc-cont\"!(3)",
+        "@\"rrs-dc-cont\"!(4)",
+        "@\"rrs-dc-cont\"!(5)"
+      ],
+      "source": "for (@x <- @\"rrs-dc-cont\") { @\"rrs-dc-fired\"!(0, x) } | for (@x <- @\"rrs-dc-cont\") { @\"rrs-dc-fired\"!(1, x) } | for (@x <- @\"rrs-dc-cont\") { @\"rrs-dc-fired\"!(2, x) } | for (@x <- @\"rrs-dc-cont\") { @\"rrs-dc-fired\"!(3, x) } | for (@x <- @\"rrs-dc-cont\") { @\"rrs-dc-fired\"!(4, x) } | for (@x <- @\"rrs-dc-cont\") { @\"rrs-dc-fired\"!(5, x) }"
+    },
+    "data": {
+      "ranked_hashes": [
+        "91b27655e50b5534b6b1210c6ba1766c21d14c3d4b337d01c58e87fb4fea4362",
+        "2d0b8f83e476fcffe7b9c730d6cb3cc6a89a162e3d241e08ea425818310299f1",
+        "1be93cfad3379a821410cdcf46d308761004a531b04f1d14761156f3aa0be670",
+        "eff27edb7a11dc5ef27f8e090d41a99dcbd87341c29e3c44f4fb5203b1cc9abe",
+        "3d5c95ab446fe86697899e28e5f13f10f09e16f4a35885e60ddbae5cfe87680e",
+        "630a17af1ed11c67dc90daf0fac0cbf1e3af34465eff55249d76c8ff26285c4c"
+      ],
+      "source": "@\"rrs-dc-data\"!(0) | @\"rrs-dc-data\"!(1) | @\"rrs-dc-data\"!(2) | @\"rrs-dc-data\"!(3) | @\"rrs-dc-data\"!(4) | @\"rrs-dc-data\"!(5)",
+      "take_source": "for (@x <- @\"rrs-dc-data\") { Nil }",
+      "taken_sorted": [
+        "1be93cfad3379a821410cdcf46d308761004a531b04f1d14761156f3aa0be670",
+        "2d0b8f83e476fcffe7b9c730d6cb3cc6a89a162e3d241e08ea425818310299f1",
+        "3d5c95ab446fe86697899e28e5f13f10f09e16f4a35885e60ddbae5cfe87680e",
+        "630a17af1ed11c67dc90daf0fac0cbf1e3af34465eff55249d76c8ff26285c4c",
+        "91b27655e50b5534b6b1210c6ba1766c21d14c3d4b337d01c58e87fb4fea4362",
+        "eff27edb7a11dc5ef27f8e090d41a99dcbd87341c29e3c44f4fb5203b1cc9abe"
+      ],
+      "values": [
+        [
+          "0"
+        ],
+        [
+          "3"
+        ],
+        [
+          "5"
+        ],
+        [
+          "2"
+        ],
+        [
+          "1"
+        ],
+        [
+          "4"
+        ]
+      ]
+    }
+  },
+  "name": "ordinary_execution_v2",
+  "r1_comm_produce_sort": {
+    "consume_triggered": {
+      "bind_order": [
+        "a548c8b754b1d6fc4f9d9a8c5887c0943a754551276e8c8a35054939ce080c28",
+        "25f5a49c54d5035dc3db947cd71ec96ab5213f244c6eac956f1adc7c13523d5a",
+        "39624719da7b964b90c9f6d4b0694ce0e7caab37d1d1368957106985264a078e"
+      ],
+      "channels": {
+        "25f5a49c54d5035dc3db947cd71ec96ab5213f244c6eac956f1adc7c13523d5a": "rrs-r1-consume-b",
+        "39624719da7b964b90c9f6d4b0694ce0e7caab37d1d1368957106985264a078e": "rrs-r1-consume-c",
+        "a548c8b754b1d6fc4f9d9a8c5887c0943a754551276e8c8a35054939ce080c28": "rrs-r1-consume-a",
+        "c5ef75d9236f7952ae8bbbd6ce6d6f7f34dde1d2ae0fa0dfb70dc0372d62104a": "rrs-r1-consume-out"
+      },
+      "comm": {
+        "consume": {
+          "channel_hashes": [
+            "25f5a49c54d5035dc3db947cd71ec96ab5213f244c6eac956f1adc7c13523d5a",
+            "39624719da7b964b90c9f6d4b0694ce0e7caab37d1d1368957106985264a078e",
+            "a548c8b754b1d6fc4f9d9a8c5887c0943a754551276e8c8a35054939ce080c28"
+          ],
+          "hash": "dcc39eb0790690354507bf233822d501f2f98a72848bcff80a6d0fb227521916",
+          "kind": "consume",
+          "persistent": false
+        },
+        "kind": "comm",
+        "peeks": [],
+        "produces": [
+          {
+            "channel_hash": "25f5a49c54d5035dc3db947cd71ec96ab5213f244c6eac956f1adc7c13523d5a",
+            "failed": false,
+            "hash": "71944fcf7d25536acc9ed233989bef2b192e4d282b818a053b1200b9efe104dd",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hash": "39624719da7b964b90c9f6d4b0694ce0e7caab37d1d1368957106985264a078e",
+            "failed": false,
+            "hash": "69a8ada7bb50b9eb087c7b9c84c1ad56adff5ef2c8ef0bb2cab01a0665dd0e9c",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hash": "a548c8b754b1d6fc4f9d9a8c5887c0943a754551276e8c8a35054939ce080c28",
+            "failed": false,
+            "hash": "5170bc4a6d1c5ba4e2a9cff0802fc2993d5d90bdca17bdd70906dc44c1442c39",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          }
+        ],
+        "times_repeated": [
+          [
+            "5170bc4a6d1c5ba4e2a9cff0802fc2993d5d90bdca17bdd70906dc44c1442c39",
+            0
+          ],
+          [
+            "69a8ada7bb50b9eb087c7b9c84c1ad56adff5ef2c8ef0bb2cab01a0665dd0e9c",
+            0
+          ],
+          [
+            "71944fcf7d25536acc9ed233989bef2b192e4d282b818a053b1200b9efe104dd",
+            0
+          ]
+        ]
+      },
+      "comm_equals_comm_new_canonical_sort": true,
+      "comm_produce_order": [
+        "25f5a49c54d5035dc3db947cd71ec96ab5213f244c6eac956f1adc7c13523d5a",
+        "39624719da7b964b90c9f6d4b0694ce0e7caab37d1d1368957106985264a078e",
+        "a548c8b754b1d6fc4f9d9a8c5887c0943a754551276e8c8a35054939ce080c28"
+      ],
+      "logs": {
+        "data": {
+          "events": [
+            {
+              "channel_hash": "25f5a49c54d5035dc3db947cd71ec96ab5213f244c6eac956f1adc7c13523d5a",
+              "failed": false,
+              "hash": "71944fcf7d25536acc9ed233989bef2b192e4d282b818a053b1200b9efe104dd",
+              "is_deterministic": true,
+              "kind": "produce",
+              "output_value": [],
+              "persistent": false
+            },
+            {
+              "channel_hash": "39624719da7b964b90c9f6d4b0694ce0e7caab37d1d1368957106985264a078e",
+              "failed": false,
+              "hash": "69a8ada7bb50b9eb087c7b9c84c1ad56adff5ef2c8ef0bb2cab01a0665dd0e9c",
+              "is_deterministic": true,
+              "kind": "produce",
+              "output_value": [],
+              "persistent": false
+            },
+            {
+              "channel_hash": "a548c8b754b1d6fc4f9d9a8c5887c0943a754551276e8c8a35054939ce080c28",
+              "failed": false,
+              "hash": "5170bc4a6d1c5ba4e2a9cff0802fc2993d5d90bdca17bdd70906dc44c1442c39",
+              "is_deterministic": true,
+              "kind": "produce",
+              "output_value": [],
+              "persistent": false
+            }
+          ],
+          "kinds": [
+            "produce",
+            "produce",
+            "produce"
+          ]
+        },
+        "receive": {
+          "events": [
+            {
+              "channel_hashes": [
+                "25f5a49c54d5035dc3db947cd71ec96ab5213f244c6eac956f1adc7c13523d5a",
+                "39624719da7b964b90c9f6d4b0694ce0e7caab37d1d1368957106985264a078e",
+                "a548c8b754b1d6fc4f9d9a8c5887c0943a754551276e8c8a35054939ce080c28"
+              ],
+              "hash": "dcc39eb0790690354507bf233822d501f2f98a72848bcff80a6d0fb227521916",
+              "kind": "consume",
+              "persistent": false
+            },
+            {
+              "consume": {
+                "channel_hashes": [
+                  "25f5a49c54d5035dc3db947cd71ec96ab5213f244c6eac956f1adc7c13523d5a",
+                  "39624719da7b964b90c9f6d4b0694ce0e7caab37d1d1368957106985264a078e",
+                  "a548c8b754b1d6fc4f9d9a8c5887c0943a754551276e8c8a35054939ce080c28"
+                ],
+                "hash": "dcc39eb0790690354507bf233822d501f2f98a72848bcff80a6d0fb227521916",
+                "kind": "consume",
+                "persistent": false
+              },
+              "kind": "comm",
+              "peeks": [],
+              "produces": [
+                {
+                  "channel_hash": "25f5a49c54d5035dc3db947cd71ec96ab5213f244c6eac956f1adc7c13523d5a",
+                  "failed": false,
+                  "hash": "71944fcf7d25536acc9ed233989bef2b192e4d282b818a053b1200b9efe104dd",
+                  "is_deterministic": true,
+                  "kind": "produce",
+                  "output_value": [],
+                  "persistent": false
+                },
+                {
+                  "channel_hash": "39624719da7b964b90c9f6d4b0694ce0e7caab37d1d1368957106985264a078e",
+                  "failed": false,
+                  "hash": "69a8ada7bb50b9eb087c7b9c84c1ad56adff5ef2c8ef0bb2cab01a0665dd0e9c",
+                  "is_deterministic": true,
+                  "kind": "produce",
+                  "output_value": [],
+                  "persistent": false
+                },
+                {
+                  "channel_hash": "a548c8b754b1d6fc4f9d9a8c5887c0943a754551276e8c8a35054939ce080c28",
+                  "failed": false,
+                  "hash": "5170bc4a6d1c5ba4e2a9cff0802fc2993d5d90bdca17bdd70906dc44c1442c39",
+                  "is_deterministic": true,
+                  "kind": "produce",
+                  "output_value": [],
+                  "persistent": false
+                }
+              ],
+              "times_repeated": [
+                [
+                  "5170bc4a6d1c5ba4e2a9cff0802fc2993d5d90bdca17bdd70906dc44c1442c39",
+                  0
+                ],
+                [
+                  "69a8ada7bb50b9eb087c7b9c84c1ad56adff5ef2c8ef0bb2cab01a0665dd0e9c",
+                  0
+                ],
+                [
+                  "71944fcf7d25536acc9ed233989bef2b192e4d282b818a053b1200b9efe104dd",
+                  0
+                ]
+              ]
+            },
+            {
+              "channel_hash": "c5ef75d9236f7952ae8bbbd6ce6d6f7f34dde1d2ae0fa0dfb70dc0372d62104a",
+              "failed": false,
+              "hash": "6985d63642a61968d119ae0d8e804ed5d27828797f1ef2fdb67024a3a443a51e",
+              "is_deterministic": true,
+              "kind": "produce",
+              "output_value": [],
+              "persistent": false
+            }
+          ],
+          "kinds": [
+            "consume",
+            "comm",
+            "produce"
+          ]
+        }
+      }
+    },
+    "produce_triggered": {
+      "bind_order": [
+        "b32a4f99935e04a19f851c69f661de4ed1279e6bf2e743bdcb9a175bccf302f5",
+        "bb47af0421b320db251adce15b48c0cb5dfbcb21077a2d8f0ec50ec818ee373b",
+        "5d4e457c1451733541b26d62ba0a30fac0c8f487ab8cf13386aa26192ffea2dd"
+      ],
+      "channels": {
+        "5d4e457c1451733541b26d62ba0a30fac0c8f487ab8cf13386aa26192ffea2dd": "rrs-r1-produce-c",
+        "b32a4f99935e04a19f851c69f661de4ed1279e6bf2e743bdcb9a175bccf302f5": "rrs-r1-produce-a",
+        "bb47af0421b320db251adce15b48c0cb5dfbcb21077a2d8f0ec50ec818ee373b": "rrs-r1-produce-b",
+        "d32dea9b6c0b51f96c1359abe87eb6247350cb9f54a1eb58a5f3f657965f6b5a": "rrs-r1-produce-out"
+      },
+      "comm": {
+        "consume": {
+          "channel_hashes": [
+            "5d4e457c1451733541b26d62ba0a30fac0c8f487ab8cf13386aa26192ffea2dd",
+            "b32a4f99935e04a19f851c69f661de4ed1279e6bf2e743bdcb9a175bccf302f5",
+            "bb47af0421b320db251adce15b48c0cb5dfbcb21077a2d8f0ec50ec818ee373b"
+          ],
+          "hash": "ab57e5e9496f2774a22f2ac3a1f97c3d1260729e785c5eb0eb25f55ce3adec1a",
+          "kind": "consume",
+          "persistent": false
+        },
+        "kind": "comm",
+        "peeks": [],
+        "produces": [
+          {
+            "channel_hash": "5d4e457c1451733541b26d62ba0a30fac0c8f487ab8cf13386aa26192ffea2dd",
+            "failed": false,
+            "hash": "50252291f47d351e07121a034ab7d2256e421a9a0a8828218cdf01dffd714ecf",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hash": "b32a4f99935e04a19f851c69f661de4ed1279e6bf2e743bdcb9a175bccf302f5",
+            "failed": false,
+            "hash": "5f6e089cebffb463d645c0a3e9cf8372cee4d30a785b1714ce4b3ddd7c7398f2",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hash": "bb47af0421b320db251adce15b48c0cb5dfbcb21077a2d8f0ec50ec818ee373b",
+            "failed": false,
+            "hash": "afa014c8792ba74d1b0fa917b9fd6c4eae685ad7de5cc3821a7d0cab473e799c",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          }
+        ],
+        "times_repeated": [
+          [
+            "50252291f47d351e07121a034ab7d2256e421a9a0a8828218cdf01dffd714ecf",
+            1
+          ],
+          [
+            "5f6e089cebffb463d645c0a3e9cf8372cee4d30a785b1714ce4b3ddd7c7398f2",
+            0
+          ],
+          [
+            "afa014c8792ba74d1b0fa917b9fd6c4eae685ad7de5cc3821a7d0cab473e799c",
+            0
+          ]
+        ]
+      },
+      "comm_equals_comm_new_canonical_sort": true,
+      "comm_produce_order": [
+        "5d4e457c1451733541b26d62ba0a30fac0c8f487ab8cf13386aa26192ffea2dd",
+        "b32a4f99935e04a19f851c69f661de4ed1279e6bf2e743bdcb9a175bccf302f5",
+        "bb47af0421b320db251adce15b48c0cb5dfbcb21077a2d8f0ec50ec818ee373b"
+      ],
+      "evaluation_order": [
+        "bb47af0421b320db251adce15b48c0cb5dfbcb21077a2d8f0ec50ec818ee373b",
+        "b32a4f99935e04a19f851c69f661de4ed1279e6bf2e743bdcb9a175bccf302f5",
+        "5d4e457c1451733541b26d62ba0a30fac0c8f487ab8cf13386aa26192ffea2dd"
+      ],
+      "logs": {
+        "receive": {
+          "events": [
+            {
+              "channel_hashes": [
+                "5d4e457c1451733541b26d62ba0a30fac0c8f487ab8cf13386aa26192ffea2dd",
+                "b32a4f99935e04a19f851c69f661de4ed1279e6bf2e743bdcb9a175bccf302f5",
+                "bb47af0421b320db251adce15b48c0cb5dfbcb21077a2d8f0ec50ec818ee373b"
+              ],
+              "hash": "ab57e5e9496f2774a22f2ac3a1f97c3d1260729e785c5eb0eb25f55ce3adec1a",
+              "kind": "consume",
+              "persistent": false
+            }
+          ],
+          "kinds": [
+            "consume"
+          ]
+        },
+        "sends": [
+          {
+            "events": [
+              {
+                "channel_hash": "bb47af0421b320db251adce15b48c0cb5dfbcb21077a2d8f0ec50ec818ee373b",
+                "failed": false,
+                "hash": "afa014c8792ba74d1b0fa917b9fd6c4eae685ad7de5cc3821a7d0cab473e799c",
+                "is_deterministic": true,
+                "kind": "produce",
+                "output_value": [],
+                "persistent": false
+              }
+            ],
+            "kinds": [
+              "produce"
+            ],
+            "source": "@\"rrs-r1-produce-b\"!(2)"
+          },
+          {
+            "events": [
+              {
+                "channel_hash": "b32a4f99935e04a19f851c69f661de4ed1279e6bf2e743bdcb9a175bccf302f5",
+                "failed": false,
+                "hash": "5f6e089cebffb463d645c0a3e9cf8372cee4d30a785b1714ce4b3ddd7c7398f2",
+                "is_deterministic": true,
+                "kind": "produce",
+                "output_value": [],
+                "persistent": false
+              }
+            ],
+            "kinds": [
+              "produce"
+            ],
+            "source": "@\"rrs-r1-produce-a\"!(1)"
+          },
+          {
+            "events": [
+              {
+                "channel_hash": "5d4e457c1451733541b26d62ba0a30fac0c8f487ab8cf13386aa26192ffea2dd",
+                "failed": false,
+                "hash": "50252291f47d351e07121a034ab7d2256e421a9a0a8828218cdf01dffd714ecf",
+                "is_deterministic": true,
+                "kind": "produce",
+                "output_value": [],
+                "persistent": false
+              },
+              {
+                "consume": {
+                  "channel_hashes": [
+                    "5d4e457c1451733541b26d62ba0a30fac0c8f487ab8cf13386aa26192ffea2dd",
+                    "b32a4f99935e04a19f851c69f661de4ed1279e6bf2e743bdcb9a175bccf302f5",
+                    "bb47af0421b320db251adce15b48c0cb5dfbcb21077a2d8f0ec50ec818ee373b"
+                  ],
+                  "hash": "ab57e5e9496f2774a22f2ac3a1f97c3d1260729e785c5eb0eb25f55ce3adec1a",
+                  "kind": "consume",
+                  "persistent": false
+                },
+                "kind": "comm",
+                "peeks": [],
+                "produces": [
+                  {
+                    "channel_hash": "5d4e457c1451733541b26d62ba0a30fac0c8f487ab8cf13386aa26192ffea2dd",
+                    "failed": false,
+                    "hash": "50252291f47d351e07121a034ab7d2256e421a9a0a8828218cdf01dffd714ecf",
+                    "is_deterministic": true,
+                    "kind": "produce",
+                    "output_value": [],
+                    "persistent": false
+                  },
+                  {
+                    "channel_hash": "b32a4f99935e04a19f851c69f661de4ed1279e6bf2e743bdcb9a175bccf302f5",
+                    "failed": false,
+                    "hash": "5f6e089cebffb463d645c0a3e9cf8372cee4d30a785b1714ce4b3ddd7c7398f2",
+                    "is_deterministic": true,
+                    "kind": "produce",
+                    "output_value": [],
+                    "persistent": false
+                  },
+                  {
+                    "channel_hash": "bb47af0421b320db251adce15b48c0cb5dfbcb21077a2d8f0ec50ec818ee373b",
+                    "failed": false,
+                    "hash": "afa014c8792ba74d1b0fa917b9fd6c4eae685ad7de5cc3821a7d0cab473e799c",
+                    "is_deterministic": true,
+                    "kind": "produce",
+                    "output_value": [],
+                    "persistent": false
+                  }
+                ],
+                "times_repeated": [
+                  [
+                    "50252291f47d351e07121a034ab7d2256e421a9a0a8828218cdf01dffd714ecf",
+                    1
+                  ],
+                  [
+                    "5f6e089cebffb463d645c0a3e9cf8372cee4d30a785b1714ce4b3ddd7c7398f2",
+                    0
+                  ],
+                  [
+                    "afa014c8792ba74d1b0fa917b9fd6c4eae685ad7de5cc3821a7d0cab473e799c",
+                    0
+                  ]
+                ]
+              },
+              {
+                "channel_hash": "d32dea9b6c0b51f96c1359abe87eb6247350cb9f54a1eb58a5f3f657965f6b5a",
+                "failed": false,
+                "hash": "af928179557578c386969562495984c73970b69bc469519dfd5a3b35f546bab6",
+                "is_deterministic": true,
+                "kind": "produce",
+                "output_value": [],
+                "persistent": false
+              }
+            ],
+            "kinds": [
+              "produce",
+              "comm",
+              "produce"
+            ],
+            "source": "@\"rrs-r1-produce-c\"!(3)"
+          }
+        ]
+      }
+    }
+  },
+  "r2_peek_removes_and_reproduces": {
+    "continuation_first": {
+      "channels": {
+        "5933ba06cccb71e6cc99ab972c96fa702d29dab5a19bfd16c04cd6ef6654604b": "rrs-r2-continuation-first-seen",
+        "62b396eb46ed464630a9213d6a7623c86c820aedd7de8f58b7b37f1a040a02bb": "rrs-r2-continuation-first"
+      },
+      "outcome": {
+        "comm_peeks": [
+          0
+        ],
+        "remaining_data_count": 1,
+        "remaining_datum": {
+          "pars": [
+            "42"
+          ],
+          "persist": false,
+          "source": {
+            "channel_hash": "62b396eb46ed464630a9213d6a7623c86c820aedd7de8f58b7b37f1a040a02bb",
+            "failed": false,
+            "hash": "f96900540ea0dab88ba0ece5cc42992ad3770292510a239ccbaffccc551e95d4",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          }
+        },
+        "reproduce": {
+          "channel_hash": "62b396eb46ed464630a9213d6a7623c86c820aedd7de8f58b7b37f1a040a02bb",
+          "failed": false,
+          "hash": "f96900540ea0dab88ba0ece5cc42992ad3770292510a239ccbaffccc551e95d4",
+          "is_deterministic": true,
+          "kind": "produce",
+          "output_value": [],
+          "persistent": false
+        },
+        "reproduce_hash_equals_original": true
+      },
+      "peek": {
+        "events": [
+          {
+            "channel_hashes": [
+              "62b396eb46ed464630a9213d6a7623c86c820aedd7de8f58b7b37f1a040a02bb"
+            ],
+            "hash": "ae664f783d3934e539a0ab4f34b7b62a6ac2040f9e54d953da83bac2adcbb492",
+            "kind": "consume",
+            "persistent": false
+          }
+        ],
+        "kinds": [
+          "consume"
+        ]
+      },
+      "seen_data_count": 1,
+      "send": {
+        "events": [
+          {
+            "channel_hash": "5933ba06cccb71e6cc99ab972c96fa702d29dab5a19bfd16c04cd6ef6654604b",
+            "failed": false,
+            "hash": "cd969061e874cd121122b8e2c07c5b7f109f184156d44c01325d0dd9eae0dc79",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hash": "62b396eb46ed464630a9213d6a7623c86c820aedd7de8f58b7b37f1a040a02bb",
+            "failed": false,
+            "hash": "f96900540ea0dab88ba0ece5cc42992ad3770292510a239ccbaffccc551e95d4",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hash": "62b396eb46ed464630a9213d6a7623c86c820aedd7de8f58b7b37f1a040a02bb",
+            "failed": false,
+            "hash": "f96900540ea0dab88ba0ece5cc42992ad3770292510a239ccbaffccc551e95d4",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "consume": {
+              "channel_hashes": [
+                "62b396eb46ed464630a9213d6a7623c86c820aedd7de8f58b7b37f1a040a02bb"
+              ],
+              "hash": "ae664f783d3934e539a0ab4f34b7b62a6ac2040f9e54d953da83bac2adcbb492",
+              "kind": "consume",
+              "persistent": false
+            },
+            "kind": "comm",
+            "peeks": [
+              0
+            ],
+            "produces": [
+              {
+                "channel_hash": "62b396eb46ed464630a9213d6a7623c86c820aedd7de8f58b7b37f1a040a02bb",
+                "failed": false,
+                "hash": "f96900540ea0dab88ba0ece5cc42992ad3770292510a239ccbaffccc551e95d4",
+                "is_deterministic": true,
+                "kind": "produce",
+                "output_value": [],
+                "persistent": false
+              }
+            ],
+            "times_repeated": [
+              [
+                "f96900540ea0dab88ba0ece5cc42992ad3770292510a239ccbaffccc551e95d4",
+                1
+              ]
+            ]
+          }
+        ],
+        "kinds": [
+          "comm",
+          "produce",
+          "produce",
+          "produce"
+        ]
+      },
+      "waiting_peeks": [
+        0
+      ],
+      "waiting_persist": false
+    },
+    "data_first": {
+      "channels": {
+        "0821b6ec86dc5beba43fe0a251a99a53a08dc77c84cefa1c2730a492d6f01ded": "rrs-r2-data-first",
+        "bb0f00da9879e51ed4611edebf825f21973f0257d5e3bbc3037d3dd16999a261": "rrs-r2-data-first-seen"
+      },
+      "outcome": {
+        "comm_peeks": [
+          0
+        ],
+        "remaining_data_count": 1,
+        "remaining_datum": {
+          "pars": [
+            "42"
+          ],
+          "persist": false,
+          "source": {
+            "channel_hash": "0821b6ec86dc5beba43fe0a251a99a53a08dc77c84cefa1c2730a492d6f01ded",
+            "failed": false,
+            "hash": "ffcda921e45d08c0611fd38a11c76ef4095cf6910435c271290678b9e355837d",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          }
+        },
+        "reproduce": {
+          "channel_hash": "0821b6ec86dc5beba43fe0a251a99a53a08dc77c84cefa1c2730a492d6f01ded",
+          "failed": false,
+          "hash": "ffcda921e45d08c0611fd38a11c76ef4095cf6910435c271290678b9e355837d",
+          "is_deterministic": true,
+          "kind": "produce",
+          "output_value": [],
+          "persistent": false
+        },
+        "reproduce_hash_equals_original": true
+      },
+      "peek": {
+        "events": [
+          {
+            "channel_hash": "0821b6ec86dc5beba43fe0a251a99a53a08dc77c84cefa1c2730a492d6f01ded",
+            "failed": false,
+            "hash": "ffcda921e45d08c0611fd38a11c76ef4095cf6910435c271290678b9e355837d",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hash": "bb0f00da9879e51ed4611edebf825f21973f0257d5e3bbc3037d3dd16999a261",
+            "failed": false,
+            "hash": "4756f7ad67844fc0677a9853e22ffb82488670935f383676d0b958df1b4b6a3b",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hashes": [
+              "0821b6ec86dc5beba43fe0a251a99a53a08dc77c84cefa1c2730a492d6f01ded"
+            ],
+            "hash": "5b1a62497f176ea04715ca6d7fbf3f5fc471e9a8bd6e8d638a2c1bed77eb36ae",
+            "kind": "consume",
+            "persistent": false
+          },
+          {
+            "consume": {
+              "channel_hashes": [
+                "0821b6ec86dc5beba43fe0a251a99a53a08dc77c84cefa1c2730a492d6f01ded"
+              ],
+              "hash": "5b1a62497f176ea04715ca6d7fbf3f5fc471e9a8bd6e8d638a2c1bed77eb36ae",
+              "kind": "consume",
+              "persistent": false
+            },
+            "kind": "comm",
+            "peeks": [
+              0
+            ],
+            "produces": [
+              {
+                "channel_hash": "0821b6ec86dc5beba43fe0a251a99a53a08dc77c84cefa1c2730a492d6f01ded",
+                "failed": false,
+                "hash": "ffcda921e45d08c0611fd38a11c76ef4095cf6910435c271290678b9e355837d",
+                "is_deterministic": true,
+                "kind": "produce",
+                "output_value": [],
+                "persistent": false
+              }
+            ],
+            "times_repeated": [
+              [
+                "ffcda921e45d08c0611fd38a11c76ef4095cf6910435c271290678b9e355837d",
+                0
+              ]
+            ]
+          }
+        ],
+        "kinds": [
+          "comm",
+          "consume",
+          "produce",
+          "produce"
+        ]
+      },
+      "seen_data_count": 1,
+      "send": {
+        "events": [
+          {
+            "channel_hash": "0821b6ec86dc5beba43fe0a251a99a53a08dc77c84cefa1c2730a492d6f01ded",
+            "failed": false,
+            "hash": "ffcda921e45d08c0611fd38a11c76ef4095cf6910435c271290678b9e355837d",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          }
+        ],
+        "kinds": [
+          "produce"
+        ]
+      }
+    }
+  },
+  "r3_aliased_join_never_matches": {
+    "aliased": {
+      "assignment_exists": true,
+      "channels": {
+        "0f03191f75fbc94a82b5aab2fcdc8dde0f6b3082d8b9e8db06e5f31bd40f9136": "rrs-r3-aliased-names",
+        "78dd8393e5d80b66dc6f6d626577ebb8f019fd60edbcba9a3dac967c193eac1d": "rrs-r3-aliased",
+        "b49496d972a08617fe2a63c1ff042bc629aaebe0e38976de4ed25e4dd4a582bc": "rrs-r3-aliased-out"
+      },
+      "comm_count": 0,
+      "data": {
+        "events": [
+          {
+            "channel_hash": "78dd8393e5d80b66dc6f6d626577ebb8f019fd60edbcba9a3dac967c193eac1d",
+            "failed": false,
+            "hash": "30910415c622463a4c51d7d41e1cac823b5afcdf54af9ed127ce1385dd7f3f9d",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hash": "78dd8393e5d80b66dc6f6d626577ebb8f019fd60edbcba9a3dac967c193eac1d",
+            "failed": false,
+            "hash": "b031fae4e0381056b19629e81f4e105d7ceb8c63c3b5dfc297910ee66278b681",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          }
+        ],
+        "kinds": [
+          "produce",
+          "produce"
+        ]
+      },
+      "deterministic_data_order": [
+        [
+          "[1, 8]"
+        ],
+        [
+          "[1, 6]"
+        ]
+      ],
+      "join_consume_count": 0,
+      "match_matrix": [
+        [
+          true,
+          true
+        ],
+        [
+          false,
+          true
+        ]
+      ],
+      "normalized_bind_patterns": [
+        [
+          "[1, free0]"
+        ],
+        [
+          "[free0, 6]"
+        ]
+      ],
+      "output_data_count": 0,
+      "receive": {
+        "events": [
+          {
+            "channel_hash": "0f03191f75fbc94a82b5aab2fcdc8dde0f6b3082d8b9e8db06e5f31bd40f9136",
+            "failed": false,
+            "hash": "8990b8d7626c4fdcaea6a2e76aa7045708d7e983e2d7222738e635c255ca2321",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hashes": [
+              "0f03191f75fbc94a82b5aab2fcdc8dde0f6b3082d8b9e8db06e5f31bd40f9136"
+            ],
+            "hash": "bf0b53afe39b39c9b1256381cc1d7f7536628add07013d4b218b98a266739a76",
+            "kind": "consume",
+            "persistent": false
+          },
+          {
+            "consume": {
+              "channel_hashes": [
+                "0f03191f75fbc94a82b5aab2fcdc8dde0f6b3082d8b9e8db06e5f31bd40f9136"
+              ],
+              "hash": "bf0b53afe39b39c9b1256381cc1d7f7536628add07013d4b218b98a266739a76",
+              "kind": "consume",
+              "persistent": false
+            },
+            "kind": "comm",
+            "peeks": [],
+            "produces": [
+              {
+                "channel_hash": "0f03191f75fbc94a82b5aab2fcdc8dde0f6b3082d8b9e8db06e5f31bd40f9136",
+                "failed": false,
+                "hash": "8990b8d7626c4fdcaea6a2e76aa7045708d7e983e2d7222738e635c255ca2321",
+                "is_deterministic": true,
+                "kind": "produce",
+                "output_value": [],
+                "persistent": false
+              }
+            ],
+            "times_repeated": [
+              [
+                "8990b8d7626c4fdcaea6a2e76aa7045708d7e983e2d7222738e635c255ca2321",
+                1
+              ]
+            ]
+          }
+        ],
+        "kinds": [
+          "comm",
+          "consume",
+          "produce"
+        ]
+      },
+      "remaining_data_count": 2,
+      "waiting_continuation_count": 0
+    },
+    "control": {
+      "assignment_exists": true,
+      "channels": {
+        "0dd7f260530cab87dfa81e2b3ca8a7dbca14c39cedd80d1a20130a3833c707b5": "rrs-r3-control-names",
+        "4d09a36ee78f4efeafff6290b3a2ce35dd8653d1a74238bad2f781bddf66efee": "rrs-r3-control-left",
+        "a862324f6197155e5f5a63fa10e2e1c13091b06359a066404288f90968880fee": "rrs-r3-control-out",
+        "cd09dc6046ec2e4b7f5299da30712c2ce98987e8640f270628cf05258d4d72e7": "rrs-r3-control-right"
+      },
+      "comm_count": 1,
+      "data": {
+        "events": [
+          {
+            "channel_hash": "4d09a36ee78f4efeafff6290b3a2ce35dd8653d1a74238bad2f781bddf66efee",
+            "failed": false,
+            "hash": "1dea96ecfc5dc73faf61d5b2129c390510e27fa66aafd05ca0f6e33870304ac9",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hash": "cd09dc6046ec2e4b7f5299da30712c2ce98987e8640f270628cf05258d4d72e7",
+            "failed": false,
+            "hash": "a5424b292a6f1c2bcfbc4697ed3067722a27fc0f6bef386769131222bff67cee",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          }
+        ],
+        "kinds": [
+          "produce",
+          "produce"
+        ]
+      },
+      "deterministic_data_order": [
+        [
+          "[7, 6]"
+        ],
+        [
+          "[1, 9]"
+        ]
+      ],
+      "join_consume_count": 1,
+      "match_matrix": [
+        [
+          false,
+          true
+        ],
+        [
+          true,
+          false
+        ]
+      ],
+      "normalized_bind_patterns": [
+        [
+          "[1, free0]"
+        ],
+        [
+          "[free0, 6]"
+        ]
+      ],
+      "output_data_count": 1,
+      "receive": {
+        "events": [
+          {
+            "channel_hash": "0dd7f260530cab87dfa81e2b3ca8a7dbca14c39cedd80d1a20130a3833c707b5",
+            "failed": false,
+            "hash": "e6c4cc5c5f450698fe264de7076d7f59397815377baba5381cc55a0f45a2ad4f",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hash": "a862324f6197155e5f5a63fa10e2e1c13091b06359a066404288f90968880fee",
+            "failed": false,
+            "hash": "bf99e046f05b64edf3634751fba61717927b9546e94d5f28560584a984fb60ba",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hashes": [
+              "0dd7f260530cab87dfa81e2b3ca8a7dbca14c39cedd80d1a20130a3833c707b5"
+            ],
+            "hash": "4c529561d0068b92e6bbd659e97a635cdfc9a6c9711e71363ac3bde95270fed9",
+            "kind": "consume",
+            "persistent": false
+          },
+          {
+            "channel_hashes": [
+              "4d09a36ee78f4efeafff6290b3a2ce35dd8653d1a74238bad2f781bddf66efee",
+              "cd09dc6046ec2e4b7f5299da30712c2ce98987e8640f270628cf05258d4d72e7"
+            ],
+            "hash": "6af8819bd736e425a52ef54818f9d1e6f7ddef22885c4d649dae8c23cc970c38",
+            "kind": "consume",
+            "persistent": false
+          },
+          {
+            "consume": {
+              "channel_hashes": [
+                "0dd7f260530cab87dfa81e2b3ca8a7dbca14c39cedd80d1a20130a3833c707b5"
+              ],
+              "hash": "4c529561d0068b92e6bbd659e97a635cdfc9a6c9711e71363ac3bde95270fed9",
+              "kind": "consume",
+              "persistent": false
+            },
+            "kind": "comm",
+            "peeks": [],
+            "produces": [
+              {
+                "channel_hash": "0dd7f260530cab87dfa81e2b3ca8a7dbca14c39cedd80d1a20130a3833c707b5",
+                "failed": false,
+                "hash": "e6c4cc5c5f450698fe264de7076d7f59397815377baba5381cc55a0f45a2ad4f",
+                "is_deterministic": true,
+                "kind": "produce",
+                "output_value": [],
+                "persistent": false
+              }
+            ],
+            "times_repeated": [
+              [
+                "e6c4cc5c5f450698fe264de7076d7f59397815377baba5381cc55a0f45a2ad4f",
+                1
+              ]
+            ]
+          },
+          {
+            "consume": {
+              "channel_hashes": [
+                "4d09a36ee78f4efeafff6290b3a2ce35dd8653d1a74238bad2f781bddf66efee",
+                "cd09dc6046ec2e4b7f5299da30712c2ce98987e8640f270628cf05258d4d72e7"
+              ],
+              "hash": "6af8819bd736e425a52ef54818f9d1e6f7ddef22885c4d649dae8c23cc970c38",
+              "kind": "consume",
+              "persistent": false
+            },
+            "kind": "comm",
+            "peeks": [],
+            "produces": [
+              {
+                "channel_hash": "4d09a36ee78f4efeafff6290b3a2ce35dd8653d1a74238bad2f781bddf66efee",
+                "failed": false,
+                "hash": "1dea96ecfc5dc73faf61d5b2129c390510e27fa66aafd05ca0f6e33870304ac9",
+                "is_deterministic": true,
+                "kind": "produce",
+                "output_value": [],
+                "persistent": false
+              },
+              {
+                "channel_hash": "cd09dc6046ec2e4b7f5299da30712c2ce98987e8640f270628cf05258d4d72e7",
+                "failed": false,
+                "hash": "a5424b292a6f1c2bcfbc4697ed3067722a27fc0f6bef386769131222bff67cee",
+                "is_deterministic": true,
+                "kind": "produce",
+                "output_value": [],
+                "persistent": false
+              }
+            ],
+            "times_repeated": [
+              [
+                "1dea96ecfc5dc73faf61d5b2129c390510e27fa66aafd05ca0f6e33870304ac9",
+                0
+              ],
+              [
+                "a5424b292a6f1c2bcfbc4697ed3067722a27fc0f6bef386769131222bff67cee",
+                0
+              ]
+            ]
+          }
+        ],
+        "kinds": [
+          "comm",
+          "comm",
+          "consume",
+          "consume",
+          "produce",
+          "produce"
+        ]
+      },
+      "remaining_data_count": 0,
+      "waiting_continuation_count": 0
+    },
+    "syntactic_same_channel_join": {
+      "normalization": "ReceiveOnSameChannelsError { source_span: SourceSpan { start: SourcePos { line: 1, col: 67 }, end: SourcePos { line: 1, col: 70 } } }",
+      "source": "for (@[y, 6] <- @\"rrs-r3-greedy\" & @[1, x] <- @\"rrs-r3-greedy\") { Nil }"
+    }
+  },
+  "r4_leaf_bytes": {
+    "checkpoint_root": "e9182e8c9c4d591989517ed6c8bb642912d5e79a4f3f52951f007901d9afd23c",
+    "continuations": [
+      {
+        "channels": [
+          "@{\"rrs-r4-wait\"}"
+        ],
+        "key": "7412169eb6aa4c78471dff09bdc712ccb14a7210828df030b8f0046f325a96d4",
+        "leaf": [
+          "01000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001130000000101010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000100000000010000000001010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000c000000000000007272732d72342d6e65766572000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001130000000101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018020000000000004e4876fef0e9e5b675871b7050aead6f565d8cb444a5ce6c017e220957dddd65217ae1977e094ab0332285335793dc1f48e7ebd1c1764573318843eeb361a5f680000000000000000000000000000000800000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000700000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000010000000000000020000000000000009ba395d6bf4e4dd66544d95450bf6cc46c5d73b753e48aff6cf664165a95b8702000000000000000969a1def6600cba12d10c0477c1fbf35f5d058b28f36ffefce4bbfcb1bfbc90a0001000000000000000f0000000000000000"
+        ]
+      },
+      {
+        "channels": [
+          "@{\"rrs-r4-join-left\"}",
+          "@{\"rrs-r4-join-right\"}"
+        ],
+        "key": "8f2d50290fc6f6a6155b3ce84f54dc6422b397ed8f32fbc5903cf4048354e141",
+        "leaf": [
+          "0200000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000113000000010101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100010000000100000000000000000000000000000000000000000000000000000000000000010000000000000001130000000101010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000100000000010000000001010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000c000000000000007272732d72342d6e65766572000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000010000000000000001130000000101000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000001130000000101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018020000000000004e4876fef0e9e5b675871b7050aead6f565d8cb444a5ce6c017e220957dddd65217ae1977e094ab0332285335793dc1f48e7ebd1c1764573318843eeb361a5f680000000000000000000000000000000800000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000700000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000020000000000000020000000000000001d10a64d1ac92f59d193d1e1917542ffbb8c59e45e08a091f151e0d5b381096a2000000000000000aea6d011154abe09d423ec1bc103ffb6fe00d17f6b6dba4453e5597410e08ec620000000000000005b4107ccb3897326cdcaa9f8d5f0cc8bf4ea68c2b45ea9478c5880eb1b7c22ed0002000000000000000f000000000000000f0000000000000000"
+        ]
+      }
+    ],
+    "data": {
+      "channel": "@{\"rrs-r4-data\"}",
+      "key": "e923278ff06d3b5c0acc1412465cb1ea4d57893fecc9b91365583812679013a5",
+      "leaf": [
+        "01000000000000000000000000000000000000000000000000000000000000000100000000000000010100000008000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018020000000000004e4876fef0e9e5b675871b7050aead6f565d8cb444a5ce6c017e220957dddd65217ae1977e094ab0332285335793dc1f48e7ebd1c1764573318843eeb361a5f680000000000000000000000000000000800000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000700000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000012000000000000000e923278ff06d3b5c0acc1412465cb1ea4d57893fecc9b91365583812679013a5200000000000000045c4888ef665948475cff5cab5d39718ad487de6dda19aad25f22fa1b794946f01010000000000000000000400000000000000",
+        "020000000000000000000000000000000000000000000000000000000000000001000000000000000101000000070000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000001020000000500000000000000736576656e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018020000000000004e4876fef0e9e5b675871b7050aead6f565d8cb444a5ce6c017e220957dddd65217ae1977e094ab0332285335793dc1f48e7ebd1c1764573318843eeb361a5f680000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000002000000000000000e923278ff06d3b5c0acc1412465cb1ea4d57893fecc9b91365583812679013a520000000000000006bf5625542a63f2efbf1af4d6e8e98789693e4dcafb58b9f3da2e1ce5d92225700010000000000000000000d00000000000000"
+      ]
+    },
+    "data_channel_joins_leaf": [],
+    "empty_root": "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8",
+    "joins": [
+      {
+        "channel": "@{\"rrs-r4-wait\"}",
+        "key": "9ba395d6bf4e4dd66544d95450bf6cc46c5d73b753e48aff6cf664165a95b870",
+        "leaf": [
+          "0100000000000000000000000000000000000000000000000000000000000000010000000000000001020000000b000000000000007272732d72342d7761697400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      {
+        "channel": "@{\"rrs-r4-join-left\"}",
+        "key": "aea6d011154abe09d423ec1bc103ffb6fe00d17f6b6dba4453e5597410e08ec6",
+        "leaf": [
+          "02000000000000000000000000000000000000000000000000000000000000000100000000000000010200000010000000000000007272732d72342d6a6f696e2d6c656674000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010200000011000000000000007272732d72342d6a6f696e2d726967687400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      {
+        "channel": "@{\"rrs-r4-join-right\"}",
+        "key": "1d10a64d1ac92f59d193d1e1917542ffbb8c59e45e08a091f151e0d5b381096a",
+        "leaf": [
+          "02000000000000000000000000000000000000000000000000000000000000000100000000000000010200000010000000000000007272732d72342d6a6f696e2d6c656674000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010200000011000000000000007272732d72342d6a6f696e2d726967687400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      }
+    ],
+    "kinds": [
+      "consume",
+      "consume",
+      "produce",
+      "produce"
+    ],
+    "program": "@\"rrs-r4-data\"!(7, \"seven\") | @\"rrs-r4-data\"!!(8) | for (@a <- @\"rrs-r4-wait\") { @\"rrs-r4-never\"!(a) } | for (@b <- @\"rrs-r4-join-left\" & @c <- @\"rrs-r4-join-right\") { @\"rrs-r4-never\"!(b, c) }"
+  },
+  "r5_event_struct_and_proto_bytes": {
+    "comm": {
+      "bincode": "0200000000000000200000000000000043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db382000000000000000815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada120000000000000009d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb71000200000000000000200000000000000043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db3820000000000000004de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c98100010000000000000000002000000000000000815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1200000000000000029585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a010100000000000000000001000000000000000100000002000000000000002000000000000000815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1200000000000000029585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a010100000000000000000000000000200000000000000043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db3820000000000000004de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c981000100000000000000000001000000",
+      "blake2b256_bincode": "b05c66b4baeb56ac92d903d23e749ab98887e8d776f277e5d9543c222fc90382",
+      "candidate_order": [
+        "29585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a",
+        "4de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c981"
+      ],
+      "canonical_order": [
+        "4de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c981",
+        "29585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a"
+      ],
+      "fields": {
+        "consume": {
+          "channel_hashes": [
+            "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+            "815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1"
+          ],
+          "hash": "9d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb71",
+          "kind": "consume",
+          "persistent": false
+        },
+        "kind": "comm",
+        "peeks": [
+          1
+        ],
+        "produces": [
+          {
+            "channel_hash": "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+            "failed": false,
+            "hash": "4de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c981",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": false
+          },
+          {
+            "channel_hash": "815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1",
+            "failed": false,
+            "hash": "29585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a",
+            "is_deterministic": true,
+            "kind": "produce",
+            "output_value": [],
+            "persistent": true
+          }
+        ],
+        "times_repeated": [
+          [
+            "29585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a",
+            0
+          ],
+          [
+            "4de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c981",
+            1
+          ]
+        ]
+      }
+    },
+    "consume": {
+      "bincode": "0200000000000000200000000000000043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db382000000000000000815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada120000000000000009d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb7100",
+      "blake2b256_bincode": "587b67bef934fcc1ce2207ffc902f08a79fe683122357f5f074806a47ce2b1c8",
+      "fields": {
+        "channel_hashes": [
+          "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+          "815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1"
+        ],
+        "hash": "9d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb71",
+        "kind": "consume",
+        "persistent": false
+      },
+      "io_event_bincode": "010000000200000000000000200000000000000043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db382000000000000000815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada120000000000000009d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb7100"
+    },
+    "datum": {
+      "bincode": "0100000000000000000000000000000000000000000000000000000000000000010000000000000001010000000700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001802000000000000bcb644ec1d021c203fb4f0aeb4697795a4be90bd69876df832b4ee19f40ead78947b5642218e4ac0aa61e7acfa2b862f1cde74463a367379543e83c1c4dff56c8000000000000000000000000000000080000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db3820000000000000004de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c98100010000000000000000000400000000000000",
+      "fields": {
+        "a": "0a042a02100e129804bcb644ec1d021c203fb4f0aeb4697795a4be90bd69876df832b4ee19f40ead78947b5642218e4ac0aa61e7acfa2b862f1cde74463a367379543e83c1c4dff56c80000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "persist": false,
+        "size": 4,
+        "source": {
+          "channel_hash": "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+          "failed": false,
+          "hash": "4de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c981",
+          "is_deterministic": true,
+          "kind": "produce",
+          "output_value": [],
+          "persistent": false
+        }
+      }
+    },
+    "produce_linear": {
+      "bincode": "200000000000000043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db3820000000000000004de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c9810001000000000000000000",
+      "blake2b256_bincode": "76882c518176f92de6a6182a9c8bcf4b0bfbab2a4497e97aaa6a824aa4b526a4",
+      "fields": {
+        "channel_hash": "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+        "failed": false,
+        "hash": "4de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c981",
+        "is_deterministic": true,
+        "kind": "produce",
+        "output_value": [],
+        "persistent": false
+      },
+      "io_event_bincode": "00000000200000000000000043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db3820000000000000004de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c9810001000000000000000000"
+    },
+    "produce_persistent": {
+      "bincode": "2000000000000000815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1200000000000000029585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a0101000000000000000000",
+      "blake2b256_bincode": "24fea45efbef55aa651550386153884a6c63022f2bac5b5c96a40a26a7c9e825",
+      "fields": {
+        "channel_hash": "815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1",
+        "failed": false,
+        "hash": "29585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a",
+        "is_deterministic": true,
+        "kind": "produce",
+        "output_value": [],
+        "persistent": true
+      },
+      "io_event_bincode": "000000002000000000000000815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1200000000000000029585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a0101000000000000000000"
+    },
+    "proto_construction": "direct",
+    "proto_messages": {
+      "comm": {
+        "casper_event": {
+          "comm": {
+            "consume": {
+              "channels_hashes": [
+                "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+                "815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1"
+              ],
+              "hash": "9d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb71",
+              "persistent": false
+            },
+            "peeks": [
+              1
+            ],
+            "produces": [
+              {
+                "channels_hash": "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+                "failed": false,
+                "hash": "4de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c981",
+                "is_deterministic": true,
+                "output_value": [],
+                "persistent": false,
+                "times_repeated": 1
+              },
+              {
+                "channels_hash": "815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1",
+                "failed": false,
+                "hash": "29585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a",
+                "is_deterministic": true,
+                "output_value": [],
+                "persistent": true,
+                "times_repeated": 0
+              }
+            ]
+          }
+        },
+        "message": {
+          "comm": {
+            "consume": {
+              "channels_hashes": [
+                "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+                "815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1"
+              ],
+              "hash": "9d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb71",
+              "persistent": false
+            },
+            "peeks": [
+              1
+            ],
+            "produces": [
+              {
+                "channels_hash": "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+                "failed": false,
+                "hash": "4de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c981",
+                "is_deterministic": true,
+                "output_value": [],
+                "persistent": false,
+                "times_repeated": 1
+              },
+              {
+                "channels_hash": "815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1",
+                "failed": false,
+                "hash": "29585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a",
+                "is_deterministic": true,
+                "output_value": [],
+                "persistent": true,
+                "times_repeated": 0
+              }
+            ]
+          }
+        },
+        "prost": "1a80020a660a2043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db380a20815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada112209d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb7112480a2043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db3812204de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c9812001280112480a20815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1122029585b7b9a5dbfcb987bd322743fa344f030bfe1c7eb86e9318c87573a43bd7a180128011a020801"
+      },
+      "consume": {
+        "casper_event": {
+          "consume": {
+            "channels_hashes": [
+              "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+              "815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1"
+            ],
+            "hash": "9d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb71",
+            "persistent": false
+          }
+        },
+        "message": {
+          "consume": {
+            "channels_hashes": [
+              "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+              "815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1"
+            ],
+            "hash": "9d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb71",
+            "persistent": false
+          }
+        },
+        "prost": "12660a2043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db380a20815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada112209d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb71"
+      },
+      "produce": {
+        "casper_event": {
+          "produce": {
+            "channels_hash": "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+            "failed": false,
+            "hash": "4de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c981",
+            "is_deterministic": true,
+            "output_value": [],
+            "persistent": false,
+            "times_repeated": 0
+          }
+        },
+        "message": {
+          "produce": {
+            "channels_hash": "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+            "failed": false,
+            "hash": "4de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c981",
+            "is_deterministic": true,
+            "output_value": [],
+            "persistent": false,
+            "times_repeated": 0
+          }
+        },
+        "prost": "0a460a2043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db3812204de6f2cf9ab75a7def0a902a32c126e852bbd4fccb0180a84a5d7b598d15c9812801"
+      }
+    },
+    "waiting_continuation": {
+      "bincode": "02000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001130000000101010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000100000001000000000000000000000000000000000000000000000000000000000000000100000000000000010200000004000000000000006265746100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000001000000000000000000000000000000000000000000000000010000000000000001010000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001802000000000000ec5a8699f98a6017281eb71bebc7e1001ccf945f41842dbf54accd98cdfd23edae67049bae12815716a26d20d87e47798cf5f96eed067f4b00644b11c197e57980000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010000000200000000000000200000000000000043fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db382000000000000000815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada120000000000000009d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb710002000000000000000f000000000000000a0000000000000000",
+      "fields": {
+        "continuation": "0aa1040a042a021002129804ec5a8699f98a6017281eb71bebc7e1001ccf945f41842dbf54accd98cdfd23edae67049bae12815716a26d20d87e47798cf5f96eed067f4b00644b11c197e57980000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "guard_size": null,
+        "pattern_sizes": [
+          15,
+          10
+        ],
+        "patterns": [
+          "0a0b2a079a01040a02100050011801",
+          "0a082a061a0462657461"
+        ],
+        "peeks": [
+          1
+        ],
+        "persist": false,
+        "source": {
+          "channel_hashes": [
+            "43fde48be52ab5050dfef8d419ad8720bce14f19b162cd3dce2115667d69db38",
+            "815ea1e26a00951b8a73c2a1aefd984b91b65e80335b9378527fabc6fac5ada1"
+          ],
+          "hash": "9d85f432bfa092ac712b7adb652a3b7d3449296dad52cafba300fae4d5bbcb71",
+          "kind": "consume",
+          "persistent": false
+        }
+      }
+    }
+  },
+  "r6_cost_vectors": {
+    "programs": {
+      "arithmetic": {
+        "steps": [
+          {
+            "comm_count": 0,
+            "cost": 205,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "@\"rrs-r6-arithmetic\"!((7 * 6 - 2) / 4 % 3 + 10)"
+          }
+        ]
+      },
+      "join": {
+        "steps": [
+          {
+            "comm_count": 0,
+            "cost": 298,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "@\"rrs-r6-join-left\"!(1) | @\"rrs-r6-join-right\"!(2)"
+          },
+          {
+            "comm_count": 1,
+            "cost": 674,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "for (@x <- @\"rrs-r6-join-left\" & @y <- @\"rrs-r6-join-right\") { @\"rrs-r6-join-out\"!(x + y) }"
+          }
+        ]
+      },
+      "match": {
+        "steps": [
+          {
+            "comm_count": 0,
+            "cost": 345,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "match [1, 2, 3] {\n  [a, b, c] => @\"rrs-r6-match\"!(a + b + c)\n  _ => Nil\n}"
+          }
+        ]
+      },
+      "new": {
+        "steps": [
+          {
+            "comm_count": 0,
+            "cost": 599,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "new a, b in { @\"rrs-r6-new-name\"!(*a) | for (@x <- a) { b!(x) } }"
+          },
+          {
+            "comm_count": 2,
+            "cost": 589,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "for (a <- @\"rrs-r6-new-name\") { a!(1) }"
+          }
+        ]
+      },
+      "out_of_phlo": {
+        "steps": [
+          {
+            "comm_count": 0,
+            "cost": 295,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "contract @\"rrs-r6-loop\"(@n) = { @\"rrs-r6-loop\"!(n + 1) }"
+          },
+          {
+            "comm_count": 75,
+            "cost": 20000,
+            "errors": [
+              "OutOfPhlogistonsError"
+            ],
+            "phlo_limit": 20000,
+            "source": "@\"rrs-r6-loop\"!(0)"
+          }
+        ]
+      },
+      "peek": {
+        "steps": [
+          {
+            "comm_count": 0,
+            "cost": 131,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "@\"rrs-r6-peek\"!(1)"
+          },
+          {
+            "comm_count": 1,
+            "cost": 534,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "for (@x <<- @\"rrs-r6-peek\") { @\"rrs-r6-peek-out\"!(x) }"
+          }
+        ]
+      },
+      "persistent_receive": {
+        "steps": [
+          {
+            "comm_count": 0,
+            "cost": 354,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "for (@x <= @\"rrs-r6-persistent-receive\") { @\"rrs-r6-persistent-receive-out\"!(x) }"
+          },
+          {
+            "comm_count": 1,
+            "cost": 440,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "@\"rrs-r6-persistent-receive\"!(1)"
+          },
+          {
+            "comm_count": 1,
+            "cost": 440,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "@\"rrs-r6-persistent-receive\"!(2)"
+          }
+        ]
+      },
+      "persistent_send": {
+        "steps": [
+          {
+            "comm_count": 0,
+            "cost": 165,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "@\"rrs-r6-persistent-send\"!!(1)"
+          },
+          {
+            "comm_count": 1,
+            "cost": 535,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "for (@x <- @\"rrs-r6-persistent-send\") { @\"rrs-r6-persistent-send-out\"!(x) }"
+          }
+        ]
+      },
+      "receive": {
+        "steps": [
+          {
+            "comm_count": 0,
+            "cost": 174,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "for (@x <- @\"rrs-r6-receive\") { Nil }"
+          }
+        ]
+      },
+      "send": {
+        "steps": [
+          {
+            "comm_count": 0,
+            "cost": 131,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "@\"rrs-r6-send\"!(1)"
+          }
+        ]
+      },
+      "system_process": {
+        "steps": [
+          {
+            "comm_count": 1,
+            "cost": 349,
+            "errors": [],
+            "phlo_limit": 100000000,
+            "source": "new stdout(`rho:io:stdout`) in { stdout!(\"rrs-r6-system-process\") }"
+          }
+        ]
+      }
+    }
+  },
+  "r7_term_prost_and_bincode_bytes": {
+    "terms": {
+      "bundles": {
+        "bincode": "0000000000000000000000000000000001000000000000000400000001010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000d000000000000007272732d72372d62756e646c650000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010000000000000000000000000000000000000000000000000100000000000000011300000001010000000003000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010000000000000000000000000000000000000000000000000100000000000000011300000001010000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010000000000000000000000000000000000000000000000000100000000000000011300000001010000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010000000000000000000000000000000000000000000000000100000000000000011300000001010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "228f010808128a010a81010a112a0f1a0d7272732d72372d62756e646c65121b4a04000000015a130a0f2a079a01040a0208064a0400000001100112194a030000015a120a0e2a079a01040a0208044a03000001180112154a0200015a0f0a0d2a079a01040a0208024a02000112174a01015a120a0c2a079a01040a0208004a0101100118012a04010101014a0401010101",
+        "source": "new w, r, n, rw in { @\"rrs-r7-bundle\"!(bundle+ {*w}, bundle- {*r}, bundle0 {*n}, bundle {*rw}) }",
+        "stable_hash": "39f4cd6681a7afaf9a608cc8c93ddf56305a9daa5aadd2b9791d03c23b40835c"
+      },
+      "contract": {
+        "bincode": "000000000000000001000000000000000100000000000000030000000000000000000000000000000000000000000000000000000000000001000000000000000113000000010101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000113000000010101000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000113000000010101000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000101000000000000000000000000000000000000000000000000010000000000000001020000000a000000000000007272732d72372d616464000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003000000010100000000000000010000000000000000000000000000000000000000000000000100000000000000011300000001010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001090000000100000000000000000000000000000000000000000000000001000000000000000113000000010100000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000010000000000000001130000000101000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010003000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "1285010a390a0b2a079a01040a02100050010a0b2a079a01040a02100250010a0b2a079a01040a0210045001120e2a0c1a0a7272732d72372d616464200312440a3d0a0c2a079a01040a0208004a010112282a214a1f0a0e2a079a01040a0208044a03000001120d2a079a01040a0208024a0200014a030001012a030101014a0301010118012803",
+        "source": "contract @\"rrs-r7-add\"(@a, @b, ret) = { ret!(a + b) }",
+        "stable_hash": "431123d28e04f3c22d21859d762337ee1d0b9b95e1f1962a369384869015458e"
+      },
+      "if_else": {
+        "bincode": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010000000000000000000000000000000000000000000000000100000000000000010b0000000100000000000000000000000000000000000000000000000001000000000000000101000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000100000000000000010100000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010100000000000000010000000000000000000000000000000000000000000000000100000000000000010200000009000000000000007272732d72372d6966000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001010000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010100000000000000010000000000000000000000000000000000000000000000000100000000000000010200000009000000000000007272732d72372d6966000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001010000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "62440a102a0e5a0c0a042a02100212042a02100412170a150a0d2a0b1a097272732d72372d696612042a0210021a170a150a0d2a0b1a097272732d72372d696612042a021004",
+        "source": "if (1 < 2) { @\"rrs-r7-if\"!(1) } else { @\"rrs-r7-if\"!(2) }",
+        "stable_hash": "7fce107fc3838e8985c04ac859cc6d071c4034b327387025bd05417093413295"
+      },
+      "join": {
+        "bincode": "000000000000000001000000000000000200000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000113000000010101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000101000000000000000000000000000000000000000000000000010000000000000001020000000b000000000000007272732d72372d6c656674000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000010000000000000000000000000000000000000000000000000000000000000001000000000000000113000000010101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000101000000000000000000000000000000000000000000000000010000000000000001020000000c000000000000007272732d72372d726967687400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000001010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000a000000000000007272732d72372d6f75740000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000100000000000000011300000001010000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000011300000001010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "1280010a200a0b2a079a01040a0210005001120f2a0d1a0b7272732d72372d6c65667420010a210a0b2a079a01040a021000500112102a0e1a0c7272732d72372d7269676874200112370a310a0e2a0c1a0a7272732d72372d6f7574120d2a079a01040a0208024a020001120c2a079a01040a0208004a01012a0201014a0201012802",
+        "source": "for (@x <- @\"rrs-r7-left\" & @y <- @\"rrs-r7-right\") { @\"rrs-r7-out\"!(x, y) }",
+        "stable_hash": "75177939e34159f9014177a8bcce91e7d34db8c07ccb321653467959e9dd62b7"
+      },
+      "list": {
+        "bincode": "010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000b000000000000007272732d72372d6c6973740000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000011400000003000000000000000000000000000000000000000000000000000000000000000100000000000000010100000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000114000000020000000000000000000000000000000000000000000000000000000000000001000000000000000101000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000001010000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000001140000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "0a380a0f2a0d1a0b7272732d72372d6c69737412252a23a201200a042a0210020a112a0fa2010c0a042a0210040a042a0210060a052a03a20100",
+        "source": "@\"rrs-r7-list\"!([1, [2, 3], []])",
+        "stable_hash": "fc56d19c1f4bb4f76ebdc7e9aa80e12748d47141eb4286e5c139f7bcdd9063ad"
+      },
+      "map": {
+        "bincode": "010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000a000000000000007272732d72372d6d6170000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001170000000300000000000000010000000000000000000000000000000000000000000000000100000000000000010100000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000010000000000000001140000000100000000000000000000000000000000000000000000000000000000000000010000000000000001010000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000100000000000000010200000001000000000000006b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000101000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000100000000000000010200000006000000000000006e65737465640000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000010000000000000001170000000100000000000000010000000000000000000000000000000000000000000000000100000000000000010200000001000000000000007a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "0a5b0a0e2a0c1a0a7272732d72372d6d617012492a47ba01440a130a042a021004120b2a09a201060a042a0210060a0d0a052a031a016b12042a0210020a1e0a0a2a081a066e657374656412102a0eba010b0a090a052a031a017a1200",
+        "source": "@\"rrs-r7-map\"!({\"k\": 1, 2: [3], \"nested\": {\"z\": Nil}})",
+        "stable_hash": "ca515383238bea289d4c95bf3679f21b83d9cf2d8b3031b3ce4f7335a3a952a9"
+      },
+      "match_cases": {
+        "bincode": "000000000000000000000000000000000000000000000000000000000000000001000000000000000100000000000000000000000000000000000000000000000001000000000000000114000000020000000000000000000000000000000000000000000000000000000000000001000000000000000101000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000001010000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000000000001000000000000000000000000000000000000000000000000010000000000000001140000000200000000000000000000000000000000000000000000000000000000000000010000000000000001130000000101010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000010000000000000001130000000101010000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000101010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000a000000000000007272732d72372d6f757400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000109000000010000000000000000000000000000000000000000000000000100000000000000011300000001010000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000113000000010100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000100000000000000000000000000000000000000000000000001000000000000000113000000010102000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "3290010a112a0fa2010c0a042a0210020a042a021004126a0a232a1fa2011c0a0b2a079a01040a02100050010a0b2a079a01040a02100250012001500112410a3b0a0e2a0c1a0a7272732d72372d6f757412252a1f4a1d0a0d2a079a01040a0208024a020001120c2a079a01040a0208004a01014a0201012a0201014a0201011802120f0a0b2a079a01040a021a0050011200",
+        "source": "match [1, 2] {\n  [a, b] => @\"rrs-r7-out\"!(a + b)\n  _ => Nil\n}",
+        "stable_hash": "0e7ed2e611d834d268cada7fb19bf8b094bc07b959aef42bf2ad43400b746452"
+      },
+      "method_calls": {
+        "bincode": "010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000d000000000000007272732d72372d6d6574686f640000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000100000000000000011800000003000000000000006e7468010000000000000000000000000000000000000000000000000100000000000000011400000003000000000000000000000000000000000000000000000000000000000000000100000000000000010100000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000101000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000001010000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000101000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000011800000006000000000000006c656e677468010000000000000000000000000000000000000000000000000100000000000000010200000003000000000000006162630000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000118000000030000000000000067657401000000000000000000000000000000000000000000000000010000000000000001170000000100000000000000010000000000000000000000000000000000000000000000000100000000000000010200000001000000000000006100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000100000000000000010100000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001020000000100000000000000610000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000001180000000b00000000000000746f5574663842797465730100000000000000000000000000000000000000000000000001000000000000000102000000010000000000000078000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "0a9a010a112a0f1a0d7272732d72372d6d6574686f6412292a27c201240a036e746812172a15a201120a042a0210020a042a0210040a042a0210061a042a02100212162a14c201110a066c656e67746812072a051a0361626312272a25c201220a0367657412142a12ba010f0a0d0a052a031a016112042a0210021a052a031a016112192a17c201140a0b746f55746638427974657312052a031a0178",
+        "source": "@\"rrs-r7-method\"!([1, 2, 3].nth(1), \"abc\".length(), {\"a\": 1}.get(\"a\"), \"x\".toUtf8Bytes())",
+        "stable_hash": "e3a72e3bf913fdceec705d13a33f5516bd153b0be8a247be11e5af63b718af62"
+      },
+      "new_names": {
+        "bincode": "00000000000000000000000000000000010000000000000003000000010200000000000000010000000000000000000000000000000000000000000000000100000000000000011300000001010000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001130000000101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000113000000010100000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000011300000001010000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000100000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000113000000010101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000101000000000000000000000000000000000000000000000000010000000000000001130000000101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "227a080612760a210a0d2a079a01040a0208024a020001120c2a079a01040a0208004a01012a0201010a240a0e2a079a01040a0208044a03000001120d2a079a01040a0208024a0200012a0300010112260a1d0a0b2a079a01040a0210005001120c2a079a01040a0208004a01012001120028013201014a03010101",
+        "source": "new a, b, c in { a!(*b) | b!(*c) | for (@x <- c) { Nil } }",
+        "stable_hash": "fd8c8dab2d8494fd79909e1d2c7ffe261c14b764e7b4fdcf1284d06ee84dea52"
+      },
+      "new_with_uri": {
+        "bincode": "000000000000000000000000000000000100000000000000010000000101000000000000000100000000000000000000000000000000000000000000000001000000000000000113000000010100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000010200000006000000000000007272732d723700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000d0000000000000072686f3a696f3a7374646f757400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "2235080212220a1d0a0c2a079a01040a0208004a0101120a2a081a067272732d72372a01014a01011a0d72686f3a696f3a7374646f7574",
+        "source": "new stdout(`rho:io:stdout`) in { stdout!(\"rrs-r7\") }",
+        "stable_hash": "ecd604b9519171832c365c4bc0098292c19af82b3f939ce65637eb68b4f76a98"
+      },
+      "operators": {
+        "bincode": "010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000a000000000000007272732d72372d6f7073000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000100000000000000010a000000010000000000000000000000000000000000000000000000000100000000000000010900000001000000000000000000000000000000000000000000000000010000000000000001010000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000107000000010000000000000000000000000000000000000000000000000100000000000000010100000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000010000000000000001010000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000100000000000000011f000000010000000000000000000000000000000000000000000000000100000000000000010800000001000000000000000000000000000000000000000000000000010000000000000001010000000400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000101000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000101000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000112000000010000000000000000000000000000000000000000000000000100000000000000010500000001000000000000000000000000000000000000000000000000010000000000000001000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000111000000010000000000000000000000000000000000000000000000000100000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000100000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000011d000000010000000000000000000000000000000000000000000000000100000000000000010200000001000000000000006100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000100000000000000010200000001000000000000006200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010b00000001000000000000000000000000000000000000000000000000010000000000000001010000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000101000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010c00000001000000000000000000000000000000000000000000000000010000000000000001010000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000101000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010d00000001000000000000000000000000000000000000000000000000010000000000000001010000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000101000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010e00000001000000000000000000000000000000000000000000000000010000000000000001010000000400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000101000000040000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010f000000010000000000000000000000000000000000000000000000000100000000000000010100000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000010000000000000001010000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000110000000010000000000000000000000000000000000000000000000000100000000000000010100000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000010000000000000001010000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000101000000fbffffffffffffff000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "0a81020a0e2a0c1a0a7272732d72372d6f707312412a3f523d0a1c2a1a4a180a042a02100212102a0e3a0c0a042a02100412042a021006121d2a1bfa01180a102a0e420c0a042a02100812042a02100412042a02100612242a2292011f0a0a2a082a060a042a02080112112a0f8a010c0a042a02080012042a02080112132a11ea010e0a052a031a016112052a031a016212102a0e5a0c0a042a02100212042a02100412102a0e620c0a042a02100412042a02100412102a0e6a0c0a042a02100612042a02100212102a0e720c0a042a02100812042a02100812102a0e7a0c0a042a02100212042a02100212112a0f82010c0a042a02100212042a02100412042a021009",
+        "source": "@\"rrs-r7-ops\"!(1 + 2 * 3 - 4 / 2 % 3, not true or false and true, \"a\" ++ \"b\", 1 < 2, 2 <= 2, 3 > 1, 4 >= 4, 1 == 1, 1 != 2, -5)",
+        "stable_hash": "057a804757331f6076b6c09bed8771fa3307a367d2abb3e84a3bf3e7fa5af30d"
+      },
+      "persistent_and_peek_receive": {
+        "bincode": "000000000000000002000000000000000100000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000113000000010101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000101000000000000000000000000000000000000000000000000010000000000000001020000000b000000000000007272732d72372d7065656b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001010000000000000000000000000001000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001130000000101010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001010000000000000000000000000000000000000000000000000100000000000000010200000019000000000000007272732d72372d70657273697374656e742d7265636569766500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "12280a200a0b2a079a01040a0210005001120f2a0d1a0b7272732d72372d7065656b200112002001280112360a2e0a0b2a079a01040a0210005001121d2a1b1a197272732d72372d70657273697374656e742d726563656976652001120018012801",
+        "source": "for (@x <= @\"rrs-r7-persistent-receive\") { Nil } | for (@y <<- @\"rrs-r7-peek\") { Nil }",
+        "stable_hash": "1adf7b9812dbff708c2aa33abedbfe89a0d2a4c761fd6ec25472c7d048c32614"
+      },
+      "persistent_send": {
+        "bincode": "0100000000000000010000000000000000000000000000000000000000000000000100000000000000010200000011000000000000007272732d72372d70657273697374656e74000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001010000000700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "0a1f0a152a131a117272732d72372d70657273697374656e7412042a02100e1801",
+        "source": "@\"rrs-r7-persistent\"!!(7)",
+        "stable_hash": "46321e9f97400818978c4928c82bbb5a5397ad48d32d7740d729ef84efa4a87c"
+      },
+      "quote_and_eval": {
+        "bincode": "000000000000000001000000000000000100000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000113000000010101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000101000000000000000000000000000000000000000000000000010000000000000001020000000c000000000000007272732d72372d71756f7465000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000010100000000000000010000000000000000000000000000000000000000000000000100000000000000011300000001010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001010000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000001130000000101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "124c0a210a0b2a079a01040a021000500112102a0e1a0c7272732d72372d71756f7465200112250a170a0c2a079a01040a0208004a010112042a0210022a01012a079a01040a0208004a01012801",
+        "source": "for (x <- @\"rrs-r7-quote\") { *x | @{*x | Nil}!(1) }",
+        "stable_hash": "7f4508377c99a8dc3da6810a6cee09922a96980253d13565f06246c1e816b3fc"
+      },
+      "receive_with_patterns": {
+        "bincode": "00000000000000000100000000000000010000000000000002000000000000000000000000000000000000000000000000000000000000000100000000000000011400000002000000000000000000000000000000000000000000000000000000000000000100000000000000011300000001010100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000100000000000000011300000001010100000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000010000000000000001130000000101020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000101000000000000000000000000000000000000000000000000010000000000000001020000000e000000000000007272732d72372d7265636569766500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000001010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000a000000000000007272732d72372d6f7574000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001090000000100000000000000000000000000000000000000000000000001000000000000000113000000010100000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000010000000000000001130000000101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "128f010a480a232a1fa2011c0a0b2a079a01040a02100050010a0b2a079a01040a0210025001200150010a0b2a079a01040a021a00500112122a101a0e7272732d72372d72656365697665200212410a3b0a0e2a0c1a0a7272732d72372d6f757412252a1f4a1d0a0d2a079a01040a0208024a020001120c2a079a01040a0208004a01014a0201012a0201014a0201012802",
+        "source": "for (@[x, y], _ <- @\"rrs-r7-receive\") { @\"rrs-r7-out\"!(x + y) }",
+        "stable_hash": "b9d71c83159992c0a4bce3f4ba2edeaf3ff70ec4d8728a8e4aeded77cbff5352"
+      },
+      "receive_with_remainder": {
+        "bincode": "0000000000000000010000000000000001000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001130000000101010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001010000000000000000000000000000000000000000000000000100000000000000010200000010000000000000007272732d72372d72656d61696e64657200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010101000000010000000200000001010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000a000000000000007272732d72372d6f75740000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000100000000000000011300000001010000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000011300000001010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "12660a290a0b2a079a01040a021000500112142a121a107272732d72372d72656d61696e6465721a021002200212370a310a0e2a0c1a0a7272732d72372d6f7574120d2a079a01040a0208024a020001120c2a079a01040a0208004a01012a0201014a0201012802",
+        "source": "for (@first, ...@rest <- @\"rrs-r7-remainder\") { @\"rrs-r7-out\"!(first, rest) }",
+        "stable_hash": "0e7b198e1f3f252312245b035893190df21db8679b5251ebb014c9db4f79dd70"
+      },
+      "send_many_arguments": {
+        "bincode": "010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000b000000000000007272732d72372d73656e640000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005000000000000000000000000000000000000000000000000000000000000000100000000000000010100000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000102000000030000000000000074776f00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000001000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000001140000000200000000000000000000000000000000000000000000000000000000000000010000000000000001010000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010100000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000011500000002000000000000000000000000000000000000000000000000000000000000000100000000000000010100000005000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000101000000060000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "0a4c0a0f2a0d1a0b7272732d72372d73656e6412042a02100212072a051a0374776f12042a02080112112a0fa2010c0a042a0210060a042a02100812112a0faa010c0a042a02100a0a042a02100c",
+        "source": "@\"rrs-r7-send\"!(1, \"two\", true, [3, 4], (5, 6))",
+        "stable_hash": "cf5c01257c0eaae48deb8d94651e3ddf203a6d1d84c1a931ddd098a2ab7ed8eb"
+      },
+      "set": {
+        "bincode": "010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000a000000000000007272732d72372d736574000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000010000000000000001160000000300000000000000000000000000000000000000000000000000000000000000010000000000000001010000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010100000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000101000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000116000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "0a300a0e2a0c1a0a7272732d72372d73657412172a15b201120a042a0210020a042a0210040a042a02100612052a03b20100",
+        "source": "@\"rrs-r7-set\"!(Set(3, 1, 2), Set())",
+        "stable_hash": "db6f667a85d252d64bea1625e76e292e05f8741db0f90d19fd1b350bb9c8f44d"
+      },
+      "tuple": {
+        "bincode": "010000000000000001000000000000000000000000000000000000000000000000010000000000000001020000000c000000000000007272732d72372d7475706c65000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000010000000000000001150000000200000000000000000000000000000000000000000000000000000000000000010000000000000001010000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010100000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000001150000000300000000000000000000000000000000000000000000000000000000000000010000000000000001010000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000010100000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000101000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "0a3e0a102a0e1a0c7272732d72372d7475706c6512112a0faa010c0a042a0210020a042a02100412172a15aa01120a042a0210020a042a0210040a042a021006",
+        "source": "@\"rrs-r7-tuple\"!((1, 2), (1, 2, 3))",
+        "stable_hash": "121c3de35092ddc120a12f03fe9eea699a4a3c7ea296b3f4fcf2a2835105274c"
+      },
+      "tuple_process": {
+        "bincode": "000000000000000001000000000000000100000000000000020000000000000000000000000000000000000000000000000000000000000001000000000000000113000000010101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000001000000000000000113000000010101000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000101000000000000000000000000000000000000000000000000010000000000000001020000000b000000000000007272732d72372d706169720000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000100000000000000000000000000000000000000000000000001000000000000000115000000020000000000000000000000000000000000000000000000000000000000000001000000000000000113000000010100000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000113000000010100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "prost": "125d0a2d0a0b2a079a01040a02100050010a0b2a079a01040a0210025001120f2a0d1a0b7272732d72372d706169722002122a2a24aa01210a0d2a079a01040a0208024a0200010a0c2a079a01040a0208004a01011a0201014a0201012802",
+        "source": "for (@x, @y <- @\"rrs-r7-pair\") { (x, y) }",
+        "stable_hash": "02afe3847f4024da885eed1393d7730b8c8b72e8183c9aabdffc5e473e22b6b1"
+      }
+    }
+  },
+  "r8_state_dump": {
+    "continuations": [
+      {
+        "channels": [
+          "@{\"rrs-r8-join-left\"}",
+          "@{\"rrs-r8-join-right\"}"
+        ],
+        "continuations": [
+          {
+            "continuation": {
+              "body": {
+                "par": "\"rrs-r8-never\"!(x-2, x-1)"
+              },
+              "guard": null,
+              "has_seal": false
+            },
+            "patterns": [
+              {
+                "free_count": 1,
+                "patterns": [
+                  "free0"
+                ],
+                "remainder": null
+              },
+              {
+                "free_count": 1,
+                "patterns": [
+                  "free0"
+                ],
+                "remainder": null
+              }
+            ],
+            "peeks": [],
+            "persist": false
+          }
+        ]
+      },
+      {
+        "channels": [
+          "@{\"rrs-r8-join-right\"}",
+          "@{Unforgeable(0x692b57dff0b4a5b512c703e60b00743a310d85d4354ecc245db4ffecf2bbf782)}"
+        ],
+        "continuations": [
+          {
+            "continuation": {
+              "body": {
+                "par": "Nil"
+              },
+              "guard": null,
+              "has_seal": false
+            },
+            "patterns": [
+              {
+                "free_count": 1,
+                "patterns": [
+                  "free0"
+                ],
+                "remainder": null
+              },
+              {
+                "free_count": 1,
+                "patterns": [
+                  "free0"
+                ],
+                "remainder": null
+              }
+            ],
+            "peeks": [],
+            "persist": false
+          }
+        ]
+      },
+      {
+        "channels": [
+          "@{\"rrs-r8-peek-wait\"}"
+        ],
+        "continuations": [
+          {
+            "continuation": {
+              "body": {
+                "par": "Nil"
+              },
+              "guard": null,
+              "has_seal": false
+            },
+            "patterns": [
+              {
+                "free_count": 1,
+                "patterns": [
+                  "free0"
+                ],
+                "remainder": null
+              }
+            ],
+            "peeks": [
+              0
+            ],
+            "persist": false
+          }
+        ]
+      },
+      {
+        "channels": [
+          "@{\"rrs-r8-persistent-wait\"}"
+        ],
+        "continuations": [
+          {
+            "continuation": {
+              "body": {
+                "par": "Nil"
+              },
+              "guard": null,
+              "has_seal": false
+            },
+            "patterns": [
+              {
+                "free_count": 1,
+                "patterns": [
+                  "free0"
+                ],
+                "remainder": null
+              }
+            ],
+            "peeks": [],
+            "persist": true
+          }
+        ]
+      },
+      {
+        "channels": [
+          "@{\"rrs-r8-wait\"}"
+        ],
+        "continuations": [
+          {
+            "continuation": {
+              "body": {
+                "par": "\"rrs-r8-never\"!(x-1)"
+              },
+              "guard": null,
+              "has_seal": false
+            },
+            "patterns": [
+              {
+                "free_count": 1,
+                "patterns": [
+                  "free0"
+                ],
+                "remainder": null
+              }
+            ],
+            "peeks": [],
+            "persist": false
+          }
+        ]
+      }
+    ],
+    "data": [
+      {
+        "channel": "@{Unforgeable(0x692b57dff0b4a5b512c703e60b00743a310d85d4354ecc245db4ffecf2bbf782)}",
+        "data": [
+          {
+            "pars": [
+              "{\"k\" : Set(5)}"
+            ],
+            "persist": false
+          }
+        ]
+      },
+      {
+        "channel": "@{\"rrs-r8-data\"}",
+        "data": [
+          {
+            "pars": [
+              "1",
+              "\"one\""
+            ],
+            "persist": false
+          },
+          {
+            "pars": [
+              "2",
+              "\"two\""
+            ],
+            "persist": false
+          }
+        ]
+      },
+      {
+        "channel": "@{\"rrs-r8-persistent-data\"}",
+        "data": [
+          {
+            "pars": [
+              "[3, 4]"
+            ],
+            "persist": true
+          }
+        ]
+      },
+      {
+        "channel": "@{\"rrs-r8-result\"}",
+        "data": [
+          {
+            "pars": [
+              "10"
+            ],
+            "persist": false
+          }
+        ]
+      }
+    ],
+    "joins": [
+      {
+        "channel": "@{Unforgeable(0x692b57dff0b4a5b512c703e60b00743a310d85d4354ecc245db4ffecf2bbf782)}",
+        "joins": [
+          [
+            "@{\"rrs-r8-join-right\"}",
+            "@{Unforgeable(0x692b57dff0b4a5b512c703e60b00743a310d85d4354ecc245db4ffecf2bbf782)}"
+          ]
+        ]
+      },
+      {
+        "channel": "@{\"rrs-r8-join-left\"}",
+        "joins": [
+          [
+            "@{\"rrs-r8-join-left\"}",
+            "@{\"rrs-r8-join-right\"}"
+          ]
+        ]
+      },
+      {
+        "channel": "@{\"rrs-r8-join-right\"}",
+        "joins": [
+          [
+            "@{\"rrs-r8-join-left\"}",
+            "@{\"rrs-r8-join-right\"}"
+          ],
+          [
+            "@{\"rrs-r8-join-right\"}",
+            "@{Unforgeable(0x692b57dff0b4a5b512c703e60b00743a310d85d4354ecc245db4ffecf2bbf782)}"
+          ]
+        ]
+      },
+      {
+        "channel": "@{\"rrs-r8-peek-wait\"}",
+        "joins": [
+          [
+            "@{\"rrs-r8-peek-wait\"}"
+          ]
+        ]
+      },
+      {
+        "channel": "@{\"rrs-r8-persistent-wait\"}",
+        "joins": [
+          [
+            "@{\"rrs-r8-persistent-wait\"}"
+          ]
+        ]
+      },
+      {
+        "channel": "@{\"rrs-r8-wait\"}",
+        "joins": [
+          [
+            "@{\"rrs-r8-wait\"}"
+          ]
+        ]
+      }
+    ],
+    "kinds": [
+      "comm",
+      "consume",
+      "consume",
+      "consume",
+      "consume",
+      "consume",
+      "consume",
+      "produce",
+      "produce",
+      "produce",
+      "produce",
+      "produce",
+      "produce"
+    ],
+    "program": "\n@\"rrs-r8-data\"!(1, \"one\") |\n@\"rrs-r8-data\"!(2, \"two\") |\n@\"rrs-r8-persistent-data\"!!([3, 4]) |\nfor (@x <- @\"rrs-r8-wait\") { @\"rrs-r8-never\"!(x) } |\nfor (@a <- @\"rrs-r8-join-left\" & @b <- @\"rrs-r8-join-right\") { @\"rrs-r8-never\"!(a, b) } |\nfor (@y <= @\"rrs-r8-persistent-wait\") { Nil } |\nfor (@z <<- @\"rrs-r8-peek-wait\") { Nil } |\n@\"rrs-r8-consumed\"!(5) |\nfor (@w <- @\"rrs-r8-consumed\") { @\"rrs-r8-result\"!(w * 2) } |\nnew private in { private!({\"k\": Set(5)}) | for (@v <- private & @u <- @\"rrs-r8-join-right\") { Nil } }\n"
+  },
+  "r9_play_replay_equality": {
+    "play_root": "2237934d60fe357c8c3e934c66ce801922f0e76cbc6bfbcd473beb2a26714c5c",
+    "program": "\nnew loop, result, stdout(`rho:io:stdout`) in {\n  contract loop(@n, @acc) = {\n    match n {\n      0 => result!(acc)\n      _ => loop!(n - 1, acc + n)\n    }\n  } |\n  loop!(4, 0) |\n  for (@total <- result) {\n    @\"rrs-r9-total\"!(total) |\n    stdout!([\"rrs-r9\", total])\n  } |\n  @\"rrs-r9-left\"!(1) |\n  @\"rrs-r9-right\"!(2) |\n  for (@l <- @\"rrs-r9-left\" & @r <- @\"rrs-r9-right\") { @\"rrs-r9-joined\"!(l + r) } |\n  @\"rrs-r9-peek\"!(\"seen\") |\n  for (@s <<- @\"rrs-r9-peek\") { @\"rrs-r9-peeked\"!(s) } |\n  @\"rrs-r9-persistent\"!!(10) |\n  for (@p <- @\"rrs-r9-persistent\") { @\"rrs-r9-persistent-seen\"!(p) }\n}\n",
+    "replay_root_equals_play_root": true,
+    "start_root": "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8"
+  },
+  "rustc_version": "rustc 1.95.0-nightly (6efa357bf 2026-02-08)"
+}

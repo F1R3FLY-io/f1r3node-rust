@@ -1,0 +1,2020 @@
+{
+  "capture_command": "three identical runs, debug test binary, RRS_CAPTURE_QUEUE_PARITY_OUT, in the checkout",
+  "captured_at_revision": "ca/feature-reified-rspaces on 4ae48140c (origin/ca-canary), plan phase M6",
+  "name": "reified_queue_parity_v2",
+  "retired_scenarios": {
+    "legacy_budget": {
+      "capture_command": "RRS_CAPTURE_QUEUE_PARITY_OUT=$PWD/target/verification/reified-rspaces/p5/parity-capture-1 cargo test -p rholang --test reified_queue_parity",
+      "captured_at_revision": "2c2b45bf552b9fafa31f819630e241cdfb12ba68",
+      "records": [
+        {
+          "charges": [
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "consume storage",
+              72
+            ],
+            [
+              "consume storage",
+              72
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "consume storage refund",
+              -72
+            ],
+            [
+              "consume storage refund",
+              -72
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "produces storage",
+              60
+            ],
+            [
+              "produces storage",
+              60
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "produces storage",
+              249
+            ],
+            [
+              "produces storage",
+              249
+            ],
+            [
+              "produces storage",
+              249
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "produces storage refund",
+              -60
+            ],
+            [
+              "produces storage refund",
+              -60
+            ],
+            [
+              "send eval",
+              11
+            ],
+            [
+              "send eval",
+              11
+            ],
+            [
+              "send eval",
+              11
+            ],
+            [
+              "send eval",
+              14
+            ],
+            [
+              "substitution",
+              4
+            ],
+            [
+              "substitution",
+              4
+            ],
+            [
+              "substitution",
+              4
+            ],
+            [
+              "substitution",
+              72
+            ],
+            [
+              "substitution",
+              72
+            ],
+            [
+              "substitution",
+              72
+            ],
+            [
+              "var eval",
+              10
+            ],
+            [
+              "var eval",
+              10
+            ],
+            [
+              "var eval",
+              10
+            ]
+          ],
+          "cost": 2618,
+          "errors": [],
+          "events": [
+            "CONSUME b2277504178903275af96ac5d0ca2f915fbcf472e05e02f9d5dfbea9d3c3f142 on [e79f7e1456e3d5e934b94a161db841ffabc0087c17c254c9822be67c64882df6] persistent=false",
+            "COMM b2277504178903275af96ac5d0ca2f915fbcf472e05e02f9d5dfbea9d3c3f142 on [e79f7e1456e3d5e934b94a161db841ffabc0087c17c254c9822be67c64882df6] persistent=false with [b9cd8a6be0accabe1c3399f420269e80a2b213a36898d00b9854af5e31128fff on e79f7e1456e3d5e934b94a161db841ffabc0087c17c254c9822be67c64882df6 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[b9cd8a6be0accabe1c3399f420269e80a2b213a36898d00b9854af5e31128fff=0]",
+            "PRODUCE 2cd21a17ccaaa6e493ae4f8877280e5d2af9c5114cab2bd850c5d15badb2a08f on e79f7e1456e3d5e934b94a161db841ffabc0087c17c254c9822be67c64882df6 persistent=false deterministic=true failed=false output=[]",
+            "PRODUCE 4dba798075b2b3ff76bba44bde5c408060e16370434da490d0558b91a470d28c on c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413 persistent=false deterministic=true failed=false output=[]",
+            "PRODUCE 60925092b488bd12484b8ca395fc8cb5c5a359750022cb97b17858777d29378a on 485fe2787fe63db540b6684139b14f04fe4d5a94ab8edbb99d1bc5ce41a7c880 persistent=false deterministic=true failed=false output=[]",
+            "CONSUME f03baff4808039d0f09354ce769575221974afd68f02b1de57a12def5468cba5 on [e79f7e1456e3d5e934b94a161db841ffabc0087c17c254c9822be67c64882df6] persistent=false",
+            "COMM f03baff4808039d0f09354ce769575221974afd68f02b1de57a12def5468cba5 on [e79f7e1456e3d5e934b94a161db841ffabc0087c17c254c9822be67c64882df6] persistent=false with [2cd21a17ccaaa6e493ae4f8877280e5d2af9c5114cab2bd850c5d15badb2a08f on e79f7e1456e3d5e934b94a161db841ffabc0087c17c254c9822be67c64882df6 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[2cd21a17ccaaa6e493ae4f8877280e5d2af9c5114cab2bd850c5d15badb2a08f=1]",
+            "PRODUCE 05a53d6f58c199f0bf255ba16aae4b5c1b7a9e05c9e640e560f8ab97f70372fa on e79f7e1456e3d5e934b94a161db841ffabc0087c17c254c9822be67c64882df6 persistent=false deterministic=true failed=false output=[]",
+            "PRODUCE a4b8037f2b93fd4f9e6bbd88f90a601b07aabe820638537f6e522a957751b89c on 65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc persistent=false deterministic=true failed=false output=[]",
+            "PRODUCE ea7311a591e4d72acdfcc31f90a966efef5c20270db22b8d96d2295c26846627 on 9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135 persistent=false deterministic=true failed=false output=[]",
+            "CONSUME 8cc9c2fefe0115efccd9a5c1833f04a10f91138ea97d9223a5b44eec5d366434 on [65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc] persistent=false",
+            "COMM 8cc9c2fefe0115efccd9a5c1833f04a10f91138ea97d9223a5b44eec5d366434 on [65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc] persistent=false with [a4b8037f2b93fd4f9e6bbd88f90a601b07aabe820638537f6e522a957751b89c on 65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[a4b8037f2b93fd4f9e6bbd88f90a601b07aabe820638537f6e522a957751b89c=1]",
+            "PRODUCE 1bb793647830eebfa623bd5c6a4646ee77f3370aa57b4996dbe658abf273c59d on 65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc persistent=false deterministic=true failed=false output=[]",
+            "PRODUCE 134ed7320bb3a6a8aa1f22969d006eac07c66641e9d9863ae8ed47ee4ecfa315 on 9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135 persistent=false deterministic=true failed=false output=[]"
+          ],
+          "label": "rrs-parity-legacy-sends",
+          "root": "e04d9b4e6d2dbb586392f9f66354c3d62b95633f7299542aa4ba0ec95b6f0c1a",
+          "storage_charges": [
+            [
+              "consume storage",
+              72
+            ],
+            [
+              "consume storage refund",
+              -72
+            ],
+            [
+              "produces storage refund",
+              -60
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "produces storage",
+              60
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "produces storage",
+              249
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "consume storage",
+              72
+            ],
+            [
+              "consume storage refund",
+              -72
+            ],
+            [
+              "produces storage refund",
+              -60
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "produces storage",
+              60
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "produces storage",
+              249
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "produces storage",
+              249
+            ],
+            [
+              "event storage cost",
+              64
+            ]
+          ]
+        },
+        {
+          "charges": [
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "produces storage refund",
+              -249
+            ],
+            [
+              "produces storage refund",
+              -249
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "receive eval",
+              11
+            ],
+            [
+              "receive eval",
+              11
+            ],
+            [
+              "send eval",
+              14
+            ],
+            [
+              "substitution",
+              0
+            ],
+            [
+              "substitution",
+              0
+            ],
+            [
+              "substitution",
+              11
+            ],
+            [
+              "substitution",
+              11
+            ],
+            [
+              "substitution",
+              72
+            ],
+            [
+              "substitution",
+              72
+            ],
+            [
+              "var eval",
+              10
+            ],
+            [
+              "var eval",
+              10
+            ]
+          ],
+          "cost": 620,
+          "errors": [],
+          "events": [
+            "CONSUME 1364f5f8f344253f8c3ce18e8bbff5246c755a0310cf237f637e27a469b26665 on [c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413] persistent=false",
+            "COMM 1364f5f8f344253f8c3ce18e8bbff5246c755a0310cf237f637e27a469b26665 on [c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413] persistent=false with [4dba798075b2b3ff76bba44bde5c408060e16370434da490d0558b91a470d28c on c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[4dba798075b2b3ff76bba44bde5c408060e16370434da490d0558b91a470d28c=0]",
+            "PRODUCE 50b3fd3eeb56fd87cab180c07e31a7f739ed8d735e3de025dbaf518832b4c593 on c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413 persistent=false deterministic=true failed=false output=[]",
+            "CONSUME 066a8d02a6d0c4ba12599a5f9fe020be6357c0c30406acd660bc301ecb4e03ae on [485fe2787fe63db540b6684139b14f04fe4d5a94ab8edbb99d1bc5ce41a7c880] persistent=false",
+            "COMM 066a8d02a6d0c4ba12599a5f9fe020be6357c0c30406acd660bc301ecb4e03ae on [485fe2787fe63db540b6684139b14f04fe4d5a94ab8edbb99d1bc5ce41a7c880] persistent=false with [60925092b488bd12484b8ca395fc8cb5c5a359750022cb97b17858777d29378a on 485fe2787fe63db540b6684139b14f04fe4d5a94ab8edbb99d1bc5ce41a7c880 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[60925092b488bd12484b8ca395fc8cb5c5a359750022cb97b17858777d29378a=0]",
+            "CONSUME 489f35db01a157396e529d4573ad6a437889d081766d031cbd2023ffc6e5a1c6 on [65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc] persistent=false",
+            "COMM 489f35db01a157396e529d4573ad6a437889d081766d031cbd2023ffc6e5a1c6 on [65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc] persistent=false with [1bb793647830eebfa623bd5c6a4646ee77f3370aa57b4996dbe658abf273c59d on 65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[1bb793647830eebfa623bd5c6a4646ee77f3370aa57b4996dbe658abf273c59d=0]",
+            "PRODUCE 106addfb6e0489bdd334e9c3ada64ec7b135fc7e238d3cf5d9be1aedb06e7ba8 on 65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc persistent=false deterministic=true failed=false output=[]",
+            "CONSUME a350b006b951b4007869c3646d0cacb153f1921847d26c91d0ee912d5e58341b on [9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135] persistent=false",
+            "COMM a350b006b951b4007869c3646d0cacb153f1921847d26c91d0ee912d5e58341b on [9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135] persistent=false with [ea7311a591e4d72acdfcc31f90a966efef5c20270db22b8d96d2295c26846627 on 9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[ea7311a591e4d72acdfcc31f90a966efef5c20270db22b8d96d2295c26846627=0]"
+          ],
+          "label": "rrs-parity-legacy-receives",
+          "root": "fe9b823f84a3ee6de0872111f79372b9ebb1ec0b0997cef37abd1ca02be7e994",
+          "storage_charges": [
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "produces storage refund",
+              -249
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "produces storage refund",
+              -249
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ]
+          ]
+        },
+        {
+          "charges": [
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "produces storage",
+              249
+            ],
+            [
+              "produces storage refund",
+              -249
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "receive eval",
+              11
+            ],
+            [
+              "send eval",
+              14
+            ],
+            [
+              "substitution",
+              0
+            ],
+            [
+              "substitution",
+              11
+            ],
+            [
+              "substitution",
+              72
+            ],
+            [
+              "var eval",
+              10
+            ]
+          ],
+          "cost": 630,
+          "errors": [],
+          "events": [
+            "CONSUME 40b0c93f082d3d83c9bdbf727685adecf6998f70db995a182c81a9d061f9052b on [65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc] persistent=false",
+            "COMM 40b0c93f082d3d83c9bdbf727685adecf6998f70db995a182c81a9d061f9052b on [65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc] persistent=false with [106addfb6e0489bdd334e9c3ada64ec7b135fc7e238d3cf5d9be1aedb06e7ba8 on 65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[106addfb6e0489bdd334e9c3ada64ec7b135fc7e238d3cf5d9be1aedb06e7ba8=0]",
+            "PRODUCE 5323c9299cb8166d246a1e85bf293a43546b4234331c8dfe53bab7b0356508f9 on 65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc persistent=false deterministic=true failed=false output=[]",
+            "CONSUME 0b251fd7f2c9c2261ffa610e0772fd76a71d47146d47a44c393d6617c52d5adb on [9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135] persistent=false",
+            "COMM 0b251fd7f2c9c2261ffa610e0772fd76a71d47146d47a44c393d6617c52d5adb on [9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135] persistent=false with [134ed7320bb3a6a8aa1f22969d006eac07c66641e9d9863ae8ed47ee4ecfa315 on 9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135 persistent=false deterministic=true failed=false output=[]] peeks=[0] repeated=[134ed7320bb3a6a8aa1f22969d006eac07c66641e9d9863ae8ed47ee4ecfa315=0]",
+            "PRODUCE 134ed7320bb3a6a8aa1f22969d006eac07c66641e9d9863ae8ed47ee4ecfa315 on 9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135 persistent=false deterministic=true failed=false output=[]"
+          ],
+          "label": "rrs-parity-legacy-peek",
+          "root": "2897e9d85e06b51f129f73a4e1b546b019bfd8b79e26f7fb7e0b2abac9fe58b4",
+          "storage_charges": [
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "produces storage refund",
+              -249
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "produces storage",
+              249
+            ],
+            [
+              "event storage cost",
+              64
+            ]
+          ]
+        },
+        {
+          "charges": [
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "produces storage",
+              249
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "produces storage refund",
+              0
+            ],
+            [
+              "produces storage refund",
+              0
+            ],
+            [
+              "receive eval",
+              11
+            ],
+            [
+              "receive eval",
+              11
+            ],
+            [
+              "send eval",
+              11
+            ],
+            [
+              "send eval",
+              14
+            ],
+            [
+              "substitution",
+              0
+            ],
+            [
+              "substitution",
+              0
+            ],
+            [
+              "substitution",
+              4
+            ],
+            [
+              "substitution",
+              11
+            ],
+            [
+              "substitution",
+              11
+            ],
+            [
+              "substitution",
+              72
+            ],
+            [
+              "substitution",
+              72
+            ],
+            [
+              "substitution",
+              72
+            ],
+            [
+              "var eval",
+              10
+            ],
+            [
+              "var eval",
+              10
+            ],
+            [
+              "var eval",
+              10
+            ]
+          ],
+          "cost": 1784,
+          "errors": [],
+          "events": [
+            "CONSUME a8d487b9d711b9aed117e20c0a7fd1dd61e9e656e5df2aebd917ccc313d02953 on [c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413] persistent=false",
+            "COMM a8d487b9d711b9aed117e20c0a7fd1dd61e9e656e5df2aebd917ccc313d02953 on [c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413] persistent=false with [50b3fd3eeb56fd87cab180c07e31a7f739ed8d735e3de025dbaf518832b4c593 on c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[50b3fd3eeb56fd87cab180c07e31a7f739ed8d735e3de025dbaf518832b4c593=0]",
+            "PRODUCE 144802b5af889821de0d23c923f4cd3c08c82683164cf952e09715ef9480f25e on c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413 persistent=false deterministic=true failed=false output=[]",
+            "PRODUCE 640228e41dba4a60bf9055c33bdd23b0fc9e446cfca74f0e9d817b85e63b9016 on 485fe2787fe63db540b6684139b14f04fe4d5a94ab8edbb99d1bc5ce41a7c880 persistent=true deterministic=true failed=false output=[]",
+            "CONSUME 4ebf5a2b9306d3efd63456725000fff2ffea11cc151ed0b2d2d29da9afbbc415 on [c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413] persistent=false",
+            "COMM 4ebf5a2b9306d3efd63456725000fff2ffea11cc151ed0b2d2d29da9afbbc415 on [c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413] persistent=false with [144802b5af889821de0d23c923f4cd3c08c82683164cf952e09715ef9480f25e on c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[144802b5af889821de0d23c923f4cd3c08c82683164cf952e09715ef9480f25e=1]",
+            "PRODUCE 588a69ae9750ed612f64dc94ef98484d829b60403ca42b280c61aadab2b11e45 on c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413 persistent=false deterministic=true failed=false output=[]",
+            "CONSUME 517e475a310dda2de6a4c268901697300bf255830b6209e9f177bc5cba5935a9 on [485fe2787fe63db540b6684139b14f04fe4d5a94ab8edbb99d1bc5ce41a7c880] persistent=false",
+            "COMM 517e475a310dda2de6a4c268901697300bf255830b6209e9f177bc5cba5935a9 on [485fe2787fe63db540b6684139b14f04fe4d5a94ab8edbb99d1bc5ce41a7c880] persistent=false with [640228e41dba4a60bf9055c33bdd23b0fc9e446cfca74f0e9d817b85e63b9016 on 485fe2787fe63db540b6684139b14f04fe4d5a94ab8edbb99d1bc5ce41a7c880 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[640228e41dba4a60bf9055c33bdd23b0fc9e446cfca74f0e9d817b85e63b9016=0]",
+            "CONSUME ef6ea9af5cad7a6bbf55d09be4f96b3d834797ae87fcf10f53e6d48daf2dab30 on [c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413] persistent=false",
+            "COMM ef6ea9af5cad7a6bbf55d09be4f96b3d834797ae87fcf10f53e6d48daf2dab30 on [c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413] persistent=false with [588a69ae9750ed612f64dc94ef98484d829b60403ca42b280c61aadab2b11e45 on c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[588a69ae9750ed612f64dc94ef98484d829b60403ca42b280c61aadab2b11e45=1]",
+            "PRODUCE 3e7e6c570db8d5af63d0892eddfd857043a40e564fc315ca7c0b1db06c2d3f20 on c277a12ee69be67599182d2ac1e02bbf18296b136bf306bad562cb0858225413 persistent=false deterministic=true failed=false output=[]",
+            "CONSUME 94aa96b460b405555c35a72b95aa29bda4887bc4431f7c20737a8367759cadfe on [485fe2787fe63db540b6684139b14f04fe4d5a94ab8edbb99d1bc5ce41a7c880] persistent=false",
+            "COMM 94aa96b460b405555c35a72b95aa29bda4887bc4431f7c20737a8367759cadfe on [485fe2787fe63db540b6684139b14f04fe4d5a94ab8edbb99d1bc5ce41a7c880] persistent=false with [640228e41dba4a60bf9055c33bdd23b0fc9e446cfca74f0e9d817b85e63b9016 on 485fe2787fe63db540b6684139b14f04fe4d5a94ab8edbb99d1bc5ce41a7c880 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[640228e41dba4a60bf9055c33bdd23b0fc9e446cfca74f0e9d817b85e63b9016=0]"
+          ],
+          "label": "rrs-parity-legacy-persistent",
+          "root": "4c2d8d4b1d6626c93a30308c389d2dd99e3ac0ddbd5ea76de11181bc9b5c80ee",
+          "storage_charges": [
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "produces storage",
+              249
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "produces storage refund",
+              0
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "produces storage refund",
+              0
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ]
+          ]
+        },
+        {
+          "charges": [
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "produces storage refund",
+              -249
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "receive eval",
+              11
+            ],
+            [
+              "send eval",
+              14
+            ],
+            [
+              "substitution",
+              0
+            ],
+            [
+              "substitution",
+              11
+            ],
+            [
+              "substitution",
+              72
+            ],
+            [
+              "var eval",
+              10
+            ]
+          ],
+          "cost": 577,
+          "errors": [],
+          "events": [
+            "CONSUME 45cc5b789575fb4959ed886e5ef48852ca4a2cbcb3fcfc701cde0633bcee9497 on [65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc] persistent=false",
+            "COMM 45cc5b789575fb4959ed886e5ef48852ca4a2cbcb3fcfc701cde0633bcee9497 on [65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc] persistent=false with [5323c9299cb8166d246a1e85bf293a43546b4234331c8dfe53bab7b0356508f9 on 65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[5323c9299cb8166d246a1e85bf293a43546b4234331c8dfe53bab7b0356508f9=0]",
+            "PRODUCE a161af1e796a961dd53ce2e11964762c6de75be33eded1682e7bd0a5587d61cd on 65740dfb9ae7a4eff30331ee934a2224f45f9363a7eb3b950440b1c20f539cdc persistent=false deterministic=true failed=false output=[]",
+            "CONSUME fe1211a86289c498fb8bd40a54bbb872c14b17f6dc1dff079faebfe7edcaa3db on [9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135] persistent=true",
+            "COMM fe1211a86289c498fb8bd40a54bbb872c14b17f6dc1dff079faebfe7edcaa3db on [9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135] persistent=true with [134ed7320bb3a6a8aa1f22969d006eac07c66641e9d9863ae8ed47ee4ecfa315 on 9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[134ed7320bb3a6a8aa1f22969d006eac07c66641e9d9863ae8ed47ee4ecfa315=0]",
+            "CONSUME fe1211a86289c498fb8bd40a54bbb872c14b17f6dc1dff079faebfe7edcaa3db on [9c645537f788785f92c7b402dfd9d622ee25d98eac4f4c3fb06a90c4349dc135] persistent=true"
+          ],
+          "label": "rrs-parity-legacy-drain",
+          "root": "27a8291fb7ba78f88325be662f0b9338b1f71ac5dd0795cd2c18f6e18289a954",
+          "storage_charges": [
+            [
+              "consume storage",
+              251
+            ],
+            [
+              "consume storage refund",
+              -251
+            ],
+            [
+              "produces storage refund",
+              -239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "produces storage",
+              239
+            ],
+            [
+              "event storage cost",
+              64
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "consume storage refund",
+              -260
+            ],
+            [
+              "produces storage refund",
+              -249
+            ],
+            [
+              "comm event storage cost",
+              128
+            ],
+            [
+              "consume storage",
+              260
+            ],
+            [
+              "event storage cost",
+              64
+            ]
+          ]
+        }
+      ],
+      "rustc_version": "rustc 1.95.0-nightly (6efa357bf 2026-02-08)"
+    }
+  },
+  "rustc_version": "rustc 1.95.0-nightly (6efa357bf 2026-02-08)",
+  "scenarios": {
+    "capped_persistent_send": [
+      {
+        "cost": 65767,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 132,
+          "CONSUME": 198,
+          "PRODUCE": 67
+        },
+        "label": "rrs-parity-capped-park",
+        "state": {
+          "a": {
+            "counter": 66,
+            "parked": [
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false"
+            ],
+            "records": []
+          },
+          "b": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          }
+        }
+      },
+      {
+        "cost": 34541,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 70,
+          "CONSUME": 4,
+          "PRODUCE": 69
+        },
+        "label": "rrs-parity-capped-send",
+        "state": {
+          "a": {
+            "counter": 68,
+            "parked": [],
+            "records": [
+              "[2a021010] persistent=true"
+            ]
+          },
+          "b": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          }
+        }
+      }
+    ],
+    "divergent_pair": [
+      {
+        "comm_events": 46,
+        "cost": 20000,
+        "errors": [
+          "OutOfPhlogistonsError"
+        ],
+        "label": "rrs-parity-divergent",
+        "state": {
+          "a": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          },
+          "b": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          }
+        }
+      }
+    ],
+    "fifo_and_peek_restore": [
+      {
+        "cost": 1307,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 2,
+          "CONSUME": 2,
+          "PRODUCE": 3
+        },
+        "events": [
+          "CONSUME b3f0cde2629a91a53d0b1a3c20b63fe2dc325bd74d9fc502dcbe175a3413ac7c on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false",
+          "COMM b3f0cde2629a91a53d0b1a3c20b63fe2dc325bd74d9fc502dcbe175a3413ac7c on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false with [a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7 on 7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7=0]",
+          "CONSUME f709a561e34b00f0766b8b246dac12ab7124fad7fcde34c9f712987f12203a94 on [7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179] persistent=false",
+          "COMM f709a561e34b00f0766b8b246dac12ab7124fad7fcde34c9f712987f12203a94 on [7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179] persistent=false with [370f165f7b543cfcb44a6f22b098558ffadaa0287935f69b21a38b42bbd8c349 on 7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[370f165f7b543cfcb44a6f22b098558ffadaa0287935f69b21a38b42bbd8c349=0]",
+          "PRODUCE eec42246d54b432a41fc3cf4d770596def9ce259b2d8262b07e6e25af622df7e on 7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179 persistent=false deterministic=true failed=false output=[]",
+          "PRODUCE 9b09ba2d656f50134f5c88ec3c12e43b984bd4a46ab32cff427c8dc8778d0658 on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]",
+          "PRODUCE dabd11837fd82e6d5d6075c3fda643a4ca472d063b75e4cfc0b745815c4fc5f5 on e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19 persistent=false deterministic=true failed=false output=[]"
+        ],
+        "label": "rrs-parity-fifo-enqueue-5",
+        "root": "6d92cf623b481b78fb7da676b586742b65f06889d811b2384f79b3437c0f641b",
+        "state": {
+          "a": {
+            "counter": 1,
+            "parked": [],
+            "records": [
+              "[2a02100a] persistent=false"
+            ]
+          },
+          "b": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          }
+        }
+      },
+      {
+        "cost": 1020,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 2,
+          "CONSUME": 2,
+          "PRODUCE": 2
+        },
+        "events": [
+          "CONSUME f9df435a8949ba0cfd0086e42813c1dd4dc861c3958208db735042c759f39e3d on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false",
+          "COMM f9df435a8949ba0cfd0086e42813c1dd4dc861c3958208db735042c759f39e3d on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false with [a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7 on 7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7=0]",
+          "CONSUME 27ebb3e8cd4afbbd1323750b924776806747e9b87b7c0d4d69a64c92501a8245 on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false",
+          "COMM 27ebb3e8cd4afbbd1323750b924776806747e9b87b7c0d4d69a64c92501a8245 on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false with [9b09ba2d656f50134f5c88ec3c12e43b984bd4a46ab32cff427c8dc8778d0658 on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[9b09ba2d656f50134f5c88ec3c12e43b984bd4a46ab32cff427c8dc8778d0658=0]",
+          "PRODUCE 7aafab378d5d3d24a6381f006d29da1df83dfe8a8baf5a8928dfd33ec61f332f on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]",
+          "PRODUCE d5fd3ebde5168119e8f70557967ea4e34b3043487fcfcbbfbfa1fa9e6682a0ca on e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19 persistent=false deterministic=true failed=false output=[]"
+        ],
+        "label": "rrs-parity-fifo-enqueue-6",
+        "root": "e8787412a00edbe0f14c8112ba05cc42dd899e89e78dab9cc33ea087c82ada56",
+        "state": {
+          "a": {
+            "counter": 2,
+            "parked": [],
+            "records": [
+              "[2a02100a] persistent=false",
+              "[2a02100c] persistent=false"
+            ]
+          },
+          "b": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          }
+        }
+      },
+      {
+        "cost": 1040,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 3,
+          "CONSUME": 3,
+          "PRODUCE": 2
+        },
+        "events": [
+          "CONSUME 0d8525c20fabb82c3212d425b038e20b2bf61ba558ea2be6559994b378411c54 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false",
+          "COMM 0d8525c20fabb82c3212d425b038e20b2bf61ba558ea2be6559994b378411c54 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false with [a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7 on 7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7=0]",
+          "CONSUME 09e0110aab67f7b540253ac2bea1c47e7bf8884c02d44a7106b8bda590891e47 on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false",
+          "COMM 09e0110aab67f7b540253ac2bea1c47e7bf8884c02d44a7106b8bda590891e47 on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false with [7aafab378d5d3d24a6381f006d29da1df83dfe8a8baf5a8928dfd33ec61f332f on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[7aafab378d5d3d24a6381f006d29da1df83dfe8a8baf5a8928dfd33ec61f332f=0]",
+          "PRODUCE fcc986f419d33ba5df89a3a12086184f1890ded17193b841fc79a9faa549dfcb on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]",
+          "CONSUME 1d84f4dc5e1e8825a5fb5955b049910ab824e7315f036d0ef61d7f68a5f511ba on [e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19] persistent=false",
+          "COMM 1d84f4dc5e1e8825a5fb5955b049910ab824e7315f036d0ef61d7f68a5f511ba on [e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19] persistent=false with [dabd11837fd82e6d5d6075c3fda643a4ca472d063b75e4cfc0b745815c4fc5f5 on e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19 persistent=false deterministic=true failed=false output=[]] peeks=[0] repeated=[dabd11837fd82e6d5d6075c3fda643a4ca472d063b75e4cfc0b745815c4fc5f5=0]",
+          "PRODUCE dabd11837fd82e6d5d6075c3fda643a4ca472d063b75e4cfc0b745815c4fc5f5 on e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19 persistent=false deterministic=true failed=false output=[]"
+        ],
+        "label": "rrs-parity-fifo-peek-1",
+        "root": "ea6daed2ef2ec0fe6b1b866b128e259d1a922a421ad0bcc9ae9d1103b2321013",
+        "state": {
+          "a": {
+            "counter": 3,
+            "parked": [],
+            "records": [
+              "[2a02100a] persistent=false",
+              "[2a02100c] persistent=false"
+            ]
+          },
+          "b": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          }
+        }
+      },
+      {
+        "cost": 1040,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 3,
+          "CONSUME": 3,
+          "PRODUCE": 2
+        },
+        "events": [
+          "CONSUME 2b10f40af904554355f53cc1f578fb13cf4c2a77fbf2723d5886fbafa13be318 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false",
+          "COMM 2b10f40af904554355f53cc1f578fb13cf4c2a77fbf2723d5886fbafa13be318 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false with [a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7 on 7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7=0]",
+          "CONSUME 6a63f6d791b9c0267e6bb55ed7440cf7320e7df7fabdb2f1f802ed6301068703 on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false",
+          "COMM 6a63f6d791b9c0267e6bb55ed7440cf7320e7df7fabdb2f1f802ed6301068703 on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false with [fcc986f419d33ba5df89a3a12086184f1890ded17193b841fc79a9faa549dfcb on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[fcc986f419d33ba5df89a3a12086184f1890ded17193b841fc79a9faa549dfcb=0]",
+          "PRODUCE be31346341da62f438d125bcf49163282d58d93b5fdf337fea8442ae1cc14c1c on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]",
+          "CONSUME d805182022e9b9c958d654afcbfcb6cf287bc63da9eef01473d7a85f53b0890f on [e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19] persistent=false",
+          "COMM d805182022e9b9c958d654afcbfcb6cf287bc63da9eef01473d7a85f53b0890f on [e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19] persistent=false with [dabd11837fd82e6d5d6075c3fda643a4ca472d063b75e4cfc0b745815c4fc5f5 on e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19 persistent=false deterministic=true failed=false output=[]] peeks=[0] repeated=[dabd11837fd82e6d5d6075c3fda643a4ca472d063b75e4cfc0b745815c4fc5f5=0]",
+          "PRODUCE dabd11837fd82e6d5d6075c3fda643a4ca472d063b75e4cfc0b745815c4fc5f5 on e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19 persistent=false deterministic=true failed=false output=[]"
+        ],
+        "label": "rrs-parity-fifo-peek-2",
+        "root": "064573d8df555425cb5df537d1e63c358e0bb2441b6e6501768ab7ff95f8389e",
+        "state": {
+          "a": {
+            "counter": 4,
+            "parked": [],
+            "records": [
+              "[2a02100a] persistent=false",
+              "[2a02100c] persistent=false"
+            ]
+          },
+          "b": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          }
+        }
+      },
+      {
+        "cost": 1494,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 6,
+          "CONSUME": 6,
+          "PRODUCE": 2
+        },
+        "events": [
+          "CONSUME 3ff349e4247b4b2563ec841f09f96e7922ff5cb4a2c12c47a8617e62506c7393 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false",
+          "COMM 3ff349e4247b4b2563ec841f09f96e7922ff5cb4a2c12c47a8617e62506c7393 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false with [a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7 on 7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7=0]",
+          "CONSUME cd97ab2348a1e8e8717252ad3c1efffffd7f2994f33b3528065279702d61cc7c on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false",
+          "COMM cd97ab2348a1e8e8717252ad3c1efffffd7f2994f33b3528065279702d61cc7c on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false with [be31346341da62f438d125bcf49163282d58d93b5fdf337fea8442ae1cc14c1c on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[be31346341da62f438d125bcf49163282d58d93b5fdf337fea8442ae1cc14c1c=0]",
+          "PRODUCE a374c60ccbb99d8294a4bfcde71cf041f40e5a3843a54c4df10321b7b2020bda on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]",
+          "CONSUME 066ee0470355ed87378001a23c6fae90f93896624a3dbe46b6f6031ee1d07b49 on [e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19] persistent=false",
+          "COMM 066ee0470355ed87378001a23c6fae90f93896624a3dbe46b6f6031ee1d07b49 on [e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19] persistent=false with [dabd11837fd82e6d5d6075c3fda643a4ca472d063b75e4cfc0b745815c4fc5f5 on e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[dabd11837fd82e6d5d6075c3fda643a4ca472d063b75e4cfc0b745815c4fc5f5=0]",
+          "CONSUME a04f96a309877b591a2f585ad026db5d6fc0387ac482226c786304d2e50e97c4 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false",
+          "COMM a04f96a309877b591a2f585ad026db5d6fc0387ac482226c786304d2e50e97c4 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false with [a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7 on 7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7=0]",
+          "CONSUME 7e554bad31254111ba6e51eab431c87e5bd7f6874e560a2902fd0e38dd72a4c2 on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false",
+          "COMM 7e554bad31254111ba6e51eab431c87e5bd7f6874e560a2902fd0e38dd72a4c2 on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false with [a374c60ccbb99d8294a4bfcde71cf041f40e5a3843a54c4df10321b7b2020bda on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[a374c60ccbb99d8294a4bfcde71cf041f40e5a3843a54c4df10321b7b2020bda=1]",
+          "PRODUCE 0fbd9a07e2a6f2ced97ee29f11d926193d7d4dcc144934a5fa1c93dfbdc7443d on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]",
+          "CONSUME cee0656af6489c44df8b139d6ada7ae46efd9ca2f339fef2697fc5e1f7bd463e on [e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19] persistent=false",
+          "COMM cee0656af6489c44df8b139d6ada7ae46efd9ca2f339fef2697fc5e1f7bd463e on [e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19] persistent=false with [d5fd3ebde5168119e8f70557967ea4e34b3043487fcfcbbfbfa1fa9e6682a0ca on e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[d5fd3ebde5168119e8f70557967ea4e34b3043487fcfcbbfbfa1fa9e6682a0ca=0]"
+        ],
+        "label": "rrs-parity-fifo-dequeue",
+        "root": "c9a01f7addc4eb3c483eee8f7e56faa6ce5e6a27f7705d1391d590b01f84dd5a",
+        "state": {
+          "a": {
+            "counter": 6,
+            "parked": [],
+            "records": []
+          },
+          "b": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          }
+        }
+      }
+    ],
+    "persistent_operations": [
+      {
+        "cost": 3508,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 6,
+          "CONSUME": 6,
+          "PRODUCE": 8
+        },
+        "label": "rrs-parity-persistent-fill",
+        "state": {
+          "a": {
+            "counter": 2,
+            "parked": [],
+            "records": [
+              "[2a021002] persistent=false",
+              "[2a021004] persistent=false"
+            ]
+          },
+          "b": {
+            "counter": 1,
+            "parked": [],
+            "records": [
+              "[2a021006] persistent=false"
+            ]
+          }
+        }
+      },
+      {
+        "comm_events": 8,
+        "errors": [],
+        "label": "rrs-parity-persistent-send",
+        "state": {
+          "a": {
+            "counter": 2,
+            "parked": [],
+            "records": [
+              "[2a021002] persistent=false",
+              "[2a021004] persistent=false"
+            ]
+          },
+          "b": {
+            "counter": 4,
+            "parked": [],
+            "records": [
+              "[2a021008] persistent=true"
+            ]
+          }
+        }
+      },
+      {
+        "cost": 900,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 4,
+          "CONSUME": 5,
+          "PRODUCE": 1
+        },
+        "label": "rrs-parity-persistent-drain",
+        "state": {
+          "a": {
+            "counter": 3,
+            "parked": [
+              "persistent=true peek=false"
+            ],
+            "records": []
+          },
+          "b": {
+            "counter": 4,
+            "parked": [],
+            "records": [
+              "[2a021008] persistent=true"
+            ]
+          }
+        }
+      }
+    ],
+    "produce_side_peek_reoffer": [
+      {
+        "cost": 1342,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 2,
+          "CONSUME": 3,
+          "PRODUCE": 2
+        },
+        "events": [
+          "CONSUME 43ef6168cbdb4062a65abb86726794e67363fef160d7972148fb5ae3e7efb63b on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false",
+          "COMM 43ef6168cbdb4062a65abb86726794e67363fef160d7972148fb5ae3e7efb63b on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false with [a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7 on 7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7=0]",
+          "CONSUME 6dbef1ab126f46d697163c44e3d9af8d122f4ec5d2930957c5845388001b9537 on [7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179] persistent=false",
+          "COMM 6dbef1ab126f46d697163c44e3d9af8d122f4ec5d2930957c5845388001b9537 on [7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179] persistent=false with [370f165f7b543cfcb44a6f22b098558ffadaa0287935f69b21a38b42bbd8c349 on 7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[370f165f7b543cfcb44a6f22b098558ffadaa0287935f69b21a38b42bbd8c349=0]",
+          "PRODUCE 26296d39f1400fbfcfe61f492f8e9d91b1069b2b702e9572704ed05cba719596 on 7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179 persistent=false deterministic=true failed=false output=[]",
+          "PRODUCE 24a00e1be7077af8168a74dfdc2b5a5f52d5d9f5baef627085e1845c82ede436 on 2c49147606881d74e00ea99a6a91319fdf330d48c3db6a172e86eb445b8e0cd1 persistent=false deterministic=true failed=false output=[]",
+          "CONSUME 2d283de19e617a102ff0d8844e3333e4ac9aca7792f29969e9c2df83b86d58a4 on [fe7da4c0a3a5ce0c34f1e61ad21c0c6b85b88777f3db1cdca9203f36f5fd1ccb] persistent=false"
+        ],
+        "label": "rrs-parity-reoffer-peek",
+        "root": "77620eff70f380e05980bca11138a56742504efe26be511f610988b0c02cdbcd",
+        "state": {
+          "a": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          },
+          "b": {
+            "counter": 1,
+            "parked": [
+              "persistent=false peek=true"
+            ],
+            "records": []
+          }
+        }
+      },
+      {
+        "cost": 1054,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 2,
+          "CONSUME": 3,
+          "PRODUCE": 1
+        },
+        "events": [
+          "CONSUME 3c1ad25cd91addb1fb8226d753ac48956ea84661450be424878000917acbf728 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false",
+          "COMM 3c1ad25cd91addb1fb8226d753ac48956ea84661450be424878000917acbf728 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false with [a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7 on 7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7=0]",
+          "CONSUME 1906a0a70424cf2e082a96164a5ace1ef48554688f99fa1d21f6179407addd83 on [2c49147606881d74e00ea99a6a91319fdf330d48c3db6a172e86eb445b8e0cd1] persistent=false",
+          "COMM 1906a0a70424cf2e082a96164a5ace1ef48554688f99fa1d21f6179407addd83 on [2c49147606881d74e00ea99a6a91319fdf330d48c3db6a172e86eb445b8e0cd1] persistent=false with [24a00e1be7077af8168a74dfdc2b5a5f52d5d9f5baef627085e1845c82ede436 on 2c49147606881d74e00ea99a6a91319fdf330d48c3db6a172e86eb445b8e0cd1 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[24a00e1be7077af8168a74dfdc2b5a5f52d5d9f5baef627085e1845c82ede436=0]",
+          "PRODUCE d1d4eb930e4f5be52b27f9d44cefdbfff0b2f1ec7935f7f51142e2fa1e435819 on 2c49147606881d74e00ea99a6a91319fdf330d48c3db6a172e86eb445b8e0cd1 persistent=false deterministic=true failed=false output=[]",
+          "CONSUME 7aceaa44456a8c2deb3138b4424bf99535fb4f82ec2616cead41b02ff616331a on [fe7da4c0a3a5ce0c34f1e61ad21c0c6b85b88777f3db1cdca9203f36f5fd1ccb] persistent=false"
+        ],
+        "label": "rrs-parity-reoffer-take",
+        "root": "b5c0b2658e911d793b365c5da1fbe20a3195e2e854d19d6210304a96804b3cd7",
+        "state": {
+          "a": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          },
+          "b": {
+            "counter": 2,
+            "parked": [
+              "persistent=false peek=true",
+              "persistent=false peek=false"
+            ],
+            "records": []
+          }
+        }
+      },
+      {
+        "cost": 675,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 4,
+          "CONSUME": 2,
+          "PRODUCE": 3
+        },
+        "events": [
+          "CONSUME e94d3a52374db1599612230776dffe183585178570c37c00b4438ed5a5dfcb34 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false",
+          "COMM e94d3a52374db1599612230776dffe183585178570c37c00b4438ed5a5dfcb34 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false with [a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7 on 7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7=0]",
+          "CONSUME e9314ebc140ed5479af85a19ae9f1a738375b611eb5700fabc9a5889d9bb1774 on [2c49147606881d74e00ea99a6a91319fdf330d48c3db6a172e86eb445b8e0cd1] persistent=false",
+          "COMM e9314ebc140ed5479af85a19ae9f1a738375b611eb5700fabc9a5889d9bb1774 on [2c49147606881d74e00ea99a6a91319fdf330d48c3db6a172e86eb445b8e0cd1] persistent=false with [d1d4eb930e4f5be52b27f9d44cefdbfff0b2f1ec7935f7f51142e2fa1e435819 on 2c49147606881d74e00ea99a6a91319fdf330d48c3db6a172e86eb445b8e0cd1 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[d1d4eb930e4f5be52b27f9d44cefdbfff0b2f1ec7935f7f51142e2fa1e435819=0]",
+          "PRODUCE 911bc72680d05b2aa799cbb5b10f4ab16320c42f932b6457a0a15758c3af5952 on 2c49147606881d74e00ea99a6a91319fdf330d48c3db6a172e86eb445b8e0cd1 persistent=false deterministic=true failed=false output=[]",
+          "PRODUCE 7401ea53919dea94cd462c90cbef32a19b2f5dabc3ba6ea8faa8cb2ab398e618 on fe7da4c0a3a5ce0c34f1e61ad21c0c6b85b88777f3db1cdca9203f36f5fd1ccb persistent=false deterministic=true failed=false output=[]",
+          "COMM 2d283de19e617a102ff0d8844e3333e4ac9aca7792f29969e9c2df83b86d58a4 on [fe7da4c0a3a5ce0c34f1e61ad21c0c6b85b88777f3db1cdca9203f36f5fd1ccb] persistent=false with [7401ea53919dea94cd462c90cbef32a19b2f5dabc3ba6ea8faa8cb2ab398e618 on fe7da4c0a3a5ce0c34f1e61ad21c0c6b85b88777f3db1cdca9203f36f5fd1ccb persistent=false deterministic=true failed=false output=[]] peeks=[0] repeated=[7401ea53919dea94cd462c90cbef32a19b2f5dabc3ba6ea8faa8cb2ab398e618=1]",
+          "PRODUCE 7401ea53919dea94cd462c90cbef32a19b2f5dabc3ba6ea8faa8cb2ab398e618 on fe7da4c0a3a5ce0c34f1e61ad21c0c6b85b88777f3db1cdca9203f36f5fd1ccb persistent=false deterministic=true failed=false output=[]",
+          "COMM 7aceaa44456a8c2deb3138b4424bf99535fb4f82ec2616cead41b02ff616331a on [fe7da4c0a3a5ce0c34f1e61ad21c0c6b85b88777f3db1cdca9203f36f5fd1ccb] persistent=false with [7401ea53919dea94cd462c90cbef32a19b2f5dabc3ba6ea8faa8cb2ab398e618 on fe7da4c0a3a5ce0c34f1e61ad21c0c6b85b88777f3db1cdca9203f36f5fd1ccb persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[7401ea53919dea94cd462c90cbef32a19b2f5dabc3ba6ea8faa8cb2ab398e618=2]"
+        ],
+        "label": "rrs-parity-reoffer-send",
+        "root": "babca19e4f31a28dc1ead7bc2a880ac70f816c7d1b766929352e6709809c2e41",
+        "state": {
+          "a": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          },
+          "b": {
+            "counter": 3,
+            "parked": [],
+            "records": []
+          }
+        }
+      },
+      {
+        "cost": 1342,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 2,
+          "CONSUME": 3,
+          "PRODUCE": 2
+        },
+        "events": [
+          "CONSUME 2b1b86ee57d30fc29019da3e500d172e1ae67461a658543e8ed9d9f7c7b66ea0 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false",
+          "COMM 2b1b86ee57d30fc29019da3e500d172e1ae67461a658543e8ed9d9f7c7b66ea0 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false with [a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7 on 7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7=0]",
+          "CONSUME 18704e32c56d3290433d615e08cb77c9097efa3fc034e8e66809f11c24bd6d0b on [7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179] persistent=false",
+          "COMM 18704e32c56d3290433d615e08cb77c9097efa3fc034e8e66809f11c24bd6d0b on [7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179] persistent=false with [26296d39f1400fbfcfe61f492f8e9d91b1069b2b702e9572704ed05cba719596 on 7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[26296d39f1400fbfcfe61f492f8e9d91b1069b2b702e9572704ed05cba719596=0]",
+          "PRODUCE c8b4ecf5909aab6b26982bc7ad30271abf8dcd71a24a79ef729d8c0e6b06004b on 7e538b22127582049ab7645d36a0b9b69d2f32ff06619a6f167063f394264179 persistent=false deterministic=true failed=false output=[]",
+          "PRODUCE bf393d5e71034abed35fe488e735d4081b286f8b6e9faf4b0178fd03fdbf9548 on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]",
+          "CONSUME d787182df802dc7d087b2fcb47c547ef944b28d038d9b52069192006f2058169 on [e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19] persistent=false"
+        ],
+        "label": "rrs-parity-reoffer-peek-a",
+        "root": "32fd305c37ce00ce93d58d553a33e43dd68f013f2063ac46d52b241fa96f9b65",
+        "state": {
+          "a": {
+            "counter": 1,
+            "parked": [
+              "persistent=false peek=true"
+            ],
+            "records": []
+          },
+          "b": {
+            "counter": 3,
+            "parked": [],
+            "records": []
+          }
+        }
+      },
+      {
+        "cost": 987,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 3,
+          "CONSUME": 2,
+          "PRODUCE": 3
+        },
+        "events": [
+          "CONSUME 6327ccda29f64017c1cb1560b0f7ec71194f388eea86d59b41c2afaecd068d49 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false",
+          "COMM 6327ccda29f64017c1cb1560b0f7ec71194f388eea86d59b41c2afaecd068d49 on [7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1] persistent=false with [a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7 on 7a995e7e4d1e4574eefceb8cfc4606437c49969e3dd96806a232d1e242677db1 persistent=true deterministic=true failed=false output=[]] peeks=[] repeated=[a54d1b32636d689a537a193b1c5ab9c1884a1971568417e523cec58356cb1ef7=0]",
+          "CONSUME b03cb20c96d49747c00ea63d4b78f456303d51c50065b8373e476f2b85cb8efa on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false",
+          "COMM b03cb20c96d49747c00ea63d4b78f456303d51c50065b8373e476f2b85cb8efa on [7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8] persistent=false with [bf393d5e71034abed35fe488e735d4081b286f8b6e9faf4b0178fd03fdbf9548 on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]] peeks=[] repeated=[bf393d5e71034abed35fe488e735d4081b286f8b6e9faf4b0178fd03fdbf9548=0]",
+          "PRODUCE cbbd3fa876b61fe5b632d144847488a460ecfd7a59df0243e06ed792b920ea14 on 7bc52be40a270946f13f89a53bcc28ff61019e5b9f3e666f4bdb0fc1666eb8a8 persistent=false deterministic=true failed=false output=[]",
+          "PRODUCE f7365f80665967c2f92d202e7e95111144395ae5c77ff6345ae879fd07c30a89 on e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19 persistent=false deterministic=true failed=false output=[]",
+          "COMM d787182df802dc7d087b2fcb47c547ef944b28d038d9b52069192006f2058169 on [e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19] persistent=false with [f7365f80665967c2f92d202e7e95111144395ae5c77ff6345ae879fd07c30a89 on e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19 persistent=false deterministic=true failed=false output=[]] peeks=[0] repeated=[f7365f80665967c2f92d202e7e95111144395ae5c77ff6345ae879fd07c30a89=1]",
+          "PRODUCE f7365f80665967c2f92d202e7e95111144395ae5c77ff6345ae879fd07c30a89 on e7599f559cc0285e6201a0e0b7bd42530d397123a87264c24af07762e25fea19 persistent=false deterministic=true failed=false output=[]"
+        ],
+        "label": "rrs-parity-reoffer-store",
+        "root": "88a6a6e8478db539bcf2ab2190145c6ee138a16f4070a2356ca6bbdb38337069",
+        "state": {
+          "a": {
+            "counter": 2,
+            "parked": [],
+            "records": [
+              "[2a02100c] persistent=false"
+            ]
+          },
+          "b": {
+            "counter": 3,
+            "parked": [],
+            "records": []
+          }
+        }
+      }
+    ],
+    "reentry": [
+      {
+        "cost": 63968,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 128,
+          "CONSUME": 192,
+          "PRODUCE": 65
+        },
+        "label": "rrs-parity-reentry-park",
+        "state": {
+          "a": {
+            "counter": 64,
+            "parked": [
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false"
+            ],
+            "records": []
+          },
+          "b": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          }
+        }
+      },
+      {
+        "cost": 1040,
+        "errors": [],
+        "event_kinds": {
+          "COMM": 2,
+          "CONSUME": 3,
+          "PRODUCE": 1
+        },
+        "label": "rrs-parity-reentry-park-one",
+        "state": {
+          "a": {
+            "counter": 65,
+            "parked": [
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false",
+              "persistent=false peek=false"
+            ],
+            "records": []
+          },
+          "b": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          }
+        }
+      },
+      {
+        "errors": [],
+        "event_kinds": {
+          "COMM": 71,
+          "CONSUME": 6,
+          "PRODUCE": 70
+        },
+        "label": "rrs-parity-reentry-send",
+        "state": {
+          "a": {
+            "counter": 68,
+            "parked": [],
+            "records": [
+              "[2a021002] persistent=true",
+              "[2a0310c601] persistent=false"
+            ]
+          },
+          "b": {
+            "counter": 0,
+            "parked": [],
+            "records": []
+          }
+        }
+      }
+    ]
+  }
+}

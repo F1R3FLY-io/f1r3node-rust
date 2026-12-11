@@ -1,0 +1,2258 @@
+{
+  "forbidden_non_test": [
+    {
+      "pattern": "panic!",
+      "reason": "no panic paths in non-test code"
+    },
+    {
+      "pattern": "assert!",
+      "reason": "no assertions in non-test code"
+    },
+    {
+      "pattern": "assert_eq!",
+      "reason": "no assertions in non-test code"
+    },
+    {
+      "pattern": "assert_ne!",
+      "reason": "no assertions in non-test code"
+    },
+    {
+      "pattern": "unreachable!",
+      "reason": "no panic paths in non-test code"
+    },
+    {
+      "pattern": "todo!",
+      "reason": "no placeholders"
+    },
+    {
+      "pattern": "unimplemented!",
+      "reason": "no placeholders"
+    },
+    {
+      "pattern": ".unwrap()",
+      "reason": "prefer typed errors; only lock expects are allowed"
+    },
+    {
+      "pattern": "TODO",
+      "reason": "no placeholders"
+    },
+    {
+      "pattern": "FIXME",
+      "reason": "no placeholders"
+    },
+    {
+      "pattern": "debug_assertions",
+      "reason": "checks run in every build profile (FR-7)"
+    },
+    {
+      "pattern": "saturating_",
+      "reason": "checked arithmetic only (FR-6)"
+    },
+    {
+      "pattern": "remove_data_at_recorded",
+      "reason": "do-not-use: records a logical produce instead of the real source"
+    },
+    {
+      "pattern": "remove_all_continuations",
+      "reason": "do-not-use: leaves join entries behind"
+    },
+    {
+      "pattern": "Uuid",
+      "reason": "P4 design B.8: space ids and names derive from the call random, never from a UUID"
+    },
+    {
+      "pattern": "WildcardMatch",
+      "reason": "P4 design B.5: spaces use the injected matcher, never a hard-wired matcher"
+    },
+    {
+      "pattern": "Produce::default()",
+      "reason": "P4 design B.8: every Produce identity comes from Produce::create"
+    },
+    {
+      "pattern": "ensure_capacity",
+      "reason": "I-10: a priority queue keeps no storage for each level (the legacy ensure_capacity DoS)"
+    }
+  ],
+  "forbidden_anywhere": [
+    {
+      "pattern": "datum_index_key",
+      "reason": "consensus checklist: no arity index"
+    },
+    {
+      "pattern": "search_data_candidates",
+      "reason": "consensus checklist: no backtracking search"
+    },
+    {
+      "pattern": "event_coverage",
+      "reason": "consensus checklist: no production EventCoverage"
+    },
+    {
+      "pattern": "write_exclusive",
+      "reason": "M-1 replaced write_exclusive"
+    },
+    {
+      "pattern": "writeExclusive",
+      "reason": "M-1 replaced write_exclusive"
+    },
+    {
+      "pattern": "suffix_key",
+      "reason": "I-1 dropped suffix_key"
+    },
+    {
+      "pattern": "0xF3",
+      "reason": "decision 7: the Reified namespace tag is 0xE0"
+    },
+    {
+      "pattern": "0xf3",
+      "reason": "decision 7: the Reified namespace tag is 0xE0"
+    }
+  ],
+  "allowed_expect": "\\.expect\\(\"[^\"]* lock\"\\)",
+  "test_region_start": "^#\\[cfg\\(test\\)\\]\\s*$",
+  "production_scan": {
+    "description": "Plan grep gate: no production source holds a consensus token. Decision 112 retired the K15 rules for use_blocks and e_free_body, because the Reified syntax now uses those protobuf fields.",
+    "roots": [
+      "casper/src",
+      "comm/src",
+      "models/build.rs",
+      "models/src",
+      "node/src",
+      "rho-pure-eval/src",
+      "rholang/src",
+      "rspace++/src"
+    ],
+    "suffixes": [
+      ".rs",
+      ".proto"
+    ],
+    "patterns": [
+      {
+        "pattern": "datum_index_key",
+        "reason": "item 3: no arity index"
+      },
+      {
+        "pattern": "pattern_index_prefix",
+        "reason": "item 3: no arity index"
+      },
+      {
+        "pattern": "select_indexed_candidates",
+        "reason": "item 3: no indexed candidate selection"
+      },
+      {
+        "pattern": "search_data_candidates",
+        "reason": "item 3: no backtracking search"
+      },
+      {
+        "pattern": "changed_history_keys",
+        "reason": "item 4: no production trie diff for event coverage"
+      },
+      {
+        "pattern": "changed_leaf_keys",
+        "reason": "item 4: no production trie diff for event coverage"
+      },
+      {
+        "pattern": "checkpoint_unpublished",
+        "reason": "item 13: checkpoint publication is unchanged"
+      },
+      {
+        "pattern": "decode_checked",
+        "reason": "items 5 and 13: history trie decoding is unchanged"
+      },
+      {
+        "pattern": "UnsupportedPriorityMetadata",
+        "reason": "item 8 and I-5: no event message gets a priority field"
+      },
+      {
+        "pattern": "write_exclusive",
+        "reason": "item 8 and M-1"
+      },
+      {
+        "pattern": "writeExclusive",
+        "reason": "item 8 and M-1"
+      },
+      {
+        "pattern": "query_specs",
+        "reason": "item 5 and M-2: host structs get no query field"
+      },
+      {
+        "pattern": "querySpecs",
+        "reason": "item 8 and I-5: no event message gets a query field"
+      },
+      {
+        "pattern": "TypedQuerySpec",
+        "reason": "item 17 and I-1: the host gets no typed query"
+      },
+      {
+        "pattern": "consume_with_query_specs",
+        "reason": "item 17 and I-1: ISpace gets no query consume"
+      },
+      {
+        "pattern": "suffix_key",
+        "reason": "item 17 and I-1"
+      },
+      {
+        "pattern": "SpacePathKey",
+        "reason": "decision 7: Reified channels use the 0xE0 namespace tag, not a path key"
+      },
+      {
+        "pattern": "space_channel_codec",
+        "reason": "decision 7: no path-key channel codec"
+      },
+      {
+        "pattern": "par_wire_",
+        "reason": "decision 1: stack-safe Par codecs belong to the Bag campaign"
+      },
+      {
+        "pattern": "ParBag",
+        "reason": "decision 1: ParBag belongs to the Bag campaign"
+      },
+      {
+        "pattern": "BagReservation",
+        "reason": "decision 1: Bag work belongs to the Bag campaign"
+      },
+      {
+        "pattern": "event_coverage",
+        "reason": "item 4: no production EventCoverage"
+      }
+    ],
+    "base_text": []
+  },
+  "phases": {
+    "p1": {
+      "description": "P1 storage substrate (decision 19 and the fix rules FR-1 to FR-10).",
+      "sources": [
+        "rspace++/src/rspace/space_store_handle.rs",
+        "rspace++/src/rspace/rspace/space_play.rs",
+        "rspace++/src/rspace/replay_rspace/space_replay.rs"
+      ],
+      "entry_points": [
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "pub trait SpaceTxnHost<"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "pub trait SpaceTxn<"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "pub struct SpaceStoreHandle<"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "pub fn sub_order("
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "pub fn begin_evaluation_scope("
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "fn sweep_volatile("
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "fn root_leaf_record_count("
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "pub(crate) fn check_peeks("
+        },
+        {
+          "file": "rspace++/src/rspace/rspace/space_play.rs",
+          "pattern": "SpaceTxnHost<C, P, A, K> for RSpace<C, P, A, K>"
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+          "pattern": "SpaceTxnHost<C, P, A, K> for ReplayRSpace<C, P, A, K>"
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+          "pattern": "SpaceTxnHost<C, P, A, K> for ReportingRspace<C, P, A, K>"
+        }
+      ],
+      "tests": [
+        "rspace++/tests/reified_space_store_handle.rs",
+        "rspace++/tests/reified_space_store_handle_props.rs",
+        "rspace++/tests/reified_space_store_handle/support.rs",
+        "rholang/tests/reified_space_store_handle_par.rs",
+        "rholang/tests/reified_space_txn_host_bounds.rs"
+      ],
+      "property_files": [
+        "rspace++/tests/reified_space_store_handle_props.rs",
+        "rholang/tests/reified_space_store_handle_par.rs"
+      ]
+    },
+    "p2": {
+      "description": "P2 marker-tuple encoding: the frontend-neutral layer in models and the four fail-closed recognition hooks (plan decisions 18, 21, 22, 27 and 32).",
+      "sources": [
+        "models/src/rust/reified/encoding.rs",
+        "models/src/rust/reified/builders.rs",
+        "models/src/rust/reified/params.rs",
+        "models/src/rust/reified/query_spec.rs",
+        "models/src/rust/reified/validation.rs",
+        "models/src/rust/reified/mod.rs",
+        "rholang/src/rust/interpreter/reified/errors.rs",
+        "rholang/src/rust/interpreter/reified/reducer_hooks.rs"
+      ],
+      "entry_points": [
+        {
+          "file": "models/src/rust/mod.rs",
+          "pattern": "pub mod reified;"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub const REIFIED_TAG: u8 = 0xE0;"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub enum Marker {"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub const ALL: [Marker; 5]"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub const fn id(self) -> [u8; 2]"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub const fn tuple_arity(self) -> usize"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub fn par(self) -> Par"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub fn from_id(id: &[u8]) -> Option<Marker>"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub struct UseBlock {"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub struct NewSpace {"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub use crate::rhoapi::{QuerySpec, SendParams};"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub use crate::rhoapi::{QuerySpec, SendParams};"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub struct FreeTheory {"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub enum ReifiedConstruct {"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub enum ReifiedEncodeError {"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub enum ReifiedDecodeError {"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub fn encode_params(params: &SendParams) -> Result<Option<Par>, ReifiedEncodeError>"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub fn encode_free(theory: &FreeTheory) -> Result<Par, ReifiedEncodeError>"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub fn decode_use_block(block: &crate::rhoapi::UseBlock) -> Result<UseBlock, ReifiedDecodeError>"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub fn split_trailing_params(data: &[Par]) -> Result<Option<SendParams>, ReifiedDecodeError>"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub fn check_query_spec(query: &QuerySpec) -> Result<(), ReifiedDecodeError>"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub fn decode_free_value(value: &Par) -> Result<Option<FreeTheory>, ReifiedDecodeError>"
+        },
+        {
+          "file": "models/src/rust/reified/encoding.rs",
+          "pattern": "pub fn is_identifier(name: &str) -> bool"
+        },
+        {
+          "file": "models/src/rust/reified/builders.rs",
+          "pattern": "pub fn use_block(space: Par, body: Par) -> UseBlock"
+        },
+        {
+          "file": "models/src/rust/reified/builders.rs",
+          "pattern": "pub fn new_space("
+        },
+        {
+          "file": "models/src/rust/reified/builders.rs",
+          "pattern": "pub fn send_params(params: Vec<SendParam>) -> Result<Option<SendParams>, ReifiedSyntaxError>"
+        },
+        {
+          "file": "models/src/rust/reified/builders.rs",
+          "pattern": "pub fn query_spec("
+        },
+        {
+          "file": "models/src/rust/reified/builders.rs",
+          "pattern": "pub fn efree(name: &str, args: Vec<Par>) -> Result<EFree, ReifiedSyntaxError>"
+        },
+        {
+          "file": "models/src/rust/reified/builders.rs",
+          "pattern": "pub fn push_use_block(par: Par, block: UseBlock) -> Par"
+        },
+        {
+          "file": "models/src/rust/reified/params.rs",
+          "pattern": "pub enum SendParam {"
+        },
+        {
+          "file": "models/src/rust/reified/params.rs",
+          "pattern": "pub fn collect_send_params(params: Vec<SendParam>) -> Result<SendParams, ReifiedSyntaxError>"
+        },
+        {
+          "file": "models/src/rust/reified/query_spec.rs",
+          "pattern": "pub fn collect_query_params("
+        },
+        {
+          "file": "models/src/rust/reified/query_spec.rs",
+          "pattern": "pub fn check_query_params(named: &BTreeMap<String, Par>) -> Result<(), ReifiedSyntaxError>"
+        },
+        {
+          "file": "models/src/rust/reified/validation.rs",
+          "pattern": "pub const REJECTED_PARAM_KEYS: [&str; 39]"
+        },
+        {
+          "file": "models/src/rust/reified/validation.rs",
+          "pattern": "pub const REJECTED_THEORY_NAMES: [&str; 20]"
+        },
+        {
+          "file": "models/src/rust/reified/validation.rs",
+          "pattern": "pub fn is_param_key(name: &str) -> bool"
+        },
+        {
+          "file": "models/src/rust/reified/validation.rs",
+          "pattern": "pub fn is_theory_name(name: &str) -> bool"
+        },
+        {
+          "file": "models/src/rust/reified/validation.rs",
+          "pattern": "pub fn validate_param_value(key: &str, value: &Par) -> Result<(), ReifiedSyntaxError>"
+        },
+        {
+          "file": "models/src/rust/reified/validation.rs",
+          "pattern": "pub enum ReifiedSyntaxError {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/errors.rs",
+          "pattern": "pub enum ReifiedReduceError {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/errors.rs",
+          "pattern": "pub fn code(&self) -> &'static str"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/errors.rs",
+          "pattern": "impl From<ReifiedReduceError> for InterpreterError"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "pub(super) fn eval_use_block<'a>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "pub(super) fn reified_produce<'a>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "pub(super) fn reject_query_source(query: Option<&QuerySpec>) -> Result<(), InterpreterError>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/util/mod.rs",
+          "pattern": "UseBlock(UseBlock),"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reduce.rs",
+          "pattern": ".map(GeneratedMessage::UseBlock)"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reduce.rs",
+          "pattern": "#[path = \"reified/reducer_hooks.rs\"]"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reduce.rs",
+          "pattern": "self.eval_use_block(term, env, rand).await"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reduce.rs",
+          "pattern": "self.reified_produce("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reduce.rs",
+          "pattern": "reified_hooks::reject_query_source(rb.query_spec.as_ref())?;"
+        }
+      ],
+      "tests": [
+        "models/tests/reified_encoding.rs",
+        "models/tests/support/reified_strategies.rs",
+        "rholang/tests/reified_marker_recognition.rs"
+      ],
+      "property_files": [
+        "models/tests/reified_encoding.rs",
+        "rholang/tests/reified_marker_recognition.rs"
+      ]
+    },
+    "p4": {
+      "description": "P4 hashmap:queue, the first working space (plan decisions 28 to 35, I-20 and I-21, and readiness review F2). The sources are every new P4 file and the two P2 files that P4 rewrites. Batch 4E-T writes the test files, so a missing test file is a finding until 4E-T lands. P7 step 1 moved the call self.reified.begin_evaluation_scope() of the three root entries of reduce.rs into ReducerCore::begin_root_evaluation (reified/reducer_hooks.rs), so its entry point names that file.",
+      "sources": [
+        "models/src/rust/space_factory_urn.rs",
+        "rholang/src/rust/interpreter/reified/mod.rs",
+        "rholang/src/rust/interpreter/reified/errors.rs",
+        "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+        "rholang/src/rust/interpreter/reified/costs.rs",
+        "rholang/src/rust/interpreter/reified/route.rs",
+        "rholang/src/rust/interpreter/reified/runtime.rs",
+        "rholang/src/rust/interpreter/reified/scope.rs",
+        "rholang/src/rust/interpreter/reified/system_channels.rs",
+        "rholang/src/rust/interpreter/reified/execution.rs",
+        "rholang/src/rust/interpreter/reified/factory.rs",
+        "rholang/src/rust/interpreter/reified/handle.rs",
+        "rholang/src/rust/interpreter/reified/system_processes.rs",
+        "rholang/src/rust/interpreter/spaces/mod.rs",
+        "rholang/src/rust/interpreter/spaces/agent.rs",
+        "rholang/src/rust/interpreter/spaces/errors.rs",
+        "rholang/src/rust/interpreter/spaces/namespace.rs",
+        "rholang/src/rust/interpreter/spaces/record.rs",
+        "rholang/src/rust/interpreter/spaces/counter.rs",
+        "rholang/src/rust/interpreter/spaces/matching.rs",
+        "rholang/src/rust/interpreter/spaces/generic.rs",
+        "rholang/src/rust/interpreter/spaces/outer/mod.rs",
+        "rholang/src/rust/interpreter/spaces/outer/hashmap.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/mod.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/queue.rs",
+        "rholang/src/rust/interpreter/spaces/types/mod.rs",
+        "rholang/src/rust/interpreter/spaces/types/qualifier.rs",
+        "rholang/src/rust/interpreter/spaces/types/id.rs",
+        "rholang/src/rust/interpreter/spaces/types/config.rs",
+        "rholang/src/rust/interpreter/spaces/factory/mod.rs",
+        "rholang/src/rust/interpreter/spaces/factory/urn.rs",
+        "rholang/src/rust/interpreter/spaces/factory/constructor.rs",
+        "rholang/src/rust/interpreter/spaces/factory/defaults.rs"
+      ],
+      "entry_points": [
+        {
+          "file": "models/src/rust/mod.rs",
+          "pattern": "pub mod space_factory_urn;"
+        },
+        {
+          "file": "models/src/rust/space_factory_urn.rs",
+          "pattern": "pub struct SpaceFactoryUrn {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/mod.rs",
+          "pattern": "pub mod reified;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/mod.rs",
+          "pattern": "pub mod spaces;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reduce.rs",
+          "pattern": "    pub(crate) space_ctx: super::reified::scope::SpaceCtx,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reduce.rs",
+          "pattern": "    pub(crate) reified: Arc<super::reified::runtime::ReifiedRuntime>,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "        self.reified.begin_evaluation_scope();"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reduce.rs",
+          "pattern": "        self.reified_consume("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reduce.rs",
+          "pattern": "            Ok(bound) => self.reified_new(new, &env, bound, rand).await,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/contract_call.rs",
+          "pattern": "                        .produce_reply("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/rho_runtime.rs",
+          "pattern": "    let space_runtime = reified::runtime::for_host(rspace.clone(), cost.clone());"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/rho_runtime.rs",
+          "pattern": "    reified::system_processes::register(extra_system_processes, &space_runtime);"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "pub(super) fn eval_use_block<'a>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "pub(super) fn reified_produce<'a>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "pub(in crate::rust::interpreter) fn reified_consume<'a>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "async fn new_in_spaces("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "pub(crate) async fn space_op(\n        &self,\n        op: SpaceOp,\n        then: Option<DispatchFuture<'static>>,\n    ) -> Result<DispatchType, InterpreterError>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "pub(crate) fn dispatch_space_outcome<'a>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/costs.rs",
+          "pattern": "pub const FIRE_ROUND_CAP: usize = 64;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/route.rs",
+          "pattern": "pub fn classify_channel(channel: &Par) -> ChannelClass"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/route.rs",
+          "pattern": "pub fn route(ctx: &SpaceCtx, channel: &Par) -> Result<Route, SpaceError>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "pub fn for_host<T>(host: T, cost: _cost) -> Arc<ReifiedRuntime>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "pub fn begin_evaluation_scope(&self)"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "pub fn ensure_available(&self) -> Result<(), SpaceError>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/scope.rs",
+          "pattern": "pub fn classify_space_ref(space: &Par) -> Result<SpaceRef, SpaceRefError>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/scope.rs",
+          "pattern": "pub fn wrap_body(ctx: &SpaceCtx, body: Par) -> Par"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
+          "pattern": "pub fn check_persistent_send(channel: &Par, persistent: bool) -> Result<(), ReifiedReduceError>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/execution.rs",
+          "pattern": "pub(crate) fn produce_reply<'a>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/factory.rs",
+          "pattern": "pub struct FactoryProcess {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/handle.rs",
+          "pattern": "pub struct HandleProcess {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
+          "pattern": "pub fn register(processes: &mut Vec<Definition>, runtime: &Arc<ReifiedRuntime>)"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
+          "pattern": "pub fn native_agent() -> Arc<dyn SpaceAgent>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub trait SpaceAgent: Send + Sync {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub enum SpaceOp {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub struct SpaceOutcome {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub async fn run_op("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "pub enum SpaceError {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
+          "pattern": "pub fn decode_reified_id(id: &[u8]) -> Option<ReifiedId<'_>>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
+          "pattern": "pub fn canonical_inner_channel_bytes(channel: &Par) -> Result<Vec<u8>, SpaceError>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/record.rs",
+          "pattern": "pub fn wrap_datum(ord: i64, datum: &ListParWithRandom) -> ListParWithRandom"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/record.rs",
+          "pattern": "pub fn unwrap_datum(record: &ListParWithRandom) -> Result<DatumRecord, MalformedRecord>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/counter.rs",
+          "pattern": "pub fn bump("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/matching.rs",
+          "pattern": "pub struct SpaceMatcher {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub trait OuterStore: Default + Send + Sync + 'static {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub trait Discipline: Default + Send + Sync + 'static {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "impl<S: OuterStore, D: Discipline> SpaceAgent for GenericSpace<S, D> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "fn operation_ord("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub fn at_head<D: Discipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub fn head_ord<D: Discipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "fn restore("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "fn restore_peeked<D: Discipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/queue.rs",
+          "pattern": "fn precedes("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub reissued_ord: Option<i64>,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/outer/hashmap.rs",
+          "pattern": "pub struct HashMapOuter;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/queue.rs",
+          "pattern": "pub struct QueueDiscipline;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/types/config.rs",
+          "pattern": "pub struct SpaceConfig {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/types/id.rs",
+          "pattern": "pub fn derive_space_id(call: &Blake2b512Random) -> SpaceId"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/types/qualifier.rs",
+          "pattern": "pub enum SpaceQualifier {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/urn.rs",
+          "pattern": "pub const REGISTERED_FAMILIES: [(SpaceFactoryUrn, SystemChannel); 1]"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/constructor.rs",
+          "pattern": "pub fn validate(family: SpaceFactoryUrn, ctor: &Par) -> Result<FactoryConstructor, SpaceError>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/defaults.rs",
+          "pattern": "pub fn suggestion<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str>"
+        }
+      ],
+      "tests": [
+        "models/tests/space_factory_urn.rs",
+        "rholang/tests/reified_factory.rs",
+        "rholang/tests/reified_handle.rs",
+        "rholang/tests/reified_queue.rs",
+        "rholang/tests/reified_queue_replay.rs",
+        "rholang/tests/reified_queue_restart.rs",
+        "rholang/tests/reified_routing.rs",
+        "rholang/tests/reified_merge.rs",
+        "rholang/tests/reified_queue_source.rs",
+        "rholang/tests/reified_p4_props.rs",
+        "rholang/tests/reified_p4_smoke.rs"
+      ],
+      "property_files": [
+        "rholang/tests/reified_p4_props.rs"
+      ]
+    },
+    "p5": {
+      "description": "P5, the other disciplines, the outer stores and the joins (decision 48 and the P5 design v3). W0 adds the queue parity golden, which pins the queue at the commit of decision 45. S1 adds the engine spine: the family agent, Discipline v2 with the head driver, the Cx primitives, the outer-store hooks, the DR-75 order of the substrate, and the shared harness of the P5 suites. The batches add their sources, entry points, tests and property files. Wave W2 adds the bag, cell and stack disciplines with the scan driver and the settle loop, the Array and Vector stores with the allocator, the pure PathMap layer, the P5 factory rows, the hooks of receive queries and allocation jobs, the engine properties, and one fire count for each transaction (I-21). Its property tests use the shared runner of rholang/tests/support/props.rs. Wave W3 adds the join engine and the PathMap engine of Phase 1 with their entry points. The compiler keeps the retired OrderedJoinUnsupported out of the code, because its variant is commented out.",
+      "sources": [
+        "rholang/src/rust/interpreter/spaces/families.rs",
+        "rholang/src/rust/interpreter/spaces/allocator.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/bag.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/cell.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/scan.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/stack.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/set.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/lanes.rs",
+        "rholang/src/rust/interpreter/spaces/record.rs",
+        "rholang/src/rust/interpreter/spaces/outer/array.rs",
+        "rholang/src/rust/interpreter/spaces/outer/vector.rs",
+        "rholang/src/rust/interpreter/spaces/pathmap/mod.rs",
+        "rholang/src/rust/interpreter/spaces/pathmap/path_codec.rs",
+        "rholang/src/rust/interpreter/spaces/pathmap/adapter.rs",
+        "rholang/src/rust/interpreter/spaces/pathmap/reroot.rs",
+        "rholang/src/rust/interpreter/spaces/settle.rs",
+        "rholang/src/rust/interpreter/spaces/join.rs",
+        "rholang/src/rust/interpreter/spaces/pathmap/markers.rs",
+        "rholang/src/rust/interpreter/spaces/pathmap/delivery.rs",
+        "rholang/src/rust/interpreter/spaces/outer/pathmap.rs",
+        "rholang/src/rust/interpreter/spaces/pathmap/join.rs"
+      ],
+      "entry_points": [
+        {
+          "file": "rholang/tests/reified_queue_parity.rs",
+          "pattern": "const CORPUS: &str = \"test-vectors/reified-queue-parity-v2.json\";"
+        },
+        {
+          "file": "scripts/verify-reified/merge-queue-parity-capture.py",
+          "pattern": "CORPUS_NAME = \"reified_queue_parity_v1\""
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mod.rs",
+          "pattern": "pub mod families;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/families.rs",
+          "pattern": "pub struct FamilyAgent;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/families.rs",
+          "pattern": "pub fn of_config("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
+          "pattern": "pub fn native_agent() -> Arc<dyn SpaceAgent> { Arc::new(FamilyAgent) }"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub trait FamilySpace: SpaceAgent {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub struct Cx<'c, 'p> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub fn offer_head<D: Discipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub fn receive_head<D: Discipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub fn fire_receive_group("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub struct AllocCx<'c> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub struct SettleOp {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub struct AllocOp {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub enum Allocation {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub struct QueryParams {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "    pub async fn allocate("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
+          "pattern": "pub fn allocator_channel(space: NativeSpace) -> Vec<u8> {"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "pub fn canonical_data_order<A, W>(data: &[W]) -> Vec<usize>"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "pub fn canonical_continuation_order<P, K, W>("
+        },
+        {
+          "file": "rholang/tests/support/mod.rs",
+          "pattern": "pub mod session;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mod.rs",
+          "pattern": "pub mod allocator;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mod.rs",
+          "pattern": "pub mod pathmap;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mod.rs",
+          "pattern": "pub mod settle;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/mod.rs",
+          "pattern": "pub mod bag;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/mod.rs",
+          "pattern": "pub mod cell;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/mod.rs",
+          "pattern": "pub mod scan;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/mod.rs",
+          "pattern": "pub mod stack;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/outer/mod.rs",
+          "pattern": "pub mod array;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/outer/mod.rs",
+          "pattern": "pub mod vector;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/families.rs",
+          "pattern": "pub struct Family {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub fn open_plan<D: Discipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub fn rounds(&mut self) -> &mut FireRounds { &mut self.plan.rounds }"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/bag.rs",
+          "pattern": "pub struct BagDiscipline;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/cell.rs",
+          "pattern": "pub struct CellDiscipline;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/stack.rs",
+          "pattern": "pub struct StackDiscipline;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/set.rs",
+          "pattern": "pub struct SetDiscipline;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/set.rs",
+          "pattern": "pub fn set_key("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/mod.rs",
+          "pattern": "pub mod set;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs",
+          "pattern": "pub struct PriorityQueueDiscipline;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs",
+          "pattern": "impl SettleView for PriorityQueueView<'_> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/record.rs",
+          "pattern": "pub const PRIORITY_KEY: &str = \"priority\";"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/record.rs",
+          "pattern": "pub fn unwrap_pq_continuation("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/scan.rs",
+          "pattern": "pub fn offer<D: ScanDiscipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/scan.rs",
+          "pattern": "pub fn receive<D: ScanDiscipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/settle.rs",
+          "pattern": "pub fn settle<V: SettleView>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/settle.rs",
+          "pattern": "pub fn settle_before_plan<V: SettleView>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/settle.rs",
+          "pattern": "pub fn settle_after_plan<V: SettleView>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/settle.rs",
+          "pattern": "pub fn settle_job<V: SettleView>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/outer/array.rs",
+          "pattern": "pub struct ArrayOuter;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/outer/vector.rs",
+          "pattern": "pub struct VectorOuter;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/allocator.rs",
+          "pattern": "pub fn allocate("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/allocator.rs",
+          "pattern": "pub fn index_name(space: NativeSpace, index: u64) -> Par {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/pathmap/reroot.rs",
+          "pattern": "pub fn reroot<A: EPathMapAdapter>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/pathmap/adapter.rs",
+          "pattern": "pub struct HeadEPathMapAdapter;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/pathmap/path_codec.rs",
+          "pattern": "pub const PATH_DEPTH_CAP: usize = 64;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/urn.rs",
+          "pattern": "pub const P5_FAMILY_ROWS: [(SpaceFactoryUrn, SystemChannel); 23]"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
+          "pattern": "pub const P5_SYSTEM_CHANNELS: [SystemChannel; 25]"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/urn.rs",
+          "pattern": "pub fn registered_families() -> impl Iterator<Item = (SpaceFactoryUrn, SystemChannel)>"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/defaults.rs",
+          "pattern": "pub fn required_params(family: SpaceFactoryUrn) -> &'static [&'static str]"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/defaults.rs",
+          "pattern": "pub enum ParamRule {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/constructor.rs",
+          "pattern": "fn canonical_params("
+        },
+        {
+          "file": "rholang/tests/reified_determinism.rs",
+          "pattern": "fn space_canonical_iteration_bag_views() {"
+        },
+        {
+          "file": "rholang/tests/reified_pattern_enforcement.rs",
+          "pattern": "async fn pattern_enforcement_unsupported_pairs_reject() {"
+        },
+        {
+          "file": "rholang/tests/reified_pattern_enforcement.rs",
+          "pattern": "async fn pattern_enforcement_seq_rows() {"
+        },
+        {
+          "file": "rholang/tests/reified_merge_p5.rs",
+          "pattern": "async fn reified_p5_synthesizes_no_join() {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mod.rs",
+          "pattern": "pub mod join;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/join.rs",
+          "pattern": "pub(crate) trait JoinSource {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/join.rs",
+          "pattern": "pub(crate) fn run_join<S: OuterStore, D: Discipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/pathmap/mod.rs",
+          "pattern": "pub mod join;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/pathmap/join.rs",
+          "pattern": "pub(crate) fn classify<D: Discipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/pathmap/join.rs",
+          "pattern": "pub(crate) fn run_join<D: Discipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/pathmap/join.rs",
+          "pattern": "impl<D: Discipline> JoinSource for PrefixSource<'_, D> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/families.rs",
+          "pattern": "    pub const WIRED: [Family; 32] = ["
+        },
+        {
+          "file": "rholang/tests/reified_pathmap.rs",
+          "pattern": "async fn pathmap_joins_over_prefixes() {"
+        },
+        {
+          "file": "rholang/tests/reified_pathmap.rs",
+          "pattern": "async fn pathmap_cap_restores_owed_markers() {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub struct JoinOp {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub struct CascadeState {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/record.rs",
+          "pattern": "pub const JOIN_CONTINUATION_VERSION: u8 = 2;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub async fn prepare_collection_op("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/matching.rs",
+          "pattern": "pub fn admits_all("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "fn join_route(routed: Vec<RoutedBind>) -> Result<ReceiveRoute, InterpreterError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/pathmap/mod.rs",
+          "pattern": "pub mod markers;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/pathmap/mod.rs",
+          "pattern": "pub mod delivery;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/outer/mod.rs",
+          "pattern": "pub mod pathmap;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/outer/pathmap.rs",
+          "pattern": "pub struct PathMapOuter;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/pathmap/markers.rs",
+          "pattern": "pub fn vehicle("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/pathmap/delivery.rs",
+          "pattern": "pub fn consume_candidates<V: PrefixView>("
+        }
+      ],
+      "tests": [
+        "rholang/tests/reified_queue_parity.rs",
+        "rholang/tests/reified_p5_harness.rs",
+        "rholang/tests/support/agent.rs",
+        "rholang/tests/support/charged_host.rs",
+        "rholang/tests/support/props.rs",
+        "rholang/tests/support/session.rs",
+        "rholang/tests/reified_bag.rs",
+        "rholang/tests/reified_cell.rs",
+        "rholang/tests/reified_stack.rs",
+        "rholang/tests/reified_array_vector.rs",
+        "rholang/tests/reified_families.rs",
+        "rholang/tests/reified_hooks_p5.rs",
+        "rholang/tests/reified_engine_props.rs",
+        "rholang/tests/reified_determinism.rs",
+        "rholang/tests/reified_pattern_enforcement.rs",
+        "rholang/tests/reified_merge_p5.rs",
+        "rholang/tests/reified_set.rs",
+        "rholang/tests/reified_priority_queue.rs",
+        "rholang/tests/reified_joins.rs",
+        "rholang/tests/reified_join_props.rs",
+        "rholang/tests/reified_pathmap.rs"
+      ],
+      "property_files": [
+        "rholang/tests/support/props.rs"
+      ]
+    },
+    "p6": {
+      "description": "Phase P6, the VectorDB family and its ChromaDB search backend (design v3). Step 1 adds the generic prerequisites: the config of a plan, the waiter policy of version 1 and of a join slot (Nil, a priority-queue level, a VectorDB query), the record codecs of a VectorDB space, and the bound of a side with CapacityExceeded. Step 2 adds the exact numeric core: the ingress of every number kind, the exact kernels, the squared-form decisions, the score orders, the selection order and the correctly rounded delivered values. Step 3 (design steps 3 and 4) adds the VectorDB driver and its paths in the join engine: the config, the query checks, the records, the selection, single mode, list mode, OFFER-VDB, LIST-CASCADE, Rule E with the carry at the round cap, the family and the factory rows, and ListModeInJoin. Step 6 adds rho:lang:vector: add, scale, dot, norm and distance, exact in the widest kind of the inputs, the replies [true, value] and [false, code, detail], the packing of a call into [ret, [op, x…]] and the metering of the process. Step 7a adds the recorded processes rho:vectordb:embed and rho:vectordb:ann, which only a build with the feature chromadb registers (decision 113). Their replies are [true, ...] and the base failure reply [false, code, message] with EXT_BAD_ARG or EXT_FAILED (decision 105). Play checks an ann call and records the reply by the base rules of native play (decision 104). Replay makes no checks and delivers the recorded reply (decision 116). The step also adds the node-local services with the unavailable defaults, the feature-gated SBERT and ChromaDB backends, and the mirror entry of the config reply. Step 7b adds the mirror publication: the capture of the net writes of a transaction of a mirrored space, and the batch of each commit. A commit of a play publishes its batch before its hold drops, and replay, reporting and native replay publish nothing (decision 98). The mirror writer has a bounded queue and a bounded retry, and it drops a refused or failed batch (decision 114). Decision 114 retired step 7c, the mirror reconciler, with the watermark, the channel registry and the dirty collections.",
+      "sources": [
+        "rholang/src/rust/interpreter/spaces/record.rs",
+        "rholang/src/rust/interpreter/spaces/generic.rs",
+        "rholang/src/rust/interpreter/spaces/join.rs",
+        "rholang/src/rust/interpreter/spaces/pathmap/join.rs",
+        "rholang/src/rust/interpreter/spaces/errors.rs",
+        "rholang/src/rust/interpreter/spaces/types/config.rs",
+        "rholang/src/rust/interpreter/tensor/num.rs",
+        "rholang/src/rust/interpreter/tensor/exact.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/similarity.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/query.rs",
+        "rholang/src/rust/interpreter/spaces/families.rs",
+        "rholang/src/rust/interpreter/spaces/factory/defaults.rs",
+        "rholang/src/rust/interpreter/spaces/factory/constructor.rs",
+        "rholang/src/rust/interpreter/spaces/factory/urn.rs",
+        "rholang/src/rust/interpreter/reified/system_channels.rs",
+        "rholang/src/rust/interpreter/reified/system_processes.rs",
+        "models/src/rust/reified/validation.rs",
+        "models/src/rust/reified/query_spec.rs",
+        "rspace++/src/rspace/space_store_handle.rs",
+        "rholang/src/rust/interpreter/tensor/ops.rs",
+        "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+        "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+        "rholang/src/rust/interpreter/reified/handle.rs",
+        "rholang/src/rust/interpreter/spaces/namespace.rs",
+        "rholang/src/rust/interpreter/spaces/mirror.rs",
+        "rholang/src/rust/interpreter/reified/runtime.rs",
+        "rholang/src/rust/interpreter/spaces/agent.rs"
+      ],
+      "entry_points": [
+        {
+          "file": "rholang/src/rust/interpreter/spaces/record.rs",
+          "pattern": "pub enum WaiterPolicy {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/record.rs",
+          "pattern": "pub fn policy_of(par: &Par) -> Option<WaiterPolicy> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/record.rs",
+          "pattern": "pub fn wrap_policy_continuation_from_parts("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/record.rs",
+          "pattern": "pub fn continuation_policy_slots("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/record.rs",
+          "pattern": "pub fn wrap_vdb_datum("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/record.rs",
+          "pattern": "pub fn unwrap_vdb_datum("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub enum SideBound {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "    pub fn config(&self) -> &'p SpaceConfig { self.plan.config }"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "    CapacityExceeded,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/num.rs",
+          "pattern": "pub fn number_of(par: &Par) -> Result<Number, NumError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/num.rs",
+          "pattern": "pub fn vector_of("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/num.rs",
+          "pattern": "pub fn round_to_f64(x: &Exact) -> Result<f64, NumError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/num.rs",
+          "pattern": "pub fn sqrt_to_f64(x: &Exact) -> Result<f64, NumError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/exact.rs",
+          "pattern": "pub fn dot(a: &ExactVector, b: &ExactVector) -> Result<Exact, NumError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/exact.rs",
+          "pattern": "pub fn score("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/exact.rs",
+          "pattern": "pub fn better(a: &Score, b: &Score) -> Result<Option<Ordering>, NumError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/exact.rs",
+          "pattern": "pub fn within("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/exact.rs",
+          "pattern": "pub fn delivered(score: &Score, query: &Query) -> Result<f64, NumError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/exact.rs",
+          "pattern": "pub fn selection_order("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/exact.rs",
+          "pattern": "pub fn rank("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+          "pattern": "pub struct VectorDbDiscipline;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+          "pattern": "pub fn vdb_config(config: &SpaceConfig) -> Result<VdbConfig, SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+          "pattern": "pub fn query_of("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+          "pattern": "pub fn vdb_record("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+          "pattern": "pub fn eligible<V: StoreView>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+          "pattern": "pub fn list_selection<V: StoreView>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/query.rs",
+          "pattern": "    fn list_offer<V: StoreView>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/query.rs",
+          "pattern": "pub fn retire_list_members<D: Discipline>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+          "pattern": "pub fn lift_record("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+          "pattern": "fn offer_plan("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+          "pattern": "fn receive_plan("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+          "pattern": "fn run_tail("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/join.rs",
+          "pattern": "    fn query_bind<V: StoreView>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/join.rs",
+          "pattern": "    fn offer_list<V: StoreView>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/join.rs",
+          "pattern": "    fn receive_list("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/join.rs",
+          "pattern": "    fn list_cascade_fire<V: StoreView>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/join.rs",
+          "pattern": "    fn lift_and_reoffer_list("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "    Query,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "    ListModeInJoin,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/families.rs",
+          "pattern": "Family::HashMapVectorDb"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/urn.rs",
+          "pattern": "pub const P6_FAMILY_ROWS"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
+          "pattern": "pub const P6_SYSTEM_CHANNELS"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/ops.rs",
+          "pattern": "pub fn evaluate(call: &Par) -> Result<Par, OpFailure> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/ops.rs",
+          "pattern": "pub fn reply(result: Result<Par, OpFailure>) -> Result<Par, OpFailure> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/tensor/ops.rs",
+          "pattern": "pub enum ReplyCode {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
+          "pattern": "pub const VECTOR_PROCESS: SystemChannel = SystemChannel {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
+          "pattern": "pub const P6_PROCESSES: [SystemChannel; 3] = [VECTOR_PROCESS, EMBED_PROCESS, ANN_PROCESS];"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
+          "pattern": "pub fn packs_arguments(op: u8) -> bool {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
+          "pattern": "async fn vector("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "pub fn ok_reply(values: Vec<Par>) -> Par {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "pub trait Embedder: Send + Sync {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "pub trait MirrorBackend: Send + Sync {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "pub fn install(services: VectorDbServices) -> Option<Arc<VectorDbServices>> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "pub fn current() -> Arc<VectorDbServices> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "pub fn collection_name(sid: &[u8; SID_LEN]) -> String {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "pub fn channel_digest(key: &CollectionKey) -> String {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "pub fn node_services() -> VectorDbServices {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "pub struct SbertEmbedder {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "pub struct ChromaMirror {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
+          "pattern": "async fn embed("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
+          "pattern": "async fn ann("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
+          "pattern": "async fn ann_request("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
+          "pattern": "async fn ann_answer(services: &VectorDbServices, request: AnnRequest) -> Option<Par> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
+          "pattern": "pub const EMBED_PROCESS: SystemChannel = SystemChannel {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
+          "pattern": "pub const ANN_PROCESS: SystemChannel = SystemChannel {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
+          "pattern": "pub const EMBED: u8 = 0x24;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
+          "pattern": "pub const ANN: u8 = 0x25;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/handle.rs",
+          "pattern": "fn config_reply("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mirror.rs",
+          "pattern": "pub const MIRROR_ENTRY: &str = \"mirror\";"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mirror.rs",
+          "pattern": "pub enum MirrorMetric {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mirror.rs",
+          "pattern": "pub struct MirrorRecord {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mirror.rs",
+          "pattern": "pub struct MirrorCapture {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mirror.rs",
+          "pattern": "    pub fn writes(&self, receipt: &ParSpaceReceipt) -> Option<MirrorWrites> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mirror.rs",
+          "pattern": "impl From<MirrorWrites> for MirrorBatch {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mirror.rs",
+          "pattern": "    fn from(writes: MirrorWrites) -> Self {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "pub struct MirrorWriter {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "    pub fn spawn_with(mirror: Arc<dyn MirrorBackend>, capacity: usize) -> Arc<Self> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "    pub async fn flush(&self) {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "    pub fn publish(&self, batches: Vec<MirrorBatch>) {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+          "pattern": "    pub fn with_writer(embedder: Arc<dyn Embedder>, mirror: Arc<dyn MirrorBackend>) -> Self {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "    pub async fn run_op("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "    capture: Option<Box<dyn CommitCapture>>,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "    pub effect: Option<Arc<dyn CommitEffect>>,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/mirror.rs",
+          "pattern": "pub fn record_of_datum("
+        }
+      ],
+      "tests": [
+        "rholang/src/rust/interpreter/spaces/record.rs",
+        "rholang/src/rust/interpreter/spaces/generic.rs",
+        "rholang/src/rust/interpreter/tensor/num.rs",
+        "rholang/src/rust/interpreter/tensor/exact.rs",
+        "rholang/tests/reified_vectordb.rs",
+        "rholang/tests/support/props.rs",
+        "rholang/src/rust/interpreter/tensor/ops.rs",
+        "rholang/tests/reified_vector_ops.rs",
+        "rholang/src/rust/interpreter/reified/vectordb_services.rs",
+        "rholang/src/rust/interpreter/reified/handle.rs",
+        "rholang/tests/reified_vectordb_chroma.rs",
+        "rholang/tests/support/backends.rs",
+        "rholang/src/rust/interpreter/spaces/mirror.rs",
+        "rholang/src/rust/interpreter/spaces/factory/constructor.rs",
+        "rholang/tests/support/certify.rs"
+      ],
+      "property_files": [
+        "rholang/src/rust/interpreter/tensor/exact.rs",
+        "rholang/tests/support/props.rs"
+      ]
+    },
+    "p7": {
+      "description": "Phase P7, the deploy-scoped qualifiers, the volatile sweep, dangling ids, Seq, HashSet and the theory seam (design v3). Step 1 adds the temp qualifier, the per-evaluation volatile registry (VR-1, VR-2), the sweep at the end of each root evaluation under the boundary guard (VR-3 to VR-8), and the dangling checks of DG-1 to DG-4: DanglingHandle and DanglingName with the space id, the getSpaceAgent reply with the space id, and the check of each route, use block and handle call. Step 2 adds the Seq rules: the seq qualifier at gate 3 (QT-5), the send rule of seq names (SQ-1, SQ-2), the claims of each channel of a seq space with their store after a successful commit (SQ-3, SQ-4), the internal origin of re-issues (A3), and the charges of the checks (SQ-8). Step 3 adds the HashSet store (HS-1 to HS-8): the HashSet outer store with the key, the channels and the names of the HashMap store, the payload and pattern hooks of the outer stores before any staging (PayloadNotEmpty, PatternNotEmpty), and the six HashSet families with their schemas, dispatch arms, factory rows and system channels. Step 4 adds the theory seam (TH-1 to TH-10): the builtin theories and their structural checks, the theory identity with its canonical bytes in the config (decision 74), the resolution of each config read, gate 4 of the factory, the admission of each value of a send before any staging, the check of each stored datum of a match after the guard at every user-match site, and the commit guard of two or more leases. Step 5 adds the evidence of rehydration and charging (RH-1 to RH-4) and of every dangling row of DG-1 and DG-2: the rehydration suite and the restart suite of three processes over the shared native harness. Step 6 adds the native rows of N3 for temp, seq and HashSet spaces, and the mutant controls of design v3 section 11. Decision 90 (C6, step D) retired the execution model of gate 3 and QualifierUnavailable, because spaces run only in native execution.",
+      "sources": [
+        "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+        "rholang/src/rust/interpreter/spaces/agent.rs",
+        "rholang/src/rust/interpreter/spaces/errors.rs",
+        "rholang/src/rust/interpreter/spaces/generic.rs",
+        "rholang/src/rust/interpreter/spaces/factory/constructor.rs",
+        "rholang/src/rust/interpreter/reified/runtime.rs",
+        "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+        "rholang/src/rust/interpreter/reified/factory.rs",
+        "rholang/src/rust/interpreter/reified/system_processes.rs",
+        "rholang/src/rust/interpreter/reified/seq.rs",
+        "rholang/src/rust/interpreter/spaces/join.rs",
+        "rholang/src/rust/interpreter/reified/execution.rs",
+        "rholang/src/rust/interpreter/spaces/outer/hashset.rs",
+        "rholang/src/rust/interpreter/spaces/families.rs",
+        "rholang/src/rust/interpreter/spaces/factory/defaults.rs",
+        "rholang/src/rust/interpreter/spaces/factory/urn.rs",
+        "rholang/src/rust/interpreter/reified/system_channels.rs",
+        "rholang/src/rust/interpreter/spaces/pathmap/join.rs",
+        "rholang/src/rust/interpreter/spaces/theory/mod.rs",
+        "rholang/src/rust/interpreter/spaces/theory/builtin.rs",
+        "rholang/src/rust/interpreter/spaces/theory/identity.rs",
+        "rholang/src/rust/interpreter/spaces/types/config.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/scan.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/stack.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/similarity.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/query.rs",
+        "rholang/src/rust/interpreter/spaces/disciplines/lanes.rs",
+        "rholang/src/rust/interpreter/reified/handle.rs"
+      ],
+      "entry_points": [
+        {
+          "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+          "pattern": "pub fn ephemeral_space(id: &[u8]) -> Option<NativeSpace> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+          "pattern": "pub struct VolatileRegistry {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+          "pattern": "pub fn record_locked(&self, keys: &[Par]) {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+          "pattern": "pub fn record_space(&self, space: NativeSpace, qualifier: SpaceQualifier) {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+          "pattern": "pub fn take_channels(&self) -> Vec<Par> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub volatile: Arc<VolatileRegistry>,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "self.volatile.record_locked(lock_keys);"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "DanglingHandle { space: SpaceId },"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "DanglingName { space: SpaceId },"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "pub fn record_ephemeral_space(&self, space: NativeSpace, qualifier: SpaceQualifier) {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "pub fn check_live_space(&self, space: NativeSpace) -> Result<(), SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "pub fn check_live(&self, channel: &Par) -> Result<(), SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "pub async fn sweep_volatile("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "pub(in crate::rust::interpreter) fn begin_root_evaluation(&self) -> bool {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "pub(in crate::rust::interpreter) async fn end_root_evaluation("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "fn check_route_live(&self, channel: &Par, route: &Route) -> Result<(), SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
+          "pattern": "fn dangling_reply(space: SpaceId) -> Par {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/seq.rs",
+          "pattern": "pub fn check_send("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/seq.rs",
+          "pattern": "fn check_unforgeable("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+          "pattern": "pub struct SeqClaims {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+          "pattern": "pub enum ClaimRole {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+          "pattern": "pub fn store(self, rows: usize) {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+          "pattern": "pub fn seq_spaces(&self) -> BTreeSet<SpaceId> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "fn claim(&mut self, channel: &Par, role: ClaimRole) -> Result<(), SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/join.rs",
+          "pattern": "fn claim_own("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub enum OpOrigin {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/constructor.rs",
+          "pattern": "if !registered.supports_qualifier(qualifier) {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/factory.rs",
+          "pattern": "        self.runtime.ensure_available()?;\n        let constructor = FactoryConstructor::validate(self.family, ctor)?;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "reducer.space_op_from(op, None, OpOrigin::Internal).await"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "seq::check_send(&chan, &data.pars, &seq)?;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "SeqSent { space: SpaceId },"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "SeqConcurrent { space: SpaceId },"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/outer/hashset.rs",
+          "pattern": "pub struct HashSetOuter;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/outer/hashset.rs",
+          "pattern": "fn check_payload(&self, data: &ListParWithRandom) -> Result<(), SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/outer/hashset.rs",
+          "pattern": "fn check_patterns(&self, pattern: &BindPattern) -> Result<(), SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "SpaceOp::Produce(op) => self.outer.check_payload(&op.data)?,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "SpaceOp::Consume(op) => self.outer.check_patterns(&op.pattern)?,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/join.rs",
+          "pattern": "agent.outer().check_patterns(&bind.pattern)?;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/join.rs",
+          "pattern": "agent.outer().check_payload(&op.data)?;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "PayloadNotEmpty,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "PatternNotEmpty,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/families.rs",
+          "pattern": "pub const HashSetPriorityQueue: Family = Family::new("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/urn.rs",
+          "pattern": "pub const P7_FAMILY_ROWS: [(SpaceFactoryUrn, SystemChannel); 6] = ["
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
+          "pattern": "pub const P7_SYSTEM_CHANNELS: [SystemChannel; 6] = ["
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/defaults.rs",
+          "pattern": "Family::of_urn(family).map(|family| (family.constructor_schema(), family.required_params()))"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_processes.rs",
+          "pattern": "for (family, channel) in p7_families {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/theory/mod.rs",
+          "pattern": "pub fn resolve(identity: &TheoryIdentity) -> Result<Arc<dyn SpaceTheory>, SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/theory/mod.rs",
+          "pattern": "pub fn admit_values("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/theory/mod.rs",
+          "pattern": "pub trait SpaceTheory: Send + Sync + std::fmt::Debug {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/theory/builtin.rs",
+          "pattern": "pub fn sole(value: &Par) -> Option<&ExprInstance> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/theory/builtin.rs",
+          "pattern": "pub fn of_identity(identity: &TheoryIdentity) -> Option<Self> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/theory/identity.rs",
+          "pattern": "pub fn to_bytes(&self) -> Vec<u8> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/theory/identity.rs",
+          "pattern": "pub fn from_bytes(bytes: &[u8]) -> Option<Self> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/factory/constructor.rs",
+          "pattern": "fn theory_gate(name: &str, args: &[Par]) -> Result<TheoryIdentity, SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "pub(crate) fn theory_admits(&self, stored: &[StoredMatch<'_>]) -> Result<bool, SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "fn check_leases(leases: &[Box<dyn TheoryCommitLease>]) -> Result<(), SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/join.rs",
+          "pattern": "fn stored_payload<V: StoreView>("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "TheoryRefuted { theory: String, index: usize },"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "TheoryUndetermined { theory: String, index: usize },"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/errors.rs",
+          "pattern": "NestedCommitGuard,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/types/config.rs",
+          "pattern": "theory::resolve(identity)?;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/handle.rs",
+          "pattern": "(THEORY_KEY, Some(identity)) => identity.to_par(),"
+        }
+      ],
+      "tests": [
+        "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+        "rholang/src/rust/interpreter/reified/runtime.rs",
+        "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+        "rholang/tests/reified_temp_seq.rs",
+        "rholang/tests/reified_volatile_sweep.rs",
+        "rholang/tests/support/certify.rs",
+        "rholang/tests/support/family_programs.rs",
+        "rholang/tests/support/kind_kit.rs",
+        "rholang/tests/support/props.rs",
+        "rholang/tests/reified_seq.rs",
+        "rholang/src/rust/interpreter/reified/seq.rs",
+        "rholang/tests/reified_hashset.rs",
+        "rholang/tests/reified_rehydrate.rs",
+        "rholang/tests/reified_restart_rehydrate.rs",
+        "rholang/tests/reified_pattern_enforcement.rs"
+      ],
+      "property_files": [
+        "rholang/src/rust/interpreter/reified/runtime.rs",
+        "rholang/tests/support/props.rs"
+      ]
+    },
+    "p8": {
+      "description": "Phase P8, the spaces that user agents implement (design v2, plan decision 77). Step 1 (W1 and W5) adds the routes of user agents with the agent reference and the raw channel (AG-1), the use-context of a native space or an agent (AG-2), the write rule of an agent reference under the bundle rule of eval_send (AG-4, the generalized HandleNotWritable), the abort of a persistent send to a matcher or body capability (A13), the canonical matcher state with its strict codec (TR-5), the matcher and body ids of the namespace, the matcher process (MO-1 to MO-4) and the sink (SK-1) with their URN-bound definitions after the factories of P7 (U1). Step 2 (W2 and W7) adds the call of a send on an agent space (TS-1 to TS-3, AG-4), its sink channel (TS-2), and the R7 replies to agent-minted names (R7A-1). Step 3 (W3 and W6) adds the translation of a receive (TR-1 to TR-7: guard walk and placement, matcher and body capabilities, the call), the native consume of a handle (HC-1 to HC-3), and the codes QuerySpecUnsupportedOnAgentSpace, AgentGuardSpansJoin, AgentPatternTooDeep and the reply code MatcherSetMismatch. Step 4 (W4) adds the translation of `new` (TN-1 to TN-5): the hook reified_new, which is now the body of eval_new in reduce.rs, agent_new, translate_new and the agent-minted names. The code AgentSpacesUnavailable retires. Step 5 (W8) adds the reference agent example, an agent of the Agents FIPS with HashMap channels and bag collections, and the conformance kit, which runs every case against the reference agent and a wrapper over a native handle. Step 6 (W9) adds no production code: the model AgentSpaces.tla, the maps, the properties of its invariants and the documents.",
+      "sources": [
+        "rholang/src/rust/interpreter/reified/user_agent.rs",
+        "rholang/src/rust/interpreter/reified/route.rs",
+        "rholang/src/rust/interpreter/reified/scope.rs",
+        "rholang/src/rust/interpreter/reified/system_channels.rs",
+        "rholang/src/rust/interpreter/reified/system_processes.rs",
+        "rholang/src/rust/interpreter/reified/errors.rs",
+        "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+        "rholang/src/rust/interpreter/spaces/namespace.rs",
+        "rholang/src/rust/interpreter/reified/execution.rs",
+        "rholang/src/rust/interpreter/reified/handle.rs",
+        "rholang/src/rust/interpreter/spaces/errors.rs"
+      ],
+      "entry_points": [
+        {
+          "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+          "pattern": "pub struct MatcherState {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+          "pattern": "pub fn decode(bytes: &[u8]) -> Result<Option<Self>, SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+          "pattern": "pub struct MatcherProcess {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+          "pattern": "pub async fn sink(contract_args: ContractArgs) -> Result<Vec<Par>, InterpreterError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/route.rs",
+          "pattern": "pub fn agent_parts(channel: &Par) -> Option<(&Par, &Par)> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/scope.rs",
+          "pattern": "pub enum UseKind {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/scope.rs",
+          "pattern": "pub fn call_channel(agent: &Par) -> Result<Par, SpaceRefError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
+          "pattern": "pub const MATCHER_OP_PROCESS: SystemChannel = SystemChannel {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/system_channels.rs",
+          "pattern": "pub const SINK_OP_PROCESS: SystemChannel = SystemChannel {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
+          "pattern": "pub fn matcher_channel(state: &[u8]) -> Vec<u8> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/namespace.rs",
+          "pattern": "pub fn body_channel(tag: &[u8; SID_LEN]) -> Vec<u8> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+          "pattern": "pub fn sink_channel() -> Par { SINK.clone() }"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+          "pattern": "pub fn produce_call("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "let (call, call_data) = user_agent::produce_call(&agent, raw, data)?;"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/execution.rs",
+          "pattern": "pub fn r7_route(channel: &Par) -> Result<Route, SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+          "pattern": "pub fn translate_receive("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+          "pattern": "pub fn place_guard("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+          "pattern": "pub fn guard_indices(guard: &Par) -> Result<BTreeSet<u32>, SpaceError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/handle.rs",
+          "pattern": "fn describes_one_receive(states: &[MatcherState]) -> bool {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "async fn agent_consume("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reduce.rs",
+          "pattern": "            Ok(bound) => self.reified_new(new, &env, bound, rand).await,"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "    pub(super) async fn reified_new("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "    async fn agent_new("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+          "pattern": "pub fn translate_new("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/user_agent.rs",
+          "pattern": "pub fn agent_minted_name(agent: Par, raw: Par) -> Par {"
+        },
+        {
+          "file": "examples/reified_rspaces/agent_hashmap_bag.rho",
+          "pattern": "agent agentHashmapBag {"
+        },
+        {
+          "file": "rholang/tests/reified_agent_conformance.rs",
+          "pattern": "struct AgentUnderTest {"
+        }
+      ],
+      "tests": [
+        "rholang/src/rust/interpreter/reified/user_agent.rs",
+        "rholang/src/rust/interpreter/reified/route.rs",
+        "rholang/src/rust/interpreter/reified/scope.rs",
+        "rholang/src/rust/interpreter/reified/system_channels.rs",
+        "rholang/src/rust/interpreter/reified/system_processes.rs",
+        "rholang/tests/reified_p8_props.rs",
+        "rholang/tests/reified_routing.rs",
+        "rholang/tests/reified_factory.rs",
+        "rholang/tests/reified_p4_props.rs",
+        "rholang/src/rust/interpreter/reified/execution.rs",
+        "rholang/tests/reified_user_agents.rs",
+        "rholang/src/rust/interpreter/reified/handle.rs",
+        "rholang/tests/reified_handle.rs",
+        "rholang/tests/reified_agent_conformance.rs"
+      ],
+      "property_files": [
+        "rholang/tests/reified_p8_props.rs"
+      ]
+    },
+    "p9": {
+      "description": "Phase P9, consensus integration (design v2, plan decision 80). P9 fixes two defects of Reified production code. An allocation job of `new` takes the authority of a call (call_authority, P9 step 2, rule AL-8). The creation job of a temp or seq space records the space after its commit, inside the job (record_created in the finish closure of GenericSpace::prepare_create, decision 83), and the factory no longer records it. P9 adds the suites of N1, N2, N4, N7 and N9, the merge and the replay of spaces across blocks, the LFS suite, the two-block property of the substrate (H29), and their shared support. Step 0 backported the DR-119 fix of bug 11004 (decision 81), and decision 84 reverts that backport, so the phase holds no Casper source.",
+      "sources": [
+        "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+        "rholang/src/rust/interpreter/reified/factory.rs",
+        "rholang/src/rust/interpreter/reified/runtime.rs",
+        "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+        "rholang/src/rust/interpreter/spaces/generic.rs"
+      ],
+      "entry_points": [
+        {
+          "file": "rholang/src/rust/interpreter/spaces/ephemeral.rs",
+          "pattern": "pub fn record_created(&self, space: NativeSpace, qualifier: SpaceQualifier) {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/generic.rs",
+          "pattern": "volatile.record_created(space, qualifier);"
+        }
+      ],
+      "tests": [
+        "rholang/tests/reified_n1_replay.rs",
+        "rholang/tests/reified_cross_block_merge.rs",
+        "rholang/tests/reified_cross_process.rs",
+        "rholang/tests/reified_lfs.rs",
+        "rholang/tests/loom_reified.rs",
+        "rholang/tests/reified_native_spaces.rs",
+        "rholang/tests/reified_seq.rs",
+        "rholang/tests/reified_merge_p5.rs",
+        "rholang/tests/support/mod.rs",
+        "rholang/tests/support/blocks.rs",
+        "rholang/tests/support/coverage.rs",
+        "rholang/tests/support/family_programs.rs",
+        "rholang/tests/support/kind_kit.rs",
+        "rholang/tests/support/merge.rs",
+        "rholang/tests/support/certify.rs",
+        "rholang/tests/support/process.rs",
+        "casper/tests/reified/mod.rs",
+        "casper/tests/reified/n4.rs",
+        "casper/tests/reified/support.rs",
+        "rspace++/tests/reified_space_store_handle_props.rs"
+      ],
+      "property_files": [
+        "rspace++/tests/reified_space_store_handle_props.rs",
+        "rholang/src/rust/interpreter/reified/runtime.rs"
+      ]
+    },
+    "p10": {
+      "description": "Phase P10, the formal-verification closure, the documents, the examples, the benchmarks and the FIPS matrix (design v2, plan decision 85). Step S1 adds no Rust code. Each later step adds its tests here, and its sources if it must change production code. Step S7 adds the property tests of Checkpoint.v. Step S2 adds the examples harness and the test of the invalid syntax corpus, whose file reified_syntax_corpus.rs also holds a property test. Step S5 adds the replay trace test to the examples harness and the merge trace test to reified_cross_block_merge.rs.",
+      "sources": [],
+      "entry_points": [],
+      "tests": [
+        "rspace++/tests/reified_checkpoint_props.rs",
+        "rholang/tests/reified_examples_execute.rs",
+        "rholang/tests/reified_syntax_corpus.rs",
+        "rholang/tests/reified_cross_block_merge.rs"
+      ],
+      "property_files": [
+        "rspace++/tests/reified_checkpoint_props.rs",
+        "rholang/tests/reified_syntax_corpus.rs"
+      ]
+    },
+    "ca": {
+      "description": "Phase CA, the base change to `ca-canary` (decisions 153 to 159). `ca-canary` has no native execution, so spaces run in its play (the play host space_play.rs, base edit E6), in its rigged replay (the replay host space_replay.rs, base edit E1) and in reporting (base edit E5). Rigged replay orders the space transactions by the rigged log (decision 156, rules R0 to R7 of the replay design). Each rig builds the order state of its log again (base edits E2 and E3). A job runs CHECK-READY, a job that is not ready parks its ticket with a waker, COMMIT-ROW uses each row once and wakes the parked jobs, and a record that ends early leaves a cut ticket. check_replay_data reports each ticket that is left as UnusedCommEvent (base edit E4). The substrate adds the modes Replay and Reporting, the declaration of the own first operation (R0), CHECK-READY, the park of a handle and the errors NotReady and RecordCut. run_job ends a job that is not ready with NotReady, and the park seam of the reducer hooks parks it (R.5). The phase takes the place of phase d47 (decision 47, spaces in native execution), whose mechanism `ca-canary` does not have. It keeps the sources of d47, SpaceEnv::begin and the certification suite of decision 47, which now certifies each play by rigged replay (support/certify.rs). The tests are the order tests of space_replay.rs, the tests of plan section R.10 with their support, and the certification suite.",
+      "sources": [
+        "rspace++/src/rspace/space_store_handle.rs",
+        "rspace++/src/rspace/rspace/space_play.rs",
+        "rspace++/src/rspace/replay_rspace/space_replay.rs",
+        "rholang/src/rust/interpreter/spaces/agent.rs",
+        "rholang/src/rust/interpreter/reified/runtime.rs",
+        "rholang/src/rust/interpreter/reified/reducer_hooks.rs"
+      ],
+      "entry_points": [
+        {
+          "file": "rspace++/src/rspace/replay_rspace.rs",
+          "pattern": "mod space_replay;"
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace.rs",
+          "pattern": "    order: Arc<std::sync::RwLock<space_replay::OrderState>>,"
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace.rs",
+          "pattern": "        let order = space_replay::OrderState::build(&log);"
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace.rs",
+          "pattern": "        let tickets = self.order.read().expect(\"order state lock\").leftover();"
+        },
+        {
+          "file": "rspace++/src/rspace/reporting_rspace.rs",
+          "pattern": "    pub(crate) replay_rspace: ReplayRSpace<C, P, A, K>,"
+        },
+        {
+          "file": "rspace++/src/rspace/rspace.rs",
+          "pattern": "mod space_play;"
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+          "pattern": "pub(super) struct OrderState {"
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+          "pattern": "    pub(super) fn build(log: &[Event]) -> Self {"
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+          "pattern": "    pub(super) fn check_ready("
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+          "pattern": "    pub(super) fn park(&mut self, ticket: ReplayTicket, waker: ReplayWaker) -> ParkOutcome {"
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+          "pattern": "    pub(super) fn cut(&mut self, ticket: ReplayTicket) {"
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+          "pattern": "    pub(super) fn leftover(&self) -> Vec<String> {"
+        },
+        {
+          "file": "rspace++/src/rspace/replay_rspace/space_replay.rs",
+          "pattern": "impl<C, P, A, K> TxnBackend<C, P, A, K> for ReplayBackend<C, P, A, K>"
+        },
+        {
+          "file": "rspace++/src/rspace/rspace/space_play.rs",
+          "pattern": "impl<C, P, A, K> TxnBackend<C, P, A, K> for PlayBackend<C, P, A, K>"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "            SpaceMode::Replay | SpaceMode::Reporting => true,"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "pub struct ReplayTicket {"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "    NotReady(Box<ReplayTicket>),"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "    RecordCut,"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "    fn declare_own(&mut self, source: OpSource, config: &C) -> Result<(), SpaceTxnError>;"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "    fn check_ready(&mut self, anchor: Option<&Consume>) -> Result<(), SpaceTxnError>;"
+        },
+        {
+          "file": "rspace++/src/rspace/space_store_handle.rs",
+          "pattern": "    pub fn park("
+        },
+        {
+          "file": "rholang/src/rust/interpreter/spaces/agent.rs",
+          "pattern": "pub async fn begin(&self, lock_keys: &[Par]) -> Result<ParSpaceTxn, SpaceTxnError> {"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "        Err(SpaceError::Substrate(SpaceTxnError::NotReady(ticket))) => Ok(JobEnd::NotReady(ticket)),"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "        Err(SpaceError::Substrate(SpaceTxnError::RecordCut)) => Ok(JobEnd::Cut),"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/runtime.rs",
+          "pattern": "                    (SpaceMode::Play, None) | (SpaceMode::Replay | SpaceMode::Reporting, _) => {}"
+        },
+        {
+          "file": "rholang/src/rust/interpreter/reified/reducer_hooks.rs",
+          "pattern": "    pub(crate) fn park_space_step<F>("
+        }
+      ],
+      "tests": [
+        "rspace++/src/rspace/replay_rspace/space_replay.rs",
+        "rspace++/tests/reified_space_replay_order.rs",
+        "rholang/tests/reified_replay_adversarial.rs",
+        "rholang/tests/reified_queue_replay.rs",
+        "rholang/tests/reified_refused_hold.rs",
+        "rholang/tests/support/replay_order.rs",
+        "rholang/tests/reified_native_spaces.rs",
+        "rholang/tests/support/certify.rs"
+      ],
+      "property_files": []
+    }
+  }
+}
