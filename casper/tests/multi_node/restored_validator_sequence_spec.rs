@@ -72,14 +72,16 @@ async fn signed_by_validator(node: &TestNode, record: &Path) -> BlockMessage {
 async fn restored_after_losing_the_latest_block(
     record: &Path,
 ) -> (Vec<TestNode>, TestNode, BlockMessage) {
-    let (_, nodes, restored, lost) = restored_on_a_kept_genesis(record).await;
+    let (_, nodes, restored, lost) = restored_on_a_kept_genesis(record, 4).await;
     (nodes, restored, lost)
 }
 
-/// [`restored_after_losing_the_latest_block`], with the genesis the nodes
-/// were built from, to restart a node.
+/// [`restored_after_losing_the_latest_block`] on a shard of `validators`
+/// equal validators, with the genesis the nodes were built from, to restart
+/// a node.
 async fn restored_on_a_kept_genesis(
     record: &Path,
+    validators: usize,
 ) -> (
     crate::util::genesis_builder::GenesisContext,
     Vec<TestNode>,
@@ -88,13 +90,17 @@ async fn restored_on_a_kept_genesis(
 ) {
     let genesis = GenesisBuilder::new()
         .build_genesis_with_parameters(Some(
-            GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
+            GenesisBuilder::build_genesis_parameters_with_defaults(
+                Some(equal_stakes),
+                Some(validators),
+            ),
         ))
         .await
         .expect("genesis");
-    let mut nodes = TestNode::create_network(genesis.clone(), 4, Some(0.0), None, None, None)
-        .await
-        .expect("network");
+    let mut nodes =
+        TestNode::create_network(genesis.clone(), validators, Some(0.0), None, None, None)
+            .await
+            .expect("network");
     for node in nodes.iter_mut() {
         node.allow_empty_blocks = true;
     }
@@ -105,7 +111,7 @@ async fn restored_on_a_kept_genesis(
     restored.allow_empty_blocks = true;
 
     for _ in 0..2 {
-        for proposer in 0..4 {
+        for proposer in 0..validators {
             let block = if proposer == VALIDATOR {
                 signed_by_validator(&nodes[VALIDATOR], record).await
             } else {
@@ -142,7 +148,7 @@ async fn a_validator_that_restarts_while_recovering_keeps_its_recovery() {
 
     let directory = tempfile::tempdir().expect("temporary directory");
     let record = directory.path().join("signing-record");
-    let (genesis, mut nodes, mut restored, lost) = restored_on_a_kept_genesis(&record).await;
+    let (genesis, mut nodes, mut restored, lost) = restored_on_a_kept_genesis(&record, 4).await;
     let chain = nodes[1].genesis.block_hash.clone();
     let state = RecoveryState {
         recovery_id: vec![7; 32].into(),
@@ -2351,6 +2357,69 @@ async fn a_recovering_validator_reports_its_progress_and_counts_its_steps() {
         3.0,
         "the old block meets the recovery on each of three peers"
     );
+}
+
+/// On three equal validators, the shape #1062 was reported on, the restored
+/// validator needs both of its peers: one commitment holds half the others'
+/// stake, which is no quorum, and the second lets it recover above its lost
+/// block.
+#[tokio::test]
+async fn a_validator_of_three_recovers_once_both_peers_commit() {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::recovery::sign_intent;
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (_, mut nodes, mut restored, lost) = restored_on_a_kept_genesis(&record, 3).await;
+    let chain = nodes[1].genesis.block_hash.clone();
+    let state = RecoveryState {
+        recovery_id: vec![7; 32].into(),
+        anchor_hash: chain.clone(),
+    };
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    admit(&mut restored, &lost).await;
+    let intent = sign_intent(
+        &nodes[VALIDATOR]
+            .validator_id_opt
+            .clone()
+            .expect("validator"),
+        &state,
+        &chain,
+    );
+    let new_record = directory.path().join("record-of-a-new-volume");
+
+    for peer in [1, 2] {
+        assert!(nodes[peer]
+            .casper
+            .note_recovery_intent(intent.clone())
+            .expect("intent"));
+        let committing = nodes[peer].create_block_unsafe(&[]).await.expect("block");
+        for node in nodes.iter_mut().skip(1).chain([&mut restored]) {
+            admit(node, &committing).await;
+        }
+        if peer == 1 {
+            assert_eq!(
+                propose(&restored, &new_record)
+                    .await
+                    .propose_result
+                    .not_ready_reason(),
+                Some(NotReadyReason::Recovering),
+                "one peer of two is no quorum"
+            );
+        }
+    }
+    let recovery = propose(&restored, &new_record)
+        .await
+        .block_message_opt
+        .expect("both peers are a quorum");
+    assert_eq!(recovery.seq_num, lost.seq_num + 1);
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+    }
 }
 
 /// A node that holds its own validator's recovery intent commits nothing for

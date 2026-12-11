@@ -103,6 +103,19 @@ fn promise(statement: &Statement) -> Option<Promise<'_>> {
     }
 }
 
+/// The committee a recovery of `own` is weighed against: every member but
+/// `own`, whose stake cannot vouch for its own recovery.
+fn others_of(
+    committee: &[models::rust::casper::protocol::casper_message::Bond],
+    own: &[u8],
+) -> Vec<models::rust::casper::protocol::casper_message::Bond> {
+    committee
+        .iter()
+        .filter(|bond| bond.validator.as_ref() != own)
+        .cloned()
+        .collect()
+}
+
 /// A block that commits to a validator's recovery, and the block of the
 /// validator it names, with its sequence number.
 pub struct Committer {
@@ -217,14 +230,7 @@ pub fn recovery_fault(
         .into_iter()
         .map(|committer| (committer.latest_hash, committer.latest_seq))
         .collect();
-    let committee: Vec<_> = block
-        .body
-        .state
-        .bonds
-        .iter()
-        .filter(|bond| bond.validator != block.sender)
-        .cloned()
-        .collect();
+    let committee = others_of(&block.body.state.bonds, &block.sender);
     if crate::rust::committee_handoff::heard_quorum(
         &signed, unheard, &committee, genesis, threshold,
     )
@@ -393,11 +399,7 @@ pub fn recovery_statement(
         }
         blocks.push(committer.block);
     }
-    let others: Vec<_> = committee
-        .iter()
-        .filter(|bond| bond.validator.as_ref() != own)
-        .cloned()
-        .collect();
+    let others = others_of(committee, own);
     let Some(unheard) =
         crate::rust::committee_handoff::quorum_proofs(&blocks, &others, genesis, threshold)
     else {
@@ -445,11 +447,7 @@ pub fn recovery_progress(
     .into_iter()
     .map(|committer| committer.block)
     .collect();
-    let others: Vec<_> = committee
-        .iter()
-        .filter(|bond| bond.validator.as_ref() != own)
-        .cloned()
-        .collect();
+    let others = others_of(committee, own);
     let stake_of = |validator: &ByteString| {
         others
             .iter()
@@ -1064,6 +1062,143 @@ mod tests {
             None,
             "the record protects the chain it names a block on"
         );
+    }
+
+    /// A recovery needs finality's quorum of the committee without its own
+    /// validator: more than half, and more than (1 + θ)/2, of the others'
+    /// stake. Each row names the stakes of the validator and its peers, how
+    /// many peers commit, θ in ppm, and whether that is a quorum.
+    #[test]
+    fn a_recovery_needs_finality_s_quorum_of_the_others_and_nothing_more() {
+        use models::rust::block_implicits::get_random_block_default;
+        use models::rust::casper::protocol::casper_message::Bond;
+
+        use crate::rust::committee_handoff::{quorum_proofs, Genesis};
+        use crate::rust::safety::clique_oracle::FtThreshold;
+
+        let quorum = |stakes: &[u64], committing: usize, ppm: i64| {
+            let members: Vec<ValidatorIdentity> = stakes
+                .iter()
+                .map(|_| {
+                    let (secret, _) = Secp256k1.new_key_pair();
+                    ValidatorIdentity::new(&secret)
+                })
+                .collect();
+            let committee: Vec<Bond> = members
+                .iter()
+                .zip(stakes)
+                .map(|(member, stake)| Bond {
+                    validator: member.public_key.bytes.clone().into(),
+                    stake: (*stake).into(),
+                })
+                .collect();
+            let genesis = Genesis {
+                hash: Bytes::from_static(&[9; 32]),
+                bonds: committee.clone(),
+            };
+            let recovering = &members[0].public_key.bytes;
+            let blocks: Vec<BlockMessage> = members[1..=committing]
+                .iter()
+                .map(|member| member.sign_block(&get_random_block_default()))
+                .collect();
+            quorum_proofs(
+                &blocks,
+                &others_of(&committee, recovering),
+                &genesis,
+                FtThreshold::from_ppm(ppm),
+            )
+            .is_some()
+        };
+
+        for (stakes, committing, ppm, expected, case) in [
+            (
+                &[10, 10, 10][..],
+                1,
+                100_000,
+                false,
+                "3 validators, one of two peers",
+            ),
+            (
+                &[10, 10, 10][..],
+                2,
+                100_000,
+                true,
+                "3 validators, both peers",
+            ),
+            (
+                &[10, 10, 10][..],
+                1,
+                670_000,
+                false,
+                "3 validators at 0.67, one peer",
+            ),
+            (
+                &[10, 10, 10][..],
+                2,
+                670_000,
+                true,
+                "3 validators at 0.67, both peers",
+            ),
+            (
+                &[10, 10, 10, 10][..],
+                1,
+                100_000,
+                false,
+                "4 validators, one of three",
+            ),
+            (
+                &[10, 10, 10, 10][..],
+                2,
+                100_000,
+                true,
+                "4 validators, two of three",
+            ),
+            (
+                &[10, 10, 10, 10][..],
+                2,
+                670_000,
+                false,
+                "4 validators at 0.67, two of three",
+            ),
+            (
+                &[10, 10, 10, 10][..],
+                3,
+                670_000,
+                true,
+                "4 validators at 0.67, all three",
+            ),
+            (&[10, 10, 10, 10][..], 1, 0, false, "θ = 0, one of three"),
+            (
+                &[10, 10, 10, 10][..],
+                2,
+                0,
+                true,
+                "θ = 0, a strict majority",
+            ),
+            (
+                &[10, 10][..],
+                1,
+                100_000,
+                true,
+                "2 validators, the one peer",
+            ),
+            (
+                &[10, 11, 9][..],
+                1,
+                100_000,
+                false,
+                "exactly (1 + θ)/2 is not more",
+            ),
+            (
+                &[10, 11, 9][..],
+                2,
+                100_000,
+                true,
+                "both of the unequal peers",
+            ),
+        ] {
+            assert_eq!(quorum(stakes, committing, ppm), expected, "{case}");
+        }
     }
 
     #[test]
