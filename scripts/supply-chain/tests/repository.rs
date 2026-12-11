@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
+use yaml_rust2::{Yaml, YamlLoader};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -41,17 +42,46 @@ fn unpinned(contents: &str) -> Vec<String> {
         .collect()
 }
 
+fn lock_key(action: &str) -> String {
+    match action.split_once('@') {
+        Some((name, reference)) => format!("{}@{reference}", name.to_lowercase()),
+        None => action.to_lowercase(),
+    }
+}
+
+fn locked(lock: &Yaml, workflow: &str, action: &str) -> bool {
+    let key = lock_key(action);
+    let commit = Regex::new(r"^sha1-[0-9a-f]{40}$").unwrap();
+    let listed = lock["workflows"][workflow]
+        .as_vec()
+        .is_some_and(|entries| entries.iter().any(|entry| entry.as_str() == Some(&key)));
+    listed
+        && lock["dependencies"][key.as_str()]["commit"]
+            .as_str()
+            .is_some_and(|value| commit.is_match(value))
+}
+
+fn action_lock(directory: &Path) -> Yaml {
+    match fs::read_to_string(directory.join("actions.lock")) {
+        Ok(text) => YamlLoader::load_from_str(&text).unwrap().remove(0),
+        Err(_) => Yaml::Null,
+    }
+}
+
 #[test]
 fn all_workflows_pin_external_actions() {
-    let files = workflows(&root().join(".github/workflows"));
+    let directory = root().join(".github/workflows");
+    let files = workflows(&directory);
     assert!(!files.is_empty());
+    let lock = action_lock(&directory);
     let mut failures = vec![];
     for file in files {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let workflow = format!(".github/workflows/{name}");
         for action in unpinned(&fs::read_to_string(&file).unwrap()) {
-            failures.push(format!(
-                "{}: {action}",
-                file.file_name().unwrap().to_string_lossy()
-            ));
+            if !locked(&lock, &workflow, &action) {
+                failures.push(format!("{name}: {action}"));
+            }
         }
     }
     assert!(
@@ -59,6 +89,37 @@ fn all_workflows_pin_external_actions() {
         "Unpinned actions:\n{}",
         failures.join("\n")
     );
+}
+
+#[test]
+fn a_tag_reference_needs_a_lock_entry_for_its_workflow() {
+    let commit = "1".repeat(40);
+    let lock = YamlLoader::load_from_str(&format!(
+        "workflows:\n    '.github/workflows/ci.yml':\n        - 'owner/tool@v1.2.3'\n        - 'owner/open@v2.0.0'\ndependencies:\n    'owner/tool@v1.2.3':\n        ref: 'v1.2.3'\n        commit: 'sha1-{commit}'\n    'owner/open@v2.0.0':\n        ref: 'v2.0.0'\n"
+    ))
+    .unwrap()
+    .remove(0);
+    assert!(locked(
+        &lock,
+        ".github/workflows/ci.yml",
+        "Owner/Tool@v1.2.3"
+    ));
+    assert!(!locked(
+        &lock,
+        ".github/workflows/other.yml",
+        "owner/tool@v1.2.3"
+    ));
+    assert!(!locked(&lock, ".github/workflows/ci.yml", "owner/tool@v1"));
+    assert!(!locked(
+        &lock,
+        ".github/workflows/ci.yml",
+        "owner/open@v2.0.0"
+    ));
+    assert!(!locked(
+        &Yaml::Null,
+        ".github/workflows/ci.yml",
+        "owner/tool@v1.2.3"
+    ));
 }
 
 #[test]

@@ -50,10 +50,40 @@ Each `uses:` reference to an action in another repository gives the full 40-char
 A trailing comment gives the release tag of that commit, for example `# v4.6.2`.
 A tag or a branch name is not a permitted reference, because its owner can move it to different code.
 Local references that start with `./` do not need a pin.
+The only exception is a workflow that the workflow dependency lockfile covers.
 
 The repository setting **Require actions to be pinned to a full-length commit SHA** enforces this rule.
-A workflow run that reaches a reference without a full SHA fails.
+A workflow run that reaches a reference without a full SHA fails, unless the lockfile covers the workflow.
 To update an action, replace the SHA and the tag comment in one change.
+
+### Workflow dependency lockfile
+
+`.github/workflows/actions.lock` is the workflow dependency lockfile.
+For each covered workflow, it records the commit of each action that the workflow uses.
+It also records the commits of the actions that those actions use.
+GitHub Actions runs the recorded commit and refuses a commit that the recorded tag does not contain.
+
+The `gh actions-lock` extension of the GitHub CLI writes the lockfile.
+Do not edit the lockfile by hand.
+The lockfile covers `ci.yml` and `_integration-pipeline.yml`.
+The other workflows keep full commit SHA references.
+
+In a covered workflow, each `uses:` reference gives the full release tag, for example `actions/checkout@v5.1.0`.
+The extension replaces a full SHA with the release tag of the same commit.
+The `supply-chain` test accepts a tag only when the lockfile lists the reference for that workflow with a commit.
+
+To update an action in a covered workflow:
+
+1. Change the release tag in the `uses:` reference.
+2. Run `gh actions-lock .github/workflows/ci.yml .github/workflows/_integration-pipeline.yml`.
+3. Commit the workflow and the lockfile in one change.
+
+Always give the workflow paths.
+A run without paths adds all workflows to the lockfile and replaces their SHA references.
+
+When you review a lockfile change, a different `commit` value means that the workflow runs different code.
+A different `owner_id` or `repo_id` value means that a different repository now has the action name.
+Find the cause before you approve that change.
 
 ### Candidate integration pins
 
