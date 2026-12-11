@@ -72,6 +72,20 @@ async fn signed_by_validator(node: &TestNode, record: &Path) -> BlockMessage {
 async fn restored_after_losing_the_latest_block(
     record: &Path,
 ) -> (Vec<TestNode>, TestNode, BlockMessage) {
+    let (_, nodes, restored, lost) = restored_on_a_kept_genesis(record).await;
+    (nodes, restored, lost)
+}
+
+/// [`restored_after_losing_the_latest_block`], with the genesis the nodes
+/// were built from, to restart a node.
+async fn restored_on_a_kept_genesis(
+    record: &Path,
+) -> (
+    crate::util::genesis_builder::GenesisContext,
+    Vec<TestNode>,
+    TestNode,
+    BlockMessage,
+) {
     let genesis = GenesisBuilder::new()
         .build_genesis_with_parameters(Some(
             GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
@@ -84,7 +98,7 @@ async fn restored_after_losing_the_latest_block(
     for node in nodes.iter_mut() {
         node.allow_empty_blocks = true;
     }
-    let mut restored = TestNode::create_network(genesis, 1, Some(0.0), None, None, None)
+    let mut restored = TestNode::create_network(genesis.clone(), 1, Some(0.0), None, None, None)
         .await
         .expect("restored node")
         .remove(0);
@@ -113,7 +127,90 @@ async fn restored_after_losing_the_latest_block(
     for node in nodes.iter_mut().skip(1) {
         admit(node, &lost).await;
     }
-    (nodes, restored, lost)
+    (genesis, nodes, restored, lost)
+}
+
+/// The restored validator's node restarts while it recovers, one peer having
+/// committed. It comes back still held, with the same recovery, and that
+/// peer's commitment still counts: with one more after the restart, the two
+/// hold a quorum and the validator recovers above its lost block.
+#[tokio::test]
+async fn a_validator_that_restarts_while_recovering_keeps_its_recovery() {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::recovery::sign_intent;
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (genesis, mut nodes, mut restored, lost) = restored_on_a_kept_genesis(&record).await;
+    let chain = nodes[1].genesis.block_hash.clone();
+    let state = RecoveryState {
+        recovery_id: vec![7; 32].into(),
+        anchor_hash: chain.clone(),
+    };
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    admit(&mut restored, &lost).await;
+    let intent = sign_intent(
+        &nodes[VALIDATOR]
+            .validator_id_opt
+            .clone()
+            .expect("validator"),
+        &state,
+        &chain,
+    );
+    let new_record = directory.path().join("record-of-a-new-volume");
+
+    assert!(nodes[1]
+        .casper
+        .note_recovery_intent(intent.clone())
+        .expect("intent"));
+    let committing = nodes[1].create_block_unsafe(&[]).await.expect("block");
+    for node in nodes.iter_mut().skip(1).chain([&mut restored]) {
+        admit(node, &committing).await;
+    }
+    assert_eq!(
+        propose(&restored, &new_record)
+            .await
+            .propose_result
+            .not_ready_reason(),
+        Some(NotReadyReason::Recovering),
+        "one commitment is no quorum"
+    );
+
+    let mut restored = restored.reopen(&genesis).await;
+    assert_eq!(
+        restored.block_store.get_recovery_state().expect("store"),
+        Some(state),
+        "the restart keeps the recovery"
+    );
+    assert_eq!(
+        propose(&restored, &new_record)
+            .await
+            .propose_result
+            .not_ready_reason(),
+        Some(NotReadyReason::Recovering),
+        "the restarted validator is still held"
+    );
+
+    assert!(nodes[2]
+        .casper
+        .note_recovery_intent(intent.clone())
+        .expect("intent"));
+    let committing = nodes[2].create_block_unsafe(&[]).await.expect("block");
+    for node in nodes.iter_mut().skip(1).chain([&mut restored]) {
+        admit(node, &committing).await;
+    }
+    let recovery = propose(&restored, &new_record)
+        .await
+        .block_message_opt
+        .expect("the commitments from before and after the restart hold a quorum");
+    assert_eq!(recovery.seq_num, lost.seq_num + 1);
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+    }
 }
 
 /// A restore that lost the validator's latest block and its signing record

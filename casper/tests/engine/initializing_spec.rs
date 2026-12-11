@@ -407,6 +407,20 @@ async fn create_initializing_engine_with_dag(
     engine_cell: Arc<EngineCell>,
     block_dag_storage: BlockDagKeyValueStorage,
 ) -> Result<Arc<Initializing<TransportLayerStub>>, String> {
+    create_initializing_engine_with_record(fixture, the_init, engine_cell, block_dag_storage, None)
+        .await
+}
+
+#[allow(clippy::type_complexity)]
+async fn create_initializing_engine_with_record(
+    fixture: &TestFixture,
+    the_init: Arc<
+        dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>> + Send + Sync,
+    >,
+    engine_cell: Arc<EngineCell>,
+    block_dag_storage: BlockDagKeyValueStorage,
+    signing_record: Option<Arc<casper::rust::signing_record::SigningRecord>>,
+) -> Result<Arc<Initializing<TransportLayerStub>>, String> {
     // Create engine-specific channels (each Initializing instance needs its own)
     let (block_tx, block_rx) = mpsc::channel::<BlockMessage>(50);
     let (tuple_tx, tuple_rx) = mpsc::channel::<StoreItemsMessage>(50);
@@ -425,7 +439,7 @@ async fn create_initializing_engine_with_dag(
         fixture.ingest.clone(),
         fixture.casper_shard_conf.clone(),
         Some(fixture.validator_id.clone()),
-        None,
+        signing_record,
         the_init,
         block_tx,
         block_rx,
@@ -1029,12 +1043,27 @@ async fn start_restore(
     engine_cell: &Arc<EngineCell>,
     approved_block: &ApprovedBlock,
 ) -> tokio::task::JoinHandle<Result<(), CasperError>> {
+    start_restore_with_record(fixture, engine_cell, approved_block, None).await
+}
+
+async fn start_restore_with_record(
+    fixture: &TestFixture,
+    engine_cell: &Arc<EngineCell>,
+    approved_block: &ApprovedBlock,
+    signing_record: Option<Arc<casper::rust::signing_record::SigningRecord>>,
+) -> tokio::task::JoinHandle<Result<(), CasperError>> {
     let the_init = Arc::new(|| {
         Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
     });
-    let initializing = create_initializing_engine(fixture, the_init, engine_cell.clone())
-        .await
-        .expect("Failed to create Initializing engine");
+    let initializing = create_initializing_engine_with_record(
+        fixture,
+        the_init,
+        engine_cell.clone(),
+        fixture.block_dag_storage.clone(),
+        signing_record,
+    )
+    .await
+    .expect("Failed to create Initializing engine");
     engine_cell.set(initializing).await;
 
     let engine = engine_cell.get().await;
@@ -1128,6 +1157,113 @@ async fn a_corrupt_store_items_chunk_is_rejected_and_the_restore_completes() {
         "the joiner reaches Running from the honest chunks"
     );
 
+    InitializingSpec::after_each(&fixture);
+}
+
+/// Restores `approved_block` on `fixture` from the state chunks `honest` with
+/// `signing_record`, to Running.
+async fn restore_with_record(
+    fixture: &TestFixture,
+    approved_block: &ApprovedBlock,
+    honest: &[StoreItemsMessage],
+    signing_record: Arc<casper::rust::signing_record::SigningRecord>,
+) {
+    let engine_cell = Arc::new(EngineCell::init());
+    let restore =
+        start_restore_with_record(fixture, &engine_cell, approved_block, Some(signing_record))
+            .await;
+    deliver_genesis_once_requested(fixture, &engine_cell).await;
+    deliver(&engine_cell, &fixture.local, honest).await;
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(120), restore)
+        .await
+        .expect("restore finishes");
+    assert!(matches!(outcome, Ok(Ok(()))), "restore: {outcome:?}");
+}
+
+/// The chain the approved block is on: its own hash for genesis.
+fn chain_of(approved_block: &ApprovedBlock) -> prost::bytes::Bytes {
+    let anchor = &approved_block.candidate.block;
+    if anchor.header.parents_hash_list.is_empty() {
+        anchor.block_hash.clone()
+    } else {
+        anchor.header.chain_id.clone()
+    }
+}
+
+/// A restore drops this validator's blocks above the anchor. When its signing
+/// record names no block of the chain, the restore stores a recovery, and a
+/// later restore a fresh one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restore_without_a_record_of_the_chain_starts_a_recovery_and_a_later_one_a_new_one() {
+    use casper::rust::signing_record::SigningRecord;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    let approved_block = signed_approved_block(&fixture);
+    let honest = honest_store_items(&fixture, &approved_block);
+    let empty = Arc::new(
+        SigningRecord::open(
+            &directory.path().join("record"),
+            &fixture.validator_id.public_key.bytes,
+        )
+        .expect("record"),
+    );
+
+    restore_with_record(&fixture, &approved_block, &honest, empty.clone()).await;
+    let first = fixture
+        .block_store
+        .get_recovery_state()
+        .expect("store")
+        .expect("a restore without a record of the chain starts a recovery");
+    assert_eq!(first.anchor_hash, approved_block.candidate.block.block_hash);
+
+    restore_with_record(&fixture, &approved_block, &honest, empty).await;
+    let second = fixture
+        .block_store
+        .get_recovery_state()
+        .expect("store")
+        .expect("a second restore starts a recovery");
+    assert_ne!(
+        second.recovery_id, first.recovery_id,
+        "a new restore starts a new recovery"
+    );
+    InitializingSpec::after_each(&fixture);
+}
+
+/// A restore of a validator whose signing record names a block of the chain
+/// starts no recovery: the record says which sequence numbers it used.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restore_with_a_record_of_the_chain_starts_no_recovery() {
+    use casper::rust::signing_record::SigningRecord;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    let approved_block = signed_approved_block(&fixture);
+    let honest = honest_store_items(&fixture, &approved_block);
+    let chain = chain_of(&approved_block);
+    let recorded = Arc::new(
+        SigningRecord::open(
+            &directory.path().join("record"),
+            &fixture.validator_id.public_key.bytes,
+        )
+        .expect("record"),
+    );
+    let mut signed = fixture.genesis.clone();
+    signed.header.parents_hash_list = vec![chain.clone()];
+    signed.header.chain_id = chain;
+    signed.seq_num = 1;
+    recorded
+        .record(&fixture.validator_id.sign_block(&signed))
+        .expect("record");
+
+    restore_with_record(&fixture, &approved_block, &honest, recorded).await;
+    assert_eq!(
+        fixture.block_store.get_recovery_state().expect("store"),
+        None,
+        "the record protects a chain it names a block on"
+    );
     InitializingSpec::after_each(&fixture);
 }
 
