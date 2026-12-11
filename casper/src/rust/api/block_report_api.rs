@@ -456,7 +456,7 @@ impl BlockReportAPI {
                 .zip(captured.deploys.iter())
                 .position(|(left, right)| {
                     left.deploy_info != right.deploy_info
-                        || !reporting_casper::same_single_reports(&left.report, &right.report)
+                        || !reporting_casper::equivalent_single_reports(&left.report, &right.report)
                 })
         } else {
             Some(usize::MAX)
@@ -467,7 +467,7 @@ impl BlockReportAPI {
                 .zip(captured.system_deploys.iter())
                 .position(|(left, right)| {
                     left.system_deploy != right.system_deploy
-                        || !reporting_casper::same_single_reports(&left.report, &right.report)
+                        || !reporting_casper::equivalent_single_reports(&left.report, &right.report)
                 })
         } else {
             Some(usize::MAX)
@@ -477,12 +477,39 @@ impl BlockReportAPI {
         if deploy_diff.is_none() && system_diff.is_none() && post_state_match {
             metrics::counter!("block_report.capture_verify_match", "source" => "casper")
                 .increment(1);
-            tracing::info!(
-                target: "f1r3fly.casper.reporting",
-                block = %hex::encode(&block.block_hash),
-                deploys = captured.deploys.len(),
-                "Captured report matches the replayed report"
-            );
+            let strict_same =
+                replayed_deploys
+                    .iter()
+                    .zip(captured.deploys.iter())
+                    .all(|(left, right)| {
+                        reporting_casper::same_single_reports(&left.report, &right.report)
+                    })
+                    && replayed_system
+                        .iter()
+                        .zip(captured.system_deploys.iter())
+                        .all(|(left, right)| {
+                            reporting_casper::same_single_reports(&left.report, &right.report)
+                        });
+            if strict_same {
+                tracing::info!(
+                    target: "f1r3fly.casper.reporting",
+                    block = %hex::encode(&block.block_hash),
+                    deploys = captured.deploys.len(),
+                    "Captured report matches the replayed report"
+                );
+            } else {
+                metrics::counter!(
+                    "block_report.capture_verify_repeated_install",
+                    "source" => "casper"
+                )
+                .increment(1);
+                tracing::info!(
+                    target: "f1r3fly.casper.reporting",
+                    block = %hex::encode(&block.block_hash),
+                    deploys = captured.deploys.len(),
+                    "Captured report matches the replayed report except for repeated consume or produce events"
+                );
+            }
         } else {
             metrics::counter!("block_report.capture_verify_mismatch", "source" => "casper")
                 .increment(1);

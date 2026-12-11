@@ -204,6 +204,38 @@ pub fn same_single_reports(left: &[SingleReport], right: &[SingleReport]) -> boo
         })
 }
 
+pub fn equivalent_single_reports(left: &[SingleReport], right: &[SingleReport]) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right.iter()).all(|(l, r)| {
+            if l.phase != r.phase {
+                return false;
+            }
+            if l.events == r.events {
+                return true;
+            }
+            let mut counts: HashMap<Vec<u8>, (usize, usize, bool)> = HashMap::new();
+            for (events, left_side) in [(&l.events, true), (&r.events, false)] {
+                for event in events.iter() {
+                    let is_comm = matches!(
+                        event.report,
+                        Some(models::casper::report_proto::Report::Comm(_))
+                    );
+                    let entry = counts
+                        .entry(prost::Message::encode_to_vec(event))
+                        .or_insert((0, 0, is_comm));
+                    if left_side {
+                        entry.0 += 1;
+                    } else {
+                        entry.1 += 1;
+                    }
+                }
+            }
+            counts.values().all(|(left_count, right_count, is_comm)| {
+                left_count == right_count || (!is_comm && *left_count > 0 && *right_count > 0)
+            })
+        })
+}
+
 pub fn describe_single_reports_diff(left: &[SingleReport], right: &[SingleReport]) -> String {
     let shape = |reports: &[SingleReport]| {
         reports
@@ -286,14 +318,45 @@ pub fn describe_single_reports_diff(left: &[SingleReport], right: &[SingleReport
             only_left.len(),
             only_right.len()
         ));
-        for position in only_left.iter().take(6) {
+        let window = |text: &str, at: usize| {
+            let mut start = at.saturating_sub(300);
+            while !text.is_char_boundary(start) {
+                start -= 1;
+            }
+            let mut end = (at + 500).min(text.len());
+            while !text.is_char_boundary(end) {
+                end += 1;
+            }
+            text[start..end].to_string()
+        };
+        for (left_position, right_position) in only_left.iter().zip(only_right.iter()).take(4) {
+            let left_text = format!("{:?}", l.events[*left_position]);
+            let right_text = format!("{:?}", r.events[*right_position]);
+            let first_diff = left_text
+                .bytes()
+                .zip(right_text.bytes())
+                .position(|(a, b)| a != b)
+                .unwrap_or(left_text.len().min(right_text.len()));
+            out.push_str(&format!(
+                "; pair L[{}]/R[{}] debug_equal={} len={}/{} first_diff_at={} L~[{}] R~[{}]",
+                left_position,
+                right_position,
+                left_text == right_text,
+                left_text.len(),
+                right_text.len(),
+                first_diff,
+                window(&left_text, first_diff),
+                window(&right_text, first_diff)
+            ));
+        }
+        for position in only_left.iter().skip(only_right.len()).take(3) {
             out.push_str(&format!(
                 "; L[{}]={}",
                 position,
                 truncate(format!("{:?}", l.events[*position]))
             ));
         }
-        for position in only_right.iter().take(6) {
+        for position in only_right.iter().skip(only_left.len()).take(3) {
             out.push_str(&format!(
                 "; R[{}]={}",
                 position,

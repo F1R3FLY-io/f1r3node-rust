@@ -141,6 +141,137 @@ fn assert_same_report(replayed: &ReplayResult, captured: &ReplayResult) {
     }
 }
 
+fn consumes_on(report: &[models::casper::SingleReport], channel: &str) -> usize {
+    let needle = format!("GString(\"{}\")", channel);
+    report
+        .iter()
+        .flat_map(|batch| batch.events.iter())
+        .filter(|event| match &event.report {
+            Some(models::casper::report_proto::Report::Consume(consume)) => {
+                format!("{:?}", consume.channels).contains(&needle)
+            }
+            _ => false,
+        })
+        .count()
+}
+
+fn without_event(
+    report: &[models::casper::SingleReport],
+    keep: impl Fn(&models::casper::ReportProto) -> bool,
+) -> Vec<models::casper::SingleReport> {
+    let mut removed = false;
+    report
+        .iter()
+        .map(|batch| models::casper::SingleReport {
+            phase: batch.phase,
+            events: batch
+                .events
+                .iter()
+                .filter(|event| {
+                    if !removed && !keep(event) {
+                        removed = true;
+                        false
+                    } else {
+                        true
+                    }
+                })
+                .cloned()
+                .collect(),
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn contract_installed_after_its_call_reports_a_repeated_consume() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut node = TestNode::standalone(genesis.clone()).await.unwrap();
+    node.runtime_manager.replay_cache = None;
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let deploy = |term: &str, timestamp: i64| {
+        construct_deploy::source_deploy(
+            term.to_string(),
+            timestamp,
+            Some(5_000_000),
+            Some(1u64.into()),
+            Some(construct_deploy::DEFAULT_SEC.clone()),
+            None,
+            Some(shard_id.clone()),
+        )
+        .unwrap()
+    };
+
+    let mut reports = Vec::new();
+    for (index, term) in [
+        r#"@"rcap-call-first"!(1)"#,
+        r#"contract @"rcap-call-first"(@value) = { Nil }"#,
+        r#"contract @"rcap-install-first"(@value) = { Nil }"#,
+        r#"@"rcap-install-first"!(1)"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let block = node
+            .add_block_from_deploys(&[deploy(term, 20 + index as i64)])
+            .await
+            .unwrap();
+        let replayed = replay_for_report(&node, genesis.rspace_scope_id.clone(), &block).await;
+        let proto = reporting_casper::deploy_reports_to_proto(&replayed.deploy_report_result);
+        assert_eq!(proto.len(), 1);
+        reports.push(proto[0].report.clone());
+    }
+
+    let call_first: usize = reports[..2]
+        .iter()
+        .map(|report| consumes_on(report, "rcap-call-first"))
+        .sum();
+    let install_first: usize = reports[2..]
+        .iter()
+        .map(|report| consumes_on(report, "rcap-install-first"))
+        .sum();
+    assert_eq!(install_first, 1);
+    assert_eq!(call_first, 2);
+    assert_eq!(consumes_on(&reports[1], "rcap-call-first"), 2);
+
+    let installed = &reports[1];
+    let is_install = |event: &models::casper::ReportProto| match &event.report {
+        Some(models::casper::report_proto::Report::Consume(consume)) => {
+            format!("{:?}", consume.channels).contains("GString(\"rcap-call-first\")")
+        }
+        _ => false,
+    };
+    let one_install = without_event(installed, |event| !is_install(event));
+    assert_eq!(consumes_on(&one_install, "rcap-call-first"), 1);
+    assert!(!reporting_casper::same_single_reports(
+        installed,
+        &one_install
+    ));
+    assert!(reporting_casper::equivalent_single_reports(
+        installed,
+        &one_install
+    ));
+
+    let without_comm = without_event(installed, |event| {
+        !matches!(
+            event.report,
+            Some(models::casper::report_proto::Report::Comm(_))
+        )
+    });
+    assert!(!reporting_casper::equivalent_single_reports(
+        installed,
+        &without_comm
+    ));
+
+    let no_install = without_event(&one_install, |event| !is_install(event));
+    assert_eq!(consumes_on(&no_install, "rcap-call-first"), 0);
+    assert!(!reporting_casper::equivalent_single_reports(
+        installed,
+        &no_install
+    ));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn report_captured_during_validation_equals_report_replay() {
     let genesis = GenesisBuilder::new()
