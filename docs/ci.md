@@ -44,6 +44,17 @@ Their operation input selects the direction, while their workflow branch remains
 `test-ci-stack-gate.sh` checks event revision selection and exact-target dispatches with mocked GitHub responses.
 See the GitHub documentation for [workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) and [local reusable workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows).
 
+### Action pins
+
+Each `uses:` reference to an action in another repository gives the full 40-character commit SHA.
+A trailing comment gives the release tag of that commit, for example `# v4.6.2`.
+A tag or a branch name is not a permitted reference, because its owner can move it to different code.
+Local references that start with `./` do not need a pin.
+
+The repository setting **Require actions to be pinned to a full-length commit SHA** enforces this rule.
+A workflow run that reaches a reference without a full SHA fails.
+To update an action, replace the SHA and the tag comment in one change.
+
 ### Candidate integration pins
 
 The test harness follows `SYSTEM_INTEGRATION_REF` in `.github/oci-validation.env` at the exact node commit under test.
