@@ -28,6 +28,7 @@ fn new_par_binding_uris(uris: Vec<String>) -> Par {
         uri: uris,
         injections: BTreeMap::new(),
         locally_free: Vec::new(),
+        space_types: Vec::new(),
     }])
 }
 

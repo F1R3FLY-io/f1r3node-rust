@@ -257,6 +257,17 @@ fn tree_lf_expr(e: &Expr, depth: i32) -> Bits {
             | EMinusMinusBody(_),
         ) => tree_lf_binary_expr(e, depth),
 
+        Some(EFreeBody(free)) => free
+            .args
+            .iter()
+            .fold(Bits::new(), |acc, p| union(acc, tree_lf_par(p, depth))),
+
+        Some(EParamsBody(params)) => params
+            .positional
+            .iter()
+            .chain(params.named.values())
+            .fold(Bits::new(), |acc, p| union(acc, tree_lf_par(p, depth))),
+
         // Variants with their own locally_free cache but no sub-Par walk from the oracle.
         // These should never contribute free vars on their own (lambdas, pi, zipper, etc.
         // have explicit parameters that bind inside the Expr's own structure, which this

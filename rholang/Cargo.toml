@@ -87,6 +87,8 @@ fileio-test-fixtures = { path = "fileio-test-fixtures" }
 pretty_assertions = "1.3.0"
 proptest = { workspace = true }
 rand = { workspace = true }
+criterion = { version = "0.7", features = ["html_reports"] }
+loom = "=0.7.2"
 
 [features]
 chromadb = [
@@ -97,3 +99,11 @@ chromadb = [
 	"dep:tokenizers",
 	"dep:hf-hub",
 ]
+
+[[bench]]
+name = "reified_spaces"
+harness = false
+
+[[bench]]
+name = "reified_persistence"
+harness = false

@@ -175,6 +175,7 @@ fn send(tag: i64) -> Send {
         persistent: false,
         locally_free: vec![],
         connective_used: false,
+        params: None,
     }
 }
 

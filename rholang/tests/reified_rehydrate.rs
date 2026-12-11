@@ -1,0 +1,972 @@
+//! Rehydration and charging evidence of P7 (design v3, W6: rules RH-1 to RH-4, and the dangling
+//! ids of W2: DG-1 to DG-4).
+//!
+//! Every deploy plays and certifies through rigged replay, as a validator replays it
+//! (`support::certify`). A warm runtime is the runtime that played the earlier blocks. A cold runtime is a restarted chain: a spawned
+//! space over the same history with an empty hot store, and a new reducer reset to the root
+//! (`Chain::restarted`). After each play, the hot store holds no volatile channel (the
+//! residue check of VR-2). The process restart of three children is in
+//! `reified_restart_rehydrate.rs`.
+//!
+//! A cost vector is the cost of a play and the event counts of its log (`kind_kit::CostVector`).
+//! Racing evaluation orders the events of the log by arrival (decision 93). So a warm play and a
+//! cold play compare the events in any order.
+//!
+//! Changed by the base change to ca-canary (rulings B5 and B8): the search charge of ca-canary
+//! follows the order of the log, so two plays whose logs differ in order can differ in cost.
+//! Two such plays compare the cost of one log: the log of the warm play replays over the store
+//! of the cold play with the cost of the warm play (`kind_kit::assert_same_play`).
+//!
+//! | Test | Property |
+//! |---|---|
+//! | `space_lazy_attach` | On each racing runtime, block 1 creates a queue, a set, a priority queue, a VectorDB space and a PathMap space with records and waiters. A restarted runtime holds no space channel before its first operation. Block 2 (a handle call `config`, a take, a fire of the stored waiter and a store) certifies on it and delivers `config`, `take` and `fired`. When the warm and the cold play log the same events in any order, they have the same outcome and event counts, and the warm log replays over the cold store with its cost (RH-1, decision 93). |
+//! | `space_checkpoint_reset` | On each racing runtime, a reset to the root of block 1 restores the records, the waiters and the counters of block 1, and a restarted runtime reads the state of block 1. Block 2 certifies again after the reset. When both plays of block 2 log the same events in any order, they have the same outcome and event counts, and the warm log replays over the cold store with its cost (RH-2, decision 93). |
+//! | `space_attach_cost` | A handle call `config` and a send on an existing queue have the pinned cost on the warm and on a cold runtime (RH-4). |
+//! | `space_attach_warm_cold_cost_equal` | On each racing runtime, block 2 of each of the 24 families delivers the same labels warm and cold. When both plays log the same events in any order, they have the same outcome and event counts, and the warm log replays over the cold store with its cost (RH-1, RH-4, decision 93). |
+//! | `prop_attach_warm_cold_cost_equal` | The same conditional equality for generated families, stored records and block-2 operations, on each racing runtime (NE-2, decision 93). |
+//! | `reducer_attach_costs` | A missing durable space (DG-2) fails each entry with one cost vector for any missing space id, on a fresh runtime and on a runtime that holds other spaces (DG-4). The handle calls `config` and `gensym` through a stored handle cost the same on the warm and on a cold runtime. |
+//! | `reified_handle_persisted_restart_replay` | A handle and a name stored in block 1 serve three handle calls on a restarted runtime. The calls reach `HANDLE_OP` through the stored handle continuation, and rigged replay from the history of the root of block 1 reproduces the play. |
+//! | `reducer_dangling_handle` | Every row of DG-1 and DG-2 fails with its code and names the space id (DG-3): the ids of a `temp` space of an ended deploy, and the ids of a durable space that does not exist. `getSpaceAgent` replies `DanglingHandle` with the space id. In a `chromadb` build, `ann` replies `EXT_BAD_ARG` with the message `vectordb_ann: invalid argument` (decision 105). Rigged replay reproduces each deploy. |
+//! | `reducer_space_costs` | Three runs on each racing runtime. Each play of parallel space work on two spaces certifies and delivers an allowed outcome. Two plays with the same events in any order have the same outcome and event counts, and the log of the earlier play replays over the store of the later play with its cost (decision 93). |
+//! | `reified_factory_ephemeral_staging` | The factory stages the config, the space counter and the handle of a `temp` and of a `seq` space under lowercase KINDs, and of a `default` space under uppercase KINDs. The handle reply carries the KIND of its space, and only a `default` space leaves channels after its deploy. |
+//! | `reified_factory_theory_argument` | A theory argument persists in the config. After a restart, the first operation resolves the stored identity: a `Nat` value is admitted, a string fails with `TheoryRefuted`, and the `config` reply shows the identity. A `temp` space stages its theory too. |
+
+#[path = "support/mod.rs"]
+mod support;
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use models::rhoapi::expr::ExprInstance;
+use models::rhoapi::Par;
+use models::rust::space_factory_urn::SpaceQualifier;
+use proptest::prelude::{prop, prop_oneof, Just, Strategy};
+use proptest::strategy::Union;
+use proptest::test_runner::TestCaseError;
+use rholang::rust::interpreter::errors::InterpreterError;
+use rholang::rust::interpreter::spaces::namespace::{
+    self, Durability, NameTail, NativeSpace, ReifiedId, SpaceId, SID_LEN,
+};
+use rholang::rust::interpreter::spaces::theory::identity::TheoryIdentity;
+use support::certify::{
+    assert_reproduces, certify, fresh_play, logged_space_channels, unordered_log, Chain, Played,
+    AMPLE_LIMIT, OUT,
+};
+use support::family_programs::{space_program, KindProfile, Profiles, StoredFamily, CONFIG_CALL};
+use support::kind_kit::{
+    assert_same_play, check_restored_handles, check_warm_cold, checkpoint_reset_run, cost_vector,
+    delivered, lazy_attach_run, list, play_certified, play_clean, stored_chain, string,
+};
+use support::props::{check, racing_runtime, runtime_config, RACING_RUNS, RACING_WORKERS};
+use support::session::{comms_on, error_codes, injected, native, Injections};
+
+// ─── Plays and cost vectors ────────────────────────────────────────────────────────────────────
+
+/// No injected ids.
+fn none() -> Injections { Injections::new() }
+
+// ─── Outputs ───────────────────────────────────────────────────────────────────────────────────
+
+/// The entry `key` of the map `map`.
+fn entry(map: &Par, key: &str) -> Option<Par> {
+    match map.exprs.as_slice() {
+        [expr] => match &expr.expr_instance {
+            Some(ExprInstance::EMapBody(body)) => body.kvs.iter().find_map(|pair| {
+                match pair.key.as_ref().and_then(string) == Some(key) {
+                    true => pair.value.clone(),
+                    false => None,
+                }
+            }),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The codes of `errors`, as `error_codes` gives them. A space error that the produce of a
+/// system process reply meets on its route (R7) comes back inside the RSpace error of that
+/// produce, so the code is the `<Code>` of the first `reified:<Code>:` of its Debug form.
+fn codes(errors: &[InterpreterError]) -> Vec<String> {
+    error_codes(errors)
+        .into_iter()
+        .map(|code| match code.split_once("reified:") {
+            Some((_, rest)) => rest.split(':').next().unwrap_or(rest).to_string(),
+            None => code,
+        })
+        .collect()
+}
+
+/// The Debug forms of `errors`.
+fn messages(errors: &[InterpreterError]) -> Vec<String> {
+    errors.iter().map(|error| format!("{error:?}")).collect()
+}
+
+// ─── RH-1: lazy attach ─────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn space_lazy_attach() {
+    // Changed by decision 146: the kind kit holds the run (`kind_kit::lazy_attach_run`), over the
+    // stored families of the profiles.
+    let families = Profiles::built_in().stored();
+    for workers in RACING_WORKERS {
+        let compared = racing_runtime(workers).block_on(lazy_attach_run(&families));
+        assert!(
+            compared > 0,
+            "{workers} workers: some stored family logs the same events warm and cold"
+        );
+    }
+}
+
+// ─── RH-2: checkpoint and reset ────────────────────────────────────────────────────────────────
+
+#[test]
+fn space_checkpoint_reset() {
+    // Changed by decision 146: the kind kit holds the run (`kind_kit::checkpoint_reset_run`),
+    // over the stored families of the profiles.
+    let families = Profiles::built_in().stored();
+    for workers in RACING_WORKERS {
+        let compared = racing_runtime(workers).block_on(checkpoint_reset_run(&families));
+        assert!(
+            compared > 0,
+            "{workers} workers: some stored family logs the same events in both plays of block 2"
+        );
+    }
+}
+
+// ─── RH-4: the attach cost ─────────────────────────────────────────────────────────────────────
+
+/// The pinned cost of an attach.
+struct PinnedCost {
+    label: &'static str,
+    body: &'static str,
+    phlo: u64,
+}
+
+/// The attach programs of `space_attach_cost` over the stored queue, with the cost that this
+/// build measures (step E).
+///
+/// Changed by the base change to ca-canary (rulings B5 and B8): the programs run on the cost
+/// model of ca-canary, so both costs changed. Table 170 of the verification record gives the
+/// costs before.
+const PINNED: [PinnedCost; 2] = [
+    PinnedCost {
+        label: "handle call config",
+        body: CONFIG_CALL,
+        phlo: 3_823,
+    },
+    PinnedCost {
+        label: "send on a stored collection",
+        body: "a!(4)",
+        phlo: 1_865,
+    },
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn space_attach_cost() {
+    let families = Profiles::built_in().stored();
+    let family = &families[0];
+    let mut warm = Chain::new().await;
+    let created = play_clean(&mut warm, &family.creation(), "create").await;
+    let root = created.root;
+    for pinned in &PINNED {
+        let term = family.with_stash(pinned.body);
+        warm.reset(&root).await;
+        let warm_run = play_clean(&mut warm, &term, pinned.label).await;
+        let mut cold = warm.restarted(&root).await;
+        let cold_run = play_clean(&mut cold, &term, pinned.label).await;
+        assert_same_play(pinned.label, &warm_run, &cold_run, &term).await;
+        assert_eq!(
+            u64::try_from(cold_run.result.cost.value).ok(),
+            Some(pinned.phlo),
+            "{}: the pinned cost",
+            pinned.label
+        );
+    }
+}
+
+// ─── RH-1 and RH-4 over every family ───────────────────────────────────────────────────────────
+
+#[test]
+fn space_attach_warm_cold_cost_equal() {
+    for workers in RACING_WORKERS {
+        let compared = racing_runtime(workers).block_on(warm_cold_run());
+        assert!(
+            compared > 0,
+            "{workers} workers: some family logs the same events warm and cold"
+        );
+    }
+}
+
+/// Added by decision 93 (decision 111): block 2 of each of the 24 families, warm and cold. Both
+/// plays deliver the same labels. Plays with the same events in any order have the same outcome
+/// and cost vector. The result is the number of such families. Changed by decision 146: the kind
+/// kit holds the check of one family (`kind_kit::check_warm_cold`).
+async fn warm_cold_run() -> usize {
+    let mut compared = 0;
+    for profile in Profiles::built_in().plain() {
+        if check_warm_cold(&profile).await {
+            compared += 1;
+        }
+    }
+    compared
+}
+
+/// A block-2 operation of the property.
+#[derive(Clone, Copy, Debug)]
+enum Touch {
+    Config,
+    Gensym,
+    Take,
+    Peek,
+    Send,
+}
+
+impl Touch {
+    fn body(self) -> &'static str {
+        match self {
+            Touch::Config => CONFIG_CALL,
+            Touch::Gensym => r#"for (n <- space!?("gensym")) { n!(1) }"#,
+            Touch::Take => r#"for (@x <- a) { out!(["take", x]) }"#,
+            Touch::Peek => r#"for (@x <<- a) { out!(["peek", x]) }"#,
+            Touch::Send => "a!(7)",
+        }
+    }
+}
+
+/// A case of the property: a family, the records of `a` that block 1 stores, and the
+/// operations of block 2.
+#[derive(Clone, Debug)]
+struct AttachCase {
+    profile: KindProfile,
+    records: Vec<i64>,
+    touches: Vec<Touch>,
+}
+
+/// Changed by decision 146: the rows of the profiles give the stores and the disciplines. A
+/// case draws one store row that takes values and one discipline row without a query.
+fn attach_cases() -> impl Strategy<Value = AttachCase> {
+    let profiles = Profiles::built_in();
+    let store = Union::new(profiles.value_stores().into_iter().map(Just));
+    let discipline = Union::new(profiles.plain_disciplines().into_iter().map(Just));
+    let touch = prop_oneof![
+        Just(Touch::Config),
+        Just(Touch::Gensym),
+        Just(Touch::Take),
+        Just(Touch::Peek),
+        Just(Touch::Send)
+    ];
+    (
+        store,
+        discipline,
+        prop::collection::vec(0_i64..20, 0..4),
+        prop::collection::vec(touch, 1..4),
+    )
+        .prop_map(move |(store, discipline, records, touches)| AttachCase {
+            profile: profiles.family(store.name, discipline.name),
+            records,
+            touches,
+        })
+}
+
+/// Block 1 of a case: the space, its records on `a` (one at most in a cell), and the stash.
+fn case_creation(case: &AttachCase) -> String {
+    let limit = match case.profile.discipline.name {
+        "cell" => 1,
+        _ => case.records.len(),
+    };
+    let mut body = r#"@"rrs-p7-case"!(*space, *a)"#.to_string();
+    for value in case.records.iter().take(limit) {
+        body.push_str(&format!(" | a!({value})"));
+    }
+    space_program(
+        case.profile.urn(),
+        &case.profile.constructor(SpaceQualifier::Default),
+        &body,
+    )
+}
+
+/// Block 2 of a case: its operations in parallel over the stored space and `a`.
+fn case_touch(case: &AttachCase) -> String {
+    let body: Vec<&str> = case.touches.iter().map(|touch| touch.body()).collect();
+    format!(
+        r#"new out in {{
+  for (space, a <<- @"rrs-p7-case") {{ {} }} |
+  for (@value <= out) {{ @"{OUT}"!(value) }}
+}}"#,
+        body.join(" | ")
+    )
+}
+
+#[test]
+fn prop_attach_warm_cold_cost_equal() {
+    // Added by decision 93 (decision 111): the cases whose plays log the same events in any
+    // order, warm and cold.
+    let compared = AtomicUsize::new(0);
+    check(runtime_config(), attach_cases(), |case| {
+        for workers in RACING_WORKERS {
+            racing_runtime(workers).block_on(async {
+                let mut warm = Chain::new().await;
+                let created =
+                    play_certified(&mut warm, &case_creation(&case), "create", &none()).await;
+                proptest::prop_assert!(
+                    created.result.errors.is_empty(),
+                    "block 1 fails: {:?}",
+                    created.result.errors
+                );
+                let mut cold = warm.restarted(&created.root).await;
+                let term = case_touch(&case);
+                let warm_run = play_certified(&mut warm, &term, "touch", &none()).await;
+                let cold_run = play_certified(&mut cold, &term, "touch", &none()).await;
+                if unordered_log(&cold_run.log) == unordered_log(&warm_run.log) {
+                    assert_same_play("touch", &warm_run, &cold_run, &term).await;
+                    compared.fetch_add(1, Ordering::Relaxed);
+                }
+                Ok::<(), TestCaseError>(())
+            })?;
+        }
+        Ok(())
+    });
+    assert!(
+        compared.load(Ordering::Relaxed) > 0,
+        "some case logs the same events warm and cold"
+    );
+}
+
+// ─── Missing and restored handles ──────────────────────────────────────────────────────────────
+
+/// A durable space that no factory created.
+fn missing_space(byte: u8) -> NativeSpace {
+    NativeSpace {
+        sid: [byte; SID_LEN],
+        durability: Durability::Durable,
+    }
+}
+
+/// The injected handle `h` and name `n` of the missing durable space `space`.
+fn missing_injections(space: NativeSpace) -> Injections {
+    Injections::from([
+        (
+            injected("missing-handle"),
+            namespace::gprivate(namespace::handle_channel(space)),
+        ),
+        (
+            injected("missing-name"),
+            namespace::gprivate(namespace::name_id(space, NameTail::Random([0x11; 32]))),
+        ),
+    ])
+}
+
+/// The binders of the injected ids of a missing space.
+const MISSING: &str = "new h(`rho:rrs:test:missing-handle`), n(`rho:rrs:test:missing-name`) in";
+
+/// The entries of DG-2 for a missing durable space: the body after [`MISSING`], and the code.
+const DG2_ENTRIES: [(&str, &str, &str); 5] = [
+    ("send on a name", "{ n!(1) }", "DanglingName"),
+    (
+        "receive on a name",
+        "{ for (@v <- n) { Nil } }",
+        "DanglingName",
+    ),
+    (
+        "forged channel in use",
+        r#"{ use h { @"rrs-p7-forged"!(1) } }"#,
+        "DanglingHandle",
+    ),
+    (
+        "new in the space",
+        "{ new y : h in { Nil } }",
+        "DanglingHandle",
+    ),
+    (
+        "reply of a system process to a name (R7)",
+        "{ new eq(`rho:assert:assertEqual`) in { eq!(*n, 1, 1) } }",
+        "DanglingName",
+    ),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reducer_attach_costs() {
+    // DG-4: one cost vector for each entry of a missing space, for any missing space id, on a
+    // fresh runtime and on a runtime that holds the stored families.
+    let families = Profiles::built_in().stored();
+    let (mut warm, root) = stored_chain(&families).await;
+    for (label, body, code) in DG2_ENTRIES {
+        let term = format!("{MISSING} {body}");
+        let mut vectors = Vec::with_capacity(4);
+        for byte in [0x5A, 0xA5] {
+            let injections = missing_injections(missing_space(byte));
+            let mut fresh = Chain::new().await;
+            for chain in [&mut fresh, &mut warm] {
+                let run = play_certified(chain, &term, label, &injections).await;
+                assert_eq!(codes(&run.result.errors), vec![code.to_string()], "{label}");
+                vectors.push(cost_vector(&run));
+            }
+        }
+        assert!(
+            vectors.windows(2).all(|pair| pair[0] == pair[1]),
+            "{label}: one cost vector for every missing space and runtime: {vectors:#?}"
+        );
+    }
+    // Restored handles: the handle calls through a stored handle cost the same on the runtime
+    // that created the space and on a restarted runtime. Changed by decision 146: the kind kit
+    // holds the check (`kind_kit::check_restored_handles`).
+    check_restored_handles(&mut warm, &root, &families).await;
+}
+
+// ─── The handle across a restart ───────────────────────────────────────────────────────────────
+
+/// A deploy that creates a queue space and stores its handle and a name of it.
+const SETUP: &str = r#"
+new factory(`rho:space:hashmap:queue`) in {
+  for (queue <- factory!?("default")) {
+    @"rrs-p7-handle"!(*queue) |
+    for (a <- queue!?("gensym")) { @"rrs-p7-name"!(*a) }
+  }
+}
+"#;
+
+/// Three handle calls after a restart. The handle continuation in the trie forwards each call.
+const CALLS: &str = r#"
+new out in {
+  for (queue <<- @"rrs-p7-handle") { for (a <<- @"rrs-p7-name") {
+    for (fresh <- queue!?("gensym")) {
+      for (@config <- queue!?("config")) {
+        for (_ <- queue!?("produce", *a, [7, 8])) {
+          for (@x, @y <- a) { out!(["calls", [x, y, config]]) | fresh!(x) }
+        }
+      }
+    }
+  } } |
+  for (@value <= out) { @"rrs-native-out"!(["handle", value]) }
+}
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reified_handle_persisted_restart_replay() {
+    let mut chain = Chain::new().await;
+    let created = play_clean(&mut chain, SETUP, "setup").await;
+    let mut restarted = chain.restarted(&created.root).await;
+    let played = play_clean(&mut restarted, CALLS, "calls").await;
+    let handle_op = namespace::gprivate(namespace::op_channel(namespace::HANDLE_OP));
+    assert_eq!(
+        comms_on(&played.log, &handle_op),
+        3,
+        "the three handle calls reach HANDLE_OP through the stored handle continuation"
+    );
+    let calls = delivered(&played, "handle", "calls");
+    let [call] = calls.as_slice() else {
+        panic!("one result of the calls: {:?}", played.outputs);
+    };
+    let [values] = call.as_slice() else {
+        panic!("the calls deliver one list: {call:?}");
+    };
+    let values = list(values).expect("the calls deliver a list");
+    let [x, y, config] = values.as_slice() else {
+        panic!("the list holds x, y and the config: {values:?}");
+    };
+    assert_eq!(
+        (x, y),
+        (
+            &models::rust::utils::new_gint_par(7, Vec::new(), false),
+            &models::rust::utils::new_gint_par(8, Vec::new(), false)
+        )
+    );
+    assert_eq!(
+        entry(config, "qualifier").as_ref().and_then(string),
+        Some("default")
+    );
+}
+
+// ─── DG-1 to DG-3: every row ───────────────────────────────────────────────────────────────────
+
+/// The stash of the dead `temp` space and the channel of its parked continuation.
+const DEAD_STASH: &str = "rrs-p7-dead";
+const WAKE: &str = "rrs-p7-wake";
+const REPLY: &str = "rrs-p7-reply";
+
+/// A deploy that creates a `temp` queue, stores its handle and a name durably, parks a durable
+/// continuation on [`WAKE`] that sends on the name, and stores a record on the name.
+fn dead_creation() -> String {
+    format!(
+        r#"new factory(`rho:space:hashmap:queue`) in {{
+  for (space <- factory!?("temp")) {{
+    for (x <- space!?("gensym")) {{
+      @"{DEAD_STASH}"!(*space, *x) | for (_ <- @"{WAKE}") {{ x!(99) }} | x!(0)
+    }}
+  }}
+}}"#
+    )
+}
+
+/// Plays the deploy `term` and checks that it fails with the one code `code` and names `sid`.
+async fn expect_dangling(
+    chain: &mut Chain,
+    term: &str,
+    label: &str,
+    injections: &Injections,
+    code: &str,
+    sid: SpaceId,
+) {
+    let played = play_certified(chain, term, label, injections).await;
+    assert_eq!(
+        codes(&played.result.errors),
+        vec![code.to_string()],
+        "{label}"
+    );
+    let hex = hex::encode(sid);
+    assert!(
+        messages(&played.result.errors)
+            .iter()
+            .any(|message| message.contains(&hex)),
+        "{label}: the error names the space id {hex}: {:?}",
+        played.result.errors
+    );
+}
+
+/// The reply that the chain stored on [`REPLY`] under the label `label`.
+async fn reply(chain: &Chain, label: &str) -> Par {
+    let replies = chain.values(REPLY).await;
+    let found: Vec<&Par> = replies
+        .iter()
+        .filter_map(|pars| {
+            let [pair] = pars.as_slice() else {
+                return None;
+            };
+            let [first, value] = list(pair)?.as_slice() else {
+                return None;
+            };
+            (string(first)? == label).then_some(value)
+        })
+        .collect();
+    let [value] = found.as_slice() else {
+        panic!("{label}: one reply: {replies:?}");
+    };
+    (*value).clone()
+}
+
+/// Checks that `reply` is the typed reply `DanglingHandle` of `getSpaceAgent` for `sid`.
+fn assert_dangling_reply(label: &str, reply: &Par, sid: SpaceId) {
+    let debug = format!("{reply:?}");
+    assert!(
+        debug.contains("rho:space:error") && debug.contains("DanglingHandle"),
+        "{label}: {debug}"
+    );
+    let detail = sid.iter().map(|byte| byte.to_string()).collect::<Vec<_>>();
+    assert!(
+        debug.contains("spaceId") && debug.contains(&format!("[{}]", detail.join(", "))),
+        "{label}: the reply names the space id: {debug}"
+    );
+}
+
+/// Added by decision 105: checks that `reply` is the reply `EXT_BAD_ARG` of `ann`, with the
+/// message that `failure_reply` builds.
+// Added by decision 113: only a chromadb build registers `ann`.
+#[cfg(feature = "chromadb")]
+fn assert_bad_argument_reply(label: &str, reply: &Par) {
+    let values = list(reply).expect("the reply of ann is a list");
+    assert_eq!(
+        values.get(1).and_then(string),
+        Some("EXT_BAD_ARG"),
+        "{label}: {reply:?}"
+    );
+    assert_eq!(
+        values.get(2).and_then(string),
+        Some("vectordb_ann: invalid argument"),
+        "{label}: {reply:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reducer_dangling_handle() {
+    let mut chain = Chain::new().await;
+    play_clean(&mut chain, &dead_creation(), "create a temp space").await;
+    let stash = chain.values(DEAD_STASH).await;
+    let [entry] = stash.as_slice() else {
+        panic!("one stash entry: {stash:?}");
+    };
+    let dead = native(entry.first().expect("the stash holds the handle"));
+    assert_eq!(dead.durability, Durability::Ephemeral);
+    let missing = missing_space(0x5A);
+    let mut injections = missing_injections(missing);
+    injections.insert(
+        injected("dead-config"),
+        namespace::gprivate(namespace::config_channel(dead)),
+    );
+    let peek = format!(r#"for (handle, name <<- @"{DEAD_STASH}")"#);
+    let dead_rows: Vec<(&str, String, &str)> = vec![
+        (
+            "DG-1 handle call",
+            format!(r#"{peek} {{ for (_ <- handle!?("config")) {{ Nil }} }}"#),
+            "DanglingHandle",
+        ),
+        (
+            "DG-1 send on a name",
+            format!("{peek} {{ name!(2) }}"),
+            "DanglingName",
+        ),
+        (
+            "DG-1 receive on a name",
+            format!("{peek} {{ for (@v <- name) {{ Nil }} }}"),
+            "DanglingName",
+        ),
+        (
+            "DG-1 join with a dead name in its second bind",
+            format!(r#"{peek} {{ for (@x <- @"rrs-p7-host" & @v <- name) {{ Nil }} }}"#),
+            "DanglingName",
+        ),
+        (
+            "DG-1 another ephemeral id",
+            "new c(`rho:rrs:test:dead-config`) in { c!(1) }".to_string(),
+            "DanglingHandle",
+        ),
+        (
+            "DG-1 use",
+            format!("{peek} {{ use handle {{ Nil }} }}"),
+            "DanglingHandle",
+        ),
+        (
+            "DG-1 new in the space",
+            format!("{peek} {{ new y : handle in {{ Nil }} }}"),
+            "DanglingHandle",
+        ),
+        (
+            "DG-1 parked continuation that fires into the dead space",
+            format!(r#"@"{WAKE}"!(Nil)"#),
+            "DanglingName",
+        ),
+        (
+            "DG-2 reply of a system process to a dead name (R7)",
+            format!("{peek} {{ new eq(`rho:assert:assertEqual`) in {{ eq!(*name, 1, 1) }} }}"),
+            "DanglingName",
+        ),
+    ];
+    for (label, term, code) in &dead_rows {
+        expect_dangling(&mut chain, term, label, &injections, code, dead.sid).await;
+    }
+    for (label, body, code) in DG2_ENTRIES {
+        let label = format!("DG-2 {label}");
+        let term = format!("{MISSING} {body}");
+        expect_dangling(&mut chain, &term, &label, &injections, code, missing.sid).await;
+    }
+    // The typed replies: `getSpaceAgent` answers `DanglingHandle` with the space id (DG-1 and
+    // DG-2). In a chromadb build, `ann` answers `EXT_BAD_ARG`.
+    let agent = |label: &str, binders: &str, space: &str| {
+        format!(
+            r#"{binders} {{ new gsa(`rho:space:getSpaceAgent`) in {{
+  for (@reply <- gsa!?(*{space})) {{ @"{REPLY}"!(["{label}", reply]) }}
+}} }}"#
+        )
+    };
+    // Added by decision 113: only a chromadb build registers `ann`.
+    #[cfg(feature = "chromadb")]
+    let ann = |label: &str, binders: &str, space: &str, name: &str| {
+        format!(
+            r#"{binders} {{ new ann(`rho:vectordb:ann`), r in {{
+  ann!(*r, *{space}, *{name}, [1.0, 0.0], {{"k": 1}}) |
+  for (@reply <- r) {{ @"{REPLY}"!(["{label}", reply]) }}
+}} }}"#
+        )
+    };
+    for (label, term) in [
+        (
+            "DG-1 getSpaceAgent",
+            agent("DG-1 getSpaceAgent", &peek, "handle"),
+        ),
+        (
+            "DG-2 getSpaceAgent",
+            agent("DG-2 getSpaceAgent", MISSING, "h"),
+        ),
+        // Added by decision 113: only a chromadb build registers `ann`.
+        #[cfg(feature = "chromadb")]
+        ("DG-1 ann", ann("DG-1 ann", &peek, "handle", "name")),
+        #[cfg(feature = "chromadb")]
+        ("DG-2 ann", ann("DG-2 ann", MISSING, "h", "n")),
+    ] {
+        let played = play_certified(&mut chain, &term, label, &injections).await;
+        assert!(
+            played.result.errors.is_empty(),
+            "{label}: {:?}",
+            played.result.errors
+        );
+    }
+    assert_dangling_reply(
+        "DG-1 getSpaceAgent",
+        &reply(&chain, "DG-1 getSpaceAgent").await,
+        dead.sid,
+    );
+    assert_dangling_reply(
+        "DG-2 getSpaceAgent",
+        &reply(&chain, "DG-2 getSpaceAgent").await,
+        missing.sid,
+    );
+    #[cfg(feature = "chromadb")]
+    {
+        assert_bad_argument_reply("DG-1 ann", &reply(&chain, "DG-1 ann").await);
+        assert_bad_argument_reply("DG-2 ann", &reply(&chain, "DG-2 ann").await);
+    }
+}
+
+// ─── Child work on each racing runtime ───────────────────────────────────────────────────────
+
+/// Parallel space work on two spaces and a host channel.
+const PARALLEL: &str = r#"
+new queues(`rho:space:hashmap:queue`), bags(`rho:space:hashmap:bag`), out in {
+  for (q <- queues!?("default"); s <- bags!?("default")) {
+    for (a <- q!?("gensym"); b <- s!?("gensym")) {
+      a!(1) | a!(2) | a!(3) | b!(4) | b!(5) | b!(6) |
+      for (@x <- a) { out!(["queue", x]) } | for (@y <- a) { out!(["queue", y]) } |
+      for (@z <- b) { out!(["bag", z]) } | for (@w <<- b) { out!(["peek", w]) } |
+      for (@c <- q!?("config")) { out!(["config", 1]) } |
+      for (n <- s!?("gensym")) { n!(8) | for (@v <- n) { out!(["name", v]) } } |
+      @"rrs-p7-host"!(7) | for (@h <- @"rrs-p7-host") { out!(["host", h]) }
+    }
+  } |
+  for (@value <= out) { @"rrs-native-out"!(value) }
+}
+"#;
+
+/// Play of [`PARALLEL`] on `runtime`, certified.
+fn parallel_run(runtime: tokio::runtime::Runtime) -> Played {
+    runtime.block_on(async {
+        let played = fresh_play(PARALLEL, AMPLE_LIMIT).await;
+        assert!(
+            played.result.errors.is_empty(),
+            "{:?}",
+            played.result.errors
+        );
+        let certification = certify(&played, PARALLEL, AMPLE_LIMIT).await;
+        assert_reproduces("parallel space work", &played, &certification);
+        played
+    })
+}
+
+#[test]
+fn reducer_space_costs() {
+    let mut runs: Vec<(String, Played)> = Vec::with_capacity(RACING_WORKERS.len() * RACING_RUNS);
+    let mut compared = 0;
+    for workers in RACING_WORKERS {
+        for run in 0..RACING_RUNS {
+            let label = format!("{workers} workers, run {run}");
+            let played = parallel_run(racing_runtime(workers));
+            assert_parallel_outcome(&label, &played);
+            for (earlier, before) in &runs {
+                if unordered_log(&before.log) == unordered_log(&played.log) {
+                    racing_runtime(workers).block_on(assert_same_play(
+                        &format!("{earlier} and {label}"),
+                        before,
+                        &played,
+                        PARALLEL,
+                    ));
+                    compared += 1;
+                }
+            }
+            runs.push((label, played));
+        }
+    }
+    eprintln!("reducer_space_costs: {compared} pairs of runs log the same events in any order");
+}
+
+/// Added by decision 93 (decision 111): checks that `played` delivers an allowed outcome of
+/// [`PARALLEL`]. The two queue takes take two distinct values of 1 to 3, and the bag take and the
+/// peek see values of 4 to 6. The config, host and name deliveries carry 1, 7 and 8.
+fn assert_parallel_outcome(label: &str, played: &Played) {
+    let mut deliveries: Vec<(String, i64)> = played
+        .out
+        .iter()
+        .map(|pars| match pars.as_slice() {
+            [pair] => match list(pair).map(Vec::as_slice) {
+                Some([tag, value]) => (
+                    string(tag)
+                        .unwrap_or_else(|| panic!("{label}: a delivery has a string tag: {pair:?}"))
+                        .to_string(),
+                    integer(value),
+                ),
+                _ => panic!("{label}: a delivery is a pair: {pair:?}"),
+            },
+            _ => panic!("{label}: a delivery has one value: {pars:?}"),
+        })
+        .collect();
+    deliveries.sort();
+    let tags: Vec<&str> = deliveries.iter().map(|(tag, _)| tag.as_str()).collect();
+    assert_eq!(
+        tags,
+        ["bag", "config", "host", "name", "peek", "queue", "queue"],
+        "{label}: the deliveries"
+    );
+    let values = |wanted: &str| -> Vec<i64> {
+        deliveries
+            .iter()
+            .filter(|(tag, _)| tag == wanted)
+            .map(|(_, value)| *value)
+            .collect()
+    };
+    let queue = values("queue");
+    assert!(
+        matches!(queue.as_slice(), [first, second] if first != second)
+            && queue.iter().all(|value| (1..=3).contains(value)),
+        "{label}: the queue takes take two distinct values of 1 to 3: {queue:?}"
+    );
+    for tag in ["bag", "peek"] {
+        let seen = values(tag);
+        assert!(
+            seen.iter().all(|value| (4..=6).contains(value)),
+            "{label}: the {tag} sees a value of 4 to 6: {seen:?}"
+        );
+    }
+    assert_eq!(values("config"), [1], "{label}: the config delivery");
+    assert_eq!(values("host"), [7], "{label}: the host delivery");
+    assert_eq!(values("name"), [8], "{label}: the name delivery");
+}
+
+/// Added by decision 93 (decision 111): the integer of `par`.
+fn integer(par: &Par) -> i64 {
+    match par.exprs.as_slice() {
+        [expr] => match &expr.expr_instance {
+            Some(ExprInstance::GInt(value)) => *value,
+            other => panic!("an integer: {other:?}"),
+        },
+        other => panic!("one integer: {other:?}"),
+    }
+}
+
+// ─── The factory of P7 ─────────────────────────────────────────────────────────────────────────
+
+const STAGED: &str = "rrs-p7-staged";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reified_factory_ephemeral_staging() {
+    for (qualifier, durability, handle_kind) in [
+        ("default", Durability::Durable, b'H'),
+        ("temp", Durability::Ephemeral, b'h'),
+        ("seq", Durability::Ephemeral, b'h'),
+    ] {
+        let term = format!(
+            r#"new factory(`rho:space:hashmap:queue`) in {{
+  for (space <- factory!?("{qualifier}")) {{ @"{STAGED}-{qualifier}"!(*space) }}
+}}"#
+        );
+        let mut chain = Chain::new().await;
+        let played = play_clean(&mut chain, &term, qualifier).await;
+        let stash = chain.values(&format!("{STAGED}-{qualifier}")).await;
+        let [entry] = stash.as_slice() else {
+            panic!("{qualifier}: one handle: {stash:?}");
+        };
+        let space = native(entry.first().expect("the stash holds the handle"));
+        assert_eq!(space.durability, durability, "{qualifier}");
+        assert_eq!(
+            namespace::handle_channel(space).get(1),
+            Some(&handle_kind),
+            "{qualifier}: the KIND of the handle"
+        );
+        // The space events of the creation touch the config, the space counter and the handle
+        // of the space, each with the durability of the qualifier.
+        let mut kinds = BTreeSet::new();
+        for channel in logged_space_channels(&played).into_values() {
+            let (kind, of) = match namespace::reified_id_of(&channel) {
+                Some(ReifiedId::Config(of)) => ("config", of),
+                Some(ReifiedId::SpaceCounter(of)) => ("space counter", of),
+                Some(ReifiedId::Handle(of)) => ("handle", of),
+                other => panic!("{qualifier}: a logged space channel of the creation: {other:?}"),
+            };
+            assert_eq!(
+                of, space,
+                "{qualifier}: the logged {kind} belongs to the space"
+            );
+            kinds.insert(kind);
+        }
+        assert_eq!(
+            kinds,
+            BTreeSet::from(["config", "handle", "space counter"]),
+            "{qualifier}: the staged ids"
+        );
+        // Only a `default` space leaves its channels after its deploy.
+        let left: BTreeSet<Vec<u8>> = played
+            .durable
+            .iter()
+            .filter_map(|channel| namespace::sole_gprivate_id(channel).map(<[u8]>::to_vec))
+            .collect();
+        let expected: BTreeSet<Vec<u8>> = match durability {
+            Durability::Durable => [
+                namespace::config_channel(space),
+                namespace::space_counter(space),
+                namespace::handle_channel(space),
+            ]
+            .into_iter()
+            .collect(),
+            Durability::Ephemeral => BTreeSet::new(),
+        };
+        assert_eq!(left, expected, "{qualifier}: the channels after the deploy");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reified_factory_theory_argument() {
+    // A theory argument persists in the config of a durable space, and the first operation
+    // after a restart resolves the stored identity.
+    let family = StoredFamily {
+        label: "nat",
+        urn: "rho:space:hashmap:queue",
+        ctor: Cow::Borrowed(r#""default", free Nat()"#),
+        state: "a!(1) | a!(2)",
+        touch: "Nil",
+    };
+    let mut chain = Chain::new().await;
+    let created = play_clean(&mut chain, &family.creation(), "create").await;
+    let mut cold = chain.restarted(&created.root).await;
+    let admitted = play_clean(
+        &mut cold,
+        &family.with_stash(r#"a!(5) | for (@x <- a) { out!(["take", x]) }"#),
+        "admitted",
+    )
+    .await;
+    let taken = delivered(&admitted, "nat", "take");
+    let [take] = taken.as_slice() else {
+        panic!("one take: {taken:?}");
+    };
+    let [head] = take.as_slice() else {
+        panic!("one value in the take: {take:?}");
+    };
+    assert!(
+        [1, 2]
+            .map(|value| models::rust::utils::new_gint_par(value, Vec::new(), false))
+            .contains(head),
+        "the take delivers the record that arrived first, 1 or 2: {head:?}"
+    );
+    let refused = play_certified(
+        &mut cold,
+        &family.with_stash(r#"a!("five")"#),
+        "refused",
+        &none(),
+    )
+    .await;
+    assert_eq!(codes(&refused.result.errors), vec![
+        "TheoryRefuted".to_string()
+    ]);
+    let configured = play_clean(&mut cold, &family.with_stash(CONFIG_CALL), "config").await;
+    let configs = delivered(&configured, "nat", "config");
+    let [config] = configs.as_slice() else {
+        panic!("one config: {configs:?}");
+    };
+    let config = config.first().expect("the config map");
+    assert_eq!(
+        entry(config, "theory"),
+        Some(TheoryIdentity::builtin("Nat").to_par()),
+        "the config reply shows the stored identity"
+    );
+    // A `temp` space stages its theory too: a string is admitted, and a number is refused.
+    let temp =
+        |body: &str| space_program("rho:space:hashmap:queue", r#""temp", free String()"#, body);
+    let mut chain = Chain::new().await;
+    let admitted = play_clean(
+        &mut chain,
+        &temp(r#"a!("s") | for (@v <- a) { out!(["got", v]) }"#),
+        "temp admitted",
+    )
+    .await;
+    assert_eq!(admitted.outputs.len(), 1, "{:?}", admitted.outputs);
+    let refused = play_certified(&mut chain, &temp("a!(1)"), "temp refused", &none()).await;
+    assert_eq!(codes(&refused.result.errors), vec![
+        "TheoryRefuted".to_string()
+    ]);
+}

@@ -9,11 +9,15 @@ use models::rhoapi::connective::ConnectiveInstance::{
 };
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{
-    Connective, ConnectiveBody, EMap, ESet, Expr, KeyValuePair, Match, MatchCase, New, Par,
-    Receive, ReceiveBind, Send, VarRef,
+    Connective, ConnectiveBody, EFree, EMap, ESet, Expr, KeyValuePair, Match, MatchCase, New, Par,
+    QuerySpec, Receive, ReceiveBind, Send, SendParams, SpaceAnnotation, UseBlock, VarRef,
 };
 use models::rust::rholang::sorter::expr_sort_matcher::ExprSortMatcher;
+use models::rust::rholang::sorter::new_sort_matcher::NewSortMatcher;
 use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
+use models::rust::rholang::sorter::receive_sort_matcher::ReceiveSortMatcher;
+use models::rust::rholang::sorter::score_tree::{Score, ScoreAtom, Tree};
+use models::rust::rholang::sorter::send_sort_matcher::SendSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
 use models::rust::utils::{
     new_boundvar_expr, new_boundvar_par, new_bundle_par, new_ediv_expr_gint, new_eeq_expr_gint,
@@ -492,6 +496,7 @@ fn par_should_sort_sends_based_on_persistence_channel_and_data() {
                 persistent: false,
                 locally_free: Vec::new(),
                 connective_used: false,
+                params: None,
             },
             Send {
                 chan: Some(new_gint_par(5, Vec::new(), false)),
@@ -499,6 +504,7 @@ fn par_should_sort_sends_based_on_persistence_channel_and_data() {
                 persistent: true,
                 locally_free: Vec::new(),
                 connective_used: false,
+                params: None,
             },
             Send {
                 chan: Some(new_gint_par(4, Vec::new(), false)),
@@ -506,6 +512,7 @@ fn par_should_sort_sends_based_on_persistence_channel_and_data() {
                 persistent: false,
                 locally_free: Vec::new(),
                 connective_used: false,
+                params: None,
             },
             Send {
                 chan: Some(new_gint_par(5, Vec::new(), false)),
@@ -513,6 +520,7 @@ fn par_should_sort_sends_based_on_persistence_channel_and_data() {
                 persistent: false,
                 locally_free: Vec::new(),
                 connective_used: false,
+                params: None,
             },
         ],
         ..Default::default()
@@ -526,6 +534,7 @@ fn par_should_sort_sends_based_on_persistence_channel_and_data() {
                 persistent: false,
                 locally_free: Vec::new(),
                 connective_used: false,
+                params: None,
             },
             Send {
                 chan: Some(new_gint_par(5, Vec::new(), false)),
@@ -533,6 +542,7 @@ fn par_should_sort_sends_based_on_persistence_channel_and_data() {
                 persistent: false,
                 locally_free: Vec::new(),
                 connective_used: false,
+                params: None,
             },
             Send {
                 chan: Some(new_gint_par(5, Vec::new(), false)),
@@ -540,6 +550,7 @@ fn par_should_sort_sends_based_on_persistence_channel_and_data() {
                 persistent: false,
                 locally_free: Vec::new(),
                 connective_used: false,
+                params: None,
             },
             Send {
                 chan: Some(new_gint_par(5, Vec::new(), false)),
@@ -547,6 +558,7 @@ fn par_should_sort_sends_based_on_persistence_channel_and_data() {
                 persistent: true,
                 locally_free: Vec::new(),
                 connective_used: false,
+                params: None,
             },
         ],
         ..Default::default()
@@ -571,6 +583,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(Par::default()),
                 persistent: false,
@@ -587,6 +600,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(new_boundvar_par(0, Vec::new(), false)),
                 persistent: false,
@@ -603,6 +617,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(Par::default()),
                 persistent: false,
@@ -619,6 +634,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(Par::default()),
                 persistent: true,
@@ -635,6 +651,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(Par::default()),
                 persistent: true,
@@ -651,6 +668,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(Par::default()),
                 persistent: false,
@@ -673,6 +691,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(Par::default()),
                 persistent: false,
@@ -689,6 +708,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(Par::default()),
                 persistent: false,
@@ -705,6 +725,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(new_boundvar_par(0, Vec::new(), false)),
                 persistent: false,
@@ -721,6 +742,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(Par::default()),
                 persistent: false,
@@ -737,6 +759,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(Par::default()),
                 persistent: true,
@@ -753,6 +776,7 @@ fn par_should_sort_receives_based_on_persistence_peek_channels_patterns_and_body
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(Par::default()),
                 persistent: true,
@@ -920,6 +944,7 @@ fn par_should_sort_news_based_on_bindcount_uris_and_body() {
                 uri: Vec::new(),
                 injections: BTreeMap::new(),
                 locally_free: Vec::new(),
+                space_types: Vec::new(),
             },
             New {
                 bind_count: 2,
@@ -927,6 +952,7 @@ fn par_should_sort_news_based_on_bindcount_uris_and_body() {
                 uri: vec!["rho:io:stderr".to_string()],
                 injections: BTreeMap::new(),
                 locally_free: Vec::new(),
+                space_types: Vec::new(),
             },
             New {
                 bind_count: 2,
@@ -934,6 +960,7 @@ fn par_should_sort_news_based_on_bindcount_uris_and_body() {
                 uri: vec!["rho:io:stdout".to_string()],
                 injections: BTreeMap::new(),
                 locally_free: Vec::new(),
+                space_types: Vec::new(),
             },
             New {
                 bind_count: 1,
@@ -941,6 +968,7 @@ fn par_should_sort_news_based_on_bindcount_uris_and_body() {
                 uri: Vec::new(),
                 injections: BTreeMap::new(),
                 locally_free: Vec::new(),
+                space_types: Vec::new(),
             },
             New {
                 bind_count: 2,
@@ -948,6 +976,7 @@ fn par_should_sort_news_based_on_bindcount_uris_and_body() {
                 uri: vec!["rho:io:stdout".to_string()],
                 injections: BTreeMap::new(),
                 locally_free: Vec::new(),
+                space_types: Vec::new(),
             },
         ],
         ..Default::default()
@@ -961,6 +990,7 @@ fn par_should_sort_news_based_on_bindcount_uris_and_body() {
                 uri: Vec::new(),
                 injections: BTreeMap::new(),
                 locally_free: Vec::new(),
+                space_types: Vec::new(),
             },
             New {
                 bind_count: 2,
@@ -968,6 +998,7 @@ fn par_should_sort_news_based_on_bindcount_uris_and_body() {
                 uri: Vec::new(),
                 injections: BTreeMap::new(),
                 locally_free: Vec::new(),
+                space_types: Vec::new(),
             },
             New {
                 bind_count: 2,
@@ -975,6 +1006,7 @@ fn par_should_sort_news_based_on_bindcount_uris_and_body() {
                 uri: vec!["rho:io:stderr".to_string()],
                 injections: BTreeMap::new(),
                 locally_free: Vec::new(),
+                space_types: Vec::new(),
             },
             New {
                 bind_count: 2,
@@ -982,6 +1014,7 @@ fn par_should_sort_news_based_on_bindcount_uris_and_body() {
                 uri: vec!["rho:io:stdout".to_string()],
                 injections: BTreeMap::new(),
                 locally_free: Vec::new(),
+                space_types: Vec::new(),
             },
             New {
                 bind_count: 2,
@@ -989,6 +1022,7 @@ fn par_should_sort_news_based_on_bindcount_uris_and_body() {
                 uri: vec!["rho:io:stdout".to_string()],
                 injections: BTreeMap::new(),
                 locally_free: Vec::new(),
+                space_types: Vec::new(),
             },
         ],
         ..Default::default()
@@ -1011,6 +1045,7 @@ fn par_should_sort_uris_in_news() {
             uri: vec!["rho:io:stdout".to_string(), "rho:io:stderr".to_string()],
             injections: BTreeMap::new(),
             locally_free: Vec::new(),
+            space_types: Vec::new(),
         }],
         ..Default::default()
     };
@@ -1022,6 +1057,7 @@ fn par_should_sort_uris_in_news() {
             uri: vec!["rho:io:stderr".to_string(), "rho:io:stdout".to_string()],
             injections: BTreeMap::new(),
             locally_free: Vec::new(),
+            space_types: Vec::new(),
         }],
         ..Default::default()
     };
@@ -1511,5 +1547,196 @@ fn par_should_sort_entries_equal_only_after_sorting_like_their_deduplicated_form
     assert_eq!(
         ParSortMatcher::sort_match(&set(vec![colliding_map, other_map.clone()])).term,
         ParSortMatcher::sort_match(&set(vec![single_map, other_map])).term,
+    );
+}
+
+fn reified_gint(n: i64) -> Par { new_gint_par(n, Vec::new(), false) }
+
+fn reified_score(n: i64) -> Tree<ScoreAtom> { ParSortMatcher::sort_match(&reified_gint(n)).score }
+
+fn reified_absent() -> Tree<ScoreAtom> {
+    Tree::<ScoreAtom>::create_leaf_from_i64(Score::ABSENT as i64)
+}
+
+fn reified_named() -> BTreeMap<String, Par> {
+    BTreeMap::from([
+        ("zeta".to_string(), reified_gint(9)),
+        ("alpha".to_string(), reified_gint(3)),
+    ])
+}
+
+fn reified_param_scores() -> Vec<Tree<ScoreAtom>> {
+    vec![
+        reified_score(9),
+        reified_score(3),
+        Tree::<ScoreAtom>::create_node_from_string("alpha".to_string(), vec![reified_score(3)]),
+        Tree::<ScoreAtom>::create_node_from_string("zeta".to_string(), vec![reified_score(9)]),
+    ]
+}
+
+fn reified_children(score: Tree<ScoreAtom>) -> Vec<Tree<ScoreAtom>> {
+    match score {
+        Tree::Node(children) => children,
+        Tree::Leaf(_) => panic!("a term score is a node"),
+    }
+}
+
+fn reified_use_block(space: Option<i64>, body: Option<i64>) -> UseBlock {
+    UseBlock {
+        space: space.map(reified_gint),
+        body: body.map(reified_gint),
+    }
+}
+
+#[test]
+fn par_should_sort_use_blocks_by_the_scores_of_space_and_body() {
+    let use_block_score = |space: i64, body: i64| {
+        Tree::<ScoreAtom>::create_node_from_i32(Score::USE_BLOCK, vec![
+            reified_score(space),
+            reified_score(body),
+        ])
+    };
+    let par = Par {
+        use_blocks: vec![
+            reified_use_block(Some(9), Some(3)),
+            reified_use_block(Some(3), Some(9)),
+        ],
+        ..Par::default()
+    };
+    let sorted = ParSortMatcher::sort_match(&par);
+    assert_eq!(sorted.term.use_blocks, vec![
+        reified_use_block(Some(3), Some(9)),
+        reified_use_block(Some(9), Some(3)),
+    ]);
+    assert_eq!(
+        sorted.score,
+        Tree::<ScoreAtom>::create_node_from_i32(Score::PAR, vec![
+            use_block_score(3, 9),
+            use_block_score(9, 3),
+            Tree::<ScoreAtom>::create_leaf_from_i64(0),
+        ])
+    );
+
+    let without_space = Par {
+        use_blocks: vec![reified_use_block(None, Some(3))],
+        ..Par::default()
+    };
+    assert_eq!(
+        ParSortMatcher::sort_match(&without_space).score,
+        Tree::<ScoreAtom>::create_node_from_i32(Score::PAR, vec![
+            Tree::<ScoreAtom>::create_node_from_i32(Score::USE_BLOCK, vec![
+                reified_absent(),
+                reified_score(3),
+            ]),
+            Tree::<ScoreAtom>::create_leaf_from_i64(0),
+        ])
+    );
+}
+
+#[test]
+fn send_should_score_its_params_after_the_connective_flag() {
+    let plain = Send {
+        chan: Some(reified_gint(1)),
+        data: vec![reified_gint(2)],
+        ..Default::default()
+    };
+    let with_params = Send {
+        params: Some(SendParams {
+            positional: vec![reified_gint(9), reified_gint(3)],
+            named: reified_named(),
+        }),
+        ..plain.clone()
+    };
+    let sorted = SendSortMatcher::sort_match(&with_params);
+    assert_eq!(sorted.term.params, with_params.params);
+    let mut expected = reified_children(SendSortMatcher::sort_match(&plain).score);
+    expected.push(Tree::<ScoreAtom>::create_node_from_i32(
+        Score::SEND_PARAMS,
+        reified_param_scores(),
+    ));
+    assert_eq!(sorted.score, Tree::Node(expected));
+}
+
+#[test]
+fn receive_bind_should_score_its_query_after_the_signature() {
+    let plain = ReceiveBind {
+        patterns: vec![reified_gint(4)],
+        source: Some(reified_gint(5)),
+        free_count: 0,
+        ..Default::default()
+    };
+    let with_query = ReceiveBind {
+        query_spec: Some(QuerySpec {
+            payload: vec![reified_gint(9), reified_gint(3)],
+            named: reified_named(),
+        }),
+        ..plain.clone()
+    };
+    let sorted = ReceiveSortMatcher::sort_bind(with_query.clone());
+    assert_eq!(sorted.term.query_spec, with_query.query_spec);
+    let mut expected = reified_children(ReceiveSortMatcher::sort_bind(plain).score);
+    expected.push(Tree::<ScoreAtom>::create_node_from_i32(
+        Score::QUERY_SPEC,
+        reified_param_scores(),
+    ));
+    assert_eq!(sorted.score, Tree::Node(expected));
+}
+
+#[test]
+fn new_should_score_its_space_types_after_the_body() {
+    let plain = New {
+        bind_count: 2,
+        p: Some(reified_gint(7)),
+        ..Default::default()
+    };
+    let annotated = New {
+        space_types: vec![
+            SpaceAnnotation {
+                space: Some(reified_gint(9)),
+            },
+            SpaceAnnotation { space: None },
+        ],
+        ..plain.clone()
+    };
+    let sorted = NewSortMatcher::sort_match(&annotated);
+    assert_eq!(sorted.term.space_types, annotated.space_types);
+    let mut expected = reified_children(NewSortMatcher::sort_match(&plain).score);
+    expected.push(Tree::<ScoreAtom>::create_node_from_i32(
+        Score::SPACE_ANNOTATION,
+        vec![reified_score(9), reified_absent()],
+    ));
+    assert_eq!(sorted.score, Tree::Node(expected));
+}
+
+#[test]
+fn free_theory_and_params_expressions_should_score_with_their_own_tags() {
+    let free = Expr {
+        expr_instance: Some(ExprInstance::EFreeBody(EFree {
+            theory: "Nat".to_string(),
+            args: vec![reified_gint(9), reified_gint(3)],
+        })),
+    };
+    let sorted = ExprSortMatcher::sort_match(&free);
+    assert_eq!(sorted.term, free);
+    assert_eq!(
+        sorted.score,
+        Tree::<ScoreAtom>::create_node_from_i32(Score::EFREE, vec![
+            Tree::<ScoreAtom>::create_leaf_from_string("Nat".to_string()),
+            reified_score(9),
+            reified_score(3),
+        ])
+    );
+
+    let params = Expr {
+        expr_instance: Some(ExprInstance::EParamsBody(SendParams {
+            positional: vec![reified_gint(9), reified_gint(3)],
+            named: reified_named(),
+        })),
+    };
+    let sorted = ExprSortMatcher::sort_match(&params);
+    assert_eq!(sorted.term, params);
+    assert_eq!(
+        sorted.score,
+        Tree::<ScoreAtom>::create_node_from_i32(Score::EPARAMS, reified_param_scores())
     );
 }

@@ -431,6 +431,7 @@ fn colliding_pair() -> (Par, Par, Par, Par) {
         persistent: false,
         locally_free: vec![],
         connective_used: false,
+        params: None,
     };
     let send2 = Send {
         chan: Some(new_gstring_par("beta".to_string(), vec![], false)),
@@ -438,6 +439,7 @@ fn colliding_pair() -> (Par, Par, Par, Par) {
         persistent: false,
         locally_free: vec![],
         connective_used: false,
+        params: None,
     };
 
     let key_a = Par::default().with_sends(vec![send1.clone(), send2.clone()]);

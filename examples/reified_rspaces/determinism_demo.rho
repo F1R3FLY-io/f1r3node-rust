@@ -1,0 +1,18 @@
+// A bag holds three records that match one receive. Play picks one of the
+// three records at random (decision 102), and the block records that pick.
+// The replay of the block follows the record of the pick, so the replay
+// takes the same record as play.
+//
+// The sends wait for the reply of the handle method produce, so all three
+// records are stored before the receive runs.
+new factory(`rho:space:hashmap:bag`), out in {
+  for (bag <- factory!?("default")) {
+    bag!?("produce", "pool", ["red"]);
+    bag!?("produce", "pool", ["green"]);
+    bag!?("produce", "pool", ["blue"]);
+    use bag {
+      for (@picked <- @"pool") { out!(picked) }
+    }
+  } |
+  for (@picked <- out) { @"rrs.example.determinism"!(picked) }
+}
