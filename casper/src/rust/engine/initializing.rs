@@ -799,7 +799,18 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // TODO: Scala resolve validation of approved block - we should be sure that bootstrap is not lying
         // Might be Validate.approvedBlock is enough but have to check
         let validate_ok = Validate::approved_block(&approved_block);
-        let is_valid = sender_is_bootstrap && shard_name_is_valid && validate_ok;
+        let version_check = crate::rust::v6::resource_policy::check_protocol_version(
+            approved_block.candidate.block.header.version,
+        );
+        if let Err(e) = &version_check {
+            tracing::error!(
+                "Approved block has an unsupported protocol version; refusing it before \
+                state restore: {}",
+                e
+            );
+        }
+        let is_valid =
+            sender_is_bootstrap && shard_name_is_valid && validate_ok && version_check.is_ok();
 
         if is_valid {
             tracing::info!("Received approved block from bootstrap node.");

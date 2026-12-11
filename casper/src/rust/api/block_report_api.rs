@@ -57,6 +57,11 @@ fn is_genesis(
     Ok(genesis.as_ref() == Some(&block.block_hash))
 }
 
+pub fn unreportable_protocol(block: &BlockMessage, is_genesis: bool) -> Option<i64> {
+    let version = block.header.version;
+    (!is_genesis && version == crate::rust::v6::resource_policy::PROTOCOL_V7).then_some(version)
+}
+
 /// Upper bound on the heights holding reports that one prune step deletes,
 /// so a step holds only a few reports in memory.
 const REPORT_PRUNE_STEP_HEIGHTS: usize = 8;
@@ -112,6 +117,11 @@ pub enum BlockReportError {
     },
     #[error("Block {block:?} carries a deploy whose phlo limit exceeds the shard cap of {cap}")]
     ExcessivePhloLimit { block: BlockHash, cap: i64 },
+    #[error(
+        "Block report is not available for protocol {version} block {block:?}: the v6 executor \
+         applies its deploys in a later block"
+    )]
+    UnavailableForProtocol { block: BlockHash, version: i64 },
     #[error("Block reporter is busy; retry later")]
     Busy,
     #[error("Failed to trace block: {0}")]
@@ -469,6 +479,7 @@ impl BlockReportAPI {
         dag: &KeyValueDagRepresentation,
         mut should_report: impl FnMut(&BlockHash) -> bool,
         mut on_report: impl FnMut(BlockHash, i64, BlockEventInfo),
+        mut on_unavailable: impl FnMut(BlockHash, i64),
     ) -> ApiErr<()> {
         let mut retry_error = None;
         for page in self.finalized_report_pages(dag)? {
@@ -483,6 +494,9 @@ impl BlockReportAPI {
                 };
                 match report {
                     Ok(report) => on_report(hash, height, report),
+                    Err(BlockReportError::UnavailableForProtocol { .. }) => {
+                        on_unavailable(hash, height)
+                    }
                     Err(error) => {
                         tracing::debug!(block_hash = %hex::encode(&hash), %error, "Could not recover block report");
                         if matches!(
@@ -533,10 +547,18 @@ impl BlockReportAPI {
 
         let block = block_opt.ok_or_else(|| BlockReportError::BlockNotFound(hash))?;
 
+        let genesis = is_genesis(&casper, &block)?;
+        if let Some(version) = unreportable_protocol(&block, genesis) {
+            return Err(BlockReportError::UnavailableForProtocol {
+                block: block.block_hash.clone(),
+                version,
+            });
+        }
+
         // A block can be stored before validation judges it, so the cap is
         // checked here before anything replays it. Genesis is exempt: its
         // blessed deploys run without cost accounting.
-        if !is_genesis(&casper, &block)? {
+        if !genesis {
             let cap = casper.casper_shard_conf().max_phlo_limit;
             if let Either::Left(_) = Validate::phlo_limit(&block, cap) {
                 return Err(BlockReportError::ExcessivePhloLimit {

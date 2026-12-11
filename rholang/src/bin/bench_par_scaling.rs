@@ -1,0 +1,614 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use crypto::rust::hash::blake2b512_random::Blake2b512Random;
+use crypto::rust::public_key::PublicKey;
+use models::rhoapi::g_unforgeable::UnfInstance;
+use models::rhoapi::{GDeployerId, GUnforgeable, Par};
+use rholang::rust::interpreter::accounting::costs::{searches_cost, Cost};
+use rholang::rust::interpreter::accounting::has_cost::HasCost;
+use rholang::rust::interpreter::accounting::membrane::{Funding, MembraneMeter};
+use rholang::rust::interpreter::accounting::rev_stack::seal::SealRecord;
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
+use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
+use rholang::rust::interpreter::system_processes::DeployData;
+use rholang::rust::interpreter::test_utils::resources::create_runtimes;
+use rholang::rust::interpreter::test_utils::scaling_workloads::{Form, Workload};
+use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
+use rspace_plus_plus::rspace::trace::event::Event;
+use serde_json::json;
+use shared::rust::lock_probe;
+
+const PAYER: [u8; 65] = {
+    let mut key = [7u8; 65];
+    key[0] = 4;
+    key
+};
+
+const COSIGNER: [u8; 65] = {
+    let mut key = [9u8; 65];
+    key[0] = 4;
+    key
+};
+
+const INSTALLER: [u8; 65] = {
+    let mut key = [5u8; 65];
+    key[0] = 4;
+    key
+};
+
+/// The bound of one firing of stored code, set by its installer.
+const FIRING_LIMIT: u64 = 1_000_000;
+
+/// Funding that gates every seal whose owner the running envelope did not
+/// commit, as the block executor's does, and never runs dry.
+struct Committed(Vec<WalletOwner>);
+
+impl Funding for Committed {
+    fn gates(&self, record: &SealRecord) -> bool { !self.0.contains(&record.owner) }
+
+    fn limit(&self, _wallet: &WalletOwner) -> RevAmount { RevAmount::MAX }
+}
+
+/// One envelope: who signed it and what it commits.
+#[derive(Clone)]
+struct Envelope {
+    deployer: [u8; 65],
+    cosigner: Option<[u8; 65]>,
+    id: u8,
+    phlo_limit: u64,
+}
+
+impl Envelope {
+    fn measured(form: Form) -> Self {
+        Envelope {
+            deployer: PAYER,
+            cosigner: form.cosigned().then_some(COSIGNER),
+            id: 1,
+            phlo_limit: 0,
+        }
+    }
+
+    fn installer() -> Self {
+        Envelope {
+            deployer: INSTALLER,
+            cosigner: None,
+            id: 2,
+            phlo_limit: FIRING_LIMIT,
+        }
+    }
+
+    fn owner(key: &[u8; 65]) -> WalletOwner {
+        WalletOwner::from_public_key(&PublicKey::from_bytes(key)).expect("an owner")
+    }
+
+    /// The wallets this envelope commits: each signer's, and the signers'
+    /// joint wallet when it is cosigned.
+    fn committed(&self) -> Vec<WalletOwner> {
+        let deployer = Self::owner(&self.deployer);
+        match &self.cosigner {
+            Some(cosigner) => {
+                let cosigner = Self::owner(cosigner);
+                let joint = WalletOwner::compound(vec![deployer.clone(), cosigner.clone()])
+                    .expect("a compound owner");
+                vec![deployer, cosigner, joint]
+            }
+            None => vec![deployer],
+        }
+    }
+
+    fn env(&self) -> HashMap<String, Par> {
+        let id = |key: &[u8; 65]| {
+            Par::default().with_unforgeables(vec![GUnforgeable {
+                unf_instance: Some(UnfInstance::GDeployerIdBody(GDeployerId {
+                    public_key: key.to_vec(),
+                })),
+            }])
+        };
+        let mut env = HashMap::from([("rho:system:deployerId".to_string(), id(&self.deployer))]);
+        if let Some(cosigner) = &self.cosigner {
+            env.insert("rho:system:cosignerId:0".to_string(), id(cosigner));
+        }
+        env
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Meter {
+    Legacy,
+    Seals,
+    V6,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Play,
+    Replay,
+}
+
+struct Config {
+    workload: Workload,
+    width: usize,
+    depth: usize,
+    threads: usize,
+    blocking_threads: usize,
+    meter: Meter,
+    mode: Mode,
+    form: Form,
+    free_searches: bool,
+    warmup: usize,
+    repetitions: usize,
+    label: String,
+}
+
+fn usage() -> ! {
+    eprintln!(
+        "usage: bench_par_scaling --workload a1|a2|a3 --width N --depth K --threads P \
+         [--meter legacy|seals|v6] [--mode play|replay] [--warmup 3] [--repetitions 10] \
+         [--blocking-threads 4] [--label TEXT] \
+         [--form one|two-same|two-foreign|compound] [--searches charged|free]\n\
+         A form other than `one` seals its own terms: it takes --workload a1 and a meter \
+         other than legacy.\n\
+         --searches free runs as the block executor does, which does not charge for \
+         searching. It is always in force for --form two-foreign under --meter v6: there \
+         play charges a gated firing's searches to the installer, and the search charge \
+         that replay adds afterwards has no payer to split by."
+    );
+    std::process::exit(2)
+}
+
+fn parse() -> Config {
+    let mut config = Config {
+        workload: Workload::Antichain,
+        width: 32,
+        depth: 256,
+        threads: 1,
+        blocking_threads: 4,
+        meter: Meter::V6,
+        mode: Mode::Play,
+        form: Form::One,
+        free_searches: false,
+        warmup: 3,
+        repetitions: 10,
+        label: String::new(),
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(flag) = args.next() {
+        let value = args.next().unwrap_or_else(|| usage());
+        let number = || value.parse::<usize>().unwrap_or_else(|_| usage());
+        match flag.as_str() {
+            "--workload" => config.workload = Workload::parse(&value).unwrap_or_else(|| usage()),
+            "--width" => config.width = number(),
+            "--depth" => config.depth = number(),
+            "--threads" => config.threads = number().max(1),
+            "--blocking-threads" => config.blocking_threads = number().max(1),
+            "--warmup" => config.warmup = number(),
+            "--repetitions" => config.repetitions = number().max(1),
+            "--label" => config.label = value.clone(),
+            "--form" => config.form = Form::parse(&value).unwrap_or_else(|| usage()),
+            "--searches" => {
+                config.free_searches = match value.as_str() {
+                    "charged" => false,
+                    "free" => true,
+                    _ => usage(),
+                }
+            }
+            "--meter" => {
+                config.meter = match value.as_str() {
+                    "legacy" => Meter::Legacy,
+                    "seals" => Meter::Seals,
+                    "v6" => Meter::V6,
+                    _ => usage(),
+                }
+            }
+            "--mode" => {
+                config.mode = match value.as_str() {
+                    "play" => Mode::Play,
+                    "replay" => Mode::Replay,
+                    _ => usage(),
+                }
+            }
+            _ => usage(),
+        }
+    }
+    if config.form != Form::One
+        && (config.workload != Workload::Antichain || config.meter == Meter::Legacy)
+    {
+        usage()
+    }
+    if config.form == Form::TwoForeign && config.meter == Meter::V6 {
+        config.free_searches = true;
+    }
+    config
+}
+
+async fn arm(runtime: &RhoRuntimeImpl, meter: Meter, replay: bool, envelope: &Envelope) {
+    if meter == Meter::Legacy {
+        return;
+    }
+    runtime.set_seal_records(true);
+    runtime
+        .set_deploy_data(DeployData {
+            timestamp: 1,
+            deployer_id: PublicKey::from_bytes(&envelope.deployer),
+            deploy_id: vec![envelope.id; 32],
+            cosigners: envelope
+                .cosigner
+                .iter()
+                .map(|key| PublicKey::from_bytes(key))
+                .collect(),
+            phlo_price: 1,
+            phlo_limit: envelope.phlo_limit,
+        })
+        .await;
+    if meter == Meter::Seals {
+        return;
+    }
+    let funding: Arc<dyn Funding> = Arc::new(Committed(envelope.committed()));
+    runtime.set_funding(Some(if replay {
+        MembraneMeter::replay(funding)
+    } else {
+        MembraneMeter::play(funding)
+    }));
+    runtime.cost.charge_storage_left_in_space();
+}
+
+/// What the ledger counted for one run: its surfaces, their cells and the
+/// phlo of work charged to them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Tally {
+    surfaces: usize,
+    cells: u64,
+    work_phlo: u64,
+}
+
+fn take_tally(runtime: &RhoRuntimeImpl) -> Tally {
+    let ledger = runtime.cost.comm_ledger();
+    let surfaces = ledger.take_surfaces();
+    let work = ledger.take_work();
+    Tally {
+        surfaces: surfaces.len(),
+        cells: surfaces.values().sum(),
+        work_phlo: work.values().sum(),
+    }
+}
+
+/// Evaluates the term the measured run depends on, under the installer's
+/// envelope, on the play runtime and then, from its log, on the replay one.
+async fn install(
+    play: &mut RhoRuntimeImpl,
+    replay: &mut RhoRuntimeImpl,
+    meter: Meter,
+    source: &str,
+) -> Result<(), String> {
+    let envelope = Envelope::installer();
+    let rand = Blake2b512Random::create_from_bytes(&[13; 32]);
+    arm(play, meter, false, &envelope).await;
+    let played = play
+        .evaluate(source, Cost::unsafe_max(), envelope.env(), rand.clone())
+        .await
+        .map_err(|error| format!("install failed: {error:?}"))?;
+    if !played.errors.is_empty() {
+        return Err(format!("install errors: {:?}", played.errors));
+    }
+    let log = play.take_event_log().await;
+    arm(replay, meter, true, &envelope).await;
+    replay
+        .rig(log)
+        .await
+        .map_err(|error| format!("install rig failed: {error:?}"))?;
+    let replayed = replay
+        .evaluate(source, Cost::unsafe_max(), envelope.env(), rand)
+        .await
+        .map_err(|error| format!("install replay failed: {error:?}"))?;
+    if !replayed.errors.is_empty() {
+        return Err(format!("install replay errors: {:?}", replayed.errors));
+    }
+    replay
+        .check_replay_data()
+        .await
+        .map_err(|error| format!("install replay left events: {error:?}"))?;
+    play.cost.comm_ledger().reset();
+    replay.cost.comm_ledger().reset();
+    Ok(())
+}
+
+struct Usage {
+    cpu_ns: u128,
+    voluntary: i64,
+    involuntary: i64,
+}
+
+fn usage_now() -> Usage {
+    let mut raw: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut raw) };
+    let time = |t: libc::timeval| t.tv_sec as u128 * 1_000_000_000 + t.tv_usec as u128 * 1_000;
+    Usage {
+        cpu_ns: time(raw.ru_utime) + time(raw.ru_stime),
+        voluntary: raw.ru_nvcsw,
+        involuntary: raw.ru_nivcsw,
+    }
+}
+
+fn probes() -> HashMap<&'static str, lock_probe::SiteCounts> {
+    lock_probe::snapshot().into_iter().collect()
+}
+
+struct Measured {
+    wall_ns: u128,
+    cpu_ns: u128,
+    voluntary: i64,
+    involuntary: i64,
+    comms: u64,
+    events: usize,
+    phlo: i64,
+    tally: Tally,
+    replay_eval_ns: u128,
+    locks: serde_json::Value,
+    invalid: Option<String>,
+}
+
+async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Measured {
+    let mut kvm = InMemoryStoreManager::new();
+    let store = kvm.r_space_stores().await.expect("a store");
+    let (mut play, mut replay, _) = create_runtimes(store, false, &mut Vec::new()).await;
+    let rand = Blake2b512Random::create_from_bytes(&[11; 32]);
+    let envelope = Envelope::measured(config.form);
+    let env = match config.meter {
+        Meter::Legacy => HashMap::new(),
+        Meter::Seals | Meter::V6 => envelope.env(),
+    };
+    let mut invalid = None;
+    if let Some(install_source) = install_source {
+        invalid = install(&mut play, &mut replay, config.meter, install_source)
+            .await
+            .err();
+    }
+    arm(&play, config.meter, false, &envelope).await;
+    arm(&replay, config.meter, true, &envelope).await;
+    play.cost.comm_ledger().reset();
+    replay.cost.comm_ledger().reset();
+    let _free_searches = config
+        .free_searches
+        .then(|| (play.cost.free_searches(), replay.cost.free_searches()));
+
+    let timed_replay = config.mode == Mode::Replay;
+    let before_locks = probes();
+    let before = usage_now();
+    let started = Instant::now();
+    let played = play
+        .evaluate(source, Cost::unsafe_max(), env.clone(), rand.clone())
+        .await;
+    let mut wall_ns = started.elapsed().as_nanos();
+    let mut after = usage_now();
+    let mut after_locks = probes();
+    let mut phlo = 0;
+    match &played {
+        Ok(result) if result.errors.is_empty() => phlo = result.cost.value,
+        Ok(result) => invalid = Some(format!("play errors: {:?}", result.errors)),
+        Err(error) => invalid = Some(format!("play failed: {error:?}")),
+    }
+    let log = play.take_event_log().await;
+    let events = log.len();
+    let comms = log
+        .iter()
+        .filter(|event| matches!(event, Event::Comm(_)))
+        .count() as u64;
+    let tally = take_tally(&play);
+    let expected = match config.form {
+        Form::One => config.workload.expected_comms(config.width, config.depth),
+        form => form.expected_comms(config.width, config.depth),
+    };
+    if invalid.is_none() && comms != expected {
+        invalid = Some(format!("{comms} COMMs, expected {expected}"));
+    }
+    // The ledger counts cells only where seals are recorded.
+    let expected_cells = match (config.meter, config.workload) {
+        (Meter::Legacy, _) => None,
+        (_, Workload::Antichain) => Some(config.form.expected_cells(config.width, config.depth)),
+        _ => None,
+    };
+    if let (None, Some(cells)) = (&invalid, expected_cells) {
+        if tally.cells != cells {
+            invalid = Some(format!("{} cells, expected {cells}", tally.cells));
+        }
+    }
+
+    let mut before = before;
+    let mut before_locks = before_locks;
+    let mut replay_eval_ns = 0u128;
+    if invalid.is_none() {
+        let replay_before_locks = probes();
+        let replay_before = usage_now();
+        let replay_started = Instant::now();
+        let term_log = 0..log.len();
+        if let Err(error) = replay.rig(log).await {
+            invalid = Some(format!("rig failed: {error:?}"));
+        } else {
+            let pre_state = replay.create_soft_checkpoint().await;
+            let eval_started = Instant::now();
+            let mut replayed = replay.evaluate(source, Cost::unsafe_max(), env, rand).await;
+            replay_eval_ns = eval_started.elapsed().as_nanos();
+            if let Ok(result) = &mut replayed {
+                if result.pays_for_search() && !config.free_searches {
+                    match replay.search_work(&pre_state, term_log).await {
+                        Ok(work) => result.charge_search(
+                            searches_cost(&work),
+                            i64::MAX,
+                            replay.cost().credits(),
+                        ),
+                        Err(error) => invalid = Some(format!("search work failed: {error:?}")),
+                    }
+                }
+            }
+            let replay_wall = replay_started.elapsed().as_nanos();
+            let replay_after = usage_now();
+            let replay_after_locks = probes();
+            match &replayed {
+                Ok(result) if !result.errors.is_empty() => {
+                    invalid = Some(format!("replay errors: {:?}", result.errors))
+                }
+                Ok(result) if result.cost.value != phlo => {
+                    invalid = Some(format!(
+                        "replay cost {} differs from play cost {phlo}",
+                        result.cost.value
+                    ))
+                }
+                Err(error) => invalid = Some(format!("replay failed: {error:?}")),
+                Ok(_) => {}
+            }
+            if invalid.is_none() {
+                if let Err(error) = replay.check_replay_data().await {
+                    invalid = Some(format!("replay left events: {error:?}"));
+                }
+            }
+            // Replay's ledger lacks the search charge that is added afterwards,
+            // so the work it counted is compared only when searches are free.
+            let mut replay_tally = take_tally(&replay);
+            if !config.free_searches {
+                replay_tally.work_phlo = tally.work_phlo;
+            }
+            if invalid.is_none() && replay_tally != tally {
+                invalid = Some(format!(
+                    "replay tally {replay_tally:?} differs from play tally {tally:?}"
+                ));
+            }
+            if timed_replay {
+                wall_ns = replay_wall;
+                before = replay_before;
+                after = replay_after;
+                before_locks = replay_before_locks;
+                after_locks = replay_after_locks;
+            }
+        }
+    }
+
+    let locks: serde_json::Map<String, serde_json::Value> = after_locks
+        .iter()
+        .map(|(name, counts)| {
+            let base = before_locks.get(name).copied().unwrap_or_default();
+            (
+                name.to_string(),
+                json!({
+                    "acquisitions": counts.acquisitions - base.acquisitions,
+                    "contended": counts.contended - base.contended,
+                    "wait_ns": counts.wait_ns - base.wait_ns,
+                }),
+            )
+        })
+        .collect();
+
+    Measured {
+        wall_ns,
+        cpu_ns: after.cpu_ns - before.cpu_ns,
+        voluntary: after.voluntary - before.voluntary,
+        involuntary: after.involuntary - before.involuntary,
+        comms,
+        events,
+        phlo,
+        tally,
+        replay_eval_ns,
+        locks: serde_json::Value::Object(locks),
+        invalid,
+    }
+}
+
+fn main() {
+    let config = parse();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(config.threads)
+        .max_blocking_threads(config.blocking_threads)
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let affinity = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(0);
+    let (install_source, source) = match config.form {
+        Form::One => (None, config.workload.source(config.width, config.depth)),
+        form => {
+            let sources = form.sources(config.width, config.depth);
+            (sources.install, sources.run)
+        }
+    };
+    runtime.block_on(async {
+        for repetition in 0..config.warmup + config.repetitions {
+            let measured = tokio::spawn({
+                let source = source.clone();
+                let install_source = install_source.clone();
+                let config = Config {
+                    label: config.label.clone(),
+                    ..config_copy(&config)
+                };
+                async move { one(&config, install_source.as_deref(), &source).await }
+            })
+            .await
+            .expect("a repetition");
+            if repetition < config.warmup {
+                continue;
+            }
+            let seconds = measured.wall_ns as f64 / 1e9;
+            println!(
+                "{}",
+                json!({
+                    "layer": "L1",
+                    "label": config.label,
+                    "commit": option_env!("SCALING_COMMIT").unwrap_or(""),
+                    "workload": config.workload.id(),
+                    "form": config.form.id(),
+                    "searches": if config.free_searches { "free" } else { "charged" },
+                    "width": config.width,
+                    "depth": config.depth,
+                    "meter": match config.meter {
+                        Meter::Legacy => "legacy",
+                        Meter::Seals => "seals",
+                        Meter::V6 => "v6",
+                    },
+                    "mode": if config.mode == Mode::Replay { "replay" } else { "play" },
+                    "processors": config.threads,
+                    "affinity": affinity,
+                    "blocking_threads": config.blocking_threads,
+                    "repetition": repetition - config.warmup,
+                    "wall_ns": measured.wall_ns as u64,
+                    "cpu_ns": measured.cpu_ns as u64,
+                    "cpu_use": measured.cpu_ns as f64
+                        / (measured.wall_ns as f64 * config.threads as f64),
+                    "voluntary_switches": measured.voluntary,
+                    "involuntary_switches": measured.involuntary,
+                    "comms": measured.comms,
+                    "events": measured.events,
+                    "phlo": measured.phlo,
+                    "surfaces": measured.tally.surfaces,
+                    "cells": measured.tally.cells,
+                    "work_phlo": measured.tally.work_phlo,
+                    "replay_eval_ns": measured.replay_eval_ns as u64,
+                    "comms_per_second": measured.comms as f64 / seconds,
+                    "events_per_second": measured.events as f64 / seconds,
+                    "probes": lock_probe::enabled(),
+                    "locks": measured.locks,
+                    "valid": measured.invalid.is_none(),
+                    "invalid": measured.invalid,
+                })
+            );
+        }
+    });
+}
+
+fn config_copy(config: &Config) -> Config {
+    Config {
+        workload: config.workload,
+        width: config.width,
+        depth: config.depth,
+        threads: config.threads,
+        blocking_threads: config.blocking_threads,
+        meter: config.meter,
+        mode: config.mode,
+        form: config.form,
+        free_searches: config.free_searches,
+        warmup: config.warmup,
+        repetitions: config.repetitions,
+        label: String::new(),
+    }
+}
