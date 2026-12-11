@@ -245,8 +245,22 @@ The sandbox has the construct and pattern services of the language runtime.
 A lookahead step is one rewrite transition (owner rule OQ10 (a)), so the
 COMMs of these services and of their replies are not trace steps. Thus a
 receive body or a `new` body that holds an installed FLT with a run-time
-selector runs as in ordinary evaluation. Until latent activation exists, the
-FLT is then dropped without a signal, as ordinary evaluation drops it.
+selector runs as in ordinary evaluation.
+
+An installed FLT activates when a host step puts it in process position. The
+step is the COMM that runs the body, so activation adds no trace step. A `new`
+body runs at once, so its FLT is active at bound zero. A receive body runs
+when its COMM fires. A data FLT activates when a body evaluates it. The
+lookahead admits each active FLT as a slot under the one grant of its
+language. In each later step the slot can reduce by the rules of its
+language. A persistent receive gives one slot for each firing. A hole takes
+the value that the receive binds when the body runs. A grant without the
+`Reduce` right keeps the FLT inert, and the branch continues.
+
+Ordinary evaluation has a gap here. Outside lookahead, the reducer drops an
+active FLT, so ordinary evaluation runs only the host part of the body. An FLT
+reduces only in lookahead (owner ruling of 2026-12-10). A returned state with
+slots continues only through a new lookahead.
 
 A latent FLT is in a receive body, a `new` body, a match case body or guard,
 or a branch of a conditional. A v2 owner binding keeps a latent FLT inert,
@@ -275,6 +289,16 @@ The node refuses a request in these conditions:
 - The host cannot pay for the sandbox COMMs at settlement.
 
 A trace that uses all of its phlogiston in the sandbox goes to `failure`.
+A host step also goes to `failure` as one trace when it activates an FLT in
+these conditions:
+
+- The FLT does not have exactly one grant of its language. A host-only
+  request has no grant.
+- The construct request of the FLT names another handle than that grant.
+- The FLT holds an unforgeable name, or its construction fails. A fill that
+  holds a name makes the construction fail.
+- A method, a match, a conditional, a bundle or a cost-signed term of the
+  body can reach the FLT.
 The engine also writes provenance data on `^spec-success`, `^spec-failure`,
 `^spec-truncated` and `^spec-delivery`. These channels are not part of the reply.
 
@@ -282,7 +306,11 @@ The model
 `[WORKSPACE_ROOT]/mettail-module-dev/mettail-rust/formal/rocq/runtime_grammar/theories/LookaheadBoundedTraces.v`
 states these laws. The property map
 `[WORKSPACE_ROOT]/mettail-module-dev/mettail-rust/formal/rocq/runtime_grammar/property-maps/LookaheadBoundedTraces.json`
-links each law to its tests.
+links each law to its tests. The model
+`[WORKSPACE_ROOT]/mettail-module-dev/mettail-rust/formal/rocq/runtime_grammar/theories/LookaheadLatentActivation.v`
+states the laws of activation, and its property map
+`[WORKSPACE_ROOT]/mettail-module-dev/mettail-rust/formal/rocq/runtime_grammar/property-maps/LookaheadLatentActivation.json`
+links them to their tests.
 
 ## Versioned Registry startup
 
@@ -652,6 +680,22 @@ the public source has no PathMap literal. They check the inert result of a
 complete set of owner bindings and the refusal of a partial set. They also
 check the v1 refusal, and that a binding keeps a latent FLT inert. A host-only
 subject with PathMaps and a zipper passes with no binding.
+
+The group also runs the five tests of `prepared_route_tests::latent_activation`.
+They install the Regex language and send latent FLTs. A binder outside the
+payload binds the selector of each FLT, so the lowering writes its grant:
+
+- `public_lookahead_activates_latent_flt_after_one_step` checks that the FLT
+  in a receive body becomes a slot after the one step of `[1]`.
+- `public_lookahead_new_body_flt_active_at_zero_bound` checks that the FLT in
+  a `new` body is a slot of the saturated configuration of `[0]`.
+- `public_lookahead_persistent_receive_one_slot_per_firing` checks that each
+  firing of a persistent receive adds one slot.
+- `public_lookahead_latent_body_host_part_runs` checks that the host part of
+  the body runs beside the new slot.
+- `public_lookahead_latent_flt_without_grant_fails` sends an FLT whose
+  selector the payload binds. That selector gets no grant, so the step goes to
+  `failure`.
 
 The application source is the sibling workspace file
 `../mettail-module-dev/mettail-rust/rholang-runtime/tests/fixtures/regex_gslt_application.rho`.
