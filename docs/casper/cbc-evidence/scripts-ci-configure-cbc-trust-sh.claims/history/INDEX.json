@@ -1,0 +1,155 @@
+{
+  "schema": "cbc-history-index/v1",
+  "entries": [
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/107c04e823e01974edc89b7351695bdfd57affebb46551eb72236bacb704dca2-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "68635f288597f45c17831f0a5606dd7365a128a1",
+      "sha256": "107c04e823e01974edc89b7351695bdfd57affebb46551eb72236bacb704dca2"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/139eaf240a5a165598bf5e320798a494f182b247ff803ff4487bb819d429dd74-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "7e051e85110a28cb795828dc28e869ca78f18b92",
+      "sha256": "139eaf240a5a165598bf5e320798a494f182b247ff803ff4487bb819d429dd74"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/13be5fc338d2b057df3a4c9a3fecdbf69e572d7af1b2c59b3ae7e9926343f725-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "7c75971c0ba0ed907efbba09c65d16258ac82bb4",
+      "sha256": "13be5fc338d2b057df3a4c9a3fecdbf69e572d7af1b2c59b3ae7e9926343f725"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/15080db7fde22cd53a57e4787dc541936e22def1003a5419cb4c5229347e54a5-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "e0216edac94a60a19d9d7e9897f14b7de788b0da",
+      "sha256": "15080db7fde22cd53a57e4787dc541936e22def1003a5419cb4c5229347e54a5"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/1fc7091b9d33fee6549b067c22a223ed35c083222a329bd23244a2c791f9bb02-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "447d9a05f73d81aef06202baf9abd82a01caf4fd",
+      "sha256": "1fc7091b9d33fee6549b067c22a223ed35c083222a329bd23244a2c791f9bb02"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/3304c4a6ac8d7eecadf039def532cdfc53fe1cc79bf560a19b9f5d67d47e9499-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "3fafff0b3164a569e26a5f93fcee243984fe4f2e",
+      "sha256": "3304c4a6ac8d7eecadf039def532cdfc53fe1cc79bf560a19b9f5d67d47e9499"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/3f3473fe11645a020a2321036c9daae9ea20a0490b75e0ae0e475d115ba5bf70-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "cec865d0c6f902d9dbe38c417e3f049734fec5c3",
+      "sha256": "3f3473fe11645a020a2321036c9daae9ea20a0490b75e0ae0e475d115ba5bf70"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/413e2aa77bb294d75a0ab1ad727a534be1ff7234841acdd74a51138712501a12-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "549e75157067f1023049ef59d4588fb2e22ac8f9",
+      "sha256": "413e2aa77bb294d75a0ab1ad727a534be1ff7234841acdd74a51138712501a12"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/44c0dbda449d88bcbf4384af3311962a0837876f9e234479b5c33fe9f2fa469e-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "94843ce921e410daeb3393ffb5ea572e19086859",
+      "sha256": "44c0dbda449d88bcbf4384af3311962a0837876f9e234479b5c33fe9f2fa469e"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/456c748620b998f009cdde1b3775fb54a0e2c75abb9f3ca6f32a74f86d243458-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "45a282f78db016c2b152ae5960bb9e2de025ca6f",
+      "sha256": "456c748620b998f009cdde1b3775fb54a0e2c75abb9f3ca6f32a74f86d243458"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/4eeb8d9614284eb8790f9d9255e20f49db4095a9d96dd3aa8bd3bf1fd5da2bbb-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "b1b86978491273aab4291f5eb659b1d078a42912",
+      "sha256": "4eeb8d9614284eb8790f9d9255e20f49db4095a9d96dd3aa8bd3bf1fd5da2bbb"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/509dac1f293d079572c53d8241de0105ba27f625ebf53fb206d98da1a49f3600-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "cf9405fef2b64a2c49f62ed0305a606ccb3c0f6b",
+      "sha256": "509dac1f293d079572c53d8241de0105ba27f625ebf53fb206d98da1a49f3600"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/5ca86fdcfef052325c4d92cae34cfb060a9e792d8d3b6ce459202096c49eed6a-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "dc0944a6b8a18d5fa3e92f7f291064a72ee502db",
+      "sha256": "5ca86fdcfef052325c4d92cae34cfb060a9e792d8d3b6ce459202096c49eed6a"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/6622dc9005c38d3d197ab7670caea176bbdab128d9b35e803ed3a048e3bb7548-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "c1d10ad99f0f2a5ea7092934fb137e22f4c89ea5",
+      "sha256": "6622dc9005c38d3d197ab7670caea176bbdab128d9b35e803ed3a048e3bb7548"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/764567df0f6d7380205bba58f365ffc0e102e9ff20150ded88f864825a2bb480-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "f3597a203c8dfaa01eea2739d0f5c895037e05a2",
+      "sha256": "764567df0f6d7380205bba58f365ffc0e102e9ff20150ded88f864825a2bb480"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/77a7d4f1ece9b1446711cdd37a2126ca6e9cba0cba0e348f4c0ebc59aeed1fbf-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "6fe625a984aafdfde7ed379dc2878c513238d881",
+      "sha256": "77a7d4f1ece9b1446711cdd37a2126ca6e9cba0cba0e348f4c0ebc59aeed1fbf"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/a19ca26cf5528d6c2d5471063efffec1dbd5705d8cb9562231f8047869b42128-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "903047f1800a24741498af8204d60c2730aa01ca",
+      "sha256": "a19ca26cf5528d6c2d5471063efffec1dbd5705d8cb9562231f8047869b42128"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/a5895cf2ef736aababcd99f9bb1f73358530927f374bfe6d7029008721359204-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "3963e9c68abcebd48653e82c24630de41d87bcc4",
+      "sha256": "a5895cf2ef736aababcd99f9bb1f73358530927f374bfe6d7029008721359204"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/b3e3715b2154ecdcd53d085a8c497a29274b4cf5fd775ae85e3360f9a783bacd-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "0e58dbeb9d875e4699f488996530ce26773e93c9",
+      "sha256": "b3e3715b2154ecdcd53d085a8c497a29274b4cf5fd775ae85e3360f9a783bacd"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/ca3258a4d295435d0f2db12a0021509d4d4ad815f55fe86325f1e3eb7b34294b-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "fb7f81796318a97693f1d142350b3adc5dbd0cbd",
+      "sha256": "ca3258a4d295435d0f2db12a0021509d4d4ad815f55fe86325f1e3eb7b34294b"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/cc5d2fcc292c010df796ef41282d1132dbe4d098845b556079cd6e986faab371-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "637b06150c8b6797347d5ba3eae84e0460406d95",
+      "sha256": "cc5d2fcc292c010df796ef41282d1132dbe4d098845b556079cd6e986faab371"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/e573c484808afa4955f7d9b810c2d381fd11927705a62743e9f08ef5cf599e7c-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "491501be09c22c8c77a3a3a48541cef47961b773",
+      "sha256": "e573c484808afa4955f7d9b810c2d381fd11927705a62743e9f08ef5cf599e7c"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/e5d0b075b7244b4ba3c0be55d7dfec7f786e773cce9e8f734839e2d9ab5f5ada-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "71f6d04431deb8dbf23de448643ce921afe681cd",
+      "sha256": "e5d0b075b7244b4ba3c0be55d7dfec7f786e773cce9e8f734839e2d9ab5f5ada"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/e672ddc07adeeef5ab6285997c5d34f64ac33ef5c7595d013c1abe30279ebf9a-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "c1974984b2386a97e5d1407b0456a963140c33b0",
+      "sha256": "e672ddc07adeeef5ab6285997c5d34f64ac33ef5c7595d013c1abe30279ebf9a"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/history/f867d3aaf6a13896adfd8f978527f75e6bab0cab84e8f46fa35a36263a6f6e25-fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.claims/fbc8bc14b728bd38d660e823e4d8c7c1e5b08f296ea1a74111b48ddde0bd660f.acceptance.json",
+      "commit": "cdef4a24bea97d8337aeb00c49ddc62d192f3b32",
+      "sha256": "f867d3aaf6a13896adfd8f978527f75e6bab0cab84e8f46fa35a36263a6f6e25"
+    }
+  ]
+}

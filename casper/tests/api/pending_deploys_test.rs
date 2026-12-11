@@ -265,7 +265,8 @@ async fn cap_truncates_and_reports_total_available() {
         .unwrap();
     let engine_cell = create_engine_cell(&nodes[0]).await;
 
-    let total = PENDING_DEPLOYS_MAX_RESULTS + 50;
+    assert_eq!(PENDING_DEPLOYS_MAX_RESULTS, 100, "public API response cap");
+    let total = PENDING_DEPLOYS_MAX_RESULTS + 1;
     // Insert in DESCENDING timestamp order to prove the API sorts before
     // truncating rather than relying on storage order.
     let mut deploys: Vec<_> = (0..total)
