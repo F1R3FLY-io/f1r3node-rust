@@ -45,6 +45,43 @@ Some locks do cover a complete runtime.
 They protect records of the work, not the match itself.
 Those locks are the scaling limit that this roadmap examines.
 
+The diagram shows the scope of each lock on the Protocol 7 line.
+A lock in the runtime group stops all tasks of one runtime.
+A lock in the channel group stops only the tasks on the same join closure.
+
+```mermaid
+flowchart TB
+    subgraph block["Block: no lock, isolation by state and merge"]
+        gate["Gate admits envelopes"] --> runs["Parallel envelope runs, one runtime each"]
+        runs --> merge["Merge rejects conflicts"]
+    end
+
+    subgraph runtime["One runtime: locks that stop all tasks"]
+        tasks["Evaluator tasks, one for each parallel branch"]
+        cost["Cost state, credits, cost log"]
+        ledger["COMM ledger"]
+        log["Event log"]
+        replay["Replay data"]
+        checkpoint["Checkpoint mutex, after the tasks end"]
+    end
+
+    subgraph channel["Join closure: locks that stop related tasks only"]
+        phaseA["Phase A stripes, 4096"]
+        phaseB["Phase B stripes, 4096"]
+        shards["Hot store shards, 256 for each map"]
+    end
+
+    runs --> tasks
+    tasks -->|each charge| cost
+    tasks -->|each charge| ledger
+    tasks -->|produce or consume| phaseA
+    phaseA --> phaseB
+    phaseB --> shards
+    phaseB -->|each record| log
+    phaseB -->|each replayed COMM| replay
+    tasks --> checkpoint
+```
+
 ## Baseline
 
 The regular train and the Protocol 7 line share this structure.
@@ -65,7 +102,34 @@ A `consume` that adds a join on `x` must hold phase A on `x`.
 Thus the join list cannot change between the read and phase B.
 
 Two sends that can complete the same join lock the same phase B stripes.
-Thus they cannot remove the same data.
+Thus one send sees the result of the other.
+They cannot miss the match, and they cannot remove the same data.
+
+The diagram shows two sends that together complete one join on channels `x` and `y`.
+Without phase B, each send could store its datum before it sees the other, and the match would not occur.
+
+```mermaid
+sequenceDiagram
+    participant S1 as Send on x
+    participant S2 as Send on y
+    participant A as Phase A stripes
+    participant B as Phase B stripes
+    participant H as Hot store
+
+    S1->>A: lock x
+    S2->>A: lock y
+    S1->>H: read the joins on x
+    H-->>S1: join of x and y
+    S2->>H: read the joins on y
+    H-->>S2: join of x and y
+    S1->>B: lock x and y
+    S2->>B: lock x and y, wait
+    S1->>H: no datum on y, store the datum on x
+    S1->>B: release
+    B-->>S2: locks acquired
+    S2->>H: datum on x found, remove the data and the continuation
+    S2->>B: release
+```
 
 Each phase sorts its stripe indexes and removes duplicates.
 No caller requests a phase A lock while it holds a phase B lock.
