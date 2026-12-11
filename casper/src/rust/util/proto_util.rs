@@ -977,19 +977,47 @@ pub fn handoff_record(block: &BlockMessage) -> Option<&HandoffRecord> {
         })
 }
 
+fn statement_leaf(statement: &Statement) -> [u8; 32] {
+    use prost::Message;
+    crypto::rust::hash::merkle::hash_leaf_tagged(
+        LEAF_STATEMENT,
+        &statement.to_proto().encode_to_vec(),
+    )
+}
+
 /// Merkle root over the statements, in body order.
 pub(crate) fn statements_root(statements: &[Statement]) -> [u8; 32] {
-    use prost::Message;
-    let leaves: Vec<[u8; 32]> = statements
-        .iter()
-        .map(|statement| {
-            crypto::rust::hash::merkle::hash_leaf_tagged(
-                LEAF_STATEMENT,
-                &statement.to_proto().encode_to_vec(),
-            )
-        })
-        .collect();
+    let leaves: Vec<[u8; 32]> = statements.iter().map(statement_leaf).collect();
     crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
+}
+
+/// The proof that `statement` is among `statements` under their root; `None`
+/// when it is not among them.
+pub(crate) fn statement_proof(
+    statements: &[Statement],
+    statement: &Statement,
+) -> Option<crypto::rust::hash::merkle::MerkleProof> {
+    let index = statements.iter().position(|carried| carried == statement)?;
+    let leaves: Vec<[u8; 32]> = statements.iter().map(statement_leaf).collect();
+    crypto::rust::hash::merkle::build_proof(
+        &MERKLE_PARAMS,
+        &leaves,
+        u32::try_from(index).expect("a block carries fewer than 2^32 statements"),
+    )
+}
+
+/// Whether `proof` shows `statement` among the statements `root` commits.
+pub(crate) fn proves_statement(
+    root: &[u8; 32],
+    statement: &Statement,
+    proof: &crypto::rust::hash::merkle::MerkleProof,
+) -> bool {
+    crypto::rust::hash::merkle::verify_proof(
+        &MERKLE_PARAMS,
+        root,
+        &statement_leaf(statement),
+        proof,
+    )
 }
 
 /// Build the header-side preimage.  Any change here is a hard fork —

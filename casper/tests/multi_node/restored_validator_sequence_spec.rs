@@ -1345,3 +1345,184 @@ async fn a_block_of_this_key_the_record_does_not_hold_stops_proposing() {
         outcome.propose_result.propose_status
     );
 }
+
+/// The validator loses its volume and its record twice. Its first recovery
+/// reaches only a peer that then falls silent; once the committers' first
+/// commitments lapse, they commit again, and the second recovery reuses the
+/// first one's sequence number. The silent peer, holding both, keeps them as
+/// two lines of the validator, the later one its latest, and slashes nothing.
+#[tokio::test]
+async fn a_recovery_only_a_silent_peer_held_is_left_behind_by_the_next_one() {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::recovery::sign_intent;
+    use models::rust::casper::protocol::casper_message::{
+        ProcessedSystemDeploy, RecoveryState, SystemDeployData,
+    };
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let mut parameters =
+        GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4));
+    parameters.2.proof_of_stake.epoch_length = 4;
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("genesis");
+    let mut nodes = TestNode::create_network(genesis.clone(), 4, Some(0.0), None, None, None)
+        .await
+        .expect("network");
+    let restored = || async {
+        let mut node = TestNode::create_network(genesis.clone(), 1, Some(0.0), None, None, None)
+            .await
+            .expect("restored node")
+            .remove(0);
+        node.allow_empty_blocks = true;
+        node
+    };
+    let mut first = restored().await;
+    let mut second = restored().await;
+    for node in nodes.iter_mut() {
+        node.allow_empty_blocks = true;
+    }
+    for _ in 0..2 {
+        for proposer in 0..4 {
+            let block = if proposer == VALIDATOR {
+                signed_by_validator(&nodes[VALIDATOR], &record).await
+            } else {
+                nodes[proposer]
+                    .create_block_unsafe(&[])
+                    .await
+                    .expect("block")
+            };
+            for (index, node) in nodes.iter_mut().enumerate() {
+                if !(index == VALIDATOR && proposer == VALIDATOR) {
+                    admit(node, &block).await;
+                }
+            }
+            admit(&mut first, &block).await;
+            admit(&mut second, &block).await;
+        }
+    }
+    let lost = signed_by_validator(&nodes[VALIDATOR], &record).await;
+    for node in nodes.iter_mut().skip(1).chain([&mut first, &mut second]) {
+        admit(node, &lost).await;
+    }
+
+    let chain = nodes[1].genesis.block_hash.clone();
+    let recovering = nodes[VALIDATOR]
+        .validator_id_opt
+        .clone()
+        .expect("validator");
+    let state_of = |id: u8| RecoveryState {
+        recovery_id: vec![id; 32].into(),
+        anchor_hash: chain.clone(),
+    };
+    first
+        .block_store
+        .put_recovery_state(&state_of(7))
+        .expect("state");
+    for peer in [1, 2] {
+        assert!(nodes[peer]
+            .casper
+            .note_recovery_intent(sign_intent(&recovering, &state_of(7), &chain))
+            .expect("intent"));
+        let committing = nodes[peer].create_block_unsafe(&[]).await.expect("block");
+        for node in nodes.iter_mut().skip(1).chain([&mut first, &mut second]) {
+            admit(node, &committing).await;
+        }
+    }
+    let first_recovery = propose(&first, &directory.path().join("record-one"))
+        .await
+        .block_message_opt
+        .expect("the first recovery");
+    admit(&mut nodes[3], &first_recovery).await;
+
+    second
+        .block_store
+        .put_recovery_state(&state_of(8))
+        .expect("state");
+    let intent = sign_intent(&recovering, &state_of(8), &chain);
+    let record_two = directory.path().join("record-two");
+    let mut made = Vec::new();
+    let mut second_recovery = None;
+    for round in 0..60 {
+        let peer = 1 + round % 2;
+        nodes[peer]
+            .casper
+            .note_recovery_intent(intent.clone())
+            .expect("intent");
+        let block = nodes[peer].create_block_unsafe(&[]).await.expect("block");
+        for node in nodes[1..3].iter_mut().chain([&mut second]) {
+            admit(node, &block).await;
+        }
+        made.push(block);
+        if let Some(block) = propose(&second, &record_two).await.block_message_opt {
+            second_recovery = Some(block);
+            break;
+        }
+    }
+    let second_recovery =
+        second_recovery.expect("a second recovery once the first commitments lapse");
+    assert_eq!(second_recovery.seq_num, first_recovery.seq_num);
+    for node in nodes[1..3].iter_mut() {
+        admit(node, &second_recovery).await;
+    }
+
+    for block in &made {
+        admit(&mut nodes[3], block).await;
+    }
+    admit(&mut nodes[3], &second_recovery).await;
+    assert_eq!(
+        nodes[3]
+            .block_dag_storage
+            .get_representation()
+            .expect("dag")
+            .equivocations_of(&lost.sender)
+            .expect("equivocations"),
+        vec![]
+    );
+    assert_eq!(
+        latest_of(&nodes[3], &lost.sender),
+        Some(second_recovery.block_hash.clone())
+    );
+    let next = nodes[3].create_block_unsafe(&[]).await.expect("block");
+    assert!(
+        !next.body.system_deploys.iter().any(|deploy| matches!(
+            deploy,
+            ProcessedSystemDeploy::Succeeded {
+                system_deploy: SystemDeployData::Slash { .. },
+                ..
+            }
+        )),
+        "the silent peer issues no slash of the twice-restored validator"
+    );
+}
+
+/// A node that holds its own validator's recovery intent commits nothing for
+/// it: a commitment would hold its next block to an older one of its blocks.
+#[tokio::test]
+async fn a_validator_never_commits_to_its_own_recovery() {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::recovery::sign_intent;
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (mut nodes, _restored, _lost) = restored_after_losing_the_latest_block(&record).await;
+    let chain = nodes[1].genesis.block_hash.clone();
+    let own = nodes[1].validator_id_opt.clone().expect("validator");
+    assert!(nodes[1]
+        .casper
+        .note_recovery_intent(sign_intent(
+            &own,
+            &RecoveryState {
+                recovery_id: vec![7; 32].into(),
+                anchor_hash: chain.clone(),
+            },
+            &chain,
+        ))
+        .expect("intent"));
+
+    let block = nodes[1].create_block_unsafe(&[]).await.expect("block");
+    assert_eq!(commitments(&block), vec![]);
+}

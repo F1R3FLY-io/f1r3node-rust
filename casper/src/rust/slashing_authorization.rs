@@ -8,15 +8,15 @@
 //! nodes reach the same verdict whatever order they saw the equivocation in
 //! and whichever of its blocks they hold.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
+use block_storage::rust::dag::recovery_lines::recovery_id_of;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, EquivocationEvidence, EvidenceLink, ProcessedSystemDeploy, Statement,
-    SystemDeployData,
+    BlockMessage, EquivocationEvidence, ProcessedSystemDeploy, SystemDeployData,
 };
 use models::rust::validator::{self, Validator};
 use num_bigint::BigInt;
@@ -73,9 +73,9 @@ pub fn checked_next_seq(max_seq: u64) -> Option<i32> {
 /// shard `shard_id`: both commitments hash to blocks their common sender
 /// signed for that chain, at one sequence number, and the two hashes differ
 /// and are in order. The two blocks name one previous block, so they are where
-/// the sender's chains part, and a recovery separates them when exactly one
-/// carries a recovery statement: its sender recovered past the other, which
-/// is then no equivocation.
+/// the sender's chains part, and they carry the same recovery or none: blocks
+/// carrying different recoveries stand on different lines of their sender,
+/// as the DAG judges them, and are no equivocation.
 pub fn equivocator_proven_by(
     evidence: &EquivocationEvidence,
     shard_id: &str,
@@ -120,12 +120,9 @@ pub fn equivocator_proven_by(
     if first_previous != second_previous {
         return reject("the blocks do not name one previous block");
     }
-    let recovers = |link: &EvidenceLink| {
-        link.statements
-            .iter()
-            .any(|statement| matches!(statement, Statement::Recovery { .. }))
-    };
-    if recovers(&evidence.first_link) != recovers(&evidence.second_link) {
+    if recovery_id_of(&evidence.first_link.statements)
+        != recovery_id_of(&evidence.second_link.statements)
+    {
         return reject("a recovery separates the blocks");
     }
     Ok(first.sender.clone())
@@ -172,34 +169,38 @@ fn evidence_for(
 }
 
 /// The slashes the block being built issues: one per offender this node
-/// holds an equivocation of and `slashable` holds stake for. Where an
-/// offender has several, the one recorded on the lowest block hash is used,
-/// so every node holding the same equivocations issues the same slashes.
+/// holds an equivocation of and `slashable` holds stake for, with evidence
+/// every receiver authorizes. Where an offender has several, the one recorded
+/// on the lowest block hash is used, so every node holding the same
+/// equivocations issues the same slashes.
 pub fn authorized_slash_candidates(
     snapshot: &CasperSnapshot,
     block_store: &KeyValueBlockStore,
     slashable: &HashMap<Validator, BigInt>,
 ) -> Result<Vec<AuthorizedSlashCandidate>, CasperError> {
-    let mut by_offender: BTreeMap<Validator, BlockMetadata> = BTreeMap::new();
-    for offender in slashable.keys() {
-        let lowest = snapshot
-            .dag
-            .equivocations_of(offender)?
-            .into_iter()
-            .min_by(|left, right| left.block_hash.cmp(&right.block_hash));
-        if let Some(invalid) = lowest {
-            by_offender.insert(offender.clone(), invalid);
+    let offenders: BTreeSet<&Validator> = slashable.keys().collect();
+    let mut candidates = Vec::new();
+    for offender in offenders {
+        let mut recorded = snapshot.dag.equivocations_of(offender)?;
+        recorded.sort_by(|left, right| left.block_hash.cmp(&right.block_hash));
+        for invalid in recorded {
+            let evidence = evidence_for(&invalid, &snapshot.dag, block_store)?;
+            if equivocator_proven_by(
+                &evidence,
+                &snapshot.on_chain_state.shard_conf.shard_name,
+                &snapshot.chain_id,
+            )
+            .is_ok()
+            {
+                candidates.push(AuthorizedSlashCandidate {
+                    offender: offender.clone(),
+                    evidence,
+                });
+                break;
+            }
         }
     }
-    by_offender
-        .into_iter()
-        .map(|(offender, invalid)| {
-            Ok(AuthorizedSlashCandidate {
-                offender,
-                evidence: evidence_for(&invalid, &snapshot.dag, block_store)?,
-            })
-        })
-        .collect()
+    Ok(candidates)
 }
 
 /// Every succeeded `Slash` system deploy in `block` must be issued by the
@@ -261,7 +262,9 @@ mod tests {
     use crypto::rust::signatures::secp256k1::Secp256k1;
     use crypto::rust::signatures::signatures_alg::SignaturesAlg;
     use models::rust::block_implicits::get_random_block_default;
-    use models::rust::casper::protocol::casper_message::{BlockCommitment, Justification};
+    use models::rust::casper::protocol::casper_message::{
+        BlockCommitment, EvidenceLink, Justification, Statement,
+    };
     use prost::bytes::Bytes;
 
     use super::*;
@@ -380,10 +383,11 @@ mod tests {
         );
     }
 
-    /// Two recoveries at one sequence number are an equivocation like any
-    /// other; one recovery and a block it left behind are none, and neither
-    /// are two blocks that do not name one previous block, nor a block whose
-    /// previous block or statements its evidence does not show.
+    /// Two blocks of one recovery at one sequence number are an equivocation
+    /// like any other; a recovery and a block it left behind are none, nor
+    /// are two recoveries with different ids, two blocks that do not name one
+    /// previous block, or a block whose previous block or statements its
+    /// evidence does not show.
     #[test]
     fn a_slash_cites_where_the_chains_part_and_no_recovery_separates() {
         let secret = key(0x11);
@@ -425,12 +429,25 @@ mod tests {
             Ok(twin_recoveries.first.sender.clone())
         );
 
+        let later_recovery = shown(&block_for(&secret, 4, 4, SHARD, &CHAIN, &PREVIOUS, vec![
+            Statement::Recovery {
+                recovery_id: Bytes::from_static(&[9; 32]),
+                recovered_to: Bytes::copy_from_slice(&PREVIOUS),
+                unheard: Vec::new(),
+            },
+        ]));
+
         let mut hidden = ordered(plain(1), plain(2));
         hidden.first_link.statements.push(recovery());
         for (name, evidence, reason) in [
             (
                 "one recovery",
                 ordered(plain(1), recovering(2)),
+                "a recovery separates the blocks",
+            ),
+            (
+                "recoveries with different ids",
+                ordered(recovering(1), later_recovery),
                 "a recovery separates the blocks",
             ),
             (

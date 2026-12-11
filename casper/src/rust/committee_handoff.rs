@@ -223,9 +223,9 @@ pub(crate) fn quorum_proofs(
         .then_some(unheard)
 }
 
-/// Whether `record` proves its committee: each commitment carries exactly the
-/// handoff of that committee, and the signers hold a quorum of `prior`, the
-/// committee before, as [`heard_quorum`] weighs it.
+/// Whether `record` proves its committee: each commitment's statements carry
+/// the handoff of that committee, as its proof shows, and the signers hold a
+/// quorum of `prior`, the committee before, as [`heard_quorum`] weighs it.
 pub fn verify_record(
     record: &HandoffRecord,
     prior: &[Bond],
@@ -236,11 +236,14 @@ pub fn verify_record(
         epoch: record.epoch,
         committee_root: Bytes::copy_from_slice(&proto_util::bonds_root(&record.committee)),
     };
-    let statements_root = proto_util::statements_root(std::slice::from_ref(&handoff));
-    if record
-        .commitments
-        .iter()
-        .any(|commitment| commitment.statements_root != statements_root)
+    if record.handoff_proofs.len() != record.commitments.len()
+        || record
+            .commitments
+            .iter()
+            .zip(&record.handoff_proofs)
+            .any(|(commitment, proof)| {
+                !proto_util::proves_statement(&commitment.statements_root, &handoff, proof)
+            })
     {
         return Err("a commitment does not carry the record's handoff".to_string());
     }
@@ -532,7 +535,7 @@ mod tests {
     use crypto::rust::signatures::signatures_alg::SignaturesAlg;
     use models::rust::block_hash::BlockHash;
     use models::rust::block_implicits::get_random_block_default;
-    use models::rust::casper::protocol::casper_message::{BlockCommitment, Justification, Unheard};
+    use models::rust::casper::protocol::casper_message::{Justification, Unheard};
 
     use super::*;
     use crate::rust::validator_identity::ValidatorIdentity;
@@ -567,10 +570,6 @@ mod tests {
         signer.sign_block(&block)
     }
 
-    fn signed_handoff(signer: &ValidatorIdentity, statement: Statement) -> BlockCommitment {
-        proto_util::block_commitment(&handoff_block(signer, statement, Vec::new()))
-    }
-
     fn genesis_bonding(bonds: Vec<Bond>) -> Genesis {
         Genesis {
             hash: get_random_block_default().block_hash,
@@ -592,13 +591,20 @@ mod tests {
         let genesis = genesis_bonding(prior.clone());
         let committee = vec![bond(&identity(), 5)];
         let threshold = FtThreshold::from_ppm(100_000);
-        let record = |commitments| HandoffRecord {
-            epoch: 4,
-            committee: committee.clone(),
-            commitments,
-            unheard: Vec::new(),
+        let record = |blocks: Vec<BlockMessage>| shown_record(4, &committee, &blocks, Vec::new());
+        let by =
+            |signer: &ValidatorIdentity| handoff_block(signer, handoff(4, &committee), Vec::new());
+        let committing = |signer: &ValidatorIdentity| {
+            let mut block = handoff_block(signer, handoff(4, &committee), Vec::new());
+            block.body.statements.push(Statement::RecoveryCommitment {
+                target: Bytes::from_static(&[3; 65]),
+                recovery_id: Bytes::from_static(&[7; 32]),
+                latest_hash: Bytes::from_static(&[8; 32]),
+                latest_seq: 2,
+                since_epoch: 4,
+            });
+            signer.sign_block(&block)
         };
-        let by = |signer: &ValidatorIdentity| signed_handoff(signer, handoff(4, &committee));
 
         assert_eq!(
             verify_record(
@@ -608,6 +614,16 @@ mod tests {
                 threshold
             ),
             Ok(())
+        );
+        assert_eq!(
+            verify_record(
+                &record(vec![committing(&members[0]), committing(&members[1])]),
+                &prior,
+                &genesis,
+                threshold
+            ),
+            Ok(()),
+            "a handoff counts whatever else its block carries"
         );
         assert!(
             verify_record(&record(vec![by(&members[0])]), &prior, &genesis, threshold).is_err()
@@ -630,13 +646,49 @@ mod tests {
         assert!(verify_record(
             &record(vec![
                 by(&members[0]),
-                signed_handoff(&members[1], handoff(4, &other_committee))
+                handoff_block(&members[1], handoff(4, &other_committee), Vec::new())
             ]),
             &prior,
             &genesis,
             threshold
         )
         .is_err());
+        let mut unproven = record(vec![by(&members[0]), by(&members[1])]);
+        unproven.handoff_proofs.pop();
+        assert!(
+            verify_record(&unproven, &prior, &genesis, threshold).is_err(),
+            "every commitment needs its proof"
+        );
+    }
+
+    /// The record of `epoch`'s `committee` from `blocks`, each with the proof
+    /// of that handoff among its statements, or of its first statement where
+    /// it does not carry it.
+    fn shown_record(
+        epoch: i64,
+        committee: &[Bond],
+        blocks: &[BlockMessage],
+        unheard: Vec<Unheard>,
+    ) -> HandoffRecord {
+        HandoffRecord {
+            epoch,
+            committee: committee.to_vec(),
+            commitments: blocks.iter().map(proto_util::block_commitment).collect(),
+            unheard,
+            handoff_proofs: blocks
+                .iter()
+                .map(|block| {
+                    proto_util::statement_proof(&block.body.statements, &handoff(epoch, committee))
+                        .or_else(|| {
+                            proto_util::statement_proof(
+                                &block.body.statements,
+                                &block.body.statements[0],
+                            )
+                        })
+                        .expect("a handoff block carries a statement")
+                })
+                .collect(),
+        }
     }
 
     /// Genesis bonded `a`, `b` and `c`; `newcomer` bonded later with more
@@ -667,14 +719,9 @@ mod tests {
                 })
                 .collect(),
         };
-        let record = |blocks: &[&BlockMessage], unheard| HandoffRecord {
-            epoch: 4,
-            committee: committee.clone(),
-            commitments: blocks
-                .iter()
-                .map(|b| proto_util::block_commitment(b))
-                .collect(),
-            unheard,
+        let record = |blocks: &[&BlockMessage], unheard| {
+            let blocks: Vec<BlockMessage> = blocks.iter().map(|b| (*b).clone()).collect();
+            shown_record(4, &committee, &blocks, unheard)
         };
         let by_a = handoff_block(&a, handoff(4, &committee), view(false));
         let by_b = handoff_block(&b, handoff(4, &committee), view(false));

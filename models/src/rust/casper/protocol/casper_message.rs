@@ -1502,13 +1502,44 @@ impl EvidenceLink {
 }
 
 /// The committee for `epoch`, and the blocks in which a quorum of the
-/// committee before it handed it off.
+/// committee before it handed it off, each with the proof that its
+/// statements carry the handoff.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HandoffRecord {
     pub epoch: i64,
     pub committee: Vec<Bond>,
     pub commitments: Vec<BlockCommitment>,
     pub unheard: Vec<Unheard>,
+    pub handoff_proofs: Vec<crypto::rust::hash::merkle::MerkleProof>,
+}
+
+fn merkle_proof_from_proto(
+    index: u32,
+    path: &[MerkleStepProto],
+) -> Result<crypto::rust::hash::merkle::MerkleProof, String> {
+    Ok(crypto::rust::hash::merkle::MerkleProof {
+        index,
+        siblings: path
+            .iter()
+            .map(|step| {
+                Ok((
+                    commitment_root("sibling", &step.sibling)?,
+                    step.sibling_is_right,
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+    })
+}
+
+fn merkle_path_to_proto(proof: &crypto::rust::hash::merkle::MerkleProof) -> Vec<MerkleStepProto> {
+    proof
+        .siblings
+        .iter()
+        .map(|(sibling, sibling_is_right)| MerkleStepProto {
+            sibling: sibling.to_vec().into(),
+            sibling_is_right: *sibling_is_right,
+        })
+        .collect()
 }
 
 impl HandoffRecord {
@@ -1530,6 +1561,11 @@ impl HandoffRecord {
                 .into_iter()
                 .map(Unheard::from_proto)
                 .collect::<Result<Vec<_>, String>>()?,
+            handoff_proofs: proto
+                .handoff_proofs
+                .iter()
+                .map(|proof| merkle_proof_from_proto(proof.index, &proof.path))
+                .collect::<Result<Vec<_>, String>>()?,
         })
     }
 
@@ -1543,6 +1579,14 @@ impl HandoffRecord {
                 .map(BlockCommitment::to_proto)
                 .collect(),
             unheard: self.unheard.iter().map(Unheard::to_proto).collect(),
+            handoff_proofs: self
+                .handoff_proofs
+                .iter()
+                .map(|proof| StatementProofProto {
+                    index: proof.index,
+                    path: merkle_path_to_proto(proof),
+                })
+                .collect(),
         }
     }
 }
@@ -1630,19 +1674,7 @@ impl JustificationEntry {
                     .justification
                     .ok_or("a justification entry has no justification")?,
             ),
-            proof: crypto::rust::hash::merkle::MerkleProof {
-                index: proto.index,
-                siblings: proto
-                    .path
-                    .iter()
-                    .map(|step| {
-                        Ok((
-                            commitment_root("sibling", &step.sibling)?,
-                            step.sibling_is_right,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, String>>()?,
-            },
+            proof: merkle_proof_from_proto(proto.index, &proto.path)?,
         })
     }
 
@@ -1650,15 +1682,7 @@ impl JustificationEntry {
         JustificationEntryProto {
             justification: Some(self.justification.to_proto()),
             index: self.proof.index,
-            path: self
-                .proof
-                .siblings
-                .iter()
-                .map(|(sibling, sibling_is_right)| MerkleStepProto {
-                    sibling: sibling.to_vec().into(),
-                    sibling_is_right: *sibling_is_right,
-                })
-                .collect(),
+            path: merkle_path_to_proto(&self.proof),
         }
     }
 }
@@ -2833,6 +2857,10 @@ mod tests {
                     }),
                     above: None,
                 }],
+            }],
+            handoff_proofs: vec![crypto::rust::hash::merkle::MerkleProof {
+                index: 2,
+                siblings: vec![([6; 32], true)],
             }],
         };
         for close in [

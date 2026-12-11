@@ -1,25 +1,35 @@
-//! Two blocks of one validator stand on different lines when a recovery lies
-//! above the block where their chains meet on exactly one side: the side with
-//! the recovery is the validator's chain, the other its stale history.
+//! Two blocks of one validator stand on different lines when the two blocks
+//! where their chains part, the first above the block they share, carry
+//! different recoveries: one a recovery and the other none, or recoveries
+//! with different recovery ids. The line of the recovery is the validator's
+//! chain, the other its stale history; of two recoveries, the one with the
+//! higher block number is the later.
+//!
+//! Two valid recoveries with different ids at one sequence number share an
+//! honest committer, which commits to the second only once its first
+//! commitment lapsed unanswered: the first recovery never reached it, so it is
+//! stale history like any block a quorum never saw.
 //!
 //! A block counts as a recovery when it carries a recovery statement, whether
 //! or not the recovery is valid: that is in the block itself, so every node
-//! decides alike whatever it holds and in whichever order it received it. An
-//! invalid recovery makes its block invalid, which validation judges apart.
+//! decides alike whatever it holds and in whichever order it received it, and
+//! slash authorization judges the same pair by the same rule. An invalid
+//! recovery makes its block invalid, which validation judges apart.
 
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{BlockMessage, Statement};
+use prost::bytes::Bytes;
 use shared::rust::store::key_value_store::KvStoreError;
 
 use super::recovery_commitment_index::RecoveryCommitmentIndex;
 
-fn carries_recovery(block: &BlockMessage) -> bool {
-    block
-        .body
-        .statements
-        .iter()
-        .any(|statement| matches!(statement, Statement::Recovery { .. }))
+/// The id of the recovery among `statements`, if they carry one.
+pub fn recovery_id_of(statements: &[Statement]) -> Option<&Bytes> {
+    statements.iter().find_map(|statement| match statement {
+        Statement::Recovery { recovery_id, .. } => Some(recovery_id),
+        Statement::CommitteeHandoff { .. } | Statement::RecoveryCommitment { .. } => None,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,11 +48,11 @@ pub struct ChainEnd {
     recovery: Recovery,
 }
 
-/// Whether a block carries a recovery: known from the body of a block not yet
-/// held, read from the statement index for a held one.
-#[derive(Clone, Copy)]
+/// The recovery a block carries: known from the body of a block not yet held,
+/// read from the statement index for a held one.
+#[derive(Clone)]
 enum Recovery {
-    Carried(bool),
+    Carried(Option<Bytes>),
     Indexed,
 }
 
@@ -58,7 +68,7 @@ impl ChainEnd {
                 .iter()
                 .find(|justification| justification.validator == block.sender)
                 .map(|justification| justification.latest_block_hash.clone()),
-            recovery: Recovery::Carried(carries_recovery(block)),
+            recovery: Recovery::Carried(recovery_id_of(&block.body.statements).cloned()),
         }
     }
 
@@ -77,13 +87,12 @@ impl ChainEnd {
         }
     }
 
-    fn recovers(&self, index: &RecoveryCommitmentIndex) -> Result<bool, KvStoreError> {
-        match self.recovery {
-            Recovery::Carried(carried) => Ok(carried),
-            Recovery::Indexed => Ok(index
-                .commitments_of(self.block_number, &self.hash)?
-                .iter()
-                .any(|statement| matches!(statement, Statement::Recovery { .. }))),
+    fn recovery(&self, index: &RecoveryCommitmentIndex) -> Result<Option<Bytes>, KvStoreError> {
+        match &self.recovery {
+            Recovery::Carried(carried) => Ok(carried.clone()),
+            Recovery::Indexed => {
+                Ok(recovery_id_of(&index.commitments_of(self.block_number, &self.hash)?).cloned())
+            }
         }
     }
 }
@@ -118,9 +127,9 @@ pub fn twin_of(
     Ok(twins.into_iter().min())
 }
 
-/// The side whose chain alone holds a recovery above the block where the two
-/// chains meet, or `None` when both or neither do. The walk stops where a
-/// chain leaves the held blocks.
+/// The side of the validator's later line when the two blocks stand on
+/// different lines; `None` when they stand on one, when one is in the
+/// other's chain, or when their chains do not meet among the held blocks.
 pub fn recovered_side(
     first: ChainEnd,
     second: ChainEnd,
@@ -128,36 +137,47 @@ pub fn recovered_side(
     index: &RecoveryCommitmentIndex,
 ) -> Result<Option<Side>, KvStoreError> {
     let mut ends = [first, second];
-    let mut recovered = [false, false];
-    'walk: while ends[0].hash != ends[1].hash {
+    let mut parting: [Option<ChainEnd>; 2] = [None, None];
+    while ends[0].hash != ends[1].hash {
         let stepping: &[usize] = match ends[0].seq_num.cmp(&ends[1].seq_num) {
             std::cmp::Ordering::Greater => &[0],
             std::cmp::Ordering::Less => &[1],
             std::cmp::Ordering::Equal => &[0, 1],
         };
         for &side in stepping {
-            recovered[side] |= ends[side].recovers(index)?;
             let Some(parent) = ends[side].self_parent.clone() else {
-                break 'walk;
+                return Ok(None);
             };
-            if parent == ends[1 - side].hash {
-                ends[side] = ends[1 - side].clone();
-                continue;
-            }
-            let Some(metadata) = lookup(&parent)? else {
-                break 'walk;
+            let below = if parent == ends[1 - side].hash {
+                ends[1 - side].clone()
+            } else {
+                let Some(metadata) = lookup(&parent)? else {
+                    return Ok(None);
+                };
+                let below = ChainEnd::held(&metadata);
+                if below.seq_num >= ends[side].seq_num {
+                    return Ok(None);
+                }
+                below
             };
-            let below = ChainEnd::held(&metadata);
-            if below.seq_num >= ends[side].seq_num {
-                break 'walk;
-            }
-            ends[side] = below;
+            parting[side] = Some(std::mem::replace(&mut ends[side], below));
         }
     }
-    Ok(match recovered {
-        [true, false] => Some(Side::First),
-        [false, true] => Some(Side::Second),
-        _ => None,
+    let [Some(first), Some(second)] = parting else {
+        return Ok(None);
+    };
+    Ok(match (first.recovery(index)?, second.recovery(index)?) {
+        (first_id, second_id) if first_id == second_id => None,
+        (Some(_), None) => Some(Side::First),
+        (None, Some(_)) => Some(Side::Second),
+        (Some(_), Some(_)) => {
+            if (first.block_number, &first.hash) > (second.block_number, &second.hash) {
+                Some(Side::First)
+            } else {
+                Some(Side::Second)
+            }
+        }
+        (None, None) => None,
     })
 }
 
@@ -197,12 +217,29 @@ mod tests {
     }
 
     fn block(id: u8, seq_num: i32, parent: Option<&BlockMessage>, recovers: bool) -> BlockMessage {
+        recovering(
+            id,
+            seq_num,
+            parent,
+            recovers.then_some(7),
+            i64::from(seq_num),
+        )
+    }
+
+    /// A block carrying the recovery `recovery`, if any, at `block_number`.
+    fn recovering(
+        id: u8,
+        seq_num: i32,
+        parent: Option<&BlockMessage>,
+        recovery: Option<u8>,
+        block_number: i64,
+    ) -> BlockMessage {
         let sender = Bytes::from_static(&[1; 65]);
         let mut block = get_random_block_default();
         block.block_hash = Bytes::from(vec![id; 32]);
         block.sender = sender.clone();
         block.seq_num = seq_num;
-        block.body.state.block_number = i64::from(seq_num);
+        block.body.state.block_number = block_number;
         block.justifications = parent
             .map(|parent| {
                 vec![Justification {
@@ -211,9 +248,9 @@ mod tests {
                 }]
             })
             .unwrap_or_default();
-        block.body.statements = if recovers {
+        block.body.statements = if let Some(recovery) = recovery {
             vec![Statement::Recovery {
-                recovery_id: Bytes::from_static(&[7; 32]),
+                recovery_id: Bytes::from(vec![recovery; 32]),
                 recovered_to: parent
                     .map(|parent| parent.block_hash.clone())
                     .unwrap_or_default(),
@@ -227,7 +264,8 @@ mod tests {
 
     /// b1 <- b2, the recovery point; the stale line b2 <- x3 <- x4; the
     /// recovery b2 <- r3 <- r4; a twin recovery t3 and a recovery q3 held as
-    /// an equivocation, both on b2.
+    /// an equivocation, both on b2; a block y4 on the stale line carrying a
+    /// recovery; a later recovery s3 on b2 with another recovery id.
     #[test]
     fn a_recovery_separates_its_line_from_the_stale_one_and_from_nothing_else() {
         let b1 = block(1, 1, None, false);
@@ -238,11 +276,13 @@ mod tests {
         let r4 = block(6, 4, Some(&r3), false);
         let t3 = block(7, 3, Some(&b2), true);
         let q3 = block(8, 3, Some(&b2), true);
+        let y4 = block(9, 4, Some(&x3), true);
+        let s3 = recovering(10, 3, Some(&b2), Some(9), 40);
         let mut held = Held {
             blocks: HashMap::new(),
             index: RecoveryCommitmentIndex::in_memory(),
         };
-        for block in [&b1, &b2, &x3, &x4, &r3, &r4, &t3] {
+        for block in [&b1, &b2, &x3, &x4, &r3, &r4, &t3, &s3] {
             held.hold(block, false);
         }
         held.hold(&q3, true);
@@ -255,8 +295,18 @@ mod tests {
             Some(Side::First),
             "descendant against n+2"
         );
-        assert_eq!(held.side(&r3, &b2), Some(Side::First), "the recovery point");
+        assert_eq!(
+            held.side(&r3, &b2),
+            None,
+            "the recovery point is in its chain"
+        );
         assert_eq!(held.side(&r4, &r3), None, "one line");
+        assert_eq!(held.side(&s3, &r3), Some(Side::First), "the later recovery");
+        assert_eq!(
+            held.side(&r4, &s3),
+            Some(Side::Second),
+            "the later recovery's line"
+        );
         assert_eq!(held.side(&x4, &b1), None, "the stale line's ancestry");
         assert_eq!(held.side(&r3, &t3), None, "twin recoveries");
         assert_eq!(
@@ -282,9 +332,25 @@ mod tests {
             "a recovery twins another recovery, not the stale block"
         );
         assert_eq!(
-            twin_of(&q3, at_three, lookup, &held.index).unwrap(),
+            twin_of(&q3, at_three.clone(), lookup, &held.index).unwrap(),
             Some(r3.block_hash.clone()),
             "a recovery held as an equivocation twins the recoveries, not the stale block"
+        );
+        assert_eq!(
+            twin_of(&s3, at_three, lookup, &held.index).unwrap(),
+            None,
+            "a recovery with another id twins none of them"
+        );
+        assert_eq!(
+            twin_of(
+                &y4,
+                vec![x4.block_hash.clone(), r4.block_hash.clone()],
+                lookup,
+                &held.index
+            )
+            .unwrap(),
+            None,
+            "a recovery on the stale line twins neither line: it is judged as a recovery"
         );
     }
 }

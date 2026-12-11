@@ -324,14 +324,17 @@ fn quorum_record(
         return Ok(None);
     };
     let mut blocks = Vec::new();
+    let mut handoff_proofs = Vec::new();
     for hash in index.handoffs_for(epoch)? {
         // A handoff block block-store GC has deleted adds nothing.
         let Some(block) = block_store.get(&hash)? else {
             continue;
         };
         let signer_was_a_member = prior.iter().any(|bond| bond.validator == block.sender);
-        if signer_was_a_member && block.body.statements == [handoff.clone()] {
+        let carried = proto_util::statement_proof(&block.body.statements, &handoff);
+        if let (true, Some(proof)) = (signer_was_a_member, carried) {
             blocks.push(block);
+            handoff_proofs.push(proof);
         }
     }
     if blocks.is_empty() {
@@ -351,6 +354,7 @@ fn quorum_record(
                 committee: committee.to_vec(),
                 commitments: blocks.iter().map(proto_util::block_commitment).collect(),
                 unheard,
+                handoff_proofs,
             }
         }),
     )
@@ -2009,8 +2013,8 @@ async fn prepare_slashing_deploys(
 
     let slash_candidates = authorized_slash_candidates(casper_snapshot, block_store, &slashable)?;
 
-    // `authorized_slash_candidates` documents an at-most-one-per-offender
-    // invariant via its `BTreeMap<Validator, …>` accumulator. Enforce the
+    // `authorized_slash_candidates` issues at most one slash per offender.
+    // Enforce the
     // contract at the boundary — a duplicate would ship an invalid block, so
     // it must fail this propose in every build, not only under debug.
     {
@@ -3691,6 +3695,7 @@ pub async fn create_with_progress(
         .map(|justification| justification.latest_block_hash.clone());
     let intents = block_store.recovery_intents()?;
     let commitments = crate::rust::recovery::owed_commitments(
+        &own,
         own_latest.as_ref(),
         &intents,
         &cited,

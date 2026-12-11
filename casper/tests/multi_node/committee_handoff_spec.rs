@@ -425,6 +425,64 @@ async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
 /// committee picked at the epoch change at block 4 adds it, so the members
 /// of the current committee each hand off epoch 2's committee once, and no
 /// handoff names epoch 1, whose committee is genesis's.
+/// Two members commit to a recovering validator while the committee changes,
+/// so their handoff blocks carry the commitment too. The handoff still counts
+/// and is recorded.
+#[tokio::test]
+async fn a_handoff_made_beside_a_recovery_commitment_is_recorded() {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::recovery::sign_intent;
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    let (mut nodes, _) = network_with_a_newcomer(1).await;
+    let chain = nodes[0].genesis.block_hash.clone();
+    let recovering = nodes[0].validator_id_opt.clone().expect("validator");
+    let intent = sign_intent(
+        &recovering,
+        &RecoveryState {
+            recovery_id: vec![7; 32].into(),
+            anchor_hash: chain.clone(),
+        },
+        &chain,
+    );
+    let mut committed_handoffs = 0;
+    let mut record = None;
+    for round in 0..MAX_ROUNDS {
+        let proposer = round % GENESIS_VALIDATORS;
+        if proposer != 0 && round < GENESIS_VALIDATORS {
+            assert!(nodes[proposer]
+                .casper
+                .note_recovery_intent(intent.clone())
+                .expect("intent"));
+        }
+        let block = nodes[proposer]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block creation");
+        if !handoffs(&block).is_empty() && block.body.statements.len() > 1 {
+            committed_handoffs += 1;
+        }
+        for node in nodes.iter_mut() {
+            if !node.contains(&block.block_hash) {
+                assert_eq!(
+                    verdict_of(node, block.clone()).await,
+                    Either::Right(ValidBlock::Valid)
+                );
+            }
+        }
+        if let Some(found) = proto_util::handoff_record(&block) {
+            record = Some(found.clone());
+            break;
+        }
+    }
+
+    assert_eq!(
+        committed_handoffs, 2,
+        "both committers hand off in a block carrying their commitment"
+    );
+    assert_eq!(record.expect("the handoff is recorded").epoch, 2);
+}
+
 #[tokio::test]
 async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_invalid() {
     let (mut nodes, _) = network_with_a_newcomer(1000).await;

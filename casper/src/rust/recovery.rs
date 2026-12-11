@@ -615,12 +615,14 @@ pub fn cite_committed(
     Ok(())
 }
 
-/// The commitments this validator's next block carries over `floor`: every
-/// live one its latest block carries, then one for each kept intent whose
-/// target it holds no live commitment for, naming the target's block
-/// `justifications` cite, unless a later block of the target is finalized at
-/// `floor`.
+/// The commitments this validator, `own`, carries in its next block over
+/// `floor`: every live one its latest block carries, then one for each kept
+/// intent of another validator whose target it holds no live commitment for,
+/// naming the target's block `justifications` cite, unless a later block of
+/// the target is finalized at `floor`. A commitment for itself would hold its
+/// own next block to an older one of its blocks, which it would sign again.
 pub fn owed_commitments(
+    own: &[u8],
     own_latest: Option<&BlockHash>,
     intents: &[RecoveryIntent],
     justifications: &[models::rust::casper::protocol::casper_message::Justification],
@@ -665,7 +667,7 @@ pub fn owed_commitments(
             .iter()
             .any(|statement| promise(statement).is_some_and(|p| *p.target == intent.validator));
         let bonded = bonds.iter().any(|bond| bond.validator == intent.validator);
-        if committed || !bonded {
+        if committed || !bonded || intent.validator.as_ref() == own {
             continue;
         }
         let cited = justifications

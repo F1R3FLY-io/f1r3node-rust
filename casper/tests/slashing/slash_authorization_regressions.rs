@@ -22,7 +22,7 @@ use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use dashmap::{DashMap, DashSet};
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, EquivocationEvidence, ProcessedSystemDeploy, SystemDeployData,
+    BlockMessage, EquivocationEvidence, ProcessedSystemDeploy, Statement, SystemDeployData,
 };
 use num_bigint::BigInt;
 use proptest::prelude::*;
@@ -50,7 +50,10 @@ fn snapshot(fixture: &DetectorFixture) -> CasperSnapshot {
         max_block_num: 10_000,
         max_seq_nums: HashMap::new(),
         on_chain_state: OnChainCasperState {
-            shard_conf: CasperShardConf::new(),
+            shard_conf: CasperShardConf {
+                shard_name: "root".to_string(),
+                ..CasperShardConf::new()
+            },
             bonds_map: HashMap::new(),
             active_validators: Vec::new(),
         },
@@ -223,6 +226,87 @@ async fn a_slash_cites_the_pair_where_the_offender_s_chains_part() {
         offender: public(&offender),
         evidence: evidence(&a1, &b1),
     }]);
+}
+
+/// A block at `seq_num` signed by `key`, told apart by `nonce`, on `previous`,
+/// carrying a recovery that continues from it.
+fn recovering_on(key: &PrivateKey, seq_num: i32, nonce: u8, previous: Bytes) -> BlockMessage {
+    let mut b = signed_on(key, seq_num, nonce, previous.clone());
+    b.body.statements = vec![Statement::Recovery {
+        recovery_id: Bytes::from_static(&[7; 32]),
+        recovered_to: previous,
+        unheard: vec![],
+    }];
+    b.block_hash = proto_util::hash_block(&b);
+    b.sig = Secp256k1.sign(&b.block_hash, &key.bytes).into();
+    b
+}
+
+/// The offender's chains part at m: a recovery a2 and a block b2 it left
+/// behind. A block on each line follows, p3 on a2 and q3 on b2, q3 carrying
+/// a recovery of its own. The two lines differ where they part, so q3 twins
+/// nothing: it is judged as the recovery it claims to be.
+#[tokio::test]
+async fn a_recovery_on_a_line_its_validator_left_behind_twins_no_block_of_its_recovered_line() {
+    let fixture = DetectorFixture::new().await;
+    let offender = key(0x11);
+    let m = signed(&offender, 1, 1);
+    let a2 = recovering_on(&offender, 2, 2, m.block_hash.clone());
+    let b2 = signed_on(&offender, 2, 3, m.block_hash.clone());
+    let p3 = signed_on(&offender, 3, 4, a2.block_hash.clone());
+    let q3 = recovering_on(&offender, 3, 5, b2.block_hash.clone());
+    for b in [&m, &a2, &b2, &p3] {
+        fixture.block_store.put_block_message(b).expect("store");
+        fixture
+            .dag_storage
+            .insert(b, InsertMode::Normal)
+            .expect("insert");
+    }
+
+    assert_eq!(
+        fixture
+            .dag_storage
+            .get_representation()
+            .expect("dag")
+            .twin_of(&q3)
+            .expect("twin"),
+        None
+    );
+}
+
+/// A stored equivocation whose blocks part where they carry different
+/// recoveries is no equivocation to a receiver, so the proposer issues no
+/// slash for it.
+#[tokio::test]
+async fn a_stored_pair_a_receiver_would_refuse_is_never_issued() {
+    let fixture = DetectorFixture::new().await;
+    let offender = key(0x11);
+    let m = signed(&offender, 1, 1);
+    let a2 = recovering_on(&offender, 2, 2, m.block_hash.clone());
+    let b2 = signed_on(&offender, 2, 3, m.block_hash.clone());
+    for b in [&m, &a2] {
+        fixture.block_store.put_block_message(b).expect("store");
+        fixture
+            .dag_storage
+            .insert(b, InsertMode::Normal)
+            .expect("insert");
+    }
+    fixture.block_store.put_block_message(&b2).expect("store");
+    fixture
+        .dag_storage
+        .insert(&b2, InsertMode::Equivocation {
+            sibling: a2.block_hash.clone(),
+        })
+        .expect("insert");
+
+    let candidates = authorized_slash_candidates(
+        &snapshot(&fixture),
+        &fixture.block_store,
+        &stakes(&[public(&offender)]),
+    )
+    .expect("candidates");
+
+    assert!(candidates.is_empty(), "issued {candidates:?}");
 }
 
 #[tokio::test]

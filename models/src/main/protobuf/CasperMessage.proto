@@ -465,6 +465,14 @@ message HandoffRecordProto {
   // Members of the committee before that no signer had heard from, left out
   // of the stake the record is weighed against.
   repeated UnheardProto unheard             = 4;
+  // Per commitment, in order: the path proving the handoff is among the
+  // statements its statements root commits.
+  repeated StatementProofProto handoffProofs = 5;
+}
+
+message StatementProofProto {
+  uint32 index                       = 1;
+  repeated MerkleStepProto path      = 2;
 }
 
 // Evidence that an approved block after genesis is on the chain whose
