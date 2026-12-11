@@ -319,6 +319,7 @@ pub fn admits_comm(
     continuation: &TaggedContinuation,
     matched: &[models::rhoapi::ListParWithRandom],
 ) -> bool {
+    let _span = super::super::membrane::AttributionSpan::start();
     let Some(meter) = meter() else {
         return true;
     };

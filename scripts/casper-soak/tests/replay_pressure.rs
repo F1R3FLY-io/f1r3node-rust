@@ -141,7 +141,100 @@ impl Fixture {
             }
         }
     }
-    fn drop_where(&mut self, keep: impl Fn(&Value) -> bool) { self.records.retain(keep); }
+    fn seal() -> Self {
+        let mut f = Self::new();
+        f.records.clear();
+        f.next = 0;
+        let p = &mut f.plan;
+        p["mode"] = profile::SEAL_MODE.into();
+        p["scaling"] = Value::Null;
+        p["roles"]["baseline"]["node_revision"] = "3".repeat(40).into();
+        p["roles"]["baseline"]["configuration_sha256"] = hex("e").into();
+        p["roles"]["baseline"]["casper_protocol_version"] = "7".into();
+        p["roles"]["baseline"]["accounting_authority_version"] = "8".into();
+        p["shard_policies"]["baseline"] = p["shard_policies"]["candidate"].clone();
+        p["revert"] = json!({"commit":"3".repeat(40),"reverts":profile::PERFORMANCE_COMMITS,"changed_files":["rholang/src/rust/interpreter/reduce.rs","rholang/src/rust/interpreter/accounting/rev_stack/seal.rs"],"performance_files":["rholang/src/rust/interpreter/accounting/mod.rs","rholang/src/rust/interpreter/accounting/rev_stack/seal.rs","rholang/src/rust/interpreter/reduce.rs"]});
+        p["workload"]["kinds"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"seal","phlo_limit":"500000","phlo_price":"1"}));
+        for (role, binary, marks) in [
+            ("candidate", "c", ["a", "c", "d"]),
+            ("baseline", "b", ["9", "8", "7"]),
+        ] {
+            for (stage, mark) in profile::SEAL_SESSIONS.iter().zip(marks) {
+                let genesis = hex(mark);
+                f.add(
+                    role,
+                    "ceremony",
+                    "harness",
+                    json!({"stage":stage,"status":"completed","genesis_hash":genesis}),
+                );
+                for node in ALL {
+                    let observer = *stage == "fixed_rate" && node == "readonly";
+                    let runs = if observer {
+                        if binary == "c" {
+                            "b"
+                        } else {
+                            "c"
+                        }
+                    } else {
+                        binary
+                    };
+                    f.add(role, "identity", node, json!({"stage":stage,"ready_status":"200","casper_protocol_version":"7","accounting_authority_version":"8","node_binary_sha256":hex(runs),"configuration_sha256":hex("e"),"genesis_hash":genesis}));
+                }
+                f.add(role, "smoke", "harness", json!({"stage":stage,"deploys_terminal":true,"lfb_advanced_nodes":REQUIRED,"telemetry_nodes":REQUIRED}));
+            }
+            for rate in profile::RAMP_RATES {
+                f.add(
+                    role,
+                    "ramp_step",
+                    "harness",
+                    json!({"rate":d(*rate),"submitter_on_target":true,"pressure":*rate > 4}),
+                );
+            }
+            f.add(role, "fixed_run", "harness", fixed(4));
+            for node in REQUIRED {
+                for series in profile::ALIN_SERIES {
+                    f.add(
+                        role,
+                        "alin",
+                        node,
+                        json!({"series":series,"samples":"120","increase":"0","resets":"0"}),
+                    );
+                }
+            }
+            let other = if binary == "c" { "b" } else { "c" };
+            f.add(role, "cross_build", "readonly", json!({"observer_binary_sha256":hex(other),"blocks_validated":"640","replay_mismatches":"0","invalid_blocks":"0","lfb_followed":true,"first_mismatch":null}));
+        }
+        f.blocks(
+            "candidate",
+            600,
+            |i| 5_000 + 100 * (i % 7),
+            |i| 900_000 + 1_000 * (i % 5),
+        );
+        f.blocks(
+            "baseline",
+            600,
+            |i| 100_000 + 2_000 * (i % 7),
+            |i| 1_000_000 + 1_000 * (i % 5),
+        );
+        f
+    }
+    fn blocks(
+        &mut self,
+        role: &str,
+        count: u64,
+        seal: impl Fn(u64) -> u64,
+        envelope: impl Fn(u64) -> u64,
+    ) {
+        for i in 0..count {
+            let node = VALIDATORS[(i % 4) as usize];
+            let block = format!("{:064x}", i + if role == "candidate" { 0 } else { 1 << 40 });
+            self.add(role, "replay_block", node, json!({"block_hash":block,"deploys":"2","envelope_ns":d(2 * envelope(i)),"seal_attribution_ns":d(2 * seal(i)),"seal_spans":"40"}));
+        }
+    }
+    fn drop_where(&mut self, keep: impl FnMut(&Value) -> bool) { self.records.retain(keep); }
     fn edit(&mut self, select: impl Fn(&Value) -> bool, change: impl Fn(&mut Value)) {
         let mut hits = 0;
         for r in self.records.iter_mut().filter(|r| select(r)) {
@@ -810,4 +903,226 @@ fn the_fit_recovers_known_slopes() {
     assert!(!profile::spread(&narrow.iter().collect::<Vec<_>>()));
     assert!(profile::meets("candidate", 1.2) && !profile::meets("candidate", 1.21));
     assert!(profile::meets("baseline", 1.8) && !profile::meets("baseline", 1.79));
+}
+
+#[test]
+fn a_seal_interning_pair_with_a_twenty_times_gain_is_faster() {
+    let (code, v) = Fixture::seal().run();
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["outcome"], "comparison");
+    assert_eq!(v["candidate_qualification"], "qualified");
+    assert!(v["scaling"].is_null());
+    let g = &v["gain"];
+    assert_eq!(g["verdict"], "faster", "{g}");
+    let ratio = g["seal_attribution_ratio"].as_f64().unwrap();
+    assert!((0.04..0.06).contains(&ratio), "{ratio}");
+    let interval = g["seal_attribution_interval"].as_array().unwrap();
+    assert!(interval[0].as_f64().unwrap() <= ratio && ratio <= interval[1].as_f64().unwrap());
+    assert!(interval[1].as_f64().unwrap() <= profile::GAIN_LIMIT);
+    assert!(g["replay_ratio"].as_f64().unwrap() < 1.0);
+    assert_eq!(g["candidate"]["blocks"], 600);
+    assert_eq!(v["alin"].as_array().unwrap().len(), 20);
+    assert_eq!(v["cross_build"]["candidate"]["replay_mismatches"], "0");
+    assert_eq!(v["roles"]["candidate"]["sustained_rate"], 4);
+}
+#[test]
+fn the_seal_plan_needs_the_revert_baseline_same_overlay_and_seal_kind() {
+    for (path, value) in [
+        ("/revert/commit", json!("4".repeat(40))),
+        ("/revert/reverts", json!(&profile::PERFORMANCE_COMMITS[..2])),
+        ("/roles/baseline/configuration_sha256", json!(hex("f"))),
+        ("/roles/baseline/casper_protocol_version", json!("1")),
+        ("/scaling", json!({"step_seconds":"900"})),
+        ("/mode", json!("other")),
+    ] {
+        let mut f = Fixture::seal();
+        *f.plan.pointer_mut(path).unwrap() = value;
+        let (code, v) = f.run();
+        assert_eq!(code, 2, "{path}: {v}");
+    }
+    let mut f = Fixture::seal();
+    f.plan["workload"]["kinds"].as_array_mut().unwrap().pop();
+    assert_eq!(f.run().0, 2);
+}
+#[test]
+fn a_revert_outside_the_performance_files_blocks_the_run() {
+    let mut f = Fixture::seal();
+    f.plan["revert"]["changed_files"]
+        .as_array_mut()
+        .unwrap()
+        .push("casper/src/rust/v6/engine.rs".into());
+    f.records.clear();
+    let (code, v) = f.run();
+    assert_eq!(code, 3);
+    assert_eq!(reasons(&v), vec![
+        "revert_extra_file:casper/src/rust/v6/engine.rs".to_owned()
+    ]);
+    let mut f = Fixture::seal();
+    f.plan["revert"]["changed_files"] = json!([]);
+    let (code, v) = f.run();
+    assert_eq!(code, 3);
+    assert!(reasons(&v).contains(&"revert_empty".to_owned()));
+}
+#[test]
+fn the_readonly_observer_must_run_the_other_build() {
+    let mut f = Fixture::seal();
+    f.edit(
+        |r| {
+            is(r, "candidate", "identity")
+                && r["node_id"] == "readonly"
+                && r["payload"]["stage"] == "fixed_rate"
+        },
+        |r| r["payload"]["node_binary_sha256"] = hex("c").into(),
+    );
+    let (code, v) = f.run();
+    assert_eq!(code, 3);
+    assert!(reasons(&v).contains(&"identity_node_binary:candidate:fixed_rate:readonly".to_owned()));
+    let mut f = Fixture::seal();
+    f.edit(
+        |r| is(r, "baseline", "cross_build"),
+        |r| r["payload"]["observer_binary_sha256"] = hex("b").into(),
+    );
+    let (code, v) = f.run();
+    assert_eq!(code, 2, "{v}");
+}
+#[test]
+fn a_cross_build_mismatch_or_stall_is_non_passing() {
+    let mut f = Fixture::seal();
+    f.edit(
+        |r| is(r, "baseline", "cross_build"),
+        |r| {
+            r["payload"]["replay_mismatches"] = "1".into();
+            r["payload"]["first_mismatch"] =
+                json!({"block_hash":hex("5"),"field":"post_state_hash"});
+        },
+    );
+    let (code, v) = f.run();
+    assert_eq!(code, 1);
+    assert_eq!(v["outcome"], "non-passing");
+    assert_eq!(v["candidate_qualification"], "non-passing");
+    let failure = &v["product_failures"][0];
+    assert_eq!(failure["kind"], "replay_mismatch");
+    assert_eq!(failure["role"], "baseline");
+    assert_eq!(failure["observer_role"], "candidate");
+    assert_eq!(failure["first_mismatch"]["field"], "post_state_hash");
+    assert_eq!(v["gain"]["verdict"], "not_faster");
+    let mut f = Fixture::seal();
+    f.edit(
+        |r| is(r, "candidate", "cross_build"),
+        |r| r["payload"]["lfb_followed"] = false.into(),
+    );
+    let (_, v) = f.run();
+    assert_eq!(v["product_failures"][0]["kind"], "observer_stall");
+    let mut f = Fixture::seal();
+    f.drop_where(|r| !is(r, "candidate", "cross_build"));
+    let (code, v) = f.run();
+    assert_eq!(code, 1);
+    assert_eq!(v["candidate_qualification"], "incomplete");
+    assert!(missing(&v).contains(&"cross_build:candidate".to_owned()));
+}
+#[test]
+fn a_window_under_five_hundred_blocks_is_incomplete() {
+    let mut f = Fixture::seal();
+    let mut kept = 0;
+    f.drop_where(|r| {
+        if !is(r, "baseline", "replay_block") {
+            return true;
+        }
+        kept += 1;
+        kept <= 499
+    });
+    let (code, v) = f.run();
+    assert_eq!(code, 1);
+    assert_eq!(v["outcome"], "incomplete");
+    assert_eq!(v["gain"]["verdict"], "incomplete");
+    assert!(missing(&v).contains(&"replay_block:baseline:blocks:499<500".to_owned()));
+    let mut f = Fixture::seal();
+    f.drop_where(|r| !(is(r, "candidate", "replay_block") && r["node_id"] == "validator-2"));
+    let (_, v) = f.run();
+    assert!(missing(&v).contains(&"replay_block:candidate:validator-2".to_owned()));
+    assert_eq!(v["gain"]["verdict"], "incomplete");
+}
+#[test]
+fn a_gain_under_fifteen_times_or_a_slower_replay_is_not_faster() {
+    let mut f = Fixture::seal();
+    f.drop_where(|r| !is(r, "candidate", "replay_block"));
+    f.blocks(
+        "candidate",
+        600,
+        |i| 10_000 + 100 * (i % 7),
+        |i| 900_000 + 1_000 * (i % 5),
+    );
+    let (code, v) = f.run();
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["outcome"], "comparison");
+    assert_eq!(v["gain"]["verdict"], "not_faster");
+    assert!(v["gain"]["seal_attribution_ratio"].as_f64().unwrap() > profile::GAIN_LIMIT);
+    let mut f = Fixture::seal();
+    f.drop_where(|r| !is(r, "candidate", "replay_block"));
+    f.blocks(
+        "candidate",
+        600,
+        |i| 5_000 + 100 * (i % 7),
+        |i| 1_100_000 + 1_000 * (i % 5),
+    );
+    let (_, v) = f.run();
+    assert_eq!(v["gain"]["verdict"], "not_faster");
+    assert!(v["gain"]["replay_ratio"].as_f64().unwrap() > 1.0);
+    let mut f = Fixture::seal();
+    f.edit(
+        |r| is(r, "baseline", "ramp_step") && r["payload"]["rate"] == "6",
+        |r| r["payload"]["pressure"] = false.into(),
+    );
+    let (_, v) = f.run();
+    assert_eq!(v["gain"]["sustained_rates"]["baseline"], 6);
+    assert_eq!(v["gain"]["verdict"], "not_faster");
+}
+#[test]
+fn a_baseline_alin_event_counts_against_the_baseline_in_the_seal_mode() {
+    let mut f = Fixture::seal();
+    f.edit(
+        |r| {
+            is(r, "baseline", "alin")
+                && r["node_id"] == "validator-1"
+                && r["payload"]["series"] == "v6.linearizer.alin-holds"
+        },
+        |r| r["payload"]["increase"] = "2".into(),
+    );
+    let (code, v) = f.run();
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["baseline_failures"][0]["kind"], "alin_event");
+    assert_eq!(v["gain"]["verdict"], "faster");
+}
+#[test]
+fn each_mode_rejects_the_observations_of_the_other_mode() {
+    let mut f = Fixture::seal();
+    f.add(
+        "candidate",
+        "scaling_sample",
+        "validator-1",
+        json!({"rate":"1","position":"1","n":"1","time_ns":"5"}),
+    );
+    assert_eq!(f.run().0, 2);
+    let mut f = Fixture::new();
+    f.add("candidate", "cross_build", "readonly", json!({"observer_binary_sha256":hex("b"),"blocks_validated":"1","replay_mismatches":"0","invalid_blocks":"0","lfb_followed":true,"first_mismatch":null}));
+    assert_eq!(f.run().0, 2);
+    let mut f = Fixture::seal();
+    f.edit(
+        |r| is(r, "candidate", "replay_block") && r["node_id"] == "validator-1",
+        |r| r["payload"]["seal_attribution_ns"] = "999999999".into(),
+    );
+    assert_eq!(f.run().0, 2);
+}
+#[test]
+fn the_bootstrap_is_deterministic_for_one_seed() {
+    let c: Vec<[f64; 3]> = (0..50).map(|i| [1.0 + (i % 3) as f64, 10.0, 1.0]).collect();
+    let b: Vec<[f64; 3]> = (0..50)
+        .map(|i| [20.0 + (i % 5) as f64, 10.0, 1.0])
+        .collect();
+    let one = profile::bootstrap(7, &c, &b, 0).unwrap();
+    assert_eq!(one, profile::bootstrap(7, &c, &b, 0).unwrap());
+    assert!(one.0 <= one.1);
+    assert!(profile::bootstrap(7, &c, &[], 0).is_none());
+    let zero: Vec<[f64; 3]> = (0..5).map(|_| [0.0, 1.0, 1.0]).collect();
+    assert!(profile::bootstrap(7, &c, &zero, 0).is_none());
 }

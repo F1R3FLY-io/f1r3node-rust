@@ -25,6 +25,17 @@ pub const ALIN_SERIES: &[&str] = &[
 pub const ROLES: &[&str] = &["candidate", "baseline"];
 pub const HARNESS_NODE: &str = "harness";
 pub const SESSIONS: &[&str] = &["setup_smoke", "rate_ramp", "fixed_rate", "scaling_ramp"];
+pub const SEAL_MODE: &str = "seal-interning";
+pub const SEAL_SESSIONS: &[&str] = &["setup_smoke", "rate_ramp", "fixed_rate"];
+pub const SEAL_KIND: &str = "seal";
+pub const PERFORMANCE_COMMITS: &[&str] = &[
+    "9482dc11c7125d53f2f7b63aeb123e853002a4c7",
+    "e5e178df76c25fe4742cc5736b808dc3ff4d01ee",
+    "c1f93b1f3aed8bb1b1bb479a6185d2f3a55cbdbf",
+];
+pub const GAIN_LIMIT: f64 = 1.0 / 15.0;
+pub const MIN_REPLAYED_BLOCKS: usize = 500;
+pub const BOOTSTRAP_RESAMPLES: usize = 2000;
 const KINDS: &[&str] = &[
     "ceremony",
     "identity",
@@ -33,7 +44,10 @@ const KINDS: &[&str] = &[
     "fixed_run",
     "alin",
     "scaling_sample",
+    "cross_build",
+    "replay_block",
 ];
+const SEAL_ONLY_KINDS: &[&str] = &["cross_build", "replay_block"];
 const FIXED_COUNTS: &[&str] = &[
     "accepted",
     "finalized",
@@ -100,6 +114,27 @@ fn ids(v: &Value) -> Result<BTreeSet<String>> {
     ensure!(set.len() == list.len(), "A node list repeats an identity.");
     Ok(set)
 }
+pub fn seal_mode(p: &Value) -> Result<bool> {
+    match &p["mode"] {
+        Value::Null => Ok(false),
+        v if v == SEAL_MODE => Ok(true),
+        _ => Err(eyre!("The profile mode is unsupported.")),
+    }
+}
+pub fn sessions(p: &Value) -> Result<&'static [&'static str]> {
+    Ok(if seal_mode(p)? {
+        SEAL_SESSIONS
+    } else {
+        SESSIONS
+    })
+}
+fn other(role: &str) -> &'static str {
+    if role == "candidate" {
+        "baseline"
+    } else {
+        "candidate"
+    }
+}
 pub fn required_nodes(p: &Value) -> Result<BTreeSet<String>> {
     let mut nodes = ids(&p["nodes"]["validators"])?;
     nodes.insert(id(&p["nodes"]["readonly"])?.to_owned());
@@ -158,19 +193,53 @@ pub fn plan(p: &Value) -> Result<()> {
         }
     }
     let stock = &p["suite"]["stock_conf_sha256"];
-    ensure!(
-        p["roles"]["baseline"]["configuration_sha256"] == *stock,
-        "The baseline must use the stock suite configuration."
-    );
-    ensure!(
-        p["roles"]["candidate"]["configuration_sha256"] != *stock,
-        "The candidate must use the protocol 7 overlay."
-    );
-    ensure!(
-        p["roles"]["candidate"]["casper_protocol_version"] == "7"
-            && p["roles"]["candidate"]["accounting_authority_version"] == "8",
-        "The candidate labels differ from protocol 7 and accounting authority 8."
-    );
+    let seal = seal_mode(p)?;
+    if seal {
+        ensure!(
+            p["roles"]["baseline"]["configuration_sha256"]
+                == p["roles"]["candidate"]["configuration_sha256"]
+                && p["roles"]["candidate"]["configuration_sha256"] != *stock,
+            "Both roles must use the same protocol 7 overlay."
+        );
+    } else {
+        ensure!(
+            p["roles"]["baseline"]["configuration_sha256"] == *stock,
+            "The baseline must use the stock suite configuration."
+        );
+        ensure!(
+            p["roles"]["candidate"]["configuration_sha256"] != *stock,
+            "The candidate must use the protocol 7 overlay."
+        );
+    }
+    let labelled: &[&str] = if seal { ROLES } else { &["candidate"] };
+    for role in labelled {
+        ensure!(
+            p["roles"][*role]["casper_protocol_version"] == "7"
+                && p["roles"][*role]["accounting_authority_version"] == "8",
+            "The {role} labels differ from protocol 7 and accounting authority 8."
+        );
+    }
+    if seal {
+        let revert = &p["revert"];
+        manifest::hex(&revert["commit"], 40)?;
+        ensure!(
+            revert["commit"] == p["roles"]["baseline"]["node_revision"],
+            "The baseline must be the revert commit."
+        );
+        let reverts: Vec<&str> = array(&revert["reverts"])?
+            .iter()
+            .map(text)
+            .collect::<Result<_>>()?;
+        ensure!(
+            reverts == PERFORMANCE_COMMITS,
+            "The revert must cover exactly the performance commits."
+        );
+        ids(&revert["changed_files"])?;
+        ensure!(
+            !ids(&revert["performance_files"])?.is_empty(),
+            "The performance files are empty."
+        );
+    }
     let validators = ids(&p["nodes"]["validators"])?;
     ensure!(validators.len() == 4, "The topology needs four validators.");
     ensure!(
@@ -189,6 +258,10 @@ pub fn plan(p: &Value) -> Result<()> {
     );
     let kinds = array(&w["kinds"])?;
     ensure!(!kinds.is_empty(), "The workload kinds are empty.");
+    ensure!(
+        !seal || kinds.iter().any(|k| k["kind"] == SEAL_KIND),
+        "The seal-interning mode needs the seal workload kind."
+    );
     let mut seen = BTreeSet::new();
     for k in kinds {
         ensure!(
@@ -218,11 +291,18 @@ pub fn plan(p: &Value) -> Result<()> {
         "measured window",
     )?;
     constant(&p["fixed"]["drain_seconds"], DRAIN_SECONDS, "drain")?;
-    constant(
-        &p["scaling"]["step_seconds"],
-        SCALING_STEP_SECONDS,
-        "scaling step",
-    )?;
+    if seal {
+        ensure!(
+            p["scaling"].is_null(),
+            "The seal-interning mode has no scaling ramp."
+        );
+    } else {
+        constant(
+            &p["scaling"]["step_seconds"],
+            SCALING_STEP_SECONDS,
+            "scaling step",
+        )?;
+    }
     Ok(())
 }
 pub fn blocked(p: &Value) -> Result<Vec<String>> {
@@ -236,6 +316,16 @@ pub fn blocked(p: &Value) -> Result<Vec<String>> {
             if dec(&k["phlo_price"])? < dec(&policy["min_phlo_price"])? {
                 reasons.push(format!("workload_phlo_price:{}:{role}", text(&k["kind"])?));
             }
+        }
+    }
+    if seal_mode(p)? {
+        let performance = ids(&p["revert"]["performance_files"])?;
+        let changed = ids(&p["revert"]["changed_files"])?;
+        if changed.is_empty() {
+            reasons.push("revert_empty".to_owned());
+        }
+        for file in changed.difference(&performance) {
+            reasons.push(format!("revert_extra_file:{file}"));
         }
     }
     Ok(reasons)
@@ -263,7 +353,20 @@ pub fn generate(p: &Value) -> Result<Value> {
     plan(p)?;
     let reasons = blocked(p)?;
     let mut stages = Vec::new();
-    if reasons.is_empty() {
+    if reasons.is_empty() && seal_mode(p)? {
+        let readonly = id(&p["nodes"]["readonly"])?;
+        stages.push(json!({"stage":"preflight","roles":ROLES,"revert":p["revert"]}));
+        for role in ROLES {
+            stages.push(json!({"stage":"setup_smoke","role":role,"session":session(p)?}));
+            stages.push(json!({"stage":"rate_ramp","role":role,"session":session(p)?,"rates":p["ramp"]["rates"],"step_seconds":p["ramp"]["step_seconds"]}));
+        }
+        for role in ROLES {
+            stages.push(json!({"stage":"fixed_rate","role":role,"session":session(p)?,"rate":"shared","warmup_seconds":p["fixed"]["warmup_seconds"],"measured_seconds":p["fixed"]["measured_seconds"],"drain_seconds":p["fixed"]["drain_seconds"],"observer":{"node":readonly,"binary_role":other(role)}}));
+        }
+        for role in ROLES {
+            stages.push(json!({"stage":"l1_sweep","role":role}));
+        }
+    } else if reasons.is_empty() {
         stages.push(json!({"stage":"preflight","roles":ROLES}));
         for role in ROLES {
             stages.push(json!({"stage":"setup_smoke","role":role,"session":session(p)?}));
@@ -282,12 +385,25 @@ pub fn generate(p: &Value) -> Result<Value> {
 }
 fn payload(p: &Value, role: &str, kind: &str, node: &str, v: &Value) -> Result<()> {
     object(v)?;
-    let node_level = ["identity", "alin", "scaling_sample"].contains(&kind);
+    let seal = seal_mode(p)?;
+    ensure!(
+        (seal || !SEAL_ONLY_KINDS.contains(&kind)) && !(seal && kind == "scaling_sample"),
+        "The observation kind is unsupported in this mode."
+    );
+    let node_level = [
+        "identity",
+        "alin",
+        "scaling_sample",
+        "cross_build",
+        "replay_block",
+    ]
+    .contains(&kind);
     if node_level {
-        let nodes = if kind == "identity" {
-            all_nodes(p)?
-        } else {
-            required_nodes(p)?
+        let nodes = match kind {
+            "identity" => all_nodes(p)?,
+            "cross_build" => BTreeSet::from([id(&p["nodes"]["readonly"])?.to_owned()]),
+            "replay_block" => ids(&p["nodes"]["validators"])?,
+            _ => required_nodes(p)?,
         };
         ensure!(
             nodes.contains(node),
@@ -301,7 +417,7 @@ fn payload(p: &Value, role: &str, kind: &str, node: &str, v: &Value) -> Result<(
     }
     if ["ceremony", "identity", "smoke"].contains(&kind) {
         ensure!(
-            SESSIONS.contains(&text(&v["stage"])?),
+            sessions(p)?.contains(&text(&v["stage"])?),
             "The session stage is unsupported."
         );
     }
@@ -379,6 +495,26 @@ fn payload(p: &Value, role: &str, kind: &str, node: &str, v: &Value) -> Result<(
                 manifest::hex(&v["scope_anchor"], 64)?;
                 dec(&v["block_count"])?;
             }
+        }
+        "cross_build" => {
+            manifest::hex(&v["observer_binary_sha256"], 64)?;
+            for field in ["blocks_validated", "replay_mismatches", "invalid_blocks"] {
+                dec(&v[field])?;
+            }
+            flag(&v["lfb_followed"])?;
+            if !v["first_mismatch"].is_null() {
+                manifest::hex(&v["first_mismatch"]["block_hash"], 64)?;
+                id(&v["first_mismatch"]["field"])?;
+            }
+        }
+        "replay_block" => {
+            manifest::hex(&v["block_hash"], 64)?;
+            ensure!(dec(&v["deploys"])? >= 1, "A replayed block needs a deploy.");
+            dec(&v["seal_spans"])?;
+            ensure!(
+                dec(&v["seal_attribution_ns"])? <= dec(&v["envelope_ns"])?,
+                "The seal-attribution time exceeds the envelope time."
+            );
         }
         _ => return Err(eyre!("The observation kind is unsupported.")),
     }
@@ -690,6 +826,11 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
     plan(p)?;
     let reasons = blocked(p)?;
     let mut out = json!({"schema_version":1,"profile_id":PROFILE,"run_id":p["run_id"],"provider":p["provider"],"node_launch_count":0,"outcome":"blocked","candidate_qualification":"blocked","blocked_reasons":reasons,"missing_observations":[],"product_failures":[],"baseline_failures":[],"rejected_observations":c["rejected_observations"],"duplicate_sources":c["duplicate_sources"],"shared_rate":null,"roles":{},"alin":[],"scaling":{"verdict":"incomplete","candidate":null,"baseline":null,"flagged":false,"review_required":false,"closes_issue_24":false}});
+    let seal = seal_mode(p)?;
+    if seal {
+        out["scaling"] = Value::Null;
+        out["gain"] = json!({"verdict":"incomplete"});
+    }
     let mut blocked_reasons = reasons;
     let mut missing: Vec<String> = Vec::new();
     let mut failures: Vec<Value> = Vec::new();
@@ -726,7 +867,7 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
     let nodes = all_nodes(p)?;
     for role in ROLES {
         let pins = &p["roles"][*role];
-        for stage in SESSIONS {
+        for stage in sessions(p)? {
             let in_stage = |kind: &str| -> Vec<&Value> {
                 get(role, kind)
                     .into_iter()
@@ -766,7 +907,15 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
                 if v["ready_status"] != "200" {
                     wrong.push("not_ready");
                 }
-                if v["node_binary_sha256"] != pins["node_binary_sha256"] {
+                let binary_role = if seal
+                    && *stage == "fixed_rate"
+                    && node.as_str() == id(&p["nodes"]["readonly"])?
+                {
+                    other(role)
+                } else {
+                    role
+                };
+                if v["node_binary_sha256"] != p["roles"][binary_role]["node_binary_sha256"] {
                     wrong.push("node_binary");
                 }
                 if v["configuration_sha256"] != pins["configuration_sha256"] {
@@ -775,7 +924,7 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
                 if genesis.as_ref().is_some_and(|g| v["genesis_hash"] != *g) {
                     wrong.push("genesis");
                 }
-                if *role == "candidate" {
+                if *role == "candidate" || seal {
                     if v["casper_protocol_version"] != pins["casper_protocol_version"] {
                         wrong.push("casper_protocol_version");
                     }
@@ -899,36 +1048,90 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
             _ => rejected.push(json!({"fatal":true,"reason":format!("The {role} fixed-rate run has more than one record.")})),
         }
     }
-    let alin = get("candidate", "alin");
     let mut alin_out = Vec::new();
-    for node in &required {
-        for series in ALIN_SERIES {
-            let records: Vec<_> = alin
-                .iter()
-                .filter(|v| v["node_id"] == *node && v["payload"]["series"] == *series)
-                .collect();
-            match records.as_slice() {
+    let alin_roles: &[&str] = if seal { ROLES } else { &["candidate"] };
+    for role in alin_roles {
+        let alin = get(role, "alin");
+        let prefix = if *role == "candidate" {
+            "alin"
+        } else {
+            "baseline_alin"
+        };
+        for node in &required {
+            for series in ALIN_SERIES {
+                let records: Vec<_> = alin
+                    .iter()
+                    .filter(|v| v["node_id"] == *node && v["payload"]["series"] == *series)
+                    .collect();
+                match records.as_slice() {
                 [one] => {
                     let v = &one["payload"];
                     if dec(&v["samples"])? == 0 {
-                        missing.push(format!("alin:{node}:{series}:no_samples"));
+                        missing.push(format!("{prefix}:{node}:{series}:no_samples"));
                     } else if dec(&v["increase"])? > 0 {
-                        failures.push(json!({"kind":"alin_event","series":series,"node_id":node,"increase":v["increase"],"source":one["raw_artifact"]}));
+                        let item = json!({"kind":"alin_event","role":role,"series":series,"node_id":node,"increase":v["increase"],"source":one["raw_artifact"]});
+                        if *role == "candidate" {
+                            failures.push(item);
+                        } else {
+                            baseline_failures.push(item);
+                        }
                     }
-                    alin_out.push(json!({"node_id":node,"series":series,"samples":v["samples"],"increase":v["increase"],"resets":v["resets"]}));
+                    let mut entry = json!({"node_id":node,"series":series,"samples":v["samples"],"increase":v["increase"],"resets":v["resets"]});
+                    if seal {
+                        entry["role"] = json!(role);
+                    }
+                    alin_out.push(entry);
                 }
-                [] => missing.push(format!("alin:{node}:{series}")),
-                _ => rejected.push(json!({"fatal":true,"reason":format!("The A-LIN series {series} on {node} has more than one record.")})),
+                [] => missing.push(format!("{prefix}:{node}:{series}")),
+                _ => rejected.push(json!({"fatal":true,"reason":format!("The {role} A-LIN series {series} on {node} has more than one record.")})),
+            }
             }
         }
     }
     out["alin"] = json!(alin_out);
-    for v in get("baseline", "alin") {
-        rejected.push(json!({"source":v["raw_artifact"],"fatal":false,"reason":"A-LIN does not apply to the baseline."}));
+    if !seal {
+        for v in get("baseline", "alin") {
+            rejected.push(json!({"source":v["raw_artifact"],"fatal":false,"reason":"A-LIN does not apply to the baseline."}));
+        }
     }
-    let candidate_missing = missing
-        .iter()
-        .any(|m| m.starts_with("alin:") || m.starts_with("fixed_run:candidate"));
+    if seal {
+        let mut cross = serde_json::Map::new();
+        for role in ROLES {
+            match get(role, "cross_build").as_slice() {
+                [one] => {
+                    let v = &one["payload"];
+                    if v["observer_binary_sha256"] != p["roles"][other(role)]["node_binary_sha256"] {
+                        rejected.push(json!({"source":one["raw_artifact"],"fatal":true,"reason":"The observer binary differs from the other role."}));
+                    }
+                    if dec(&v["blocks_validated"])? == 0 {
+                        missing.push(format!("cross_build:{role}:no_blocks"));
+                    }
+                    let mut kinds = Vec::new();
+                    if dec(&v["replay_mismatches"])? > 0 {
+                        kinds.push("replay_mismatch");
+                    }
+                    if dec(&v["invalid_blocks"])? > 0 {
+                        kinds.push("invalid_block");
+                    }
+                    if !flag(&v["lfb_followed"])? {
+                        kinds.push("observer_stall");
+                    }
+                    for kind in kinds {
+                        failures.push(json!({"kind":kind,"role":role,"observer_role":other(role),"first_mismatch":v["first_mismatch"],"source":one["raw_artifact"]}));
+                    }
+                    cross.insert((*role).to_owned(), v.clone());
+                }
+                [] => missing.push(format!("cross_build:{role}")),
+                _ => rejected.push(json!({"fatal":true,"reason":format!("The {role} cross-build check has more than one record.")})),
+            }
+        }
+        out["cross_build"] = Value::Object(cross);
+    }
+    let candidate_missing = missing.iter().any(|m| {
+        m.starts_with("alin:")
+            || m.starts_with("fixed_run:candidate")
+            || m.starts_with("cross_build:")
+    });
     let qualification = if !failures.is_empty() {
         "non-passing"
     } else if candidate_missing {
@@ -936,76 +1139,148 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
     } else {
         "qualified"
     };
-    let mut scaling_complete = shared.is_some();
-    let mut fits = BTreeMap::new();
-    if let Some(shared) = shared {
-        let steps: Vec<u64> = RAMP_RATES
-            .iter()
-            .copied()
-            .filter(|r| *r <= shared)
-            .collect();
+    if seal {
+        let validators = ids(&p["nodes"]["validators"])?;
+        let mut blocks: BTreeMap<&str, Vec<[f64; 3]>> = BTreeMap::new();
         for role in ROLES {
-            let mut samples = Vec::new();
+            let mut by_block: BTreeMap<String, [f64; 3]> = BTreeMap::new();
             let mut seen = BTreeSet::new();
-            let mut covered: BTreeSet<(u64, String)> = BTreeSet::new();
-            for v in get(role, "scaling_sample") {
+            let mut nodes = BTreeSet::new();
+            for v in get(role, "replay_block") {
                 let s = &v["payload"];
-                let rate = dec(&s["rate"])?;
-                if !steps.contains(&rate) {
-                    rejected.push(json!({"source":v["raw_artifact"],"fatal":false,"reason":"The sample rate is outside the scaling ramp."}));
-                    continue;
-                }
                 let node = text(&v["node_id"])?.to_owned();
-                let sample_id = format!("{node}#{}", dec(&s["position"])?);
-                if !seen.insert(sample_id.clone()) {
-                    rejected.push(json!({"source":v["raw_artifact"],"fatal":true,"reason":"A scaling sample position repeats on its node."}));
+                let block = text(&s["block_hash"])?.to_owned();
+                if !seen.insert((node.clone(), block.clone())) {
+                    rejected.push(json!({"source":v["raw_artifact"],"fatal":true,"reason":"A replayed block repeats on its node."}));
                     continue;
                 }
-                covered.insert((rate, node));
-                let (time, stages) = if *role == "candidate" {
-                    (dec(&s["time_ns"])? as f64, Vec::new())
-                } else {
-                    let stages: Vec<f64> = STAGES
-                        .iter()
-                        .map(|x| dec(&s[*x]).map(|t| t as f64))
-                        .collect::<Result<_>>()?;
-                    (stages.iter().sum(), stages)
-                };
-                samples.push(Sample {
-                    id: sample_id,
-                    rate,
-                    n: dec(&s["n"])?,
-                    time,
-                    stages,
-                });
+                nodes.insert(node);
+                let row = by_block.entry(block).or_insert([0.0; 3]);
+                row[0] += dec(&s["seal_attribution_ns"])? as f64;
+                row[1] += dec(&s["envelope_ns"])? as f64;
+                row[2] += dec(&s["deploys"])? as f64;
             }
-            for rate in &steps {
-                for node in &required {
-                    if !covered.contains(&(*rate, node.clone())) {
-                        scaling_complete = false;
-                        missing.push(format!("scaling_sample:{role}:{rate}:{node}"));
+            for node in &validators {
+                if !nodes.contains(node) {
+                    missing.push(format!("replay_block:{role}:{node}"));
+                }
+            }
+            if by_block.len() < MIN_REPLAYED_BLOCKS {
+                missing.push(format!(
+                    "replay_block:{role}:blocks:{}<{MIN_REPLAYED_BLOCKS}",
+                    by_block.len()
+                ));
+            }
+            blocks.insert(role, by_block.into_values().collect());
+        }
+        let seed = dec(&p["seed"])?;
+        let (c, b) = (&blocks["candidate"], &blocks["baseline"]);
+        let seal_ratio = ratio(c, b, 0);
+        let replay_ratio = ratio(c, b, 1);
+        let seal_interval = bootstrap(seed, c, b, 0);
+        let replay_interval = bootstrap(seed ^ 1, c, b, 1);
+        if seal_ratio.is_none() || seal_interval.is_none() {
+            missing.push("gain:seal_attribution_undefined".to_owned());
+        }
+        if replay_ratio.is_none() || replay_interval.is_none() {
+            missing.push("gain:replay_time_undefined".to_owned());
+        }
+        let covered = !missing
+            .iter()
+            .any(|m| m.starts_with("replay_block:") || m.starts_with("gain:"));
+        let rates = (sustained["candidate"], sustained["baseline"]);
+        let verdict = match (seal_ratio, seal_interval, replay_ratio, rates) {
+            (Some(ratio), Some((_, upper)), Some(replay), (Some(rc), Some(rb))) if covered => {
+                if qualification == "qualified"
+                    && ratio <= GAIN_LIMIT
+                    && upper <= GAIN_LIMIT
+                    && replay <= 1.0
+                    && rc >= rb
+                {
+                    "faster"
+                } else {
+                    "not_faster"
+                }
+            }
+            _ => "incomplete",
+        };
+        let per_role = |rows: &[[f64; 3]]| json!({"blocks":rows.len(),"seal_attribution_ns_per_deploy":per_deploy(rows, 0).map_or(Value::Null, number),"envelope_ns_per_deploy":per_deploy(rows, 1).map_or(Value::Null, number)});
+        let interval = |i: Option<(f64, f64)>| {
+            i.map_or(Value::Null, |(lo, hi)| json!([number(lo), number(hi)]))
+        };
+        out["gain"] = json!({"verdict":verdict,"limit":number(GAIN_LIMIT),"resamples":BOOTSTRAP_RESAMPLES,"seal_attribution_ratio":seal_ratio.map_or(Value::Null, number),"seal_attribution_interval":interval(seal_interval),"replay_ratio":replay_ratio.map_or(Value::Null, number),"replay_interval":interval(replay_interval),"candidate":per_role(c),"baseline":per_role(b),"sustained_rates":{"candidate":rates.0,"baseline":rates.1}});
+    } else {
+        let mut scaling_complete = shared.is_some();
+        let mut fits = BTreeMap::new();
+        if let Some(shared) = shared {
+            let steps: Vec<u64> = RAMP_RATES
+                .iter()
+                .copied()
+                .filter(|r| *r <= shared)
+                .collect();
+            for role in ROLES {
+                let mut samples = Vec::new();
+                let mut seen = BTreeSet::new();
+                let mut covered: BTreeSet<(u64, String)> = BTreeSet::new();
+                for v in get(role, "scaling_sample") {
+                    let s = &v["payload"];
+                    let rate = dec(&s["rate"])?;
+                    if !steps.contains(&rate) {
+                        rejected.push(json!({"source":v["raw_artifact"],"fatal":false,"reason":"The sample rate is outside the scaling ramp."}));
+                        continue;
+                    }
+                    let node = text(&v["node_id"])?.to_owned();
+                    let sample_id = format!("{node}#{}", dec(&s["position"])?);
+                    if !seen.insert(sample_id.clone()) {
+                        rejected.push(json!({"source":v["raw_artifact"],"fatal":true,"reason":"A scaling sample position repeats on its node."}));
+                        continue;
+                    }
+                    covered.insert((rate, node));
+                    let (time, stages) = if *role == "candidate" {
+                        (dec(&s["time_ns"])? as f64, Vec::new())
+                    } else {
+                        let stages: Vec<f64> = STAGES
+                            .iter()
+                            .map(|x| dec(&s[*x]).map(|t| t as f64))
+                            .collect::<Result<_>>()?;
+                        (stages.iter().sum(), stages)
+                    };
+                    samples.push(Sample {
+                        id: sample_id,
+                        rate,
+                        n: dec(&s["n"])?,
+                        time,
+                        stages,
+                    });
+                }
+                for rate in &steps {
+                    for node in &required {
+                        if !covered.contains(&(*rate, node.clone())) {
+                            scaling_complete = false;
+                            missing.push(format!("scaling_sample:{role}:{rate}:{node}"));
+                        }
                     }
                 }
+                let fitted = scaling_fit(role, &samples);
+                if fitted["verdict"] != "fitted" {
+                    scaling_complete = false;
+                }
+                fits.insert(*role, fitted);
             }
-            let fitted = scaling_fit(role, &samples);
-            if fitted["verdict"] != "fitted" {
-                scaling_complete = false;
-            }
-            fits.insert(*role, fitted);
         }
+        let flagged_fit = fits.values().any(flagged);
+        let verdict = if !scaling_complete || fits.len() != 2 {
+            "incomplete"
+        } else if fits["candidate"]["meets_limit"] == true
+            && fits["baseline"]["meets_limit"] == true
+            && qualification == "qualified"
+        {
+            "better"
+        } else {
+            "not_better"
+        };
+        out["scaling"] = json!({"verdict":verdict,"candidate":fits.get("candidate"),"baseline":fits.get("baseline"),"candidate_slope_limit":number(CANDIDATE_SLOPE_LIMIT),"baseline_slope_limit":number(BASELINE_SLOPE_LIMIT),"flagged":flagged_fit,"review_required":flagged_fit,"closes_issue_24":verdict == "better" && !flagged_fit});
     }
-    let flagged_fit = fits.values().any(flagged);
-    let verdict = if !scaling_complete || fits.len() != 2 {
-        "incomplete"
-    } else if fits["candidate"]["meets_limit"] == true
-        && fits["baseline"]["meets_limit"] == true
-        && qualification == "qualified"
-    {
-        "better"
-    } else {
-        "not_better"
-    };
-    out["scaling"] = json!({"verdict":verdict,"candidate":fits.get("candidate"),"baseline":fits.get("baseline"),"candidate_slope_limit":number(CANDIDATE_SLOPE_LIMIT),"baseline_slope_limit":number(BASELINE_SLOPE_LIMIT),"flagged":flagged_fit,"review_required":flagged_fit,"closes_issue_24":verdict == "better" && !flagged_fit});
     out["candidate_qualification"] = qualification.into();
     out["outcome"] = if rejected.iter().any(|v| v["fatal"] != false) {
         "invalid_input"
@@ -1019,14 +1294,63 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
     .into();
     if out["outcome"] == "invalid_input" {
         out["candidate_qualification"] = "invalid_input".into();
-        out["scaling"]["verdict"] = "incomplete".into();
-        out["scaling"]["closes_issue_24"] = false.into();
+        if seal {
+            out["gain"]["verdict"] = "incomplete".into();
+        } else {
+            out["scaling"]["verdict"] = "incomplete".into();
+            out["scaling"]["closes_issue_24"] = false.into();
+        }
     }
     out["missing_observations"] = json!(missing);
     out["product_failures"] = json!(failures);
     out["baseline_failures"] = json!(baseline_failures);
     out["rejected_observations"] = json!(rejected);
     Ok(out)
+}
+pub fn per_deploy(rows: &[[f64; 3]], column: usize) -> Option<f64> {
+    let deploys: f64 = rows.iter().map(|r| r[2]).sum();
+    (deploys > 0.0).then(|| rows.iter().map(|r| r[column]).sum::<f64>() / deploys)
+}
+pub fn ratio(candidate: &[[f64; 3]], baseline: &[[f64; 3]], column: usize) -> Option<f64> {
+    let base = per_deploy(baseline, column)?;
+    (base > 0.0).then_some(per_deploy(candidate, column)? / base)
+}
+struct SplitMix(u64);
+impl SplitMix {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) % n as u64) as usize
+    }
+    fn resample(&mut self, rows: &[[f64; 3]]) -> Vec<[f64; 3]> {
+        (0..rows.len())
+            .map(|_| rows[self.below(rows.len())])
+            .collect()
+    }
+}
+pub fn bootstrap(
+    seed: u64,
+    candidate: &[[f64; 3]],
+    baseline: &[[f64; 3]],
+    column: usize,
+) -> Option<(f64, f64)> {
+    if candidate.is_empty() || baseline.is_empty() {
+        return None;
+    }
+    let mut rng = SplitMix(seed);
+    let mut ratios = (0..BOOTSTRAP_RESAMPLES)
+        .map(|_| {
+            let c = rng.resample(candidate);
+            let b = rng.resample(baseline);
+            ratio(&c, &b, column)
+        })
+        .collect::<Option<Vec<f64>>>()?;
+    ratios.sort_by(f64::total_cmp);
+    let at =
+        |q: f64| ratios[((q * ratios.len() as f64).ceil() as usize).clamp(1, ratios.len()) - 1];
+    Some((at(0.025), at(0.975)))
 }
 pub fn overlay(stock: &str) -> Result<String> {
     let mut stack: Vec<String> = Vec::new();

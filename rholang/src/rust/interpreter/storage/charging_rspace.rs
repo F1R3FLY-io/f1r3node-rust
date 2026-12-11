@@ -399,6 +399,7 @@ fn handle_result(
     triggered_by: TriggeredBy,
     cost: _cost,
 ) -> Result<(), InterpreterError> {
+    let _span = membrane::AttributionSpan::start();
     let trigger_produce = match &triggered_by {
         TriggeredBy::Produce { id, .. } => Some(id.clone()),
         TriggeredBy::Consume { .. } => None,
