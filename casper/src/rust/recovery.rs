@@ -2,6 +2,7 @@
 //! record asks its peers which of its blocks they hold; this is that request.
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
+use block_storage::rust::dag::recovery_lines::{ChainEnd, Side};
 use crypto::rust::hash::blake2b256::Blake2b256;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
@@ -401,12 +402,15 @@ fn floor_of(block: &BlockMessage) -> Option<&BlockHash> {
         .map(|floor| &floor.floor_hash)
 }
 
-/// Whether a block of `target` above `seq` is finalized at `floor`. A floor
-/// this node does not hold is judged by the floor check, so it finalizes
-/// nothing here.
+/// Whether a block of `target` above `seq` on its chain is finalized at
+/// `floor`: one on a line the `named` block's line left behind is the
+/// target's stale history, which the shard ignores whatever merged it. A
+/// floor this node does not hold is judged by the floor check, so it
+/// finalizes nothing here.
 fn finalized_above(
     floor: Option<&BlockHash>,
     target: &[u8],
+    named: Option<&BlockHash>,
     seq: i32,
     dag: &KeyValueDagRepresentation,
 ) -> Result<bool, CasperError> {
@@ -416,6 +420,7 @@ fn finalized_above(
     if !dag.contains(floor)? {
         return Ok(false);
     }
+    let named = named.map(|hash| dag.lookup_unsafe(hash)).transpose()?;
     let target = ByteString::copy_from_slice(target);
     let mut above = seq;
     while let Some(next) = above.checked_add(1) {
@@ -425,7 +430,19 @@ fn finalized_above(
             return Ok(false);
         }
         for hash in held {
-            if dag.is_dag_ancestor(&hash, floor)? {
+            if !dag.is_dag_ancestor(&hash, floor)? {
+                continue;
+            }
+            let left_behind = match &named {
+                Some(named) => {
+                    dag.recovered_side(
+                        ChainEnd::held(named),
+                        ChainEnd::held(&dag.lookup_unsafe(&hash)?),
+                    )? == Some(Side::First)
+                }
+                None => false,
+            };
+            if !left_behind {
                 return Ok(true);
             }
         }
@@ -465,7 +482,7 @@ fn cited_latest(
 /// restates every commitment its sender's previous block carries that is
 /// still live, makes a new one only for a bonded target it holds no live one
 /// for, naming the target's block it cites as latest and no lower than any
-/// block of the target its floor finalizes, and cites no block of a target
+/// block on the target's chain its floor finalizes, and cites no block of a target
 /// above the sequence number it committed to.
 pub fn commitments_fault(
     block: &BlockMessage,
@@ -550,7 +567,8 @@ pub fn commitments_fault(
                      its epoch",
                 ));
             }
-            if finalized_above(floor_of(block), p.target, p.latest_seq, dag)? {
+            let named = (!p.latest_hash.is_empty()).then_some(p.latest_hash);
+            if finalized_above(floor_of(block), p.target, named, p.latest_seq, dag)? {
                 return Ok(Some(
                     "its new recovery commitment names a block below one its floor finalizes",
                 ));
@@ -682,7 +700,8 @@ pub fn owed_commitments(
             }
             None => (ByteString::new(), 0),
         };
-        if finalized_above(floor, &intent.validator, latest_seq, dag)? {
+        let named = (!latest_hash.is_empty()).then_some(&latest_hash);
+        if finalized_above(floor, &intent.validator, named, latest_seq, dag)? {
             continue;
         }
         owed.push(Statement::RecoveryCommitment {

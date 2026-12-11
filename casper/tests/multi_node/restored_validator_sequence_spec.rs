@@ -1498,6 +1498,189 @@ async fn a_recovery_only_a_silent_peer_held_is_left_behind_by_the_next_one() {
     );
 }
 
+/// Stakes 1, 45, 45 and 9 for the four default validator keys in order.
+fn skewed_stakes(validators: Vec<PublicKey>) -> HashMap<PublicKey, TokenAmount> {
+    use crate::util::genesis_builder::DEFAULT_VALIDATOR_KEY_PAIRS;
+    validators
+        .into_iter()
+        .map(|validator| {
+            let index = DEFAULT_VALIDATOR_KEY_PAIRS
+                .iter()
+                .position(|(_, pk)| *pk == validator)
+                .expect("a default key");
+            (validator, [1u64, 45, 45, 9][index].into())
+        })
+        .collect()
+}
+
+/// The validator signs three blocks after the one its peers hold, then loses
+/// its volume and record; only the smallest peer holds those blocks and
+/// builds on them. The validator recovers through the others, which then
+/// merge the old line, and the floor finalizes it by ancestry. When the
+/// validator loses its volume again, its peers still commit to its recovery,
+/// its latest block: the old line above it is history the shard ignores, not
+/// a later block of its chain.
+#[tokio::test]
+async fn an_abandoned_line_the_floor_merged_does_not_bar_the_next_recovery() {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::recovery::sign_intent;
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let mut parameters =
+        GenesisBuilder::build_genesis_parameters_with_defaults(Some(skewed_stakes), Some(4));
+    parameters.2.proof_of_stake.epoch_length = 4;
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("genesis");
+    let mut nodes = TestNode::create_network(genesis.clone(), 4, Some(0.0), None, None, None)
+        .await
+        .expect("network");
+    let restored = || async {
+        let mut node = TestNode::create_network(genesis.clone(), 1, Some(0.0), None, None, None)
+            .await
+            .expect("restored node")
+            .remove(0);
+        node.allow_empty_blocks = true;
+        node
+    };
+    let mut first = restored().await;
+    let mut second = restored().await;
+    for node in nodes.iter_mut() {
+        node.allow_empty_blocks = true;
+    }
+    for _ in 0..2 {
+        for proposer in 0..4 {
+            let block = if proposer == VALIDATOR {
+                signed_by_validator(&nodes[VALIDATOR], &record).await
+            } else {
+                nodes[proposer]
+                    .create_block_unsafe(&[])
+                    .await
+                    .expect("block")
+            };
+            for (index, node) in nodes.iter_mut().enumerate() {
+                if !(index == VALIDATOR && proposer == VALIDATOR) {
+                    admit(node, &block).await;
+                }
+            }
+            admit(&mut first, &block).await;
+            admit(&mut second, &block).await;
+        }
+    }
+    let lost = signed_by_validator(&nodes[VALIDATOR], &record).await;
+    for node in nodes.iter_mut().skip(1).chain([&mut first, &mut second]) {
+        admit(node, &lost).await;
+    }
+    let mut stale = Vec::new();
+    for _ in 0..3 {
+        stale.push(signed_by_validator(&nodes[VALIDATOR], &record).await);
+    }
+    for x in &stale {
+        admit(&mut nodes[3], x).await;
+    }
+    let merging = nodes[3].create_block_unsafe(&[]).await.expect("block");
+    admit(&mut nodes[3], &merging).await;
+
+    let chain = nodes[1].genesis.block_hash.clone();
+    let recovering = nodes[VALIDATOR]
+        .validator_id_opt
+        .clone()
+        .expect("validator");
+    let state_of = |id: u8| RecoveryState {
+        recovery_id: vec![id; 32].into(),
+        anchor_hash: chain.clone(),
+    };
+    first
+        .block_store
+        .put_recovery_state(&state_of(7))
+        .expect("state");
+    for peer in [1, 2] {
+        assert!(nodes[peer]
+            .casper
+            .note_recovery_intent(sign_intent(&recovering, &state_of(7), &chain))
+            .expect("intent"));
+        let committing = nodes[peer].create_block_unsafe(&[]).await.expect("block");
+        for node in nodes.iter_mut().skip(1).chain([&mut first, &mut second]) {
+            admit(node, &committing).await;
+        }
+    }
+    let recovery = propose(&first, &directory.path().join("record-one"))
+        .await
+        .block_message_opt
+        .expect("the first recovery");
+    for node in nodes.iter_mut().skip(1).chain([&mut second]) {
+        admit(node, &recovery).await;
+    }
+    for node in [1, 2] {
+        for x in &stale {
+            admit(&mut nodes[node], x).await;
+        }
+        admit(&mut nodes[node], &merging).await;
+    }
+    for x in &stale {
+        admit(&mut second, x).await;
+    }
+    admit(&mut second, &merging).await;
+
+    let stale_top = stale.last().expect("stale blocks").clone();
+    let mut merged = false;
+    for round in 0..18 {
+        let proposer = 1 + round % 3;
+        let block = nodes[proposer]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block");
+        for node in nodes.iter_mut().skip(1).chain([&mut second]) {
+            admit(node, &block).await;
+        }
+        let floor = &block.body.state.floor.as_ref().expect("a floor").floor_hash;
+        merged = nodes[1]
+            .block_dag_storage
+            .get_representation()
+            .expect("dag")
+            .is_dag_ancestor(&stale_top.block_hash, floor)
+            .expect("ancestry");
+        if merged && round >= 12 {
+            break;
+        }
+    }
+    assert!(merged, "the floor merges the stale line");
+    assert!(stale_top.seq_num > recovery.seq_num);
+
+    second
+        .block_store
+        .put_recovery_state(&state_of(8))
+        .expect("state");
+    let intent = sign_intent(&recovering, &state_of(8), &chain);
+    for peer in [1, 2] {
+        assert!(nodes[peer]
+            .casper
+            .note_recovery_intent(intent.clone())
+            .expect("intent"));
+        let committing = nodes[peer].create_block_unsafe(&[]).await.expect("block");
+        assert_eq!(
+            commitments(&committing),
+            vec![(
+                lost.sender.clone(),
+                recovery.block_hash.clone(),
+                recovery.seq_num
+            )],
+            "the peer commits to the recovery, its latest block of the validator"
+        );
+        for node in nodes.iter_mut().skip(1).chain([&mut second]) {
+            admit(node, &committing).await;
+        }
+    }
+    let next = propose(&second, &directory.path().join("record-two"))
+        .await
+        .block_message_opt
+        .expect("the validator recovers again");
+    assert_eq!(next.seq_num, recovery.seq_num + 1);
+}
+
 /// A node that holds its own validator's recovery intent commits nothing for
 /// it: a commitment would hold its next block to an older one of its blocks.
 #[tokio::test]
