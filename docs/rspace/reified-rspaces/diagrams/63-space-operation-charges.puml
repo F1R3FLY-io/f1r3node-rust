@@ -1,0 +1,99 @@
+' 63 The charges of one space operation next to the charges of the host
+' operation of ca-canary (cost mapping C1.1 to C1.5, decision 157).
+'
+' Source of Figure CA4.1 in ../design.md, section CA4. The figure restates
+' rholang/src/rust/interpreter/storage/charging_rspace.rs, the host steps of
+' rspace++/src/rspace/rspace/ops_produce.rs, the row steps of
+' rspace++/src/rspace/rspace/space_play.rs, the seam of
+' rholang/src/rust/interpreter/reified/charges.rs and the plan of a space job
+' in rholang/src/rust/interpreter/spaces/generic.rs. It adds no new fact.
+'
+' Reading order, from the top to the bottom:
+'   1. The host produce of ca-canary: the schedule charges of the term, then
+'      ChargingRSpace and RSpace charge steps 1 to 5 in order.
+'   2. One space operation: the same schedule charges, the first-row charge
+'      of step 1 of R.4, the staging, the v6 hold of the whole transaction,
+'      and the commit, which charges each row with the same steps 1 to 5.
+'   3. Replay of the same operation: the meter refuses no hold, and legacy
+'      replay prices the search of each space row from the log of play.
+'
+' Colors come from concept-colors.iuml (aliases of the shared palette).
+' Render: ./render.sh 63-space-operation-charges.puml   Check: ./render.sh --check
+
+@startuml 63-space-operation-charges
+!include palette.iuml
+!include concept-colors.iuml
+$ca_base_skin()
+skinparam sequence {
+  ArrowColor $rrs_relation
+  LifeLineBorderColor $rrs_relation
+  ParticipantBorderColor $rrs_relation
+  ActorBorderColor $rrs_relation
+  GroupBorderColor $rrs_relation
+  GroupBackgroundColor $ca_note_red
+  DividerBorderColor $rrs_relation
+  DividerBackgroundColor $ca_note_grey
+}
+skinparam NoteBorderColor $rrs_relation
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+title The charges of one space operation next to the host operation
+
+participant "Reducer\n(eval_send,\neval_receive)" as RED $rrs_host
+participant "ChargingRSpace\n(produce,\nconsume)" as CHG $rrs_host
+participant "RSpace\n(locked_produce,\nlocked_consume)" as RS $rrs_host
+participant "Cost manager\nand v6 meter" as CM $rrs_meter
+participant "Space job\n(hook and plan)" as JOB $rrs_agent
+participant "SpaceTxn commit\n(space_play)" as TXN $rrs_substrate
+participant "HostCharges\n(charges.rs)" as HC $rrs_agent
+
+== Host produce of ca-canary: one host operation ==
+RED -[$rrs_flow]> CM : schedule: send_eval_cost,\nthen the substitution charges
+RED -[$rrs_flow]> CHG : produce(channel, datum, persist)
+CHG -[$rrs_flow]> CM : 1. check_nesting, produce_issue and\ncharge_reserving, unless precharged
+CHG -[$rrs_flow]> RS : produce inside search_charge::charged(charger)
+RS -[$rrs_effect]> RS : 2. log_produce: the event enters the log
+RS -[$rrs_flow]> CM : 3. search_charge::charge(work)
+RS -[$rrs_effect]> RS : 4. store_data, or the COMM:\nlog_comm and remove the matched records
+RS -[$rrs_relation]-> CHG : the fired continuation, or none
+CHG -[$rrs_flow]> CM : 5. handle_result in the legacy mode,\nor left_in_space_match under LeftInSpace
+
+== One space operation: a job whose rows commit in one transaction ==
+RED -[$rrs_flow]> CM : the same schedule charges
+RED -[$rrs_flow]> JOB : reified_produce: the channel routes to a space
+note over JOB : Under a firing, the hook charges the first row now,\nthen defers the job with Firing::defer (C1.4)
+JOB -[$rrs_flow]> CM : R.4 step 1, charge_first: check_nesting and the\nissue of the first row, once for the job
+JOB -[$rrs_relation]> JOB : CHECK-READY in rigged replay, then stage the rows.\nThe search tests the guard only (guard_holds)
+JOB -[$rrs_flow]> CM : v6 play: hold_comms holds <latex>\sum_{c \in C(T)} \mathrm{needs}(c)</latex>\nin one hold, all or nothing (C1.2)
+group the meter refuses the hold (rule R7)
+  JOB -[$rrs_fail]> JOB : exclude the last fire of the program and restage,\nor store the anchor alone when no fire is left
+end
+JOB -[$rrs_flow]> TXN : commit() inside search_charge::charged(search_charger)
+TXN -[$rrs_relation]> TXN : walk_work over the store before the transaction,\nonly when prices_searches holds (C1.5)
+loop each row r, in staging order
+  TXN -[$rrs_flow]> HC : issue(r)
+  HC -[$rrs_flow]> CM : 1. check_nesting, produce_issue or consume_issue,\ncharge_reserving (skipped once for the first row)
+  TXN -[$rrs_effect]> TXN : 2. log the event of r
+  TXN -[$rrs_flow]> CM : 3. search_charge::charge(the work of r)
+  TXN -[$rrs_effect]> TXN : 4. store, park, or the COMM
+  TXN -[$rrs_flow]> HC : result(r, receipt)
+  HC -[$rrs_flow]> CM : 5. handle_result, or left_in_space_match
+end
+note over HC, CM : A row that issues a stored record again\ncharges under membrane::settling (classes Reissue and Restore)
+
+== Replay of the same operation ==
+HC -[$rrs_relation]> CM : no hold is refused: play_meter gives no meter in replay,\nand handle_result holds each recorded COMM (hold_replayed_comm)
+TXN -[$rrs_relation]> TXN : legacy replay prices the search of each row from\nthe log of play (walk notes), as it prices a host row
+
+legend bottom
+**Concept colors**
+|<$rrs_host>       | host code of ca-canary: reducer, ChargingRSpace, RSpace,\ncost manager and membrane meter (unchanged) |
+|<$rrs_agent>      | Reified code in rholang: the hook, the job plan, HostCharges |
+|<$rrs_substrate>  | Reified substrate in rspace++: the commit of a transaction |
+**Arrows**
+|<$rrs_flow>       | call or charge |
+|<$rrs_effect>     | effect on the store or the event log |
+|<$rrs_relation>   | read, return, or internal step |
+|<$rrs_fail>       | refused hold: rule R7 |
+endlegend
+@enduml

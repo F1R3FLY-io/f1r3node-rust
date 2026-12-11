@@ -1,0 +1,110 @@
+' 34 The process harnesses of P9: N2 and the replay of spaces across blocks.
+' Each child is a fresh process of the same test binary, and the parent
+' certifies its records in another process. So a result that depends on the
+' memory of one process fails its certification.
+'
+' Source of the harness figure of ../verification.md (section 34.9). The
+' figure restates the suite rholang/tests/reified_cross_process.rs, its
+' process support rholang/tests/support/process.rs, the blocks of
+' rholang/tests/support/blocks.rs and the certification by rigged replay of
+' rholang/tests/support/certify.rs (P9 design v2, section 6, amendments A14
+' and A16, decisions 93 and 111). It adds no new fact.
+'
+' Changed by decisions 93 and 111: on each racing runtime, a child plays, and
+' the parent certifies each record of the child from the empty root. Before,
+' the children n2-a and n2-b and two runs of the parent gave equal records,
+' and the parent played the three blocks again and compared the records.
+' Changed by decision 89: a record holds no host work, because DR-131 of the
+' base removed host work.
+' Changed by the base change to ca-canary (decision 156): each child plays on
+' the play host of ca-canary, and each certification is a rigged replay
+' against the event log of the record, with the replay data check and the
+' checkpoint. A record holds the roots, the outputs, the cost and the event
+' log. Before, the children played natively, a certification decoded the
+' evidence bytes, checked the journal and replayed natively, and a record
+' also held the evidence bytes.
+'
+' Reading order, from the top to the bottom:
+'   1. N2: on each racing runtime, the child n2-{workers} plays the deploy set
+'      of N2 over an in-memory store. The parent certifies each record of the
+'      child from the empty root, in its own process.
+'   2. The replay across blocks, on each racing runtime: the child propose
+'      plays three blocks over one LMDB store. The child validate opens the
+'      store in another process and certifies each deploy once from its
+'      pre-state, as a validator does. The parent certifies each record of
+'      propose from the empty root, in its own process.
+'
+' Colors come from concept-colors.iuml (aliases of the shared palette).
+' Render: ./render.sh 34-p9-process-harnesses.puml   Check: ./render.sh --check
+
+@startuml 34-p9-process-harnesses
+!include palette.iuml
+!include concept-colors.iuml
+$ca_base_skin()
+skinparam sequence {
+  ArrowColor $rrs_relation
+  LifeLineBorderColor $rrs_relation
+  ParticipantBorderColor $rrs_relation
+  ActorBorderColor $rrs_relation
+  GroupBorderColor $rrs_relation
+  DividerBorderColor $rrs_relation
+  DividerBackgroundColor $ca_note_grey
+}
+skinparam DatabaseBorderColor $rrs_relation
+skinparam CollectionsBorderColor $rrs_relation
+skinparam NoteBorderColor $rrs_relation
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+title The process harnesses of P9: N2 and the replay across blocks
+autonumber
+
+participant "Parent process\ntest function" as PARENT $rrs_host
+participant "Children\nn2-0, n2-2 and n2-8" as N2 $rrs_host
+participant "Child propose" as PROPOSE $rrs_host
+database "LMDB store\nrun directory" as STORE $rrs_storage
+collections "Deploy records\nrun directory" as RECORDS $rrs_storage
+participant "Child validate" as VALIDATE $rrs_host
+
+== N2: one deploy set on each racing runtime ==
+PARENT -[$rrs_flow]> N2 : start the test binary again (current_exe)\nwith a role variable, one child for each racing runtime
+N2 -[$rrs_flow]> N2 : play of the 62 deploys\nover an in-memory store
+N2 -[$rrs_effect]> RECORDS : one record for each deploy
+PARENT -[$rrs_relation]> RECORDS : read the records of the child
+PARENT -[$rrs_flow]> PARENT : certify each record from the empty root\nin the parent process
+PARENT -[$rrs_relation]-> PARENT : the post-state root of play\nand the cost of play
+
+== The replay across blocks, on each racing runtime ==
+PARENT -[$rrs_flow]> PROPOSE : start the child propose
+PROPOSE -[$rrs_flow]> STORE : open the store
+PROPOSE -[$rrs_flow]> PROPOSE : play of blocks 1, 2 and 3:\n30, 28 and 28 deploys
+PROPOSE -[$rrs_effect]> STORE : the post-state of each deploy
+PROPOSE -[$rrs_effect]> RECORDS : one record for each deploy
+PARENT -[$rrs_flow]> VALIDATE : start the child validate
+VALIDATE -[$rrs_relation]> RECORDS : read the records of propose
+VALIDATE -[$rrs_flow]> STORE : open the store at the pre-state\nroot of the first deploy
+loop each of the 86 deploys, once
+  VALIDATE -[$rrs_relation]> VALIDATE : rig the event log of the record
+  VALIDATE -[$rrs_flow]> STORE : rigged replay from the pre-state,\nthe replay data check, the checkpoint
+  VALIDATE -[$rrs_relation]-> VALIDATE : the post-state root of play\nand the cost of play
+end
+PARENT -[$rrs_relation]> RECORDS : read the records of propose
+PARENT -[$rrs_relation]-> PARENT : each deploy starts at the\npost-state root of the deploy before it
+PARENT -[$rrs_flow]> PARENT : certify each record of propose\nfrom the empty root, in the parent process
+PARENT -[$rrs_relation]-> PARENT : the post-state roots of play, and the deliveries\nof each family and of the agent
+
+note over PARENT, VALIDATE
+A record holds the pre-state and post-state roots, the outputs, the cost
+and the event log of play. A child prints no test output to the parent:
+the parent keeps the standard output of each child.
+end note
+
+legend bottom
+**Concept colors**
+|<$rrs_host>       | process of the test binary |
+|<$rrs_storage>    | stored state and the record files |
+**Arrows**
+|<$rrs_flow>       | start, play or replay |
+|<$rrs_effect>     | write to a store or to a record file |
+|<$rrs_relation>   | read, check or result |
+endlegend
+@enduml

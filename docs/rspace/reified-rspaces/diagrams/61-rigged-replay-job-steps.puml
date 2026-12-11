@@ -1,0 +1,154 @@
+' 61 The steps of a space job in play and in rigged replay.
+'
+' Source of Figure CA2.1 in ../design.md (section CA2.6). The figure restates
+' space_job and park_space_step (rholang/src/rust/interpreter/reified/
+' reducer_hooks.rs), prepare_collection_op, run_plan and hold_staging
+' (rholang/src/rust/interpreter/spaces/generic.rs), HostTxn::check_ready and
+' commit_staged (rspace++/src/rspace/space_store_handle.rs), and the order
+' state of rspace++/src/rspace/replay_rspace/space_replay.rs. It adds no new
+' fact.
+'
+' Reading order, from the top to the bottom:
+'   1. Steps 1 and 2 run in play and in replay: the issue charge of the first
+'      row, then the checks that read only the config and the input.
+'   2. Steps 3 and 4 run in rigged replay only. CHECK-READY keeps a dormant
+'      ticket, parks the job, or gives the first row p(J). A parked job holds
+'      no task. COMMIT-ROW of another job meets its last wait entry, and the
+'      waker runs after the stripes of that commit drop. The woken step runs
+'      the job again from step 1, which keeps its first charge, so the loop
+'      of the figure returns to CHECK-READY with no new charge.
+'   3. Steps 5 and 6 stage the transaction, its anchor first unless the first
+'      staged operation is the declared one (R0), and apply rules R6 and R7.
+'   4. Step 7 commits each operation in the order of a host operation.
+'   5. In rigged replay the end rule ends the record normally after a stored
+'      leading anchor, or it applies the cut rule.
+'
+' Colors come from concept-colors.iuml (aliases of the shared palette).
+' Render: ./render.sh 61-rigged-replay-job-steps.puml   Check: ./render.sh --check
+
+@startuml 61-rigged-replay-job-steps
+!include palette.iuml
+!include concept-colors.iuml
+$ca_base_skin()
+skinparam ArrowColor $rrs_relation
+skinparam ActivityBorderColor $rrs_relation
+skinparam ActivityDiamondBorderColor $rrs_relation
+skinparam ActivityDiamondBackgroundColor $ca_note_amber
+skinparam PartitionBorderColor $rrs_relation
+skinparam NoteBorderColor $rrs_relation
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+title The steps of a space job in play and in rigged replay
+
+start
+:space_job runs the operation of job J; <<$rrs_agent>>
+partition "Steps 1 and 2: play and replay" {
+  :step 1: declare O(J) when the plan has one,
+  then the nesting checks and the issue charge
+  of the first row (the anchor or O(J)); <<$rrs_meter>>
+  if (the charge fails?) then (yes)
+    :OutOfPhlogistonsError in both modes; <<$rrs_reject>>
+    stop
+  else (no)
+  endif
+  :step 2: the checks that read only
+  the config and the input; <<$rrs_agent>>
+}
+if (mode?) then (rigged replay)
+  partition "Steps 3 and 4: rigged replay only" {
+    repeat
+      :step 3: CHECK-READY after phase B.
+      LOCATE gives the first row p(J). A channel c
+      of the lock keys is missing when
+      <latex>\mathit{prefix}[c] < \mathrm{NEED}(c, p(J))</latex>; <<$rrs_substrate>>
+      if (a first row p(J) exists?) then (no)
+        :keep a dormant ticket:
+        it never wakes, and E4 reports it; <<$rrs_reserved>>
+        stop
+      else (yes)
+      endif
+      if (a channel is missing?) then (yes)
+        :PARK under the write lock:
+        drop each entry that prefix now meets; <<$rrs_substrate>>
+        if (an entry is left?) then (yes: Parked)
+          :the ticket keeps the waker, and the job
+          holds no task. COMMIT-ROW of another job
+          meets the last entry, and the waker runs
+          after the stripes of that commit drop; <<$rrs_reserved>>
+        else (no: Retry)
+          :the waker runs at once; <<$rrs_reserved>>
+        endif
+        :the waker spawns the step of J into the
+        deferred-dispatch scope, and the drain of
+        inj awaits it. The step runs J again from
+        step 1, which charges nothing more; <<$rrs_agent>>
+      else (no)
+      endif
+    repeat while (the job parked or retried?) is (yes: steps 1 and 2 again, no new charge) not (no: ready)
+    :step 4: the cursor base p(J), cursor Unread; <<$rrs_substrate>>
+  }
+else (play)
+endif
+partition "Steps 5 and 6: staging" {
+  :step 5: stage T. Rule R0: the anchor first, unless
+  the first staged operation is the declared O(J).
+  In replay each stage call takes its row (ROW),
+  and a row that does not fit ends the record; <<$rrs_agent>>
+  :step 6: hold_staging (rules R6 and R7).
+  A failed staging commits what it staged,
+  or its first row stored. A refused hold of
+  v6 play excludes the last fire of the program,
+  or the job stores its anchor alone; <<$rrs_agent>>
+}
+partition "Step 7: commit_staged, each operation i before the end k" {
+  while (a next operation i?) is (yes)
+    :7.1 the nesting checks and the issue charge
+    (operation 0 skips both: step 1 made them); <<$rrs_meter>>
+    :7.2 log the event. Replay: COMMIT-ROW of the
+    IO row, and the walk notes of the event; <<$rrs_substrate>>
+    :7.3 play only: the search charge,
+    when searches are not free; <<$rrs_meter>>
+    :7.4 the store or the COMM.
+    Replay: COMMIT-ROW of the COMM row; <<$rrs_storage>>
+    :7.5 the result charge; <<$rrs_meter>>
+  endwhile (no)
+}
+note right
+Each charge that fails stops the job with
+OutOfPhlogistonsError. Operations 0 to i - 1
+stay applied, as in a host program.
+end note
+if (rigged replay, and the record ended at operation k?) then (no)
+  :the receipts go to the finish of the plan.
+  The hold drops the stripes, then runs the wakers; <<$rrs_substrate>>
+  stop
+else (yes)
+  if (k = 1, and the leading anchor is stored and parked?) then (yes: normal end)
+    :the record ends normally (rules R6 and R7).
+    The hold drops the stripes, then runs the wakers; <<$rrs_substrate>>
+    stop
+  else (no: the cut rule)
+    :charge the issue of operation k; <<$rrs_meter>>
+    if (the record ended at the COMM row of k?) then (yes)
+      :COMMIT-IO-ROW: log the event of k, record its notes,
+      and COMMIT-ROW of its IO row. No store, no fire
+      and no result charge; <<$rrs_substrate>>
+    else (no)
+    endif
+    :keep a cut ticket and fail with RecordCut.
+    The job dispatches nothing, and E4 reports
+    the ticket after the drain; <<$rrs_reserved>>
+    stop
+  endif
+endif
+
+legend bottom
+**Concept colors**
+|<$rrs_agent>      | the hook of the job and the plan of its space |
+|<$rrs_meter>      | a charge through the functions of ca-canary |
+|<$rrs_substrate>  | the substrate and the order state of rigged replay |
+|<$rrs_storage>    | an effect on the hot store |
+|<$rrs_reserved>   | a ticket: parked, woken, dormant or cut |
+|<$rrs_reject>     | a failure that ends the job |
+endlegend
+@enduml

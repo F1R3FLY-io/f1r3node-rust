@@ -1,0 +1,118 @@
+' 62 A park and a wake in rigged replay.
+'
+' Source of Figure CA2.2 in ../design.md (section CA2.7). The figure restates
+' the order state of rspace++/src/rspace/replay_rspace/space_replay.rs
+' (BUILD, CHECK-READY, PARK and COMMIT-ROW), the hold of a commit and its
+' wakers (rspace++/src/rspace/space_store_handle.rs), space_job and
+' park_space_step (rholang/src/rust/interpreter/reified/reducer_hooks.rs),
+' the drain of inj (rholang/src/rust/interpreter/reduce.rs), and
+' check_replay_data with base edit E4 (rspace++/src/rspace/replay_rspace.rs).
+' It adds no new fact.
+'
+' The log is simplified: each job holds only its anchor and its counter take,
+' each with its COMM. C is the config channel C(sid), and S is the collection
+' counter S(sid,k).
+'
+' Reading order, from the top to the bottom:
+'   1. Play: job J1 commits the positions 0 to 3, and then job J2 commits the
+'      positions 4 to 7. Both jobs lock C and S, so their commits do not
+'      overlap.
+'   2. Casper rigs the log, and BUILD makes the order state.
+'   3. J2 runs first. CHECK-READY locates its first row at position 4 and
+'      finds C and S short of two used positions each. PARK keeps two wait
+'      entries and the waker, and J2 holds no task.
+'   4. J1 runs and commits. COMMIT-ROW of position 1 meets the entry of C,
+'      and COMMIT-ROW of position 3 meets the entry of S, the last one, so
+'      the waker moves to the hold of the commit.
+'   5. The hold drops the stripes and then runs the waker. The step of J2
+'      runs again with no new charge, passes CHECK-READY, and commits the
+'      positions 4 to 7.
+'   6. The drain finds no handle, and check_replay_data finds no unused COMM
+'      and no ticket.
+'
+' Colors come from concept-colors.iuml (aliases of the shared palette).
+' Render: ./render.sh 62-rigged-replay-park-wake.puml   Check: ./render.sh --check
+
+@startuml 62-rigged-replay-park-wake
+!include palette.iuml
+!include concept-colors.iuml
+$ca_base_skin()
+skinparam sequence {
+  ArrowColor $rrs_relation
+  LifeLineBorderColor $rrs_relation
+  ParticipantBorderColor $rrs_relation
+  ActorBorderColor $rrs_relation
+  GroupBorderColor $rrs_relation
+  DividerBorderColor $rrs_relation
+  DividerBackgroundColor $ca_note_grey
+}
+skinparam CollectionsBorderColor $rrs_relation
+skinparam NoteBorderColor $rrs_relation
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+title A park and a wake in rigged replay
+autonumber
+
+participant "Casper\nreplay" as CASPER $rrs_host
+participant "Drain of inj\n(deferred-dispatch scope)" as DRAIN $rrs_host
+participant "Job J1" as J1 $rrs_agent
+participant "Job J2" as J2 $rrs_agent
+participant "SpaceTxn\n(commit_staged)" as TXN $rrs_substrate
+participant "OrderState\n(behind a RwLock)" as ORDER $rrs_substrate
+collections "Rigged log and\nreplay_data" as LOG $rrs_host
+
+== Play on the proposer ==
+J1 -[$rrs_effect]> LOG : position 0: the anchor consume of J1 on C, position 1: its COMM\nposition 2: the counter take of J1 on S, position 3: its COMM
+J2 -[$rrs_effect]> LOG : position 4: the anchor consume of J2 on C, position 5: its COMM\nposition 6: the counter take of J2 on S, position 7: its COMM
+note right of LOG
+Both jobs lock C and S, so their
+commits do not overlap (lemma L1).
+end note
+
+== Rigged replay on a validator ==
+CASPER -[$rrs_flow]> LOG : rig(log)
+LOG -[$rrs_flow]> ORDER : BUILD (base edit E3): the run of each\nevent hash and the positions of each channel
+CASPER -[$rrs_flow]> DRAIN : evaluate the deploy term
+DRAIN -[$rrs_flow]> J2 : J2 runs first
+J2 -[$rrs_relation]> J2 : step 1: charge the issue of its first row
+J2 -[$rrs_flow]> ORDER : CHECK-READY after phase B (read lock)
+ORDER -[$rrs_relation]-> J2 : LOCATE gives 4, and both prefixes are 0:\n<latex>\mathrm{NEED}(C, 4) = \mathrm{NEED}(S, 4) = 2</latex>, so NotReady
+J2 -[$rrs_flow]> ORDER : PARK (write lock): wait entries (C, 2) and (S, 2)
+ORDER -[$rrs_relation]-> J2 : Parked: the ticket keeps the waker
+note over J2 : J2 drops its stripes and holds no task
+DRAIN -[$rrs_flow]> J1 : J1 runs
+J1 -[$rrs_relation]> J1 : step 1: charge the issue of its first row
+J1 -[$rrs_flow]> ORDER : CHECK-READY: LOCATE gives 0, and no channel is missing
+J1 -[$rrs_flow]> TXN : stage the anchor and the counter take\non their rows, then commit
+TXN -[$rrs_effect]> ORDER : COMMIT-ROW 0, the first row of J1
+TXN -[$rrs_effect]> ORDER : COMMIT-ROW 1: <latex>\mathit{prefix}[C] = 2</latex> meets (C, 2)
+TXN -[$rrs_effect]> ORDER : COMMIT-ROW 2, then COMMIT-ROW 3:\n<latex>\mathit{prefix}[S] = 2</latex> meets (S, 2)
+ORDER -[$rrs_relation]-> TXN : the last entry of J2 is met, so its waker\nmoves to the hold of the commit
+TXN -[$rrs_flow]> DRAIN : the hold drops the stripes, then the waker\nspawns the step of J2 and pushes its handle
+DRAIN -[$rrs_flow]> J2 : the drain awaits the step: J2 runs again
+J2 -[$rrs_relation]> J2 : step 1 keeps its first charge: no new charge
+J2 -[$rrs_flow]> ORDER : CHECK-READY: LOCATE gives 4, and no channel is missing
+J2 -[$rrs_flow]> TXN : stage on the rows 4 to 7, then commit
+TXN -[$rrs_effect]> ORDER : COMMIT-ROW 4 forgets the woken ticket,\nthen COMMIT-ROW 5, 6 and 7
+TXN -[$rrs_effect]> LOG : each fire removes the bindings of its COMM
+DRAIN -[$rrs_relation]-> CASPER : no handle is left
+CASPER -[$rrs_flow]> LOG : check_replay_data (base edit E4)
+LOG -[$rrs_relation]-> CASPER : replay_data is empty, and leftover() is empty: Ok
+note right of CASPER
+A ticket that is left at this point is
+reported as UnusedCommEvent. Casper
+accepts that report only for a failed
+deploy.
+end note
+
+legend bottom
+**Concept colors**
+|<$rrs_host>       | Casper, the drain of inj, the rigged log and the replay data |
+|<$rrs_agent>      | a space job |
+|<$rrs_substrate>  | the space transaction and the order state of rigged replay |
+**Arrows**
+|<$rrs_flow>       | call |
+|<$rrs_effect>     | write of the log or of the order state |
+|<$rrs_relation>   | read, return, or internal step |
+endlegend
+@enduml

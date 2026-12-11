@@ -1,0 +1,208 @@
+' 06 Commit of a space transaction: SpaceTxn::commit as an activity.
+'
+' Source of Figure S5.2 in ../design.md (section S5.2). The figure restates
+' HostTxn::commit, commit_staged and commit_operation in
+' rspace++/src/rspace/space_store_handle.rs, and the apply_op of
+' PlayBackend (rspace/space_play.rs) and of ReplayBackend
+' (replay_rspace/space_replay.rs). It adds no new fact.
+'
+' Changed by the base change to ca-canary (decisions 156 and 157): each
+' operation charges as its host operation (the issue before its events, the
+' search work in play, the result after its effects), and rigged replay checks
+' the recorded row of each operation and applies the end rule. Before, each
+' operation made the observer calls of the host operation, an unpaired replay
+' fire failed with ReplayDivergence after those calls, and in native replay
+' (decision 47) each operation took the ticket of its journal row.
+'
+' Reading order:
+'   1. The commit refuses a closed transaction, takes what begin holds, and
+'      clears the counter delta.
+'   2. Checks before any operation: the hot store must be the one of begin.
+'      In rigged replay, the end of the record bounds the committed operations,
+'      and they commit only after CHECK-READY. The first operation must be the
+'      own operation of the job, and a parent order must be fresh.
+'   3. Each committed operation i: read-only checks, in rigged replay the
+'      check of its slot, the issue charge, the log of its event, the search
+'      charge of play or the IO row of rigged replay, the store, the park or
+'      the fire, the result charge, and the event correlation.
+'   4. After the loop, a record that ended other than normally charges the
+'      issue of its last operation, keeps a cut ticket, and fails with
+'      RecordCut.
+'   5. Every error after the take step releases the locks, then the
+'      registration, and then runs the wakers. An error of operation i leaves
+'      operations 0 to i - 1 applied (prefix atomicity).
+'
+' Colors come from concept-colors.iuml (aliases of the shared palette).
+' Render: ./render.sh 06-space-txn-commit.puml   Check: ./render.sh --check
+
+@startuml 06-space-txn-commit
+!include palette.iuml
+!include concept-colors.iuml
+$ca_base_skin()
+skinparam ArrowColor $rrs_relation
+skinparam ActivityBorderColor $rrs_relation
+skinparam ActivityDiamondBorderColor $rrs_relation
+skinparam ActivityDiamondBackgroundColor $ca_note_amber
+skinparam PartitionBorderColor $rrs_relation
+skinparam NoteBorderColor $rrs_relation
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+title Commit of a space transaction: SpaceTxn::commit
+
+start
+:commit() on an open HostTxn; <<$rrs_substrate>>
+if (the transaction is open?) then (yes)
+else (no)
+  :fail with **Finished**
+  no effect; <<$rrs_reject>>
+  stop
+endif
+:take the locks and the registration
+mark the transaction finished
+clear the counter delta <latex>\delta</latex>; <<$rrs_substrate>>
+if (the captured hot store is the current one?) then (yes)
+else (no)
+  :fail with **StoreSwapped**
+  no effect; <<$rrs_reject>>
+  :release the locks, then the registration; <<$rrs_substrate>>
+  stop
+endif
+if (rigged replay or reporting?) then (yes)
+  :end: the first operation without a slot, or the number
+  of staged operations when a stage call ended the record
+  committed: the operations before end; <<$rrs_substrate>>
+  if (an operation commits before CHECK-READY?) then (yes)
+    :fail with **InvalidOperation**
+    no effect; <<$rrs_reject>>
+    :release the locks, then the registration; <<$rrs_substrate>>
+    stop
+  else (no)
+  endif
+else (no: play)
+  :end: none
+  committed: every staged operation; <<$rrs_substrate>>
+endif
+if (a footprint key, and the first operation is not
+the leading anchor or the declared own operation (R0)?) then (yes)
+  :fail with **InvalidOperation**
+  no effect; <<$rrs_reject>>
+  :release the locks, then the registration; <<$rrs_substrate>>
+  stop
+else (no)
+endif
+if (an operation order is current?) then (yes: parent)
+  if (parent path already committed in this evaluation scope?) then (no)
+    :record the parent path (FR-5'); <<$rrs_substrate>>
+  else (yes)
+    :fail with **ParentOrderReused**
+    no effect; <<$rrs_reject>>
+    :release the locks, then the registration; <<$rrs_substrate>>
+    stop
+  endif
+else (no)
+  :commit untracked, with no sub-orders; <<$rrs_substrate>>
+endif
+while (next committed operation i, in staging order?) is (yes)
+  ' Changed by decision 90 (DR-132): no production caller installs an order scope. The text before:
+  '   partition "Operation i under <latex>\mathit{parent} \mathbin{+\!\!+} [(i, 2)]</latex>" {
+  partition "Operation i (under <latex>\mathit{parent} \mathbin{+\!\!+} [(i, 2)]</latex> only in a test scope)" {
+    :read-only checks of the changed entries (FR-7'):
+    joins of the produce channel unchanged,
+    room in the host counter of a non-persistent produce,
+    <latex>\mathrm{live\_comm} = \mathrm{staged\ COMM}</latex>,
+    removed entries at their staged positions; <<$rrs_substrate>>
+    if (a check fails?) then (yes)
+      :fail with **Inconsistent** or **CounterOverflow**
+      operations 0 to i - 1 stay applied; <<$rrs_reject>>
+      stop
+    else (no)
+    endif
+    if (rigged replay or reporting?) then (yes)
+      if (the staged outcome is the outcome of the slot, the COMM
+      is the COMM of its row, and the positions of the row are unused?) then (yes)
+      else (no)
+        :fail with **ReplayDivergence** or **Inconsistent**
+        no effect, operations 0 to i - 1 stay applied; <<$rrs_reject>>
+        stop
+      endif
+    else (no: play)
+    endif
+    :charge the issue of operation i:
+    check_nesting, then the issue charge (decision 157); <<$rrs_host>>
+    :log_produce or log_consume
+    (a non-persistent produce steps its counter); <<$rrs_host>>
+    if (play?) then (yes)
+      :charge the search work of operation i
+      (search_charge::charge); <<$rrs_host>>
+    else (no: rigged replay, reporting)
+      :note the event for the walk
+      COMMIT-ROW of its IO position; <<$rrs_host>>
+    endif
+    switch (outcome of operation i)
+    case (Store)
+      :store_data:
+      put_datum at the head of the list; <<$rrs_storage>>
+    case (Park)
+      :store_waiting_continuation:
+      put_continuation, then put_join for each channel; <<$rrs_storage>>
+    case (Fire)
+      :log_comm with the staged COMM; <<$rrs_host>>
+      :remove a non-persistent continuation (produce side)
+      remove the stored non-persistent records,
+      also for a peek fire (decision 45)
+      remove the fired joins
+      the incoming datum is never stored (FR-10); <<$rrs_storage>>
+      :rigged replay and reporting: remove_bindings_for(COMM)
+      and COMMIT-ROW of its COMM position; <<$rrs_host>>
+    endswitch
+    :charge the result of operation i: handle_result,
+    or left_in_space_match under LeftInSpace; <<$rrs_host>>
+    :correlate the staged effects with the events of operation i; <<$rrs_substrate>>
+    if (an effect lacks its event?) then (yes)
+      :fail with **EventCoverage**, a defect
+      operations 0 to i stay applied; <<$rrs_reject>>
+      stop
+    else (no)
+    endif
+    :receipt i: Stored, Parked, or Fired; <<$rrs_substrate>>
+  }
+endwhile (no more)
+if (end is none, or the record ended normally
+after a stored leading anchor that parked?) then (yes)
+  :release the locks, then the registration,
+  then run the wakers of the committed rows; <<$rrs_substrate>>
+  :return the receipts in staging order; <<$rrs_substrate>>
+  stop
+else (no: the record ended)
+  :charge the issue of the operation at which the record ended
+  at a COMM row, also commit its IO row, with no store and no fire; <<$rrs_host>>
+  :the job keeps a cut ticket (the cut rule)
+  fail with **RecordCut**; check_replay_data
+  reports the ticket as UnusedCommEvent; <<$rrs_reject>>
+  :release the locks, then the registration,
+  then run the wakers; <<$rrs_substrate>>
+  stop
+endif
+
+note right
+**Host errors** (OutOfPhlogistons or
+NestingLimitExceeded) can reject operation i
+at its issue charge, its search charge, or its result
+charge. A failed issue charge leaves no event of
+operation i. A charge that fails after the log keeps
+the event in the log, as in the host.
+Operations 0 to i - 1 stay applied.
+Play and rigged replay make the same charges, so the
+same charge fails in both modes, after the same prefix.
+After every error, the commit releases the locks,
+then the registration, and then runs the wakers.
+end note
+
+legend bottom
+**Concept colors**
+|<$rrs_substrate>  | substrate of P1: checks and bookkeeping |
+|<$rrs_host>       | host step of ca-canary: charges, events, rows and bindings |
+|<$rrs_storage>    | effect on the hot store |
+|<$rrs_reject>     | failure: the commit stops |
+endlegend
+@enduml

@@ -1,0 +1,71 @@
+' 66 The two forms of one list of the staged view (decision 163).
+'
+' Source of Figure CA7.1 in ../design.md (section CA7.3). The figure restates
+' DataEntry, touch_data, load_data, put_datum and remove_records of TxnView
+' in rspace++/src/rspace/space_store_handle.rs, and the base read
+' get_data_arc of rspace++/src/rspace/hot_store.rs. The continuation list of
+' a join group has the same two forms (ContinuationEntry, touch_continuations,
+' load_continuations, put_continuation and remove_continuation). It adds no
+' new fact.
+'
+' Reading order:
+'   1. A channel has no entry until an operation of the transaction names it.
+'   2. A store on the channel adds an unread entry. Each store on an unread
+'      entry appends its record to the overlay a and reads no record of the
+'      store.
+'   3. The first operation that searches the list reads the shared records s
+'      of the store once and makes the read entry rev(a) ++ s.
+'   4. A read entry takes each later store at its head, and a fire removes
+'      the records at their claimed positions, as the hot store does.
+'   5. In both forms, the list that the operations of the transaction see is
+'      the abstraction alpha of the entry.
+'
+' Colors come from concept-colors.iuml (aliases of the shared palette).
+' Render: ./render.sh 66-staged-view-overlay.puml   Check: ./render.sh --check
+
+@startuml 66-staged-view-overlay
+!include palette.iuml
+!include concept-colors.iuml
+$ca_base_skin()
+skinparam ArrowColor $rrs_relation
+skinparam StateBorderColor $rrs_relation
+skinparam NoteBorderColor $rrs_relation
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+title The two forms of one list of the staged view (figure CA7.1)
+
+state "No entry" as NONE $rrs_reserved : the transaction has not\nnamed the channel
+state "Unread" as UNREAD $rrs_substrate : <latex>\mathrm{Unread}(a)</latex>\nthe records that the transaction stored,\nin staging order, and no record of the store\n<latex>\alpha = \mathrm{rev}(a) \mathbin{+\!\!+} s</latex>\n----\na store: put_datum(d)\n<latex>a \leftarrow a \mathbin{+\!\!+} [d]</latex>\nno read of the store
+state "Read" as READ $rrs_substrate : <latex>\mathrm{Read}(\ell)</latex>\nthe list of the host with the effects\nof the transaction applied\n<latex>\alpha = \ell</latex>\n----\na store: put_datum(d)\n<latex>\ell \leftarrow [d] \mathbin{+\!\!+} \ell</latex>\na fire: remove_records\nat the claimed positions
+state "Shared records of the store" as STORE $rrs_host : <latex>s = \mathtt{get\_data\_arc}(c)</latex>\none pointer for each record,\nno copy of a record
+
+[*] --> NONE
+NONE --> UNREAD : a store: touch_data\n<latex>a \leftarrow [\,]</latex>
+NONE --> READ : the first search: load_data\n<latex>\ell \leftarrow s</latex>
+UNREAD --> READ : the first search: load_data\n<latex>\ell \leftarrow \mathrm{rev}(a) \mathbin{+\!\!+} s</latex>
+STORE -[$rrs_flow,dashed]-> READ : read once,\nshared
+
+note left of UNREAD
+A first search whose read
+of the store fails leaves
+the entry as it was, and
+the operation fails with
+the error of the read.
+end note
+
+note bottom of READ
+Every search of the transaction reads <latex>\alpha</latex>:
+the scans of a discipline, the candidates of a fire,
+the claimed positions and the canonical orders.
+A fire copies only the records that it binds.
+The continuation list of a join group has the same
+two forms: a park appends to the overlay of its group.
+end note
+
+legend bottom
+**Concept colors**
+|<$rrs_reserved>   | no entry |
+|<$rrs_substrate>  | an entry of the staged view |
+|<$rrs_host>       | the hot store of the host, which does not change |
+endlegend
+@enduml

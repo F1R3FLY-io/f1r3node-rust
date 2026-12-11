@@ -1,0 +1,100 @@
+' 65 The base change to ca-canary: the layered port of the net change set
+' (decision 153), and the parser branch of decision 154.
+'
+' Source of Figure CA1.1 in ../design.md, section CA1. The figure restates
+' decision 153 (the refs, the net change set and the six classes of the
+' manifest) and decision 154 (the parser branch). It adds no new fact.
+'
+' Reading order, from the left to the right:
+'   1. The old base: the Reified work branched from 702496775 on
+'      feature/cost-accounted-rho, and its head 96e0edbd7 stays on origin.
+'   2. The net change set 702496775..96e0edbd7, and the manifest that gives
+'      each file one class.
+'   3. Each class goes to the new branch in its own way, or stays on the old
+'      branch (class E).
+'   4. The new branch starts at origin/ca-canary 4ae48140c, and it pins the
+'      parser commit 9b98463, which ports the Reified syntax onto 00708d18.
+'
+' Colors come from palette.iuml and concept-colors.iuml (aliases only).
+' Render: ./render.sh 65-base-change-port.puml   Check: ./render.sh --check
+
+@startuml 65-base-change-port
+!include palette.iuml
+!include concept-colors.iuml
+$ca_base_skin()
+skinparam ArrowColor $rrs_relation
+skinparam RectangleBorderColor $rrs_relation
+skinparam PackageBorderColor $rrs_relation
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+left to right direction
+title The base change: a layered port of the net change set
+
+package "feature/cost-accounted-rho (the old base)" as OLD_BASE $ca_note_grey {
+  rectangle "702496775\nthe old merge base\n529 commits that ca-canary does not have" as MERGE_BASE $rrs_reserved
+}
+
+package "feature/reified-rspaces (on origin, unchanged)" as OLD_BRANCH $ca_pkg_green {
+  rectangle "96e0edbd7\n113 Reified commits\nand 3 merges of the old base" as OLD_HEAD $rrs_substrate
+}
+
+rectangle "Net change set 702496775..96e0edbd7\n905 files: 780 new files\nand 125 edited base files" as NET $ca_note_amber
+
+rectangle "Manifest\none class for each file" as MANIFEST $ca_note_amber
+
+rectangle "A. Carry\n385 files" as CLASS_A $ca_pool
+rectangle "B. Carry and edit\n249 files" as CLASS_B $ca_delta
+rectangle "C. Merge\n80 files" as CLASS_C $ca_capability
+rectangle "D. Re-home\n16 files move, 29 edits drop" as CLASS_D $ca_control
+rectangle "E. Do not move\n145 files" as CLASS_E $rrs_reserved
+rectangle "F. Restore\n1 file: space_replay.rs" as CLASS_F $ca_supply
+
+package "ca-canary" as CANARY $ca_pkg_indigo {
+  rectangle "4ae48140c\norigin/ca-canary" as CANARY_HEAD $rrs_host
+}
+
+package "ca/feature-reified-rspaces (the new branch)" as NEW_BRANCH $ca_pkg_green {
+  rectangle "Layered commits\neach commit builds\nconsent for each commit" as LAYERS $rrs_substrate
+}
+
+package "rholang-rs" as PARSER {
+  rectangle "00708d18\nthe parser pin of ca-canary" as PARSER_BASE $rrs_host
+  rectangle "9b98463\nfeature/reified-rspaces-ca-canary" as PARSER_PORT $rrs_syntax
+}
+
+MERGE_BASE --> OLD_HEAD : Reified work\non the old base
+OLD_HEAD --> NET : diff against\n702496775
+NET --> MANIFEST
+MANIFEST --> CLASS_A
+MANIFEST --> CLASS_B
+MANIFEST --> CLASS_C
+MANIFEST --> CLASS_D
+MANIFEST --> CLASS_E
+MANIFEST --> CLASS_F
+CANARY_HEAD --> LAYERS : branch point
+CLASS_A --> LAYERS : copy from 96e0edbd7
+CLASS_B --> LAYERS : copy, then revise\nfor ca-canary
+CLASS_C --> LAYERS : three-way merge:\nthe text of ca-canary\nplus the Reified hooks
+CLASS_D --> LAYERS : the rule moves to\nits site on ca-canary
+CLASS_F --> LAYERS : restore from 6bf10a721\nand add the order rule
+CLASS_E ..> OLD_HEAD : stays on the old branch\nwith its reason
+PARSER_BASE --> PARSER_PORT : port of the\nReified syntax 6548aec
+PARSER_PORT --> LAYERS : pin in Cargo.toml
+
+legend right
+**Fills**
+|<$ca_pool>        | Class A: a new file that names no module of the old base |
+|<$ca_delta>       | Class B: a new file that uses or describes the old base |
+|<$ca_capability>  | Class C: a base file that both branches edit |
+|<$ca_control>     | Class D: an edit of a file that only the old base has |
+|<$rrs_reserved>   | Class E: a file that only serves the old base |
+|<$ca_supply>      | Class F: retired code that ca-canary needs |
+|<$rrs_host>       | code of ca-canary and its parser pin |
+|<$rrs_substrate>  | Reified RSpaces work |
+|<$rrs_syntax>     | the parser branch with the Reified syntax |
+|<$ca_note_amber>  | the net change set and its manifest |
+**Arrows**
+|<$rrs_relation>   | solid: the change moves along the arrow |
+|<$rrs_relation>   | dashed: the file stays where the arrow points |
+endlegend
+@enduml

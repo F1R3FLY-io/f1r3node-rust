@@ -1,0 +1,201 @@
+' 64 The edited base files of the base change to ca-canary, grouped by crate
+' and colored by edit kind (base edit register, ruling B8, decision 157).
+'
+' Source of Figure CA5.1 in ../design.md, section CA5. Each box of a crate is
+' one file of `git diff 4ae48140c` on the branch ca/feature-reified-rspaces,
+' or a group of files with the same kind and the same register ids. The
+' tables of section CA5 give the hunks, the reasons and the argument for an
+' ordinary deploy. The blue boxes are new Reified modules, not
+' base files: each names the register ids of the base edits that it needs.
+' The marks G2 and G3 name the edits with a ruling of the user or more
+' evidence (CA5.8). Decision 162 dropped E25, the edit of the mark G1. The
+' figure adds no new fact.
+'
+' Reading order, from the top to the bottom:
+'   1. The top row: one package for each of rspace++ (the substrate), models
+'      (the data model), node, rho-pure-eval, the workspace files, and the
+'      base tests and documents. The column at the right holds
+'      the new Reified modules.
+'   2. The bottom row: the four parts of the rholang crate, from storage and
+'      accounting through the reducer and the matcher to the compiler.
+'   3. The legend: a file with edits of two kinds takes the color of the kind
+'      that comes first in the legend.
+'
+' Colors come from palette.iuml and concept-colors.iuml (aliases only).
+' Render: ./render.sh 64-base-edit-map.puml   Check: ./render.sh --check
+
+@startuml 64-base-edit-map
+!include palette.iuml
+!include concept-colors.iuml
+$ca_base_skin()
+skinparam componentStyle rectangle
+skinparam ComponentBorderColor $rrs_relation
+skinparam PackageBorderColor $rrs_relation
+skinparam PackageBackgroundColor $ca_pkg_indigo
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+skinparam nodesep 12
+skinparam ranksep 18
+title The edited base files, grouped by crate and colored by edit kind
+
+package "rspace++" as P_RSPACE {
+  component "rspace/replay_rspace.rs\nE1, E2, E3, E4" as R_REPLAY $ca_pool
+  component "rspace/reporting_rspace.rs\nE5" as R_REPORT $ca_control
+  component "rspace/rspace.rs\nE6" as R_RSPACE $ca_note_grey
+  component "rspace/mod.rs\nE14" as R_MOD $ca_note_grey
+}
+
+package "models" as P_MODELS {
+  component "RhoTypes.proto, build.rs,\nlib.rs, par_serde.rs\nE13" as D_MODEL $ca_surface
+  component "score_tree.rs and\nthe five sort matchers\nE13" as D_SORTERS $ca_surface
+  component "utils.rs, implicits.rs\nE16, E18, E19" as D_LITERALS $ca_delta
+  component "par_to_sexpr.rs\nE19, test module only" as D_SEXPR $ca_note_green
+  component "rust/mod.rs, sorter/mod.rs\nE14" as D_MOD $ca_note_grey
+}
+
+package "node" as P_NODE {
+  component "api/web_api.rs\nE16, E23" as N_WEB $ca_delta
+  component "runtime/setup.rs\nE22" as N_SETUP $ca_note_red
+}
+
+package "rho-pure-eval" as P_PURE {
+  component "src/eval.rs\nE16, E24" as P_EVAL $ca_delta
+}
+
+package "workspace" as P_WORKSPACE {
+  component "Cargo.toml, Cargo.lock,\nfuzz/Cargo.lock\nE14, G3" as W_CARGO $ca_note_grey
+}
+
+package "base tests and documents" as P_TESTS {
+  component "12 test files and\n2 test support modules" as T_TESTS $ca_note_amber
+  component "10 documents" as T_DOCS $ca_note_amber
+}
+
+package "new Reified modules (not base files)" as P_NEW {
+  component "replay_rspace/space_replay.rs\nneeds E1 to E4" as X_REPLAY $ca_supply
+  component "rspace/space_play.rs\nneeds E6" as X_PLAY $ca_supply
+  component "reified/charges.rs\nneeds E7, E8" as X_CHARGES $ca_supply
+  component "reified/reducer_hooks.rs\nneeds E9, E20, E21" as X_HOOKS $ca_supply
+  component "reified/runtime.rs\nneeds E10" as X_RUNTIME $ca_supply
+  component "reified/system_processes.rs\nneeds E11, G2" as X_SYSPROC $ca_supply
+}
+
+package "rholang" as P_RHOLANG {
+  package "storage and accounting" as P_STORAGE {
+    component "storage/charging_rspace.rs\nE7" as S_CHARGING $ca_control
+    component "rev_stack/seal.rs\nE8" as S_SEAL $ca_control
+    component "accounting/delta_sigma.rs\nE12" as S_DELTA $ca_delta
+    component "rev_stack/kind.rs, process.rs,\nregion.rs, garbage.rs\nE16" as S_SHAPES $ca_delta
+    component "storage/storage_printer.rs\nE19" as S_PRINTER $ca_note_green
+  }
+  package "reducer and runtime" as P_REDUCER {
+    component "reduce.rs\nE9, E10, E14, E16, E18, E20" as S_REDUCE $ca_process
+    component "util/mod.rs\nE9" as S_UTIL $ca_process
+    component "rho_runtime.rs\nE10, G2" as S_RUNTIME $ca_process
+    component "dispatch.rs\nE20" as S_DISPATCH $ca_process
+    component "contract_call.rs\nE21" as S_CONTRACT $ca_process
+    component "system_processes.rs\nE11" as S_SYSPROC $ca_gate
+    component "pretty_printer.rs\nE16, E18" as S_PRETTY $ca_delta
+    component "typechecker/mod.rs\nE13" as S_TYPECHECK $ca_surface
+    component "substitute.rs\nE18" as S_SUBST $ca_capability
+    component "registry_bootstrap.rs\nE19" as S_REGISTRY $ca_note_green
+    component "interpreter/mod.rs,\nrholang/Cargo.toml\nE14" as S_MOD $ca_note_grey
+  }
+  package "matcher" as P_MATCHER {
+    component "match.rs\nE8, E16" as M_MATCH $ca_control
+    component "spatial_matcher.rs,\nhas_locally_free.rs,\nmatch_pars.rs\nE18" as M_TERMS $ca_capability
+    component "sub_pars.rs\nE18" as M_SUB $ca_capability
+    component "exports.rs\nE14" as M_EXPORTS $ca_note_grey
+  }
+  package "compiler" as P_COMPILER {
+    component "cost_accounting/recognize.rs\nE16" as C_RECOGNIZE $ca_delta
+    component "normalize.rs,\ncost_accounting/pattern_guard.rs\nE17" as C_NORMALIZE $ca_surface
+    component "p_input, p_new, p_send,\np_send_sync normalizers\nE17" as C_PROCESSES $ca_surface
+    component "receive_binds_sort_matcher.rs\nE17" as C_BINDS $ca_surface
+    component "p_contr, p_let normalizers\nE19" as C_LITERALS $ca_note_green
+    component "p_if, p_match, p_var_ref\nnormalizers\nE19, test modules only" as C_TESTLIT $ca_note_green
+    component "normalizer/processes/mod.rs\nE14" as C_MOD $ca_note_grey
+  }
+}
+
+R_REPLAY -[hidden]down- R_REPORT
+R_REPORT -[hidden]down- R_RSPACE
+R_RSPACE -[hidden]down- R_MOD
+
+D_MODEL -[hidden]down- D_SORTERS
+D_SORTERS -[hidden]down- D_LITERALS
+D_LITERALS -[hidden]down- D_SEXPR
+D_SEXPR -[hidden]down- D_MOD
+
+N_WEB -[hidden]down- N_SETUP
+
+T_TESTS -[hidden]down- T_DOCS
+
+X_REPLAY -[hidden]down- X_PLAY
+X_PLAY -[hidden]down- X_CHARGES
+X_CHARGES -[hidden]down- X_HOOKS
+X_HOOKS -[hidden]down- X_RUNTIME
+X_RUNTIME -[hidden]down- X_SYSPROC
+
+R_REPLAY -[hidden]right- D_MODEL
+D_MODEL -[hidden]right- N_WEB
+N_WEB -[hidden]right- P_EVAL
+P_EVAL -[hidden]right- W_CARGO
+W_CARGO -[hidden]right- T_TESTS
+T_TESTS -[hidden]right- X_REPLAY
+
+S_CHARGING -[hidden]down- S_SEAL
+S_SEAL -[hidden]down- S_DELTA
+S_DELTA -[hidden]down- S_SHAPES
+S_SHAPES -[hidden]down- S_PRINTER
+
+S_REDUCE -[hidden]down- S_UTIL
+S_UTIL -[hidden]down- S_RUNTIME
+S_RUNTIME -[hidden]down- S_DISPATCH
+S_DISPATCH -[hidden]down- S_CONTRACT
+S_CONTRACT -[hidden]down- S_SYSPROC
+S_SYSPROC -[hidden]down- S_PRETTY
+S_PRETTY -[hidden]down- S_TYPECHECK
+S_TYPECHECK -[hidden]down- S_SUBST
+S_SUBST -[hidden]down- S_REGISTRY
+S_REGISTRY -[hidden]down- S_MOD
+
+M_MATCH -[hidden]down- M_TERMS
+M_TERMS -[hidden]down- M_SUB
+M_SUB -[hidden]down- M_EXPORTS
+
+C_RECOGNIZE -[hidden]down- C_NORMALIZE
+C_NORMALIZE -[hidden]down- C_PROCESSES
+C_PROCESSES -[hidden]down- C_BINDS
+C_BINDS -[hidden]down- C_LITERALS
+C_LITERALS -[hidden]down- C_TESTLIT
+C_TESTLIT -[hidden]down- C_MOD
+
+S_CHARGING -[hidden]right- S_REDUCE
+S_REDUCE -[hidden]right- M_MATCH
+M_MATCH -[hidden]right- C_RECOGNIZE
+
+R_MOD -[hidden]down- S_CHARGING
+D_MOD -[hidden]down- S_REDUCE
+N_SETUP -[hidden]down- M_MATCH
+W_CARGO -[hidden]down- C_RECOGNIZE
+
+legend bottom
+**Edit kinds, in the order of precedence**
+|<$ca_process>     | hook or wiring (E9, E10, E20, E21) |
+|<$ca_gate>        | registration of recorded processes (E11) |
+|<$ca_pool>        | field or call of the replay order state (E2, E3, E4) |
+|<$ca_control>     | visibility only (E5, E7, E8) |
+|<$ca_delta>       | soundness arm of an estimate or a shape predicate (E12, E16) |
+|<$ca_surface>     | data model or syntax (E13, E17) |
+|<$ca_capability>  | term arm of a function that walks, rebuilds or combines terms (E18, E23, E24) |
+|<$ca_note_green>  | struct literal that names the new fields (E19) |
+|<$ca_note_red>    | node service (E22) |
+|<$ca_note_grey>   | declaration: a module line, a re-export, a manifest or a lock (E1, E6, E14) |
+**Other boxes**
+|<$ca_note_amber>  | base tests and documents, in their own tables of CA5 |
+|<$ca_supply>      | new Reified module, not a base file, with the base edits that it needs |
+**Marks**
+| G2, G3 | the edit has a ruling of the user or more evidence (CA5.8) |
+endlegend
+@enduml

@@ -1,0 +1,101 @@
+' ============================================================================
+' 31 Recorded embeddings: rho:vectordb:embed in play and in replay.
+'
+' Source of Figure N16.3 in ../design.md (section N16). The figure restates
+' embed, embed_reply, embed_texts, failure_reply and produce_recorded of
+' rholang/src/rust/interpreter/reified/system_processes.rs, the quota of
+' rholang/src/rust/interpreter/reified/vectordb_services.rs, and
+' non_deterministic_ops of rholang/src/rust/interpreter/system_processes.rs
+' (decisions 52, 57, 104, 105, 113 and 116). It adds no new fact.
+'
+' Changed by the base change to ca-canary (decision 157): embed is a
+' non-deterministic process, as the base process gpt4 is. Play computes the
+' reply, a failure reply included, and the dispatcher records it on the
+' produce event of the reply. Replay produces the recorded output on ret and
+' makes no check. Before, play kept a success through native_played_reply,
+' and replay checked the record through native_replayed_reply.
+'
+' Changed by the base change to ca-canary (decision 161): rule A21 aborts a
+' persistent send to embed at the send, before any service call. Before, the
+' send failed at its fire under rule P2 of DR-114.
+'
+' Changed by decisions 104, 105 and 116: a failure replies a base code of
+' DR-114, play records a success through native_played_reply, and replay
+' delivers the record through native_replayed_reply. Before, a failure
+' replied a Reified code, and the dispatcher recorded the reply of a process
+' of non_deterministic_ops().
+'
+' Reading order:
+'   1. Play on the proposer: the process checks the shape and the quota of
+'      the texts, asks the embedder of the node, and replies.
+'   2. The dispatcher records the whole reply on the produce event of the
+'      reply, a failure reply included (non_deterministic_ops).
+'   3. The program sends a record with embedding=, so the vector is
+'      consensus state from then on.
+'   4. Replay on another node produces the recorded output and asks no
+'      embedder, so the two nodes compute the same state.
+'
+' Colors come from concept-colors.iuml (aliases of the shared palette).
+' Render: ./render.sh 31-recorded-embeddings.puml   Check: ./render.sh --check
+
+@startuml 31-recorded-embeddings
+!include palette.iuml
+!include concept-colors.iuml
+$ca_base_skin()
+skinparam sequence {
+  ArrowColor $rrs_relation
+  LifeLineBorderColor $rrs_relation
+  ParticipantBorderColor $rrs_relation
+  ActorBorderColor $rrs_relation
+  GroupBorderColor $rrs_relation
+  DividerBorderColor $rrs_relation
+  DividerBackgroundColor $ca_note_grey
+}
+skinparam NoteBorderColor $rrs_relation
+skinparam LegendBorderColor $rrs_relation
+skinparam LegendBackgroundColor $ca_note_grey
+title Recorded embeddings: rho:vectordb:embed (decisions 57, 104, 105 and 116)
+autonumber
+
+participant "Program\n(a deploy)" as PROG $rrs_host
+participant "rho:vectordb:embed\n[0xE0, 0x24]" as EMBED $rrs_system
+participant "Embedder of the node\n(all-MiniLM-L6-v2, 384)" as MODEL $rrs_service
+participant "Event log\n(the produce event of the reply)" as LOG $rrs_substrate
+participant "VectorDB space\n(consensus state)" as SPACE $rrs_storage
+
+== Play on the proposer ==
+PROG -> EMBED : embed!(ret, "a text")  or  embed!(ret, [text...])
+EMBED -> EMBED : check the shape: one text, or a list of texts\ncheck the quota: at most 64 texts and 64 KiB\n(else [false, "EXT_BAD_ARG", "vectordb_embed: invalid argument"])
+EMBED -> MODEL : embed(texts)
+MODEL --> EMBED : one finite vector of f32 values for each text\n(else [false, "EXT_FAILED", "vectordb_embed: external service failed"])
+EMBED -> LOG : produce the reply on ret\n[true, vector, model], or [true, [vector...], model]
+note right of LOG
+  The dispatcher records the whole reply,
+  a failure reply [false, code, message]
+  included, as for the base process gpt4.
+  A persistent send embed!!(...) aborts
+  at the send (rule A21, PersistentOpCall).
+end note
+LOG --> PROG : the reply
+PROG -> SPACE : docs!(text; embedding=vector)
+SPACE -> SPACE : OFFER-VDB the record with its embedding:\nit fires a waiter, or the space stores it\n(consensus state from now on)
+
+== Replay on another node ==
+PROG -> EMBED : the same call, in replay
+EMBED -> LOG : produce the recorded output on ret\n(no check, as for gpt4)
+note over MODEL
+  Replay asks no embedder. Two nodes with
+  other models compute the same state.
+end note
+LOG --> PROG : the recorded reply
+PROG -> SPACE : the same send, with the same embedding
+
+legend bottom
+**Concept colors**
+|<$rrs_host>       | the program of the deploy |
+|<$rrs_system>     | the system process |
+|<$rrs_service>    | the node service outside consensus |
+|<$rrs_substrate>  | the event log of the deploy |
+|<$rrs_storage>    | the records of the space |
+endlegend
+@enduml

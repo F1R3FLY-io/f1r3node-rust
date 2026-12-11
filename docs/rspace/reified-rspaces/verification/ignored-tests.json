@@ -1,0 +1,1285 @@
+{
+  "version": 1,
+  "rule": "Decision 13: the workspace regression gate skips the tests with the attribute #[ignore] by exact name and records their reasons.",
+  "source": "The attribute #[ignore] in the Rust files of the crates of the release test loop, on the branch ca/feature-reified-rspaces. The base is 4ae48140c.",
+  "tests": 106,
+  "skipped_runs": 110,
+  "rows": [
+    {
+      "crate": "shared",
+      "file": "shared/src/rust/store/lmdb_key_value_store.rs",
+      "line": 882,
+      "test": "concurrent_point_reads_scale_with_readers",
+      "binaries": [
+        "shared"
+      ],
+      "origin": "base",
+      "reason_source": "comment",
+      "reason": "Run manually: cargo test -p shared --release concurrent_point_reads -- --ignored --nocapture  Point reads per second from 1, 16 and 64 concurrent tasks on a runtime with a worker per core. Throughput should grow with the readers; a read path that serializes callers caps it near the single-reader rate."
+    },
+    {
+      "crate": "block-storage",
+      "file": "block-storage/tests/dag_memory_bound_test.rs",
+      "line": 259,
+      "test": "an_unbounded_window_grows_with_every_inserted_block",
+      "binaries": [
+        "block-storage::dag_memory_bound_test"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "baseline: an unbounded window keeps every block resident"
+    },
+    {
+      "crate": "rspace_plus_plus",
+      "file": "rspace++/src/rspace/merger/channel_change.rs",
+      "line": 135,
+      "test": "finding_a_max_union_combine_is_non_associative",
+      "binaries": [
+        "rspace_plus_plus"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "Finding A: pins the shipped max-union combine's NON-associativity (disclosed, not a fix)"
+    },
+    {
+      "crate": "rspace_plus_plus",
+      "file": "rspace++/tests/concurrent_rspace_test.rs",
+      "line": 70,
+      "test": "hot_store_concurrent_branches_scale_linearly",
+      "binaries": [
+        "rspace_plus_plus::concurrent_rspace_test",
+        "rspace_plus_plus::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "timing-sensitive: run in isolation, not as part of the full suite"
+    },
+    {
+      "crate": "rspace_plus_plus",
+      "file": "rspace++/tests/concurrent_rspace_test.rs",
+      "line": 132,
+      "test": "event_log_insert_complexity_is_not_quadratic",
+      "binaries": [
+        "rspace_plus_plus::concurrent_rspace_test",
+        "rspace_plus_plus::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "timing-sensitive: run in isolation, not as part of the full suite"
+    },
+    {
+      "crate": "rspace_plus_plus",
+      "file": "rspace++/tests/concurrent_rspace_test.rs",
+      "line": 263,
+      "test": "small_workload_does_not_slow_down_with_more_worker_threads",
+      "binaries": [
+        "rspace_plus_plus::concurrent_rspace_test",
+        "rspace_plus_plus::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "timing-sensitive: run in isolation, not as part of the full suite"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/src/rust/interpreter/io/nss.rs",
+      "line": 326,
+      "test": "resolve_uid_smoke_root_is_uid_0",
+      "binaries": [
+        "rholang"
+      ],
+      "origin": "base",
+      "reason_source": "context",
+      "reason": "The comment block of the system-dependent smoke tests (rholang/src/rust/interpreter/io/nss.rs:318-322) covers this test: run it by hand with `cargo test -- --ignored`, because it needs a `root` account with uid 0."
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/src/rust/interpreter/io/nss.rs",
+      "line": 333,
+      "test": "uid_to_name_smoke_uid_0_is_root",
+      "binaries": [
+        "rholang"
+      ],
+      "origin": "base",
+      "reason_source": "context",
+      "reason": "The comment block of the system-dependent smoke tests (rholang/src/rust/interpreter/io/nss.rs:318-322) covers this test: run it by hand with `cargo test -- --ignored`, because it needs a `root` account with uid 0."
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/src/rust/interpreter/io/verify.rs",
+      "line": 716,
+      "test": "emit_cons3_pins_for_regeneration",
+      "binaries": [
+        "rholang"
+      ],
+      "origin": "base",
+      "reason_source": "comment",
+      "reason": "One-shot regeneration helper for the 11 golden `stable_hash` pins.  `#[ignore]`d so it doesn't run in the default test pass — invoke explicitly on a per-branch anchor roll:  cargo test -p rholang --lib -- \\ interpreter::io::verify::tests::emit_cons3_pins_for_regeneration \\ --ignored --nocapture  The output is 11 `PIN <name>: [u8; 32]` lines suitable for pasting into the `EXPECTED_*` constants above.  Removes the need to iterate through `--nocapture` failure output when the pins need refresh (which happens on every merge back to a differently-configured branch)."
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/elaboration_spec.rs",
+      "line": 239,
+      "test": "measure_the_cost_of_elaboration",
+      "binaries": [
+        "rholang::elaboration_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "measures the cost that elaboration adds"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/fs_wal_spec.rs",
+      "line": 250,
+      "test": "wal_is_byte_identical_on_leader_and_follower",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: follower WAL stays empty — leader/follower replay harness gap (same cluster as fileio_replay_spec); un-ignore when the on-replay journal-write path for Consensus caps is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/fs_wal_spec.rs",
+      "line": 966,
+      "test": "multi_deploy_wal_is_byte_identical_on_leader_and_follower",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: follower WAL stays empty — leader/follower replay harness gap (same cluster as fileio_replay_spec); un-ignore when the on-replay journal-write path lands"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/fs_wal_spec.rs",
+      "line": 1143,
+      "test": "multi_deploy_wal_survives_mid_sequence_revert",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: follower WAL diverges — leader/follower replay harness gap"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/fs_wal_spec.rs",
+      "line": 1426,
+      "test": "wal_position_stays_in_sync_on_leader_and_follower",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: follower WAL stays empty — leader/follower replay harness gap"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/reified_replay_timed.rs",
+      "line": 68,
+      "test": "replay_reverse_queue_offers_time_grows_linearly",
+      "binaries": [
+        "rholang::reified_replay_timed"
+      ],
+      "origin": "campaign",
+      "reason_source": "attribute",
+      "reason": "timed: run with --release on an idle core (R.10 of the replay design)"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/replay_memory_profile_spec.rs",
+      "line": 24,
+      "test": "profile_debruijn_interpreter_replay_memory_usage",
+      "binaries": [
+        "rholang::mod",
+        "rholang::replay_memory_profile_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "manual memory profiling; run with --ignored --nocapture"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 711,
+      "test": "consensus_fs_truncate_reexecute_matches_leader_on_identical_state",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 850,
+      "test": "consensus_fs_truncate_reexecute_detects_divergence",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 1006,
+      "test": "consensus_fs_truncate_quota_exceeded_preserves_wal_symmetry",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 1114,
+      "test": "consensus_fs_truncate_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 1227,
+      "test": "consensus_fs_write_reexecute_writes_to_follower_file",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 1343,
+      "test": "consensus_fs_write_reexecute_detects_divergence",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 1459,
+      "test": "consensus_fs_write_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 1566,
+      "test": "consensus_fs_write_at_reexecute_writes_to_follower_file_at_offset",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 1701,
+      "test": "consensus_fs_write_at_reexecute_detects_divergence",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 1802,
+      "test": "consensus_fs_write_at_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 1904,
+      "test": "consensus_fs_chmod_reexecute_changes_follower_file_mode",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 2106,
+      "test": "consensus_fs_chmod_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 2197,
+      "test": "consensus_fs_remove_file_reexecute_removes_follower_file",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 2374,
+      "test": "consensus_fs_remove_file_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 2458,
+      "test": "consensus_fs_rename_reexecute_renames_follower_file",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 2640,
+      "test": "consensus_fs_rename_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 2724,
+      "test": "consensus_fs_copy_file_reexecute_copies_to_follower_file",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 2913,
+      "test": "consensus_fs_copy_file_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 2997,
+      "test": "consensus_fs_remove_dir_non_recursive_reexecute_removes_follower_dir",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 3085,
+      "test": "consensus_fs_remove_dir_non_recursive_reexecute_detects_divergence",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 3171,
+      "test": "consensus_fs_remove_dir_non_recursive_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 3257,
+      "test": "consensus_fs_remove_dir_recursive_reexecute_removes_follower_tree",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 3348,
+      "test": "consensus_fs_remove_dir_recursive_reexecute_detects_divergence",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 3556,
+      "test": "chmod_wal_is_byte_identical_on_leader_and_follower",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 3895,
+      "test": "h_29_3_slice_1_wal_byte_identity_across_all_five_ops",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 3987,
+      "test": "remove_dir_non_recursive_on_consensus_appends_wal_entry",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 4030,
+      "test": "remove_dir_recursive_on_consensus_emits_granular_manifest",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 4072,
+      "test": "remove_dir_recursive_on_oracular_does_not_journal",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/mutation.rs",
+      "line": 4154,
+      "test": "recursive_remove_dir_wal_is_byte_identical_on_leader_and_follower",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 147,
+      "test": "m5_fs_stat_consensus_journals_stat_entry",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 195,
+      "test": "m5_fs_stat_consensus_failure_journals_failure_entry",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 242,
+      "test": "m5_state_read_wal_is_byte_identical_on_leader_and_follower",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 352,
+      "test": "consensus_fs_stat_reexecute_matches_leader_on_identical_state",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 469,
+      "test": "consensus_fs_stat_reexecute_detects_divergence",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 611,
+      "test": "consensus_fs_exists_reexecute_matches_leader_on_identical_state",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 705,
+      "test": "consensus_fs_exists_reexecute_detects_divergence",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 817,
+      "test": "consensus_fs_exists_symmetric_absent_finalizes_to_success",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 962,
+      "test": "oracular_fs_exists_reexecute_taut_matches_leader",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 1038,
+      "test": "consensus_fs_stat_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 1106,
+      "test": "consensus_fs_size_reexecute_matches_leader_on_identical_state",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 1209,
+      "test": "consensus_fs_size_reexecute_detects_divergence",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 1332,
+      "test": "consensus_fs_size_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 1401,
+      "test": "consensus_fs_read_at_reexecute_matches_leader_on_identical_state",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 1510,
+      "test": "consensus_fs_read_at_reexecute_detects_divergence",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 1630,
+      "test": "consensus_fs_read_at_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 1699,
+      "test": "consensus_fs_read_reexecute_matches_leader_on_identical_state",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 1811,
+      "test": "consensus_fs_read_shadow_position_parity_across_multi_reads",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 1926,
+      "test": "consensus_fs_read_n_zero_preserves_wal_byte_identity",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 2023,
+      "test": "consensus_fs_read_reexecute_detects_divergence",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 2130,
+      "test": "consensus_fs_read_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 2194,
+      "test": "consensus_fs_entries_reexecute_matches_leader_on_identical_state",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 2401,
+      "test": "consensus_fs_entries_symmetric_syscall_error_finalizes_to_failure",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 2474,
+      "test": "consensus_fs_entries_reexecute_handles_empty_directory",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 2654,
+      "test": "oracular_fs_entries_reflects_recursive_removal",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 2812,
+      "test": "consensus_fs_seek_reexecute_moves_follower_os_fd_position",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 3064,
+      "test": "read_on_consensus_cap_appends_read_wal_entry",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 3119,
+      "test": "read_at_on_consensus_cap_appends_read_at_entry",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 3207,
+      "test": "read_wal_is_byte_identical_on_leader_and_follower",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 3293,
+      "test": "read_returning_zero_bytes_still_appends_wal_entry",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "rholang",
+      "file": "rholang/tests/tests/fs_wal/observation.rs",
+      "line": 3386,
+      "test": "consensus_fs_entries_reflects_recursive_removal",
+      "binaries": [
+        "rholang::fs_wal_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: leader/follower replay harness gap — Phase-2 Consensus re-execute diverges from leader (WAL entry mismatch or outcome Failure{code=13}); un-ignore when the Consensus-cap on-replay journal-write path is wired"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/src/rust/util/proto_util.rs",
+      "line": 2303,
+      "test": "hash_block_timing",
+      "binaries": [
+        "casper"
+      ],
+      "origin": "base",
+      "reason_source": "context",
+      "reason": "A timing guard of hash_block and hash_block_with_leaves. The comment at casper/src/rust/util/proto_util.rs:2262-2267 says that it runs only when it is called by name, and that it prints wall-clock timings."
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/batch2/clique_oracle_test.rs",
+      "line": 673,
+      "test": "clique_oracle_growth_feedback_loop_stale_justification_chain",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "diagnostic: run manually for fast clique-oracle growth feedback"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/batch2/floor_cap_deadlock_spec.rs",
+      "line": 184,
+      "test": "past_the_floor_cap_a_proposal_is_held_or_mints_a_witness_every_node_accepts",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "builds 2 x 257 blocks: 16 minutes, 29 under coverage instrumentation"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/batch2/floor_of_view_test.rs",
+      "line": 345,
+      "test": "floor_of_view_growth_feedback_loop_stale_justification_chain",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "diagnostic: run manually for floor-of-view growth feedback"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/batch2/loss_priority_spec.rs",
+      "line": 295,
+      "test": "repeatedly_rejected_deploy_gains_priority_and_lands",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "issue #294 expected RED base-bias sentinel: a fixed contender-owner proposer keeps the retry structurally stale. Start C1 only if soak evidence shows residual expiry."
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/batch2/map_cell_convergence_spec.rs",
+      "line": 523,
+      "test": "finalized_floor_400_block_soak",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "multi-minute 400+-block soak; run explicitly with --ignored"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/batch2/rholang_build_test.rs",
+      "line": 87,
+      "test": "our_build_system_should_execute_the_genesis_block",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "heavy: 1,000-vault genesis-scale smoke test (~minute+); run explicitly with --ignored"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/block_creator_memory_profile_spec.rs",
+      "line": 133,
+      "test": "profile_block_creator_create_memory_usage",
+      "binaries": [
+        "casper::block_creator_memory_profile_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "manual memory profiling; run with --ignored --nocapture"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/block_creator_memory_profile_spec.rs",
+      "line": 392,
+      "test": "profile_block_creator_phase_split_memory_usage",
+      "binaries": [
+        "casper::block_creator_memory_profile_spec"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "manual memory profiling; run with --ignored --nocapture"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/equivocation_scaling_bench.rs",
+      "line": 179,
+      "test": "equivocation_handling_cost_by_stored_equivocations",
+      "binaries": [
+        "casper::equivocation_scaling_bench"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "Release measurement; run explicitly with --ignored --nocapture"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/genesis/contracts/fileio_examples_spec.rs",
+      "line": 500,
+      "test": "fileio_lockrange_wait_true_admit_after_release",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "triage: test does not reach assertion (has_finished=false) — likely blocked on the deterministic_reduction::park_external_during wiring (G-01 harness, not yet ported)"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/merge_fold_bench.rs",
+      "line": 194,
+      "test": "measure_merge_fold_and_chain_clone",
+      "binaries": [
+        "casper::merge_fold_bench"
+      ],
+      "origin": "base",
+      "reason_source": "context",
+      "reason": "A measurement, not a check of behavior. The module comment at casper/tests/merge_fold_bench.rs:1-12 gives its command with --include-ignored."
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/merging/conflict_detection_perf_spec.rs",
+      "line": 546,
+      "test": "event_indexed_load_shape_disjoint",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "perf benchmark — run explicitly with --ignored"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/merging/conflict_detection_perf_spec.rs",
+      "line": 711,
+      "test": "event_indexed_load_shape_overlapping",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "perf benchmark — run explicitly with --ignored"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/merging/conflict_detection_perf_spec.rs",
+      "line": 897,
+      "test": "event_indexed_load_shape_depends",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "perf benchmark — run explicitly with --ignored"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/util/rholang/cost_accounting_perf_spec.rs",
+      "line": 153,
+      "test": "measure_precharge_and_refund_cost",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "comment",
+      "reason": "Run manually: cargo test -p casper --release --test mod cost_accounting_perf -- --nocapture --include-ignored"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/util/rholang/cost_accounting_perf_spec.rs",
+      "line": 583,
+      "test": "measure_replay_per_deploy_cost",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "comment",
+      "reason": "Run manually: cargo test -p casper --release --test mod cost_accounting_perf -- --nocapture --include-ignored  Mirrors the per-deploy validator wallclock measured in production via the `block.replay.deploy.{rig,precharge,evaluate,refund,check_replay_data}.time` histograms scraped by integration test_load. Records the same windows by driving the public ReplayRuntimeOps surface directly."
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/util/rholang/cost_accounting_perf_spec.rs",
+      "line": 851,
+      "test": "measure_block_replay_cost",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "comment",
+      "reason": "Run manually: cargo test -p casper --release --test mod cost_accounting_perf -- --nocapture --include-ignored  Multi-deploy block-replay benchmark — reproduces production high-phase load shape: NUM_BLOCKS sequential blocks each containing DEPLOYS_PER_BLOCK user deploys (`@N!(N)` like test_load.py), all replayed through a single ReplayRuntimeOps so per-channel rspace state accumulates between deploys the same way it does on a real validator. Per-deploy phase timings are averaged across all NUM_BLOCKS × DEPLOYS_PER_BLOCK runs."
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/util/rholang/state_growth_ab_test.rs",
+      "line": 215,
+      "test": "state_growth_ab_transfers",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "context",
+      "reason": "An A/B measurement of the growth of the hot store for each vault transfer (issue #923). The comment at casper/tests/util/rholang/state_growth_ab_test.rs:15-19 says that the test is ignored by default and runs by hand."
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/v6/close_bound_spec.rs",
+      "line": 319,
+      "test": "measure_the_close_per_bond",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "measures the recorded close cost for B6"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/v6/close_bound_spec.rs",
+      "line": 328,
+      "test": "measure_the_close_per_released_withdrawer",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "measures the recorded close cost for B6"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/v6/conservation_spec.rs",
+      "line": 359,
+      "test": "audit_time_by_index_size",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "measurement: the audit's cost by index size"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/v6/exit_spec.rs",
+      "line": 159,
+      "test": "write_cross_host_fixture",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "writes the cross-host replay fixture"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/v6/exit_spec.rs",
+      "line": 257,
+      "test": "phase_timings_by_block_size",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "measurement: run with --ignored on a multi-core host"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/v6/exit_spec.rs",
+      "line": 385,
+      "test": "one_envelope_profile",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "measurement: where one envelope's run time goes"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/v6/exit_spec.rs",
+      "line": 436,
+      "test": "compute_charge_corpus",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "measurement: the compute charge of representative terms"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/v6/exit_spec.rs",
+      "line": 479,
+      "test": "cli_end_to_end_keys",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "prints the keys and addresses of the CLI end-to-end run"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/v6/exit_spec.rs",
+      "line": 663,
+      "test": "scaling_by_worker_count",
+      "binaries": [
+        "casper::mod"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "scaling run: V6_SCALING_WORKERS, V6_SCALING_ENVELOPES"
+    },
+    {
+      "crate": "casper",
+      "file": "casper/tests/weight_bench.rs",
+      "line": 60,
+      "test": "consensus_weight_benchmark",
+      "binaries": [
+        "casper::weight_bench"
+      ],
+      "origin": "base",
+      "reason_source": "attribute",
+      "reason": "Release measurement; run explicitly with --ignored --nocapture"
+    },
+    {
+      "crate": "node",
+      "file": "node/tests/soak_observer.rs",
+      "line": 613,
+      "test": "foreign_peer_process",
+      "binaries": [
+        "node::soak_observer"
+      ],
+      "origin": "base",
+      "reason_source": "context",
+      "reason": "The child process of the test a_different_process_cannot_receive_the_handshake of the same file, which runs it with `--exact foreign_peer_process --ignored` and sets SOAK_OBSERVER_TEST_SOCKET (node/tests/soak_observer.rs:581-600)."
+    }
+  ]
+}

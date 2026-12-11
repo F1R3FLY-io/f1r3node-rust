@@ -1,0 +1,74 @@
+' 22 Allocation job: the names of a new in an Array or a Vector space.
+'
+' Source of Figure N11.6 in ../design.md (section N11.6). The figure restates
+' eval_new_space, plan_allocation, new_in_spaces, run_allocation and
+' finish_new of rholang/src/rust/interpreter/reified/reducer_hooks.rs, the
+' family agent of spaces/families.rs and the allocator of
+' spaces/allocator.rs (P5d, F11, P4 design B.7). It adds no new fact.
+'
+' Changed by the base change to ca-canary (decisions 156 and 157): each job
+' carries the stored seal of the new, a job under a firing charges its first
+' row first and runs as a deferred operation (decision D28), a withheld
+' allocation stops the new (rule R7), and a job that is not ready in rigged
+' replay parks the rest of the new on its ticket. Before, the jobs took the
+' cost authority of a call (call_authority, rule AL-8).
+'
+' Reading order:
+'   1. eval_new draws the names of the new as HEAD does, and eval_new_space
+'      classifies the annotations.
+'   2. plan_allocation groups the plain binders by space, checks that each
+'      space is live, and keeps the stored seal of the new.
+'   3. Under a firing, the first row of each job charges now, and the jobs
+'      run as one deferred operation of the firing.
+'   4. One job runs for each distinct space, in group order. The job takes
+'      A(sid) = n, plans the indices, and puts the next value.
+'   5. Each binder gets the index name N(sid || u64_be(i)), and the body runs.
+'      A withheld allocation or a cut record stops the new, and a job that is
+'      not ready parks the rest of the new on its ticket.
+'
+' Colors come from concept-colors.iuml (aliases of the shared palette).
+' Render: ./render.sh 22-allocation-job.puml   Check: ./render.sh --check
+
+@startuml 22-allocation-job
+!include palette.iuml
+!include concept-colors.iuml
+$ca_base_skin()
+skinparam sequence {
+  ArrowColor $rrs_relation
+  LifeLineBorderColor $rrs_relation
+  ParticipantBorderColor $rrs_relation
+  GroupBorderColor $rrs_relation
+}
+skinparam NoteBorderColor $rrs_relation
+title Allocation job of a new inside use s (P5d)
+
+participant "Reducer\n(eval_new)" as RED $rrs_host
+participant "Reducer hooks" as HOOK $rrs_agent
+participant "Family agent" as FAM $rrs_agent
+participant "Allocator\n(AllocCx)" as ALC $rrs_agent
+participant "SpaceTxn\ncommit" as TXN $rrs_substrate
+
+RED -[$rrs_flow]> RED : eval_new draws the names of the new\nas HEAD does, and charges new_bindings_cost
+RED -[$rrs_flow]> HOOK : eval_new_space(new, env, bound, rand)
+HOOK -[$rrs_relation]> HOOK : plan_allocation: group the plain binders\nby space, check each space is live,\nkeep the stored seal of the new (C1.3)
+opt under a firing (decision D28)
+  HOOK -[$rrs_flow]> FAM : charge the first row of each job now
+  HOOK -[$rrs_relation]> HOOK : defer the jobs and the body\nas one operation of the firing
+end
+loop each distinct space of the plain binders, in group order
+  HOOK -[$rrs_flow]> FAM : allocate(AllocOp(s, count, rand, stored seal))
+  FAM -[$rrs_relation]> FAM : read the config once, find the family
+  FAM -[$rrs_flow]> ALC : plan(n, count)
+  alt OutOfNames
+    ALC -[$rrs_fail]> HOOK : abort, nothing staged
+  else indices
+    ALC -[$rrs_effect]> TXN : take A(sid) = n, put A(sid) = next
+    TXN -[$rrs_effect]> HOOK : the indices
+  else the meter withheld the allocation, or the record ended
+    FAM -[$rrs_relation]> HOOK : Withheld or Cut: the new stops,\nand its body does not run (rule R7)
+  else rigged replay: the job is not ready
+    FAM -[$rrs_relation]> HOOK : NotReady: the rest of the new\nparks on the ticket of the job
+  end
+end
+HOOK -[$rrs_effect]> RED : each binder gets <latex>N(\mathit{sid} \Vert \mathrm{u64\_be}(i))</latex>,\nand the body runs
+@enduml

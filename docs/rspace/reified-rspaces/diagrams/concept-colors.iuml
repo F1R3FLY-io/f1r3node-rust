@@ -1,0 +1,89 @@
+' ============================================================================
+' Reified RSpaces: concept colors for the campaign diagrams
+' ----------------------------------------------------------------------------
+' One concept has one color in every campaign diagram. Every value below is
+' an alias of a variable in the shared house palette, so this file holds no
+' hexadecimal color code. Change a color in the shared palette, never here.
+'
+' Include order in every diagram of this directory:
+'     !include palette.iuml
+'     !include concept-colors.iuml
+'
+' render.sh renders only *.puml files, so it never renders this include.
+' ============================================================================
+
+' The namespace tag byte 0xE0.
+!$rrs_tag = $ca_control
+
+' Durable storage KINDs D, C, I, A and S: records in the history trie.
+!$rrs_storage = $ca_supply
+
+' Default-space objects H, X and B, and the internal operations that they
+' forward to (HANDLE_OP, MATCHER_OP and SINK_OP).
+!$rrs_object = $ca_process
+
+' Names: KIND N and the AGENT_TAG marker for agent-minted names.
+!$rrs_name = $ca_capability
+
+' Lowercase ephemeral KINDs: hot store only, swept at the end of the deploy.
+!$rrs_ephemeral = $ca_delta
+
+' Factory ids [0xE0, 0x00] to [0xE0, 0x1F].
+!$rrs_factory = $ca_pool
+
+' System ids [0xE0, 0x21] to [0xE0, 0x25].
+!$rrs_system = $ca_gate
+
+' The node services outside consensus: the embedder, the ChromaDB mirror,
+' its writer and its reconciler. Their state is local to one node and never
+' enters a state root.
+!$rrs_service = $ca_note_red
+
+' Syntax markers [0xE0, 0xD0] to [0xE0, 0xD4].
+!$rrs_syntax = $ca_surface
+
+' Reserved or held ids: KINDs M and T, and [0xE0, 0x20].
+!$rrs_reserved = $ca_note_grey
+
+' The storage substrate of phase P1: SpaceStoreHandle, SpaceTxn, TxnCore,
+' the staged view and the mode backends (new code in rspace++).
+!$rrs_substrate = $ca_note_green
+
+' Baseline host code that the substrate calls and never changes: RSpace,
+' ReplayRSpace, ReportingRspace, the hot store API, the accounting
+' observer, the lock stripes, the event log, the replay table and the
+' reducer.
+!$rrs_host = $ca_note_indigo
+
+' Space agents: the operations behind HANDLE_OP. They implement the
+' internal operations, so they share the color of the default-space objects.
+!$rrs_agent = $rrs_object
+
+' A rejection: an error that fails an operation or a transaction closed.
+!$rrs_reject = $ca_rejectfill
+
+' Arrows: a classification step, and a neutral relation.
+!$rrs_flow = $ca_instantiate
+!$rrs_relation = $ca_neutral
+
+' Arrows: a committed effect, and a failure path.
+!$rrs_effect = $ca_credit
+!$rrs_fail = $ca_debit
+
+' The checker of a theory (P7 step 4): compiled-in code of the build that
+' decides values, as a system process is, so it shares the system color.
+!$rrs_checker = $rrs_system
+
+' TensorLogic (the P12 design in ../tensor-logic/): the TL engine decodes,
+' normalizes, checks and evaluates TL terms. It is compiled-in code that
+' decides values, as the checker of a theory is, so it shares its color.
+!$rrs_tl_engine = $rrs_checker
+
+' TensorLogic terms: the FLT terms, the GSLT and its grammar, and the
+' reflected terms. They are syntax, so they share the syntax color.
+!$rrs_tl_term = $rrs_syntax
+
+' F1r3lang and the host-work meter: code of other owners that the TL design
+' calls and never changes, so they share the host color.
+!$rrs_f1r3lang = $rrs_host
+!$rrs_meter = $rrs_host
