@@ -30,12 +30,29 @@
 //!    them, and the next replay panicked. The RSpace empty root is
 //!    appended to the caller set so it survives any pass where no block
 //!    references it.
-//! 2. **Atomic prune.** Hand the root list to
-//!    `HistoryRepository::prune_history_atomic`. That API unions the
-//!    caller set with its pinned-roots snapshot, holds the sweep's
-//!    exclusive lock against runtime writers for the full pass, builds
-//!    the mark set, iterates the trie-node env, and deletes unmarked
-//!    keys.
+//! 2. **Open the pass.** `HistoryRepository::begin_prune_pass` bumps the
+//!    `PruneGuard` generation (ageing out pins past the retention window),
+//!    briefly takes the sweep's exclusive side to quiesce in-flight
+//!    writers, and returns a `PrunePass` holding the post-eviction pin
+//!    snapshot. Issue #1319: before this step existed, the cold-GC
+//!    retention advance ran against the pre-eviction snapshot and the
+//!    history sweep ran against a different, post-eviction snapshot in
+//!    the same pass — a root whose pin expired this pass escaped
+//!    retirement AND had its trie swept, stranding its leaves at a
+//!    non-zero refcount so the cold sweep deleted nothing.
+//! 3. **Cold-GC retention advance.**
+//!    `HistoryRepository::cold_gc_advance_retention` consumes the
+//!    `PrunePass` so the retiring decision sees the same pin view as
+//!    the sweep. Each retiring root is walked with `leaves_from_roots`
+//!    (its trie nodes are still present — the sweep has not run yet) and
+//!    the refcount of every reachable leaf is decremented.
+//! 4. **Atomic prune.** `HistoryRepository::prune_history_atomic_in_pass`
+//!    reuses the same `PrunePass`, unions the caller set with the pin
+//!    snapshot, takes the sweep's exclusive lock in short bursts, builds
+//!    the mark set, iterates the trie-node env, and deletes unmarked keys.
+//! 5. **Cold-store sweep.** `HistoryRepository::cold_gc_sweep` deletes
+//!    cold entries whose refcount reached zero — the leaves phase 3 just
+//!    decremented and whose trie references phase 4 just removed.
 //!
 //! ## Scope
 //!
@@ -335,6 +352,20 @@ pub fn prune_history_once(
     let export_gc = runtime.state_export_leases.begin_prune(state_floor);
     runtime.state_export_leases.retain_roots(&mut roots);
 
+    // Phase 1.4: open the GC pass and capture the pin view that drives it.
+    //
+    // Issue #1319: pre-fix, `prune_history_atomic` bumped the PruneGuard
+    // generation (ageing out expired pins) BETWEEN `cold_gc_advance_retention`
+    // and the history sweep. A root whose pin was about to expire therefore
+    // (a) stayed pinned during the cold-GC advance (did not retire) and
+    // (b) lost its pin when the sweep ran, so the sweep swept its trie.
+    // The next pass retired the root but found no leaves to decrement.
+    // Opening the pass once up front and threading the same `PrunePass`
+    // through the advance and the sweep makes both see the same
+    // post-eviction pin set — the root retires THIS pass and its trie is
+    // still readable when `on_expire` walks it.
+    let prune_pass = runtime.history_repo.begin_prune_pass();
+
     // Phase 1.5: cold-store GC retention advance (issue #1181).
     //
     // The repository's `ColdGc` diffs the new retention set against
@@ -348,7 +379,10 @@ pub fn prune_history_once(
     // Default-wired `NoopColdGc` returns an empty Vec and performs no
     // side effects, so this is a cheap call on repositories that have
     // not opted into cold-store bookkeeping.
-    let retired = match runtime.history_repo.cold_gc_advance_retention(&roots) {
+    let retired = match runtime
+        .history_repo
+        .cold_gc_advance_retention(&roots, &prune_pass)
+    {
         Ok(retired) => retired,
         Err(e) => {
             // A cold-GC bookkeeping failure must not block history
@@ -367,15 +401,16 @@ pub fn prune_history_once(
 
     // Phase 2: atomic prune inside the rspace++ layer.
     //
-    // `prune_history_atomic` holds the rspace-level sweep lock for the
-    // whole pass (so no runtime writer can slip through the
+    // `prune_history_atomic_in_pass` reuses `prune_pass`'s pin snapshot
+    // so the sweep retains exactly the roots the cold-GC advance treated
+    // as still-pinned. The call takes the rspace-level sweep lock in
+    // short bursts (so no runtime writer can slip through the
     // content-addressed `contains` + `put` window while the sweep is
-    // deleting) and unions our set with its pinned-roots snapshot (so
-    // roots a writer has committed but the DAG has not yet caught up to
-    // still survive). Issue #1061 motivated both.
+    // deleting) and unions our set with the pin snapshot. Issue #1061
+    // motivated both.
     let pruned = runtime
         .history_repo
-        .prune_history_atomic(&roots)
+        .prune_history_atomic_in_pass(&roots, &prune_pass)
         .map_err(|e| CasperError::Other(format!("history prune: {}", e)))?;
 
     // Phase 3: cold-store sweep (issue #1181, Phase 4). Runs AFTER
