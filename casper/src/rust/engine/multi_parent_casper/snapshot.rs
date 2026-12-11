@@ -329,48 +329,6 @@ fn left_committee_after(
     Ok(false)
 }
 
-/// Lean snapshot for validating a received block. Reads only what the
-/// validator consumes — the DAG, the LFB, the chain id, and the shard
-/// conf — so an unavailable local proposal candidate does not prevent
-/// validation setup for an incoming block whose declared dependencies
-/// are held. The proposer-only fields (parents, justifications,
-/// deploys-in-scope, max_block_num, max_seq_nums, invalid_blocks, and
-/// the on-chain bonds/active-validators) are left empty: validation
-/// does not read them (checked against `validate.rs`,
-/// `interpreter_util::compute_parents_post_state`,
-/// `equivocation_detector`, and `bonds_cache_from_floor`).
-pub(crate) async fn compute_validation_snapshot(
-    this: &MultiParentCasperImpl,
-) -> Result<CasperSnapshot, CasperError> {
-    let dag = this.block_dag_storage.get_representation()?;
-    let last_finalized_block = dag.last_finalized_block();
-    record_dag_cardinality_metrics(&dag);
-    let chain_id = this.block_dag_storage.genesis_hash()?.ok_or_else(|| {
-        CasperError::RuntimeError(
-            "the genesis hash is unknown, so the node's chain identity is unknown".to_string(),
-        )
-    })?;
-    let on_chain_state = OnChainCasperState {
-        shard_conf: this.casper_shard_conf.clone(),
-        bonds_map: HashMap::new(),
-        active_validators: Vec::new(),
-    };
-    Ok(CasperSnapshot {
-        chain_id,
-        dag,
-        last_finalized_block,
-        parents: Vec::new(),
-        justifications: HashSet::new(),
-        invalid_blocks: HashMap::new(),
-        deploys_in_scope: Arc::new(dashmap::DashSet::new()),
-        rejected_in_scope: Arc::new(dashmap::DashSet::new()),
-        seeds_in_scope: Arc::new(dashmap::DashMap::new()),
-        max_block_num: 0,
-        max_seq_nums: HashMap::new(),
-        on_chain_state,
-    })
-}
-
 pub(crate) async fn compute_snapshot(
     this: &MultiParentCasperImpl,
 ) -> Result<CasperSnapshot, CasperError> {
@@ -840,11 +798,7 @@ pub(crate) async fn compute_snapshot(
     }
     let last_finalized_block = dag.last_finalized_block();
     record_dag_cardinality_metrics(&dag);
-    let chain_id = this.block_dag_storage.genesis_hash()?.ok_or_else(|| {
-        CasperError::RuntimeError(
-            "the genesis hash is unknown, so the node's chain identity is unknown".to_string(),
-        )
-    })?;
+    let chain_id = chain_id(this)?;
 
     let mut snapshot = CasperSnapshot {
         chain_id,
@@ -939,6 +893,14 @@ pub(crate) async fn estimator(
         let unique_hashes: HashSet<BlockHash> = valid_latest.values().cloned().collect();
         Ok(unique_hashes.into_iter().collect())
     }
+}
+
+pub(crate) fn chain_id(this: &MultiParentCasperImpl) -> Result<BlockHash, CasperError> {
+    this.block_dag_storage.genesis_hash()?.ok_or_else(|| {
+        CasperError::RuntimeError(
+            "the genesis hash is unknown, so the node's chain identity is unknown".to_string(),
+        )
+    })
 }
 
 pub(crate) async fn get_on_chain_state(

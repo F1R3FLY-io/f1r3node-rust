@@ -164,7 +164,7 @@ fn heat_svg(root_width: &str, background_width: &str) -> String {
 }
 
 #[test]
-fn heat_width_trim_follows_the_number_format_of_the_svg() {
+fn heat_width_trim_matches_widths_numerically_and_writes_an_integer() {
     let trimmed = trim_heat_width(&heat_svg("2710.000", "2710.000"));
 
     assert!(

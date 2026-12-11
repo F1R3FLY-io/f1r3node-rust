@@ -391,51 +391,80 @@ new Dir, rootP, cmodeP in {
     // existent / non-directory path fails eagerly rather than yielding
     // a broken handle whose every method later errors.
     //
-    // `options.path: true` is currently accepted but unimplemented —
-    // returns FSERR_UNSUPPORTED because `openDirImpl` doesn't do
-    // mkdir -p yet.  Ships stub so callers can migrate to the
-    // options-map shape without needing path=true to work.
+    // Issue #1316: `path: true` now dispatches to `fsMkdir` with
+    // parents=true before minting — mkdir-p semantics.  Requires
+    // `"r+"` Dir attenuation because it mutates the filesystem.
     method openDir(@rel, @options) {
       match rel {
         r /\ String => {
           match options {
             m /\ Map => {
-              // A5-RH-A5-1 fix (2026-09-04): extract options.get("path")
-              // and reject `path: true` with FSERR_UNSUPPORTED.
-              // Pre-fix, `path: true` was silently dropped by the
-              // `{"mode": modeVal ..._}` remainder pattern; a caller
-              // writing `dir!("openDir", "subdir", {"path": true})`
-              // got an ordinary openDir on an existing subdir and a
-              // misleading FSERR_BAD_ARG on a missing one.  Full
-              // implementation (mkdir -p) is deferred; explicit
-              // rejection lets callers know the feature isn't ready.
-              match options.get("path") {
-                true => return!([false, "FSERR_UNSUPPORTED", "path=true not yet implemented"])
-                _ => {
-                  new modeCh in {
-                    match options.get("mode") {
-                      Nil          => modeCh!("r")   // default
-                      s /\ String  => modeCh!(s)
-                      _            => modeCh!(Nil)   // signal bad type
-                    } |
-                    for (@requestedMode <- modeCh) {
+              new pathCh, modeCh in {
+                match options.get("path") {
+                  Nil         => pathCh!(false)
+                  b /\ Bool   => pathCh!(b)
+                  _           => pathCh!(Nil)
+                } |
+                match options.get("mode") {
+                  Nil          => modeCh!("r")
+                  s /\ String  => modeCh!(s)
+                  _            => modeCh!(Nil)
+                } |
+                for (@pathArg <- pathCh; @requestedMode <- modeCh) {
+                  match pathArg {
+                    Nil => return!([false, "FSERR_BAD_ARG", "path must be a Bool"])
+                    p /\ Bool => {
                       match requestedMode {
                         Nil => return!([false, "FSERR_BAD_ARG", "mode must be a String"])
-                        m /\ String => {
+                        md /\ String => {
                           for (@params <<- @[*private, *rootP]; @cmode <<- @[*private, *cmodeP]) {
                             match params {
                               (canonRoot, subPath, dirMode, fileCtor) => {
-                                match m {
-                                  "r" => openDirImpl!(canonRoot, subPath, r, "r", cmode, fileCtor, *return)
-                                  "r+" => {
-                                    match dirMode {
-                                      "r+" => openDirImpl!(canonRoot, subPath, r, m, cmode, fileCtor, *return)
-                                      _ => return!([false, "FSERR_UNSUPPORTED",
-                                        "requested mode exceeds Dir attenuation"])
+                                new allowed in {
+                                  match md {
+                                    "r" => allowed!([true, "r"])
+                                    "r+" => {
+                                      match dirMode {
+                                        "r+" => allowed!([true, "r+"])
+                                        _ => allowed!([false, "FSERR_UNSUPPORTED",
+                                          "requested mode exceeds Dir attenuation"])
+                                      }
+                                    }
+                                    _ => allowed!([false, "FSERR_BAD_ARG",
+                                      "dir mode must be \"r\" or \"r+\""])
+                                  } |
+                                  for (@gate <- allowed) {
+                                    match gate {
+                                      [false, code, msg] => return!([false, code, msg])
+                                      [true, resolvedMode] => {
+                                        match p {
+                                          false => openDirImpl!(canonRoot, subPath, r, resolvedMode, cmode, fileCtor, *return)
+                                          true => {
+                                            match dirMode {
+                                              "r+" => {
+                                                new joinedCh in {
+                                                  joinRel!(subPath, r, *joinedCh) |
+                                                  for (@joined <- joinedCh) {
+                                                    new mkRetCh in {
+                                                      fsMkdir!(canonRoot, joined, 493, true, cmode, *mkRetCh) |
+                                                      for (@mkReply <- mkRetCh) {
+                                                        match mkReply {
+                                                          [true] => openDirImpl!(canonRoot, subPath, r, resolvedMode, cmode, fileCtor, *return)
+                                                          _ => return!(mkReply)
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                              _ => return!([false, "FSERR_UNSUPPORTED",
+                                                "openDir with path=true requires \"r+\" Dir mode"])
+                                            }
+                                          }
+                                        }
+                                      }
                                     }
                                   }
-                                  _ => return!([false, "FSERR_BAD_ARG",
-                                    "dir mode must be \"r\" or \"r+\""])
                                 }
                               }
                               _ => return!([false, "FSERR_IO", "root params malformed"])
@@ -577,6 +606,86 @@ new Dir, rootP, cmodeP in {
           }
         }
         _ => return!([false, "FSERR_BAD_ARG", "rel must be a String", 0])
+      }
+    } |
+
+    // -- createDir(rel, options) ------------------------------------
+    //
+    // Issue #1316: introduces directory creation on the Dir cap.
+    // Shape mirrors removeDir — options-map signature with `path`
+    // (Bool, default false) selecting mkdir-p semantics vs strict
+    // mkdir, and `mode` (Int, default 0o755) selecting the leaf
+    // permission bits (0o7777 max, same range check as chmod).
+    // Requires `"r+"` Dir attenuation, same rule as every other
+    // mutation method in this file.
+    //
+    // `path: true`  — idempotent recursive create (create_dir_all
+    //                 semantics); pre-existing leaf succeeds.
+    // `path: false` — strict mkdir of the leaf; pre-existing leaf
+    //                 returns `FSERR_ALREADY_EXISTS`, missing
+    //                 intermediate parent returns `FSERR_NOT_FOUND`.
+    method createDir(@rel, @options) {
+      match rel {
+        r /\ String => {
+          match options {
+            m /\ Map => {
+              new pathCh, modeCh in {
+                match options.get("path") {
+                  Nil         => pathCh!(false)
+                  b /\ Bool   => pathCh!(b)
+                  _           => pathCh!(Nil)
+                } |
+                match options.get("mode") {
+                  Nil         => modeCh!(493)
+                  i /\ Int    => modeCh!(i)
+                  _           => modeCh!(Nil)
+                } |
+                for (@pathArg <- pathCh; @modeArg <- modeCh) {
+                  match pathArg {
+                    Nil => return!([false, "FSERR_BAD_ARG", "path must be a Bool"])
+                    p /\ Bool => {
+                      match modeArg {
+                        Nil => return!([false, "FSERR_BAD_ARG", "mode must be an Int"])
+                        mi /\ Int => {
+                          match mi < 0 or mi > 4095 {
+                            true => return!([false, "FSERR_BAD_ARG",
+                              "mode must be an Int in [0, 0o7777]"])
+                            false => {
+                              for (@params <<- @[*private, *rootP]; @cmode <<- @[*private, *cmodeP]) {
+                                match params {
+                                  (canonRoot, subPath, dirMode, _fileCtor) => {
+                                    match dirMode {
+                                      "r+" => {
+                                        new joinedCh in {
+                                          joinRel!(subPath, r, *joinedCh) |
+                                          for (@joined <- joinedCh) {
+                                            new retCh in {
+                                              fsMkdir!(canonRoot, joined, mi, p, cmode, *retCh) |
+                                              for (@reply <- retCh) { return!(reply) }
+                                            }
+                                          }
+                                        }
+                                      }
+                                      _ => return!([false, "FSERR_UNSUPPORTED",
+                                        "createDir requires \"r+\" Dir mode"])
+                                    }
+                                  }
+                                  _ => return!([false, "FSERR_IO", "root params malformed"])
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            _ => return!([false, "FSERR_BAD_ARG", "options must be a Map"])
+          }
+        }
+        _ => return!([false, "FSERR_BAD_ARG", "rel must be a String"])
       }
     } |
 
@@ -859,7 +968,7 @@ new Dir, rootP, cmodeP in {
               match statReply {
                 [true, rec] => {
                   match rec.get("kind") {
-                    "dir" => statOk!([false, "FSERR_BAD_ARG",
+                    "directory" => statOk!([false, "FSERR_BAD_ARG",
                       "target is a directory; use openDir"])
                     _     => statOk!([true, Nil])
                   }
@@ -975,10 +1084,10 @@ new Dir, rootP, cmodeP in {
                     // Verify the path is actually a directory.  Reading
                     // `rec.get("kind")` returns Nil on absent key rather
                     // than raising — a malformed stat record therefore
-                    // routes through the non-"dir" arm as FSERR_BAD_ARG
-                    // rather than escaping the mint.
+                    // routes through the non-"directory" arm as
+                    // FSERR_BAD_ARG rather than escaping the mint.
                     match rec.get("kind") {
-                      "dir" => {
+                      "directory" => {
                         // Slice 26: child Dir inherits parent's `cmode`.
                         new dirCh in {
                           Dir!(*dirCh, canonRoot, joined, mode, cmode, fileCtor) |
