@@ -44,6 +44,8 @@ use crate::rspace::hot_store::{HotStore, HotStoreInstances};
 use crate::rspace::internal::*;
 use crate::rspace::space_matcher::SpaceMatcher;
 
+mod space_replay;
+
 #[repr(C)]
 #[derive(Clone)]
 pub struct ReplayRSpace<C, P, A, K> {
@@ -77,6 +79,7 @@ pub struct ReplayRSpace<C, P, A, K> {
     channels: Arc<dashmap::DashMap<Blake2b256Hash, C>>,
     receives: Arc<dashmap::DashMap<Blake2b256Hash, ReceiveNote<C>>>,
     data_sizes: Arc<dashmap::DashMap<Blake2b256Hash, usize>>,
+    order: Arc<std::sync::RwLock<space_replay::OrderState>>,
     logger: Arc<Mutex<Box<dyn RSpaceLogger<C, P, A, K>>>>,
     replay_waiting_continuations_estimate: Arc<AtomicI64>,
     // Fixed-size striped locks — mirrors the RSpace fix in rspace.rs (PR #72).
@@ -431,6 +434,10 @@ where
         self.channels.clear();
         self.receives.clear();
         self.data_sizes.clear();
+        let order = space_replay::OrderState::build(&log);
+        let previous =
+            std::mem::replace(&mut *self.order.write().expect("order state lock"), order);
+        drop(previous);
         *self.rigged_log.lock().expect("rigged log lock") = log;
         Ok(())
     }
@@ -479,17 +486,19 @@ where
 
     async fn check_replay_data(&self) -> Result<(), RSpaceError> {
         let replay_data = self.replay_data.lock().expect("replay data lock");
-        if replay_data.is_empty() {
+        let tickets = self.order.read().expect("order state lock").leftover();
+        if replay_data.is_empty() && tickets.is_empty() {
             Ok(())
         } else {
             let leftover: Vec<String> = replay_data
                 .map
                 .iter()
-                .take(8)
                 .map(|e| format!("{:?}", e.key()))
+                .chain(tickets.iter().cloned())
+                .take(8)
                 .collect();
             Err(RSpaceError::UnusedCommEvent {
-                leftover_count: replay_data.map.len(),
+                leftover_count: replay_data.map.len() + tickets.len(),
                 leftover,
             })
         }
@@ -580,6 +589,7 @@ where
             channels: Arc::new(dashmap::DashMap::new()),
             receives: Arc::new(dashmap::DashMap::new()),
             data_sizes: Arc::new(dashmap::DashMap::new()),
+            order: Arc::new(std::sync::RwLock::new(space_replay::OrderState::default())),
             logger: Arc::new(Mutex::new(Box::new(BasicLogger::new()))),
             replay_waiting_continuations_estimate: Arc::new(AtomicI64::new(0)),
             phase_a_locks: Self::new_striped_locks(),
@@ -613,6 +623,7 @@ where
             channels: Arc::new(dashmap::DashMap::new()),
             receives: Arc::new(dashmap::DashMap::new()),
             data_sizes: Arc::new(dashmap::DashMap::new()),
+            order: Arc::new(std::sync::RwLock::new(space_replay::OrderState::default())),
             logger: Arc::new(Mutex::new(logger)),
             replay_waiting_continuations_estimate: Arc::new(AtomicI64::new(0)),
             phase_a_locks: Self::new_striped_locks(),
