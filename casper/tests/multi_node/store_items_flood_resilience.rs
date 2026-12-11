@@ -186,3 +186,50 @@ async fn concurrent_store_items_flood_from_one_peer_is_bounded() {
         "the node must still serve the peer after the flood"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_flooding_peer_does_not_delay_the_requests_of_another_peer() {
+    crate::init_logger();
+
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let node = TestNode::standalone_with_state_exporter(genesis)
+        .await
+        .unwrap();
+
+    let flooder = attacker_peer();
+    let joiner = PeerNode {
+        id: NodeIdentifier {
+            key: Bytes::from_static(b"issue-1332-joiner"),
+        },
+        endpoint: Endpoint::new("joiner.invalid".to_string(), 40400, 40404),
+    };
+    let network = node.tle.test_network();
+    let root = Blake2b256Hash::from_bytes_prost(&node.genesis.body.state.post_state_hash);
+    let packet = store_items_request_packet(&root, 0, PAGE_SIZE);
+    let flood_size = 128;
+
+    let flood = futures::future::join_all(
+        (0..flood_size).map(|_| node.packet_handler.handle_packet(&flooder, &packet)),
+    );
+    let joiner_request = async {
+        node.packet_handler
+            .handle_packet(&joiner, &packet)
+            .await
+            .unwrap();
+        network.peer_queue(&flooder).unwrap().len()
+    };
+    let (flood_results, served_before_joiner) = tokio::join!(flood, joiner_request);
+    for result in flood_results {
+        result.expect("a flooded request must not error");
+    }
+
+    assert_eq!(network.peer_queue(&joiner).unwrap().len(), 1);
+    assert_eq!(network.peer_queue(&flooder).unwrap().len(), flood_size);
+    assert!(
+        served_before_joiner <= 4,
+        "the joiner waited behind {served_before_joiner} of {flood_size} exports for the flooding peer"
+    );
+}

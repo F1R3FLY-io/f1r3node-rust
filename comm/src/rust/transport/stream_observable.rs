@@ -1,6 +1,8 @@
 // See comm/src/main/scala/coop/rchain/comm/transport/StreamObservable.scala
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use chrono::{NaiveDateTime, Utc};
 
@@ -13,7 +15,7 @@ use crate::rust::transport::limited_buffer::{
     FlumeLimitedBuffer, LimitedBuffer, LimitedBufferObservable,
 };
 use crate::rust::transport::packet_ops::{OutgoingPacketCache, PacketExt};
-use crate::rust::transport::transport_layer::Blob;
+use crate::rust::transport::transport_layer::{Blob, PeerStreamQueue};
 
 const STREAM_CACHE_STALE_TTL_SECS: i64 = 120;
 const STREAM_CACHE_CLEANUP_EVERY_ENQUEUES: usize = 256;
@@ -33,6 +35,7 @@ pub struct StreamObservable {
     peer: PeerNode,
     cache: OutgoingPacketCache,
     subject: FlumeLimitedBuffer<Stream>,
+    queued_keys: Mutex<HashSet<String>>,
 }
 
 impl StreamObservable {
@@ -133,7 +136,39 @@ impl StreamObservable {
             peer,
             cache,
             subject,
+            queued_keys: Mutex::new(HashSet::new()),
         }
+    }
+
+    pub fn queued(&self) -> PeerStreamQueue {
+        let mut keys = self
+            .queued_keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut bytes = 0;
+        keys.retain(|key| match self.cache.get(key) {
+            Some(packet) => {
+                bytes += packet.content.len();
+                true
+            }
+            None => false,
+        });
+        PeerStreamQueue {
+            packets: keys.len(),
+            bytes,
+            capacity: self.subject.buffer_size(),
+        }
+    }
+
+    fn track_queued_key(&self, key: String) {
+        let mut keys = self
+            .queued_keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if keys.len() >= self.subject.buffer_size() {
+            keys.retain(|key| self.cache.contains_key(key));
+        }
+        keys.insert(key);
     }
 
     /// Enqueue a blob for streaming
@@ -172,7 +207,9 @@ impl StreamObservable {
                     return Err(CommError::PeerUnavailable(self.peer.to_address()));
                 }
 
-                if !push_succeed {
+                if push_succeed {
+                    self.track_queued_key(key);
+                } else {
                     // Buffer is full
                     tracing::warn!(
                         "Client stream message queue for {} is full ({} items). Dropping message.",
@@ -341,6 +378,43 @@ mod tests {
             .await;
         assert!(matches!(refused, Err(CommError::PeerUnavailable(_))));
         assert_eq!(cache.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn queued_counts_only_the_unsent_packets_of_this_peer() {
+        let cache = create_test_cache();
+        let mut observable = StreamObservable::new(create_test_peer(), 4, cache.clone());
+        let other = StreamObservable::new(create_test_peer(), 4, cache.clone());
+        let mut subscription = observable.subscribe().expect("Should get subscription");
+        let sender = create_test_peer();
+
+        for len in [10, 20, 30] {
+            observable
+                .enque(&create_test_blob(sender.clone(), vec![0; len]))
+                .await
+                .unwrap();
+        }
+        other
+            .enque(&create_test_blob(sender.clone(), vec![0; 7]))
+            .await
+            .unwrap();
+        assert_eq!(observable.queued(), PeerStreamQueue {
+            packets: 3,
+            bytes: 60,
+            capacity: 4,
+        });
+
+        let sent = subscription.next().await.expect("first packet");
+        cache.remove(&sent.key);
+        assert_eq!(observable.queued(), PeerStreamQueue {
+            packets: 2,
+            bytes: 50,
+            capacity: 4,
+        });
+
+        observable.close_and_discard();
+        assert_eq!(observable.queued().packets, 0);
+        assert_eq!(other.queued().bytes, 7);
     }
 
     #[tokio::test]
