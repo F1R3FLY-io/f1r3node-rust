@@ -84,6 +84,7 @@ fn solely_signed(par: &Par) -> Option<&CostSignedTerm> {
                 && par.bundles.is_empty()
                 && par.connectives.is_empty()
                 && par.conditionals.is_empty()
+                && par.use_blocks.is_empty()
                 && par.cost_stacks.is_empty() =>
         {
             Some(term)

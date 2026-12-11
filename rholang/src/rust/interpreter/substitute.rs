@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use models::rhoapi::connective::ConnectiveInstance;
 use models::rhoapi::cost_signature::Value as CostSignatureValue;
@@ -6,10 +6,10 @@ use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::var::VarInstance;
 use models::rhoapi::{
     Bundle, Connective, ConnectiveBody, CostSignature, CostSignatureCompound, CostSignedTerm,
-    CostStack, EAnd, EApp, EDiv, EEq, EGt, EGte, ELambda, EList, ELt, ELte, EMatches, EMethod,
-    EMinus, EMinusMinus, EMod, EMult, ENeg, ENeq, ENot, EOr, EPercentPercent, EPi, EPlus,
-    EPlusPlus, ETuple, EVar, Expr, If, Match, MatchCase, New, Par, Receive, ReceiveBind, Send, Var,
-    VarRef,
+    CostStack, EAnd, EApp, EDiv, EEq, EFree, EGt, EGte, ELambda, EList, ELt, ELte, EMatches,
+    EMethod, EMinus, EMinusMinus, EMod, EMult, ENeg, ENeq, ENot, EOr, EPercentPercent, EPi, EPlus,
+    EPlusPlus, ETuple, EVar, Expr, If, Match, MatchCase, New, Par, QuerySpec, Receive, ReceiveBind,
+    Send, SendParams, SpaceAnnotation, UseBlock, Var, VarRef,
 };
 use models::rust::bundle_ops::BundleOps;
 use models::rust::par_map::ParMap;
@@ -294,6 +294,59 @@ impl Substitute {
         })
     }
 
+    fn substitute_use_block(
+        &self,
+        block: UseBlock,
+        depth: i32,
+        env: &Env<Par>,
+    ) -> Result<UseBlock, InterpreterError> {
+        let UseBlock { space, body } = block;
+        Ok(UseBlock {
+            space: space
+                .map(|par| self.substitute_no_sort(par, depth, env))
+                .transpose()?,
+            body: body
+                .map(|par| self.substitute_no_sort(par, depth, env))
+                .transpose()?,
+        })
+    }
+
+    fn substitute_send_params(
+        &self,
+        params: SendParams,
+        depth: i32,
+        env: &Env<Par>,
+    ) -> Result<SendParams, InterpreterError> {
+        let SendParams { positional, named } = params;
+        let positional = positional
+            .into_iter()
+            .map(|value| self.substitute_no_sort(value, depth, env))
+            .collect::<Result<Vec<_>, _>>()?;
+        let named = named
+            .into_iter()
+            .map(|(key, value)| Ok((key, self.substitute_no_sort(value, depth, env)?)))
+            .collect::<Result<BTreeMap<_, _>, InterpreterError>>()?;
+        Ok(SendParams { positional, named })
+    }
+
+    fn substitute_query_spec(
+        &self,
+        query: QuerySpec,
+        depth: i32,
+        env: &Env<Par>,
+    ) -> Result<QuerySpec, InterpreterError> {
+        let QuerySpec { payload, named } = query;
+        let payload = payload
+            .into_iter()
+            .map(|value| self.substitute_no_sort(value, depth, env))
+            .collect::<Result<Vec<_>, _>>()?;
+        let named = named
+            .into_iter()
+            .map(|(key, value)| Ok((key, self.substitute_no_sort(value, depth, env)?)))
+            .collect::<Result<BTreeMap<_, _>, InterpreterError>>()?;
+        Ok(QuerySpec { payload, named })
+    }
+
     fn sub_exp(
         &self,
         exprs: Vec<Expr>,
@@ -510,6 +563,12 @@ impl Substitute {
             .map(|stack| self.substitute_cost_stack(stack, depth, env))
             .collect::<Result<Vec<_>, _>>()?;
 
+        let use_blocks = term
+            .use_blocks
+            .into_iter()
+            .map(|block| self.substitute_use_block(block, depth, env))
+            .collect::<Result<Vec<_>, _>>()?;
+
         Ok(concatenate_pars(
             exprs,
             concatenate_pars(connectives, Par {
@@ -526,6 +585,7 @@ impl Substitute {
                 connective_used: term.connective_used,
                 cost_signed_terms,
                 cost_stacks,
+                use_blocks,
             }),
         ))
     }
@@ -544,6 +604,7 @@ impl SubstituteTrait<Send> for Substitute {
             persistent,
             locally_free,
             connective_used,
+            params,
         } = term;
         let chan = self.substitute_no_sort(unwrap_option_safe(chan)?, depth, env)?;
         let data = self.substitute_all_no_sort(data, depth, env)?;
@@ -554,6 +615,9 @@ impl SubstituteTrait<Send> for Substitute {
             persistent,
             locally_free: set_bits_until(locally_free, env.shift),
             connective_used,
+            params: params
+                .map(|params| self.substitute_send_params(params, depth, env))
+                .transpose()?,
         })
     }
 
@@ -581,6 +645,7 @@ impl SubstituteTrait<Receive> for Substitute {
                      remainder,
                      free_count,
                      cost_signature,
+                     query_spec,
                  }| {
                     let sub_channel =
                         self.substitute_no_sort(unwrap_option_safe(source)?, depth, env)?;
@@ -593,6 +658,9 @@ impl SubstituteTrait<Receive> for Substitute {
                         free_count,
                         cost_signature: cost_signature
                             .map(|signature| self.substitute_cost_signature(signature, depth, env))
+                            .transpose()?,
+                        query_spec: query_spec
+                            .map(|query| self.substitute_query_spec(query, depth, env))
                             .transpose()?,
                     })
                 },
@@ -641,6 +709,19 @@ impl SubstituteTrait<New> for Substitute {
         depth: i32,
         env: &Env<Par>,
     ) -> Result<New, InterpreterError> {
+        let space_types = term
+            .space_types
+            .into_iter()
+            .map(|annotation| {
+                Ok(SpaceAnnotation {
+                    space: annotation
+                        .space
+                        .map(|par| self.substitute_no_sort(par, depth, env))
+                        .transpose()?,
+                })
+            })
+            .collect::<Result<Vec<_>, InterpreterError>>()?;
+
         self.substitute_no_sort(
             unwrap_option_safe(term.p)?,
             depth,
@@ -652,6 +733,7 @@ impl SubstituteTrait<New> for Substitute {
             uri: term.uri,
             injections: term.injections,
             locally_free: set_bits_until(term.locally_free, env.shift),
+            space_types,
         })
     }
 
@@ -1134,6 +1216,35 @@ impl SubstituteTrait<Expr> for Substitute {
                 })
             }
 
+            ExprInstance::EFreeBody(EFree { theory, args }) => {
+                let args = args
+                    .into_iter()
+                    .map(|p| self.substitute(p, depth, env))
+                    .collect::<Result<Vec<Par>, InterpreterError>>()?;
+
+                Ok(Expr {
+                    expr_instance: Some(ExprInstance::EFreeBody(EFree { theory, args })),
+                })
+            }
+
+            ExprInstance::EParamsBody(SendParams { positional, named }) => {
+                let positional = positional
+                    .into_iter()
+                    .map(|p| self.substitute(p, depth, env))
+                    .collect::<Result<Vec<Par>, InterpreterError>>()?;
+                let named = named
+                    .into_iter()
+                    .map(|(k, v)| Ok((k, self.substitute(v, depth, env)?)))
+                    .collect::<Result<BTreeMap<_, _>, InterpreterError>>()?;
+
+                Ok(Expr {
+                    expr_instance: Some(ExprInstance::EParamsBody(SendParams {
+                        positional,
+                        named,
+                    })),
+                })
+            }
+
             instance => Ok(Expr {
                 expr_instance: Some(instance),
             }),
@@ -1534,6 +1645,35 @@ impl SubstituteTrait<Expr> for Substitute {
                 })
             }
 
+            ExprInstance::EFreeBody(EFree { theory, args }) => {
+                let args = args
+                    .into_iter()
+                    .map(|p| self.substitute_no_sort(p, depth, env))
+                    .collect::<Result<Vec<Par>, InterpreterError>>()?;
+
+                Ok(Expr {
+                    expr_instance: Some(ExprInstance::EFreeBody(EFree { theory, args })),
+                })
+            }
+
+            ExprInstance::EParamsBody(SendParams { positional, named }) => {
+                let positional = positional
+                    .into_iter()
+                    .map(|p| self.substitute_no_sort(p, depth, env))
+                    .collect::<Result<Vec<Par>, InterpreterError>>()?;
+                let named = named
+                    .into_iter()
+                    .map(|(k, v)| Ok((k, self.substitute_no_sort(v, depth, env)?)))
+                    .collect::<Result<BTreeMap<_, _>, InterpreterError>>()?;
+
+                Ok(Expr {
+                    expr_instance: Some(ExprInstance::EParamsBody(SendParams {
+                        positional,
+                        named,
+                    })),
+                })
+            }
+
             instance => Ok(Expr {
                 expr_instance: Some(instance),
             }),
@@ -1918,6 +2058,7 @@ mod tests {
             persistent: true,
             locally_free: Vec::new(),
             connective_used: false,
+            params: None,
         };
 
         let result: Send = substitute
@@ -1942,6 +2083,7 @@ mod tests {
                 remainder: None,
                 free_count: 0,
                 cost_signature: None,
+                query_spec: None,
             }],
             body: Some(Par::default()),
             persistent: false,

@@ -248,6 +248,7 @@ impl SubPars {
             bundles: bundles.rest(&self.par.bundles),
             cost_signed_terms: self.par.cost_signed_terms.clone(),
             cost_stacks: self.par.cost_stacks.clone(),
+            use_blocks: self.par.use_blocks.clone(),
             ..Default::default()
         })
     }

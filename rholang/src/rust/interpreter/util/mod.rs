@@ -1,5 +1,5 @@
 use models::rhoapi::{
-    Bundle, Connective, CostSignedTerm, Expr, If, Match, New, Par, Receive, Send,
+    Bundle, Connective, CostSignedTerm, Expr, If, Match, New, Par, Receive, Send, UseBlock,
 };
 use models::rust::utils::union;
 
@@ -22,6 +22,7 @@ pub enum GeneratedMessage {
     Expr(Expr),
     CostSignedTerm(CostSignedTerm),
     If(If),
+    UseBlock(UseBlock),
 }
 
 // These two functions need to be under 'rholang' dir because of HasLocallyFree Trait.

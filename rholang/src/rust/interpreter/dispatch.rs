@@ -72,9 +72,12 @@ impl RholangAndScalaDispatcher {
                             .iter()
                             .map(|p| Blake2b512Random::from_bytes(&p.random_state)),
                     );
+                    let reducer = self.reducer()?;
+                    let history = reducer
+                        .reified
+                        .fired_body_history(&par_with_rand.random_state, &data_list);
                     let env = build_env(data_list);
 
-                    let reducer = self.reducer()?;
                     let body = unwrap_option_safe(par_with_rand.body)?;
                     let merged_rand = Blake2b512Random::merge(randoms);
                     let firing = match (seal::meter(), record.as_ref()) {
@@ -84,6 +87,17 @@ impl RholangAndScalaDispatcher {
                         _ => None,
                     };
                     let evaluation = seal::within(record, reducer.eval(body, &env, merged_rand));
+                    let evaluation = async move {
+                        match history {
+                            Some(history) => {
+                                crate::rust::interpreter::reified::seq::with_history(
+                                    history, evaluation,
+                                )
+                                .await
+                            }
+                            None => evaluation.await,
+                        }
+                    };
                     match firing {
                         Some(firing) => {
                             let evaluated =

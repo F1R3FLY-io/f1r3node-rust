@@ -81,7 +81,7 @@ tokio::task_local! {
 
 pub fn meter() -> Option<Arc<MembraneMeter>> { FUNDING.try_with(Clone::clone).ok().flatten() }
 
-fn comm_records(
+pub(crate) fn comm_records(
     continuation: &TaggedContinuation,
     data: impl IntoIterator<Item = Option<SealRecordProto>>,
 ) -> Option<(Option<SealRecord>, Vec<SealRecord>)> {

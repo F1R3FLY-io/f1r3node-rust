@@ -96,6 +96,9 @@ pub fn has_bare_stack(term: &Par) -> bool {
                 .flatten(),
             );
         }
+        for block in &par.use_blocks {
+            pending.extend(block.space.iter().chain(block.body.iter()));
+        }
     }
     false
 }

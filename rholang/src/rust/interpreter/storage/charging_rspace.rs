@@ -46,7 +46,9 @@ pub enum TriggeredBy {
 }
 
 //TODO: Make ScalaBodyRef-s have their own random state and merge it during its COMMs - OLD
-fn consume_id_bytes(continuation: &TaggedContinuation) -> Result<Vec<u8>, InterpreterError> {
+pub(crate) fn consume_id_bytes(
+    continuation: &TaggedContinuation,
+) -> Result<Vec<u8>, InterpreterError> {
     match continuation.tagged_cont.as_ref().unwrap() {
         TaggedCont::ParBody(par_with_random) => Ok(par_with_random.random_state.clone()),
         TaggedCont::ScalaBodyRef(value) => Ok(value.to_be_bytes().to_vec()),
@@ -391,7 +393,7 @@ impl ChargingRSpace {
     }
 }
 
-fn handle_result(
+pub(crate) fn handle_result(
     result: Option<(
         &ContResult<Par, BindPattern, TaggedContinuation>,
         &[RSpaceResult<Par, ListParWithRandom>],
@@ -568,12 +570,12 @@ fn hold_replayed_comm(
     }
 }
 
-enum Trigger {
+pub(crate) enum Trigger {
     Consume,
     Produce { id: Vec<u8>, restored: bool },
 }
 
-fn with_rule<T: Default>(
+pub(crate) fn with_rule<T: Default>(
     cost: &_cost,
     f: impl FnOnce(&mut crate::rust::interpreter::accounting::storage_rule::LeftInSpace) -> T,
 ) -> T {
@@ -583,14 +585,18 @@ fn with_rule<T: Default>(
         .unwrap_or_default()
 }
 
-fn refund(cost: &_cost, amount: i64, operation: &'static str) -> Result<(), InterpreterError> {
+pub(crate) fn refund(
+    cost: &_cost,
+    amount: i64,
+    operation: &'static str,
+) -> Result<(), InterpreterError> {
     if amount == 0 {
         return Ok(());
     }
     cost.charge(Cost::create(-amount, operation))
 }
 
-fn left_in_space_match(
+pub(crate) fn left_in_space_match(
     cont: &ContResult<Par, BindPattern, TaggedContinuation>,
     data_list: &[RSpaceResult<Par, ListParWithRandom>],
     trigger: &Trigger,

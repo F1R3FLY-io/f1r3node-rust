@@ -28,6 +28,7 @@ pub fn eval(par: &Par, env: &Env<Par>) -> Result<Par, EvalError> {
         connective_used: par.connective_used,
         cost_signed_terms: par.cost_signed_terms.clone(),
         cost_stacks: par.cost_stacks.clone(),
+        use_blocks: par.use_blocks.clone(),
     };
 
     for expr in &par.exprs {
@@ -53,6 +54,7 @@ fn concatenate(a: Par, b: Par) -> Par {
         connective_used: a.connective_used || b.connective_used,
         cost_signed_terms: [a.cost_signed_terms, b.cost_signed_terms].concat(),
         cost_stacks: [a.cost_stacks, b.cost_stacks].concat(),
+        use_blocks: [a.use_blocks, b.use_blocks].concat(),
     }
 }
 
@@ -94,6 +96,8 @@ fn eval_expr_to_par(expr: &Expr, env: &Env<Par>) -> Result<Par, EvalError> {
         // already values when the Par was constructed.
         ExprInstance::EListBody(_)
         | ExprInstance::ETupleBody(_)
+        | ExprInstance::EFreeBody(_)
+        | ExprInstance::EParamsBody(_)
         | ExprInstance::ESetBody(_)
         | ExprInstance::EMapBody(_) => Ok(par_with_expr(expr.clone())),
 
@@ -284,6 +288,7 @@ fn single_expr_instance(par: &Par) -> Result<ExprInstance, EvalError> {
         || !par.conditionals.is_empty()
         || !par.cost_signed_terms.is_empty()
         || !par.cost_stacks.is_empty()
+        || !par.use_blocks.is_empty()
         || par.exprs.len() != 1
     {
         return Err(EvalError::NotASingleValue {
@@ -346,6 +351,12 @@ fn par_contains_nan_double(par: &Par) -> bool {
             kv.key.as_ref().is_some_and(par_contains_nan_double)
                 || kv.value.as_ref().is_some_and(par_contains_nan_double)
         }),
+        Some(ExprInstance::EFreeBody(free)) => free.args.iter().any(par_contains_nan_double),
+        Some(ExprInstance::EParamsBody(params)) => params
+            .positional
+            .iter()
+            .chain(params.named.values())
+            .any(par_contains_nan_double),
         _ => false,
     })
 }
@@ -447,6 +458,8 @@ fn type_name(instance: &ExprInstance) -> &'static str {
         ExprInstance::GFloat32(_) => "Float32",
         ExprInstance::EListBody(_) => "List",
         ExprInstance::ETupleBody(_) => "Tuple",
+        ExprInstance::EFreeBody(_) => "Free",
+        ExprInstance::EParamsBody(_) => "Params",
         ExprInstance::ESetBody(_) => "Set",
         ExprInstance::EMapBody(_) => "Map",
         ExprInstance::EVarBody(_) => "EVar",

@@ -40,6 +40,7 @@ fn trapped_pure_receive_channel() {
         remainder: None,
         free_count: 1,
         cost_signature: None,
+        query_spec: None,
     };
     let body = Par::default();
     let recv = new_receive_par(
@@ -110,6 +111,7 @@ fn unsafe_in_receive_pattern() {
         remainder: None,
         free_count: 0,
         cost_signature: None,
+        query_spec: None,
     };
     let recv = new_receive_par(
         vec![bind],
@@ -276,6 +278,7 @@ fn receive_body_mentioning_x_is_rejected() {
         remainder: None,
         free_count: 1,
         cost_signature: None,
+        query_spec: None,
     };
     let recv = new_receive_par(
         vec![bind],
@@ -314,6 +317,7 @@ fn receive_body_on_other_channel_leaks_x() {
         remainder: None,
         free_count: 1,
         cost_signature: None,
+        query_spec: None,
     };
     let recv = new_receive_par(
         vec![bind],
@@ -339,6 +343,7 @@ fn trapped_in_join() {
         remainder: None,
         free_count: 1,
         cost_signature: None,
+        query_spec: None,
     };
     let bind_y = ReceiveBind {
         patterns: vec![Par::default()],
@@ -346,6 +351,7 @@ fn trapped_in_join() {
         remainder: None,
         free_count: 1,
         cost_signature: None,
+        query_spec: None,
     };
     let recv = new_receive_par(
         vec![bind_x, bind_y],

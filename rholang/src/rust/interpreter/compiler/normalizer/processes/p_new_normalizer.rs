@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use models::create_bit_vector;
 use models::rhoapi::{Bundle, Match, MatchCase, New, Par, Receive, ReceiveBind, Send};
+use models::rust::reified::validation::ReifiedSyntaxError;
 use models::rust::utils::{
     new_boundvar_par, new_freevar_par, new_gstring_par, new_wildcard_par, union,
 };
@@ -12,6 +13,9 @@ use crate::rust::interpreter::compiler::exports::{
     BoundMapChain, IdContextPos, ProcVisitInputs, ProcVisitOutputs,
 };
 use crate::rust::interpreter::compiler::normalize::{normalize_ann_proc, VarSort};
+use crate::rust::interpreter::compiler::normalizer::processes::reified_syntax::{
+    normalize_space_annotations, push_space_annotated_new, reified_syntax_error,
+};
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::registry::versioned_urn::is_wildcard_urn;
 use crate::rust::interpreter::system_processes::FixedChannels;
@@ -59,14 +63,16 @@ fn normalize_static_only<'ast>(
     let new_tagged_bindings: Vec<(Option<String>, String, VarSort, usize, usize)> = decls
         .iter()
         .map(|decl| match decl {
-            NameDecl { id, uri: None } => Ok((
+            NameDecl { id, uri: None, .. } => Ok((
                 None,
                 id.name.to_string(),
                 VarSort::NameSort,
                 id.pos.line,
                 id.pos.col,
             )),
-            NameDecl { id, uri: Some(urn) } => Ok((
+            NameDecl {
+                id, uri: Some(urn), ..
+            } => Ok((
                 Some((**urn).to_string()), // Dereference Uri to get the inner &str
                 id.name.to_string(),
                 VarSort::NameSort,
@@ -99,12 +105,20 @@ fn normalize_static_only<'ast>(
     let new_env: BoundMapChain<VarSort> = input.bound_map_chain.put_all_pos(new_bindings);
     let new_count: usize = new_env.get_count() - input.bound_map_chain.get_count();
 
+    let (space_annotations, annotations_free_map) = normalize_space_annotations(
+        decls,
+        &input.bound_map_chain,
+        input.free_map.clone(),
+        env,
+        parser,
+    )?;
+
     let body_result = normalize_ann_proc(
         proc,
         ProcVisitInputs {
             par: Par::default(),
             bound_map_chain: new_env.clone(),
-            free_map: input.free_map.clone(),
+            free_map: annotations_free_map,
         },
         env,
         parser,
@@ -118,10 +132,16 @@ fn normalize_static_only<'ast>(
         uri: uris,
         injections: btree_map,
         locally_free: filter_and_adjust_bitset(body_result.par.clone().locally_free, new_count),
+        space_types: Vec::new(),
+    };
+
+    let par = match space_annotations {
+        Some(annotations) => push_space_annotated_new(input.par.clone(), result_new, annotations)?,
+        None => prepend_new(input.par.clone(), result_new),
     };
 
     Ok(ProcVisitOutputs {
-        par: prepend_new(input.par.clone(), result_new),
+        par,
         free_map: body_result.free_map.clone(),
     })
 }
@@ -174,14 +194,16 @@ fn normalize_with_wildcards<'ast>(
     let mut static_tagged: Vec<(Option<String>, String, VarSort, usize, usize)> = static_decls
         .iter()
         .map(|decl| match decl {
-            NameDecl { id, uri: None } => (
+            NameDecl { id, uri: None, .. } => (
                 None,
                 id.name.to_string(),
                 VarSort::NameSort,
                 id.pos.line,
                 id.pos.col,
             ),
-            NameDecl { id, uri: Some(urn) } => (
+            NameDecl {
+                id, uri: Some(urn), ..
+            } => (
                 Some((**urn).to_string()),
                 id.name.to_string(),
                 VarSort::NameSort,
@@ -197,6 +219,26 @@ fn normalize_with_wildcards<'ast>(
         .filter_map(|row| row.0.clone())
         .collect();
     let static_count = static_tagged.len();
+    if decls
+        .iter()
+        .any(|decl| decl.uri.is_some() && decl.space.is_some())
+    {
+        return Err(reified_syntax_error(
+            ReifiedSyntaxError::SpaceTypeOnUriBinding,
+        ));
+    }
+    let plain_decls: Vec<NameDecl<'ast>> = static_decls
+        .iter()
+        .filter(|decl| decl.uri.is_none())
+        .map(|decl| **decl)
+        .collect();
+    let (space_annotations, annotations_free_map) = normalize_space_annotations(
+        &plain_decls,
+        &input.bound_map_chain,
+        input.free_map.clone(),
+        env,
+        parser,
+    )?;
 
     // Build the chain seen by P. Order:
     //   1. static binders (sorted: Nones then exact URIs)
@@ -234,7 +276,7 @@ fn normalize_with_wildcards<'ast>(
         ProcVisitInputs {
             par: Par::default(),
             bound_map_chain: p_chain,
-            free_map: input.free_map.clone(),
+            free_map: annotations_free_map,
         },
         env,
         parser,
@@ -295,6 +337,7 @@ fn normalize_with_wildcards<'ast>(
             persistent: false,
             locally_free: Vec::new(),
             connective_used: false,
+            params: None,
         }]);
 
         // match target `w_k` sits at the newly added depth 0 within the
@@ -354,6 +397,7 @@ fn normalize_with_wildcards<'ast>(
                 remainder: None,
                 free_count: 1,
                 cost_signature: None,
+                query_spec: None,
             }],
             body: Some(match_par),
             persistent: false,
@@ -385,6 +429,7 @@ fn normalize_with_wildcards<'ast>(
             persistent: false,
             locally_free: tmp_bits.clone(),
             connective_used: false,
+            params: None,
         };
         outer_body.sends.push(send);
         outer_body.locally_free = union(outer_body.locally_free, tmp_bits);
@@ -399,10 +444,19 @@ fn normalize_with_wildcards<'ast>(
         uri: static_uris,
         injections: btree_map,
         locally_free: outer_locally_free,
+        space_types: Vec::new(),
+    };
+
+    let par = match space_annotations {
+        Some(mut annotations) => {
+            annotations.resize(outer_count, None);
+            push_space_annotated_new(input.par.clone(), result_new, annotations)?
+        }
+        None => prepend_new(input.par.clone(), result_new),
     };
 
     Ok(ProcVisitOutputs {
-        par: prepend_new(input.par.clone(), result_new),
+        par,
         free_map: body_result.free_map.clone(),
     })
 }
@@ -440,6 +494,7 @@ mod tests {
                     name: "x",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                space: None,
                 uri: None,
             },
             NameDecl {
@@ -447,6 +502,7 @@ mod tests {
                     name: "y",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                space: None,
                 uri: None,
             },
             NameDecl {
@@ -454,6 +510,7 @@ mod tests {
                     name: "z",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                space: None,
                 uri: None,
             },
         ];
@@ -527,6 +584,7 @@ mod tests {
             uri: Vec::new(),
             injections: BTreeMap::new(),
             locally_free: Vec::new(),
+            space_types: Vec::new(),
         });
 
         assert_eq!(result.clone().unwrap().par, expected_result);
@@ -553,6 +611,7 @@ mod tests {
                     name: "x",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                space: None,
                 uri: None,
             },
             NameDecl {
@@ -560,6 +619,7 @@ mod tests {
                     name: "y",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                space: None,
                 uri: None,
             },
             NameDecl {
@@ -567,6 +627,7 @@ mod tests {
                     name: "r",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                space: None,
                 uri: Some(Uri::from("rho:registry")),
             },
             NameDecl {
@@ -574,6 +635,7 @@ mod tests {
                     name: "out",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                space: None,
                 uri: Some(Uri::from("rho:stdout")),
             },
             NameDecl {
@@ -581,6 +643,7 @@ mod tests {
                     name: "z",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                space: None,
                 uri: None,
             },
         ];
@@ -681,6 +744,7 @@ mod tests {
             uri: vec!["rho:registry".to_string(), "rho:stdout".to_string()],
             injections: BTreeMap::new(),
             locally_free: Vec::new(),
+            space_types: Vec::new(),
         });
 
         assert_eq!(result.clone().unwrap().par, expected_result);
@@ -724,6 +788,7 @@ mod tests {
                 name: "foo",
                 pos: SourcePos { line: 0, col: 0 },
             },
+            space: None,
             uri: Some(Uri::from("rho:lib:*:abc:proj:*")),
         }];
         let body = ParBuilderUtil::create_ast_nil(&parser);
@@ -824,6 +889,7 @@ mod tests {
                     name: "stdout",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                space: None,
                 uri: Some(Uri::from("rho:io:stdout")),
             },
             NameDecl {
@@ -831,6 +897,7 @@ mod tests {
                     name: "lib",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                space: None,
                 uri: Some(Uri::from("rho:lib:*:abc:proj:*")),
             },
         ];
@@ -876,6 +943,7 @@ mod tests {
                 name: "lib",
                 pos: SourcePos { line: 0, col: 0 },
             },
+            space: None,
             uri: Some(Uri::from("rho:lib:1.0.0:abc:proj:2.6.3")),
         }];
         let body = ParBuilderUtil::create_ast_nil(&parser);

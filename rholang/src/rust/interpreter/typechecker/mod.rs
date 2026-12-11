@@ -330,6 +330,8 @@ fn discriminant_name(inst: &ExprInstance) -> &'static str {
         ExprInstance::ELambdaBody(_) => "ELambda",
         ExprInstance::EAppBody(_) => "EApp",
         ExprInstance::EPiBody(_) => "EPi",
+        ExprInstance::EFreeBody(_) => "EFree",
+        ExprInstance::EParamsBody(_) => "EParams",
         ExprInstance::ENotBody(_) => "ENot",
         ExprInstance::ENegBody(_) => "ENeg",
         ExprInstance::EMultBody(_) => "EMult",

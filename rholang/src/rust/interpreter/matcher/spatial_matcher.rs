@@ -28,6 +28,7 @@ list_match!(
     GUnforgeable,
     ReceiveBind,
     CostSignedTerm,
+    UseBlock,
     CostStack
 );
 
@@ -515,6 +516,18 @@ impl SpatialMatcherContext {
             })
             .and_then(|_| {
                 self.list_match_single_(
+                    remainder.use_blocks,
+                    pattern.use_blocks,
+                    &|mut p, s| {
+                        p.use_blocks = s;
+                        p
+                    },
+                    var_level,
+                    wildcard,
+                )
+            })
+            .and_then(|_| {
+                self.list_match_single_(
                     remainder.cost_stacks,
                     pattern.cost_stacks,
                     &|mut p, s| {
@@ -531,6 +544,12 @@ impl SpatialMatcherContext {
 
 impl SpatialMatcher<CostSignedTerm, CostSignedTerm> for SpatialMatcherContext {
     fn spatial_match(&mut self, target: CostSignedTerm, pattern: CostSignedTerm) -> Option<()> {
+        guard(target == pattern)
+    }
+}
+
+impl SpatialMatcher<UseBlock, UseBlock> for SpatialMatcherContext {
+    fn spatial_match(&mut self, target: UseBlock, pattern: UseBlock) -> Option<()> {
         guard(target == pattern)
     }
 }
@@ -552,9 +571,10 @@ impl SpatialMatcher<Bundle, Bundle> for SpatialMatcherContext {
 // See rholang/src/main/scala/coop/rchain/rholang/interpreter/matcher/SpatialMatcher.scala - sendSpatialMatcherInstance
 impl SpatialMatcher<Send, Send> for SpatialMatcherContext {
     fn spatial_match(&mut self, target: Send, pattern: Send) -> Option<()> {
-        let result = guard(target.persistent == pattern.persistent)
-            .and_then(|_| self.spatial_match(target.chan.unwrap(), pattern.chan.unwrap()))
-            .and_then(|_| self.fold_match(&target.data, &pattern.data, None));
+        let result =
+            guard(target.persistent == pattern.persistent && target.params == pattern.params)
+                .and_then(|_| self.spatial_match(target.chan.unwrap(), pattern.chan.unwrap()))
+                .and_then(|_| self.fold_match(&target.data, &pattern.data, None));
 
         result.map(|_| ())
     }
@@ -572,7 +592,7 @@ impl SpatialMatcher<Receive, Receive> for SpatialMatcherContext {
 // See rholang/src/main/scala/coop/rchain/rholang/interpreter/matcher/SpatialMatcher.scala - newSpatialMatcherInstance
 impl SpatialMatcher<New, New> for SpatialMatcherContext {
     fn spatial_match(&mut self, target: New, pattern: New) -> Option<()> {
-        guard(target.bind_count == pattern.bind_count)
+        guard(target.bind_count == pattern.bind_count && target.space_types == pattern.space_types)
             .and_then(|_| self.spatial_match(target.p.unwrap(), pattern.p.unwrap()))
     }
 }
@@ -763,6 +783,10 @@ impl SpatialMatcher<Expr, Expr> for SpatialMatcherContext {
                 .spatial_match(t1.unwrap(), p1.unwrap())
                 .and_then(|_| self.spatial_match(t2.unwrap(), p2.unwrap())),
 
+            (Some(EFreeBody(target)), Some(EFreeBody(pattern))) => guard(target == pattern),
+
+            (Some(EParamsBody(target)), Some(EParamsBody(pattern))) => guard(target == pattern),
+
             _ => None,
         }
     }
@@ -795,7 +819,9 @@ impl SpatialMatcher<GUnforgeable, GUnforgeable> for SpatialMatcherContext {
 impl SpatialMatcher<ReceiveBind, ReceiveBind> for SpatialMatcherContext {
     fn spatial_match(&mut self, target: ReceiveBind, pattern: ReceiveBind) -> Option<()> {
         guard(
-            target.patterns == pattern.patterns && target.cost_signature == pattern.cost_signature,
+            target.patterns == pattern.patterns
+                && target.cost_signature == pattern.cost_signature
+                && target.query_spec == pattern.query_spec,
         )
         .and_then(|_| self.spatial_match(target.source.unwrap(), pattern.source.unwrap()))
     }

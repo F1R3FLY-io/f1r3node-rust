@@ -42,6 +42,7 @@ pub fn is_stack_body(body: &Par) -> bool {
         && body.connectives.is_empty()
         && body.conditionals.is_empty()
         && body.cost_signed_terms.is_empty()
+        && body.use_blocks.is_empty()
 }
 
 fn only_unforgeable(par: &Par) -> Option<Vec<u8>> {

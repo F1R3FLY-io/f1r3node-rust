@@ -613,7 +613,7 @@ impl BodyRefs {
 }
 
 pub fn non_deterministic_ops() -> HashSet<i64> {
-    HashSet::from([
+    let mut ops = HashSet::from([
         BodyRefs::GPT4,
         BodyRefs::DALLE3,
         BodyRefs::TEXT_TO_AUDIO,
@@ -660,7 +660,15 @@ pub fn non_deterministic_ops() -> HashSet<i64> {
         BodyRefs::FS_ENTRIES_STREAM_NEXT,
         BodyRefs::FS_ENTRIES_STREAM_CLOSE,
         BodyRefs::FS_MKDIR,
-    ])
+        crate::rust::interpreter::reified::system_channels::EMBED_BODY_REF,
+        crate::rust::interpreter::reified::system_channels::ANN_BODY_REF,
+    ]);
+    ops.extend(
+        crate::rust::interpreter::spaces::families::kind_processes()
+            .filter(|process| process.is_recorded())
+            .map(|process| process.channel.body_ref()),
+    );
+    ops
 }
 
 #[derive(Clone)]

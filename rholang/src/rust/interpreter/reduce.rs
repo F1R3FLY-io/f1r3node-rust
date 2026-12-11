@@ -249,6 +249,7 @@ where
     F::Output: std::marker::Send + 'static,
 {
     let future = seal::inherit(future);
+    let future = super::reified::seq::inherit(future);
     AbortOnDrop(match DEFERRED_DISPATCHES.try_with(Arc::clone) {
         Ok(scope) => tokio::spawn(DEFERRED_DISPATCHES.scope(scope, future)),
         Err(_) => tokio::spawn(future),
@@ -390,6 +391,8 @@ pub struct DebruijnInterpreter {
     pub(crate) single_term_evaluations: Arc<AtomicU64>,
     pub(crate) yielded_single_term_evaluations: Arc<AtomicU64>,
     pub(crate) spawned_eval_tasks: Arc<AtomicU64>,
+    pub(crate) space_ctx: super::reified::scope::SpaceCtx,
+    pub(crate) reified: Arc<super::reified::runtime::ReifiedRuntime>,
     /// Slice 31: phase-scoped URN visibility.  When `true` (the
     /// default), `eval_new` refuses to resolve any URN whose
     /// string starts with `FS_NATIVE_URN_PREFIX`
@@ -530,6 +533,10 @@ impl DebruijnInterpreter {
                 .into_iter()
                 .map(GeneratedMessage::Expr)
                 .collect(),
+            par.use_blocks
+                .into_iter()
+                .map(GeneratedMessage::UseBlock)
+                .collect(),
         ]
         .into_iter()
         .filter(|vec| !vec.is_empty())
@@ -643,6 +650,7 @@ impl DebruijnInterpreter {
         let scope = Arc::new(DeferredDispatches::default());
         let _close_on_drop = CloseOnDrop(scope.clone());
         let env = Env::new();
+        let reified_root = self.begin_root_evaluation();
 
         let record = self.deployment_record().await;
         let funding = self.funding.lock().map(|f| f.clone()).unwrap_or(None);
@@ -650,7 +658,10 @@ impl DebruijnInterpreter {
         if let Err(err) = DEFERRED_DISPATCHES
             .scope(
                 scope.clone(),
-                seal::funded_by(funding, seal::within(record, self.eval(par, &env, rand))),
+                super::reified::seq::with_history(
+                    super::reified::seq::SeqHistory::default(),
+                    seal::funded_by(funding, seal::within(record, self.eval(par, &env, rand))),
+                ),
             )
             .await
         {
@@ -665,7 +676,8 @@ impl DebruijnInterpreter {
             }
         }
 
-        aggregate_evaluator_errors(errors).map(|_| ())
+        let result = aggregate_evaluator_errors(errors).map(|_| ());
+        self.end_root_evaluation(reified_root, result).await
     }
 
     /// Spawns the dispatch of a Rholang-body continuation as a task of `scope`
@@ -1251,6 +1263,7 @@ impl DebruijnInterpreter {
         rand: Blake2b512Random,
     ) -> Result<(), InterpreterError> {
         match term {
+            GeneratedMessage::UseBlock(term) => self.eval_use_block(term, env, rand).await,
             GeneratedMessage::Send(term) => {
                 metrics::counter!(REDUCER_EVAL_SEND_CALLS_METRIC, "source" => RHOLANG_METRICS_SOURCE)
                     .increment(1);
@@ -1357,8 +1370,13 @@ impl DebruijnInterpreter {
                 self.substitute.substitute_and_charge(evaluated, 0, env)
             })
             .collect::<Result<Vec<_>, InterpreterError>>()?;
+        let params = send
+            .params
+            .as_ref()
+            .map(|params| self.evaluated_send_params(params, env))
+            .transpose()?;
 
-        self.produce(
+        self.reified_produce(
             unbundled,
             ListParWithRandom {
                 pars: subst_data,
@@ -1366,6 +1384,7 @@ impl DebruijnInterpreter {
                 seal: self.stored_seal(),
             },
             send.persistent,
+            params,
         )
         .await?;
         Ok(())
@@ -1400,7 +1419,7 @@ impl DebruijnInterpreter {
             _ => None,
         };
 
-        let binds = receive
+        let (binds, queries): (Vec<_>, Vec<_>) = receive
             .binds
             .into_iter()
             .map(|rb| {
@@ -1410,17 +1429,27 @@ impl DebruijnInterpreter {
                     .into_iter()
                     .map(|pattern| self.substitute.substitute_and_charge(pattern, 1, env))
                     .collect::<Result<Vec<_>, InterpreterError>>()?;
+                let query = rb
+                    .query_spec
+                    .as_ref()
+                    .map(|query| self.evaluated_query(query, env))
+                    .transpose()?;
 
                 Ok((
-                    BindPattern {
-                        patterns: subst_patterns,
-                        remainder: rb.remainder,
-                        free_count: rb.free_count,
-                    },
-                    q,
+                    (
+                        BindPattern {
+                            patterns: subst_patterns,
+                            remainder: rb.remainder,
+                            free_count: rb.free_count,
+                        },
+                        q,
+                    ),
+                    query,
                 ))
             })
-            .collect::<Result<Vec<_>, InterpreterError>>()?;
+            .collect::<Result<Vec<_>, InterpreterError>>()?
+            .into_iter()
+            .unzip();
 
         // A join in which any two channels resolve to the same name never matches:
         // the runtime counterpart of the normalizer's ReceiveOnSameChannelsError.
@@ -1438,7 +1467,7 @@ impl DebruijnInterpreter {
             &env.shift(receive.bind_count),
         )?;
 
-        self.consume(
+        self.reified_consume(
             binds,
             ParWithRandom {
                 body: Some(subst_body),
@@ -1447,6 +1476,7 @@ impl DebruijnInterpreter {
             receive.persistent,
             receive.peek,
             subst_guard,
+            queries,
         )
         .await?;
         Ok(())
@@ -1742,7 +1772,7 @@ impl DebruijnInterpreter {
         };
 
         match alloc(new.bind_count as usize, new.uri.clone()) {
-            Ok(env) => self.eval(unwrap_option_safe(new.p)?, &env, rand).await,
+            Ok(bound) => self.reified_new(new, &env, bound, rand).await,
             Err(e) => Err(e),
         }
     }
@@ -1750,6 +1780,7 @@ impl DebruijnInterpreter {
     fn unbundle_receive(&self, rb: &ReceiveBind, env: &Env<Par>) -> Result<Par, InterpreterError> {
         let eval_src = self.eval_expr(unwrap_option_ref(&rb.source)?, env)?;
         let subst = self.substitute.substitute_and_charge(eval_src, 0, env)?;
+        reified_hooks::reject_query_source(rb.query_spec.as_ref())?;
         // Check if we try to read from bundled channel
         let unbndl = match single_bundle(&subst) {
             Some(value) => {
@@ -3383,6 +3414,53 @@ impl DebruijnInterpreter {
                                 locally_free: e1.locally_free.clone(),
                                 connective_used: e1.connective_used,
                             }),
+                        )),
+                    })
+                }
+
+                ExprInstance::EFreeBody(free) => {
+                    self.cost.charge(collection_eval_cost(free.args.len()))?;
+                    let args = free
+                        .args
+                        .iter()
+                        .map(|p| {
+                            self.eval_expr(p, env)
+                                .map(|p| self.update_locally_free_par(p))
+                        })
+                        .collect::<Result<Vec<_>, InterpreterError>>()?;
+
+                    Ok(Expr {
+                        expr_instance: Some(ExprInstance::EFreeBody(models::rhoapi::EFree {
+                            theory: free.theory.clone(),
+                            args,
+                        })),
+                    })
+                }
+
+                ExprInstance::EParamsBody(params) => {
+                    self.cost.charge(collection_eval_cost(
+                        params.positional.len() + params.named.len(),
+                    ))?;
+                    let positional = params
+                        .positional
+                        .iter()
+                        .map(|p| {
+                            self.eval_expr(p, env)
+                                .map(|p| self.update_locally_free_par(p))
+                        })
+                        .collect::<Result<Vec<_>, InterpreterError>>()?;
+                    let named = params
+                        .named
+                        .iter()
+                        .map(|(key, p)| {
+                            self.eval_expr(p, env)
+                                .map(|p| (key.clone(), self.update_locally_free_par(p)))
+                        })
+                        .collect::<Result<BTreeMap<_, _>, InterpreterError>>()?;
+
+                    Ok(Expr {
+                        expr_instance: Some(ExprInstance::EParamsBody(
+                            models::rhoapi::SendParams { positional, named },
                         )),
                     })
                 }
@@ -7976,6 +8054,7 @@ impl DebruijnInterpreter {
             || !p.matches.is_empty()
             || !p.unforgeables.is_empty()
             || !p.bundles.is_empty()
+            || !p.use_blocks.is_empty()
         {
             Err(InterpreterError::ReduceError(String::from(
                 "Error: parallel or non expression found where expression expected.",
@@ -8001,6 +8080,7 @@ impl DebruijnInterpreter {
             || !p.matches.is_empty()
             || !p.exprs.is_empty()
             || !p.bundles.is_empty()
+            || !p.use_blocks.is_empty()
         {
             Err(InterpreterError::ReduceError(String::from(
                 "Error: non unforgeable found where unforgeable expected.",
@@ -8023,6 +8103,7 @@ impl DebruijnInterpreter {
             && !p.matches.is_empty()
             && !p.unforgeables.is_empty()
             && !p.bundles.is_empty()
+            || !p.use_blocks.is_empty()
         {
             Err(InterpreterError::ReduceError(String::from(
                 "Error: parallel or non expression found where expression expected.",
@@ -8072,6 +8153,7 @@ impl DebruijnInterpreter {
             && !p.matches.is_empty()
             && !p.unforgeables.is_empty()
             && !p.bundles.is_empty()
+            || !p.use_blocks.is_empty()
         {
             Err(InterpreterError::ReduceError(String::from(
                 "Error: parallel or non expression found where expression expected.",
@@ -8165,6 +8247,16 @@ impl DebruijnInterpreter {
                 .collect(),
         );
 
+        locally_free = union(
+            locally_free,
+            par.use_blocks
+                .iter()
+                .flat_map(|block| block.space.iter().chain(block.body.iter()))
+                .fold(Vec::new(), |acc, part| {
+                    union(acc, part.locally_free.clone())
+                }),
+        );
+
         par.locally_free = locally_free;
         par
     }
@@ -8232,6 +8324,8 @@ impl DebruijnInterpreter {
             single_term_evaluations: Arc::new(AtomicU64::new(0)),
             yielded_single_term_evaluations: Arc::new(AtomicU64::new(0)),
             spawned_eval_tasks: Arc::new(AtomicU64::new(0)),
+            space_ctx: Default::default(),
+            reified: super::reified::runtime::unavailable(),
             // Default: reject fs native URNs.  Genesis composition
             // flips the flag off via a yet-to-land runtime slice.
             filter_fs_native_urns: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -8282,6 +8376,8 @@ fn get_type(expr_instance: ExprInstance) -> String {
         ExprInstance::EVarBody(_) => String::from("evar"),
         ExprInstance::EListBody(_) => String::from("list"),
         ExprInstance::ETupleBody(_) => String::from("tuple"),
+        ExprInstance::EFreeBody(_) => String::from("free"),
+        ExprInstance::EParamsBody(_) => String::from("params"),
         ExprInstance::ESetBody(_) => String::from("set"),
         ExprInstance::EMapBody(_) => String::from("map"),
         ExprInstance::EPathmapBody(_) => String::from("pathmap"),
@@ -8431,6 +8527,12 @@ fn par_contains_nan_double(par: &Par) -> bool {
             kv.key.as_ref().is_some_and(par_contains_nan_double)
                 || kv.value.as_ref().is_some_and(par_contains_nan_double)
         }),
+        Some(ExprInstance::EFreeBody(free)) => free.args.iter().any(par_contains_nan_double),
+        Some(ExprInstance::EParamsBody(params)) => params
+            .positional
+            .iter()
+            .chain(params.named.values())
+            .any(par_contains_nan_double),
         _ => false,
     })
 }
@@ -8621,6 +8723,7 @@ fn extract_bool(par: &Par) -> Option<bool> {
         || !par.conditionals.is_empty()
         || !par.cost_signed_terms.is_empty()
         || !par.cost_stacks.is_empty()
+        || !par.use_blocks.is_empty()
         || par.exprs.len() != 1
     {
         return None;
@@ -8641,6 +8744,7 @@ fn describe_par_type(par: &Par) -> String {
         && par.unforgeables.is_empty()
         && par.connectives.is_empty()
         && par.conditionals.is_empty()
+        && par.use_blocks.is_empty()
     {
         match par.exprs[0].expr_instance.as_ref() {
             Some(ExprInstance::GBool(_)) => "Bool".to_string(),
@@ -8688,7 +8792,8 @@ fn solely_term(body: &Par) -> Option<&CostSignedTerm> {
         && body.matches.is_empty()
         && body.bundles.is_empty()
         && body.conditionals.is_empty()
-        && body.cost_stacks.is_empty();
+        && body.cost_stacks.is_empty()
+        && body.use_blocks.is_empty();
     if !rest_empty {
         return None;
     }
@@ -8724,6 +8829,9 @@ pub fn is_elaborated_deployment(par: &Par, origin: &models::rhoapi::SealOrigin) 
         .and_then(|term| term.seal.as_ref())
         .is_some_and(|seal| seal.kind == 1 && seal.origin == seal::origin_digest(origin))
 }
+
+#[path = "reified/reducer_hooks.rs"]
+mod reified_hooks;
 
 #[cfg(test)]
 mod join_comm_tasks_tests {
@@ -8860,5 +8968,65 @@ mod is_mergeable_channel_tests {
             merge_type(tuple(vec![other(), bitmask_or_mergeable_tag_name()])).await,
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod use_block_predicate_tests {
+    use models::rhoapi::{GPrivate, UseBlock};
+    use models::rust::utils::new_gbool_par;
+    use rspace_plus_plus::rspace::rspace::RSpace;
+
+    use super::*;
+    use crate::rust::interpreter::test_utils::persistent_store_tester::create_test_space;
+
+    fn with_a_use_block(value: Par) -> Par {
+        Par {
+            use_blocks: vec![UseBlock {
+                space: Some(Par::default()),
+                body: Some(Par::default()),
+            }],
+            ..value
+        }
+    }
+
+    #[tokio::test]
+    async fn each_reducer_predicate_treats_a_use_block_as_a_process() {
+        let (_, reducer) =
+            create_test_space::<RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>>()
+                .await;
+        let env = Env::new();
+        let integer = new_gint_par(1, Vec::new(), false);
+        let boolean = new_gbool_par(true, Vec::new(), false);
+        let name = Par::default().with_unforgeables(vec![GUnforgeable {
+            unf_instance: Some(UnfInstance::GPrivateBody(GPrivate { id: vec![1] })),
+        }]);
+        assert!(reducer.eval_single_expr(&integer, &env).is_ok());
+        assert!(reducer.eval_single_unforgeable(&name).is_ok());
+        assert_eq!(reducer.eval_to_i64(&integer, &env).expect("an integer"), 1);
+        assert!(reducer.eval_to_bool(&boolean, &env).expect("a boolean"));
+        assert_eq!(extract_bool(&boolean), Some(true));
+        assert_eq!(describe_par_type(&boolean), "Bool");
+        let integer = with_a_use_block(integer);
+        let boolean = with_a_use_block(boolean);
+        let name = with_a_use_block(name);
+        assert!(matches!(
+            reducer.eval_single_expr(&integer, &env),
+            Err(InterpreterError::ReduceError(_))
+        ));
+        assert!(matches!(
+            reducer.eval_single_unforgeable(&name),
+            Err(InterpreterError::ReduceError(_))
+        ));
+        assert!(matches!(
+            reducer.eval_to_i64(&integer, &env),
+            Err(InterpreterError::ReduceError(_))
+        ));
+        assert!(matches!(
+            reducer.eval_to_bool(&boolean, &env),
+            Err(InterpreterError::ReduceError(_))
+        ));
+        assert_eq!(extract_bool(&boolean), None);
+        assert_eq!(describe_par_type(&boolean), "non-boolean process");
     }
 }

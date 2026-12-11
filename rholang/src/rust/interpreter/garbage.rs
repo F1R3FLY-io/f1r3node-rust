@@ -46,7 +46,8 @@ fn par_lf_is_unreliably_empty(par: &Par) -> bool {
             || !par.news.is_empty()
             || !par.matches.is_empty()
             || !par.bundles.is_empty()
-            || !par.conditionals.is_empty())
+            || !par.conditionals.is_empty()
+            || !par.use_blocks.is_empty())
 }
 
 fn check_par(idx: usize, par: &Par) -> bool {
@@ -145,6 +146,17 @@ fn check_par(idx: usize, par: &Par) -> bool {
     for b in &par.bundles {
         let body = b.body.as_ref().expect("bundle body");
         if bitset_contains(&body.locally_free, idx) {
+            return false;
+        }
+    }
+
+    for block in &par.use_blocks {
+        if block
+            .space
+            .iter()
+            .chain(block.body.iter())
+            .any(|part| bitset_contains(&part.locally_free, idx))
+        {
             return false;
         }
     }

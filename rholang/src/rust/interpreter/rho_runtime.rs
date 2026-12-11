@@ -24,6 +24,7 @@ use rspace_plus_plus::rspace::replay_rspace_interface::IReplayRSpace;
 use rspace_plus_plus::rspace::rspace::{RSpace, RSpaceStore};
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
 use rspace_plus_plus::rspace::search_charge::SearchWork;
+use rspace_plus_plus::rspace::space_store_handle::SpaceTxnHost;
 use rspace_plus_plus::rspace::trace::Log;
 use rspace_plus_plus::rspace::tuplespace_interface::Tuplespace;
 
@@ -41,6 +42,7 @@ use super::interpreter::{EvaluateResult, Interpreter, InterpreterImpl};
 use super::merging::mergeable_tags::bitmask_or_tag;
 use super::reduce::DebruijnInterpreter;
 use super::registry::registry_bootstrap::ast;
+use super::reified;
 use super::storage::charging_rspace::ChargingRSpace;
 use super::substitute::Substitute;
 use super::system_processes::{
@@ -1663,6 +1665,7 @@ async fn setup_reducer(
     chromadb_service: SharedChromaDBService,
     cost: _cost,
     fs_handles: super::io::handle_table::FileHandleTable,
+    reified_runtime: Arc<reified::runtime::ReifiedRuntime>,
 ) -> Arc<DebruijnInterpreter> {
     let urn_phase = UrnPhase {
         fs_native_filtered: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -1719,6 +1722,8 @@ async fn setup_reducer(
         elaborate_next: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         funding: Arc::new(std::sync::Mutex::new(None)),
         trapped_gprivates: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+        space_ctx: Default::default(),
+        reified: reified_runtime,
     });
 
     reducer_cell.set(Arc::downgrade(&reducer)).ok().unwrap();
@@ -1867,6 +1872,7 @@ fn setup_maps_and_refs(
 
 pub async fn create_rho_env<T>(
     mut rspace: T,
+    space_runtime: Arc<reified::runtime::ReifiedRuntime>,
     merge_chs: Arc<tokio::sync::RwLock<HashMap<Par, MergeType>>>,
     mergeable_tags: Arc<HashMap<Par, MergeType>>,
     extra_system_processes: &mut Vec<Definition>,
@@ -1889,6 +1895,7 @@ where
         + Sync
         + 'static,
 {
+    reified::system_processes::register(extra_system_processes, &space_runtime);
     let maps_and_refs = setup_maps_and_refs(extra_system_processes);
     let (block_data_ref, invalid_blocks, deploy_data_ref, mut urn_map, proc_defs) = maps_and_refs;
 
@@ -1937,6 +1944,7 @@ where
         chromadb_service,
         cost,
         fs_handles,
+        space_runtime,
     )
     .await;
 
@@ -1984,12 +1992,14 @@ async fn create_runtime<T>(
 ) -> Result<RhoRuntimeImpl, InterpreterError>
 where
     T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>
+        + SpaceTxnHost<Par, BindPattern, ListParWithRandom, TaggedContinuation>
         + Clone
         + Send
         + Sync
         + 'static,
 {
     let cost = CostAccounting::empty_cost();
+    let space_runtime = reified::runtime::for_host(rspace.clone(), cost.clone());
     let merge_chs = Arc::new(tokio::sync::RwLock::new(HashMap::<Par, MergeType>::new()));
     // One FS handle table per runtime, shared by the dispatch-table-
     // side `FsProcesses` (via a clone) and exposed as a public field
@@ -2001,6 +2011,7 @@ where
 
     let rho_env = create_rho_env(
         rspace,
+        space_runtime,
         merge_chs.clone(),
         mergeable_tags,
         extra_system_processes,
@@ -2062,6 +2073,7 @@ pub async fn create_rho_runtime<T>(
 ) -> Result<RhoRuntimeImpl, InterpreterError>
 where
     T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>
+        + SpaceTxnHost<Par, BindPattern, ListParWithRandom, TaggedContinuation>
         + Clone
         + Send
         + Sync
@@ -2104,6 +2116,7 @@ pub async fn create_replay_rho_runtime<T>(
 ) -> Result<RhoRuntimeImpl, InterpreterError>
 where
     T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>
+        + SpaceTxnHost<Par, BindPattern, ListParWithRandom, TaggedContinuation>
         + Clone
         + Send
         + Sync
@@ -2129,11 +2142,13 @@ pub(crate) async fn _create_runtimes<T, R>(
 ) -> Result<(RhoRuntimeImpl, RhoRuntimeImpl), InterpreterError>
 where
     T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>
+        + SpaceTxnHost<Par, BindPattern, ListParWithRandom, TaggedContinuation>
         + Clone
         + Send
         + Sync
         + 'static,
     R: IReplayRSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>
+        + SpaceTxnHost<Par, BindPattern, ListParWithRandom, TaggedContinuation>
         + Clone
         + Send
         + Sync

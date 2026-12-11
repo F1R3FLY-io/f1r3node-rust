@@ -100,7 +100,7 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
     }
 }
 
-fn guard_holds(k: &TaggedContinuation, matched: &[ListParWithRandom]) -> bool {
+pub(crate) fn guard_holds(k: &TaggedContinuation, matched: &[ListParWithRandom]) -> bool {
     let Some(guard) = k.guard.as_ref() else {
         return true;
     };
@@ -141,6 +141,7 @@ fn extract_bool(par: &Par) -> Option<bool> {
         || !par.conditionals.is_empty()
         || !par.cost_signed_terms.is_empty()
         || !par.cost_stacks.is_empty()
+        || !par.use_blocks.is_empty()
         || par.exprs.len() != 1
     {
         return None;

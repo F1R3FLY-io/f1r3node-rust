@@ -61,15 +61,11 @@ impl ContractCall {
                 Box::pin(async move {
                     let reducer = dispatcher.reducer()?;
                     let dispatch_type = reducer
-                        .produce(
-                            ch_cloned,
-                            ListParWithRandom {
-                                pars: values_vec,
-                                random_state: rand,
-                                seal: None,
-                            },
-                            false,
-                        )
+                        .produce_reply(ch_cloned, ListParWithRandom {
+                            pars: values_vec,
+                            random_state: rand,
+                            seal: None,
+                        })
                         .await?;
 
                     match dispatch_type {

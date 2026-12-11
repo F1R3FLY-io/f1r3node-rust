@@ -200,6 +200,7 @@ mod tests {
                 remainder: None,
             },
             rhs: Source::Simple { name: channel_name },
+            query_spec: None,
         };
 
         // Create continuation body: Nil
@@ -229,6 +230,7 @@ mod tests {
                     remainder: None,
                     free_count: 0,
                     cost_signature: None,
+                    query_spec: None,
                 }],
                 body: Some(Par::default()),
                 persistent: false,

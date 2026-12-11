@@ -76,6 +76,12 @@ impl HasLocallyFree for Expr {
             Some(ELambdaBody(e)) => e.connective_used,
             Some(EAppBody(e)) => e.connective_used,
             Some(EPiBody(e)) => e.connective_used,
+            Some(EFreeBody(e)) => e.args.iter().any(|p| p.connective_used),
+            Some(EParamsBody(e)) => e
+                .positional
+                .iter()
+                .chain(e.named.values())
+                .any(|p| p.connective_used),
 
             Some(EVarBody(EVar { v })) => required(v, "variable").connective_used(),
             Some(ENotBody(ENot { p }) | ENegBody(ENeg { p })) => {
@@ -128,6 +134,17 @@ impl HasLocallyFree for Expr {
             Some(ELambdaBody(e)) => e.locally_free.clone(),
             Some(EAppBody(e)) => e.locally_free.clone(),
             Some(EPiBody(e)) => e.locally_free.clone(),
+            Some(EFreeBody(e)) => e
+                .args
+                .iter()
+                .map(|p| p.locally_free.clone())
+                .fold(Vec::new(), union),
+            Some(EParamsBody(e)) => e
+                .positional
+                .iter()
+                .chain(e.named.values())
+                .map(|p| p.locally_free.clone())
+                .fold(Vec::new(), union),
 
             Some(EVarBody(EVar { v })) => required(v, "variable").locally_free(depth),
             Some(ENotBody(ENot { p }) | ENegBody(ENeg { p })) => {
@@ -275,6 +292,26 @@ impl HasLocallyFree for CostStack {
             .iter()
             .map(signature_locally_free)
             .fold(Vec::new(), union)
+    }
+}
+
+impl HasLocallyFree for UseBlock {
+    fn connective_used(&self) -> bool {
+        self.space.as_ref().is_some_and(|p| p.connective_used)
+            || self.body.as_ref().is_some_and(|p| p.connective_used)
+    }
+
+    fn locally_free(&self, _depth: i32) -> Vec<u8> {
+        union(
+            self.space
+                .as_ref()
+                .map(|p| p.locally_free.clone())
+                .unwrap_or_default(),
+            self.body
+                .as_ref()
+                .map(|p| p.locally_free.clone())
+                .unwrap_or_default(),
+        )
     }
 }
 
@@ -614,6 +651,7 @@ mod tests {
             persistent: false,
             locally_free: create_bit_vector(&[3]),
             connective_used: true,
+            params: None,
         };
         assert!(send.connective_used());
         assert_eq!(send.locally_free(0), create_bit_vector(&[3]));
@@ -662,6 +700,7 @@ mod tests {
             remainder: None,
             free_count: 0,
             cost_signature: None,
+            query_spec: None,
         };
         assert!(!bind.connective_used());
         assert_eq!(
@@ -675,6 +714,7 @@ mod tests {
             remainder: None,
             free_count: 1,
             cost_signature: None,
+            query_spec: None,
         };
         assert!(dirty_bind.connective_used());
 

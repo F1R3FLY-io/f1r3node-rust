@@ -47,7 +47,7 @@ pub fn comm_bound(term: &Par) -> Option<u64> {
 }
 
 fn par_bound(par: &Par, scope: &mut Vec<Binder>) -> Option<u64> {
-    if !par.cost_stacks.is_empty() {
+    if !par.cost_stacks.is_empty() || !par.use_blocks.is_empty() {
         return None;
     }
     if par.exprs.iter().any(evaluates_a_process) {
@@ -98,6 +98,9 @@ fn scoped(scope: &mut Vec<Binder>, binders: Vec<Binder>, body: &Par) -> Option<u
 }
 
 fn new_bound(new: &New, scope: &mut Vec<Binder>) -> Option<u64> {
+    if !new.space_types.is_empty() {
+        return None;
+    }
     let count = usize::try_from(new.bind_count).ok()?;
     let fresh = count.checked_sub(new.uri.len())?;
     let binders = std::iter::repeat_n(Binder::Private, fresh)
@@ -107,7 +110,7 @@ fn new_bound(new: &New, scope: &mut Vec<Binder>) -> Option<u64> {
 }
 
 fn send_bound(send: &Send, scope: &[Binder]) -> Option<()> {
-    if send.persistent || !is_private(send.chan.as_ref()?, scope) {
+    if send.persistent || send.params.is_some() || !is_private(send.chan.as_ref()?, scope) {
         return None;
     }
     Some(())
@@ -118,7 +121,7 @@ fn receive_bound(receive: &Receive, scope: &mut Vec<Binder>) -> Option<u64> {
         return None;
     }
     for bind in &receive.binds {
-        if !is_private(bind.source.as_ref()?, scope) {
+        if bind.query_spec.is_some() || !is_private(bind.source.as_ref()?, scope) {
             return None;
         }
     }
@@ -137,7 +140,8 @@ fn is_private(channel: &Par, scope: &[Binder]) -> bool {
         && channel.connectives.is_empty()
         && channel.conditionals.is_empty()
         && channel.cost_signed_terms.is_empty()
-        && channel.cost_stacks.is_empty();
+        && channel.cost_stacks.is_empty()
+        && channel.use_blocks.is_empty();
     match (only_a_variable, channel.exprs.as_slice()) {
         (true, [expr]) => match &expr.expr_instance {
             Some(ExprInstance::EVarBody(var)) => {
@@ -249,7 +253,7 @@ impl Estimate<'_> {
     }
 
     fn par(&mut self, par: &Par) -> Option<()> {
-        if !par.cost_stacks.is_empty() {
+        if !par.cost_stacks.is_empty() || !par.use_blocks.is_empty() {
             return None;
         }
         for send in &par.sends {

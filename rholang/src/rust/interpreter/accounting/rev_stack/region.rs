@@ -296,6 +296,13 @@ fn visit_par(par: &Par, scope: &mut Scope, named: &mut Vec<Named>) {
         .flatten()
         .for_each(|p| visit_par(p, scope, named));
     }
+    for block in &par.use_blocks {
+        block
+            .space
+            .iter()
+            .chain(block.body.iter())
+            .for_each(|p| visit_par(p, scope, named));
+    }
     for connective in &par.connectives {
         visit_connective(connective, scope, named);
     }
@@ -348,6 +355,10 @@ fn visit_expr(expr: &Expr, scope: &mut Scope, named: &mut Vec<Named>) {
             pars.extend(e.kvs.iter().flat_map(|kv| kv.key.iter().chain(&kv.value)))
         }
         Some(ExprInstance::EMethodBody(e)) => pars.extend(e.target.iter().chain(&e.arguments)),
+        Some(ExprInstance::EFreeBody(e)) => pars.extend(&e.args),
+        Some(ExprInstance::EParamsBody(e)) => {
+            pars.extend(e.positional.iter().chain(e.named.values()))
+        }
         _ => {}
     }
     pars.into_iter().for_each(|p| visit_par(p, scope, named));
