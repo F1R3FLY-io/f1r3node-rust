@@ -628,8 +628,10 @@ impl EnvelopeExecutor {
         let purses = Arc::new(BlockPurses::new(Box::new(reader), gate.table.clone()));
         let runs_admitted = admitted_runs(&gate);
         let gate_time = started.elapsed();
+        let sums = Arc::new(EnvelopeSums::default());
         let effects: Vec<EnvelopeEffect> = stream::iter(envelopes.into_iter().enumerate())
             .map(|(i, envelope)| {
+                let sums = Arc::clone(&sums);
                 let gate = &gate;
                 let inputs = &inputs;
                 let block_data = block_data.clone();
@@ -657,7 +659,7 @@ impl EnvelopeExecutor {
                                 committed,
                             )
                             .await;
-                        record_envelope(&meter, started.elapsed());
+                        sums.add(record_envelope(&meter, started.elapsed()));
                         effect
                     })
                     .await
@@ -670,7 +672,7 @@ impl EnvelopeExecutor {
         let timings = PhaseTimings {
             gate: gate_time,
             runs: started.elapsed() - gate_time,
-            ..PhaseTimings::default()
+            ..sums.timings()
         };
         self.finish(pre_root, inputs, gate, effects, &block_data, timings)
             .await
@@ -1281,8 +1283,8 @@ impl ExecutionBackend for BlockExecutor {
             target: "f1r3fly.v6",
             block = %hex::encode(&block.block_hash),
             deploys = block.body.deploys.len(),
-            envelope_ns = replayed.timings.envelope_time.as_nanos() as u64,
-            seal_attribution_ns = replayed.timings.seal_attribution.as_nanos() as u64,
+            envelope_ns = u64::try_from(replayed.timings.envelope_time.as_nanos()).unwrap_or(u64::MAX),
+            seal_attribution_ns = u64::try_from(replayed.timings.seal_attribution.as_nanos()).unwrap_or(u64::MAX),
             seal_spans = replayed.timings.seal_spans,
             "replayed block envelopes"
         );

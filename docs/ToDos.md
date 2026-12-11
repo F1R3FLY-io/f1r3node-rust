@@ -5316,7 +5316,7 @@ tasks:
     notes:
       - "2026-12-10: the maintainer approved docs/designs/seal-interning-throughput-soak.md. Amendment 1 uses v6.envelope.time, because Protocol 7 replay does not record block.replay.phase.user-deploys.*."
       - "The timer adds four regions: dispatch, handle_result, eval_cost_signed_term, and seal::admits_comm. The accumulator is in MembraneMeter, so no new task-local grows spawned futures."
-      - "reduce.rs is cbc=mandatory. The change needs CbC evidence, together with the PR #1322 gap."
+      - "reduce.rs is cbc=mandatory. The reduce.rs waiver covers this change: ba8fb77522 extended it to the seal-attribution spans, together with the PR #1322 seal-entry memo."
     acceptance:
       - "Each play and replay envelope records v6.envelope.time, accounting.seal-attribution.time, and accounting.seal-attribution.spans with a phase label."
       - "A test plays and replays a block with a COMM and checks the samples."
@@ -5333,6 +5333,7 @@ tasks:
       - "2026-12-10: the mode, 10 new fixture tests (34 in total), the claim text, and the check script are done. check-replay-pressure.sh passes."
       - "2026-12-10: review package casper-replay-pressure-20261210-01 at ba8fb77522. The check script exits 0, the 34 tests pass, and the sources do not change during the check. The four ledgers are pending against the new report."
       - "2026-12-11: jltatbeach accepted the binding in PR #1327 comment 7619265061 at f8d0faea03 and signed the acceptance payload in the cbc-acceptance namespace. The acceptance package casper-replay-pressure-acceptance-20261210-01 and the four discharged ledgers carry the new claim digest."
+      - "2026-12-11: the review of PR #1327 found that the first payload copied an incorrect limit: no CI workflow runs the replay-pressure fixtures. jltatbeach signed a corrected payload. Package casper-replay-pressure-acceptance-20261210-02 supersedes -01, and the four ledgers point to it."
     acceptance:
       - "The mode checks the revert, the cross-build observer, coverage, and the gain verdict of the design."
       - "The replay-pressure claim gets the new statements, and its CbC evidence is verified and accepted again."

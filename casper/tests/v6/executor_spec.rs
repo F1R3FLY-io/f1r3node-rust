@@ -232,7 +232,7 @@ async fn each_envelope_records_its_time_and_seal_attribution_in_play_and_replay(
             )
             .await
             .expect("the block replays");
-        replayed.timings
+        (executed.timings, replayed.timings)
     })
     .await
     .unwrap();
@@ -266,15 +266,26 @@ async fn each_envelope_records_its_time_and_seal_attribution_in_play_and_replay(
             "{phase}: attribution {attribution:?} is part of the envelope time {times:?}"
         );
     }
-    let replay_spans: f64 = histogram(&samples, "accounting.seal-attribution.spans", "replay")
-        .iter()
-        .sum();
-    let replay_attribution: f64 = histogram(&samples, "accounting.seal-attribution.time", "replay")
-        .iter()
-        .sum();
-    assert_eq!(block.seal_spans as f64, replay_spans);
-    assert!((block.seal_attribution.as_secs_f64() - replay_attribution).abs() < 1e-6);
-    assert!(block.envelope_time >= block.seal_attribution);
+    let (played, replayed) = block;
+    for (phase, timings) in [("play", played), ("replay", replayed)] {
+        let spans: f64 = histogram(&samples, "accounting.seal-attribution.spans", phase)
+            .iter()
+            .sum();
+        let attribution: f64 = histogram(&samples, "accounting.seal-attribution.time", phase)
+            .iter()
+            .sum();
+        let times: f64 = histogram(&samples, "v6.envelope.time", phase).iter().sum();
+        assert_eq!(timings.seal_spans as f64, spans, "{phase}");
+        assert!(
+            (timings.seal_attribution.as_secs_f64() - attribution).abs() < 1e-6,
+            "{phase}"
+        );
+        assert!(
+            (timings.envelope_time.as_secs_f64() - times).abs() < 1e-6,
+            "{phase}"
+        );
+        assert!(timings.envelope_time >= timings.seal_attribution, "{phase}");
+    }
 }
 
 fn firings(count: usize) -> String {

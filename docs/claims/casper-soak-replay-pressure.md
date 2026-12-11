@@ -207,7 +207,10 @@ On 2026-12-11, jltatbeach accepted the bounded binding in a PR #1327 comment at 
 
 jltatbeach also signed the acceptance payload with an SSH key in the `cbc-acceptance` namespace.
 The payload binds this specification, the four artifacts, the four pending ledgers, and the review package `casper-replay-pressure-20261210-01`.
-The [acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261210-01/report.json) records the payload, the signature, and the digests after this metadata-only change.
+The first signed payload, in package `casper-replay-pressure-acceptance-20261210-01`, copied an incorrect limit from the review report.
+That limit said that CI runs the replay-pressure fixtures. No CI workflow runs them.
+jltatbeach signed a corrected payload in package `casper-replay-pressure-acceptance-20261210-02`. The review report bytes stay unchanged.
+The [acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261210-02/report.json) records the corrected payload, the signature, the erratum, and the digests after this metadata-only change.
 
 The acceptance of 2026-12-09 in PR #1201 review 6265291926 applied to revision `49ef335c69`.
 This acceptance replaces it for the current revision.

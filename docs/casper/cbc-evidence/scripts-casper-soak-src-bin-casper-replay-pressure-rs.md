@@ -1,6 +1,6 @@
 # CbC Evidence: scripts/casper-soak/src/bin/casper-replay-pressure.rs
 
-jltatbeach accepted this bounded binding in PR #1327 comment 7619265061 and signed the acceptance payload. Node correctness and live execution are outside this discharge.
+jltatbeach accepted this bounded binding in PR #1327 comment 7619265061 and signed the corrected acceptance payload. Node correctness and live execution are outside this discharge.
 
 ```json
 {
@@ -17,15 +17,15 @@ jltatbeach accepted this bounded binding in PR #1327 comment 7619265061 and sign
     "CLAIM-CASPER-SOAK-009"
   ],
   "claim_digests": {
-    "docs/claims/casper-soak-replay-pressure.md": "9bb461ae2663f57f48acf58a525ac350bc4931e2d7faf46c150b36bac9be3b8e"
+    "docs/claims/casper-soak-replay-pressure.md": "7242d110c4a3d9ede91c7bf0ae885a3ce95ad2d90c9de8692f74771d903f4b07"
   },
   "adapter": "embedded",
   "status": "discharged",
   "scope": "controlled-replay-pressure-profile",
   "evidence": {
     "kind": "accepted-controlled-fixtures",
-    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261210-01/report.json",
-    "sha256": "d88d1fb94d2d215ed460d5ca192e0041365811026cb6ac29b58894ba4543061f"
+    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261210-02/report.json",
+    "sha256": "13b20debdb1b535fbf3e3f227a7338c585f989eb66405d7042cb6eb0859b00d0"
   },
   "tiers": {
     "refutation": "controlled-fixtures-pass",
@@ -37,13 +37,13 @@ jltatbeach accepted this bounded binding in PR #1327 comment 7619265061 and sign
   },
   "soak": "pending",
   "waiver": null,
-  "verified_at": "2026-12-11T11:47:24Z",
+  "verified_at": "2026-12-11T12:00:02Z",
   "pending": [],
   "accepted_by": "jltatbeach",
   "previous_ledger": {
-    "commit": "f8d0faea03ec21d21f2df5ff8412bd4d06ca096a",
+    "commit": "bf5f1ebb7ae72f5698ea354e429697c452d52e50",
     "path": "docs/casper/cbc-evidence/scripts-casper-soak-src-bin-casper-replay-pressure-rs.md",
-    "sha256": "e2dca00c92928ae8786d270416df75a3b358c9ffb84795de78b1e1132f24f9ac"
+    "sha256": "47aa50edef43f47bc5e641762b9e9439145fb23ff59a081df802526ade500d3d"
   }
 }
 ```
