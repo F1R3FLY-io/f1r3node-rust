@@ -248,17 +248,25 @@ receive body or a `new` body that holds an installed FLT with a run-time
 selector runs as in ordinary evaluation. Until latent activation exists, the
 FLT is then dropped without a signal, as ordinary evaluation drops it.
 
+A latent FLT is in a receive body, a `new` body, a match case body or guard,
+or a branch of a conditional. A v2 owner binding keeps a latent FLT inert,
+and its handle joins the grants of the request. A v4 grant keeps a latent FLT
+of its language inert. The surface form `x!(P)[k]` gives a v4 grant for each
+run-time selector of a latent FLT in `P` that a binder outside `P` binds. A
+selector that a binder in `P` binds gets no grant. An FLT in a receive or
+match pattern needs no binding. It is inert when exactly one grant has its
+language and that grant gives the `Match` right.
+
 A refused request puts no datum on `x`. The node puts one report on `^spec-err`.
 The node refuses a request in these conditions:
 
 - An owner binding is forged or revoked.
 - The owner bindings do not cover each installed FLT in the subject.
 - A v1 request has an installed FLT in its subject.
-- An owner binding names a latent installed FLT. A latent FLT is in a receive
-  body, a `new` body, a match case body or guard, or a branch of a conditional.
-  Lookahead does not yet activate a latent FLT.
 - An owner binding names an installed FLT in a pattern.
-- A v4 request has a latent FLT or an FLT in a pattern.
+- A v4 request has a latent FLT without exactly one grant of its language.
+- An FLT in a pattern does not have exactly one grant of its language that
+  gives the `Match` right.
 - A v4 request has a data FLT without exactly one grant of its language.
 - An unclaimed top-level FLT of a v4 request has no single grant of its
   language, or its root constructor gives no single category.
@@ -642,7 +650,7 @@ PathMap keys, map values and zipper cursors. The PathMaps come from a first
 lookahead reply and from the PathMap methods `set` and `readZipperAt`, because
 the public source has no PathMap literal. They check the inert result of a
 complete set of owner bindings and the refusal of a partial set. They also
-check the v1 refusal and the refusal of a binding on a latent FLT. A host-only
+check the v1 refusal, and that a binding keeps a latent FLT inert. A host-only
 subject with PathMaps and a zipper passes with no binding.
 
 The application source is the sibling workspace file

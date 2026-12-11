@@ -294,7 +294,7 @@ async fn public_lookahead_refuses_unclaimed_key_flt_without_reply() {
 }
 
 #[tokio::test]
-async fn public_lookahead_refuses_a_latent_claim_until_activation() {
+async fn public_lookahead_keeps_a_claimed_latent_flt_inert() {
     let service = roster_service().await;
     let requests = [
         spec_all(
@@ -312,24 +312,21 @@ async fn public_lookahead_refuses_a_latent_claim_until_activation() {
         response.output
     );
     let errors = rendered_errors(&service).await;
-    assert_eq!(errors.len(), 2, "{errors:?}");
-    assert_eq!(
-        errors
-            .iter()
-            .filter(|error| error.contains("cannot claim a latent occurrence"))
-            .count(),
-        1,
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("do not cover the exact installed occurrence roster"),
         "{errors:?}"
     );
+    let claimed = public_values(&service, "roster.latent.claimed").await;
+    assert_eq!(claimed.len(), 2, "one success and one failure PathMap");
+    let states = only_trace(&claimed[..1]);
     assert_eq!(
-        errors
-            .iter()
-            .filter(|error| error.contains("do not cover the exact installed occurrence roster"))
-            .count(),
-        1,
-        "{errors:?}"
+        states.len(),
+        2,
+        "no step reduces an inert latent occurrence"
     );
-    for reply in ["roster.latent.claimed", "roster.latent.unclaimed"] {
-        assert!(public_values(&service, reply).await.is_empty(), "{reply}");
-    }
+    assert_eq!(trace_set(&claimed[1..]).len(), 0);
+    assert!(public_values(&service, "roster.latent.unclaimed")
+        .await
+        .is_empty());
 }
