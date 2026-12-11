@@ -1052,24 +1052,13 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
                     })
             })
             .transpose()?;
-        let made = block
-            .body
-            .statements
-            .iter()
-            .filter(|statement| {
-                matches!(
-                    statement,
-                    models::rust::casper::protocol::casper_message::Statement::RecoveryCommitment { .. }
-                ) && previous
-                    .as_ref()
-                    .is_none_or(|previous| !previous.body.statements.contains(statement))
-            })
-            .count();
         metrics::counter!(
             crate::rust::metrics_constants::RECOVERY_COMMITMENTS_MADE_METRIC,
             "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
         )
-        .increment(made as u64);
+        .increment(
+            crate::rust::recovery::made_commitments(block, previous.as_ref()).count() as u64,
+        );
 
         // store block
         self.block_store.put_block_message(block)?;

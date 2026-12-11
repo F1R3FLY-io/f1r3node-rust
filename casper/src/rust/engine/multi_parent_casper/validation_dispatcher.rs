@@ -379,18 +379,27 @@ async fn validate_contents(
                     InvalidBlock::InvalidStatement,
                 )));
             };
-            if let Either::Left(block_error) = crate::rust::committee_handoff::validate_block(
-                block,
-                handoff_record,
-                floor,
-                snapshot.chain_id(),
-                &this.block_store,
-                snapshot.shard_conf(),
-                &this.runtime_manager,
-            )
-            .await
-            {
-                return Ok(Either::Left(block_error));
+            let hands_off = handoff_record.is_some()
+                || block.body.statements.iter().any(|statement| {
+                    matches!(
+                        statement,
+                        models::rust::casper::protocol::casper_message::Statement::CommitteeHandoff { .. }
+                    )
+                });
+            if hands_off {
+                if let Either::Left(block_error) = crate::rust::committee_handoff::validate_block(
+                    block,
+                    handoff_record,
+                    floor,
+                    snapshot.chain_id(),
+                    &this.block_store,
+                    snapshot.shard_conf(),
+                    &this.runtime_manager,
+                )
+                .await
+                {
+                    return Ok(Either::Left(block_error));
+                }
             }
         }
         match crate::rust::recovery::commitments_fault(

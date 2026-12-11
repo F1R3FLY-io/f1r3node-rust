@@ -251,13 +251,16 @@ pub struct HandoffMemory {
 
 /// What `validator` adds to a block on `floor` for committee handoffs: the
 /// oldest unrecorded handoff it has not made, and the record of the oldest
-/// unrecorded handoff when its DAG holds a quorum of it.
+/// unrecorded handoff when its DAG holds a quorum of it and a parent has not
+/// recorded it already, as the block's `pre_state` shows.
+#[allow(clippy::too_many_arguments)]
 async fn owed_handoff(
     floor: &FloorContext,
     snapshot: &CasperSnapshot,
     runtime_manager: &RuntimeManager,
     block_store: &KeyValueBlockStore,
     validator: &[u8],
+    pre_state: &BlockHash,
     memory: &mut HandoffMemory,
 ) -> Result<(Option<Statement>, Option<HandoffRecord>), CasperError> {
     let shard_conf = &snapshot.on_chain_state.shard_conf;
@@ -300,6 +303,17 @@ async fn owed_handoff(
             FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm),
         )?,
         None => None,
+    };
+    let record = match record {
+        Some(record)
+            if runtime_manager
+                .handoff_records(pre_state)
+                .await?
+                .contains_key(&record.epoch) =>
+        {
+            None
+        }
+        record => record,
     };
     Ok((statement, record))
 }
@@ -3477,6 +3491,7 @@ pub async fn create_with_progress(
                 runtime_manager,
                 block_store,
                 &validator_identity.public_key.bytes,
+                &merge_pre_info.state,
                 handoff_memory,
             )
             .await?
@@ -3694,7 +3709,7 @@ pub async fn create_with_progress(
         .find(|justification| justification.validator == own)
         .map(|justification| justification.latest_block_hash.clone());
     let intents = block_store.recovery_intents()?;
-    let commitments = crate::rust::recovery::owed_commitments(
+    let owed = crate::rust::recovery::owed_commitments(
         &own,
         own_latest.as_ref(),
         &intents,
@@ -3707,10 +3722,17 @@ pub async fn create_with_progress(
         casper_snapshot.on_chain_state.shard_conf.epoch_length,
     )?;
     // An intent is answered once; a validator still recovering after its
-    // commitment lapses asks again.
+    // commitment lapses asks again. One this block answers stays until the
+    // block is stored, so a block that is discarded answers nothing.
     for intent in &intents {
-        block_store.remove_recovery_intent(&intent.validator)?;
+        let answered = owed.made.iter().any(|statement| {
+            matches!(statement, Statement::RecoveryCommitment { target, .. } if *target == intent.validator)
+        });
+        if !answered {
+            block_store.remove_recovery_intent(&intent.validator, &intent.recovery_id)?;
+        }
     }
+    let commitments = owed.restated.into_iter().chain(owed.made);
     // A recovering validator's next block is its recovery, built against this
     // block's bonds as validation weighs it; it never signs another block in
     // its place.

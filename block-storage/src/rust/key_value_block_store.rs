@@ -575,9 +575,26 @@ impl KeyValueBlockStore {
             .transpose()
     }
 
-    pub fn remove_recovery_intent(&self, validator: &[u8]) -> Result<(), KvStoreError> {
+    /// Drops `validator`'s kept intent for the recovery `recovery_id`; a newer
+    /// intent of it stays.
+    pub fn remove_recovery_intent(
+        &self,
+        validator: &[u8],
+        recovery_id: &[u8],
+    ) -> Result<(), KvStoreError> {
         let mut key = RECOVERY_INTENT_PREFIX.to_vec();
         key.extend_from_slice(validator);
+        let Some(bytes) = self.store_approved_block.get_one(&key)? else {
+            return Ok(());
+        };
+        let kept = RecoveryIntentProto::decode(bytes.as_slice()).map_err(|err| {
+            KvStoreError::SerializationError(format!(
+                "Recovery intent decoding error. Cause: {err}"
+            ))
+        })?;
+        if kept.recovery_id.as_ref() != recovery_id {
+            return Ok(());
+        }
         self.store_approved_block.delete(vec![key]).map(|_| ())
     }
 

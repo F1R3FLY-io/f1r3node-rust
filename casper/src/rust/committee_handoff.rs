@@ -281,9 +281,10 @@ fn anchor_epoch(anchor: &BlockMessage, epoch_length: i32) -> Result<i64, String>
 
 /// The proof a joiner checks with [`verify_anchor`] that `anchor`, this
 /// node's last finalized block, is on its chain: `records` are those PoS
-/// holds in the anchor's state, and each witness is the lowest block of a
-/// member of the anchor's committee that is the anchor or builds on it. An
-/// honest validator signs only blocks it found valid, its own included.
+/// holds in the anchor's state, and each witness is the block of a member of
+/// the anchor's committee nearest the anchor by parents, the anchor itself
+/// included. An honest validator signs only blocks it found valid, its own
+/// included. One walk up the anchor's descendants finds every witness.
 /// `None` when the witnesses this node holds are no quorum.
 pub fn anchor_proof(
     anchor: &BlockMessage,
@@ -299,21 +300,51 @@ pub fn anchor_proof(
         &records,
         anchor_epoch(anchor, epoch_length).map_err(CasperError::RuntimeError)?,
     );
-    let latest = dag.latest_message_hashes();
+    let members: HashSet<&Bytes> = committee.iter().map(|bond| &bond.validator).collect();
+    let mut nearest: BTreeMap<Bytes, BlockHash> = BTreeMap::new();
+    if members.contains(&anchor.sender) {
+        nearest.insert(anchor.sender.clone(), anchor.block_hash.clone());
+    }
+    let mut parent_of: BTreeMap<BlockHash, BlockHash> = BTreeMap::new();
+    let mut queue = std::collections::VecDeque::from([anchor.block_hash.clone()]);
+    while nearest.len() < members.len() {
+        let Some(hash) = queue.pop_front() else {
+            break;
+        };
+        for child in dag.children(&hash)?.into_iter().flatten() {
+            if child == anchor.block_hash || parent_of.contains_key(&child) {
+                continue;
+            }
+            let Some(meta) = dag.lookup(&child)? else {
+                continue;
+            };
+            parent_of.insert(child.clone(), hash.clone());
+            if members.contains(&meta.sender) {
+                nearest.entry(meta.sender).or_insert_with(|| child.clone());
+            }
+            queue.push_back(child);
+        }
+    }
     let mut paths = Vec::new();
     for member in &committee {
-        let Some(mut own) = latest.get(&member.validator).cloned() else {
+        let Some(top) = nearest.get(&member.validator) else {
             continue;
         };
-        let mut lowest = None;
-        while let Some(path) = path_to(anchor, &own, block_store)? {
-            lowest = Some(path);
-            match dag.self_justification(&own)? {
-                Some(previous) if previous != own => own = previous,
-                _ => break,
+        let mut path = Vec::new();
+        let mut cursor = top.clone();
+        let complete = loop {
+            let Some(block) = block_store.get(&cursor)? else {
+                break false;
+            };
+            path.push(block);
+            match parent_of.get(&cursor) {
+                Some(parent) if *parent != anchor.block_hash => cursor = parent.clone(),
+                _ => break true,
             }
+        };
+        if complete {
+            paths.push(path);
         }
-        paths.extend(lowest);
     }
     let tops: Vec<BlockMessage> = paths.iter().map(|path| path[0].clone()).collect();
     let genesis_facts = Genesis::of(genesis);
@@ -330,25 +361,6 @@ pub fn anchor_proof(
             .collect(),
         unheard,
     }))
-}
-
-/// The shortest chain of parents from `from` down to `anchor` itself or a
-/// block whose parents include it, `from` first; `None` when `from` neither
-/// is the anchor nor builds on it.
-fn path_to(
-    anchor: &BlockMessage,
-    from: &BlockHash,
-    block_store: &KeyValueBlockStore,
-) -> Result<Option<Vec<BlockMessage>>, CasperError> {
-    if *from == anchor.block_hash {
-        return Ok(Some(vec![anchor.clone()]));
-    }
-    parent_path(
-        from,
-        &anchor.block_hash,
-        anchor.body.state.block_number,
-        block_store,
-    )
 }
 
 /// The shortest chain of parents from `from` down to a block whose parents

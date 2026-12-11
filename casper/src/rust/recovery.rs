@@ -675,18 +675,8 @@ pub fn lie_evidence(
             None => return Ok(None),
         }
     };
-    // A sender's first block makes every commitment it carries.
-    let made_before: &[Statement] = match &previous {
-        Some(previous) => &previous.body.statements,
-        None => &[],
-    };
-    for statement in &block.body.statements {
-        let Some(p) = promise(statement) else {
-            continue;
-        };
-        if made_before.contains(statement) {
-            continue;
-        }
+    for statement in made_commitments(block, previous.as_ref()) {
+        let p = promise(statement).expect("only commitments are made");
         let named = (!p.latest_hash.is_empty()).then_some(p.latest_hash);
         let floor = floor_of(block);
         let (later, contradiction) =
@@ -933,6 +923,14 @@ pub fn cite_committed(
     Ok(())
 }
 
+/// The commitments a validator's next block carries: those restated from its
+/// latest block, then those it makes to answer kept intents.
+#[derive(Debug, Default, PartialEq)]
+pub struct Owed {
+    pub restated: Vec<Statement>,
+    pub made: Vec<Statement>,
+}
+
 /// The commitments this validator, `own`, carries in its next block over
 /// `floor`: every live one its latest block carries, then one for each kept
 /// intent of another validator whose target it holds no live commitment for,
@@ -950,7 +948,7 @@ pub fn owed_commitments(
     genesis: &BlockHash,
     block_number: i64,
     epoch_length: i32,
-) -> Result<Vec<Statement>, CasperError> {
+) -> Result<Owed, CasperError> {
     let previous = match own_latest.filter(|hash| *hash != genesis) {
         Some(hash) => {
             let number = dag.lookup_unsafe(hash)?.block_number;
@@ -959,7 +957,7 @@ pub fn owed_commitments(
         None => Vec::new(),
     };
     if previous.is_empty() && intents.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Owed::default());
     }
     let epoch =
         crate::rust::committee_handoff::FloorCommittees::epoch_of(block_number, epoch_length)?;
@@ -970,30 +968,26 @@ pub fn owed_commitments(
             .map(|justification| justification.latest_block_hash.clone())
             .filter(|hash| hash != genesis)
     };
-    let mut owed: Vec<Statement> = Vec::new();
+    let mut owed = Owed::default();
     for statement in previous {
         let Some(p) = promise(&statement) else {
             continue;
         };
         if live_in(p.since_epoch, epoch) && !kept_by(&statement, cited_of(p.target).as_ref(), dag)?
         {
-            owed.push(statement);
+            owed.restated.push(statement);
         }
     }
     for intent in intents {
         let committed = owed
+            .restated
             .iter()
             .any(|statement| promise(statement).is_some_and(|p| *p.target == intent.validator));
         let bonded = bonds.iter().any(|bond| bond.validator == intent.validator);
         if committed || !bonded || intent.validator.as_ref() == own {
             continue;
         }
-        let cited = justifications
-            .iter()
-            .find(|justification| justification.validator == intent.validator)
-            .map(|justification| justification.latest_block_hash.clone())
-            .filter(|hash| hash != genesis);
-        let (latest_hash, latest_seq) = match cited {
+        let (latest_hash, latest_seq) = match cited_of(&intent.validator) {
             Some(hash) => {
                 let seq = dag.lookup_unsafe(&hash)?.sequence_number;
                 (hash, seq)
@@ -1004,7 +998,7 @@ pub fn owed_commitments(
         if finalized_above(floor, &intent.validator, named, latest_seq, dag)? {
             continue;
         }
-        owed.push(Statement::RecoveryCommitment {
+        owed.made.push(Statement::RecoveryCommitment {
             target: intent.validator.clone(),
             recovery_id: intent.recovery_id.clone(),
             latest_hash,
@@ -1013,6 +1007,21 @@ pub fn owed_commitments(
         });
     }
     Ok(owed)
+}
+
+/// The recovery commitments `block` makes: those it carries that its
+/// sender's `previous` block does not. A sender's first block makes every
+/// commitment it carries.
+pub fn made_commitments<'a>(
+    block: &'a BlockMessage,
+    previous: Option<&'a BlockMessage>,
+) -> impl Iterator<Item = &'a Statement> {
+    let made_before: &[Statement] = previous.map_or(&[], |previous| &previous.body.statements);
+    block
+        .body
+        .statements
+        .iter()
+        .filter(move |statement| promise(statement).is_some() && !made_before.contains(statement))
 }
 
 #[cfg(test)]

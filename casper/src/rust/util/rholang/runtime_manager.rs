@@ -279,6 +279,8 @@ pub struct RuntimeManager {
     pub active_validators_cache: Arc<BoundedCache<StateHash, Vec<Validator>>>,
     pub bonds_cache: Arc<BoundedCache<StateHash, Vec<Bond>>>,
     pub quarantined_cache: Arc<BoundedCache<StateHash, Vec<Bond>>>,
+    pub handoff_records_cache:
+        Arc<BoundedCache<StateHash, std::collections::BTreeMap<i64, HandoffRecord>>>,
     /// Cache for merged parent post-state computation keyed by parent-set snapshot context.
     pub parents_post_state_cache:
         Arc<BoundedCache<ParentsPostStateCacheKey, ParentsPostStateCacheVal>>,
@@ -1216,8 +1218,14 @@ impl RuntimeManager {
         &self,
         hash: &StateHash,
     ) -> Result<std::collections::BTreeMap<i64, HandoffRecord>, CasperError> {
+        if let Some(cached) = self.handoff_records_cache.get(hash) {
+            return Ok((*cached).clone());
+        }
         let runtime = self.spawn_runtime(hash).await?;
-        RuntimeOps::new(runtime).handoff_records(hash).await
+        let computed = RuntimeOps::new(runtime).handoff_records(hash).await?;
+        self.handoff_records_cache
+            .insert(hash.clone(), Arc::new(computed.clone()));
+        Ok(computed)
     }
 
     pub async fn committees(
@@ -1732,6 +1740,7 @@ impl RuntimeManager {
             )),
             bonds_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             quarantined_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
+            handoff_records_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             parents_post_state_cache: Arc::new(BoundedCache::new(
                 Self::MAX_PARENTS_POST_STATE_CACHE_ENTRIES,
             )),

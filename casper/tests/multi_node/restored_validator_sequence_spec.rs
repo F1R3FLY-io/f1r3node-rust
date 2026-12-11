@@ -2422,6 +2422,58 @@ async fn a_validator_of_three_recovers_once_both_peers_commit() {
     }
 }
 
+/// A peer's block answering a recovery intent is discarded, as the proposer
+/// discards one its own validation finds the view has moved past: the peer
+/// still holds the intent, and its next block commits. Once a block making
+/// the commitment is stored, the intent is answered and the peer drops it.
+#[tokio::test]
+async fn an_intent_is_answered_by_a_stored_block_not_a_discarded_one() {
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::recovery::sign_intent;
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (mut nodes, _restored, lost) = restored_after_losing_the_latest_block(&record).await;
+    let chain = nodes[1].genesis.block_hash.clone();
+    let recovering = nodes[VALIDATOR]
+        .validator_id_opt
+        .clone()
+        .expect("validator");
+    let state = RecoveryState {
+        recovery_id: vec![7; 32].into(),
+        anchor_hash: chain.clone(),
+    };
+    assert!(nodes[1]
+        .casper
+        .note_recovery_intent(sign_intent(&recovering, &state, &chain))
+        .expect("intent"));
+    let expected = vec![(lost.sender.clone(), lost.block_hash.clone(), lost.seq_num)];
+
+    let discarded = nodes[1].create_block_unsafe(&[]).await.expect("block");
+    assert_eq!(commitments(&discarded), expected);
+    assert_eq!(
+        nodes[1]
+            .block_store
+            .recovery_intents()
+            .expect("intents")
+            .len(),
+        1,
+        "a block not yet stored answers nothing"
+    );
+
+    let stored = propose(&nodes[1], &directory.path().join("peer-record"))
+        .await
+        .block_message_opt
+        .expect("the peer proposes");
+    assert_eq!(commitments(&stored), expected, "the next block commits");
+    assert_eq!(
+        nodes[1].block_store.recovery_intents().expect("intents"),
+        vec![],
+        "the stored block answered the intent"
+    );
+}
+
 /// A node that holds its own validator's recovery intent commits nothing for
 /// it: a commitment would hold its next block to an older one of its blocks.
 #[tokio::test]

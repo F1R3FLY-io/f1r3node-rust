@@ -335,8 +335,9 @@ fn by_validator(
 /// across the epoch change that adds the newcomer; then all three rotate. A
 /// 6-block stall leaves the floor in epoch 2 for one rotation, a 12-block one
 /// jumps it from epoch 0 to 4. Either way the handoff of epoch 2 is recorded,
-/// a joiner deriving committees from genesis reaches the one in force, and
-/// the handoff rows go once the finalized floor holds the record.
+/// by one block while each block builds on the last, a joiner deriving
+/// committees from genesis reaches the one in force, and the handoff rows go
+/// once the finalized floor holds the record.
 #[tokio::test]
 async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
     use casper::rust::casper::MultiParentCasper;
@@ -358,6 +359,7 @@ async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
             .expect("genesis");
         let mut joinable = false;
         let mut pruned = false;
+        let mut carriers = 0;
         for round in 0..stall + MAX_ROUNDS {
             let proposer = if round < stall {
                 0
@@ -368,6 +370,9 @@ async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
                 .create_block_unsafe(&[])
                 .await
                 .expect("block creation");
+            if proto_util::handoff_record(&block).is_some_and(|record| record.epoch == 2) {
+                carriers += 1;
+            }
             for node in nodes.iter_mut() {
                 if !node.contains(&block.block_hash) {
                     assert_eq!(
@@ -417,6 +422,10 @@ async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
         assert!(
             pruned,
             "after a {stall}-block stall the epoch-2 handoff rows go once recorded"
+        );
+        assert_eq!(
+            carriers, 1,
+            "after a {stall}-block stall one block records the handoff of epoch 2"
         );
     }
 }
