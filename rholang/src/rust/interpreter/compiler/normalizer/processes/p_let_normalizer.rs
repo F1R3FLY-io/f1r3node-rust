@@ -15,7 +15,7 @@ use crate::rust::interpreter::compiler::normalize::normalize_ann_proc_in_place;
 use crate::rust::interpreter::compiler::span_utils::SpanContext;
 
 pub fn normalize_p_let<'ast>(
-    bindings: &'ast smallvec::SmallVec<[LetBinding<'ast>; 1]>,
+    bindings: &'ast [LetBinding<'ast>],
     body: &'ast AnnProc<'ast>,
     concurrent: bool,
     let_span: SourceSpan,
@@ -110,7 +110,7 @@ pub fn normalize_p_let<'ast>(
                 // Create bind: lhs <- variable_name
                 let bind = Bind::Linear {
                     lhs: Names {
-                        names: smallvec::SmallVec::from_vec(vec![lhs.names[0]]),
+                        names: vec![lhs.names[0]],
                         remainder: None,
                     },
                     rhs: Source::Simple {
@@ -141,7 +141,7 @@ pub fn normalize_p_let<'ast>(
 
                 let bind = Bind::Linear {
                     lhs: Names {
-                        names: smallvec::SmallVec::from_vec(names),
+                        names,
                         remainder: lhs.remainder,
                     },
                     rhs: Source::Simple {
@@ -382,10 +382,10 @@ mod tests {
 
         // Create: let x <- 42 in { @x!("result") }
         let rhs_42 = ParBuilderUtil::create_ast_long_literal(42, &parser);
-        let bindings = smallvec::SmallVec::from_vec(vec![LetBinding::single(
+        let bindings = vec![LetBinding::single(
             ParBuilderUtil::create_ast_name_var("x"),
             rhs_42,
-        )]);
+        )];
 
         let x_channel = ParBuilderUtil::create_ast_name_var("x");
         let result_input = ParBuilderUtil::create_ast_string_literal("result", &parser);
@@ -430,10 +430,10 @@ mod tests {
         let rhs_1 = ParBuilderUtil::create_ast_long_literal(1, &parser);
         let rhs_2 = ParBuilderUtil::create_ast_long_literal(2, &parser);
 
-        let bindings = smallvec::SmallVec::from_vec(vec![
+        let bindings = vec![
             LetBinding::single(ParBuilderUtil::create_ast_name_var("x"), rhs_1),
             LetBinding::single(ParBuilderUtil::create_ast_name_var("y"), rhs_2),
-        ]);
+        ];
 
         let x_channel = ParBuilderUtil::create_ast_name_var("x");
         let y_eval =
@@ -476,16 +476,16 @@ mod tests {
         let rhs_2 = ParBuilderUtil::create_ast_long_literal(2, &parser);
         let rhs_3 = ParBuilderUtil::create_ast_long_literal(3, &parser);
 
-        let bindings = smallvec::SmallVec::from_vec(vec![LetBinding {
+        let bindings = vec![LetBinding {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![Name::NameVar(Var::Id(Id {
+                names: vec![Name::NameVar(Var::Id(Id {
                     name: "x",
                     pos: SourcePos { line: 0, col: 0 },
-                }))]),
+                }))],
                 remainder: None,
             },
-            rhs: smallvec::SmallVec::from_vec(vec![rhs_1, rhs_2, rhs_3]),
-        }]);
+            rhs: vec![rhs_1, rhs_2, rhs_3],
+        }];
 
         let x_channel = ParBuilderUtil::create_ast_name_var("x");
         let got_first_input = ParBuilderUtil::create_ast_string_literal("got first", &parser);
@@ -527,7 +527,7 @@ mod tests {
         let parser = rholang_parser::RholangParser::new();
 
         // Create: let in { @"stdout"!("hello") }
-        let bindings = smallvec::SmallVec::new();
+        let bindings = Vec::new();
 
         let stdout_proc = ParBuilderUtil::create_ast_string_literal("stdout", &parser);
         let channel = ParBuilderUtil::create_ast_quote_name(stdout_proc);
@@ -595,10 +595,10 @@ mod tests {
 
         // Create outer let: let x <- 1 in { <inner_let> }
         let rhs_1 = ParBuilderUtil::create_ast_long_literal(1, &parser);
-        let bindings = smallvec::SmallVec::from_vec(vec![LetBinding::single(
+        let bindings = vec![LetBinding::single(
             ParBuilderUtil::create_ast_name_var("x"),
             rhs_1,
-        )]);
+        )];
 
         let body = inner_let;
         let concurrent = false;

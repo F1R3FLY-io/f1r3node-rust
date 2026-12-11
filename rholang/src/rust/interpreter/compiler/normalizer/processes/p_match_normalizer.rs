@@ -345,7 +345,7 @@ mod tests {
 
         let bind = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![x_pattern]),
+                names: vec![x_pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: nil_source },
@@ -468,7 +468,7 @@ mod tests {
 
         let bind = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![match_pattern]),
+                names: vec![match_pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: nil_source },

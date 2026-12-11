@@ -269,11 +269,7 @@ impl ParBuilderUtil {
         names: Vec<Name<'ast>>,
         remainder: Option<Var<'ast>>,
     ) -> Names<'ast> {
-        use smallvec::SmallVec;
-        Names {
-            names: SmallVec::from_vec(names),
-            remainder,
-        }
+        Names { names, remainder }
     }
 
     // Helper for creating Contract

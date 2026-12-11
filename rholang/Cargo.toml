@@ -62,7 +62,6 @@ smallvec = { version = "1.15.1", features = [
 	"union",
 	"const_generics",
 	"const_new",
-	"may_dangle",
 ] }
 typed-arena = "2.0.2"
 num-bigint = { workspace = true, features = ["serde"] }

@@ -645,10 +645,10 @@ mod tests {
 
         let bind = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![
+                names: vec![
                     ParBuilderUtil::create_ast_name_var("x"),
                     ParBuilderUtil::create_ast_name_var("y"),
-                ]),
+                ],
                 remainder: None,
             },
             rhs: Source::Simple { name: channel },
@@ -751,7 +751,7 @@ mod tests {
 
         let bind = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![pattern]),
+                names: vec![pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: channel },
@@ -815,10 +815,7 @@ mod tests {
 
         let bind1 = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![
-                    ParBuilderUtil::create_ast_name_var("x1"),
-                    y1_pattern,
-                ]),
+                names: vec![ParBuilderUtil::create_ast_name_var("x1"), y1_pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: nil_channel },
@@ -833,10 +830,7 @@ mod tests {
 
         let bind2 = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![
-                    ParBuilderUtil::create_ast_name_var("x2"),
-                    y2_pattern,
-                ]),
+                names: vec![ParBuilderUtil::create_ast_name_var("x2"), y2_pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: one_channel },
@@ -967,10 +961,7 @@ mod tests {
 
         let bind1 = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![
-                    ParBuilderUtil::create_ast_name_var("x1"),
-                    y1_pattern,
-                ]),
+                names: vec![ParBuilderUtil::create_ast_name_var("x1"), y1_pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: nil_channel },
@@ -984,10 +975,7 @@ mod tests {
 
         let bind2 = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![
-                    ParBuilderUtil::create_ast_name_var("x2"),
-                    y1_pattern2,
-                ]),
+                names: vec![ParBuilderUtil::create_ast_name_var("x2"), y1_pattern2],
                 remainder: None,
             },
             rhs: Source::Simple { name: one_channel },
