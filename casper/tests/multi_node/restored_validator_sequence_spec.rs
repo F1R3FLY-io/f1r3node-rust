@@ -594,7 +594,9 @@ async fn a_block_from_before_the_crash_is_kept_beside_the_recovery_without_an_eq
 #[tokio::test]
 async fn a_slash_cites_the_blocks_where_the_validator_s_chains_part() {
     use casper::rust::util::proto_util;
-    use models::rust::casper::protocol::casper_message::{ProcessedSystemDeploy, SystemDeployData};
+    use models::rust::casper::protocol::casper_message::{
+        ProcessedSystemDeploy, SlashEvidence, SystemDeployData,
+    };
 
     let genesis = GenesisBuilder::new()
         .build_genesis_with_parameters(Some(
@@ -651,14 +653,17 @@ async fn a_slash_cites_the_blocks_where_the_validator_s_chains_part() {
             ProcessedSystemDeploy::Succeeded {
                 system_deploy: SystemDeployData::Slash { evidence, .. },
                 ..
-            } => Some(
-                [
-                    proto_util::commitment_hash(&evidence.first),
-                    proto_util::commitment_hash(&evidence.second),
-                ]
-                .into_iter()
-                .collect::<std::collections::HashSet<_>>(),
-            ),
+            } => match evidence.as_ref() {
+                SlashEvidence::Equivocation(evidence) => Some(
+                    [
+                        proto_util::commitment_hash(&evidence.first),
+                        proto_util::commitment_hash(&evidence.second),
+                    ]
+                    .into_iter()
+                    .collect::<std::collections::HashSet<_>>(),
+                ),
+                SlashEvidence::LyingCommitment(_) => None,
+            },
             _ => None,
         })
         .collect();
@@ -1524,7 +1529,11 @@ fn skewed_stakes(validators: Vec<PublicKey>) -> HashMap<PublicKey, TokenAmount> 
 async fn an_abandoned_line_the_floor_merged_does_not_bar_the_next_recovery() {
     use casper::rust::casper::MultiParentCasper;
     use casper::rust::recovery::sign_intent;
-    use models::rust::casper::protocol::casper_message::RecoveryState;
+    use casper::rust::slashing_authorization::{liar_proven_by, SlashAuthError};
+    use casper::rust::util::proto_util;
+    use models::rust::casper::protocol::casper_message::{
+        Contradiction, LinkedBlock, LyingCommitmentEvidence, RecoveryState,
+    };
 
     let directory = tempfile::tempdir().expect("temporary directory");
     let record = directory.path().join("signing-record");
@@ -1655,6 +1664,7 @@ async fn an_abandoned_line_the_floor_merged_does_not_bar_the_next_recovery() {
         .put_recovery_state(&state_of(8))
         .expect("state");
     let intent = sign_intent(&recovering, &state_of(8), &chain);
+    let mut honest = None;
     for peer in [1, 2] {
         assert!(nodes[peer]
             .casper
@@ -1673,12 +1683,387 @@ async fn an_abandoned_line_the_floor_merged_does_not_bar_the_next_recovery() {
         for node in nodes.iter_mut().skip(1).chain([&mut second]) {
             admit(node, &committing).await;
         }
+        honest = Some(committing);
     }
     let next = propose(&second, &directory.path().join("record-two"))
         .await
         .block_message_opt
         .expect("the validator recovers again");
     assert_eq!(next.seq_num, recovery.seq_num + 1);
+
+    // A proof that the last committer lied, built from its floor's merge of
+    // the old line, proves nothing: that line is one the recovery left behind.
+    let honest = honest.expect("a committing block");
+    let store = &nodes[2].block_store;
+    let held = |hash: &Bytes| store.get(hash).expect("store").expect("held");
+    let linked = |block: &BlockMessage| LinkedBlock {
+        block: proto_util::block_commitment(block),
+        link: proto_util::evidence_link(block).expect("a linked block"),
+    };
+    let previous_hash = honest
+        .justifications
+        .iter()
+        .find(|justification| justification.validator == honest.sender)
+        .expect("a previous block")
+        .latest_block_hash
+        .clone();
+    let floor = &honest
+        .body
+        .state
+        .floor
+        .as_ref()
+        .expect("a floor")
+        .floor_hash;
+    let path = casper::rust::committee_handoff::parent_path(
+        floor,
+        &stale_top.block_hash,
+        stale_top.body.state.block_number,
+        store,
+    )
+    .expect("store")
+    .expect("the floor builds on the old line");
+    let forged = LyingCommitmentEvidence {
+        block: linked(&honest),
+        previous: Some(linked(&held(&previous_hash))),
+        contradiction: Contradiction::Finalized(
+            path.iter().map(proto_util::block_commitment).collect(),
+        ),
+        above: stale.iter().rev().map(linked).collect(),
+        named: vec![linked(&recovery)],
+    };
+    assert_eq!(
+        liar_proven_by(&forged, &honest.shard_id, &honest.header.chain_id),
+        Err(SlashAuthError::NotALie {
+            reason: "the later block is on a line its validator left behind"
+        })
+    );
+}
+
+/// `block` with a new commitment to `target`'s block `named` at `seq`, signed
+/// again by `node`'s validator.
+async fn with_commitment(
+    node: &TestNode,
+    block: &BlockMessage,
+    target: &Bytes,
+    named: &Bytes,
+    seq: i32,
+) -> BlockMessage {
+    use casper::rust::casper::Casper;
+    use casper::rust::committee_handoff::FloorCommittees;
+    use models::rust::casper::protocol::casper_message::Statement;
+
+    let epoch_length = node
+        .casper
+        .get_snapshot()
+        .await
+        .expect("snapshot")
+        .on_chain_state
+        .shard_conf
+        .epoch_length;
+    let mut forged = block.clone();
+    forged.body.statements.push(Statement::RecoveryCommitment {
+        target: target.clone(),
+        recovery_id: Bytes::from_static(&[7; 32]),
+        latest_hash: named.clone(),
+        latest_seq: seq,
+        since_epoch: FloorCommittees::epoch_of(block.body.state.block_number, epoch_length)
+            .expect("epoch"),
+    });
+    node.validator_id_opt
+        .as_ref()
+        .expect("validator")
+        .sign_block(&forged)
+}
+
+/// The slashes `block` carries with evidence of a false commitment.
+fn lie_slashes(
+    block: &BlockMessage,
+) -> Vec<models::rust::casper::protocol::casper_message::LyingCommitmentEvidence> {
+    use models::rust::casper::protocol::casper_message::{
+        ProcessedSystemDeploy, SlashEvidence, SystemDeployData,
+    };
+    block
+        .body
+        .system_deploys
+        .iter()
+        .filter_map(|deploy| match deploy {
+            ProcessedSystemDeploy::Succeeded {
+                system_deploy: SystemDeployData::Slash { evidence, .. },
+                ..
+            } => match evidence.as_ref() {
+                SlashEvidence::LyingCommitment(lie) => Some((**lie).clone()),
+                SlashEvidence::Equivocation(_) => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// `node` refuses `lying`, keeps the evidence against its sender, and slashes
+/// it in its next block, which `judge` accepts; the slash leaves the offender
+/// no bond. Returns the evidence.
+async fn refused_and_slashed(
+    node: &mut TestNode,
+    judge: &mut TestNode,
+    lying: &BlockMessage,
+) -> models::rust::casper::protocol::casper_message::LyingCommitmentEvidence {
+    use casper::rust::block_status::{BlockError, InvalidBlock};
+    use casper::rust::slashing_authorization::liar_proven_by;
+
+    let verdict = node.add_block(lying.clone()).await.expect("process");
+    assert!(
+        matches!(verdict, Either::Left(BlockError::Invalid(_))),
+        "the lying block is refused, got {verdict:?}"
+    );
+    assert_ne!(
+        verdict,
+        Either::Left(BlockError::Invalid(InvalidBlock::IgnorableEquivocation))
+    );
+    let evidence = node
+        .block_store
+        .lie_of(&lying.sender)
+        .expect("store")
+        .expect("the refusing node keeps the evidence");
+    assert_eq!(
+        liar_proven_by(&evidence, &lying.shard_id, &lying.header.chain_id),
+        Ok(lying.sender.clone())
+    );
+
+    let slashing = node.create_block_unsafe(&[]).await.expect("block");
+    assert_eq!(lie_slashes(&slashing), vec![evidence.clone()]);
+    admit(judge, &slashing).await;
+    let bonds = judge
+        .runtime_manager
+        .compute_bonds(&slashing.body.state.post_state_hash)
+        .await
+        .expect("bonds");
+    assert!(
+        bonds
+            .iter()
+            .filter(|bond| bond.validator == lying.sender)
+            .all(|bond| bond.stake == 0.into()),
+        "the slash takes the offender's bond: {bonds:?}"
+    );
+    evidence
+}
+
+/// Four validators propose 24 rounds, so a committer's floor finalizes the
+/// validator's later blocks. The committer then makes a new commitment to the
+/// validator's first block: its own floor shows it had a later one. Every
+/// node refuses the block; one keeps the proof, slashes the committer in its
+/// next block, and another node accepts the slash. A proof changed in any part
+/// it rests on proves nothing.
+#[tokio::test]
+async fn a_committer_whose_floor_finalized_a_later_block_is_slashed_for_committing_below_it() {
+    use casper::rust::slashing_authorization::{liar_proven_by, SlashAuthError};
+    use models::rust::casper::protocol::casper_message::{Contradiction, Statement};
+
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
+        ))
+        .await
+        .expect("genesis");
+    let mut nodes = TestNode::create_network(genesis, 4, Some(0.0), None, None, None)
+        .await
+        .expect("network");
+    for node in nodes.iter_mut() {
+        node.allow_empty_blocks = true;
+    }
+    for round in 0..24 {
+        let block = nodes[round % 4]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block");
+        for node in nodes.iter_mut() {
+            admit(node, &block).await;
+        }
+    }
+    let target = nodes[VALIDATOR]
+        .validator_id_opt
+        .as_ref()
+        .expect("validator")
+        .public_key
+        .bytes
+        .clone();
+    let dag = nodes[1]
+        .block_dag_storage
+        .get_representation()
+        .expect("dag");
+    let first = dag.blocks_at(&target, 1).expect("blocks")[0].clone();
+    let honest = nodes[1].create_block_unsafe(&[]).await.expect("block");
+    let floor = &honest
+        .body
+        .state
+        .floor
+        .as_ref()
+        .expect("a floor")
+        .floor_hash;
+    let second = dag.blocks_at(&target, 2).expect("blocks")[0].clone();
+    assert!(
+        dag.is_dag_ancestor(&second, floor).expect("ancestry"),
+        "the committer's floor finalizes the validator's second block"
+    );
+
+    let lying = with_commitment(&nodes[1], &honest, &target, &first, 1).await;
+    let (node, judge) = {
+        let (left, right) = nodes.split_at_mut(3);
+        (&mut left[2], &mut right[0])
+    };
+    let evidence = refused_and_slashed(node, judge, &lying).await;
+    assert!(matches!(
+        evidence.contradiction,
+        Contradiction::Finalized(_)
+    ));
+
+    let (shard, chain) = (&lying.shard_id, &lying.header.chain_id);
+    let refused =
+        |evidence: &models::rust::casper::protocol::casper_message::LyingCommitmentEvidence| {
+            matches!(
+                liar_proven_by(evidence, shard, chain),
+                Err(SlashAuthError::NotALie { .. })
+            )
+        };
+    let mut broken_path = evidence.clone();
+    if let Contradiction::Finalized(path) = &mut broken_path.contradiction {
+        path.pop();
+    }
+    assert!(refused(&broken_path), "a floor path missing a step");
+    let mut not_above = evidence.clone();
+    not_above.above = evidence.named.clone();
+    assert!(refused(&not_above), "no later block");
+    let mut restated = evidence.clone();
+    if let Some(previous) = restated.previous.as_mut() {
+        previous.link.statements.extend(
+            lying
+                .body
+                .statements
+                .iter()
+                .filter(|statement| matches!(statement, Statement::RecoveryCommitment { .. }))
+                .cloned(),
+        );
+    }
+    assert!(refused(&restated), "a previous block not as signed");
+
+    let identity = nodes[1].validator_id_opt.clone().expect("validator");
+    let previous_hash = lying
+        .justifications
+        .iter()
+        .find(|justification| justification.validator == lying.sender)
+        .expect("a previous block")
+        .latest_block_hash
+        .clone();
+    let mut promising = nodes[1]
+        .block_store
+        .get(&previous_hash)
+        .expect("store")
+        .expect("the previous block");
+    promising.body.statements.extend(
+        lying
+            .body
+            .statements
+            .iter()
+            .filter(|statement| matches!(statement, Statement::RecoveryCommitment { .. }))
+            .cloned(),
+    );
+    let promising = identity.sign_block(&promising);
+    let mut restating = lying.clone();
+    for justification in restating.justifications.iter_mut() {
+        if justification.validator == lying.sender {
+            justification.latest_block_hash = promising.block_hash.clone();
+        }
+    }
+    let restating = identity.sign_block(&restating);
+    let linked =
+        |block: &BlockMessage| models::rust::casper::protocol::casper_message::LinkedBlock {
+            block: casper::rust::util::proto_util::block_commitment(block),
+            link: casper::rust::util::proto_util::evidence_link(block).expect("a linked block"),
+        };
+    let mut restated = evidence.clone();
+    restated.block = linked(&restating);
+    restated.previous = Some(linked(&promising));
+    assert_eq!(
+        liar_proven_by(&restated, shard, chain),
+        Err(SlashAuthError::NotALie {
+            reason: "the commitment is restated from the previous block, not made"
+        }),
+        "a commitment its previous block already made"
+    );
+}
+
+/// The committer's previous block cites the validator's second block; its
+/// next block makes a new commitment to the validator's first. The proof is
+/// the committer's own citation, and the committer is slashed.
+#[tokio::test]
+async fn a_committer_whose_previous_block_cited_a_later_block_is_slashed_for_committing_below_it() {
+    use models::rust::casper::protocol::casper_message::Contradiction;
+
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
+        ))
+        .await
+        .expect("genesis");
+    let mut nodes = TestNode::create_network(genesis, 4, Some(0.0), None, None, None)
+        .await
+        .expect("network");
+    for node in nodes.iter_mut() {
+        node.allow_empty_blocks = true;
+    }
+    let mut validator_blocks = Vec::new();
+    for _ in 0..2 {
+        let block = nodes[VALIDATOR]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block");
+        for node in nodes.iter_mut() {
+            admit(node, &block).await;
+        }
+        validator_blocks.push(block);
+    }
+    let previous = nodes[1].create_block_unsafe(&[]).await.expect("block");
+    for node in nodes.iter_mut() {
+        admit(node, &previous).await;
+    }
+    let honest = nodes[1].create_block_unsafe(&[]).await.expect("block");
+    let lying = with_commitment(
+        &nodes[1],
+        &honest,
+        &validator_blocks[0].sender,
+        &validator_blocks[0].block_hash,
+        validator_blocks[0].seq_num,
+    )
+    .await;
+    let (node, judge) = {
+        let (left, right) = nodes.split_at_mut(3);
+        (&mut left[2], &mut right[0])
+    };
+    let evidence = refused_and_slashed(node, judge, &lying).await;
+    assert!(matches!(evidence.contradiction, Contradiction::Cited(_)));
+
+    let mut elsewhere = evidence.clone();
+    let other = nodes[2]
+        .validator_id_opt
+        .as_ref()
+        .expect("validator")
+        .public_key
+        .bytes
+        .clone();
+    elsewhere.contradiction = Contradiction::Cited(
+        casper::rust::util::proto_util::justification_entry(&previous, &other)
+            .expect("the previous block justifies every validator"),
+    );
+    assert!(
+        matches!(
+            casper::rust::slashing_authorization::liar_proven_by(
+                &elsewhere,
+                &lying.shard_id,
+                &lying.header.chain_id
+            ),
+            Err(casper::rust::slashing_authorization::SlashAuthError::NotALie { .. })
+        ),
+        "the previous block's entry for another validator shows nothing"
+    );
 }
 
 /// A node that holds its own validator's recovery intent commits nothing for

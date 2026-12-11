@@ -22,7 +22,7 @@ use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use dashmap::{DashMap, DashSet};
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, EquivocationEvidence, ProcessedSystemDeploy, Statement, SystemDeployData,
+    BlockMessage, ProcessedSystemDeploy, SlashEvidence, Statement, SystemDeployData,
 };
 use num_bigint::BigInt;
 use proptest::prelude::*;
@@ -95,11 +95,13 @@ fn signed_on(key: &PrivateKey, seq_num: i32, nonce: u8, previous: Bytes) -> Bloc
     b
 }
 
-fn evidence(a: &BlockMessage, b: &BlockMessage) -> EquivocationEvidence {
-    proto_util::equivocation_evidence(a, b).expect("both blocks name their sender")
+fn evidence(a: &BlockMessage, b: &BlockMessage) -> SlashEvidence {
+    SlashEvidence::Equivocation(
+        proto_util::equivocation_evidence(a, b).expect("both blocks name their sender"),
+    )
 }
 
-fn slash(evidence: EquivocationEvidence, issuer: &Bytes) -> ProcessedSystemDeploy {
+fn slash(evidence: SlashEvidence, issuer: &Bytes) -> ProcessedSystemDeploy {
     ProcessedSystemDeploy::Succeeded {
         event_list: vec![],
         system_deploy: SystemDeployData::create_slash(evidence, PublicKey::from_bytes(issuer)),

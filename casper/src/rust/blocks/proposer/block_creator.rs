@@ -3377,7 +3377,7 @@ pub async fn create_with_progress(
             .await?;
         slashing_deploys
             .into_iter()
-            .filter(|slash_deploy| slashable.contains_key(&slash_deploy.evidence.first.sender))
+            .filter(|slash_deploy| slashable.contains_key(&slash_deploy.evidence.cited().sender))
             .collect::<Vec<_>>()
     };
 

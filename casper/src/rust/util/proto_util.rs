@@ -15,7 +15,8 @@ use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
     BlockCommitment, BlockMessage, Body, Bond, DeployData, EquivocationEvidence, EvidenceLink,
     HandoffRecord, Header, Justification, JustificationEntry, ProcessedDeploy,
-    ProcessedSystemDeploy, RejectedDeploy, Statement, SystemDeployData, UnheardProof,
+    ProcessedSystemDeploy, RejectedDeploy, SlashEvidence, Statement, SystemDeployData,
+    UnheardProof,
 };
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
@@ -899,23 +900,15 @@ pub(crate) fn proves_unheard(
 /// its sender names and of the statements it carries; `None` for a block that
 /// does not name its sender.
 pub fn evidence_link(block: &BlockMessage) -> Option<EvidenceLink> {
-    let sorted = sorted_justifications(&block.justifications);
-    let index = sorted
-        .iter()
-        .position(|justification| justification.validator == block.sender)?;
-    let leaves: Vec<[u8; 32]> = sorted.iter().copied().map(justification_leaf).collect();
+    let previous = justification_entry(block, &block.sender)?;
+    let leaves: Vec<[u8; 32]> = sorted_justifications(&block.justifications)
+        .into_iter()
+        .map(justification_leaf)
+        .collect();
     Some(EvidenceLink {
         justification_count: justification_count(&block.justifications),
         justifications_tree: crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves),
-        previous: JustificationEntry {
-            justification: sorted[index].clone(),
-            proof: crypto::rust::hash::merkle::build_proof(
-                &MERKLE_PARAMS,
-                &leaves,
-                u32::try_from(index).expect("an index below the justification count"),
-            )
-            .expect("an index below the justification count has a proof"),
-        },
+        previous,
         statements: block.body.statements.clone(),
     })
 }
@@ -941,6 +934,43 @@ pub fn linked_previous<'a>(
         )
         && statements_root(&link.statements) == commitment.statements_root;
     holds.then_some(&entry.justification.latest_block_hash)
+}
+
+/// The block `entry` names, when `entry` is among the justifications of the
+/// block `commitment` commits, under the tree `link` shows for it.
+pub fn linked_justification<'a>(
+    link: &EvidenceLink,
+    commitment: &BlockCommitment,
+    entry: &'a JustificationEntry,
+) -> Option<&'a BlockHash> {
+    let holds = justifications_root_of(link.justification_count, &link.justifications_tree)
+        == commitment.justifications_root
+        && crypto::rust::hash::merkle::verify_proof_at(
+            &MERKLE_PARAMS,
+            &link.justifications_tree,
+            &justification_leaf(&entry.justification),
+            &entry.proof,
+            link.justification_count,
+        );
+    holds.then_some(&entry.justification.latest_block_hash)
+}
+
+/// The entry of `block`'s justifications for `validator`, with its proof.
+pub fn justification_entry(block: &BlockMessage, validator: &[u8]) -> Option<JustificationEntry> {
+    let sorted = sorted_justifications(&block.justifications);
+    let index = sorted
+        .iter()
+        .position(|justification| justification.validator.as_ref() == validator)?;
+    let leaves: Vec<[u8; 32]> = sorted.iter().copied().map(justification_leaf).collect();
+    Some(JustificationEntry {
+        justification: sorted[index].clone(),
+        proof: crypto::rust::hash::merkle::build_proof(
+            &MERKLE_PARAMS,
+            &leaves,
+            u32::try_from(index).expect("an index below the justification count"),
+        )
+        .expect("an index below the justification count has a proof"),
+    })
 }
 
 /// The evidence that `a` and `b`, two blocks of one sender at one sequence
@@ -1204,21 +1234,21 @@ pub fn dependencies_hashes_of(b: &BlockMessage) -> Vec<BlockHash> {
 /// slashes' own evidence, so creation and replay on any node produce the same
 /// map without consulting a DAG.
 pub fn slash_evidence_senders<'a>(
-    evidence: impl IntoIterator<Item = &'a EquivocationEvidence>,
+    evidence: impl IntoIterator<Item = &'a SlashEvidence>,
 ) -> std::collections::HashMap<BlockHash, Validator> {
     evidence
         .into_iter()
         .map(|evidence| {
             (
-                commitment_hash(&evidence.first),
-                evidence.first.sender.clone(),
+                commitment_hash(evidence.cited()),
+                evidence.cited().sender.clone(),
             )
         })
         .collect()
 }
 
 /// The evidence of every slash `block` carries.
-pub fn slash_evidence(block: &BlockMessage) -> impl Iterator<Item = &EquivocationEvidence> {
+pub fn slash_evidence(block: &BlockMessage) -> impl Iterator<Item = &SlashEvidence> {
     block
         .body
         .system_deploys
@@ -1559,7 +1589,7 @@ mod merkle_block_hash_tests {
         ProcessedSystemDeploy::Succeeded {
             event_list: vec![],
             system_deploy: SystemDeployData::create_slash(
-                slash_evidence_pair(seed),
+                SlashEvidence::Equivocation(slash_evidence_pair(seed)),
                 crypto::rust::public_key::PublicKey::from_bytes(&[seed; 33]),
             ),
         }
@@ -1673,7 +1703,7 @@ mod merkle_block_hash_tests {
         a.seq_num = 3;
         let mut b = a.clone();
         b.body.deploys = vec![processed_deploy(1)];
-        let evidence = evidence_in_order(&a, &b);
+        let evidence = SlashEvidence::Equivocation(evidence_in_order(&a, &b));
 
         let senders = slash_evidence_senders([&evidence]);
 
@@ -2171,7 +2201,7 @@ mod merkle_block_hash_tests {
         b3.body.system_deploys = vec![ProcessedSystemDeploy::Succeeded {
             event_list: vec![],
             system_deploy: SystemDeployData::create_slash(
-                evidence,
+                SlashEvidence::Equivocation(evidence),
                 crypto::rust::public_key::PublicKey::from_bytes(&[0x01; 33]),
             ),
         }];

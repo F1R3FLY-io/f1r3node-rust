@@ -143,7 +143,7 @@ fn slashes_in(block: &BlockMessage) -> Vec<Validator> {
             ProcessedSystemDeploy::Succeeded {
                 system_deploy: SystemDeployData::Slash { evidence, .. },
                 ..
-            } => Some(evidence.first.sender.clone()),
+            } => Some(evidence.cited().sender.clone()),
             _ => None,
         })
         .collect()

@@ -16,7 +16,8 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, EquivocationEvidence, ProcessedSystemDeploy, SystemDeployData,
+    BlockMessage, Contradiction, EquivocationEvidence, LinkedBlock, LyingCommitmentEvidence,
+    ProcessedSystemDeploy, SlashEvidence, Statement, SystemDeployData,
 };
 use models::rust::validator::{self, Validator};
 use num_bigint::BigInt;
@@ -36,6 +37,8 @@ pub enum SlashAuthError {
     },
     #[error("slash evidence is not an equivocation: {reason}")]
     NotAnEquivocation { reason: &'static str },
+    #[error("slash evidence is not a false recovery commitment: {reason}")]
+    NotALie { reason: &'static str },
     #[error("slash deploy target {validator} holds no stake a slash can take")]
     NothingToSlash { validator: String },
     #[error("duplicate slash deploy target in block (validator {validator})")]
@@ -45,7 +48,7 @@ pub enum SlashAuthError {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuthorizedSlashCandidate {
     pub offender: Validator,
-    pub evidence: EquivocationEvidence,
+    pub evidence: SlashEvidence,
 }
 
 /// Predecessor of a sequence number used as the *exclusive* lower bound for
@@ -128,6 +131,184 @@ pub fn equivocator_proven_by(
     Ok(first.sender.clone())
 }
 
+/// The validator `evidence` proves made a false recovery commitment on the
+/// chain `chain_id` of shard `shard_id`. Its block, signed by the offender,
+/// carries a commitment to a block of the target that is new there, not
+/// restated from the offender's previous block; a later block of the target
+/// is above the committed sequence number on the target's chain, as the
+/// chains shown meet and as the DAG judges lines; and the offender had it,
+/// cited by its own previous block or finalized by its block's own floor
+/// through the parents shown. Every link is a hash its signed block commits,
+/// so nothing else is needed to check it.
+pub fn liar_proven_by(
+    evidence: &LyingCommitmentEvidence,
+    shard_id: &str,
+    chain_id: &[u8],
+) -> Result<Validator, SlashAuthError> {
+    let reject = |reason| Err(SlashAuthError::NotALie { reason });
+    let block = &evidence.block.block;
+    let block_hash = proto_util::commitment_hash(block);
+    if block.shard_id != shard_id || block.header.chain_id != chain_id {
+        return reject("the block belongs to another shard or chain");
+    }
+    if block.sender.len() != validator::LENGTH {
+        return reject("the sender is not a validator key");
+    }
+    if !Validate::commitment_signature(block, &block_hash) {
+        return reject("the block is not signed by its sender");
+    }
+    let Some(previous_hash) = proto_util::linked_previous(&evidence.block.link, block) else {
+        return reject("the block's previous block or statements are not shown");
+    };
+    let Some(later) = evidence.above.first() else {
+        return reject("no later block of the target is shown");
+    };
+    let target = &later.block.sender;
+    let Some((commitment, latest_hash, latest_seq)) = evidence
+        .block
+        .link
+        .statements
+        .iter()
+        .find_map(|statement| match statement {
+            Statement::RecoveryCommitment {
+                target: committed_to,
+                latest_hash,
+                latest_seq,
+                ..
+            } if committed_to == target => Some((statement, latest_hash, *latest_seq)),
+            _ => None,
+        })
+    else {
+        return reject("the block carries no commitment to the later block's sender");
+    };
+    let previous = if previous_hash.as_ref() == chain_id {
+        None
+    } else {
+        let Some(previous) = &evidence.previous else {
+            return reject("the block's previous block is not shown");
+        };
+        if proto_util::commitment_hash(&previous.block) != *previous_hash
+            || proto_util::linked_previous(&previous.link, &previous.block).is_none()
+        {
+            return reject(
+                "the previous block shown is not the block's, or its statements are not",
+            );
+        }
+        if previous.link.statements.contains(commitment) {
+            return reject("the commitment is restated from the previous block, not made");
+        }
+        Some(previous)
+    };
+    if later.block.seq_num <= latest_seq {
+        return reject("the later block is not above the committed sequence number");
+    }
+    let later_hash = proto_util::commitment_hash(&later.block);
+    let had_it = match &evidence.contradiction {
+        Contradiction::Cited(entry) => previous.is_some_and(|previous| {
+            entry.justification.validator == *target
+                && proto_util::linked_justification(&previous.link, &previous.block, entry)
+                    == Some(&later_hash)
+        }),
+        Contradiction::Finalized(path) => block.floor.as_ref().is_some_and(|floor| {
+            let hashes: Vec<BlockHash> = path
+                .iter()
+                .map(proto_util::commitment_hash)
+                .chain(std::iter::once(later_hash.clone()))
+                .collect();
+            hashes[0] == floor.floor_hash
+                && path
+                    .iter()
+                    .zip(hashes.iter().skip(1))
+                    .all(|(step, below)| step.header.parents_hash_list.contains(below))
+        }),
+    };
+    if !had_it {
+        return reject("neither the previous block nor the floor shows the later block");
+    }
+
+    let chain_end = |chain: &[LinkedBlock]| -> Option<BlockHash> {
+        let mut bottom = None;
+        for (index, linked) in chain.iter().enumerate() {
+            if linked.block.sender != *target {
+                return None;
+            }
+            let below = proto_util::linked_previous(&linked.link, &linked.block)?;
+            if let Some(next) = chain.get(index + 1) {
+                if proto_util::commitment_hash(&next.block) != *below {
+                    return None;
+                }
+            }
+            bottom = Some(below.clone());
+        }
+        bottom
+    };
+    let Some(above_bottom) = chain_end(&evidence.above) else {
+        return reject("the later block's chain is not shown");
+    };
+    if latest_hash.is_empty() {
+        return Ok(block.sender.clone());
+    }
+    let Some(committed) = evidence.named.first() else {
+        return if above_bottom == *latest_hash {
+            Ok(block.sender.clone())
+        } else {
+            reject("the later block's chain does not reach the committed block")
+        };
+    };
+    if proto_util::commitment_hash(&committed.block) != *latest_hash
+        || committed.block.seq_num != latest_seq
+    {
+        return reject("the committed block is not the one the commitment names");
+    }
+    let Some(named_bottom) = chain_end(&evidence.named) else {
+        return reject("the committed block's chain is not shown");
+    };
+    if named_bottom != above_bottom {
+        return reject("the chains shown do not meet");
+    }
+    let (Some(above_part), Some(named_part)) = (evidence.above.last(), evidence.named.last())
+    else {
+        return reject("the chains shown do not meet");
+    };
+    let named_is_later = match (
+        recovery_id_of(&named_part.link.statements),
+        recovery_id_of(&above_part.link.statements),
+    ) {
+        (named_id, above_id) if named_id == above_id => false,
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        (Some(_), Some(_)) => {
+            (
+                named_part.block.block_number,
+                proto_util::commitment_hash(&named_part.block),
+            ) > (
+                above_part.block.block_number,
+                proto_util::commitment_hash(&above_part.block),
+            )
+        }
+        (None, None) => false,
+    };
+    if named_is_later {
+        return reject("the later block is on a line its validator left behind");
+    }
+    Ok(block.sender.clone())
+}
+
+/// The validator `evidence` proves offended on the chain `chain_id` of shard
+/// `shard_id`, by either kind of evidence.
+pub fn offender_proven_by(
+    evidence: &SlashEvidence,
+    shard_id: &str,
+    chain_id: &[u8],
+) -> Result<Validator, SlashAuthError> {
+    match evidence {
+        SlashEvidence::Equivocation(evidence) => {
+            equivocator_proven_by(evidence, shard_id, chain_id)
+        }
+        SlashEvidence::LyingCommitment(evidence) => liar_proven_by(evidence, shard_id, chain_id),
+    }
+}
+
 /// The evidence for the equivocation `invalid` is stored with: the pair of
 /// blocks below it and its sibling where the sender's two chains part, which
 /// name one previous block.
@@ -169,42 +350,51 @@ fn evidence_for(
 }
 
 /// The slashes the block being built issues: one per offender this node
-/// holds an equivocation of and `slashable` holds stake for, with evidence
-/// every receiver authorizes. Where an offender has several, the one recorded
-/// on the lowest block hash is used, so every node holding the same
-/// equivocations issues the same slashes.
+/// holds evidence against and `slashable` holds stake for, with evidence
+/// every receiver authorizes. An equivocation goes first, the one recorded on
+/// the lowest block hash, so every node holding the same equivocations issues
+/// the same slashes; else the false recovery commitment recorded against it.
 pub fn authorized_slash_candidates(
     snapshot: &CasperSnapshot,
     block_store: &KeyValueBlockStore,
     slashable: &HashMap<Validator, BigInt>,
 ) -> Result<Vec<AuthorizedSlashCandidate>, CasperError> {
+    let shard_id = &snapshot.on_chain_state.shard_conf.shard_name;
+    let authorized =
+        |evidence: &SlashEvidence| offender_proven_by(evidence, shard_id, &snapshot.chain_id);
     let offenders: BTreeSet<&Validator> = slashable.keys().collect();
     let mut candidates = Vec::new();
     for offender in offenders {
         let mut recorded = snapshot.dag.equivocations_of(offender)?;
         recorded.sort_by(|left, right| left.block_hash.cmp(&right.block_hash));
+        let mut evidence = None;
         for invalid in recorded {
-            let evidence = evidence_for(&invalid, &snapshot.dag, block_store)?;
-            if equivocator_proven_by(
-                &evidence,
-                &snapshot.on_chain_state.shard_conf.shard_name,
-                &snapshot.chain_id,
-            )
-            .is_ok()
-            {
-                candidates.push(AuthorizedSlashCandidate {
-                    offender: offender.clone(),
-                    evidence,
-                });
+            let equivocation =
+                SlashEvidence::Equivocation(evidence_for(&invalid, &snapshot.dag, block_store)?);
+            if authorized(&equivocation).as_ref() == Ok(offender) {
+                evidence = Some(equivocation);
                 break;
             }
+        }
+        if evidence.is_none() {
+            evidence = block_store
+                .lie_of(offender)?
+                .map(|lie| SlashEvidence::LyingCommitment(Box::new(lie)))
+                .filter(|lie| authorized(lie).as_ref() == Ok(offender));
+        }
+        if let Some(evidence) = evidence {
+            candidates.push(AuthorizedSlashCandidate {
+                offender: offender.clone(),
+                evidence,
+            });
         }
     }
     Ok(candidates)
 }
 
 /// Every succeeded `Slash` system deploy in `block` must be issued by the
-/// block's sender, carry evidence that proves an equivocation on the chain
+/// block's sender, carry evidence that proves an equivocation or a false
+/// recovery commitment on the chain
 /// `chain_id` of shard `shard_id`, target a validator `slashable` holds stake
 /// for, and be the block's only slash of that validator. Any violation
 /// rejects the block as `InvalidBlock::UnauthorizedSlashDeploy`.
@@ -236,7 +426,7 @@ pub fn validate_received_slash_deploys(
             }
             .into());
         }
-        let offender = equivocator_proven_by(evidence, shard_id, chain_id)?;
+        let offender = offender_proven_by(evidence, shard_id, chain_id)?;
         if !slashable
             .get(&offender)
             .is_some_and(|stake| *stake > BigInt::from(0))

@@ -30,7 +30,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, Body, EquivocationEvidence, F1r3flyState, Header, Justification,
-    ProcessedSystemDeploy, SystemDeployData,
+    ProcessedSystemDeploy, SlashEvidence, SystemDeployData,
 };
 use models::rust::validator::Validator;
 use parking_lot::RwLock;
@@ -79,7 +79,7 @@ pub fn evidence(a: &BlockMessage, b: &BlockMessage) -> EquivocationEvidence {
     proto_util::equivocation_evidence(a, b).expect("both blocks name their sender")
 }
 
-pub fn slash_deploy(evidence: EquivocationEvidence, issuer: &Validator) -> ProcessedSystemDeploy {
+pub fn slash_deploy(evidence: SlashEvidence, issuer: &Validator) -> ProcessedSystemDeploy {
     ProcessedSystemDeploy::Succeeded {
         event_list: vec![],
         system_deploy: SystemDeployData::create_slash(evidence, PublicKey::from_bytes(issuer)),

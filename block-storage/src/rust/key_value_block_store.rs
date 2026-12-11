@@ -5,16 +5,18 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use models::casper::{
-    ApprovedBlockProto, BlockMessageProto, RecoveryIntentProto, RecoveryStateProto,
+    ApprovedBlockProto, BlockMessageProto, LyingCommitmentEvidenceProto, RecoveryIntentProto,
+    RecoveryStateProto,
 };
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, BlockMessage, RecoveryIntent, RecoveryState,
+    ApprovedBlock, BlockMessage, LyingCommitmentEvidence, RecoveryIntent, RecoveryState,
 };
 
 const RECOVERY_STATE_KEY: [u8; 1] = [43];
 const RECOVERY_INTENT_PREFIX: [u8; 1] = [44];
+const LIE_PREFIX: [u8; 1] = [45];
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
@@ -539,6 +541,38 @@ impl KeyValueBlockStore {
                 None => return Ok(intents),
             }
         }
+    }
+
+    /// Keeps `evidence` that `offender` made a false recovery commitment, until
+    /// a slash takes its stake; one per offender.
+    pub fn put_lie(
+        &self,
+        offender: &[u8],
+        evidence: &LyingCommitmentEvidence,
+    ) -> Result<(), KvStoreError> {
+        let mut key = LIE_PREFIX.to_vec();
+        key.extend_from_slice(offender);
+        self.store_approved_block
+            .put_one(key, evidence.to_proto().encode_to_vec())
+    }
+
+    /// The false recovery commitment kept against `offender`, if any.
+    pub fn lie_of(&self, offender: &[u8]) -> Result<Option<LyingCommitmentEvidence>, KvStoreError> {
+        let mut key = LIE_PREFIX.to_vec();
+        key.extend_from_slice(offender);
+        self.store_approved_block
+            .get_one(&key)?
+            .map(|bytes| {
+                LyingCommitmentEvidenceProto::decode(&*bytes)
+                    .map_err(|err| err.to_string())
+                    .and_then(LyingCommitmentEvidence::from_proto)
+                    .map_err(|err| {
+                        KvStoreError::SerializationError(format!(
+                            "False recovery commitment decoding error. Cause: {err}"
+                        ))
+                    })
+            })
+            .transpose()
     }
 
     pub fn remove_recovery_intent(&self, validator: &[u8]) -> Result<(), KvStoreError> {

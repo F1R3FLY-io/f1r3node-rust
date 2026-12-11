@@ -1,9 +1,9 @@
 //! `slash_deploy_roundtrip` — proto idempotency for `SystemDeployData::Slash`.
 //!
 //! Invariant: `from_proto(slash.to_proto()) == slash` for every slash whose
-//! evidence is two arbitrary block commitments and their links. No input is
-//! filtered: every field takes any value of its type, and the slash carries
-//! it unchecked.
+//! evidence is two arbitrary block commitments and their links, or an
+//! arbitrary false recovery commitment. No input is filtered: every field
+//! takes any value of its type, and the slash carries it unchecked.
 
 #![no_main]
 
@@ -11,8 +11,9 @@ use crypto::rust::hash::merkle::MerkleProof;
 use crypto::rust::public_key::PublicKey;
 use libfuzzer_sys::fuzz_target;
 use models::rust::casper::protocol::casper_message::{
-    BlockCommitment, EquivocationEvidence, EvidenceLink, FinalizedFloor, Header, Justification,
-    JustificationEntry, ProcessedSystemDeploy, Statement, SystemDeployData,
+    BlockCommitment, Contradiction, EquivocationEvidence, EvidenceLink, FinalizedFloor, Header,
+    Justification, JustificationEntry, LinkedBlock, LyingCommitmentEvidence, ProcessedSystemDeploy,
+    SlashEvidence, Statement, SystemDeployData,
 };
 use prost::bytes::Bytes;
 
@@ -122,11 +123,81 @@ impl LinkInput {
 }
 
 #[derive(arbitrary::Arbitrary, Debug)]
+struct LinkedInput {
+    block: CommitmentInput,
+    link: LinkInput,
+}
+
+impl LinkedInput {
+    fn linked(self) -> LinkedBlock {
+        LinkedBlock {
+            block: self.block.commitment(),
+            link: self.link.link(),
+        }
+    }
+}
+
+#[derive(arbitrary::Arbitrary, Debug)]
+enum EvidenceInput {
+    Equivocation {
+        first: CommitmentInput,
+        second: CommitmentInput,
+        first_link: LinkInput,
+        second_link: LinkInput,
+    },
+    Lie {
+        block: LinkedInput,
+        previous: Option<LinkedInput>,
+        cited: Option<LinkInput>,
+        floor_path: Vec<CommitmentInput>,
+        above: Vec<LinkedInput>,
+        named: Vec<LinkedInput>,
+    },
+}
+
+impl EvidenceInput {
+    fn evidence(self) -> SlashEvidence {
+        match self {
+            Self::Equivocation {
+                first,
+                second,
+                first_link,
+                second_link,
+            } => SlashEvidence::Equivocation(EquivocationEvidence {
+                first: first.commitment(),
+                second: second.commitment(),
+                first_link: first_link.link(),
+                second_link: second_link.link(),
+            }),
+            Self::Lie {
+                block,
+                previous,
+                cited,
+                floor_path,
+                above,
+                named,
+            } => SlashEvidence::LyingCommitment(Box::new(LyingCommitmentEvidence {
+                block: block.linked(),
+                previous: previous.map(LinkedInput::linked),
+                contradiction: match cited {
+                    Some(cited) => Contradiction::Cited(cited.link().previous),
+                    None => Contradiction::Finalized(
+                        floor_path
+                            .into_iter()
+                            .map(CommitmentInput::commitment)
+                            .collect(),
+                    ),
+                },
+                above: above.into_iter().map(LinkedInput::linked).collect(),
+                named: named.into_iter().map(LinkedInput::linked).collect(),
+            })),
+        }
+    }
+}
+
+#[derive(arbitrary::Arbitrary, Debug)]
 struct Input {
-    first: CommitmentInput,
-    second: CommitmentInput,
-    first_link: LinkInput,
-    second_link: LinkInput,
+    evidence: EvidenceInput,
     issuer_public_key: Vec<u8>,
 }
 
@@ -134,12 +205,7 @@ fuzz_target!(|input: Input| {
     let processed = ProcessedSystemDeploy::Succeeded {
         event_list: Vec::new(),
         system_deploy: SystemDeployData::create_slash(
-            EquivocationEvidence {
-                first: input.first.commitment(),
-                second: input.second.commitment(),
-                first_link: input.first_link.link(),
-                second_link: input.second_link.link(),
-            },
+            input.evidence.evidence(),
             PublicKey::from_bytes(&Bytes::from(input.issuer_public_key)),
         ),
     };

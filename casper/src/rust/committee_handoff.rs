@@ -343,6 +343,26 @@ fn path_to(
     if *from == anchor.block_hash {
         return Ok(Some(vec![anchor.clone()]));
     }
+    parent_path(
+        from,
+        &anchor.block_hash,
+        anchor.body.state.block_number,
+        block_store,
+    )
+}
+
+/// The shortest chain of parents from `from` down to a block whose parents
+/// include `to`, at `to_number`, `from` first; empty when `from` is `to`, and
+/// `None` when `from` does not build on it.
+pub fn parent_path(
+    from: &BlockHash,
+    to: &BlockHash,
+    to_number: i64,
+    block_store: &KeyValueBlockStore,
+) -> Result<Option<Vec<BlockMessage>>, CasperError> {
+    if from == to {
+        return Ok(Some(Vec::new()));
+    }
     let mut child_of: BTreeMap<BlockHash, BlockHash> = BTreeMap::new();
     let mut held: BTreeMap<BlockHash, BlockMessage> = BTreeMap::new();
     let mut queue = std::collections::VecDeque::from([from.clone()]);
@@ -350,10 +370,10 @@ fn path_to(
         let Some(block) = block_store.get(&hash)? else {
             continue;
         };
-        if block.body.state.block_number <= anchor.body.state.block_number {
+        if block.body.state.block_number <= to_number {
             continue;
         }
-        if block.header.parents_hash_list.contains(&anchor.block_hash) {
+        if block.header.parents_hash_list.contains(to) {
             let mut path = vec![block];
             let mut below = hash;
             while let Some(child) = child_of.get(&below) {

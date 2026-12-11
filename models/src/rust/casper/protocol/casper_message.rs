@@ -1462,6 +1462,113 @@ pub struct EquivocationEvidence {
     pub second_link: EvidenceLink,
 }
 
+/// What a slash proves its offender did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SlashEvidence {
+    Equivocation(EquivocationEvidence),
+    LyingCommitment(Box<LyingCommitmentEvidence>),
+}
+
+impl SlashEvidence {
+    /// The offender's block the slash cites.
+    pub fn cited(&self) -> &BlockCommitment {
+        match self {
+            Self::Equivocation(evidence) => &evidence.first,
+            Self::LyingCommitment(evidence) => &evidence.block.block,
+        }
+    }
+}
+
+/// A block with its link: the entry naming its sender's previous block and the
+/// statements it carries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkedBlock {
+    pub block: BlockCommitment,
+    pub link: EvidenceLink,
+}
+
+impl LinkedBlock {
+    pub fn from_proto(proto: LinkedBlockProto) -> Result<Self, String> {
+        Ok(Self {
+            block: BlockCommitment::from_proto(proto.block.ok_or("a linked block has no block")?)?,
+            link: EvidenceLink::from_proto(proto.link.ok_or("a linked block has no link")?)?,
+        })
+    }
+
+    pub fn to_proto(&self) -> LinkedBlockProto {
+        LinkedBlockProto {
+            block: Some(self.block.to_proto()),
+            link: Some(self.link.to_proto()),
+        }
+    }
+}
+
+/// What contradicts a recovery commitment: the committer's previous block's
+/// entry naming a later block of the target, or the parent path from the
+/// committing block's floor down to that later block.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Contradiction {
+    Cited(JustificationEntry),
+    Finalized(Vec<BlockCommitment>),
+}
+
+/// A block whose new recovery commitment names a block of its target below a
+/// later block on the target's chain that the committer's own blocks show it
+/// had: `above` runs from that later block, `named` from the committed one,
+/// each down its sender's previous blocks to where the two meet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LyingCommitmentEvidence {
+    pub block: LinkedBlock,
+    pub previous: Option<LinkedBlock>,
+    pub contradiction: Contradiction,
+    pub above: Vec<LinkedBlock>,
+    pub named: Vec<LinkedBlock>,
+}
+
+impl LyingCommitmentEvidence {
+    pub fn from_proto(proto: LyingCommitmentEvidenceProto) -> Result<Self, String> {
+        let linked = |blocks: Vec<LinkedBlockProto>| {
+            blocks
+                .into_iter()
+                .map(LinkedBlock::from_proto)
+                .collect::<Result<Vec<_>, String>>()
+        };
+        Ok(Self {
+            block: LinkedBlock::from_proto(proto.block.ok_or("a lie names no block")?)?,
+            previous: proto.previous.map(LinkedBlock::from_proto).transpose()?,
+            contradiction: match proto.cited {
+                Some(entry) => Contradiction::Cited(JustificationEntry::from_proto(entry)?),
+                None => Contradiction::Finalized(
+                    proto
+                        .floor_path
+                        .into_iter()
+                        .map(BlockCommitment::from_proto)
+                        .collect::<Result<Vec<_>, String>>()?,
+                ),
+            },
+            above: linked(proto.above)?,
+            named: linked(proto.named)?,
+        })
+    }
+
+    pub fn to_proto(&self) -> LyingCommitmentEvidenceProto {
+        let (cited, floor_path) = match &self.contradiction {
+            Contradiction::Cited(entry) => (Some(entry.to_proto()), Vec::new()),
+            Contradiction::Finalized(path) => {
+                (None, path.iter().map(BlockCommitment::to_proto).collect())
+            }
+        };
+        LyingCommitmentEvidenceProto {
+            block: Some(self.block.to_proto()),
+            previous: self.previous.as_ref().map(LinkedBlock::to_proto),
+            cited,
+            floor_path,
+            above: self.above.iter().map(LinkedBlock::to_proto).collect(),
+            named: self.named.iter().map(LinkedBlock::to_proto).collect(),
+        }
+    }
+}
+
 /// The entry of a block's justifications that names its sender's previous
 /// block, proven under the `justification_count` entries of
 /// `justifications_tree`, and every statement the block carries.
@@ -1690,7 +1797,7 @@ impl JustificationEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SystemDeployData {
     Slash {
-        evidence: Box<EquivocationEvidence>,
+        evidence: Box<SlashEvidence>,
         issuer_public_key: PublicKey,
     },
     CloseBlockSystemDeployData {
@@ -1700,7 +1807,7 @@ pub enum SystemDeployData {
 }
 
 impl SystemDeployData {
-    pub fn create_slash(evidence: EquivocationEvidence, issuer_public_key: PublicKey) -> Self {
+    pub fn create_slash(evidence: SlashEvidence, issuer_public_key: PublicKey) -> Self {
         Self::Slash {
             evidence: Box::new(evidence),
             issuer_public_key,
@@ -1727,13 +1834,30 @@ impl SystemDeployData {
                         proto.ok_or_else(|| "Missing slash evidence link".to_string())?,
                     )
                 };
-                Ok(Self::Slash {
-                    evidence: Box::new(EquivocationEvidence {
+                let pair = [
+                    slash.first.is_some(),
+                    slash.second.is_some(),
+                    slash.first_link.is_some(),
+                    slash.second_link.is_some(),
+                ];
+                let evidence = match slash.lie {
+                    Some(lie) if pair.iter().all(|present| !present) => {
+                        SlashEvidence::LyingCommitment(Box::new(
+                            LyingCommitmentEvidence::from_proto(lie)?,
+                        ))
+                    }
+                    Some(_) => {
+                        return Err("A slash carries both an equivocation and a lie".to_string())
+                    }
+                    None => SlashEvidence::Equivocation(EquivocationEvidence {
                         first: commitment(slash.first)?,
                         second: commitment(slash.second)?,
                         first_link: link(slash.first_link)?,
                         second_link: link(slash.second_link)?,
                     }),
+                };
+                Ok(Self::Slash {
+                    evidence: Box::new(evidence),
                     issuer_public_key: PublicKey::from_bytes(&slash.issuer_public_key),
                 })
             }
@@ -1754,15 +1878,24 @@ impl SystemDeployData {
                 evidence,
                 issuer_public_key,
             } => SystemDeployDataProto {
-                system_deploy: Some(SystemDeploy::SlashSystemDeploy(
-                    SlashSystemDeployDataProto {
+                system_deploy: Some(SystemDeploy::SlashSystemDeploy(match *evidence {
+                    SlashEvidence::Equivocation(evidence) => SlashSystemDeployDataProto {
                         issuer_public_key: issuer_public_key.bytes.into(),
                         first: Some(evidence.first.to_proto()),
                         second: Some(evidence.second.to_proto()),
                         first_link: Some(evidence.first_link.to_proto()),
                         second_link: Some(evidence.second_link.to_proto()),
+                        lie: None,
                     },
-                )),
+                    SlashEvidence::LyingCommitment(lie) => SlashSystemDeployDataProto {
+                        issuer_public_key: issuer_public_key.bytes.into(),
+                        first: None,
+                        second: None,
+                        first_link: None,
+                        second_link: None,
+                        lie: Some(lie.to_proto()),
+                    },
+                })),
             },
             Self::CloseBlockSystemDeployData { handoff_record } => SystemDeployDataProto {
                 system_deploy: Some(SystemDeploy::CloseBlockSystemDeploy(
@@ -2819,19 +2952,43 @@ mod tests {
 
     #[test]
     fn system_deploy_data_round_trips_all_variants() {
-        let slash = SystemDeployData::create_slash(
-            EquivocationEvidence {
+        let linked = |seed: u8| LinkedBlock {
+            block: commitment(seed),
+            link: link(seed),
+        };
+        let lie = |contradiction| {
+            SlashEvidence::LyingCommitment(Box::new(LyingCommitmentEvidence {
+                block: linked(1),
+                previous: Some(linked(2)),
+                contradiction,
+                above: vec![linked(3), linked(4)],
+                named: vec![linked(5)],
+            }))
+        };
+        for evidence in [
+            SlashEvidence::Equivocation(EquivocationEvidence {
                 first: commitment(1),
                 second: commitment(9),
                 first_link: link(1),
                 second_link: link(9),
-            },
+            }),
+            lie(Contradiction::Cited(link(6).previous)),
+            lie(Contradiction::Finalized(vec![commitment(7), commitment(8)])),
+        ] {
+            let slash = SystemDeployData::create_slash(evidence, PublicKey::from_bytes(b"issuer"));
+            assert_eq!(
+                SystemDeployData::from_proto(SystemDeployData::to_proto(slash.clone())).unwrap(),
+                slash
+            );
+        }
+        let mut both = SystemDeployData::to_proto(SystemDeployData::create_slash(
+            lie(Contradiction::Finalized(Vec::new())),
             PublicKey::from_bytes(b"issuer"),
-        );
-        assert_eq!(
-            SystemDeployData::from_proto(SystemDeployData::to_proto(slash.clone())).unwrap(),
-            slash
-        );
+        ));
+        if let Some(SystemDeploy::SlashSystemDeploy(slash)) = both.system_deploy.as_mut() {
+            slash.first = Some(commitment(1).to_proto());
+        }
+        assert!(SystemDeployData::from_proto(both).is_err());
 
         let recorded = HandoffRecord {
             epoch: 3,

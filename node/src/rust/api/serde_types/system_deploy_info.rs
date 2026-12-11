@@ -237,28 +237,66 @@ pub struct FinalizedFloorSerde {
     pub frontier_number: i64,
 }
 
-/// A slash and its evidence: two blocks one sender signed at one sequence
-/// number, ordered by block hash.
+/// A slash and its evidence: either two blocks one sender signed at one
+/// sequence number, ordered by block hash, with the proofs of the previous
+/// block each names and the statements it carries; or a block whose recovery
+/// commitment its signer's own blocks prove false, with that proof. Proofs
+/// are their protobuf encodings.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SlashSystemDeployDataSerde {
     #[serde(rename = "issuerPublicKey", with = "base64_bytes")]
     pub issuer_public_key: Vec<u8>,
-    pub first: BlockCommitmentSerde,
-    pub second: BlockCommitmentSerde,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub first: Option<BlockCommitmentSerde>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub second: Option<BlockCommitmentSerde>,
+    #[serde(
+        rename = "firstLink",
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub first_link: Option<models::casper::EvidenceLinkProto>,
+    #[serde(
+        rename = "secondLink",
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub second_link: Option<models::casper::EvidenceLinkProto>,
+    /// The block carrying the false commitment.
+    #[serde(
+        rename = "lyingBlock",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub lying_block: Option<BlockCommitmentSerde>,
+    #[serde(
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub lie: Option<models::casper::LyingCommitmentEvidenceProto>,
 }
 
 impl From<SlashSystemDeployDataProto> for SlashSystemDeployDataSerde {
     fn from(data: SlashSystemDeployDataProto) -> Self {
         Self {
             issuer_public_key: data.issuer_public_key.to_vec(),
-            first: data
-                .first
-                .expect("a reported slash carries both blocks of its evidence")
-                .into(),
-            second: data
-                .second
-                .expect("a reported slash carries both blocks of its evidence")
-                .into(),
+            first: data.first.map(Into::into),
+            second: data.second.map(Into::into),
+            first_link: data.first_link,
+            second_link: data.second_link,
+            lying_block: data
+                .lie
+                .as_ref()
+                .and_then(|lie| lie.block.as_ref())
+                .and_then(|linked| linked.block.clone())
+                .map(Into::into),
+            lie: data.lie,
         }
     }
 }
@@ -267,8 +305,11 @@ impl From<SlashSystemDeployDataSerde> for SlashSystemDeployDataProto {
     fn from(data: SlashSystemDeployDataSerde) -> Self {
         Self {
             issuer_public_key: data.issuer_public_key.into(),
-            first: Some(data.first.into()),
-            second: Some(data.second.into()),
+            first: data.first.map(Into::into),
+            second: data.second.map(Into::into),
+            first_link: data.first_link,
+            second_link: data.second_link,
+            lie: data.lie,
         }
     }
 }
@@ -611,36 +652,80 @@ mod tests {
         }
     }
 
+    fn link(seed: u8) -> models::casper::EvidenceLinkProto {
+        models::casper::EvidenceLinkProto {
+            justification_count: u32::from(seed),
+            justifications_tree: vec![seed; 32].into(),
+            previous: None,
+            statements: Vec::new(),
+        }
+    }
+
     fn slash(issuer: u8) -> SlashSystemDeployDataProto {
         SlashSystemDeployDataProto {
             issuer_public_key: vec![issuer; 65].into(),
             first: Some(commitment(1)),
             second: Some(commitment(20)),
+            first_link: Some(link(2)),
+            second_link: Some(link(21)),
+            lie: None,
+        }
+    }
+
+    fn lie(issuer: u8) -> SlashSystemDeployDataProto {
+        let linked = |seed| models::casper::LinkedBlockProto {
+            block: Some(commitment(seed)),
+            link: Some(link(seed)),
+        };
+        SlashSystemDeployDataProto {
+            issuer_public_key: vec![issuer; 65].into(),
+            first: None,
+            second: None,
+            first_link: None,
+            second_link: None,
+            lie: Some(models::casper::LyingCommitmentEvidenceProto {
+                block: Some(linked(4)),
+                previous: Some(linked(5)),
+                cited: None,
+                floor_path: vec![commitment(6)],
+                above: vec![linked(7)],
+                named: Vec::new(),
+            }),
         }
     }
 
     #[test]
     fn slash_evidence_round_trips_through_json() {
-        let proto = slash(9);
+        for proto in [slash(9), lie(9)] {
+            let json =
+                serde_json::to_string(&SlashSystemDeployDataSerde::from(proto.clone())).unwrap();
+            let back: SlashSystemDeployDataProto =
+                serde_json::from_str::<SlashSystemDeployDataSerde>(&json)
+                    .unwrap()
+                    .into();
 
-        let json = serde_json::to_string(&SlashSystemDeployDataSerde::from(proto.clone())).unwrap();
-        let back: SlashSystemDeployDataProto =
-            serde_json::from_str::<SlashSystemDeployDataSerde>(&json)
-                .unwrap()
-                .into();
-
-        assert_eq!(back, proto);
+            assert_eq!(back, proto);
+        }
     }
 
     #[test]
     fn each_evidence_block_reports_its_hash() {
+        let hash_of = |seed| {
+            proto_util::commitment_hash(&BlockCommitment::from_proto(commitment(seed)).unwrap())
+                .to_vec()
+        };
         let serde = SlashSystemDeployDataSerde::from(slash(9));
         for (reported, seed) in [(&serde.first, 1), (&serde.second, 20)] {
-            let expected = proto_util::commitment_hash(
-                &BlockCommitment::from_proto(commitment(seed)).unwrap(),
+            assert_eq!(
+                reported.as_ref().expect("reported").block_hash,
+                hash_of(seed)
             );
-            assert_eq!(reported.block_hash, expected.to_vec());
         }
+        let serde = SlashSystemDeployDataSerde::from(lie(9));
+        assert_eq!(
+            serde.lying_block.expect("the lying block").block_hash,
+            hash_of(4)
+        );
     }
 
     fn sample_par() -> Par {

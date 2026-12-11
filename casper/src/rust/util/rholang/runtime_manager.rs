@@ -54,7 +54,6 @@ use crate::rust::metrics_constants::{
 use crate::rust::rholang::replay_runtime::ReplayRuntimeOps;
 use crate::rust::rholang::runtime::{ConsensusParameters, ExploratoryCost, RuntimeOps};
 use crate::rust::util::bounded_cache::BoundedCache;
-use crate::rust::util::proto_util;
 use crate::rust::util::rholang::interpreter_util::MAX_PARENT_MERGE_SCOPE_BLOCKS;
 use crate::rust::util::rholang::replay_cache::{
     InMemoryReplayCache, ReplayCache, ReplayCacheEntry, ReplayCacheKey,
@@ -499,20 +498,14 @@ impl RuntimeManager {
                 ProcessedSystemDeploy::Succeeded { system_deploy, .. } => {
                     bytes.push(0);
                     match system_deploy {
-                        SystemDeployData::Slash {
-                            evidence,
-                            issuer_public_key,
-                        } => {
+                        SystemDeployData::Slash { .. } => {
                             bytes.push(0);
                             push_len_prefixed(
                                 &mut bytes,
-                                &proto_util::commitment_hash(&evidence.first),
+                                &prost::Message::encode_to_vec(&SystemDeployData::to_proto(
+                                    system_deploy.clone(),
+                                )),
                             );
-                            push_len_prefixed(
-                                &mut bytes,
-                                &proto_util::commitment_hash(&evidence.second),
-                            );
-                            push_len_prefixed(&mut bytes, &issuer_public_key.bytes);
                         }
                         SystemDeployData::CloseBlockSystemDeployData { handoff_record } => {
                             bytes.push(1);

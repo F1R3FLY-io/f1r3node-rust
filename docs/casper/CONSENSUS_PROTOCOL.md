@@ -501,14 +501,20 @@ When the synchrony constraint blocks proposals:
 ### Equivocation
 
 An equivocation is two distinct blocks signed by one sender at one sequence
-number, on this shard and chain. Validation judges a block in this order,
-before any other check that could discard it:
+number, on this shard and chain, on one line of the sender. Two blocks of one
+sender are on different lines when the two blocks where their chains part
+carry different recoveries: one carries a recovery and the other carries
+none, or the two recoveries have different recovery ids
+(`dag::recovery_lines`). A block on the line that a recovery left behind is
+the stale history of its sender: it stays valid, and it is no evidence.
+Validation judges a block in this order, before any other check that could
+discard it:
 
 1. A block of another shard or chain is refused as `InvalidShardId` or
    `InvalidChainId`.
-2. A block whose sender and sequence number match a different held block is
-   an equivocation (`EquivocationDetector::equivocation_of`, a lookup in the
-   DAG's `(sender, seq)` index).
+2. A block whose sender and sequence number match a different held block on
+   its line is an equivocation (`KeyValueDagRepresentation::twin_of`, a lookup
+   in the DAG's `(sender, seq)` index).
 
 The verdict is the same in any arrival order.
 
@@ -519,9 +525,11 @@ The verdict is the same in any arrival order.
 | `NeglectedEquivocation` | Both blocks of a pair are in the block's justifications and the block leaves their sender bonded | Block rejected, no stake penalty |
 
 Only the two equivocation verdicts store their block. Every other invalid
-block, a neglecting one included, is dropped without becoming evidence.
-Those verdicts depend on the receiver's own state, so two honest nodes can
-disagree on them.
+block, a neglecting one included, is dropped. Those verdicts depend on the
+receiver's own state, so two honest nodes can disagree on them. The one
+exception to "no evidence" is a block whose new recovery commitment its
+signer's own blocks prove false: the node keeps that proof, which every node
+checks alike, and drops the block.
 
 A node also records a pair when both blocks arrive without validation, by
 restore or as settled history: the second block of a sender and sequence
@@ -534,12 +542,14 @@ a replay. A block built on one has that parent's contents judged first
 
 ### Slashing Flow
 
-1. The stored invalid block's metadata records its sibling (`BlockMetadata::equivocates`).
-2. A bonded proposer issues one `SlashDeploy` per offender whose pair it holds and that still holds stake at the block's floor (`slashing_authorization::authorized_slash_candidates`, called from `prepare_slashing_deploys`). Stake in withdrawal quarantine counts.
-3. The slash carries both blocks' commitments, ordered by block hash. The evidence is self-contained: any node can check it without its own DAG.
+1. The stored invalid block's metadata records its sibling (`BlockMetadata::equivocates`). A node that refuses a block whose new recovery commitment the committer's own blocks show false keeps that proof (`recovery::lie_evidence`).
+2. A bonded proposer issues one `SlashDeploy` per offender whose pair or false commitment it holds and that still holds stake at the block's floor (`slashing_authorization::authorized_slash_candidates`, called from `prepare_slashing_deploys`). Stake in withdrawal quarantine counts. The proposer issues only evidence that its own receivers authorize.
+3. The evidence is self-contained: any node can check it without its own DAG. It is one of:
+   - An equivocation: the commitments of the two blocks where the sender's chains part, ordered by block hash, each with the previous block it names and the statements it carries.
+   - A false recovery commitment: the committing block and its previous block with their statements, the previous block's entry or the parent path from the committing block's floor that shows a later block of the target, and the target's chains down to where they meet.
 4. A receiver accepts the block's slashes only if each slash meets all of these conditions (`validate_received_slash_deploys`):
    - The block's sender issued it.
-   - Both commitments hash to blocks that one sender signed at one sequence number, on this shard and chain.
+   - Its evidence proves the offence on this shard and chain (`equivocator_proven_by`, `liar_proven_by`).
    - Its offender holds stake at the block's floor, bonded or in withdrawal quarantine.
    - No other slash in the block targets the same offender.
 
@@ -554,7 +564,8 @@ byte-identical evidence and accept each other's slashes.
 
 A single block can carry one `SlashDeploy` per offender. The RNG of each
 `SlashDeploy` is keyed on `(validator, seq_num, cited_block_hash)`. The
-cited block is the lower-hash block of the evidence
+cited block is the lower-hash block of an equivocation, or the committing
+block of a false commitment
 (`util::rholang::system_deploy_util::generate_slash_deploy_random_seed`).
 Without the cited block in the seed, two slashes of one proposer in one
 block would alias the unforgeable channel names of the slash contract.

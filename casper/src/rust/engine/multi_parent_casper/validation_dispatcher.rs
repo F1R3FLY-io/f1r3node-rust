@@ -815,6 +815,30 @@ pub(crate) fn dispatch_handle_invalid_block(
                 PrettyPrinter::build_string_bytes(&block.block_hash),
                 status
             );
+            let commits = block.body.statements.iter().any(|statement| {
+                matches!(
+                    statement,
+                    models::rust::casper::protocol::casper_message::Statement::RecoveryCommitment { .. }
+                )
+            });
+            if commits {
+                match crate::rust::recovery::lie_evidence(block, dag, &this.block_store) {
+                    Ok(Some(evidence)) => {
+                        tracing::warn!(
+                            target: "f1r3fly.slashing",
+                            offender = %PrettyPrinter::build_string_bytes(&block.sender),
+                            block = %PrettyPrinter::build_string_bytes(&block.block_hash),
+                            "Keeping evidence of a false recovery commitment"
+                        );
+                        this.block_store.put_lie(&block.sender, &evidence)?;
+                    }
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(
+                        block = %PrettyPrinter::build_string_bytes(&block.block_hash),
+                        "Could not judge the recovery commitments of a refused block: {error}"
+                    ),
+                }
+            }
             Ok(dag.clone())
         }
     }

@@ -8,7 +8,8 @@ use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, RecoveryIntent, RecoveryState, Statement,
+    BlockMessage, Contradiction, LinkedBlock, LyingCommitmentEvidence, RecoveryIntent,
+    RecoveryState, Statement,
 };
 use prost::bytes::Bytes as ByteString;
 
@@ -414,40 +415,199 @@ fn finalized_above(
     seq: i32,
     dag: &KeyValueDagRepresentation,
 ) -> Result<bool, CasperError> {
+    Ok(finalized_block_above(floor, target, named, seq, dag)?.is_some())
+}
+
+/// The block [`finalized_above`] finds, the lowest first.
+fn finalized_block_above(
+    floor: Option<&BlockHash>,
+    target: &[u8],
+    named: Option<&BlockHash>,
+    seq: i32,
+    dag: &KeyValueDagRepresentation,
+) -> Result<Option<BlockHash>, CasperError> {
     let Some(floor) = floor else {
-        return Ok(false);
+        return Ok(None);
     };
     if !dag.contains(floor)? {
-        return Ok(false);
+        return Ok(None);
     }
-    let named = named.map(|hash| dag.lookup_unsafe(hash)).transpose()?;
     let target = ByteString::copy_from_slice(target);
     let mut above = seq;
     while let Some(next) = above.checked_add(1) {
         above = next;
         let held = dag.blocks_at(&target, above)?;
         if held.is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
         for hash in held {
-            if !dag.is_dag_ancestor(&hash, floor)? {
-                continue;
-            }
-            let left_behind = match &named {
-                Some(named) => {
-                    dag.recovered_side(
-                        ChainEnd::held(named),
-                        ChainEnd::held(&dag.lookup_unsafe(&hash)?),
-                    )? == Some(Side::First)
-                }
-                None => false,
-            };
-            if !left_behind {
-                return Ok(true);
+            if dag.is_dag_ancestor(&hash, floor)? && !left_behind(named, &hash, dag)? {
+                return Ok(Some(hash));
             }
         }
     }
-    Ok(false)
+    Ok(None)
+}
+
+/// Whether `block` stands on a line the `named` block's line left behind.
+fn left_behind(
+    named: Option<&BlockHash>,
+    block: &BlockHash,
+    dag: &KeyValueDagRepresentation,
+) -> Result<bool, CasperError> {
+    let Some(named) = named else {
+        return Ok(false);
+    };
+    Ok(dag.recovered_side(
+        ChainEnd::held(&dag.lookup_unsafe(named)?),
+        ChainEnd::held(&dag.lookup_unsafe(block)?),
+    )? == Some(Side::First))
+}
+
+/// The target's chains, by previous block, from `later` and from `named`
+/// down to where they meet, each block with its link; `named`'s chain is
+/// empty when `later` descends from it, and when it names no block. `None`
+/// when a body is not held or the chains do not meet among the held blocks.
+fn line_chains(
+    later: &BlockHash,
+    named: Option<&BlockHash>,
+    dag: &KeyValueDagRepresentation,
+    block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
+) -> Result<Option<(Vec<LinkedBlock>, Vec<LinkedBlock>)>, CasperError> {
+    let linked = |hash: &BlockHash| -> Result<Option<LinkedBlock>, CasperError> {
+        Ok(block_store.get(hash)?.and_then(|block| {
+            crate::rust::util::proto_util::evidence_link(&block).map(|link| LinkedBlock {
+                block: crate::rust::util::proto_util::block_commitment(&block),
+                link,
+            })
+        }))
+    };
+    let Some(named) = named else {
+        return Ok(linked(later)?.map(|top| (vec![top], Vec::new())));
+    };
+    let mut ends = [dag.lookup_unsafe(later)?, dag.lookup_unsafe(named)?];
+    let mut chains: [Vec<LinkedBlock>; 2] = [Vec::new(), Vec::new()];
+    while ends[0].block_hash != ends[1].block_hash {
+        let stepping: &[usize] = match ends[0].sequence_number.cmp(&ends[1].sequence_number) {
+            std::cmp::Ordering::Greater => &[0],
+            std::cmp::Ordering::Less => &[1],
+            std::cmp::Ordering::Equal => &[0, 1],
+        };
+        for &side in stepping {
+            let Some(step) = linked(&ends[side].block_hash)? else {
+                return Ok(None);
+            };
+            let Some(below) = dag.self_justification(&ends[side].block_hash)? else {
+                return Ok(None);
+            };
+            let Some(below) = dag.lookup(&below)? else {
+                return Ok(None);
+            };
+            chains[side].push(step);
+            ends[side] = below;
+        }
+    }
+    let [above, named] = chains;
+    Ok(Some((above, named)))
+}
+
+/// The proof that `block`, which validation refused, carries a new recovery
+/// commitment its own blocks show false: a later block of the target on the
+/// target's chain, finalized by the block's own floor or cited by its
+/// sender's previous block. `None` when it carries no such commitment, or
+/// this node does not hold the blocks the proof needs.
+pub fn lie_evidence(
+    block: &BlockMessage,
+    dag: &KeyValueDagRepresentation,
+    block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
+) -> Result<Option<LyingCommitmentEvidence>, CasperError> {
+    use crate::rust::util::proto_util;
+
+    let Some(link) = proto_util::evidence_link(block) else {
+        return Ok(None);
+    };
+    let previous_hash = link.previous.justification.latest_block_hash.clone();
+    let previous = if previous_hash == block.header.chain_id {
+        None
+    } else {
+        match block_store.get(&previous_hash)? {
+            Some(previous) => Some(previous),
+            None => return Ok(None),
+        }
+    };
+    // A sender's first block makes every commitment it carries.
+    let made_before: &[Statement] = match &previous {
+        Some(previous) => &previous.body.statements,
+        None => &[],
+    };
+    for statement in &block.body.statements {
+        let Some(p) = promise(statement) else {
+            continue;
+        };
+        if made_before.contains(statement) {
+            continue;
+        }
+        let named = (!p.latest_hash.is_empty()).then_some(p.latest_hash);
+        let floor = floor_of(block);
+        let (later, contradiction) =
+            match finalized_block_above(floor, p.target, named, p.latest_seq, dag)? {
+                Some(later) => {
+                    let floor = floor.expect("a block finalizes nothing without a floor");
+                    let Some(path) = crate::rust::committee_handoff::parent_path(
+                        floor,
+                        &later,
+                        dag.lookup_unsafe(&later)?.block_number,
+                        block_store,
+                    )?
+                    else {
+                        continue;
+                    };
+                    (
+                        later,
+                        Contradiction::Finalized(
+                            path.iter().map(proto_util::block_commitment).collect(),
+                        ),
+                    )
+                }
+                None => {
+                    let Some(entry) = previous
+                        .as_ref()
+                        .and_then(|previous| proto_util::justification_entry(previous, p.target))
+                    else {
+                        continue;
+                    };
+                    let cited = entry.justification.latest_block_hash.clone();
+                    let Some(cited_meta) = dag.lookup(&cited)? else {
+                        continue;
+                    };
+                    if cited_meta.sequence_number <= p.latest_seq
+                        || left_behind(named, &cited, dag)?
+                    {
+                        continue;
+                    }
+                    (cited, Contradiction::Cited(entry))
+                }
+            };
+        let Some((above, named)) = line_chains(&later, named, dag, block_store)? else {
+            continue;
+        };
+        return Ok(Some(LyingCommitmentEvidence {
+            block: LinkedBlock {
+                block: proto_util::block_commitment(block),
+                link,
+            },
+            previous: previous.as_ref().and_then(|previous| {
+                proto_util::evidence_link(previous).map(|link| LinkedBlock {
+                    block: proto_util::block_commitment(previous),
+                    link,
+                })
+            }),
+            contradiction,
+            above,
+            named,
+        }));
+    }
+    Ok(None)
 }
 
 /// A commitment made in `since_epoch` binds until the end of the epoch after.
