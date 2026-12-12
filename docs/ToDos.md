@@ -5521,6 +5521,71 @@ reference:
 
 ---
 
+### EPIC-035: RSpace Concurrency Roadmap
+
+```yaml
+epic_id: EPIC-035
+title: "RSpace Concurrency Roadmap"
+status: pending
+priority: p3
+user_story: US-019
+branch: ca/docs-rspace-concurrency-roadmap
+pr_base_branch: ca-canary
+created_at: 2026-12-11
+updated_at: 2026-12-11
+claimed_by: null
+claimed_at: null
+blocked_by:
+  - "The design is a proposal. The maintainer has not ratified it or answered decisions D1 to D5."
+decision: "2026-12-11: the user asked for an aspirational roadmap document on a branch from ca-canary, with a machine-neutral contract, a code reading only, and proposals for new or extended benchmarks."
+tasks:
+  - id: TASK-035-1
+    title: "RSpace benchmark with a trivial matcher and no interpreter (B1)"
+    status: pending
+    priority: p3
+    claimed_by: null
+    blocked_by: []
+    acceptance:
+      - "The benchmark runs produce and consume on byte types with a matcher that compares bytes"
+      - "The report gives throughput for each core count on the dev and ca-canary revisions"
+
+  - id: TASK-035-2
+    title: "Probes on the channel locks, the checkpoint mutex, and the hot store shards (B4)"
+    status: pending
+    priority: p3
+    claimed_by: null
+    blocked_by: []
+    acceptance:
+      - "The lock probe reports acquisitions, contended acquisitions, and wait time for each new site"
+      - "The probes compile to plain locks when the scaling-probes feature is off"
+
+  - id: TASK-035-3
+    title: "Stripe collision report (B5)"
+    status: pending
+    priority: p3
+    claimed_by: null
+    blocked_by: []
+    acceptance:
+      - "The report gives the stripes held for each operation and the collision rate for each workload"
+
+  - id: TASK-035-4
+    title: "Lock share report and a ranked plan for opportunities O1 to O8"
+    status: pending
+    priority: p3
+    claimed_by: null
+    blocked_by:
+      - TASK-035-1
+      - TASK-035-2
+      - TASK-035-3
+    acceptance:
+      - "The design document records the lock share of each site and marks each opportunity as supported or not supported"
+```
+
+The design is the [RSpace Concurrency Roadmap](designs/rspace-concurrency-roadmap.md).
+The tasks cover its first phase only. Later phases get tasks after TASK-035-4.
+
+---
+
 ## Epic Dependency Graph
 
 ```text
@@ -5532,6 +5597,7 @@ EPIC-020 (node log and accept-path limits, complete 2026-10-06) ─> merged to d
 EPIC-017 harness + PR #441 stage metrics ─> EPIC-021 (issue #24 root cause, fix/issue-24 -> dev)
 EPIC-021 evidence + EPIC-025 boundary (PR #651) ─> EPIC-027 (issue #24 close-out, perf/issue-24-adaptive-execution -> dev)
 PR #1118 + PR #1201 ratification ─> EPIC-032 (issue #24 comparison, ca/feature-protocol-7-replay-pressure-soak -> ca-canary)
+PR #1327 scaling harness ─> EPIC-035 (RSpace concurrency roadmap, ca/docs-rspace-concurrency-roadmap -> ca-canary)
 EPIC-019 (node observation, PR #447 -> dev) ─> EPIC-017 TASK-017-12 node prerequisite (soak branch)
 EPIC-011 (TLA exhaustive baseline, complete) ─> EPIC-012 / TASK-012-22
 EPIC-012 (open-issue PR queue)              (all other lanes start independently)
