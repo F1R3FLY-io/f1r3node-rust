@@ -1,21 +1,20 @@
 # F1R3Lang developer guide
 
 This guide tells a developer how to build, run and test F1R3Lang at the
-development snapshot `f1r3lang-dev-snapshot-20261212`. It lists the features
-that work and the known limits. The F1R3Lang M1 campaign continues on the same
-branches after this snapshot, so start your own work from the tag.
+development snapshot `f1r3lang-dev-snapshot-20261212`. It lists the
+features that work and the known limits. The F1R3Lang M1 campaign continues on
+its own branches after this snapshot, so start your own work from the tag.
 
 ## Snapshot
 
 The tag `f1r3lang-dev-snapshot-20261212` names the snapshot commit in the node
-and MeTTaIL repositories, and the parser commit in the parser fork. In this
-snapshot the node takes MeTTaIL and the parser by git revision, so a build needs
-only the node checkout.
+and MeTTaIL repositories. At this tag the node takes MeTTaIL and the parser by
+git revision, so a build needs only the node checkout.
 
 | Repository | Snapshot commit | Content |
 | --- | --- | --- |
-| `F1R3FLY-io/f1r3node-rust` (the node) | The tagged commit, on branch `snapshot/f1r3lang-dev-20261212` | Node `8ec590412`, this guide, and the git pins |
-| `F1R3FLY-io/mettail-rust` (MeTTaIL) | `698d7c22a`, on branch `snapshot/f1r3lang-dev-20261212` | MeTTaIL `d693ab356`, with the node crates pinned to the node commit `302e75a74` |
+| `F1R3FLY-io/f1r3node-rust` (the node) | The tagged commit | Node `8ec590412`, this guide, and the git pins |
+| `F1R3FLY-io/mettail-rust` (MeTTaIL) | `39eb4942f`, the tagged commit | MeTTaIL `d693ab356`, with the node crates pinned to the node commit `302e75a74` |
 | `F1R3FLY-io/rholang-rs` (Rholang parser) | `02cef80d` | The published parser revision |
 
 Toolchain: Rust `nightly-2026-09-03` (`rustc 1.100.0-nightly (2e2b193f8 2026-09-02)`)
@@ -29,21 +28,40 @@ campaign moves F1R3Lang onto `ca-canary`.
 ## Dependencies
 
 Clone only the node repository and check out the tag. Cargo fetches MeTTaIL at
-`698d7c22a` and the parser at `02cef80d` by git revision, and the node's
+`39eb4942f` and the parser at `02cef80d` by git revision, and the node's
 `Cargo.lock` pins every dependency. The node's `.cargo/config.toml` makes cargo
-fetch with the git command-line client, so your SSH keys or your git credential
-helper give access to the repositories.
+fetch with the git command-line client, so cargo uses your git configuration:
+your credential helper for the HTTPS URLs, or your SSH keys if a
+`url.<base>.insteadOf` rule maps `https://github.com/` to `git@github.com:`.
 
 The MeTTaIL crates also use five node crates (`models`, `rholang`,
-`rho-pure-eval`, `rspace_plus_plus`, `crypto`). The `[patch]` section of the
-node's `Cargo.toml` makes them use the crates of the node checkout, so the build
-has one copy of each crate.
+`rho-pure-eval`, `rspace_plus_plus`, `crypto`), which they name at the node
+commit `302e75a74`. The `[patch]` section of the node's `Cargo.toml` makes them
+use the crates of the node checkout, so the build has one copy of each crate.
 
 To change MeTTaIL and the node together, use one of these methods:
 
-- Use the campaign branches, `feature/f1r3lang-mettail-only` and
+- Clone MeTTaIL at the same tag and add the section below to the node's
+  `Cargo.toml`. It maps the five MeTTaIL crates that `node/Cargo.toml` names to
+  your MeTTaIL checkout. Their own MeTTaIL dependencies then come from the same
+  checkout by path. The paths assume a MeTTaIL checkout named `mettail-rust`
+  beside the node checkout:
+
+  ```toml
+  [patch."https://github.com/F1R3FLY-io/mettail-rust"]
+  rholang-runtime = { path = "../mettail-rust/rholang-runtime" }
+  mettail-elab = { path = "../mettail-rust/mettail-elab" }
+  dovetail-runtime = { path = "../mettail-rust/dovetail-runtime" }
+  mettail-grammar-core = { path = "../mettail-rust/grammar-core" }
+  rholang-codegen = { path = "../mettail-rust/rholang-codegen" }
+  ```
+
+  The section changes the source of the 16 MeTTaIL entries of `Cargo.lock`, so
+  run the first build after the change without `--locked`.
+
+- Or use the campaign branches, `feature/f1r3lang-mettail-only` and
   `feature/rholang-mettail-modules`, with the parser fork. They keep relative
-  paths and need this layout:
+  paths, they change as the campaign continues, and they need this layout:
 
   ```text
   <workspace>/
@@ -53,19 +71,13 @@ To change MeTTaIL and the node together, use one of these methods:
       └── rholang-rs-mettail/                 Rholang parser fork
   ```
 
-- Or clone MeTTaIL at the snapshot tag and add a
-  `[patch."https://github.com/F1R3FLY-io/mettail-rust"]` section to the node's
-  `Cargo.toml` that names a local path for each of the 16 MeTTaIL crates that the
-  node uses: `ascent_syntax_export`, `ast`, `dovetail`, `dovetail-runtime`,
-  `languages`, `macros`, `mettail-elab`, `mettail-grammar-core` (folder
-  `grammar-core`), `mettail-rholang-frontend` (folder `rholang-frontend`),
-  `mettail-semantic-key` (folder `semantic-key`), `prattail`, `rholang-codegen`,
-  `rholang-runtime`, `rigail`, `runtime` and `simulation`. Patch all of them: a
-  partial patch builds two copies of the shared crates.
+MeTTaIL does not track its `Cargo.lock`. A build with MeTTaIL as the root
+workspace, such as the MeTTaIL tests below, resolves the crates.io versions
+afresh. The node's `Cargo.lock` covers the node build.
 
 ## Build the node
 
-Run these commands in `f1r3node-rust-f1r3lang`:
+Run these commands in the node checkout:
 
 ```sh
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
@@ -109,7 +121,10 @@ target/debug/node --grpc-host=127.0.0.1 --grpc-port=42402 \
   --grpc-max-recv-message-size=33554432 eval --timeout 10m --language rho <file.rho>
 ```
 
-The examples are in `../mettail-module-dev/mettail-rust/rholang-runtime/tests/fixtures/`:
+The examples are in the MeTTaIL repository, in `rholang-runtime/tests/fixtures/`.
+After a build, cargo's copy of MeTTaIL holds them in
+`~/.cargo/git/checkouts/mettail-rust-*/39eb494/rholang-runtime/tests/fixtures/`
+(cargo uses `~/.cargo` unless `CARGO_HOME` names another folder):
 
 | File | Content |
 | --- | --- |
@@ -122,7 +137,9 @@ The examples are in `../mettail-module-dev/mettail-rust/rholang-runtime/tests/fi
 
 At the snapshot, a standalone node with the policy above evaluated each example
 without an error: the client exited with 0, and the client output and the node
-log contained no error.
+log contained no error. The table shows the run of the relative-path build. A
+node built from the git revisions of the tag gave the same results, each time
+within 2 s of the table.
 
 | File | Time |
 | --- | --- |
@@ -195,6 +212,11 @@ These items do not work at this snapshot. The campaign plans most of them.
   are not implemented.
 - **Node.** The F1R3Lang node is a standalone evaluator. Signed deploys, replay
   and peer source refuse.
+- **Tests that need the campaign layout.** At this tag the node's public-route
+  tests need a MeTTaIL checkout at `mettail-module-dev/mettail-rust` beside the
+  node checkout, as [Run the tests](#run-the-tests) describes. The `rholang`
+  test `resolved_composition_preserves_core_independence` checks the
+  relative-path bridge of the campaign branches, so it fails at this tag.
 - **Known test failure.** In MeTTaIL,
   `host_profile::tests::compiled_compound_provider_binds_exact_typed_inverse_roster`
   (crate `rholang-runtime`) fails. The test calls the version 1
@@ -219,7 +241,10 @@ cargo nextest run --profile ci --no-fail-fast -p dovetail-runtime --lib \
   --test rewrite_families --test positional_native_view --test lookahead_kernel_diff
 ```
 
-The node's public-route tests, in `f1r3node-rust-f1r3lang`:
+The node's public-route tests, in the node checkout. These tests read the
+MeTTaIL example files at compile time from `mettail-module-dev/mettail-rust` in
+the folder that holds the node checkout, so clone MeTTaIL at the tag there
+first:
 
 ```sh
 cargo +nightly-2026-09-03 test --locked -p node --no-default-features --features mettail-frontend \
