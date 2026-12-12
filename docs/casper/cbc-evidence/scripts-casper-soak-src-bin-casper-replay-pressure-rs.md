@@ -1,6 +1,6 @@
 # CbC Evidence: scripts/casper-soak/src/bin/casper-replay-pressure.rs
 
-The controlled fixtures pass at the revision with the v7 series names. The binding waits for a new human acceptance. Node correctness and live execution are outside this claim.
+jltatbeach accepted this bounded binding in PR #1351 comment 7644300892 and signed the acceptance payload. Node correctness and live execution are outside this discharge.
 
 ```json
 {
@@ -17,34 +17,33 @@ The controlled fixtures pass at the revision with the v7 series names. The bindi
     "CLAIM-CASPER-SOAK-009"
   ],
   "claim_digests": {
-    "docs/claims/casper-soak-replay-pressure.md": "7242d110c4a3d9ede91c7bf0ae885a3ce95ad2d90c9de8692f74771d903f4b07"
+    "docs/claims/casper-soak-replay-pressure.md": "7bb55cd165bad83c2951b0bddd67552e34d80ffc8d98203171491780fb0a9d5f"
   },
   "adapter": "embedded",
-  "status": "pending",
+  "status": "discharged",
   "scope": "controlled-replay-pressure-profile",
   "evidence": {
-    "kind": "controlled-fixtures-awaiting-binding-review",
-    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261211-01/report.json",
-    "sha256": "ec9b97668b01f3449958ccb38ae338de229f41fb1068f580ebf09bc05acc3f7d"
+    "kind": "accepted-controlled-fixtures",
+    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261211-01/report.json",
+    "sha256": "4a004c490382917631e709d81bdeb542b69636e1d51d2cad4192d3e5ec18700c"
   },
   "tiers": {
     "refutation": "controlled-fixtures-pass",
     "construction": "not-applicable",
-    "binding": "pending"
+    "binding": "passed"
   },
   "phase_status": {
-    "pre_task_032_4": "pending"
+    "pre_task_032_4": "discharged"
   },
   "soak": "pending",
   "waiver": null,
-  "verified_at": "2026-12-12T04:09:46Z",
-  "pending": [
-    "human-binding-acceptance"
-  ],
+  "verified_at": "2026-12-12T04:25:04Z",
+  "pending": [],
+  "accepted_by": "jltatbeach",
   "previous_ledger": {
-    "commit": "3dd58ad32e5338af58a2c643dd81ffa848867406",
+    "commit": "7ac21f8c87f1eb5f6d87b1dcd356a053e81239db",
     "path": "docs/casper/cbc-evidence/scripts-casper-soak-src-bin-casper-replay-pressure-rs.md",
-    "sha256": "3bd488856074112b7aaf72c66a149d9e692b9d5e31267a58528fba1191c4639d"
+    "sha256": "1edc6e4e239ef8b244c8806efb0df08d6dd3dffd40b61edd35586f98b06dd5da"
   }
 }
 ```
