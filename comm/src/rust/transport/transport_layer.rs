@@ -23,6 +23,23 @@ use crate::rust::rp::connect::ConnectionsCell;
 use crate::rust::rp::protocol_helper;
 use crate::rust::rp::rp_conf::RPConf;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerStreamQueue {
+    pub packets: usize,
+    pub bytes: usize,
+    pub capacity: usize,
+}
+
+impl Default for PeerStreamQueue {
+    fn default() -> Self {
+        Self {
+            packets: 0,
+            bytes: 0,
+            capacity: usize::MAX,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Blob {
     pub sender: PeerNode,
@@ -75,6 +92,8 @@ pub trait TransportLayer {
     async fn stream_mult(&self, peers: &[PeerNode], blob: &Blob) -> Result<(), CommError>;
 
     fn queued_stream_bytes(&self) -> usize;
+
+    fn peer_stream_queue(&self, _peer: &PeerNode) -> PeerStreamQueue { PeerStreamQueue::default() }
 
     /// Disconnect from a peer, shutting down any gRPC channels
     async fn disconnect(&self, peer: &PeerNode) -> Result<(), CommError>;

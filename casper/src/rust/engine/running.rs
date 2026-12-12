@@ -37,7 +37,8 @@ use crate::rust::engine::snapshot_chunk_wire::{
     handle_get_snapshot_chunk_request, handle_has_snapshot_request,
 };
 use crate::rust::engine::state_export_limiter::{
-    StateExportLimiter, MAX_PENDING_REQUESTS_PER_PEER, QUEUED_STREAM_BYTES_BUDGET,
+    StateExportLimiter, StreamLoad, MAX_PENDING_REQUESTS_PER_PEER, QUEUED_STREAM_BYTES_BUDGET,
+    QUEUED_STREAM_BYTES_PER_PEER,
 };
 use crate::rust::engine::wal_payload_wire::{
     handle_get_wal_payload_request, handle_has_wal_payload_request,
@@ -1077,7 +1078,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             return Ok(());
         }
 
-        let Some(_slot) = self.state_export_limiter.reserve(&peer) else {
+        let Some(slot) = self.state_export_limiter.reserve(&peer) else {
             tracing::warn!(
                 %peer,
                 max = MAX_PENDING_REQUESTS_PER_PEER,
@@ -1087,13 +1088,17 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         };
         let Some(permit) = self
             .state_export_limiter
-            .acquire(|| self.transport.queued_stream_bytes())
+            .acquire(&slot, || StreamLoad {
+                total_bytes: self.transport.queued_stream_bytes(),
+                peer: self.transport.peer_stream_queue(&peer),
+            })
             .await
         else {
             tracing::warn!(
                 %peer,
                 budget = QUEUED_STREAM_BYTES_BUDGET,
-                "Outgoing stream queue stayed over its byte budget; ignoring StoreItemsMessageRequest"
+                peer_budget = QUEUED_STREAM_BYTES_PER_PEER,
+                "Outgoing stream queue stayed full; ignoring StoreItemsMessageRequest"
             );
             return Ok(());
         };

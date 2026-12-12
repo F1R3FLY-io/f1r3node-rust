@@ -1,7 +1,7 @@
 // See comm/src/main/scala/coop/rchain/comm/transport/GrpcTransportClient.scala
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -24,7 +24,7 @@ use crate::rust::transport::grpc_transport::{GrpcTransport, TransportLayerClient
 use crate::rust::transport::packet_ops::{OutgoingPacketCache, PacketOps};
 use crate::rust::transport::ssl_session_client_interceptor::SslSessionClientInterceptor;
 use crate::rust::transport::stream_observable::StreamObservable;
-use crate::rust::transport::transport_layer::{best_effort, Blob, TransportLayer};
+use crate::rust::transport::transport_layer::{best_effort, Blob, PeerStreamQueue, TransportLayer};
 use crate::rust::utils::resolve_hostname_to_ip;
 
 /// GRPC channel with a message buffer protecting it from resource exhaustion
@@ -93,6 +93,7 @@ pub struct GrpcTransportClient {
     unreachable_peers: UnreachablePeers,
     default_send_timeout: Duration,
     cache: OutgoingPacketCache,
+    stream_queues: Arc<dashmap::DashMap<PeerNode, Weak<StreamObservable>>>,
 }
 
 const MIN_PEER_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
@@ -209,6 +210,7 @@ impl GrpcTransportClient {
             unreachable_peers: new_unreachable_peers(),
             default_send_timeout: effective_timeout,
             cache: Arc::new(dashmap::DashMap::new()),
+            stream_queues: Arc::new(dashmap::DashMap::new()),
         })
     }
 
@@ -349,6 +351,10 @@ impl GrpcTransportClient {
 
         // Create buffer subscriber
         let buffer = Arc::new(buffer);
+        self.stream_queues
+            .retain(|_, queue| queue.strong_count() > 0);
+        self.stream_queues
+            .insert(peer.clone(), Arc::downgrade(&buffer));
         let buffer_subscriber = {
             let peer_clone = peer.clone();
             let buffer_for_task = buffer.clone();
@@ -819,6 +825,20 @@ impl TransportLayer for GrpcTransportClient {
             .sum()
     }
 
+    fn peer_stream_queue(&self, peer: &PeerNode) -> PeerStreamQueue {
+        match self
+            .stream_queues
+            .get(peer)
+            .and_then(|queue| queue.upgrade())
+        {
+            Some(queue) => queue.queued(),
+            None => PeerStreamQueue {
+                capacity: self.client_queue_size.max(0) as usize,
+                ..PeerStreamQueue::default()
+            },
+        }
+    }
+
     /// Disconnect from a peer, shutting down any gRPC channels
     async fn disconnect(&self, peer: &PeerNode) -> Result<(), CommError> {
         self.clear_dns_failure(peer).await;
@@ -925,6 +945,22 @@ mod tests {
 
         client.cache.remove("a");
         assert_eq!(client.queued_stream_bytes(), 32);
+    }
+
+    #[test]
+    fn peer_stream_queue_of_a_peer_without_a_channel_is_empty() {
+        let client = client(Duration::from_secs(5));
+        let peer = PeerNode {
+            id: NodeIdentifier {
+                key: Bytes::from_static(b"no-channel"),
+            },
+            endpoint: Endpoint::new("peer.invalid".to_string(), 1, 1),
+        };
+        assert_eq!(client.peer_stream_queue(&peer), PeerStreamQueue {
+            packets: 0,
+            bytes: 0,
+            capacity: 16,
+        });
     }
 
     #[test]

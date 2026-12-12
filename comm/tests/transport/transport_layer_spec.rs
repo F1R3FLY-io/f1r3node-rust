@@ -72,6 +72,45 @@ async fn sending_a_message_should_deliver_the_message() {
 }
 
 #[tokio::test]
+async fn a_burst_of_concurrent_sends_to_one_peer_keeps_the_connection() {
+    init_logger();
+
+    const BURST: usize = 200;
+    let runtime = TransportLayerTestRuntime::new("test".to_string());
+    let protocol_dispatcher = TestProtocolDispatcher::new();
+
+    let result = runtime
+        .run_two_nodes_test(
+            |transport, local, remote| async move {
+                let transport: Arc<dyn TransportLayer> = Arc::new(transport);
+                send_heartbeat(transport.clone(), &local, &remote, "test").await?;
+                let sends =
+                    (0..BURST).map(|_| send_heartbeat(transport.clone(), &local, &remote, "test"));
+                let errors: Vec<String> = futures::future::join_all(sends)
+                    .await
+                    .into_iter()
+                    .filter_map(|result| result.err().map(|e| e.to_string()))
+                    .collect();
+                Ok::<_, CommError>(errors)
+            },
+            Some(protocol_dispatcher.clone()),
+            None,
+            false,
+        )
+        .await
+        .expect("Test should succeed");
+
+    let errors = result.result.expect("the first send should succeed");
+    assert!(
+        errors.is_empty(),
+        "{} of {} concurrent sends failed, first: {:?}",
+        errors.len(),
+        BURST,
+        errors.first()
+    );
+}
+
+#[tokio::test]
 async fn broadcasting_a_message_should_send_the_message_to_all_peers() {
     init_logger();
 
