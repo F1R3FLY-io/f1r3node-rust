@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
+use casper::rust::engine::block_approver_protocol::GenesisInputs;
 use casper::rust::engine::engine::transition_to_initializing;
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::initializing::Initializing;
@@ -396,12 +397,17 @@ async fn create_initializing_engine(
         engine_cell,
         fixture.block_dag_storage.clone(),
         None,
+        None,
     )
     .await
 }
 
-/// An Initializing engine over an empty DAG: a node holding no chain of its own.
-async fn engine_on_an_empty_dag(fixture: &TestFixture) -> Arc<Initializing<TransportLayerStub>> {
+/// An Initializing engine over an empty DAG: a node holding no chain of its
+/// own, and the genesis inputs `genesis_inputs` if any.
+async fn engine_on_an_empty_dag(
+    fixture: &TestFixture,
+    genesis_inputs: Option<GenesisInputs>,
+) -> Arc<Initializing<TransportLayerStub>> {
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
     let dag_storage = BlockDagKeyValueStorage::new(&mut InMemoryStoreManager::new())
@@ -416,6 +422,7 @@ async fn engine_on_an_empty_dag(fixture: &TestFixture) -> Arc<Initializing<Trans
         Arc::new(EngineCell::init()),
         dag_storage,
         None,
+        genesis_inputs,
     )
     .await
     .expect("Failed to create Initializing engine")
@@ -430,6 +437,7 @@ async fn create_initializing_engine_with_dag(
     engine_cell: Arc<EngineCell>,
     block_dag_storage: BlockDagKeyValueStorage,
     signing_record: Option<Arc<SigningRecord>>,
+    genesis_inputs: Option<GenesisInputs>,
 ) -> Result<Arc<Initializing<TransportLayerStub>>, String> {
     // Create engine-specific channels (each Initializing instance needs its own)
     let (block_tx, block_rx) = mpsc::channel::<BlockMessage>(50);
@@ -464,6 +472,7 @@ async fn create_initializing_engine_with_dag(
         casper::rust::heartbeat_signal::new_heartbeat_signal_ref(),
         None,
         None,
+        genesis_inputs,
     )))
 }
 
@@ -804,6 +813,7 @@ fn transition_to_initializing_invokes_init_immediately() {
                     &heartbeat_signal_ref,
                     None,
                     None,
+                    None,
                 )
                 .await
                 .expect("transition_to_initializing should succeed");
@@ -1015,7 +1025,7 @@ async fn starts_a_restore_from(
     if let Some(pin) = pin(&approved) {
         fixture.rp_conf_ask.chain_id.set_once(pin).expect("pin");
     }
-    let initializing = engine_on_an_empty_dag(&fixture).await;
+    let initializing = engine_on_an_empty_dag(&fixture, None).await;
     let returned = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         initializing.handle(sender(&fixture), CasperMessage::ApprovedBlock(approved)),
@@ -1042,6 +1052,88 @@ async fn a_joiner_restores_only_onto_the_chain_its_configuration_pins() {
     );
 }
 
+/// A node holding no chain, with its fixture's genesis inputs as `alter`
+/// leaves them, handed the approved block `approved` by a stranger: the
+/// genesis hash it then pins, the `trim_state` of each approved-block request
+/// it sends, and its fixture's genesis hash.
+async fn joins(
+    alter: impl FnOnce(&mut GenesisInputs),
+    approved: fn(&TestFixture) -> ApprovedBlock,
+) -> (Option<Bytes>, Vec<bool>, Bytes) {
+    use casper::rust::engine::engine::Engine;
+
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    let mut inputs = fixture.bap.inputs().clone();
+    alter(&mut inputs);
+    let engine = engine_on_an_empty_dag(&fixture, Some(inputs)).await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        engine.handle(stranger(), CasperMessage::ApprovedBlock(approved(&fixture))),
+    )
+    .await
+    .expect("learning genesis returns without starting a restore")
+    .expect("approved block handling");
+    let outcome = (
+        fixture.rp_conf_ask.chain_id.get().cloned(),
+        approved_block_requests(&fixture),
+        fixture.genesis.block_hash.clone(),
+    );
+    InitializingSpec::after_each(&fixture);
+    outcome
+}
+
+/// The `trim_state` of each approved-block request the node has sent.
+fn approved_block_requests(fixture: &TestFixture) -> Vec<bool> {
+    use models::casper::ApprovedBlockRequestProto;
+
+    sent(fixture, "ApprovedBlockRequest")
+        .iter()
+        .map(|content| {
+            ApprovedBlockRequestProto::decode(content.as_ref())
+                .expect("ApprovedBlockRequest")
+                .trim_state
+        })
+        .collect()
+}
+
+/// A node launched with its shard holds no genesis hash but holds the inputs
+/// genesis is built from. It pins a genesis those inputs build, whoever sends
+/// it, and asks again for the latest finalized block to restore from. A node
+/// whose inputs build another genesis pins nothing. A node handed a later
+/// block, which does not show its genesis, asks for the block its peer
+/// started from.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_node_launched_with_its_shard_learns_genesis_from_its_genesis_inputs() {
+    let (pinned, asked, genesis) = joins(|_| {}, signed_approved_block).await;
+    assert_eq!(
+        pinned,
+        Some(genesis),
+        "the genesis its inputs build is pinned"
+    );
+    assert_eq!(
+        asked,
+        vec![true],
+        "it asks for the latest finalized block next"
+    );
+
+    let drop_a_bond = |inputs: &mut GenesisInputs| {
+        let dropped = inputs.bonds_bytes.keys().next().cloned().expect("a bond");
+        inputs.bonds_bytes.remove(&dropped);
+    };
+    let (pinned, asked, _) = joins(drop_a_bond, signed_approved_block).await;
+    assert_eq!(pinned, None, "a genesis its inputs do not build is refused");
+    assert_eq!(asked, Vec::<bool>::new());
+
+    let (pinned, asked, _) = joins(|_| {}, forged_anchor).await;
+    assert_eq!(pinned, None);
+    assert_eq!(
+        asked,
+        vec![false],
+        "a later block makes it ask for the block its peer started from"
+    );
+}
+
 async fn start_restore(
     fixture: &TestFixture,
     engine_cell: &Arc<EngineCell>,
@@ -1057,6 +1149,7 @@ async fn start_restore(
         engine_cell.clone(),
         fixture.block_dag_storage.clone(),
         signing_record,
+        None,
     )
     .await
     .expect("Failed to create Initializing engine");
@@ -1401,7 +1494,7 @@ async fn run_restore_that_cites_pruned_genesis(
         anchor_proof: Some(super::setup::witnessed(&genesis, &anchor)),
     };
     let honest = honest_store_items(fixture, &approved_block);
-    let engine = engine_on_an_empty_dag(fixture).await;
+    let engine = engine_on_an_empty_dag(fixture, None).await;
 
     let restore = tokio::spawn({
         let (engine, local) = (engine.clone(), fixture.local.clone());
@@ -1601,7 +1694,7 @@ async fn join_with_record_pages(
         anchor_proof: Some(proof),
     };
 
-    let engine = engine_on_an_empty_dag(fixture).await;
+    let engine = engine_on_an_empty_dag(fixture, None).await;
     let joining = tokio::spawn({
         let (engine, sender) = (engine.clone(), fixture.local.clone());
         async move {

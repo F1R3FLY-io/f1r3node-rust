@@ -37,6 +37,7 @@ use tokio::time::sleep;
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
 use crate::rust::casper::{CasperShardConf, MultiParentCasper};
 use crate::rust::committee_handoff::CommitteeChain;
+use crate::rust::engine::block_approver_protocol::GenesisInputs;
 use crate::rust::engine::engine::{
     log_no_approved_block_available, publish_chain_identity, send_no_approved_block_available,
     transition_to_running, Engine,
@@ -183,6 +184,10 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     /// it falls through to the usual `request_approved_state` LFS flow
     /// (#1059).
     stored_approved_block: Arc<Mutex<Option<ApprovedBlock>>>,
+    /// The inputs genesis is built from, when this node's configuration holds
+    /// them: a node launched with its shard checks genesis against them.
+    genesis_inputs: Option<GenesisInputs>,
+    genesis_asked_at: Mutex<Option<Instant>>,
 }
 
 /// Cache each restored block's own committed floor and frontier, so the first
@@ -339,6 +344,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
         state_items_tx: Option<mpsc::Sender<StoreItemsMessage>>,
         stored_approved_block: Option<ApprovedBlock>,
+        genesis_inputs: Option<GenesisInputs>,
     ) -> Self {
         let (block_pruned_tx, block_pruned_rx) =
             mpsc::channel::<BlockPrunedResponse>(BLOCK_PRUNED_CHANNEL_CAPACITY);
@@ -388,6 +394,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             handoff_records_tx,
             handoff_records_rx: Arc::new(tokio::sync::Mutex::new(handoff_records_rx)),
             stored_approved_block: Arc::new(Mutex::new(stored_approved_block)),
+            genesis_inputs,
+            genesis_asked_at: Mutex::new(None),
         };
         metrics::gauge!(
             INIT_BLOCK_MESSAGE_QUEUE_PENDING_METRIC,
@@ -690,6 +698,78 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         }
     }
 
+    /// Pins this node's genesis hash from its genesis inputs while it knows
+    /// none: a genesis block that is what its inputs build is its genesis. A
+    /// later block does not show its genesis, so the node asks the bootstrap
+    /// for the block the bootstrap started from. Once pinned, a node that
+    /// restores the latest state asks again, as the shard may have moved past
+    /// genesis. Returns whether `approved_block` is still to be judged.
+    async fn learn_genesis(&self, approved_block: &ApprovedBlock) -> Result<bool, CasperError> {
+        let Some(inputs) = self.genesis_inputs.as_ref() else {
+            return Ok(true);
+        };
+        if !matches!(self.expected_genesis(), Ok(None)) {
+            return Ok(true);
+        }
+        let block = &approved_block.candidate.block;
+        if !block.header.parents_hash_list.is_empty() {
+            // A bootstrap that itself started from a later block answers
+            // with one again, so the ask goes out at the retry cadence.
+            let due = {
+                let mut last = self.genesis_asked_at.lock().map_err(|_| {
+                    CasperError::RuntimeError("Failed to acquire genesis_asked_at lock".to_string())
+                })?;
+                let due = last.is_none_or(|at| at.elapsed() >= APPROVED_BLOCK_RETRY_INTERVAL);
+                if due {
+                    *last = Some(Instant::now());
+                }
+                due
+            };
+            if due {
+                tracing::info!(
+                    "This node knows no genesis hash yet; asking the bootstrap for the block it \
+                     started from, to check it against this node's genesis inputs."
+                );
+                self.transport_layer
+                    .request_approved_block(&self.rp_conf_ask, Some(false))
+                    .await
+                    .map_err(CasperError::CommError)?;
+            }
+            return Ok(false);
+        }
+        if let Err(reason) = inputs
+            .builds(
+                &self.runtime_manager,
+                block,
+                &self.casper_shard_conf.shard_name,
+            )
+            .await
+        {
+            tracing::info!(
+                "Refusing genesis {}: it is not the genesis this node's genesis inputs build. {}",
+                PrettyPrinter::build_string_bytes(&block.block_hash),
+                reason
+            );
+            return Ok(false);
+        }
+        self.rp_conf_ask
+            .chain_id
+            .set_once(block.block_hash.clone())
+            .map_err(CasperError::CommError)?;
+        tracing::info!(
+            "Genesis {} is the one this node's genesis inputs build; it is this node's chain.",
+            PrettyPrinter::build_string_bytes(&block.block_hash)
+        );
+        if !self.trim_state {
+            return Ok(true);
+        }
+        self.transport_layer
+            .request_approved_block(&self.rp_conf_ask, Some(true))
+            .await
+            .map_err(CasperError::CommError)?;
+        Ok(false)
+    }
+
     /// The committee `approved_block`'s proof is checked against, followed from
     /// this node's `genesis` through the handoff records `sender` sends a page
     /// at a time, up to the epoch the proof names. `None` for genesis itself,
@@ -799,6 +879,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             );
 
             Ok(())
+        }
+
+        if !self.learn_genesis(&approved_block).await? {
+            return Ok(());
         }
 
         // Whoever sent it, the approved block is trusted only as far as it is

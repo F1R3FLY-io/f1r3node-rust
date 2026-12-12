@@ -237,6 +237,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> GenesisValidator<T> {
             &self.heartbeat_signal_ref,
             self.state_items_tx.clone(),
             None,
+            Some(self.block_approver.inputs().clone()),
         )
         .await
     }
@@ -297,6 +298,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> GenesisValidator<T> {
             &self.heartbeat_signal_ref,
             self.state_items_tx.clone(),
             None,
+            Some(self.block_approver.inputs().clone()),
         )
         .await
     }

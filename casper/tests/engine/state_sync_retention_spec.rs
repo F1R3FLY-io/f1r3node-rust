@@ -273,6 +273,7 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
         new_heartbeat_signal_ref(),
         None,
         None,
+        None,
     ));
 
     let (mut from_joiner, mut from_bootstrap) = (0, 0);

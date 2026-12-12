@@ -140,6 +140,7 @@ async fn joiner_retries_a_pruned_checkpoint_and_completes_state_sync() {
         new_heartbeat_signal_ref(),
         None,
         None,
+        None,
     ));
 
     let mut from_joiner = 0;

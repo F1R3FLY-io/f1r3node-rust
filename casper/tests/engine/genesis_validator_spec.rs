@@ -286,6 +286,13 @@ impl GenesisValidatorSpec {
             anchor_proof: None,
         };
 
+        // A validator launched with the shard holds no chain yet.
+        let empty_dag = block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage::new(
+            &mut rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager::new(),
+        )
+        .await
+        .expect("empty DAG storage");
+
         let test = async {
             let genesis_validator = GenesisValidator::new(
                 fixture.ingest.clone(),
@@ -300,7 +307,7 @@ impl GenesisValidatorSpec {
                 fixture.event_publisher.clone(),
                 fixture.engine_cell.clone(),
                 fixture.block_store.clone(),
-                fixture.block_dag_storage.clone(),
+                empty_dag,
                 fixture.deploy_storage.clone(),
                 fixture.rejected_deploy_buffer.clone(),
                 fixture.rspace_state_manager.clone(),
@@ -359,6 +366,13 @@ impl GenesisValidatorSpec {
                     CasperMessage::ApprovedBlock(approved_block),
                 )
                 .await;
+
+            // The validator's genesis inputs went with it, so the genesis
+            // they build is now its chain.
+            assert_eq!(
+                fixture.rp_conf_ask.chain_id.get(),
+                Some(&fixture.genesis.block_hash)
+            );
         };
 
         test.await;

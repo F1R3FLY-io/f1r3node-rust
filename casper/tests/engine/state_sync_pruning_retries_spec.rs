@@ -133,6 +133,7 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
         new_heartbeat_signal_ref(),
         None,
         None,
+        None,
     ));
 
     let (mut from_joiner, mut from_bootstrap) = (0, 0);

@@ -372,6 +372,7 @@ pub async fn transition_to_initializing<U: TransportLayer + Send + Sync + Clone 
     // to Running (within window) or proceed with LFS (below horizon).
     // See the TLA+ contract `BelowHorizonRecovery` (#1059).
     stored_approved_block: Option<ApprovedBlock>,
+    genesis_inputs: Option<crate::rust::engine::block_approver_protocol::GenesisInputs>,
 ) -> Result<(), CasperError> {
     // Create bounded channels and return senders so caller can feed LFS responses (Scala: expose queues).
     // Scala uses size-50 bounded queues.
@@ -409,6 +410,7 @@ pub async fn transition_to_initializing<U: TransportLayer + Send + Sync + Clone 
         heartbeat_signal_ref.clone(),
         state_items_tx,
         stored_approved_block,
+        genesis_inputs,
     ));
 
     // Initialize immediately on transition.

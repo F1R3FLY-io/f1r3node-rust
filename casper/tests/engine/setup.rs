@@ -14,7 +14,7 @@ use block_storage::rust::deploy::key_value_deploy_storage::{
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::blocks::ingest::block_ingest::{IngestHandle, IngestPorts};
 use casper::rust::casper::{CasperShardConf, MultiParentCasper};
-use casper::rust::engine::block_approver_protocol::BlockApproverProtocol;
+use casper::rust::engine::block_approver_protocol::{BlockApproverProtocol, GenesisInputs};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::running::Running;
 use casper::rust::errors::CasperError;
@@ -367,9 +367,6 @@ impl TestFixture {
             signature_algorithm: "secp256k1".to_string(),
         };
 
-        // Scala: val deployTimestamp = 0L (from Setup.scala, used for bap)
-        let deploy_timestamp = 0i64;
-
         // Extract bonds from genesis validators for bap
         let bonds: HashMap<PublicKey, shared::rust::token_amount::TokenAmount> = genesis_params
             .proof_of_stake
@@ -387,10 +384,7 @@ impl TestFixture {
         // Scala: implicit val rpConf = createRPConfAsk[Task](local)
         let rp_conf = create_rp_conf_ask(local.clone(), None, None);
 
-        // Scala: val bap = BlockApproverProtocol.of[Task](...)
-        let bap = BlockApproverProtocol::new(
-            validator_id.clone(),
-            deploy_timestamp,
+        let genesis_inputs = GenesisInputs::new(
             genesis_params.vaults.clone(),
             bonds,
             genesis_params.proof_of_stake.minimum_bond,
@@ -417,6 +411,11 @@ impl TestFixture {
             // their own genesis block with an empty bundle.
             Vec::new(),
             None,
+        );
+        // Scala: val bap = BlockApproverProtocol.of[Task](...)
+        let bap = BlockApproverProtocol::new(
+            validator_id.clone(),
+            genesis_inputs,
             transport_layer.clone(),
             Arc::new(rp_conf.clone()),
         )
