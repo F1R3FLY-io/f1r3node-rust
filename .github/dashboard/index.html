@@ -409,6 +409,28 @@
         { name: "p95", path: ["passive", "tracked_metrics", "lfb_spread", "p95"], c: 1 },
         { name: "max", path: ["passive", "tracked_metrics", "lfb_spread", "max"], c: 2 },
       ] },
+    { slug: "ca-overhead", title: "Cost accounting overhead", glossary: "cost-accounting-overhead",
+      unit: "µs for each envelope · mean of each monitor snapshot",
+      empty: "Awaiting the first cost accounting sample.",
+      fmt: v => v.toFixed(1),
+      series: [
+        { name: "envelope p95", path: ["passive", "tracked_metrics", "ca_envelope_mean_us", "p95"], c: 0 },
+        { name: "seal attribution p95", path: ["passive", "tracked_metrics", "ca_seal_attribution_mean_us", "p95"], c: 1 },
+      ] },
+    { slug: "ca-audit-failures", title: "Conservation audit failures", glossary: "conservation-audit-failures",
+      unit: "failures on one node in one iteration",
+      empty: "Awaiting the first cost accounting sample.",
+      fmt: v => Math.round(v).toLocaleString(), zeroBadge: true,
+      extra: history => {
+        const runs = history.reduce((acc, h) => {
+          const v = g(h, ["passive", "tracked_metrics", "ca_conservation_audit_runs", "max"]);
+          return typeof v === "number" && Number.isFinite(v) ? v : acc;
+        }, null);
+        return runs === null ? "" : `latest audit runs ${Math.round(runs).toLocaleString()}`;
+      },
+      series: [
+        { name: "max", path: ["passive", "tracked_metrics", "ca_conservation_audit_failures", "max"], c: 2 },
+      ] },
   ];
 
   const g = (h, path) => path.reduce((o, k) => (o == null ? null : o[k]), h);
@@ -726,6 +748,8 @@
       })).filter(s => s.values.some(v => v !== null));
       const all = seriesData.flatMap(s => s.values).filter(v => v !== null);
       const fig = document.createElement("figure");
+      const extra = def.extra ? def.extra(history) : "";
+      const unit = extra ? `${def.unit} · ${extra}` : def.unit;
       if (all.length === 0) {
         if (!def.empty) continue;
         renderCaption(fig, seriesKey, def.slug, def.title, def.unit, "", def.glossary);
@@ -738,7 +762,7 @@
       // never poses as information; the number still deserves a surface,
       // because "no rejections, and we are watching" is the good news.
       if (def.zeroBadge && all.every(v => v === 0)) {
-        renderCaption(fig, seriesKey, def.slug, def.title, def.unit, "", def.glossary);
+        renderCaption(fig, seriesKey, def.slug, def.title, unit, "", def.glossary);
         const kpi = element("p", "kpi-zero", "0");
         kpi.appendChild(element("span", "unit",
           `across ${all.length} run${all.length > 1 ? "s" : ""} · target 0`));
@@ -779,7 +803,7 @@
       const latest = seriesData.length === 1
         ? seriesData[0].values.reduce((acc, v) => v !== null ? v : acc, null)
         : null;
-      renderCaption(fig, seriesKey, def.slug, def.title, def.unit,
+      renderCaption(fig, seriesKey, def.slug, def.title, unit,
         latest !== null ? def.fmt(latest) : "", def.glossary);
       if (legend.childElementCount > 0) fig.appendChild(legend);
       const alt = `${def.title} chart`;
