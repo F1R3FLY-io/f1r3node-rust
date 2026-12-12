@@ -17,7 +17,8 @@ use rspace_plus_plus::rspace::rspace::RSpaceStore;
 use shared::rust::ByteString;
 
 /// Reporting events for one phase-segment of a deploy's replay.
-type DeployReportEvents = Vec<ReportBatch<Par, BindPattern, ListParWithRandom, TaggedContinuation>>;
+pub type DeployReportEvents =
+    Vec<ReportBatch<Par, BindPattern, ListParWithRandom, TaggedContinuation>>;
 
 /// Deploy details + reporting events
 #[derive(Clone, Debug)]
@@ -41,7 +42,8 @@ pub struct ReplayResult {
     pub post_state_hash: ByteString,
 }
 
-type RhoReportingRspace = ReportingRspace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
+pub(crate) type RhoReportingRspace =
+    ReportingRspace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
 
 /// Trait for reporting casper functionality
 #[async_trait]

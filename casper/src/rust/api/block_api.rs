@@ -2625,6 +2625,7 @@ impl BlockAPI {
                 match target_block {
                     Some(b) => {
                         let timeout = execution_budget;
+                        let protocol_version = b.header.version;
                         let outcome =
                             Arc::new(AtomicU8::new(ExploratoryDeployOutcome::Failed as u8));
                         let task_outcome = outcome.clone();
@@ -2633,7 +2634,13 @@ impl BlockAPI {
                             let _permit = permit;
                             let _metrics = ExploratoryDeployMetrics::new(task_outcome.clone());
                             let result = task_runtime_manager
-                                .play_exploratory_deploy(term, &state_hash, deployer, parameters)
+                                .play_exploratory_deploy_for_protocol(
+                                    term,
+                                    &state_hash,
+                                    deployer,
+                                    parameters,
+                                    protocol_version,
+                                )
                                 .await;
                             if result.is_ok() {
                                 task_outcome.store(

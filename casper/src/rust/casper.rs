@@ -612,6 +612,9 @@ pub async fn hash_set_casper(
             casper_shard_conf.v6_conservation_audit_interval,
             casper_shard_conf.deploy_lifespan,
         )?;
+        engine
+            .restore_approved(&approved_block, &runtime_manager)
+            .await?;
         engine.start();
         Some(engine)
     } else {

@@ -85,6 +85,7 @@ fi
 # Post-fix configs: each must TLC-clean. Entries are
 # <subdir under formal/tlaplus>/<config basename>.
 POST_FIX_CONFIGS=(
+    protocol7/Protocol7
     chain_quarantine/MC_ChainQuarantine
     slashing/MC_EquivocationDetector_liveness
     slashing/MC_EquivocationDetector_liveness_2v
@@ -127,6 +128,7 @@ POST_FIX_CONFIGS=(
 TLC_WORKERS=auto
 if [[ "$SOAK_PR" == true ]]; then
     POST_FIX_CONFIGS=(
+        protocol7/Protocol7
         chain_quarantine/MC_ChainQuarantine
         replay_liveness/MC_ReplayHotLoop
         carrier_index/MC_CarrierIndex
@@ -188,6 +190,14 @@ fi
 # <subdir>/<config>:<invariant>. Each must exit 12 with exactly that invariant;
 # scripts/ci/test-check-tla-invariants.sh reads this list rather than copying it.
 NEGATIVE_CONTROLS=(
+    protocol7/Protocol7_early_failure_unsafe:ValidVerdict
+    protocol7/Protocol7_read_error_unsafe:ValidVerdict
+    protocol7/Protocol7_log_filter_unsafe:StateReadExact
+    protocol7/Protocol7_legacy_fallback_unsafe:AdoptionExact
+    protocol7/Protocol7_origin_unsafe:ExploratoryOriginExact
+    protocol7/Protocol7_anchor_unsafe:GenesisAnchorExact
+    protocol7/Protocol7_report_unsafe:ExecutionRootExact
+    protocol7/Protocol7_rollback_unsafe:RollbackExact
     chain_quarantine/MC_ChainQuarantine_local_pre_fix:Inv_ChainResponse
     chain_quarantine/MC_ChainQuarantine_adoption_pre_fix:Inv_Adoption
     chain_quarantine/MC_ChainQuarantine_invalid_pre_fix:Inv_FailClosed
@@ -302,7 +312,7 @@ NEGATIVE_CONTROLS=(
 # directories that is absent from NEGATIVE_CONTROLS is a broken registration,
 # not a manual control. Other areas keep manual controls until they opt in
 # (docs/formal-verification.md).
-REGISTERED_CONTROL_AREAS=(carrier_index deploy_storage soak_disk casper_soak node_observation scope_trapped_gc chain_quarantine)
+REGISTERED_CONTROL_AREAS=(carrier_index deploy_storage soak_disk casper_soak node_observation scope_trapped_gc chain_quarantine protocol7)
 for entry in "${POST_FIX_CONFIGS[@]}"; do
     area="${entry%%/*}"
     printf '%s\n' "${REGISTERED_CONTROL_AREAS[@]}" | grep -Fx "$area" >/dev/null || continue
@@ -380,6 +390,9 @@ for check in "${POST_FIX_CONFIGS[@]}" "${NEGATIVE_CONTROLS[@]}"; do
         tlc_args=(-seed 1)
     elif [[ "${entry%%/*}" == chain_quarantine ]]; then
         model=ChainQuarantine
+        workers=1
+    elif [[ "${entry%%/*}" == protocol7 ]]; then
+        model=Protocol7
         workers=1
     elif [[ "${entry%%/*}" == heartbeat_wake ]]; then
         model=HeartbeatWake

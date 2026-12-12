@@ -1,0 +1,175 @@
+# Protocol 7 execution API and restore repairs
+
+The [design explanation and minimum viable examples](../designs/protocol-7-execution-repairs.md)
+describe the five repairs, their causes, and their compatibility boundaries.
+
+These changes started from `ca-canary` revision
+`9593b72777031d86d6d9a182da346dc136c5c389`.
+The branch also integrates merged canary
+`4ae48140c34a417d7925ed1b8deb5135fadf9ec1`.
+The implementation branch is `ca/fix-execution-api-and-restore`.
+Tracking epic: `ca-execution-repairs-20261204`.
+The exploratory repair is commit `57ff2f88b`. Canonical restore and reporting
+are commit `49484cc14`.
+
+## Changes
+
+Exploratory reads configure origin retention for the selected block's protocol.
+The existing seal checks, query limits, selected root, and write isolation remain
+in force. No funded key is required for a public read.
+
+Protocol 7 restoration skips the legacy mergeable-channel replay. A fresh
+executor starts at actual genesis and recovers the canonical prefix with the
+existing linearizer, record replay, and duplicate-deploy rules. It checks the
+approved block's earlier execution attestation before startup. It does not move
+the approved LFB or the order floor. A restart uses the persistent executor and
+conservation indices, including when the genesis body has since been pruned.
+
+The existing state-transfer protocol does not carry the executor metadata needed
+for a bounded checkpoint restore. This repair requests retained block history
+from genesis and reconstructs the metadata. It can replay genesis locally when
+its state is absent. A peer that has pruned required blocks cannot supply this
+restore; initialization can wait for those missing blocks. Operators need a peer
+with the required block history. This is not support for checkpoint transfer
+from a pruning-only peer, and recovery cost grows with retained chain history.
+
+Reports select the canonical target record and use `BlockExecutor::replay_after`
+with `ReportingRspace` capture. The replay checks outcomes, settlement, and roots.
+Reports expose actual native call and response payloads. User events carry the
+USER phase; no legacy precharge or refund events are synthesized. Empty user
+phases retain a phase marker. Conflict, failed, unexecuted, and void outcomes
+are marked failed. Execution that is not yet available returns HTTP 503 and
+remains eligible for report recovery.
+
+Native `rho:rev:wallet` calls keep the protocol 7 interface: method name,
+argument tuple, and return channel, on the native wallet channel. Consumers
+must decode that interface rather than assume the old six-argument vault
+transfer channel. This repair does not change native transfer behavior.
+
+The compact HTTP and gRPC transfer summaries also decode the native interface.
+They correlate calls with actual results, preserve exact decimal amounts, exclude
+rolled-back user events and system phases, and leave ambiguous or unanswered
+summaries unavailable. Address owners retain base58 addresses. Other native owners
+use `wallet:<hex>` with the canonical wallet-channel hash, so custody wallets are
+not confused with address wallets. The legacy summary decoder remains separate.
+
+The canary integration gives reporting runtimes the explicit replay root required
+by the updated runtime API. Genesis replay starts from the empty root. It retains
+the upstream checks that complete both state and block downloads before the
+approved anchor becomes visible. The protocol-7 required-history check runs
+before that anchor is published. Exploratory calls retain the upstream separate
+cost and gross-charge values, with protocol-specific origin retention.
+
+Protocol-7 validation can receive an attestation before this node has its state
+root. The previous availability guard treated that absence at a genesis anchor
+as corruption and recorded `InvalidTransaction`. A live run rejected block 55
+for a missing root, then accepted the same block about six minutes later.
+Validation now allows the existing state fetch and retry when the block passes
+protocol-7 structural checks, the missing root equals its attested root, and
+any known canonical execution agrees with that root. This does not accept the
+block before validation. Legacy corruption checks, unrelated missing roots,
+known root mismatches, finalization rules and timeouts retain their behavior.
+All 118 block-ingest unit tests pass, including the missing-root decision,
+conflicting-root rejection, legacy corruption guard, storage failures and
+bounded fetch/retry regressions. Fresh network verification remains separate.
+
+The genesis ceremony now passes the existing state-response channel into the
+running engine, as the other startup paths do. The bootstrap previously passed
+`None`, so it discarded responses to its own runtime state requests. In the
+2026-12-07 live run it served a requested root at 15:19:16 UTC, but the fetch
+expired at 15:21:06 UTC. This delayed bootstrap progress and prevented a late
+validator from catching up. The transition regression checks that the requester
+receives state responses after the ceremony. The change preserves peer checks, request bounds, timeouts,
+execution rules and finality. All 35 focused startup, running-engine and
+state-recovery integration tests pass, including the ceremony transition and
+rejection of state chunks from an unsolicited peer.
+
+## Verification
+
+The tests use the default Cargo feature set and the existing build cache.
+Run the affected groups from the repository root:
+
+```bash
+for group in \
+    exploratory_deploy \
+    api::block_report_api_test \
+    v6::block_executor_spec \
+    v6::conservation_spec \
+    v6::close_charge_spec \
+    multi_node::v6_engine_state \
+    engine::initializing_spec; do
+    scripts/ci/run-tests.sh cargo test --locked -p casper --test mod "$group" -- --test-threads=4
+done
+scripts/ci/run-tests.sh cargo test --locked -p casper --lib rust::v6:: -- --test-threads=4
+cargo check --locked -p node --tests
+scripts/ci/run-tests.sh cargo test --locked -p node --lib -- --test-threads=4
+```
+
+The new restore test starts with separate runtime state, replays genesis and
+canonical records, checks exact balances of 600 then 700, and checks that a
+duplicate transfer does not run twice. It also checks preserved floors,
+restart, historical report context, a wrong attested root, and missing genesis
+evidence. The report tests check native participants and amounts, success and
+rejection responses, delayed continuations, repeated reports, unchanged source
+state, altered records, deploy order, and whole-block rollback.
+
+The [decision model and proofs](../../formal/rocq/protocol7/README.md) cover the
+stated boundary decisions. They do not prove the full executor or restoration
+algorithm. Hosted CI has not been run for this branch. Local client networks have
+exercised fresh validator restoration, bonding, activation and withdrawal.
+No image or handoff pin was changed. Final application acceptance must use these
+repairs after merge into `ca-canary`.
+
+The targeted Rust run passed 217 tests: 8 exploratory, 20 report API,
+1 block executor, 9 conservation and restore, 19 close and rollback,
+4 engine state, 15 initialization, and 141 executor unit tests.
+One pre-existing conservation benchmark is ignored. Node test compilation
+passed. These are targeted results, not a whole-workspace result.
+
+All 510 node-library tests passed after the compact-summary adapter, including
+26 transfer-summary regressions across the native and legacy paths. A captured
+live native trace and the compact HTTP response agreed on the same successful
+transfer, participants and exact amount of 1000000. A separate consumer decoder
+also read that trace and produced the same result. The live fixture used the
+locally built binary with cached container runtimes; no image was built.
+
+At commit `90b817ff1b40d87c59b4aef518b093aa05954ba5`, the full default-feature
+workspace run selected 8159 tests across 198 binaries. It passed 8146 tests;
+13 process-control tests stopped at their explicit container requirement.
+The compiled process-control suite then passed 19 tests in its required isolated
+container, including all 13 host failures. One existing root-only fixture was
+ignored. All 8159 selected tests therefore have passing results across these
+runs; this was not a single green host invocation. The host run skipped 114
+tests. Workspace doctests passed three tests and ignored one example across
+16 members. Optional Chroma and PyTorch features were not enabled. These results
+apply to that commit, not to later merges.
+
+For the integration with `4ae48140c`, all workspace test targets compile.
+The affected node, RSpace, execution, report and restore selection ran 1480 tests:
+1479 passed and one report fixture failed. Its recorded outcome was `Exhausted`,
+with 1000 phlogiston consumed and no block rollback. Upstream now holds refunds
+until evaluation finishes, so the old fixture budget could not cover its gross
+charges. The delayed-continuation fixture now offers 10000 phlogiston; the other
+fixtures retain their existing limits. All nine conservation and report tests
+then passed, including late restore and restart; one existing benchmark remained
+ignored. The node binary also builds. This is focused merge verification, not a
+full workspace execution or final merged-canary application acceptance.
+
+TLC checked 144 distinct states in the clean decision model. Each of its eight
+negative controls failed on the intended invariant with exit 12. Rocq compiled
+the extended `Protocol7.MainTheorem`; `coqchk` accepted it. The six added
+theorems are closed under the global context. These results cover the decision
+functions described in the claim, not full network bisimilarity.
+The TLC gate fixture passed its 115 expected-violation classification checks.
+
+The pinned external runtime was installed outside the repository on December 7.
+The [strict discharge result](runs/protocol7-execution-repairs-20261207/discharge.json)
+covers all 40 changed files relative to merged canary `4ae48140c`.
+Four files have mandatory CbC attributes. One reports discharged, and three
+retain unresolved claims, so the command exits with code 4.
+
+The unresolved claims concern deploy reconciliation, the Casper buffer, chain
+quarantine length, and node observation. Their claim records are unchanged from
+that merged canary base. This comparison does not constitute a baseline gate run.
+The direct model, kernel, and Rust checks above remain separate evidence.
+No complete CbC discharge or independent maintainer acceptance is claimed.

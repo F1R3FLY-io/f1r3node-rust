@@ -1112,6 +1112,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
     ) -> Result<(), CasperError> {
         // Starting minimum block height. When latest blocks are downloaded new minimum will be calculated.
         let block = &approved_block.candidate.block;
+        let ordered_execution =
+            block.header.version == crate::rust::v6::resource_policy::PROTOCOL_V7;
         let start_block_number = proto_util::block_number(block);
         // Compute the LFS lower bound: take the lower (= older floor) of
         // (a) deploy_lifespan window and (b) forward-horizon parent reach.
@@ -1131,13 +1133,19 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // block is requested — is the only chance to do it: the requester
         // accepts a block only if its height clears this bound, and the seed's
         // blocks are useless to us unless we hold them.
-        let min_block_number_for_deploy_lifespan = match &approved_block.floor_seed {
-            Some(seed) => crate::rust::util::rspace_history_horizon::lfs_seeded_min_block_number(
-                unseeded_min_block_number,
-                seed.floor_number,
-                seed.frontier_number,
-            ),
-            None => unseeded_min_block_number,
+        let min_block_number_for_deploy_lifespan = if ordered_execution {
+            0
+        } else {
+            match &approved_block.floor_seed {
+                Some(seed) => {
+                    crate::rust::util::rspace_history_horizon::lfs_seeded_min_block_number(
+                        unseeded_min_block_number,
+                        seed.floor_number,
+                        seed.frontier_number,
+                    )
+                }
+                None => unseeded_min_block_number,
+            }
         };
 
         // How deep rspace state and the mergeable replay reach. Shallower than
@@ -1260,6 +1268,11 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         };
 
         let (st, ()) = tokio::try_join!(block_request_future, tuple_space_future)?;
+        if ordered_execution && !st.skipped.is_empty() {
+            return Err(CasperError::RuntimeError(
+                "v6 restore: the peer has pruned blocks needed to recover canonical execution; use a peer with the required history".into(),
+            ));
+        }
         let stored_anchor = self.block_store.get(&block.block_hash)?.ok_or_else(|| {
             CasperError::StreamError(
                 "LFS block download did not store the approved anchor".to_string(),
@@ -1414,8 +1427,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // Bounded by the state floor, not the block floor: the replay executes
         // blocks, so it must not walk below the history the horizon sync just
         // imported, and a block below the parent reach is never merged on.
-        self.replay_blocks_for_mergeable_channels(approved_block, min_state_block_number)
-            .await?;
+        if !ordered_execution {
+            self.replay_blocks_for_mergeable_channels(approved_block, min_state_block_number)
+                .await?;
+        }
 
         // Transition to Running state
         tracing::info!("request_approved_state: transitioning to Running");

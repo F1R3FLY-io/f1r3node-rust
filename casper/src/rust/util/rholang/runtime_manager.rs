@@ -268,6 +268,7 @@ impl Default for ReplayLock {
 pub struct SystemGate {
     pub funding: Option<Arc<rholang::rust::interpreter::accounting::membrane::MembraneMeter>>,
     pub close_phlo: Arc<parking_lot::Mutex<Option<u64>>>,
+    pub report: Option<Arc<parking_lot::Mutex<crate::rust::reporting_casper::DeployReportEvents>>>,
 }
 
 impl SystemGate {
@@ -695,6 +696,45 @@ impl RuntimeManager {
             .record(start.elapsed().as_secs_f64());
 
         Ok(runtime)
+    }
+
+    pub(crate) async fn spawn_reporting_runtime(
+        &self,
+        root: &StateHash,
+        is_genesis: bool,
+    ) -> Result<
+        (
+            RhoRuntimeImpl,
+            crate::rust::reporting_casper::RhoReportingRspace,
+        ),
+        CasperError,
+    > {
+        let spawn_root = if is_genesis {
+            RadixHistory::empty_root_node_hash()
+        } else {
+            Blake2b256Hash::from_bytes_prost(root)
+        };
+        let space = self
+            .replay_space
+            .spawn(&spawn_root)
+            .map_err(InterpreterError::from)?;
+        let reporting = crate::rust::reporting_casper::RhoReportingRspace::apply(
+            space.get_history_repository(),
+            space.get_store(),
+            Arc::new(Box::new(
+                rholang::rust::interpreter::matcher::r#match::Matcher,
+            )),
+        );
+        let runtime = rho_runtime::create_replay_rho_runtime(
+            reporting.clone(),
+            self.mergeable_tags.clone(),
+            true,
+            &mut Vec::new(),
+            self.external_services.clone(),
+        )
+        .await?;
+        self.broadcast_fs_slots(&runtime).await;
+        Ok((runtime, reporting))
     }
 
     /// Phase 7b boot broadcast: push the manager's shared
@@ -1133,13 +1173,32 @@ impl RuntimeManager {
 
         // Step 2: Full replay (cache miss)
         let lock_start = std::time::Instant::now();
-        let replay_permit = self.replay_lock.acquire_consensus().await;
+        let reporting = gate.as_ref().and_then(|gate| gate.report.as_ref());
+        let replay_permit = if reporting.is_some() {
+            self.replay_lock
+                .acquire_reporting()
+                .await
+                .map_err(|e| e.to_string())
+        } else {
+            self.replay_lock
+                .acquire_consensus()
+                .await
+                .map_err(|e| e.to_string())
+        };
         metrics::histogram!(BLOCK_REPLAY_RUNTIME_LOCK_WAIT_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
             .record(lock_start.elapsed().as_secs_f64());
         let _replay_permit = replay_permit
             .map_err(|error| CasperError::Other(format!("Replay semaphore closed: {}", error)))?;
         let invalid_blocks = invalid_blocks.unwrap_or_default();
-        let replay_runtime = self.spawn_replay_runtime(start_hash, is_genesis).await?;
+        let (replay_runtime, report_space) = if reporting.is_some() {
+            let (runtime, space) = self.spawn_reporting_runtime(start_hash, is_genesis).await?;
+            (runtime, Some(space))
+        } else {
+            (
+                self.spawn_replay_runtime(start_hash, is_genesis).await?,
+                None,
+            )
+        };
         let mut runtime_ops = RuntimeOps::new(replay_runtime);
         if let Some(gate) = &gate {
             gate.apply(&mut runtime_ops);
@@ -1168,6 +1227,11 @@ impl RuntimeManager {
         // `block_hash` via `Validate::block_hash` which recomputes leaves
         // from the stored block body.
         let (state_hash, mergeable_chs, _block_hash_leaves) = replay_result?;
+        if let (Some(report), Some(space)) = (reporting, report_space) {
+            *report.lock() = space
+                .get_report()
+                .map_err(|e| CasperError::RuntimeError(e.to_string()))?;
+        }
 
         // Convert from final to diff values and persist mergeable (number) channels for post-state hash
         let pre_state_hash = Blake2b256Hash::from_bytes_prost(start_hash);
@@ -1300,7 +1364,26 @@ impl RuntimeManager {
         deployer: Option<PublicKey>,
         parameters: Vec<DeployParameter>,
     ) -> Result<(Vec<Par>, ExploratoryCost), CasperError> {
+        self.play_exploratory_deploy_for_protocol(
+            term,
+            hash,
+            deployer,
+            parameters,
+            crate::rust::v6::resource_policy::PROTOCOL_V1,
+        )
+        .await
+    }
+
+    pub async fn play_exploratory_deploy_for_protocol(
+        &self,
+        term: String,
+        hash: &StateHash,
+        deployer: Option<PublicKey>,
+        parameters: Vec<DeployParameter>,
+        protocol_version: i64,
+    ) -> Result<(Vec<Par>, ExploratoryCost), CasperError> {
         let runtime = self.spawn_runtime(hash).await?;
+        runtime.set_seal_records(protocol_version == crate::rust::v6::resource_policy::PROTOCOL_V7);
         let mut runtime_ops = RuntimeOps::new(runtime);
         runtime_ops
             .play_exploratory_deploy_with_phlo_limit(

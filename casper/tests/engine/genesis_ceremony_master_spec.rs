@@ -10,7 +10,7 @@ use comm::rust::test_instances::TransportLayerStub;
 use models::casper::ApprovedBlockProto;
 use models::routing::protocol::Message;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, ApprovedBlockCandidate, CasperMessage,
+    ApprovedBlock, ApprovedBlockCandidate, CasperMessage, StoreItemsMessage,
 };
 use prost::Message as ProstMessage;
 
@@ -86,7 +86,9 @@ impl GenesisCeremonyMasterSpec {
                 // c2
                 let engine_cell_for_loop = engine_cell.clone();
                 let transport_layer = fixture.transport_layer.clone();
-                let rp_conf_ask = fixture.rp_conf_ask.clone();
+                let mut rp_conf_ask = fixture.rp_conf_ask.clone();
+                rp_conf_ask.bootstrap = Some(fixture.local.clone());
+                let (state_items_tx, mut state_items_rx) = tokio::sync::mpsc::channel(1);
                 let connections_cell = fixture.connections_cell.clone();
                 let last_approved_block = fixture.last_approved_block.clone();
                 let event_publisher = fixture.event_publisher.clone();
@@ -118,6 +120,7 @@ impl GenesisCeremonyMasterSpec {
                         validator_id,
                         true,
                         casper::rust::heartbeat_signal::new_heartbeat_signal_ref(),
+                        Some(state_items_tx),
                     )
                     .await
                     {
@@ -174,6 +177,24 @@ impl GenesisCeremonyMasterSpec {
                 assert!(
                     engine_final.with_casper().is_some(),
                     "Engine should be Running with Casper"
+                );
+
+                let state_items = StoreItemsMessage {
+                    start_path: vec![],
+                    last_path: vec![],
+                    history_items: vec![],
+                    data_items: vec![],
+                };
+                engine_final
+                    .handle(
+                        fixture.local.clone(),
+                        CasperMessage::StoreItemsMessage(state_items.clone()),
+                    )
+                    .await
+                    .expect("Failed to route bootstrap state response");
+                assert_eq!(
+                    state_items_rx.try_recv().expect("State requester must receive the response after the ceremony"),
+                    state_items,
                 );
 
                 let last_approved_block = fixture.last_approved_block.lock().unwrap().clone();
@@ -277,6 +298,7 @@ async fn waiting_for_approved_block_loop_keeps_a_flat_stack() {
                             validator_id,
                             true,
                             casper::rust::heartbeat_signal::new_heartbeat_signal_ref(),
+                            None,
                         ),
                     )
                     .await

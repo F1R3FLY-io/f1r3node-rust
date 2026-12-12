@@ -54,3 +54,37 @@ The bindings below exercise those dependencies through the Rust call paths.
 | Approved version and limits | The [startup tests](../../../casper/tests/engine/casper_launch_spec.rs) cover accepted protocol 1 and 7 blocks, the protocol 7 caps, and refusal of protocol 6. |
 
 The [branch verification record](../../../docs/cbc-evidence/protocol-7-pr-1118.md) identifies the inputs and executed checks.
+
+## Execution API and restore decisions
+
+The [execution-boundary claim](../../../docs/claims/protocol-7-execution-boundaries.md)
+extends this package to exploratory origins, executor anchors, checked roots,
+rollback reports, and historical prior selection.
+
+The model uses three representative identities and roots, an unavailable-root
+value, and both Boolean values. Four additional negative controls remove stored
+origin retention, substitute the approved block for genesis, accept an unchecked
+report root, or report a void block as successful. The clean configuration and
+all eight negative controls are registered in the
+[TLC gate](../../../scripts/ci/check-tla-invariants.sh).
+
+The six additional Rocq theorems cover these decision functions over unbounded
+integers. `historical_prior_exact` receives the already computed lifespan bound;
+Rust uses its existing saturating addition. These proofs do not establish the
+correctness of canonical ordering, record replay, genesis execution, storage,
+or seal elaboration. Those are explicit dependencies. They do establish that
+the modeled decisions preserve their supplied identities and reject a mismatched
+execution root. This is not a proof of the complete network restore algorithm.
+
+The Rust bindings are the nested exploratory regression in
+[runtime manager tests](../../../casper/tests/util/rholang/runtime_manager_test.rs),
+the separate-runtime restore and native report tests in
+[conservation tests](../../../casper/tests/v6/conservation_spec.rs),
+the tampered-record tests in
+[executor tests](../../../casper/tests/v6/block_executor_spec.rs),
+the whole-block rollback report in
+[close tests](../../../casper/tests/v6/close_charge_spec.rs), and
+the canonical API and restart test in
+[engine state tests](../../../casper/tests/multi_node/v6_engine_state.rs).
+The [repair evidence](../../../docs/cbc-evidence/protocol-7-execution-repairs.md)
+records test results and the retained-history limitation.

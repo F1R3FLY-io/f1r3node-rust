@@ -116,6 +116,7 @@ pub async fn trace_handler(
                 BlockReportError::ExcessivePhloLimit { .. } => StatusCode::UNPROCESSABLE_ENTITY,
                 BlockReportError::UnavailableForProtocol { .. } => StatusCode::NOT_IMPLEMENTED,
                 BlockReportError::Busy => StatusCode::SERVICE_UNAVAILABLE,
+                BlockReportError::ExecutionUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
                 BlockReportError::CasperNotInitialized => StatusCode::INTERNAL_SERVER_ERROR,
                 BlockReportError::ReplayFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
                 BlockReportError::PostStateMismatch { .. } => StatusCode::INTERNAL_SERVER_ERROR,
