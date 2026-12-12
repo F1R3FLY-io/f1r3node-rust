@@ -555,6 +555,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_node_that_learns_it_is_below_the_peers_horizon_starts_state_sync_without_a_restart()
+    {
+        let fixture = TestFixture::new().await;
+        let engine_cell = Arc::new(EngineCell::init());
+
+        fixture.transport_layer.reset();
+        fixture
+            .transport_layer
+            .set_responses(|_peer, _protocol| Ok(()));
+
+        let approved_block = ApprovedBlock {
+            candidate: ApprovedBlockCandidate {
+                block: fixture.genesis.clone(),
+                required_sigs: 0,
+            },
+            floor_seed: None,
+            sigs: Vec::new(),
+        };
+        let running = Running::new(
+            fixture.ingest.clone(),
+            Arc::new(ValidatorAwareNoOpsCasper {
+                inner: fixture.casper.clone(),
+                validator_id: fixture.validator_id.clone(),
+            }) as Arc<dyn MultiParentCasper + Send + Sync>,
+            approved_block,
+            Arc::new(|| {
+                Box::pin(async { Ok(()) })
+                    as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+            }),
+            false,
+            fixture.transport_layer.clone(),
+            fixture.rp_conf_ask.clone(),
+            None,
+        );
+        engine_cell.set(Arc::new(running)).await;
+
+        fixture.ingest.view().record_below_horizon(1_000);
+        tokio::time::sleep(Duration::from_millis(1_100)).await;
+        update_fork_choice_tips_if_stuck(
+            &engine_cell,
+            &fixture.transport_layer,
+            &fixture.connections_cell,
+            &fixture.rp_conf_ask,
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+
+        let expected_proto = ApprovedBlockRequestProto {
+            identifier: "".to_string(),
+            trim_state: true,
+        };
+        let expected_content = Bytes::from(expected_proto.encode_to_vec());
+        let requests = fixture.transport_layer.get_all_requests();
+        let requested_state_sync = requests.iter().any(|req| {
+            matches!(
+                &req.msg.message,
+                Some(ProtocolMessage::Packet(packet)) if packet.content == expected_content
+            )
+        });
+        let left_running = engine_cell.get().await.with_casper().is_none();
+        assert!(
+            requested_state_sync || left_running,
+            "a node below its peers' block-store GC horizon must begin state sync itself; \
+             it stayed running and sent: {:?}",
+            requests.iter().map(|r| &r.msg).collect::<Vec<_>>()
+        );
+    }
+
+    #[tokio::test]
     async fn a_forged_copy_never_reaches_block_ingest_and_the_honest_block_still_does() {
         let fixture = TestFixture::new().await;
         let block_message = get_random_block(

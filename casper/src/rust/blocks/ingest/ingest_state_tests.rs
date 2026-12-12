@@ -678,6 +678,51 @@ fn repeated_awaiting_pruned_body_cascades_each_candidate_without_regressing_the_
 }
 
 #[test]
+fn a_candidate_dropped_for_a_locally_pruned_dependency_is_not_fetched_or_validated_again() {
+    let (mut s, _) = state();
+    let dag = dag_with_heights(&[0, 1], &[(1, 42)]);
+    let peers = [peer("peer1"), peer("peer2")];
+    s.handle(received(meta(10, 43, &[0, 1])), 0, &dag);
+    assert_eq!(s.next_dispatch(), Some((hash(10), Work::Validate)));
+    s.handle(
+        IngestInput::Outcome {
+            hash: hash(10),
+            outcome: WorkOutcome::AwaitingPrunedBody(hash(1)),
+        },
+        0,
+        &dag,
+    );
+    assert!(!s.is_held(&hash(10)));
+
+    let mut refetches = 0;
+    let mut revalidations = 0;
+    for round in 1..=5u64 {
+        let now = round * 60_000;
+        s.handle(IngestInput::Need { hash: hash(10) }, now, &dag);
+        refetches += fetches(&tick(&mut s, now, &peers, &dag)).len();
+        s.handle(received(meta(10, 43, &[0, 1])), now, &dag);
+        while let Some((dispatched, _)) = s.next_dispatch() {
+            if dispatched == hash(10) {
+                revalidations += 1;
+            }
+            s.handle(
+                IngestInput::Outcome {
+                    hash: dispatched,
+                    outcome: WorkOutcome::AwaitingPrunedBody(hash(1)),
+                },
+                now,
+                &dag,
+            );
+        }
+    }
+    assert_eq!(
+        (refetches, revalidations),
+        (0, 0),
+        "a block whose dependency this node has pruned must not be fetched or validated again"
+    );
+}
+
+#[test]
 fn awaiting_pruned_body_does_not_feed_the_quarantine_counter() {
     // `a_validation_that_keeps_naming_a_dependency_in_the_dag_is_bounded`
     // is the symptom side of #1176: repeated `AwaitingBlock` outcomes on an
