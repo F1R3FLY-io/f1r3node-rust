@@ -117,8 +117,9 @@ on:
           ca-item soaks a ca/ pull request head for 22h and posts
           "Soak Gate (22h)". ca-release soaks a ca-release commit for 60h and
           posts "Soak Gate (60h)". target_ref must be a commit SHA. A gate run
-          has its own concurrency group and runner label, and it publishes no
-          dashboard series.
+          has its own concurrency group and runner label. A ca-item run
+          publishes no dashboard series. A ca-release run publishes the
+          ca-release series.
         required: false
         default: ""
         type: string
@@ -539,6 +540,8 @@ jobs:
       # the two are kept in separate files so the week-over-week regression
       # gate never compares a 22h daily against a 60h weekend baseline.
       kind: ${{ steps.resolve.outputs.kind }}
+      publish_series: ${{ steps.resolve.outputs.publish_series }}
+      publish_suffix: ${{ steps.resolve.outputs.publish_suffix }}
       # Epoch second the run's window ends at. retry_within_window anchors a
       # restarted run to this instant so it conforms to the original slot.
       end_epoch: ${{ steps.resolve.outputs.end_epoch }}
@@ -1177,9 +1180,18 @@ jobs:
               exit 1
             fi
           fi
+          publish_series="$kind"
+          publish_suffix=""
+          [ "$kind" != "daily" ] || publish_suffix="-daily"
+          if [ "${INPUT_GATE:-}" = "ca-release" ]; then
+            publish_series="ca-release"
+            publish_suffix="-ca-release"
+          fi
           {
             echo "should_run=$should_run"
             echo "duration_seconds=$duration_seconds"
+            echo "publish_series=$publish_series"
+            echo "publish_suffix=$publish_suffix"
             echo "target_ref=$target_ref"
             echo "target_sha=$target_sha"
             echo "trigger_source=${trigger_source:-manual}"
@@ -2607,14 +2619,12 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           SOAK_KIND: ${{ needs.schedule_gate.outputs.kind }}
+          SOAK_SERIES: ${{ needs.schedule_gate.outputs.publish_series }}
           DURATION_SECONDS: ${{ steps.capacity.outputs.remaining_seconds || steps.integration_preflight.outputs.remaining_seconds || needs.schedule_gate.outputs.duration_seconds }}
           RETRY_ATTEMPT: ${{ needs.schedule_gate.outputs.retry_attempt }}
           WINDOW_SECONDS: ${{ needs.schedule_gate.outputs.kind == 'weekend' && '216000' || '79200' }}
           DASHBOARD_URL: https://f1r3fly-io.github.io/f1r3node-rust/
-          # Non-empty value must be the truthy branch: GitHub treats '' as
-          # false, so `kind == 'weekend' && '' || '-daily'` would yield
-          # '-daily' for BOTH series.
-          SERIES_SUFFIX: ${{ needs.schedule_gate.outputs.kind == 'daily' && '-daily' || '' }}
+          SERIES_SUFFIX: ${{ needs.schedule_gate.outputs.publish_suffix }}
         run: |
           # Cache-busted so the week-over-week deltas are not computed against
           # a stale CDN copy. Unlike the history fetch this stays soft: a 60h
@@ -3035,13 +3045,13 @@ jobs:
   perf_report:
     name: Publish Soak Dashboard
     needs: [schedule_gate, soak]
-    # Both series publish. Gating this on run_benchmarks made it weekend-only,
+    # Each series publishes. Gating this on run_benchmarks made it weekend-only,
     # so the dashboard's Daily tab had no producer and nightly results expired
     # with the artifact.
-    # A release train gate run (issue #791) publishes no series: its numbers
-    # belong to a pull request or a ca-release commit, and its result is the
-    # Soak Gate status.
-    if: needs.schedule_gate.outputs.should_run == 'true' && needs.schedule_gate.outputs.canary != 'true' && needs.schedule_gate.outputs.preflight_only != 'true' && needs.schedule_gate.outputs.gate == '' && (needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (needs.soak.outputs.preflight == 'passed' && needs.soak.outputs.telemetry_reset == 'success')) && !cancelled()
+    # A ca-item gate run (issue #791) publishes no series: its numbers belong
+    # to a pull request, and its result is the Soak Gate status. A ca-release
+    # gate run publishes the ca-release series.
+    if: needs.schedule_gate.outputs.should_run == 'true' && needs.schedule_gate.outputs.canary != 'true' && needs.schedule_gate.outputs.preflight_only != 'true' && needs.schedule_gate.outputs.gate != 'ca-item' && (needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (needs.soak.outputs.preflight == 'passed' && needs.soak.outputs.telemetry_reset == 'success')) && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -3111,9 +3121,7 @@ jobs:
         shell: bash -euo pipefail {0}
         env:
           DASHBOARD_URL: https://f1r3fly-io.github.io/f1r3node-rust/
-          # See the note on the aggregate step: the non-empty value has to be
-          # the truthy branch, because GitHub treats '' as false.
-          SERIES_SUFFIX: ${{ needs.schedule_gate.outputs.kind == 'daily' && '-daily' || '' }}
+          SERIES_SUFFIX: ${{ needs.schedule_gate.outputs.publish_suffix }}
           # Weekend runs once a week, so its series stays small on its own.
           # Dailies land up to four a week and would grow without bound, so the
           # series is trimmed to roughly half a year of runs.
@@ -3125,7 +3133,7 @@ jobs:
           cp -r ci-control/.github/dashboard/. site/
           # Pages is the only durable store for these series — soak artifacts
           # expire after 14 days — and a Pages deploy replaces the whole site.
-          # So this job must republish BOTH series, not just its own: a daily
+          # So this job must republish EVERY series, not just its own: a daily
           # run that uploaded only daily files would delete the weekend series
           # outright. Every published file is therefore fetched and carried
           # forward, and only this run's own series is overwritten below.
@@ -3136,12 +3144,14 @@ jobs:
           # CDN serving a copy older than the last publish, which would drop
           # intervening runs.
           cb="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          for f in history.json latest-summary.json latest-verdict.json latest-report.md \
-                   history-daily.json latest-summary-daily.json latest-verdict-daily.json \
-                   latest-report-daily.md \
-                   badge-soak.json badge-soak-daily.json \
-                   badge-stability.json badge-stability-daily.json \
-                   badge-perf.json badge-perf-daily.json; do
+          series_suffixes=("" "-daily" "-ca-release")
+          carried=()
+          for s in "${series_suffixes[@]}"; do
+            carried+=("history${s}.json" "latest-summary${s}.json" "latest-verdict${s}.json" \
+              "latest-report${s}.md" "badge-soak${s}.json" "badge-stability${s}.json" \
+              "badge-perf${s}.json")
+          done
+          for f in "${carried[@]}"; do
             code="$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -w '%{http_code}' \
               -o "site/data/${f}" "${DASHBOARD_URL}data/${f}?cb=${cb}")" || code=000
             case "$code" in
@@ -3163,7 +3173,7 @@ jobs:
           # <name>.svg tokens are accepted, so a poisoned manifest cannot
           # traverse paths, and every fetched body must look like an SVG (a
           # CDN error page served with 200 must not become a chart).
-          for m in charts-manifest-weekend.json charts-manifest-daily.json; do
+          for m in charts-manifest-weekend.json charts-manifest-daily.json charts-manifest-ca-release.json; do
             code="$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -w '%{http_code}' \
               -o "site/data/${m}" "${DASHBOARD_URL}data/${m}?cb=${cb}")" || code=000
             case "$code" in
@@ -3223,18 +3233,16 @@ jobs:
           # replaced by an error page breaks the dashboard tab that reads it
           # and, for a summary, becomes the baseline the next run compares
           # against.
-          for f in history.json history-daily.json; do
+          for s in "${series_suffixes[@]}"; do
+            f="history${s}.json"
             [ -e "site/data/${f}" ] || continue
             jq -e 'type == "array"' "site/data/${f}" >/dev/null 2>&1 || {
               echo "::error::published ${f} is not a JSON array; refusing to replace it"
               exit 1
             }
           done
-          for f in latest-summary.json latest-verdict.json \
-                   latest-summary-daily.json latest-verdict-daily.json \
-                   badge-soak.json badge-soak-daily.json \
-                   badge-stability.json badge-stability-daily.json \
-                   badge-perf.json badge-perf-daily.json; do
+          for f in "${carried[@]}"; do
+            case "$f" in history*|*.md) continue ;; esac
             [ -e "site/data/${f}" ] || continue
             jq -e 'type == "object"' "site/data/${f}" >/dev/null 2>&1 || {
               echo "::error::published ${f} is not a JSON object; refusing to republish it"
@@ -3248,7 +3256,7 @@ jobs:
           # rather than that they are absent — and accepting it would publish a
           # site with that series' tab silently emptied. An empty history is
           # the legitimate bootstrap case and stays permitted.
-          for s in "" "-daily"; do
+          for s in "${series_suffixes[@]}"; do
             h="site/data/history${s}.json"
             [ -e "$h" ] && [ "$(jq 'length' "$h" 2>/dev/null || echo 0)" -gt 0 ] || continue
             for f in "latest-summary${s}.json" "latest-verdict${s}.json"; do
@@ -3305,8 +3313,8 @@ jobs:
         # Chart SVGs are cosmetic the same way badges are: a render failure
         # must never block the publish that makes soak history durable, so
         # this step may fail while the deploy proceeds — the SVGs carried
-        # forward from the previous publish then stand. Both series are
-        # re-rendered because both histories were just fetched fresh.
+        # forward from the previous publish then stand. Every series is
+        # re-rendered because every history was just fetched fresh.
         continue-on-error: true
         shell: bash -euo pipefail {0}
         run: |
@@ -3334,6 +3342,7 @@ jobs:
           }
           render "" weekend
           render "-daily" daily
+          render "-ca-release" ca-release
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1

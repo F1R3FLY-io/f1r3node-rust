@@ -17,8 +17,9 @@ esac
 case "$RESTORE_SERIES" in
 daily) suffix="-daily" ;;
 weekend) suffix="" ;;
+ca-release) suffix="-ca-release" ;;
 *)
-	echo "RESTORE_SERIES must be daily or weekend" >&2
+	echo "RESTORE_SERIES must be daily, weekend, or ca-release" >&2
 	exit 2
 	;;
 esac
@@ -29,18 +30,18 @@ verdict="$RESTORE_REPORT_DIR/verdict.json"
 report="$RESTORE_REPORT_DIR/perf-report.md"
 
 jq -e 'type == "array"' "$history" >/dev/null
-jq -e --arg run_id "$RESTORE_RUN_ID" --argjson run_attempt "$RESTORE_RUN_ATTEMPT" --arg kind "$RESTORE_SERIES" '
+jq -e --arg run_id "$RESTORE_RUN_ID" --argjson run_attempt "$RESTORE_RUN_ATTEMPT" --arg series "$RESTORE_SERIES" '
   type == "object"
   and (.run.run_id | tostring) == $run_id
   and .run.run_attempt == $run_attempt
-  and .run.kind == $kind
+  and (.run.series // .run.kind) == $series
   and .run.status == "complete"
 ' "$summary" >/dev/null
-jq -e --arg run_id "$RESTORE_RUN_ID" --argjson run_attempt "$RESTORE_RUN_ATTEMPT" --arg kind "$RESTORE_SERIES" '
+jq -e --arg run_id "$RESTORE_RUN_ID" --argjson run_attempt "$RESTORE_RUN_ATTEMPT" --arg series "$RESTORE_SERIES" '
   type == "object"
   and (.run.run_id | tostring) == $run_id
   and .run.run_attempt == $run_attempt
-  and .run.kind == $kind
+  and (.run.series // .run.kind) == $series
   and .run.status == "complete"
 ' "$verdict" >/dev/null
 test -s "$report"

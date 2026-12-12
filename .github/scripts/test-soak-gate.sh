@@ -49,7 +49,7 @@ for group in launch_group soak_group; do
 done
 contains launch_label "gate != '' && format('f1r3fly-rust-soak-run-{0}', github.run_id) || 'f1r3fly-rust-soak'"
 contains soak_runs_on "needs.launch_runner.outputs.runner_label"
-contains perf_if "needs.schedule_gate.outputs.gate == ''"
+contains perf_if "needs.schedule_gate.outputs.gate != 'ca-item'"
 contains pending_if "needs.schedule_gate.outputs.gate != ''"
 contains finalize_if "always()"
 contains finalize_if "needs.schedule_gate.outputs.gate != ''"
@@ -100,13 +100,13 @@ run_gate() {
 
 run_gate ca-item 12 daily-24h "$SHA"
 [ "$status" -eq 0 ] || fail "a ca-item gate run was refused: $out"
-for line in gate=ca-item gate_pr=12 kind=daily duration_seconds=79200 "target_sha=$SHA" checkpoint_1=1785814200 should_run=true; do
+for line in gate=ca-item gate_pr=12 kind=daily publish_series=daily publish_suffix=-daily duration_seconds=79200 "target_sha=$SHA" checkpoint_1=1785814200 should_run=true; do
 	grep -qx "$line" "$TMP/output" || fail "the ca-item gate run has no $line: $(cat "$TMP/output")"
 done
 
 run_gate ca-release "" weekend-60h "$SHA"
 [ "$status" -eq 0 ] || fail "a ca-release gate run was refused: $out"
-for line in gate=ca-release gate_pr= kind=weekend duration_seconds=216000 checkpoint_1=1785814200; do
+for line in gate=ca-release gate_pr= kind=weekend publish_series=ca-release publish_suffix=-ca-release duration_seconds=216000 checkpoint_1=1785814200; do
 	grep -qx "$line" "$TMP/output" || fail "the ca-release gate run has no $line: $(cat "$TMP/output")"
 done
 
@@ -118,6 +118,15 @@ run_gate "" "" daily-24h dev
 [ "$status" -eq 0 ] || fail "a manual run without a gate was refused: $out"
 grep -qx gate= "$TMP/output" || fail "a run without a gate reported a gate: $(cat "$TMP/output")"
 grep -qx checkpoint_1=1785814200 "$TMP/output" || fail "the fake clock gave a run without a gate no checkpoint: $(cat "$TMP/output")"
+for line in publish_series=daily publish_suffix=-daily; do
+	grep -qx "$line" "$TMP/output" || fail "a daily run without a gate has no $line: $(cat "$TMP/output")"
+done
+
+run_gate "" "" weekend-60h master
+[ "$status" -eq 0 ] || fail "a manual 60h run without a gate was refused: $out"
+for line in publish_series=weekend publish_suffix=; do
+	grep -qx "$line" "$TMP/output" || fail "a 60h run without a gate has no $line: $(cat "$TMP/output")"
+done
 
 refuse() {
 	local reason="$1"
@@ -381,7 +390,7 @@ ruby -ryaml -e '
     abort "segment #{n} does not pass the gate pull request" unless seg.dig("with", "gate_pr") == "${{ needs.schedule_gate.outputs.gate_pr }}"
   end
   jobs = YAML.load_file(ARGV[1])["jobs"]
-  abort "the checkpoint Pages publish runs for gate runs" unless jobs.dig("publish", "if") == "inputs.gate == '"''"'"
+  abort "the checkpoint Pages publish runs for a ca-item gate run" unless jobs.dig("publish", "if") == "inputs.gate == '"''"' || inputs.gate == '"'ca-release'"'"
   abort "the gate checkpoint job does not run for gate runs" unless jobs.dig("gate_status", "if") == "inputs.gate != '"''"'"
   abort "the gate checkpoint job cannot post statuses" unless jobs.dig("gate_status", "permissions", "statuses") == "write"
   abort "the gate checkpoint job may deploy Pages" if jobs.dig("gate_status", "permissions", "pages")
@@ -398,6 +407,22 @@ for pair in ca-item:daily:0 ca-release:weekend:0 ca-item:weekend:1 ca-release:da
 	GATE="$g" KIND="$k" bash -euo pipefail -c "$gate_kind_check" >/dev/null 2>&1 || got=1
 	[ "$got" = "$want" ] || fail "the gate checkpoint series check gave $got for gate '$g' and series $k"
 done
+publish_series_check="$(ruby -ryaml -e '
+  step = YAML.load_file(ARGV[0])["jobs"]["publish"]["steps"].find { |s| s["name"] == "Download checkpoint" } or abort "no Download checkpoint step"
+  abort "the step has no GATE" unless step.dig("env", "GATE") == "${{ inputs.gate }}"
+  check = step["run"][/^ *case "\$GATE:\$KIND" in\n.*?^ *esac\n/m] or abort "the step does not select the series from the gate"
+  print check
+' "$ROOT/.github/workflows/soak-checkpoint-publish.yml")" || fail "the checkpoint publish does not select the series from the gate"
+for pair in :daily:daily :weekend:weekend ca-release:weekend:ca-release ca-item:daily:refused ca-release:daily:refused ca-other:weekend:refused; do
+	IFS=: read -r g k want <<<"$pair"
+	got="$(GATE="$g" KIND="$k" bash -euo pipefail -c "$publish_series_check"'
+printf "%s" "$series"' 2>/dev/null)" || got=refused
+	[ "$got" = "$want" ] || fail "the checkpoint publish gave series $got for gate '$g' and kind $k"
+done
+grep -Fq "SERIES_SUFFIX: \${{ inputs.gate == 'ca-release' && '-ca-release' || inputs.kind == 'daily' && '-daily' || '' }}" "$ROOT/.github/workflows/soak-checkpoint-publish.yml" ||
+	fail "the checkpoint publish does not write a ca-release checkpoint to the ca-release files"
+grep -Fq "SOAK_SERIES: \${{ inputs.gate == 'ca-release' && 'ca-release' || inputs.kind }}" "$ROOT/.github/actions/soak-segment/action.yml" ||
+	fail "the segment checkpoint does not record the ca-release series"
 grep -Fq '(if $gate == "" then {} else {gate:$gate,gate_pr:$gate_pr,target_sha:$target_sha} end)' "$ROOT/.github/actions/soak-segment/action.yml" ||
 	fail "the segment checkpoint dispatch does not send the gate inputs only for a gate run"
 
@@ -407,4 +432,4 @@ for bad in GATE= GATE=ca-other TARGET_SHA=main GATE_PR=x RUN_URL=https://github.
 	[[ ! -s "$TMP/gh.log" ]] || fail "the report with $bad still called gh: $(cat "$TMP/gh.log")"
 done
 
-printf 'PASS: a gate run needs a manual dispatch, a commit SHA, and the 22h ca-item or 60h ca-release duration, and refuses canary, preflight-only, skipped preflight, window restart, candidate, and scheduled inputs. Gate runs have their own concurrency group and runner label, publish no series, report each checkpoint as progress on the pending Soak Gate status, and restart with a full window. Soak Gate is success only for a completed soak with a passed preflight and a pass verdict, error for a cancelled soak, and failure otherwise. ca-soaked is added only to an open ca-canary pull request whose head is the soaked commit, and it is removed when the head moves during the label add. A final failure, error, or cancellation of the soaked head removes ca-soaked, and a run never replaces the status of a newer run.\n'
+printf 'PASS: a gate run needs a manual dispatch, a commit SHA, and the 22h ca-item or 60h ca-release duration, and refuses canary, preflight-only, skipped preflight, window restart, candidate, and scheduled inputs. Gate runs have their own concurrency group and runner label and each checkpoint as progress on the pending Soak Gate status. A ca-item gate run publishes no series, and a ca-release gate run publishes the ca-release series. Gate runs and restart with a full window. Soak Gate is success only for a completed soak with a passed preflight and a pass verdict, error for a cancelled soak, and failure otherwise. ca-soaked is added only to an open ca-canary pull request whose head is the soaked commit, and it is removed when the head moves during the label add. A final failure, error, or cancellation of the soaked head removes ca-soaked, and a run never replaces the status of a newer run.\n'

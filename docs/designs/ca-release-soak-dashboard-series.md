@@ -2,8 +2,7 @@
 
 ## Status
 
-Proposed on 2026-12-11. The maintainer has not approved this design.
-No workflow change starts before that approval.
+The maintainer approved this design on 2026-12-11, with the two proposals in "Open decisions".
 
 ## Objective
 
@@ -31,17 +30,23 @@ A `ca-release` run has the kind `weekend` and a 60 hour window, and it runs the 
 
 ### Series identity
 
-The schedule gate job gives one new output, `series`.
+The schedule gate job gives two new outputs, `publish_series` and `publish_suffix`.
+The name `series` is not used, because the workflow has a restart input with that name.
 
-| Run | `series` | File suffix |
+| Run | `publish_series` | `publish_suffix` |
 | --- | --- | --- |
-| Scheduled or manual 60h run | `weekend` | none |
+| Scheduled or manual 60h run | `weekend` | empty |
 | Scheduled or manual 22h run | `daily` | `-daily` |
 | Gate run `ca-release` | `ca-release` | `-ca-release` |
-| Gate run `ca-item` | none | none |
+| Gate run `ca-item` | `daily` | `-daily` |
 
-Each consumer selects its files from `series` and no longer from `kind`.
+Each consumer selects its files from these outputs and no longer from `kind`.
 The kind stays the source for the window length, the benchmark segments, and the concurrency group.
+A `ca-item` gate run keeps its `dev` baseline, and its publish job does not run.
+
+The report aggregator records the series as `run.series` in each summary and verdict.
+The badge label and the dashboard repair script read this field.
+A record without the field uses `run.kind`.
 
 ```mermaid
 flowchart LR
@@ -78,6 +83,7 @@ The publish job of `soak-checkpoint-publish.yml` runs for a `ca-release` gate ru
 It replaces only the `latest-*` files of that series. The gate status job of that workflow does not change.
 
 `soak-dashboard-pages.yml` carries the third series forward and accepts `ca-release` as a series to repair.
+It also gives the third series a grey "no data" badge and an empty report until the first run.
 
 ### Dashboard, charts, and README
 
@@ -97,8 +103,10 @@ The package depends on the ledgers of PR #1352, so that pull request merges into
 The change adds or extends these checks:
 
 - the chart renderer test for the third series
-- the dashboard restore test
-- the workflow invariant and gate tests in `.github/scripts`
+- the dashboard restore test and the report aggregator test
+- the gate test in `.github/scripts/test-soak-gate.sh`
+
+The local preview, `scripts/preview-soak-dashboard.sh`, shows the third tab with sample data.
 
 ### Rollout
 
@@ -121,8 +129,10 @@ The design keeps the three series in one table for each consumer, so step 2 remo
 
 ## Open decisions
 
-1. The 22h tab at unification. No 22h cost accounting series exists, because a `ca-item` gate run belongs to one pull request and has no benchmark segments. The proposal is to keep the `daily` history and to let the first `dev` run after the merge continue it.
-2. The earlier `master` 60h history at unification. The proposal is to keep it in a file `data/history-pre-ca.json` that no tab reads.
+The maintainer approved these two proposals on 2026-12-11.
+
+1. The 22h tab at unification. No 22h cost accounting series exists, because a `ca-item` gate run belongs to one pull request and has no benchmark segments. The `daily` history stays, and the first `dev` run after the merge continues it.
+2. The earlier `master` 60h history at unification. It moves to a file `data/history-pre-ca.json` that no tab reads.
 
 ## Limits
 
