@@ -49,7 +49,7 @@ for group in launch_group soak_group; do
 done
 contains launch_label "gate != '' && format('f1r3fly-rust-soak-run-{0}', github.run_id) || 'f1r3fly-rust-soak'"
 contains soak_runs_on "needs.launch_runner.outputs.runner_label"
-contains perf_if "needs.schedule_gate.outputs.gate != 'ca-item'"
+contains perf_if "(needs.schedule_gate.outputs.gate == '' || needs.schedule_gate.outputs.gate == 'ca-release')"
 contains pending_if "needs.schedule_gate.outputs.gate != ''"
 contains finalize_if "always()"
 contains finalize_if "needs.schedule_gate.outputs.gate != ''"
@@ -423,6 +423,52 @@ grep -Fq "SERIES_SUFFIX: \${{ inputs.gate == 'ca-release' && '-ca-release' || in
 	fail "the checkpoint publish does not write a ca-release checkpoint to the ca-release files"
 grep -Fq "SOAK_SERIES: \${{ inputs.gate == 'ca-release' && 'ca-release' || inputs.kind }}" "$ROOT/.github/actions/soak-segment/action.yml" ||
 	fail "the segment checkpoint does not record the ca-release series"
+baseline_lookup_step="$(ruby -ryaml -e '
+  step = YAML.load_file(ARGV[0])["jobs"]["soak"]["steps"].find { |s| s["id"] == "aggregate" } or abort "no aggregate step"
+  required = "${{ needs.schedule_gate.outputs.gate == \x27\x27 && \x27true\x27 || \x27false\x27 }}"
+  abort "the aggregate step does not limit the lookup warning to a gate run" unless step.dig("env", "BASELINE_LOOKUP_REQUIRED") == required
+  print step["run"]
+' "$WORKFLOW")" || fail "the aggregate step does not record the baseline lookup"
+mkdir -p "$TMP/lookup/bin" "$TMP/lookup/work/ci-control/scripts/bench"
+cat >"$TMP/lookup/bin/curl" <<'SH'
+#!/usr/bin/env bash
+out=""
+while [ "$#" -gt 0 ]; do
+	[ "$1" = "-o" ] && out="$2"
+	shift
+done
+printf 'x\n' >>"$LOOKUP_CALLS"
+[ "$LOOKUP_CODE" = 000 ] && exit 7
+printf '%s' "$LOOKUP_BODY" >"$out"
+printf '%s' "$LOOKUP_CODE"
+SH
+printf '#!/usr/bin/env bash\nexit 0\n' >"$TMP/lookup/bin/sleep"
+printf '#!/usr/bin/env bash\nprintf "%%s:%%s" "$BASELINE_LOOKUP" "${BASELINE_JSON:+baseline}" >"$LOOKUP_RESULT"\nmkdir -p "$OUT_DIR"\n: >"$OUT_DIR/perf-report.md"\n' \
+	>"$TMP/lookup/work/ci-control/scripts/bench/aggregate-perf-report.sh"
+chmod +x "$TMP/lookup/bin/curl" "$TMP/lookup/bin/sleep" "$TMP/lookup/work/ci-control/scripts/bench/aggregate-perf-report.sh"
+for lookup in \
+	'200|[{"run":{"run_id":"1","date":"2026-01-01"}}]|found:baseline|1' \
+	'200|[]|bootstrap:|1' \
+	'200|[{"run":{"run_id":"9","date":"2026-01-01"}}]|bootstrap:|1' \
+	'200|[{"run":{"run_id":"1","restarted":true}}]|bootstrap:|1' \
+	'404||bootstrap:|1' \
+	'200|{"error":"x"}|failed:|1' \
+	'503||failed:|5' \
+	'000||failed:|5'; do
+	IFS='|' read -r code body want calls <<<"$lookup"
+	: >"$TMP/lookup/calls"
+	(cd "$TMP/lookup/work" && PATH="$TMP/lookup/bin:$PATH" LOOKUP_CODE="$code" LOOKUP_BODY="$body" \
+		LOOKUP_CALLS="$TMP/lookup/calls" LOOKUP_RESULT="$TMP/lookup/result" \
+		OUT_DIR="$TMP/lookup/out" RUN_ID=9 GITHUB_RUN_ID=9 GITHUB_RUN_ATTEMPT=1 \
+		DASHBOARD_URL=https://example.invalid/ SERIES_SUFFIX=-ca-release \
+		GITHUB_STEP_SUMMARY="$TMP/lookup/summary" \
+		bash -euo pipefail -c "$baseline_lookup_step" >/dev/null 2>&1) ||
+		fail "the baseline lookup step failed for HTTP $code"
+	[ "$(cat "$TMP/lookup/result")" = "$want" ] ||
+		fail "the baseline lookup gave $(cat "$TMP/lookup/result") for HTTP $code and body '$body'"
+	[ "$(wc -l <"$TMP/lookup/calls" | tr -d ' ')" = "$calls" ] ||
+		fail "the baseline lookup made the wrong number of requests for HTTP $code"
+done
 grep -Fq '(if $gate == "" then {} else {gate:$gate,gate_pr:$gate_pr,target_sha:$target_sha} end)' "$ROOT/.github/actions/soak-segment/action.yml" ||
 	fail "the segment checkpoint dispatch does not send the gate inputs only for a gate run"
 
@@ -432,4 +478,4 @@ for bad in GATE= GATE=ca-other TARGET_SHA=main GATE_PR=x RUN_URL=https://github.
 	[[ ! -s "$TMP/gh.log" ]] || fail "the report with $bad still called gh: $(cat "$TMP/gh.log")"
 done
 
-printf 'PASS: a gate run needs a manual dispatch, a commit SHA, and the 22h ca-item or 60h ca-release duration, and refuses canary, preflight-only, skipped preflight, window restart, candidate, and scheduled inputs. Gate runs have their own concurrency group and runner label and each checkpoint as progress on the pending Soak Gate status. A ca-item gate run publishes no series, and a ca-release gate run publishes the ca-release series. Gate runs and restart with a full window. Soak Gate is success only for a completed soak with a passed preflight and a pass verdict, error for a cancelled soak, and failure otherwise. ca-soaked is added only to an open ca-canary pull request whose head is the soaked commit, and it is removed when the head moves during the label add. A final failure, error, or cancellation of the soaked head removes ca-soaked, and a run never replaces the status of a newer run.\n'
+printf 'PASS: a gate run needs a manual dispatch, a commit SHA, and the 22h ca-item or 60h ca-release duration, and refuses canary, preflight-only, skipped preflight, window restart, candidate, and scheduled inputs. Gate runs have their own concurrency group and runner label and each checkpoint as progress on the pending Soak Gate status. A ca-item gate run publishes no series, and a ca-release gate run publishes the ca-release series. A gate run restarts with a full window. A completed run records its baseline lookup as found, bootstrap, or failed, and a failed lookup is a warning for a gate run and a verdict failure for the other runs. Soak Gate is success only for a completed soak with a passed preflight and a pass verdict, error for a cancelled soak, and failure otherwise. ca-soaked is added only to an open ca-canary pull request whose head is the soaked commit, and it is removed when the head moves during the label add. A final failure, error, or cancellation of the soaked head removes ca-soaked, and a run never replaces the status of a newer run.\n'

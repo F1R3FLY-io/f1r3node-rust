@@ -25,6 +25,8 @@
 #   OUT_DIR (required)    report output directory
 #   THRESHOLDS_JSON       gate config (default: sibling soak-gate-thresholds.json)
 #   BASELINE_JSON         previous weekly-summary.json (absent on first run)
+#   BASELINE_LOOKUP       found | bootstrap | failed (default: from BASELINE_JSON)
+#   BASELINE_LOOKUP_REQUIRED  true makes a failed lookup a verdict failure
 #   SOAK_STATUS           complete (default) | in_progress
 #   RUN_ID, DURATION_SECONDS, DASHBOARD_URL   metadata
 #
@@ -53,6 +55,19 @@ esac
 # dropping the baseline here means none of the comparison branches can fire
 # even if that override is later changed.
 [ "$SOAK_STATUS" = "in_progress" ] && BASELINE_JSON=""
+BASELINE_LOOKUP="${BASELINE_LOOKUP:-}"
+if [ -z "$BASELINE_LOOKUP" ]; then
+	BASELINE_LOOKUP=bootstrap
+	if [ -n "$BASELINE_JSON" ] && [ -s "$BASELINE_JSON" ]; then BASELINE_LOOKUP=found; fi
+fi
+case "$BASELINE_LOOKUP" in
+found | bootstrap | failed) ;;
+*)
+	echo "BASELINE_LOOKUP must be 'found', 'bootstrap', or 'failed'" >&2
+	exit 2
+	;;
+esac
+BASELINE_LOOKUP_REQUIRED="${BASELINE_LOOKUP_REQUIRED:-false}"
 RUN_ID="${RUN_ID:-unknown}"
 RUN_ATTEMPT="${RUN_ATTEMPT:-1}"
 SOAK_KIND="${SOAK_KIND:-unknown}"
@@ -284,6 +299,8 @@ jq -n \
 	--slurpfile thresholds_file "$THRESHOLDS_JSON" \
 	--argjson protection_breach "$PROTECTION_BREACH" \
 	--arg status "$SOAK_STATUS" \
+	--arg baseline_lookup "$BASELINE_LOOKUP" \
+	--arg baseline_lookup_required "$BASELINE_LOOKUP_REQUIRED" \
 	'
   def pct_over(cur; base; pct):
     (cur != null and base != null and base > 0 and cur > (base * (1 + pct)));
@@ -312,6 +329,8 @@ jq -n \
       $midrun_failures
       | if $p == null
           then . + ["no passive soak summary was produced (no data)"] else . end
+      | if $baseline_lookup == "failed" and $baseline_lookup_required == "true"
+          then . + ["baseline lookup failed, so the verdict has no performance comparison"] else . end
       | if $bp != null and $p != null and $p.failure_rate != null and $bp.failure_rate != null
            and $p.failure_rate > ($bp.failure_rate + $thresholds.failure_rate_max_increase_pts)
           then . + ["failure rate \($p.failure_rate) exceeds baseline \($bp.failure_rate) by more than \($thresholds.failure_rate_max_increase_pts * 100)pts"] else . end
@@ -328,6 +347,8 @@ jq -n \
           then . + ["\($a.segments_failed) active benchmark segment(s) failed"] else . end
       | if (($a.segments_total > 0) or (($a.segments_failed // 0) > 0)) and ($a.segments_ok == 0)
           then . + ["all active benchmark segments failed"] else . end
+      | if $baseline_lookup == "failed" and $baseline_lookup_required != "true"
+          then . + ["baseline lookup failed, so the verdict has no performance comparison"] else . end
       | if $ba != null and pct_over($a.p95_ms; $ba.p95_ms; $thresholds.active_p95_warn_increase_pct)
           then . + ["active-segment p95 \($a.p95_ms)ms > baseline \($ba.p95_ms)ms +\($thresholds.active_p95_warn_increase_pct * 100)%"] else . end
       | if $ba != null and pct_under($a.throughput; $ba.throughput; $thresholds.active_throughput_warn_decrease_pct)
@@ -345,7 +366,8 @@ jq -n \
       verdict: (if $status == "in_progress" then "in_progress"
                 elif ($failures | length) > 0 then "regress" else "pass" end),
       status: $status,
-      bootstrap: ($status != "in_progress" and $baseline == null),
+      bootstrap: ($status != "in_progress" and $baseline == null and $baseline_lookup != "failed"),
+      baseline_lookup: (if $status == "in_progress" then null else $baseline_lookup end),
       failures: (if $status == "in_progress" then $midrun_failures else $failures end),
       warnings: (if $status == "in_progress" then [] else $warnings end),
       thresholds: $thresholds,
@@ -477,7 +499,7 @@ jq -r \
     + (if .run.restarted
        then " — restarted; covered \((.run.elapsed_seconds // 0) / 3600 | floor)h of the \(.run.window_seconds / 3600 | floor)h window"
        else "" end)),
-  "- **Baseline:** \($verdict.baseline_run.date // "none (bootstrap)")",
+  "- **Baseline:** \($verdict.baseline_run.date // (if $verdict.baseline_lookup == "failed" then "lookup failed (no comparison)" else "none (bootstrap)" end))",
   "- **Dashboard:** \($dashboard)",
   "",
   "## Verdict: \($verdict.verdict | ascii_upcase)",

@@ -619,3 +619,4 @@ oci ons subscription delete --subscription-id <subscription-ocid>
   fails closed — if it fails, the soak fails immediately rather than dying
   silently at hour two.
 - First run bootstraps: no baseline → verdict passes and seeds the history.
+- A failed baseline lookup is not a bootstrap run. The verdict records `baseline_lookup` as `failed`, because the run has no performance comparison. The lookup failure fails the verdict of a `master` or `dev` soak. It is a warning for a release train gate soak of a `ca-*` branch.

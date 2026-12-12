@@ -114,6 +114,25 @@ The gate soaks use the workflow from `master`.
 The change therefore has an effect only after `dev` is promoted to `master`.
 The `ca-*` branches need no change.
 
+A weekend or daily soak that started before the promotion publishes from its original workflow revision.
+That revision carries forward only the two older series, and a Pages deployment replaces the complete site.
+Its last publication can thus remove the `ca-release` files and the tab.
+Before the first `ca-release` dispatch, let each soak that started before the promotion complete its publication, or stop it.
+If an older publisher removes the series, restore it with a manual dispatch of `soak-dashboard-pages.yml`.
+
+### Baseline lookup
+
+The workflow reads the series history five times at most before it gives up.
+The verdict records the result as `baseline_lookup`: `found`, `bootstrap`, or `failed`.
+A run is a bootstrap run only when the history has no eligible run or does not exist.
+A failed lookup is not a bootstrap run.
+
+For a release train gate soak of a `ca-*` branch, a failed lookup is a warning in the verdict and the report.
+It does not fail that verdict.
+The maintainer chose that warning on 2026-12-12, because a Pages failure must not discard a completed gate soak.
+A reviewer of a gate result must read the warning: the gate then has no performance comparison.
+For the scheduled and manual soaks of `master` and `dev`, a failed lookup fails the verdict.
+
 ## Unification
 
 When the release train merges into `master`, the cost accounting code is the `master` code.
