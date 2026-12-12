@@ -4,5 +4,6 @@ mod history;
 mod hot_store_spec;
 mod install_test;
 mod merger;
+mod replay_guard_tests;
 mod replay_rspace_tests;
 mod storage_actions_test;
