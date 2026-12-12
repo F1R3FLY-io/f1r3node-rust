@@ -6,12 +6,29 @@ This note is a proposal for Meredith to decide. It changes no node behaviour. Th
 
 **Verification.** Every statement about existing code comes from reading `ca-canary` at eb8b1e146. Section 3 first predicted two failures by reading. Tests T-1, T-2 and T-6 then ran on 2026-12-11 and confirmed them, and a third: see [Test results](#test-results).
 
+## Correction of 2026-12-12
+
+**Defect 3.2 and open item O-1 are not reachable by a deploy.** The interpreter refuses a join with two binds on one channel before it reaches RSpace: the compiler reports an error when the join names one channel twice, and the reducer drops the join without a consume when two names resolve to one channel. This note missed both checks. Its example in section 3.2 does not compile.
+
+The end-to-end tests are on branch `f1r3lang-ca/P4b-0-tests`, with the record `docs/f1r3lang-ca/decisions/P4b-0-tests.md`. At the interpreter level, a join whose names resolve to one channel fired in 0 of 64 runs, and play and replay reached the same post-state hash in 64 of 64 runs.
+
+What stays true:
+
+- Defect 3.1, a recorded COMM whose guard is false, does not depend on a same-channel join. Option H-A answers it.
+- Inside RSpace, replay does bind a same-channel join differently from play. The RSpace tests show it. It is a latent defect that the two checks of the interpreter hide.
+
+What changes:
+
+- Section 3.2 describes a defect of RSpace replay, not of the node. The words "an honest block can fail replay" are wrong for the node as it is.
+- O-1 needs no escalation as a consensus defect. Options H-C and H-E matter only if the restriction on same-channel joins is lifted.
+- The summary's claim of two defects reduces to one that a block can show.
+
 ## Status
 
 - **Tests.** T-1, T-2 and T-6 ran on 2026-12-11. All three show the defect. T-6 shows that the defect of section 3.2 also exists with no guard. See [Test results](#test-results).
 - **Rollout (O-2).** Meredith's team keeps this decision. This note makes no further proposal on it.
 - **Activation.** Meredith ruled on 2026-12-11 that the new protocol version activates only at a fresh genesis, with no activation on a running chain. Option (2) of O-2 therefore means: the correction first applies on a shard that starts at the new version, and no recorded block is replayed under both rules.
-- **Not ruled.** Options H-A, H-C and H-E of section 5.
+- **Not ruled.** Option H-A of section 5. Options H-C and H-E are not needed while the interpreter refuses same-channel joins (see the correction above).
 
 ## Test results
 
@@ -67,7 +84,7 @@ A receive *R* with a guard arrives at a stored datum *d*. The guard is false on 
 
 The same proposer cannot do this on the other path. If *R* is stored first and *d* arrives, replay evaluates the guard (H7) and finds no candidate.
 
-### 3.2 An honest block can fail replay
+### 3.2 Replay can bind a same-channel join in another order (RSpace only; see the correction of 2026-12-12)
 
 Take one receive with two binds on one channel and a guard that is not symmetric:
 
