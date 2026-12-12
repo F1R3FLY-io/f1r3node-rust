@@ -1,0 +1,209 @@
+# F1R3Lang developer guide
+
+This guide tells a developer how to build, run and test F1R3Lang at the
+development snapshot `f1r3lang-dev-snapshot-20261212`. It lists the features
+that work and the known limits. The F1R3Lang M1 campaign continues on the same
+branches after this snapshot, so start your own work from the tag.
+
+## Snapshot
+
+The tag `f1r3lang-dev-snapshot-20261212` names the snapshot commit in each of
+the three repositories.
+
+| Repository | Branch | Snapshot content |
+| --- | --- | --- |
+| `f1r3node-rust-f1r3lang` (the node) | `feature/f1r3lang-mettail-only` | Node `8ec590412` and this guide |
+| `mettail-module-dev/mettail-rust` (MeTTaIL) | `feature/rholang-mettail-modules` | MeTTaIL `d693ab356`, with the node revision pin |
+| `mettail-module-dev/rholang-rs-mettail` (Rholang parser fork) | `feature/rholang-mettail-modules` | Parser fork `02cef80d` |
+
+Toolchain: Rust `nightly-2026-09-03` (`rustc 1.100.0-nightly (2e2b193f8 2026-09-02)`)
+for both the node and MeTTaIL. MeTTaIL uses the cranelift code generator, so add
+the `rustc-codegen-cranelift-preview` component to that toolchain. On Linux,
+MeTTaIL links with `mold`.
+
+The node branch is on the cost-accounted Rholang base. A later step of the
+campaign moves F1R3Lang onto `ca-canary`.
+
+## Checkout layout
+
+The node builds MeTTaIL and the parser fork from relative paths. Put the three
+checkouts in this layout:
+
+```text
+<workspace>/
+├── f1r3node-rust-f1r3lang/                 node
+└── mettail-module-dev/
+    ├── mettail-rust/                       MeTTaIL
+    └── rholang-rs-mettail/                 Rholang parser fork
+```
+
+The node's `Cargo.lock` is tracked. It also pins the dependencies of the
+MeTTaIL crates that the node builds. The MeTTaIL repository does not track its
+own `Cargo.lock`, so a MeTTaIL-only build resolves its dependencies when it
+starts.
+
+## Build the node
+
+Run these commands in `f1r3node-rust-f1r3lang`:
+
+```sh
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+cargo +nightly-2026-09-03 build --locked -p node --features mettail-frontend
+```
+
+The three `CARGO_` settings are optional. They make the build smaller and let
+it share its output with the test commands below.
+
+## Run a standalone node
+
+The node requires the host policy at startup. These values are a local-test
+policy, not production values:
+
+```sh
+export F1R3LANG_EVAL_PHLO=100000000
+export F1R3LANG_MAX_SOURCE_BYTES=1048576
+export F1R3LANG_MAX_IMPORT_ENTRIES=1024
+export F1R3LANG_MAX_IMPORT_NODES=1000000
+export F1R3LANG_MAX_IMPORT_BYTES=16777216
+```
+
+Start the node with its own data folder and ports:
+
+```sh
+target/debug/node run --standalone --no-upnp --host 127.0.0.1 \
+  --allow-private-addresses --data-dir <data-folder> \
+  -p 42400 --discovery-port 42404 -e 42401 -i 42402 \
+  --api-port-http 42403 -a 42405
+```
+
+A node with the host `127.0.0.1` refuses to start without
+`--allow-private-addresses`.
+
+## Evaluate a program
+
+Send a Rholang file to the node:
+
+```sh
+target/debug/node --grpc-host=127.0.0.1 --grpc-port=42402 \
+  --grpc-max-recv-message-size=33554432 eval --timeout 10m --language rho <file.rho>
+```
+
+The examples are in `../mettail-module-dev/mettail-rust/rholang-runtime/tests/fixtures/`:
+
+| File | Content |
+| --- | --- |
+| `regex_gslt.rho` | The Regex language as an inline MeTTaIL module |
+| `regex_gslt_with_actions.rho` | The Regex language with semantic actions |
+| `regex_extension.rho` | A Regex extension module |
+| `regex_gslt_application.rho` | The complete Regex application, with lookahead and the Registry |
+| `rewrite_graph_slice.rho` | Named rewrite graphs and the graph step |
+| `scope_bridge_slice.rho` | Rewrite rules under binders |
+
+At the snapshot, a standalone node with the policy above evaluated each example
+without an error: the client exited with 0, and the client output and the node
+log contained no error.
+
+| File | Time |
+| --- | --- |
+| `regex_gslt.rho` | 8 s |
+| `regex_gslt_with_actions.rho` | 9 s |
+| `regex_extension.rho` | 1 s |
+| `rewrite_graph_slice.rho` | 2 s |
+| `scope_bridge_slice.rho` | 4 s |
+| `regex_gslt_application.rho` | 128 s |
+
+The application publishes its labelled results, for example `regex.match` and
+`regex.replace-first`. After a restart on the same data folder,
+`rewrite_graph_slice.rho` evaluated again without an error. The `eval` output
+shows the storage contents, so it grows while the node keeps its state.
+
+## Features that work
+
+- **Inline languages.** A Rholang program declares a MeTTaIL language and
+  installs it with `rho:mettail:install`. Module text and Registry modules also
+  install.
+- **Foreign-language terms (FLTs).** Terms of an installed language occur in
+  Rholang. The semantic endpoints `rho:mettail:flt:reduce`, `observe`, `step`,
+  `construct`, `pattern`, `project` and `display` operate on them.
+- **Lookahead.** Bounded traces with every trace, PathMap replies with success
+  and failure names, and continuation of a returned state. FLTs in PathMap keys,
+  values and zipper cursors are admitted by occurrence class. Several FLTs can
+  run in one subject, each under its own language handle, with version 4 grants.
+  A latent FLT activates when its body runs.
+- **Rewrite syntax (a subset).** Named rewrite graphs select the rules of family
+  premises. Typed equations and graph sorts work through the DDL, module text and
+  the macros. The graph step endpoint returns each step of a graph. Rewrite rules
+  can open and close single-binder scopes.
+- **Registry.** Node startup pins exact Registry modules
+  (`F1R3LANG_REGISTRY_PINS`), and programs install them by URI, including modules
+  with projection exports.
+- **Projections.** Scalar (V1) and compound (V2) host profiles project between
+  installed languages and Rholang values.
+
+The details are in these documents:
+
+- `docs/node/f1r3lang-evaluation.md` (node composition, host policy, Registry pins)
+- `../mettail-module-dev/mettail-rust/docs/architecture/installed-flt-judgments.md` (FLT endpoints)
+- `../mettail-module-dev/mettail-rust/docs/design/plans/installed-gslt-lookahead-integration.md` (lookahead)
+- `../mettail-module-dev/mettail-rust/docs/design/exploring/lookahead-traces-as-a-pathmap.md` (lookahead replies)
+- `../mettail-module-dev/mettail-rust/grammar-core/docs/rewrite-families.md` (rewrite syntax)
+- `../mettail-module-dev/mettail-rust/grammar-core/docs/scope-bridge.md` (rules under binders)
+- `../mettail-module-dev/mettail-rust/demos/mettail-registry-modules/RUN-SHEET.md` (Registry modules)
+
+## Known limits
+
+These items do not work at this snapshot. The campaign plans most of them.
+
+- **Rewrite syntax.** Derivation values, evidence equations, constructors with
+  rewrite-typed fields (such as `MakeXForm`) and multi-argument application in
+  installed rules are not implemented. Scopes with several binders, guest
+  selectors under an opened scope and the judgment route refuse. Theory
+  validation refuses a left side that uses its own binder inside `(eval q x)`.
+- **Theory sorts.** A theory gets theory sorts from a projection, an `oslf`
+  section or a named rewrite block. A theory with only plain equations and
+  rewrites has none, so lookahead cannot select its categories.
+- **Lookahead.** Typed holes, running fills and the hole syntax are not
+  implemented. The node cannot read back a reply that holds a delivered trace
+  set or a zipper over one (a decode error of the base storage code). The
+  host-only explorer does not yet check a root that a trampoline builds into a
+  datum without a grant. Continuation of multi-slot states that hold such
+  constructed data is not tested yet.
+- **Registry.** A module that imports a Registry module with projection
+  exports refuses.
+- **Host profiles.** Complete host profiles (version 3) and withheld subterms
+  are not implemented.
+- **Node.** The F1R3Lang node is a standalone evaluator. Signed deploys, replay
+  and peer source refuse.
+- **Known test failure.** In MeTTaIL,
+  `host_profile::tests::compiled_compound_provider_binds_exact_typed_inverse_roster`
+  (crate `rholang-runtime`) fails. The test calls the version 1
+  `authorize_host_profile` on a compound version 2 handle, which refuses with
+  `WrongProfileVersion`.
+
+## Run the tests
+
+MeTTaIL, in `mettail-module-dev/mettail-rust` (`cargo nextest` is required):
+
+```sh
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+PKGS="-p mettail-grammar-core -p prattail -p mettail-elab -p rholang-codegen -p rholang-runtime -p macros -p ast"
+KEY="--no-default-features --features rholang-runtime/rholang-runtime"
+cargo nextest run --profile ci --no-fail-fast $PKGS $KEY --lib
+cargo nextest run --profile ci --no-fail-fast $PKGS $KEY \
+  --test cross_category_prefix_frame --test owned_engine_parity \
+  --test collection_category_observations --test authored_declaration_observations \
+  --test inline_ddl_demo --test rewrite_graph_slice --test scope_bridge_slice
+cargo nextest run --profile ci --no-fail-fast -p dovetail-runtime --lib \
+  --test rewrite_families --test positional_native_view --test lookahead_kernel_diff
+```
+
+The node's public-route tests, in `f1r3node-rust-f1r3lang`:
+
+```sh
+cargo +nightly-2026-09-03 test --locked -p node --no-default-features --features mettail-frontend \
+  --lib rust::api::repl_grpc_service::prepared_route_tests -- --test-threads=1
+```
+
+Results at this snapshot: the MeTTaIL library census passed 7256 of 7257 tests
+(the known failure above), the integration targets 106 of 106 and
+`dovetail-runtime` 248 of 248. The node's public-route tests passed 34 of 34.
