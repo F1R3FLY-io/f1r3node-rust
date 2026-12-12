@@ -13,6 +13,7 @@ separate identifier migration:
 |---|---|---|
 | 60h stability soak | `weekend` | `weekend-60h` |
 | Dev integration soak | `daily` | — |
+| Cost accounting release gate soak | `ca-release` | `weekend-60h` |
 
 Design history and decisions:
 [work log](work-logs/task-EPIC-010-2026-07-15T20-57Z.md), story US-004 in
@@ -143,15 +144,16 @@ in the system-integration repository.
 ## Where to look
 
 - **Trend dashboard** (charts, per-provider split, run links):
-  [60h stability](https://f1r3fly-io.github.io/f1r3node-rust/?series=weekend) and
-  [Dev integration](https://f1r3fly-io.github.io/f1r3node-rust/?series=daily) — each tab
-  shows its own verdict, and every chart title and image is directly linkable.
+  [60h stability](https://f1r3fly-io.github.io/f1r3node-rust/?series=weekend),
+  [Dev integration](https://f1r3fly-io.github.io/f1r3node-rust/?series=daily) and
+  [Cost accounting](https://f1r3fly-io.github.io/f1r3node-rust/?series=ca-release).
+  Each tab shows its own verdict, and every chart title and image is directly linkable.
 - **Weekly email alert**: plain-text summary with the verdict and dashboard
   links, sent via OCI Notifications when the soak concludes.
 - **Per-run detail**: the `merge-recovery-soak-*` artifact on the workflow run
   (iteration metrics, benchmark segments, logs, `report/` with
   `weekly-summary.json`, `verdict.json`, `badge.json`, `perf-report.md`).
-- **README badges**: four shields.io *endpoint* badges, all generated from the
+- **README badges**: five shields.io *endpoint* badges, all generated from the
   same `verdict.json` / `weekly-summary.json` the dashboard renders, so a badge
   cannot disagree with the page behind it:
 
@@ -159,6 +161,7 @@ in the system-integration repository.
   |---|---|---|
   | `soak · master` | `data/badge-soak.json` | `badge.json` |
   | `soak · dev` | `data/badge-soak-daily.json` | `badge.json` |
+  | `soak · ca-release` | `data/badge-soak-ca-release.json` | `badge.json` |
   | `stability` | `data/badge-stability.json` | `badge-stability.json` |
   | `perf` | `data/badge-perf.json` | `badge-perf.json` |
 
@@ -175,9 +178,9 @@ in the system-integration repository.
   repository home page and in pull requests; the badge row is reserved for the
   soak signal, which has no other surface.
 
-Both series publish to Pages, into separate files — `history.json` and
-`history-daily.json`, each with its own `latest-summary`, `latest-verdict`,
-`latest-report` and `badge-soak`. They are kept apart so the week-over-week
+Each series publishes to Pages, into separate files — `history.json`,
+`history-daily.json` and `history-ca-release.json`, each with its own
+`latest-summary`, `latest-verdict`, `latest-report` and `badge-soak`. They are kept apart so the week-over-week
 regression gate never compares a variable-length dev integration run against
 the fixed 60h stability baseline. A Pages deploy replaces the whole site, so whichever soak
 publishes carries the other series forward untouched; a transient fetch failure
@@ -214,7 +217,7 @@ no-data suppression: its stable eighth slot remains visible with an awaiting-dat
 message until the harness emits its first sample, preventing a missing upstream
 contract from masquerading as a seven-chart layout.
 
-Dashboard deep links use `?series=weekend` or `?series=daily`; chart permalinks
+Dashboard deep links use `?series=weekend`, `?series=daily` or `?series=ca-release`; chart permalinks
 add a stable fragment such as `#chart-weekend-lfb-spread`. The README badges use
 those series links, and clicking a chart image opens the corresponding SVG at
 full resolution.
@@ -242,7 +245,7 @@ a node with none anywhere — pre-emission history, or a provider without the
 per-core hook — keeps a single `"all"` fallback row, so the same chart simply
 grows taller as real core data appears.
 
-The two publishers whose output can change history re-render both series; the
+The two publishers whose output can change history re-render every series; the
 checkpoint publisher only carries the SVGs forward, since a checkpoint never
 appends to history. Rendering is `continue-on-error` in the same spirit as the
 badges: a chart bug must never block the publish that makes history durable —
@@ -279,11 +282,28 @@ numbers are the week-over-week baseline, and those are only comparable if every
 run covers an identical span. The dev integration runs trade that comparability
 for catching regressions sooner.
 
+## Cost accounting release series
+
+The release train for [cost accounting](Glossary.md#cost-accounting) has a `ca-release` gate soak.
+This soak is a [60h stability soak](Glossary.md#60h-stability-soak) of one `ca-release` commit.
+It publishes the `ca-release` series, which is the third dashboard tab.
+The [design](designs/ca-release-soak-dashboard-series.md) gives the decisions.
+
+- The run uses the `weekend` kind: a 60 hour window with benchmark segments.
+- The baseline is the newest completed `ca-release` run that is not a restarted run. A `master` run is not a baseline for this series.
+- The first run has no baseline, and its verdict uses the thresholds file only.
+- The verdict feeds the `Soak Gate (60h)` status. It does not change the `master` verdict that gates `release.yml`.
+- The series publishes checkpoints and the final result. The history has no length limit.
+- A `ca-item` gate soak publishes no series.
+
+The series is temporary.
+When the release train merges into `master`, the `ca-release` history becomes the 60h baseline and the third tab is removed.
+
 ## Mid-run checkpoints
 
 A soak publishes when it finishes, which for a 22h dev integration run means no
 visibility until the following afternoon, and for a 60h stability run means two
-and a half days of silence. Both series therefore publish **checkpoints** at **07:30 and 13:00
+and a half days of silence. Every series therefore publishes **checkpoints** at **07:30 and 13:00
 Pacific** for every such instant inside the run:
 
 | Run | Checkpoints | Segments |
