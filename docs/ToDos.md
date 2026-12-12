@@ -5338,6 +5338,7 @@ tasks:
       - "2026-12-10: review package casper-replay-pressure-20261210-01 at ba8fb77522. The check script exits 0, the 34 tests pass, and the sources do not change during the check. The four ledgers are pending against the new report."
       - "2026-12-11: jltatbeach accepted the binding in PR #1327 comment 7619265061 at f8d0faea03 and signed the acceptance payload in the cbc-acceptance namespace. The acceptance package casper-replay-pressure-acceptance-20261210-01 and the four discharged ledgers carry the new claim digest."
       - "2026-12-11: the review of PR #1327 found that the first payload copied an incorrect limit: no CI workflow runs the replay-pressure fixtures. jltatbeach signed a corrected payload. Package casper-replay-pressure-acceptance-20261210-02 supersedes -01, and the four ledgers point to it."
+      - "2026-12-11: the profile reads v7.linearizer.alin-holds after the rename in 3dd58ad32e. Review package casper-replay-pressure-20261211-01 at 3dd58ad32e: the check script exits 0, the 34 tests pass, and the sources do not change during the check. The four ledgers are pending against the new report. Remaining: a new maintainer acceptance of CLAIM-CASPER-SOAK-009."
     acceptance:
       - "The mode checks the revert, the cross-build observer, coverage, and the gain verdict of the design."
       - "The replay-pressure claim gets the new statements, and its CbC evidence is verified and accepted again."
