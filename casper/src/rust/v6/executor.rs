@@ -1367,11 +1367,11 @@ fn record_envelope(
 ) -> (std::time::Duration, std::time::Duration, u64) {
     use crate::rust::metrics_constants::{
         CASPER_METRICS_SOURCE, SEAL_ATTRIBUTION_SPANS_METRIC, SEAL_ATTRIBUTION_TIME_METRIC,
-        V6_ENVELOPE_TIME_METRIC,
+        V7_ENVELOPE_TIME_METRIC,
     };
     let phase = if meter.is_replay() { "replay" } else { "play" };
     let (attribution, spans) = meter.attribution();
-    metrics::histogram!(V6_ENVELOPE_TIME_METRIC, "source" => CASPER_METRICS_SOURCE, "phase" => phase)
+    metrics::histogram!(V7_ENVELOPE_TIME_METRIC, "source" => CASPER_METRICS_SOURCE, "phase" => phase)
         .record(elapsed.as_secs_f64());
     metrics::histogram!(SEAL_ATTRIBUTION_TIME_METRIC, "source" => CASPER_METRICS_SOURCE, "phase" => phase)
         .record(attribution.as_secs_f64());

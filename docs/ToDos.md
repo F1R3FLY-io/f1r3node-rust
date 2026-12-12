@@ -5233,6 +5233,7 @@ tasks:
     pr_base_branch: ca-canary
     pull_request: 1234
     notes:
+      - "2026-12-11: the maintainer renamed the two series to v7.linearizer.alin-holds and v7.linearizer.advance.time (Amendment 4 of the design). The acceptance lines below keep the names of that time."
       - "2026-12-10: PR #1234 merged into ca-canary as 98234aa61e."
       - "2026-12-09: review fixes in 2a3a3b86a0. The timer starts after the step holds the engine locks, immediately before Linearizer::advance. A step that fails after an emit logs the emitted blocks with partial=true and records no sample."
       - "2026-12-09: 0c5f41b958 adds V6Engine::catch_up. While its guard is held, emitting steps record no sample and log catch_up=true. The restore loop of PR #1307 (restore_approved) calls tick() and must hold this guard, or its catch-up steps enter the timer."
@@ -5317,6 +5318,9 @@ tasks:
       - "2026-12-10: the maintainer approved docs/designs/seal-interning-throughput-soak.md. Amendment 1 uses v6.envelope.time, because Protocol 7 replay does not record block.replay.phase.user-deploys.*."
       - "The timer adds four regions: dispatch, handle_result, eval_cost_signed_term, and seal::admits_comm. The accumulator is in MembraneMeter, so no new task-local grows spawned futures."
       - "reduce.rs is cbc=mandatory. The reduce.rs waiver covers this change: ba8fb77522 extended it to the seal-attribution spans, together with the PR #1322 seal-entry memo."
+      - "2026-12-11: the maintainer renamed the envelope series to v7.envelope.time (Amendment 2 of the design). The series measures Protocol 7 envelopes. Earlier notes and the reduce.rs waiver reason keep the old name."
+      - "2026-12-11: the same change renamed v7.void-blocks, v7.conservation.audit.failures, and v7.conservation.audit.runs from the v6 prefix."
+      - "2026-12-11: scripts/bench/extend-issue24-metrics.sh adds the envelope and seal-attribution series to the telemetry that each soak records. The harness adds the play and replay phases together."
     acceptance:
       - "Each play and replay envelope records v6.envelope.time, accounting.seal-attribution.time, and accounting.seal-attribution.spans with a phase label."
       - "A test plays and replays a block with a COMM and checks the samples."
@@ -5334,6 +5338,8 @@ tasks:
       - "2026-12-10: review package casper-replay-pressure-20261210-01 at ba8fb77522. The check script exits 0, the 34 tests pass, and the sources do not change during the check. The four ledgers are pending against the new report."
       - "2026-12-11: jltatbeach accepted the binding in PR #1327 comment 7619265061 at f8d0faea03 and signed the acceptance payload in the cbc-acceptance namespace. The acceptance package casper-replay-pressure-acceptance-20261210-01 and the four discharged ledgers carry the new claim digest."
       - "2026-12-11: the review of PR #1327 found that the first payload copied an incorrect limit: no CI workflow runs the replay-pressure fixtures. jltatbeach signed a corrected payload. Package casper-replay-pressure-acceptance-20261210-02 supersedes -01, and the four ledgers point to it."
+      - "2026-12-11: the profile reads v7.linearizer.alin-holds after the rename in 3dd58ad32e. Review package casper-replay-pressure-20261211-01 at 3dd58ad32e: the check script exits 0, the 34 tests pass, and the sources do not change during the check. The four ledgers are pending against the new report. Remaining: a new maintainer acceptance of CLAIM-CASPER-SOAK-009."
+      - "2026-12-12 (UTC): jltatbeach accepted the binding in PR #1351 comment 7644300892 at 7ac21f8c87 and signed the acceptance payload in the cbc-acceptance namespace. The acceptance package casper-replay-pressure-acceptance-20261211-01 records the signature. The four ledgers are discharged."
     acceptance:
       - "The mode checks the revert, the cross-build observer, coverage, and the gain verdict of the design."
       - "The replay-pressure claim gets the new statements, and its CbC evidence is verified and accepted again."
