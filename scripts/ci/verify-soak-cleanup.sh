@@ -85,6 +85,7 @@ jq -n --slurpfile sources "$TMP/before.json" --slurpfile checks "$TMP/checks" \
       checks:$checks,model:$model[0],regressions:$regressions[0],
       tlc_sha256:$jar,harness_binary_sha256:$harness,lock_closure_sha256:$closure,scope:"bounded-segment-cleanup",
       node_execution:false,maintainer_acceptance:"pending",live_soak:"pending"}' >"$output/report.json"
+rm -f "$output/model.json" "$output/regressions.json"
 if [ "$record" -eq 1 ]; then
     reference="${output#"$ROOT/"}/report.json"
     while IFS= read -r path; do
