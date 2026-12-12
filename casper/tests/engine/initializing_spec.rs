@@ -1543,6 +1543,226 @@ async fn a_pruned_answer_from_a_peer_that_is_not_the_bootstrap_is_ignored() {
     InitializingSpec::after_each(&fixture);
 }
 
+/// The record of `genesis`'s committee handed off to itself at `epoch`,
+/// signed by `signers` of the default validators.
+fn handoff_record(
+    genesis: &BlockMessage,
+    epoch: i64,
+    signers: usize,
+) -> models::rust::casper::protocol::casper_message::HandoffRecord {
+    use casper::rust::util::proto_util;
+    use casper::rust::validator_identity::ValidatorIdentity;
+    use models::rust::block_implicits::get_random_block_default;
+    use models::rust::casper::protocol::casper_message::{HandoffRecord, Statement};
+
+    let committee = genesis.body.state.bonds.clone();
+    let handoff = Statement::CommitteeHandoff {
+        epoch,
+        committee_root: Bytes::copy_from_slice(&proto_util::bonds_root(&committee)),
+    };
+    let (commitments, handoff_proofs) = crate::util::genesis_builder::DEFAULT_VALIDATOR_KEY_PAIRS
+        .iter()
+        .take(signers)
+        .map(|(secret, _)| {
+            let mut block = get_random_block_default();
+            block.header.chain_id = genesis.block_hash.clone();
+            block.body.statements = vec![handoff.clone()];
+            let block = ValidatorIdentity::new(secret).sign_block(&block);
+            (
+                proto_util::block_commitment(&block),
+                proto_util::statement_proof(&block.body.statements, &handoff)
+                    .expect("the block carries the handoff"),
+            )
+        })
+        .unzip();
+    HandoffRecord {
+        epoch,
+        committee,
+        commitments,
+        unheard: Vec::new(),
+        handoff_proofs,
+    }
+}
+
+/// A joiner given an anchor whose proof names handoff records up to
+/// `last_record_epoch` asks the sender for them; the sender answers each
+/// request with the next of `pages`, each after a stranger sends a forged
+/// page. Returns the ranges asked for and whether the joiner went on to
+/// restore the anchor.
+async fn join_with_record_pages(
+    fixture: &TestFixture,
+    last_record_epoch: i64,
+    pages: Vec<Vec<models::rust::casper::protocol::casper_message::HandoffRecord>>,
+) -> (Vec<(i64, i64)>, bool) {
+    use casper::rust::engine::engine::Engine;
+    use models::casper::HandoffRecordsRequestProto;
+    use models::rust::block_implicits::get_random_block;
+    use models::rust::casper::protocol::casper_message::{
+        ApprovedBlockCandidate, FinalizedFloor, HandoffRecordsResponse,
+    };
+
+    let genesis = pruned_genesis();
+    fixture
+        .rp_conf_ask
+        .chain_id
+        .set_once(genesis.block_hash.clone())
+        .expect("pin the genesis");
+    let floor_number = i64::from(fixture.casper_shard_conf.epoch_length) * 4;
+    let mut anchor = get_random_block(
+        Some(floor_number + 1),
+        None,
+        None,
+        Some(fixture.genesis.body.state.post_state_hash.clone()),
+        None,
+        None,
+        None,
+        Some(vec![Bytes::from(vec![0xcd; 32])]),
+        Some(vec![]),
+        Some(vec![]),
+        Some(vec![]),
+        Some(vec![]),
+        Some(fixture.casper_shard_conf.shard_name.clone()),
+        None,
+    );
+    anchor.header.chain_id = genesis.block_hash.clone();
+    anchor.body.state.bonds = genesis.body.state.bonds.clone();
+    anchor.body.state.floor = Some(FinalizedFloor {
+        floor_hash: Bytes::from(vec![0xcd; 32]),
+        floor_number,
+        frontier_hash: Bytes::from(vec![0xcd; 32]),
+        frontier_number: floor_number,
+    });
+    let anchor = fixture.validator_id.sign_block(&anchor);
+    let mut proof = super::setup::witnessed(&genesis, &anchor);
+    proof.last_record_epoch = last_record_epoch;
+    let approved_block = ApprovedBlock {
+        candidate: ApprovedBlockCandidate {
+            block: anchor,
+            required_sigs: 0,
+        },
+        sigs: vec![],
+        anchor_proof: Some(proof),
+    };
+
+    let mut kvm =
+        rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager::new();
+    let dag_storage = BlockDagKeyValueStorage::new(&mut kvm)
+        .await
+        .expect("empty DAG storage");
+    let the_init = Arc::new(|| {
+        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+    });
+    let engine = create_initializing_engine_with_dag(
+        fixture,
+        the_init,
+        Arc::new(EngineCell::init()),
+        dag_storage,
+    )
+    .await
+    .expect("Failed to create Initializing engine");
+    let joining = tokio::spawn({
+        let (engine, sender) = (engine.clone(), fixture.local.clone());
+        async move {
+            engine
+                .handle(sender, CasperMessage::ApprovedBlock(approved_block))
+                .await
+        }
+    });
+    let sent = |type_id: &str| -> Vec<Bytes> {
+        fixture
+            .transport_layer
+            .get_all_requests()
+            .iter()
+            .filter_map(|request| match &request.msg.message {
+                Some(ProtocolMessage::Packet(packet)) if packet.type_id == type_id => {
+                    Some(packet.content.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    let mut asked = Vec::new();
+    for page in pages {
+        let request = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                if let Some(content) = sent("HandoffRecordsRequest").get(asked.len()) {
+                    return HandoffRecordsRequestProto::decode(content.as_ref())
+                        .expect("HandoffRecordsRequest");
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the joiner asks for the next page");
+        asked.push((request.after_epoch, request.up_to_epoch));
+        engine
+            .handle(
+                stranger(),
+                CasperMessage::HandoffRecordsResponse(HandoffRecordsResponse {
+                    records: vec![handoff_record(&genesis, request.after_epoch + 1, 1)],
+                }),
+            )
+            .await
+            .expect("stranger's page handling");
+        engine
+            .handle(
+                fixture.local.clone(),
+                CasperMessage::HandoffRecordsResponse(HandoffRecordsResponse { records: page }),
+            )
+            .await
+            .expect("page handling");
+    }
+    let restored = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while sent("BlockRequest").is_empty() && !joining.is_finished() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .is_ok()
+        && !sent("BlockRequest").is_empty();
+    joining.abort();
+    (asked, restored)
+}
+
+/// A joiner follows the handoff records its anchor's proof names a page at a
+/// time, asking again after each page until it reaches the named epoch, and
+/// then restores the anchor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_joiner_follows_its_anchors_handoff_records_page_by_page() {
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    let genesis = pruned_genesis();
+    let (asked, restored) = join_with_record_pages(&fixture, 3, vec![
+        vec![handoff_record(&genesis, 2, 4)],
+        vec![handoff_record(&genesis, 3, 4)],
+    ])
+    .await;
+    assert_eq!(asked, vec![(0, 3), (2, 3)]);
+    assert!(
+        restored,
+        "the anchor is restored once its records are followed"
+    );
+    InitializingSpec::after_each(&fixture);
+}
+
+/// A page whose record is signed by too little of the committee before it
+/// proves nothing, and the joiner does not restore the anchor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_joiner_refuses_an_anchor_whose_handoff_records_do_not_verify() {
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    let genesis = pruned_genesis();
+    let (asked, restored) =
+        join_with_record_pages(&fixture, 2, vec![vec![handoff_record(&genesis, 2, 1)]]).await;
+    assert_eq!(asked, vec![(0, 2)]);
+    assert!(
+        !restored,
+        "an anchor whose record does not verify is refused"
+    );
+    InitializingSpec::after_each(&fixture);
+}
+
 #[tokio::test]
 async fn init_keeps_requesting_while_the_bootstrap_cannot_be_reached() {
     let fixture = TestFixture::new().await;

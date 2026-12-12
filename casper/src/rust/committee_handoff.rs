@@ -4,7 +4,7 @@
 //! until its handoff is recorded, and records are made oldest first, so a
 //! handoff can be recorded however far the floor has moved on.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
@@ -256,20 +256,95 @@ pub fn verify_record(
     )
 }
 
-/// The committee serving `epoch`, from genesis's and the handoff records,
-/// oldest first.
-fn committee_serving(genesis_bonds: &[Bond], records: &[HandoffRecord], epoch: i64) -> Vec<Bond> {
-    records
-        .iter()
-        .take_while(|record| record.epoch <= epoch)
-        .last()
-        .map_or(genesis_bonds, |record| record.committee.as_slice())
-        .to_vec()
+/// The most handoff records one page carries.
+pub const RECORDS_PAGE: usize = 64;
+
+/// The recorded epochs of the next page above `after_epoch`, up to
+/// `up_to_epoch`, oldest first.
+pub fn records_page(recorded: &BTreeSet<i64>, after_epoch: i64, up_to_epoch: i64) -> Vec<i64> {
+    if up_to_epoch <= after_epoch {
+        return Vec::new();
+    }
+    recorded
+        .range(after_epoch + 1..=up_to_epoch)
+        .take(RECORDS_PAGE)
+        .copied()
+        .collect()
+}
+
+/// The latest handoff record PoS holds in `state` at or below `epoch`.
+pub async fn latest_record_at(
+    runtime_manager: &RuntimeManager,
+    state: &BlockHash,
+    epoch: i64,
+) -> Result<Option<HandoffRecord>, CasperError> {
+    let recorded = runtime_manager.recorded_epochs(state).await?;
+    let Some(latest) = recorded.range(..=epoch).next_back().copied() else {
+        return Ok(None);
+    };
+    runtime_manager
+        .handoff_records(state, &[latest])
+        .await?
+        .remove(&latest)
+        .map(Some)
+        .ok_or_else(|| {
+            CasperError::RuntimeError(format!(
+                "PoS lists epoch {latest} as recorded but holds no record of it"
+            ))
+        })
+}
+
+/// The committee a joiner derives from its pinned genesis, following the
+/// handoff records one at a time, oldest first.
+pub struct CommitteeChain {
+    genesis: Genesis,
+    epoch: i64,
+    committee: Vec<Bond>,
+}
+
+impl CommitteeChain {
+    /// Starts at the genesis `proof` commits, which must be the one whose
+    /// hash this node pins.
+    pub fn from_genesis(proof: &AnchorProof, genesis_hash: &BlockHash) -> Result<Self, String> {
+        if proto_util::commitment_hash(&proof.genesis) != *genesis_hash {
+            return Err("its genesis commitment is not of this node's genesis".to_string());
+        }
+        if proof.genesis.bonds_root != proto_util::bonds_root(&proof.genesis_bonds) {
+            return Err("its genesis bonds are not the ones genesis commits".to_string());
+        }
+        Ok(Self {
+            genesis: Genesis {
+                hash: genesis_hash.clone(),
+                bonds: proof.genesis_bonds.clone(),
+            },
+            epoch: 0,
+            committee: proof.genesis_bonds.clone(),
+        })
+    }
+
+    /// The epoch of the last record followed, 0 at genesis.
+    pub fn epoch(&self) -> i64 { self.epoch }
+
+    /// Follows `record`, which must be of a later epoch than the last one and
+    /// signed by a quorum of the committee derived so far.
+    pub fn follow(&mut self, record: &HandoffRecord, threshold: FtThreshold) -> Result<(), String> {
+        if record.epoch <= self.epoch {
+            return Err(format!(
+                "the handoff record of epoch {} does not follow epoch {}",
+                record.epoch, self.epoch
+            ));
+        }
+        verify_record(record, &self.committee, &self.genesis, threshold)
+            .map_err(|reason| format!("the handoff record of epoch {}: {reason}", record.epoch))?;
+        self.epoch = record.epoch;
+        self.committee = record.committee.clone();
+        Ok(())
+    }
 }
 
 /// The epoch whose committee weighs `anchor`: that of its finalized floor,
 /// whose committee its bonds are.
-fn anchor_epoch(anchor: &BlockMessage, epoch_length: i32) -> Result<i64, String> {
+pub fn anchor_epoch(anchor: &BlockMessage, epoch_length: i32) -> Result<i64, String> {
     let floor = anchor
         .body
         .state
@@ -280,26 +355,25 @@ fn anchor_epoch(anchor: &BlockMessage, epoch_length: i32) -> Result<i64, String>
 }
 
 /// The proof a joiner checks with [`verify_anchor`] that `anchor`, this
-/// node's last finalized block, is on its chain: `records` are those PoS
-/// holds in the anchor's state, and each witness is the block of a member of
-/// the anchor's committee nearest the anchor by parents, the anchor itself
-/// included. An honest validator signs only blocks it found valid, its own
-/// included. One walk up the anchor's descendants finds every witness.
-/// `None` when the witnesses this node holds are no quorum.
+/// node's last finalized block, is on its chain. `last_record` is the latest
+/// handoff record PoS holds in the anchor's state at or below its floor
+/// epoch, whose committee weighs the anchor, genesis's when there is none.
+/// Each witness is the block of a member of that committee nearest the anchor
+/// by parents, the anchor itself included. An honest validator signs only
+/// blocks it found valid, its own included. One walk up the anchor's
+/// descendants finds every witness. `None` when the witnesses this node holds
+/// are no quorum.
 pub fn anchor_proof(
     anchor: &BlockMessage,
     genesis: &BlockMessage,
-    records: Vec<HandoffRecord>,
+    last_record: Option<&HandoffRecord>,
     dag: &KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
-    epoch_length: i32,
     threshold: FtThreshold,
 ) -> Result<Option<AnchorProof>, CasperError> {
-    let committee = committee_serving(
-        &genesis.body.state.bonds,
-        &records,
-        anchor_epoch(anchor, epoch_length).map_err(CasperError::RuntimeError)?,
-    );
+    let committee = last_record
+        .map_or(&genesis.body.state.bonds, |record| &record.committee)
+        .clone();
     let members: HashSet<&Bytes> = committee.iter().map(|bond| &bond.validator).collect();
     let mut nearest: BTreeMap<Bytes, BlockHash> = BTreeMap::new();
     if members.contains(&anchor.sender) {
@@ -354,12 +428,12 @@ pub fn anchor_proof(
     Ok(Some(AnchorProof {
         genesis: proto_util::block_commitment(genesis),
         genesis_bonds: genesis.body.state.bonds.clone(),
-        records,
         witnesses: paths
             .iter()
             .map(|path| path.iter().map(proto_util::block_commitment).collect())
             .collect(),
         unheard,
+        last_record_epoch: last_record.map_or(0, |record| record.epoch),
     }))
 }
 
@@ -406,46 +480,28 @@ pub fn parent_path(
     Ok(None)
 }
 
-/// Whether `proof` shows that `anchor` is on the chain whose genesis is
-/// `genesis_hash`: it rebuilds genesis and its committee, follows every
-/// handoff record from it, finds the anchor's bonds in the committee its
-/// floor's epoch derives, and finds a quorum of that committee that signed
-/// the anchor or blocks building on it.
+/// Whether `proof` shows that `anchor` is on `chain`'s genesis's chain: the
+/// handoff record the proof names is at or below the anchor's floor epoch;
+/// the anchor's bonds are in the committee `chain` has derived; and a quorum
+/// of it signed the anchor or blocks building on it.
 ///
 /// The bonds are checked against the derived committee, never used for the
 /// weighing: they are the anchor's own claim, and a forged anchor could name
-/// only the validators its forger controls.
+/// only the validators its forger controls. A peer that names an earlier
+/// epoch, or holds records back, leaves an older committee, which either does
+/// not hold the anchor's bonds or soundly proves it.
 pub fn verify_anchor(
     anchor: &BlockMessage,
     proof: &AnchorProof,
-    genesis_hash: &BlockHash,
+    chain: &CommitteeChain,
     epoch_length: i32,
     threshold: FtThreshold,
 ) -> Result<(), String> {
-    if proto_util::commitment_hash(&proof.genesis) != *genesis_hash {
-        return Err("its genesis commitment is not of this node's genesis".to_string());
+    if proof.last_record_epoch > anchor_epoch(anchor, epoch_length)? {
+        return Err("it names a handoff record after the anchor's floor epoch".to_string());
     }
-    if proof.genesis.bonds_root != proto_util::bonds_root(&proof.genesis_bonds) {
-        return Err("its genesis bonds are not the ones genesis commits".to_string());
-    }
-    let genesis = Genesis {
-        hash: genesis_hash.clone(),
-        bonds: proof.genesis_bonds.clone(),
-    };
-    let floor_epoch = anchor_epoch(anchor, epoch_length)?;
-
-    let mut committee = genesis.bonds.clone();
-    let mut last_epoch = 0;
-    for record in &proof.records {
-        if record.epoch <= last_epoch {
-            return Err("its handoff records are not in epoch order".to_string());
-        }
-        verify_record(record, &committee, &genesis, threshold)
-            .map_err(|reason| format!("the handoff record of epoch {}: {reason}", record.epoch))?;
-        committee = record.committee.clone();
-        last_epoch = record.epoch;
-    }
-    let anchor_committee = committee_serving(&genesis.bonds, &proof.records, floor_epoch);
+    let genesis = &chain.genesis;
+    let anchor_committee = &chain.committee;
     let derived: BTreeMap<&[u8], &Bond> = anchor_committee
         .iter()
         .map(|bond| (bond.validator.as_ref(), bond))
@@ -486,8 +542,8 @@ pub fn verify_anchor(
     heard_quorum(
         &signed,
         &proof.unheard,
-        &anchor_committee,
-        &genesis,
+        anchor_committee,
+        genesis,
         threshold,
     )
     .map_err(|reason| format!("its witnesses: {reason}"))
@@ -825,18 +881,14 @@ mod tests {
         let proof = AnchorProof {
             genesis: proto_util::block_commitment(&genesis),
             genesis_bonds: genesis.body.state.bonds.clone(),
-            records: Vec::new(),
             witnesses: Vec::new(),
             unheard: Vec::new(),
+            last_record_epoch: 0,
         };
         let check = |proof: &AnchorProof, genesis_hash: &BlockHash| {
-            verify_anchor(
-                &anchor,
-                proof,
-                genesis_hash,
-                4,
-                FtThreshold::from_ppm(100_000),
-            )
+            CommitteeChain::from_genesis(proof, genesis_hash).and_then(|chain| {
+                verify_anchor(&anchor, proof, &chain, 4, FtThreshold::from_ppm(100_000))
+            })
         };
 
         assert_eq!(
@@ -853,6 +905,24 @@ mod tests {
             check(&proof, &genesis.block_hash)
                 .is_err_and(|reason| reason.starts_with("its witnesses")),
             "past genesis, the witnesses decide"
+        );
+    }
+
+    #[test]
+    fn a_page_holds_the_recorded_epochs_in_range_oldest_first_and_at_most_a_page() {
+        let recorded: BTreeSet<i64> = (1..=200).map(|epoch| epoch * 2).collect();
+
+        assert_eq!(records_page(&recorded, 0, 7), vec![2, 4, 6]);
+        assert_eq!(records_page(&recorded, 4, 8), vec![6, 8]);
+        assert_eq!(records_page(&recorded, 400, 500), Vec::<i64>::new());
+        assert_eq!(records_page(&recorded, 8, 8), Vec::<i64>::new());
+        let page = records_page(&recorded, 0, 400);
+        assert_eq!(page.len(), RECORDS_PAGE);
+        assert_eq!(page.first(), Some(&2));
+        assert_eq!(
+            records_page(&recorded, *page.last().expect("a full page"), 400).first(),
+            Some(&(2 * RECORDS_PAGE as i64 + 2)),
+            "the next page starts after the last one"
         );
     }
 

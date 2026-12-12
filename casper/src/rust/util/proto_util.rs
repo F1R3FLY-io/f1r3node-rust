@@ -759,7 +759,7 @@ fn applied_from_scope_root(block: &BlockMessage) -> [u8; 32] {
 /// Merkle root over the bonds, sorted by validator. Each leaf is
 /// `Blake2b256(LEAF_BOND || BondProto encoding)`, whose stake is 32 bytes.
 /// A committee handoff names its committee by this root.
-pub(crate) fn bonds_root(bonds: &[Bond]) -> [u8; 32] {
+pub fn bonds_root(bonds: &[Bond]) -> [u8; 32] {
     let mut sorted: Vec<&Bond> = bonds.iter().collect();
     sorted.sort_by(|a, b| a.validator.as_ref().cmp(b.validator.as_ref()));
     let leaves: Vec<[u8; 32]> = sorted
@@ -1023,7 +1023,7 @@ pub(crate) fn statements_root(statements: &[Statement]) -> [u8; 32] {
 
 /// The proof that `statement` is among `statements` under their root; `None`
 /// when it is not among them.
-pub(crate) fn statement_proof(
+pub fn statement_proof(
     statements: &[Statement],
     statement: &Statement,
 ) -> Option<crypto::rust::hash::merkle::MerkleProof> {

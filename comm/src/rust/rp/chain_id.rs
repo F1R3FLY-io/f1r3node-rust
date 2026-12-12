@@ -165,6 +165,7 @@ mod tests {
             HasSnapshotRequestProto::default().mk_packet(),
             GetWalPayloadRequestProto::default().mk_packet(),
             HasWalPayloadRequestProto::default().mk_packet(),
+            HandoffRecordsRequestProto::default().mk_packet(),
         ];
 
         assert!(chain.check("peer", b"", None).is_ok());
@@ -197,6 +198,7 @@ mod tests {
             HasSnapshotProto::default().mk_packet(),
             WalPayloadResponseProto::default().mk_packet(),
             HasWalPayloadProto::default().mk_packet(),
+            HandoffRecordsResponseProto::default().mk_packet(),
             models::routing::Packet {
                 type_id: "UnknownPacket".to_string(),
                 content: Bytes::new(),

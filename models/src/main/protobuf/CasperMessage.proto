@@ -507,12 +507,29 @@ message AnchorProofProto {
   // Rebuilds the genesis hash; its bonds root commits `genesisBonds`.
   BlockCommitmentProto genesis              = 1;
   repeated BondProto genesisBonds           = 2;
-  // Every handoff record up to the anchor, oldest first.
-  repeated HandoffRecordProto records       = 3;
+  reserved 3;
   repeated WitnessPathProto witnesses       = 4;
   // Members of the anchor's committee that no witness had heard from, one
   // proof per witness in the same order.
   repeated UnheardProto unheard             = 5;
+  // The epoch of the latest handoff record at or below the anchor's floor
+  // epoch, 0 when there is none; the joiner fetches the records up to it with
+  // HandoffRecordsRequestProto.
+  int64 lastRecordEpoch                     = 6;
+}
+
+// Asks for the handoff records of epochs above `afterEpoch`, up to `upToEpoch`.
+message HandoffRecordsRequestProto {
+  option (scalapb.message).extends = "CasperMessageProto";
+  int64 afterEpoch = 1;
+  int64 upToEpoch  = 2;
+}
+
+// Handoff records in ascending epoch order, a bounded page; empty when none
+// is left in the range asked for.
+message HandoffRecordsResponseProto {
+  option (scalapb.message).extends = "CasperMessageProto";
+  repeated HandoffRecordProto records = 1;
 }
 
 // A block its sender signed, then each block down a chain of parents to the

@@ -5,8 +5,9 @@ use comm::rust::rp::protocol_helper;
 use models::casper::{
     ApprovedBlockProto, ApprovedBlockRequestProto, BlockApprovalProto, BlockHashMessageProto,
     BlockMessageProto, BlockPrunedResponseProto, BlockRequestProto, ForkChoiceTipRequestProto,
-    GetSnapshotChunkRequestProto, GetWalPayloadRequestProto, HasBlockProto, HasBlockRequestProto,
-    HasSnapshotProto, HasSnapshotRequestProto, HasWalPayloadProto, HasWalPayloadRequestProto,
+    GetSnapshotChunkRequestProto, GetWalPayloadRequestProto, HandoffRecordsRequestProto,
+    HandoffRecordsResponseProto, HasBlockProto, HasBlockRequestProto, HasSnapshotProto,
+    HasSnapshotRequestProto, HasWalPayloadProto, HasWalPayloadRequestProto,
     NoApprovedBlockAvailableProto, SnapshotChunkResponseProto, StoreItemsMessageProto,
     StoreItemsMessageRequestProto, StoreItemsPrunedResponseProto, UnapprovedBlockProto,
     WalPayloadResponseProto,
@@ -85,6 +86,8 @@ pub enum CasperMessageProto {
     WalPayloadResponse(WalPayloadResponseProto),
     HasWalPayloadRequest(HasWalPayloadRequestProto),
     HasWalPayload(HasWalPayloadProto),
+    HandoffRecordsRequest(HandoffRecordsRequestProto),
+    HandoffRecordsResponse(HandoffRecordsResponseProto),
 }
 
 /// Extract a Packet from a Protocol message
@@ -128,6 +131,10 @@ pub fn to_casper_message_proto(packet: &Packet) -> PacketParseResult<CasperMessa
         "HasWalPayload" => {
             parse_packet::<HasWalPayloadProto>(packet).map(CasperMessageProto::HasWalPayload)
         }
+        "HandoffRecordsRequest" => parse_packet::<HandoffRecordsRequestProto>(packet)
+            .map(CasperMessageProto::HandoffRecordsRequest),
+        "HandoffRecordsResponse" => parse_packet::<HandoffRecordsResponseProto>(packet)
+            .map(CasperMessageProto::HandoffRecordsResponse),
         _ => PacketParseResult::IllegalPacket(format!("Unrecognized typeId: {}", packet.type_id)),
     }
 }
@@ -188,6 +195,12 @@ pub fn casper_message_from_proto(proto: CasperMessageProto) -> Result<CasperMess
             Ok(CasperMessage::from_has_wal_payload_request(proto))
         }
         CasperMessageProto::HasWalPayload(proto) => Ok(CasperMessage::from_has_wal_payload(proto)),
+        CasperMessageProto::HandoffRecordsRequest(proto) => {
+            Ok(CasperMessage::from_handoff_records_request(proto))
+        }
+        CasperMessageProto::HandoffRecordsResponse(proto) => {
+            CasperMessage::from_handoff_records_response(proto)
+        }
     }
 }
 

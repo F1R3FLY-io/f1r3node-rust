@@ -161,18 +161,24 @@ async fn a_silent_newcomer_does_not_block_the_next_handoff_record() {
 }
 
 /// What a validator serves a joiner with its last finalized block proves it,
-/// across a committee change after a finality stall: every anchor passes but
-/// one whose committee's handoff its state has not recorded yet, which a
-/// joiner refuses and asks again. The proof does not carry over to another
-/// block, and witnesses short of a quorum prove nothing.
+/// with the handoff records followed page by page, across a committee change
+/// after a finality stall: every anchor passes but one whose committee's
+/// handoff its state has not recorded yet, which a joiner refuses and asks
+/// again. The proof does not carry over to another block, witnesses short of
+/// a quorum prove nothing, and a joiner refuses an anchor when the records it
+/// followed stop short of the one the proof names, or the proof names one past
+/// the anchor's floor epoch.
 #[tokio::test]
 async fn a_joiner_checks_the_anchor_against_signatures_from_genesis_on() {
     use casper::rust::casper::MultiParentCasper;
-    use casper::rust::committee_handoff::{anchor_proof, verify_anchor};
+    use casper::rust::committee_handoff::{
+        anchor_epoch, anchor_proof, latest_record_at, verify_anchor, CommitteeChain,
+    };
     use casper::rust::safety::clique_oracle::FtThreshold;
     use casper::rust::util::proto_util::hash_block;
 
     let (mut nodes, _) = network_with_a_newcomer(1000).await;
+    let mut withheld_checked = false;
     let threshold = FtThreshold::from_ppm(
         nodes[0]
             .casper
@@ -216,31 +222,25 @@ async fn a_joiner_checks_the_anchor_against_signatures_from_genesis_on() {
         if anchor.header.parents_hash_list.is_empty() {
             continue;
         }
-        let records = nodes[0]
-            .runtime_manager
-            .handoff_records(&anchor.body.state.post_state_hash)
+        let state = &anchor.body.state.post_state_hash;
+        let floor_epoch = anchor_epoch(&anchor, EPOCH_LENGTH).expect("anchor epoch");
+        let last_record = latest_record_at(&nodes[0].runtime_manager, state, floor_epoch)
             .await
-            .expect("records")
-            .into_values()
-            .collect();
+            .expect("last record");
         let proof = anchor_proof(
             &anchor,
             &genesis,
-            records,
+            last_record.as_ref(),
             &dag,
             &nodes[0].block_store,
-            EPOCH_LENGTH,
             threshold,
         )
         .expect("anchor proof")
         .expect("a quorum signed the last finalized block or built on it");
-        match verify_anchor(
-            &anchor,
-            &proof,
-            &genesis.block_hash,
-            EPOCH_LENGTH,
-            threshold,
-        ) {
+        let chain = followed_page_by_page(&nodes[0], state, &proof, &genesis.block_hash, threshold)
+            .await
+            .expect("every served record verifies");
+        match verify_anchor(&anchor, &proof, &chain, EPOCH_LENGTH, threshold) {
             Ok(()) => proven.push(anchor.body.state.block_number),
             Err(reason) => {
                 assert!(
@@ -257,14 +257,7 @@ async fn a_joiner_checks_the_anchor_against_signatures_from_genesis_on() {
         forged.body.state.post_state_hash = vec![0xEE; 32].into();
         forged.block_hash = hash_block(&forged);
         assert!(
-            verify_anchor(
-                &forged,
-                &proof,
-                &genesis.block_hash,
-                EPOCH_LENGTH,
-                threshold
-            )
-            .is_err(),
+            verify_anchor(&forged, &proof, &chain, EPOCH_LENGTH, threshold).is_err(),
             "another block with the same proof is refused"
         );
         let lightest = Bytes::copy_from_slice(&DEFAULT_VALIDATOR_KEY_PAIRS[0].1.bytes);
@@ -274,17 +267,29 @@ async fn a_joiner_checks_the_anchor_against_signatures_from_genesis_on() {
             .retain(|path| path[0].sender == lightest);
         lightest_only.unheard.clear();
         assert!(
-            verify_anchor(
-                &anchor,
-                &lightest_only,
-                &genesis.block_hash,
-                EPOCH_LENGTH,
-                threshold
-            )
-            .is_err(),
+            verify_anchor(&anchor, &lightest_only, &chain, EPOCH_LENGTH, threshold).is_err(),
             "the validator with the least stake alone is no quorum"
         );
+        if proof.last_record_epoch > 0 {
+            let withheld =
+                CommitteeChain::from_genesis(&proof, &genesis.block_hash).expect("genesis");
+            assert!(
+                verify_anchor(&anchor, &proof, &withheld, EPOCH_LENGTH, threshold).is_err(),
+                "a chain short of the record the proof names is refused"
+            );
+            let mut overstated = proof.clone();
+            overstated.last_record_epoch = floor_epoch + 1;
+            assert!(
+                verify_anchor(&anchor, &overstated, &chain, EPOCH_LENGTH, threshold).is_err(),
+                "a record named past the anchor's floor epoch is refused"
+            );
+            withheld_checked = true;
+        }
     }
+    assert!(
+        withheld_checked,
+        "an anchor after the committee change names its record"
+    );
     refused.dedup();
     proven.dedup();
     assert!(
@@ -296,6 +301,60 @@ async fn a_joiner_checks_the_anchor_against_signatures_from_genesis_on() {
         proven.len() > 10,
         "anchors after the committee change are proven: {proven:?}"
     );
+}
+
+/// Every handoff record PoS holds in `state`, by epoch.
+async fn all_records(
+    node: &TestNode,
+    state: &Bytes,
+) -> std::collections::BTreeMap<i64, models::rust::casper::protocol::casper_message::HandoffRecord>
+{
+    let recorded: Vec<i64> = node
+        .runtime_manager
+        .recorded_epochs(state)
+        .await
+        .expect("recorded epochs")
+        .into_iter()
+        .collect();
+    node.runtime_manager
+        .handoff_records(state, &recorded)
+        .await
+        .expect("records")
+}
+
+/// The committee a joiner derives from `proof`'s genesis by following the
+/// handoff records `node` serves from `state`, a page at a time, up to the
+/// epoch the proof names.
+async fn followed_page_by_page(
+    node: &TestNode,
+    state: &Bytes,
+    proof: &models::rust::casper::protocol::casper_message::AnchorProof,
+    genesis_hash: &Bytes,
+    threshold: casper::rust::safety::clique_oracle::FtThreshold,
+) -> Result<casper::rust::committee_handoff::CommitteeChain, String> {
+    use casper::rust::committee_handoff::{records_page, CommitteeChain};
+
+    let mut chain = CommitteeChain::from_genesis(proof, genesis_hash)?;
+    let recorded = node
+        .runtime_manager
+        .recorded_epochs(state)
+        .await
+        .expect("recorded epochs");
+    loop {
+        let page = records_page(&recorded, chain.epoch(), proof.last_record_epoch);
+        if page.is_empty() {
+            return Ok(chain);
+        }
+        for record in node
+            .runtime_manager
+            .handoff_records(state, &page)
+            .await
+            .expect("records")
+            .values()
+        {
+            chain.follow(record, threshold)?;
+        }
+    }
 }
 
 /// The committee of the last epoch `records` name, derived from genesis by
@@ -391,11 +450,7 @@ async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
                 .expect("block store")
                 .expect("last finalized block");
             let state = &lfb.body.state.post_state_hash;
-            let records = nodes[0]
-                .runtime_manager
-                .handoff_records(state)
-                .await
-                .expect("records");
+            let records = all_records(&nodes[0], state).await;
             let in_force = nodes[0]
                 .runtime_manager
                 .committee(Committee::Current, state)
@@ -428,6 +483,108 @@ async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
             "after a {stall}-block stall one block records the handoff of epoch 2"
         );
     }
+}
+
+/// Two validators each record the handoff of epoch 2 in blocks that do not
+/// see each other, and a third block merges both. Every node accepts all
+/// three, and the merged state holds one record of epoch 2, the same on every
+/// read.
+#[tokio::test]
+async fn sibling_blocks_recording_one_handoff_merge_into_one_record() {
+    use casper::rust::rholang::runtime::RuntimeOps;
+
+    let (mut nodes, _) = network_with_a_newcomer(1000).await;
+    let mut siblings = None;
+    for round in 0..MAX_ROUNDS {
+        let proposer = round % GENESIS_VALIDATORS;
+        let block = nodes[proposer]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block creation");
+        if proto_util::handoff_record(&block).is_some_and(|record| record.epoch == 2) {
+            let other = (proposer + 1) % GENESIS_VALIDATORS;
+            let sibling = nodes[other]
+                .create_block_unsafe(&[])
+                .await
+                .expect("block creation");
+            siblings = Some((proposer, block, sibling));
+            break;
+        }
+        for node in nodes.iter_mut() {
+            if !node.contains(&block.block_hash) {
+                assert_eq!(
+                    verdict_of(node, block.clone()).await,
+                    Either::Right(ValidBlock::Valid)
+                );
+            }
+        }
+    }
+    let (proposer, first, second) = siblings.expect("a block records the handoff of epoch 2");
+    assert!(
+        proto_util::handoff_record(&second).is_some_and(|record| record.epoch == 2),
+        "the sibling, which has not seen the first, records the handoff too"
+    );
+    for block in [&first, &second] {
+        for node in nodes.iter_mut() {
+            if !node.contains(&block.block_hash) {
+                assert_eq!(
+                    verdict_of(node, block.clone()).await,
+                    Either::Right(ValidBlock::Valid)
+                );
+            }
+        }
+    }
+    let merger = (proposer + 2) % GENESIS_VALIDATORS;
+    let merging = nodes[merger]
+        .create_block_unsafe(&[])
+        .await
+        .expect("block creation");
+    assert!(
+        [&first, &second]
+            .iter()
+            .all(|block| merging.header.parents_hash_list.contains(&block.block_hash)),
+        "the third block builds on both"
+    );
+    for node in nodes.iter_mut() {
+        if !node.contains(&merging.block_hash) {
+            assert_eq!(
+                verdict_of(node, merging.clone()).await,
+                Either::Right(ValidBlock::Valid)
+            );
+        }
+    }
+
+    let state = &merging.body.state.post_state_hash;
+    let carried =
+        [&first, &second].map(|block| proto_util::handoff_record(block).expect("a record").clone());
+    let mut read = Vec::new();
+    for _ in 0..10 {
+        let runtime = nodes[0]
+            .runtime_manager
+            .spawn_runtime(state)
+            .await
+            .expect("runtime");
+        let mut reads = RuntimeOps::new(runtime);
+        let recorded: Vec<i64> = reads
+            .recorded_epochs(state)
+            .await
+            .expect("recorded epochs")
+            .into_iter()
+            .collect();
+        let records = reads
+            .handoff_records(state, &recorded)
+            .await
+            .expect("records");
+        assert_eq!(records.len(), 1, "one record: {:?}", records.keys());
+        let record = records.get(&2).expect("the record of epoch 2").clone();
+        assert!(
+            carried.contains(&record),
+            "a record one of the blocks carried"
+        );
+        read.push(record);
+    }
+    read.dedup();
+    assert_eq!(read.len(), 1, "every read finds the same record");
 }
 
 /// Three genesis validators; a fourth bonds in the first block. The
@@ -590,11 +747,7 @@ async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_i
         .expect("the record block carries a record")
         .clone();
     assert_eq!(record.epoch, 2);
-    let recorded = nodes[0]
-        .runtime_manager
-        .handoff_records(&record_block.body.state.post_state_hash)
-        .await
-        .expect("handoff records");
+    let recorded = all_records(&nodes[0], &record_block.body.state.post_state_hash).await;
     assert_eq!(recorded.get(&2), Some(&record), "PoS holds the record");
 
     assert!(tamper_checked, "no handoff was made in {MAX_ROUNDS} rounds");

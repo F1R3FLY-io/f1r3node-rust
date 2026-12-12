@@ -664,6 +664,9 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                 }
                 Ok(())
             }
+            CasperMessage::HandoffRecordsRequest(request) => {
+                self.handle_handoff_records_request(peer, request).await
+            }
             _ => Ok(()),
         }
     }
@@ -968,20 +971,20 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                 MissingBlockContext::new("anchor proof genesis"),
             )
         })?;
-        let records = self
-            .casper
-            .runtime_manager()
-            .handoff_records(&anchor.body.state.post_state_hash)
-            .await?
-            .into_values()
-            .collect();
+        let floor_epoch = crate::rust::committee_handoff::anchor_epoch(anchor, conf.epoch_length)
+            .map_err(CasperError::RuntimeError)?;
+        let last_record = crate::rust::committee_handoff::latest_record_at(
+            &self.casper.runtime_manager(),
+            &anchor.body.state.post_state_hash,
+            floor_epoch,
+        )
+        .await?;
         let proof = crate::rust::committee_handoff::anchor_proof(
             anchor,
             &genesis,
-            records,
+            last_record.as_ref(),
             dag,
             block_store,
-            conf.epoch_length,
             crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
                 conf.fault_tolerance_threshold_ppm,
             ),
@@ -994,6 +997,62 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             );
         }
         Ok(proof)
+    }
+
+    /// Answers with a page of the handoff records this node's last finalized
+    /// state holds in the range asked for; an empty page when none is left.
+    async fn handle_handoff_records_request(
+        &self,
+        peer: PeerNode,
+        request: casper_message::HandoffRecordsRequest,
+    ) -> Result<(), CasperError> {
+        if request.after_epoch < 0 || request.up_to_epoch <= request.after_epoch {
+            tracing::debug!(
+                "Ignoring a handoff records request from {} for epochs {} to {}",
+                peer,
+                request.after_epoch,
+                request.up_to_epoch
+            );
+            return Ok(());
+        }
+        let dag = self.casper.block_dag().await?;
+        let lfb_hash = dag.last_finalized_block();
+        let lfb = self.casper.block_store().get(&lfb_hash)?.ok_or_else(|| {
+            CasperError::BlockNotHeld(
+                lfb_hash.clone(),
+                MissingBlockContext::new("handoff records request"),
+            )
+        })?;
+        let state = &lfb.body.state.post_state_hash;
+        let runtime_manager = self.casper.runtime_manager();
+        let page = crate::rust::committee_handoff::records_page(
+            &runtime_manager.recorded_epochs(state).await?,
+            request.after_epoch,
+            request.up_to_epoch,
+        );
+        let records = if page.is_empty() {
+            Vec::new()
+        } else {
+            runtime_manager
+                .handoff_records(state, &page)
+                .await?
+                .into_values()
+                .collect()
+        };
+        tracing::info!(
+            "Sending {} handoff record(s) after epoch {} to {}",
+            records.len(),
+            request.after_epoch,
+            peer
+        );
+        self.transport
+            .stream_message_to_peer(
+                &self.conf,
+                &peer,
+                Arc::new(casper_message::HandoffRecordsResponse { records }.to_proto()),
+            )
+            .await?;
+        Ok(())
     }
 
     pub async fn handle_approved_block_request(

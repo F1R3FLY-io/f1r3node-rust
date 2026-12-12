@@ -49,6 +49,8 @@ pub enum CasperMessage {
     WalPayloadResponse(WalPayloadResponse),
     HasWalPayloadRequest(HasWalPayloadRequest),
     HasWalPayload(HasWalPayload),
+    HandoffRecordsRequest(HandoffRecordsRequest),
+    HandoffRecordsResponse(HandoffRecordsResponse),
 }
 
 impl CasperMessage {
@@ -170,6 +172,18 @@ impl CasperMessage {
 
     pub fn from_has_wal_payload(proto: HasWalPayloadProto) -> Self {
         CasperMessage::HasWalPayload(HasWalPayload::from_proto(proto))
+    }
+
+    pub fn from_handoff_records_request(proto: HandoffRecordsRequestProto) -> Self {
+        CasperMessage::HandoffRecordsRequest(HandoffRecordsRequest::from_proto(proto))
+    }
+
+    pub fn from_handoff_records_response(
+        proto: HandoffRecordsResponseProto,
+    ) -> Result<Self, String> {
+        Ok(CasperMessage::HandoffRecordsResponse(
+            HandoffRecordsResponse::from_proto(proto)?,
+        ))
     }
 }
 
@@ -738,19 +752,21 @@ impl ApprovedBlock {
 }
 
 /// Evidence that an approved block after genesis is on the chain whose
-/// genesis a joiner pins: the committees from genesis on, and blocks in which
-/// a quorum of the anchor's committee built on it.
+/// genesis a joiner pins: genesis, and blocks in which a quorum of the
+/// anchor's committee built on it. The handoff records that derive that
+/// committee are fetched apart, up to `last_record_epoch`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnchorProof {
     pub genesis: BlockCommitment,
     pub genesis_bonds: Vec<Bond>,
-    /// Every handoff record up to the anchor, oldest first.
-    pub records: Vec<HandoffRecord>,
     /// Each path starts at a block its sender signed and ends at the anchor
     /// itself or at one whose parents include it.
     pub witnesses: Vec<Vec<BlockCommitment>>,
     /// One proof per witness, in the same order.
     pub unheard: Vec<Unheard>,
+    /// The epoch of the latest handoff record at or below the anchor's floor
+    /// epoch; 0 when there is none.
+    pub last_record_epoch: i64,
 }
 
 impl AnchorProof {
@@ -772,11 +788,6 @@ impl AnchorProof {
                 .into_iter()
                 .map(Bond::from_proto)
                 .collect::<Result<Vec<_>, String>>()?,
-            records: proto
-                .records
-                .into_iter()
-                .map(HandoffRecord::from_proto)
-                .collect::<Result<Vec<_>, String>>()?,
             witnesses: proto
                 .witnesses
                 .into_iter()
@@ -787,6 +798,7 @@ impl AnchorProof {
                 .into_iter()
                 .map(Unheard::from_proto)
                 .collect::<Result<Vec<_>, String>>()?,
+            last_record_epoch: proto.last_record_epoch,
         })
     }
 
@@ -799,7 +811,6 @@ impl AnchorProof {
                 .cloned()
                 .map(Bond::to_proto)
                 .collect(),
-            records: self.records.iter().map(HandoffRecord::to_proto).collect(),
             witnesses: self
                 .witnesses
                 .iter()
@@ -808,6 +819,55 @@ impl AnchorProof {
                 })
                 .collect(),
             unheard: self.unheard.iter().map(Unheard::to_proto).collect(),
+            last_record_epoch: self.last_record_epoch,
+        }
+    }
+}
+
+/// Asks a peer for the handoff records of epochs above `after_epoch`, up to
+/// `up_to_epoch`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandoffRecordsRequest {
+    pub after_epoch: i64,
+    pub up_to_epoch: i64,
+}
+
+impl HandoffRecordsRequest {
+    pub fn from_proto(proto: HandoffRecordsRequestProto) -> Self {
+        Self {
+            after_epoch: proto.after_epoch,
+            up_to_epoch: proto.up_to_epoch,
+        }
+    }
+
+    pub fn to_proto(&self) -> HandoffRecordsRequestProto {
+        HandoffRecordsRequestProto {
+            after_epoch: self.after_epoch,
+            up_to_epoch: self.up_to_epoch,
+        }
+    }
+}
+
+/// A page of handoff records in ascending epoch order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandoffRecordsResponse {
+    pub records: Vec<HandoffRecord>,
+}
+
+impl HandoffRecordsResponse {
+    pub fn from_proto(proto: HandoffRecordsResponseProto) -> Result<Self, String> {
+        Ok(Self {
+            records: proto
+                .records
+                .into_iter()
+                .map(HandoffRecord::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+        })
+    }
+
+    pub fn to_proto(&self) -> HandoffRecordsResponseProto {
+        HandoffRecordsResponseProto {
+            records: self.records.iter().map(HandoffRecord::to_proto).collect(),
         }
     }
 }

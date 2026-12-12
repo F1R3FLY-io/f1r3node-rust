@@ -279,8 +279,7 @@ pub struct RuntimeManager {
     pub active_validators_cache: Arc<BoundedCache<StateHash, Vec<Validator>>>,
     pub bonds_cache: Arc<BoundedCache<StateHash, Vec<Bond>>>,
     pub quarantined_cache: Arc<BoundedCache<StateHash, Vec<Bond>>>,
-    pub handoff_records_cache:
-        Arc<BoundedCache<StateHash, std::collections::BTreeMap<i64, HandoffRecord>>>,
+    pub recorded_epochs_cache: Arc<BoundedCache<StateHash, std::collections::BTreeSet<i64>>>,
     /// Cache for merged parent post-state computation keyed by parent-set snapshot context.
     pub parents_post_state_cache:
         Arc<BoundedCache<ParentsPostStateCacheKey, ParentsPostStateCacheVal>>,
@@ -1214,18 +1213,27 @@ impl RuntimeManager {
         RuntimeOps::new(runtime).committee(which, hash).await
     }
 
-    pub async fn handoff_records(
+    pub async fn recorded_epochs(
         &self,
         hash: &StateHash,
-    ) -> Result<std::collections::BTreeMap<i64, HandoffRecord>, CasperError> {
-        if let Some(cached) = self.handoff_records_cache.get(hash) {
+    ) -> Result<std::collections::BTreeSet<i64>, CasperError> {
+        if let Some(cached) = self.recorded_epochs_cache.get(hash) {
             return Ok((*cached).clone());
         }
         let runtime = self.spawn_runtime(hash).await?;
-        let computed = RuntimeOps::new(runtime).handoff_records(hash).await?;
-        self.handoff_records_cache
+        let computed = RuntimeOps::new(runtime).recorded_epochs(hash).await?;
+        self.recorded_epochs_cache
             .insert(hash.clone(), Arc::new(computed.clone()));
         Ok(computed)
+    }
+
+    pub async fn handoff_records(
+        &self,
+        hash: &StateHash,
+        epochs: &[i64],
+    ) -> Result<std::collections::BTreeMap<i64, HandoffRecord>, CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
+        RuntimeOps::new(runtime).handoff_records(hash, epochs).await
     }
 
     pub async fn committees(
@@ -1740,7 +1748,7 @@ impl RuntimeManager {
             )),
             bonds_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             quarantined_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
-            handoff_records_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
+            recorded_epochs_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             parents_post_state_cache: Arc::new(BoundedCache::new(
                 Self::MAX_PARENTS_POST_STATE_CACHE_ENTRIES,
             )),

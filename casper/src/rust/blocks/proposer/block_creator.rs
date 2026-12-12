@@ -304,12 +304,16 @@ async fn owed_handoff(
         )?,
         None => None,
     };
+    // Recording an epoch drops every older committee, so the epoch is still
+    // unrecorded at the pre-state while an older committee is kept beside it.
     let record = match record {
         Some(record)
-            if runtime_manager
-                .handoff_records(pre_state)
+            if !runtime_manager
+                .committees(pre_state)
                 .await?
-                .contains_key(&record.epoch) =>
+                .keys()
+                .skip(1)
+                .any(|epoch| *epoch == record.epoch) =>
         {
             None
         }

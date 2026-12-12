@@ -567,9 +567,9 @@ pub fn witnessed(
     models::rust::casper::protocol::casper_message::AnchorProof {
         genesis: proto_util::block_commitment(genesis),
         genesis_bonds: genesis.body.state.bonds.clone(),
-        records: Vec::new(),
         witnesses,
         unheard: Vec::new(),
+        last_record_epoch: 0,
     }
 }
 

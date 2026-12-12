@@ -49,6 +49,9 @@ downloads anything, it checks the proof:
    committee.
 2. Each committee handoff record holds against the committee before it. A
    quorum of the previous committee signed blocks that name the new committee.
+   The proof names the epoch of the last record up to the anchor. The joiner
+   gets the records from the peer that sent the anchor, in pages of at most 64
+   records, oldest first, and checks each page before it asks for the next.
    The records go from genesis to the anchor, so the joiner knows the committee
    in force at the anchor.
 3. The bonds of the anchor are in that committee, with equal stakes.

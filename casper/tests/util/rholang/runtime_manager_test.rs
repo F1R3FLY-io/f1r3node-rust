@@ -4944,3 +4944,72 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
         "after the recompute the entry must be present under the block's declared key"
     );
 }
+
+/// A block can carry a handoff record its parents already made. PoS keeps the
+/// first record of an epoch and adds nothing for the second, so every read of
+/// the records finds the first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handoff_recorded_twice_keeps_the_first_record() {
+    use casper::rust::util::proto_util::block_commitment;
+    use casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
+    use models::rust::casper::protocol::casper_message::HandoffRecord;
+
+    with_runtime_manager(
+        |runtime_manager, genesis_context, genesis_block| async move {
+            let close = |record: HandoffRecord| {
+                SystemDeployEnum::Close(CloseBlockDeploy {
+                    initial_rand: Blake2b512Random::create_from_bytes(&[0]),
+                    handoff_record: Some(record),
+                })
+            };
+            let block_data = BlockData {
+                time_stamp: 1,
+                block_number: 1,
+                sender: genesis_context.validator_pks()[0].clone(),
+                seq_num: 1,
+            };
+            let first = HandoffRecord {
+                epoch: 0,
+                committee: genesis_block.body.state.bonds.clone(),
+                commitments: vec![block_commitment(&genesis_block)],
+                unheard: Vec::new(),
+                handoff_proofs: Vec::new(),
+            };
+            let second = HandoffRecord {
+                commitments: Vec::new(),
+                ..first.clone()
+            };
+            let mut state = genesis_block.body.state.post_state_hash.clone();
+            for record in [first.clone(), second] {
+                state = runtime_manager
+                    .compute_state(
+                        &state,
+                        Vec::new(),
+                        vec![close(record)],
+                        block_data.clone(),
+                        None,
+                    )
+                    .await
+                    .expect("close block")
+                    .0;
+            }
+
+            for _ in 0..20 {
+                let runtime = runtime_manager
+                    .spawn_runtime(&state)
+                    .await
+                    .expect("runtime");
+                let records = RuntimeOps::new(runtime)
+                    .handoff_records(&state, &[0])
+                    .await
+                    .expect("records");
+                assert_eq!(records.into_iter().collect::<Vec<_>>(), vec![(
+                    0,
+                    first.clone()
+                )]);
+            }
+        },
+    )
+    .await
+    .unwrap();
+}

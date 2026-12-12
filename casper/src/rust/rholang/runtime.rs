@@ -1,6 +1,6 @@
 // See casper/src/main/scala/coop/rchain/casper/rholang/RuntimeSyntax.scala
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::mem;
 use std::sync::OnceLock;
@@ -1554,31 +1554,92 @@ impl RuntimeOps {
             .collect()
     }
 
-    /// The committee handoff records PoS holds at `hash`, by epoch.
+    /// The epochs whose committee handoff PoS has recorded at `hash`.
+    pub async fn recorded_epochs(
+        &mut self,
+        hash: &StateHash,
+    ) -> Result<BTreeSet<i64>, CasperError> {
+        let recorded = self
+            .single_result(Self::pos_query_par("getRecordedEpochs"), hash)
+            .await?;
+        let malformed = || {
+            CasperError::RuntimeError("PoS recorded epochs are not a set of integers".to_string())
+        };
+        let Some(ExprInstance::ESetBody(set)) = recorded
+            .exprs
+            .first()
+            .and_then(|e| e.expr_instance.as_ref())
+        else {
+            return Err(malformed());
+        };
+        ParSetTypeMapper::eset_to_par_set(set.clone())
+            .ps
+            .map_iter(
+                |epoch| match epoch.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+                    Some(ExprInstance::GInt(epoch)) => Ok(*epoch),
+                    _ => Err(malformed()),
+                },
+            )
+            .collect()
+    }
+
+    /// The committee handoff records PoS holds at `hash` for those of `epochs`
+    /// it has recorded, by epoch.
     pub async fn handoff_records(
         &mut self,
         hash: &StateHash,
+        epochs: &[i64],
     ) -> Result<BTreeMap<i64, HandoffRecord>, CasperError> {
-        let records = self
-            .single_result(Self::pos_query_par("getHandoffRecords"), hash)
-            .await?;
-        Self::epoch_map(records, "handoff records")?
-            .into_iter()
-            .map(|(epoch, record)| {
-                let bytes = match record.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
-                    Some(ExprInstance::GByteArray(bytes)) => Ok(bytes.clone()),
-                    _ => Err(CasperError::RuntimeError(
-                        "a handoff record is not a byte array".to_string(),
-                    )),
-                }?;
-                let record = HandoffRecordProto::decode(bytes.as_slice())
-                    .map_err(|e| CasperError::RuntimeError(e.to_string()))
-                    .and_then(|proto| {
-                        HandoffRecord::from_proto(proto).map_err(CasperError::RuntimeError)
-                    })?;
-                Ok((epoch, record))
-            })
-            .collect()
+        let listed = epochs
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let query = Compiler::source_to_adt(&format!(
+            r#"
+        new return, rl(`rho:registry:lookup`), poSCh in {{
+          rl!(`rho:system:pos`, *poSCh) |
+          for(@(_, PoS) <- poSCh) {{
+            @PoS!("getHandoffRecords", [{listed}], *return)
+          }}
+        }}
+      "#
+        ))
+        .map_err(|e| CasperError::RuntimeError(format!("handoff records query: {e}")))?;
+        let sent = self.play_exploratory_par(query, hash).await?;
+        let mut records = BTreeMap::new();
+        for pair in sent {
+            let malformed =
+                || CasperError::RuntimeError("PoS sent a handoff record malformed".to_string());
+            let Some(ExprInstance::ETupleBody(tuple)) =
+                pair.exprs.first().and_then(|e| e.expr_instance.as_ref())
+            else {
+                return Err(malformed());
+            };
+            let field = |index: usize| {
+                tuple
+                    .ps
+                    .get(index)
+                    .and_then(|par| par.exprs.first())
+                    .and_then(|e| e.expr_instance.as_ref())
+            };
+            let (Some(ExprInstance::GInt(epoch)), Some(ExprInstance::GByteArray(bytes))) =
+                (field(0), field(1))
+            else {
+                return Err(malformed());
+            };
+            let record = HandoffRecordProto::decode(bytes.as_slice())
+                .map_err(|e| CasperError::RuntimeError(e.to_string()))
+                .and_then(|proto| {
+                    HandoffRecord::from_proto(proto).map_err(CasperError::RuntimeError)
+                })?;
+            if records.insert(*epoch, record).is_some() {
+                return Err(CasperError::RuntimeError(format!(
+                    "PoS sent two handoff records of epoch {epoch}"
+                )));
+            }
+        }
+        Ok(records)
     }
 
     async fn single_result(&mut self, query: &Par, hash: &StateHash) -> Result<Par, CasperError> {
@@ -1614,7 +1675,7 @@ impl RuntimeOps {
                     "getCommittees",
                     "getCurrentCommittee",
                     "getNextCommittee",
-                    "getHandoffRecords",
+                    "getRecordedEpochs",
                 ]
                 .into_iter()
                 .map(|method| {

@@ -25,8 +25,8 @@ use futures::stream::StreamExt;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, BlockMessage, BlockPrunedResponse, CasperMessage, StoreItemsMessage,
-    StoreItemsMessageRequest, StoreItemsPrunedResponse,
+    ApprovedBlock, BlockMessage, BlockPrunedResponse, CasperMessage, HandoffRecordsRequest,
+    HandoffRecordsResponse, StoreItemsMessage, StoreItemsMessageRequest, StoreItemsPrunedResponse,
 };
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
 use shared::rust::shared::f1r3fly_event::F1r3flyEvent;
@@ -36,6 +36,7 @@ use tokio::time::sleep;
 
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
 use crate::rust::casper::{CasperShardConf, MultiParentCasper};
+use crate::rust::committee_handoff::CommitteeChain;
 use crate::rust::engine::engine::{
     log_no_approved_block_available, publish_chain_identity, send_no_approved_block_available,
     transition_to_running, Engine,
@@ -57,6 +58,10 @@ use crate::rust::validate::Validate;
 use crate::rust::validator_identity::ValidatorIdentity;
 
 const BLOCK_PRUNED_CHANNEL_CAPACITY: usize = 256;
+/// One page is asked for at a time; room for a few stray ones besides.
+const HANDOFF_RECORDS_CHANNEL_CAPACITY: usize = 4;
+/// How long a joiner waits for each page of handoff records.
+const HANDOFF_RECORDS_TIMEOUT: Duration = Duration::from_secs(10);
 
 const APPROVED_BLOCK_RETRY_INTERVAL: Duration = Duration::from_secs(10);
 
@@ -165,6 +170,10 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     state_items_tx: Option<mpsc::Sender<StoreItemsMessage>>,
     block_pruned_tx: Arc<Mutex<Option<mpsc::Sender<BlockPrunedResponse>>>>,
     block_pruned_rx: Arc<Mutex<Option<mpsc::Receiver<BlockPrunedResponse>>>>,
+    /// Pages of handoff records, with the peer that sent each, for the one
+    /// fetch at a time that holds the receiver.
+    handoff_records_tx: mpsc::Sender<(PeerNode, HandoffRecordsResponse)>,
+    handoff_records_rx: Arc<tokio::sync::Mutex<mpsc::Receiver<(PeerNode, HandoffRecordsResponse)>>>,
     /// Observer / validator's own stored approved block at launch. Present on
     /// resume with on-disk data; `None` on a fresh join. When present, the
     /// first ApprovedBlock response from peers triggers the startup horizon
@@ -333,6 +342,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
     ) -> Self {
         let (block_pruned_tx, block_pruned_rx) =
             mpsc::channel::<BlockPrunedResponse>(BLOCK_PRUNED_CHANNEL_CAPACITY);
+        let (handoff_records_tx, handoff_records_rx) =
+            mpsc::channel(HANDOFF_RECORDS_CHANNEL_CAPACITY);
         let state = Self {
             transport_layer,
             rp_conf_ask,
@@ -374,6 +385,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             state_items_tx,
             block_pruned_tx: Arc::new(Mutex::new(Some(block_pruned_tx))),
             block_pruned_rx: Arc::new(Mutex::new(Some(block_pruned_rx))),
+            handoff_records_tx,
+            handoff_records_rx: Arc::new(tokio::sync::Mutex::new(handoff_records_rx)),
             stored_approved_block: Arc::new(Mutex::new(stored_approved_block)),
         };
         metrics::gauge!(
@@ -633,6 +646,19 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Initializing<
                 }
                 Ok(())
             }
+            CasperMessage::HandoffRecordsResponse(page) => {
+                if self
+                    .handoff_records_tx
+                    .try_send((peer.clone(), page))
+                    .is_err()
+                {
+                    tracing::debug!(
+                        "Dropping handoff records from {}: more pages wait than a fetch asked for",
+                        peer
+                    );
+                }
+                Ok(())
+            }
             _ => {
                 // **Scala equivalent**: `case _ => ().pure`
                 Ok(())
@@ -662,6 +688,72 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             }
             (pinned, stored) => Ok(pinned.or(stored)),
         }
+    }
+
+    /// The committee `approved_block`'s proof is checked against, followed from
+    /// this node's `genesis` through the handoff records `sender` sends a page
+    /// at a time, up to the epoch the proof names. `None` for genesis itself,
+    /// or a block with no proof, which the approved-block check refuses.
+    async fn follow_handoff_records(
+        &self,
+        sender: &PeerNode,
+        approved_block: &ApprovedBlock,
+        genesis: &BlockHash,
+        threshold: crate::rust::safety::clique_oracle::FtThreshold,
+    ) -> Result<Option<CommitteeChain>, String> {
+        let Some(proof) = approved_block.anchor_proof.as_ref() else {
+            return Ok(None);
+        };
+        if approved_block
+            .candidate
+            .block
+            .header
+            .parents_hash_list
+            .is_empty()
+        {
+            return Ok(None);
+        }
+        let mut chain = CommitteeChain::from_genesis(proof, genesis)?;
+        let up_to_epoch = proof.last_record_epoch;
+        if chain.epoch() >= up_to_epoch {
+            return Ok(Some(chain));
+        }
+        let mut pages = self.handoff_records_rx.lock().await;
+        while pages.try_recv().is_ok() {}
+        while chain.epoch() < up_to_epoch {
+            let request = HandoffRecordsRequest {
+                after_epoch: chain.epoch(),
+                up_to_epoch,
+            };
+            self.transport_layer
+                .send_message_to_peer(&self.rp_conf_ask, sender, Arc::new(request.to_proto()))
+                .await
+                .map_err(|e| format!("asking {sender} for handoff records failed: {e}"))?;
+            let page = loop {
+                match tokio::time::timeout(HANDOFF_RECORDS_TIMEOUT, pages.recv()).await {
+                    Ok(Some((peer, page))) if peer == *sender => break page,
+                    Ok(Some(_)) => continue,
+                    Ok(None) => return Err("the handoff records channel closed".to_string()),
+                    Err(_) => {
+                        return Err(format!(
+                            "{sender} sent no handoff records after epoch {} in time",
+                            chain.epoch()
+                        ))
+                    }
+                }
+            };
+            if page.records.is_empty() {
+                return Err(format!(
+                    "{sender} has no handoff records after epoch {}, up to the epoch {up_to_epoch} \
+                     it named",
+                    chain.epoch()
+                ));
+            }
+            for record in &page.records {
+                chain.follow(record, threshold)?;
+            }
+        }
+        Ok(Some(chain))
     }
 
     async fn on_approved_block(
@@ -719,15 +811,25 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             &genesis,
             Ok(Some(genesis)) if on_chain(&approved_block.candidate.block, genesis)
         );
+        let threshold = crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+            self.casper_shard_conf.fault_tolerance_threshold_ppm,
+        );
         let proven = match &genesis {
-            Ok(Some(genesis)) => Validate::approved_block(
-                &approved_block,
-                genesis,
-                self.casper_shard_conf.epoch_length,
-                crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    self.casper_shard_conf.fault_tolerance_threshold_ppm,
-                ),
-            ),
+            Ok(Some(genesis)) if shard_name_is_valid && on_this_chain => {
+                match self
+                    .follow_handoff_records(&sender, &approved_block, genesis, threshold)
+                    .await
+                {
+                    Ok(chain) => Validate::approved_block(
+                        &approved_block,
+                        chain.as_ref(),
+                        self.casper_shard_conf.epoch_length,
+                        threshold,
+                    ),
+                    Err(reason) => Err(reason),
+                }
+            }
+            Ok(Some(_)) => Err("it is not on this node's chain or shard".to_string()),
             _ => Err("this node cannot check it without its genesis hash".to_string()),
         };
         let is_valid = shard_name_is_valid && on_this_chain && proven.is_ok();

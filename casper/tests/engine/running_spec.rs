@@ -719,6 +719,57 @@ mod tests {
         }
     }
 
+    /// A request for handoff records is answered from the last finalized
+    /// state with a page, empty when none is left; one asking for no epochs
+    /// is not answered.
+    #[tokio::test]
+    async fn a_handoff_records_request_is_answered_with_a_page() {
+        use models::rust::casper::protocol::casper_message::HandoffRecordsRequest;
+
+        let fixture = TestFixture::new().await;
+        let genesis_block = fixture.genesis.clone();
+        fixture
+            .block_store
+            .put(genesis_block.block_hash.clone(), &genesis_block)
+            .expect("Failed to put genesis block");
+
+        fixture
+            .engine
+            .handle(
+                fixture.local.clone(),
+                CasperMessage::HandoffRecordsRequest(HandoffRecordsRequest {
+                    after_epoch: 0,
+                    up_to_epoch: 5,
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fixture.transport_layer.request_count(), 1);
+        let sent_request = fixture.transport_layer.pop_request().unwrap();
+        assert_eq!(sent_request.peer, fixture.local);
+        let Some(models::routing::protocol::Message::Packet(packet)) = sent_request.msg.message
+        else {
+            panic!("Expected a packet");
+        };
+        assert_eq!(packet.type_id, "HandoffRecordsResponse");
+        let page = models::casper::HandoffRecordsResponseProto::decode(packet.content.as_ref())
+            .expect("HandoffRecordsResponse");
+        assert_eq!(page.records, vec![], "genesis's state holds no record");
+
+        fixture
+            .engine
+            .handle(
+                fixture.local.clone(),
+                CasperMessage::HandoffRecordsRequest(HandoffRecordsRequest {
+                    after_epoch: 5,
+                    up_to_epoch: 5,
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fixture.transport_layer.request_count(), 0);
+    }
+
     #[tokio::test]
     async fn trimmed_approved_block_request_serves_the_last_finalized_block() {
         let fixture = TestFixture::new().await;
