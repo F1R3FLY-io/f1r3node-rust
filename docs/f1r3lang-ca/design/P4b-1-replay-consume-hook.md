@@ -4,7 +4,33 @@ Follow-up to tranche P4b-1 of "f1r3lang on the cost-accounted line". Branch `f1r
 
 This note is a proposal for Meredith to decide. It changes no node behaviour. The change that it proposes is consensus-visible: it changes which blocks pass [block validation](../../casper/GLOSSARY.md#block-validation).
 
-**Verification.** Every statement about existing code comes from reading `ca-canary` at eb8b1e146. No test and no build ran. Section 3 predicts two failures by reading. The tests of section 7 must confirm or refute them before any change is made.
+**Verification.** Every statement about existing code comes from reading `ca-canary` at eb8b1e146. Section 3 first predicted two failures by reading. Tests T-1, T-2 and T-6 then ran on 2026-12-11 and confirmed them, and a third: see [Test results](#test-results).
+
+## Status
+
+- **Tests.** T-1, T-2 and T-6 ran on 2026-12-11. All three show the defect. T-6 shows that the defect of section 3.2 also exists with no guard. See [Test results](#test-results).
+- **Rollout (O-2).** Meredith's team keeps this decision. This note makes no further proposal on it.
+- **Activation.** Meredith ruled on 2026-12-11 that the new protocol version activates only at a fresh genesis, with no activation on a running chain. Option (2) of O-2 therefore means: the correction first applies on a shard that starts at the new version, and no recorded block is replayed under both rules.
+- **Not ruled.** Options H-A, H-C and H-E of section 5.
+
+## Test results
+
+The tests are in [`replay_guard_tests.rs`](../../../rspace++/tests/replay_guard_tests.rs). They work at the RSpace level, with a test matcher that implements `check_commit`. Each test asserts the correct behaviour. The three that fail today carry `#[ignore]` with a reference to this note, so that the default test run passes.
+
+| Test | Asserts | Result on `ca-canary` at eb8b1e146 |
+|---|---|---|
+| T-1 | Replay does not accept a recorded COMM whose guard is false, when the receive arrives at the stored datum. | **Fails.** Replay returns the COMM. Defect 3.1 is confirmed. |
+| T-2 | For the join of section 3.2, replay binds the data as play did. Two orders of the sends. | **Fails.** With the sends in the order 1, 2, play bound (1, 2) and replay bound (2, 1). With the order 2, 1 they agreed. Defect 3.2 is confirmed. |
+| T-3 | Replay accepts a true guard when the receive arrives. | Passes. |
+| T-4 | Replay does not accept a false guard when the send arrives. | Passes. |
+| T-6 | For a join with two binds on one channel and **no guard**, replay binds the data as play did. 64 runs. | **Fails.** Play and replay bound differently in 31 of 64 runs. Three more executions gave 30, 31 and 36. O-1 is confirmed. |
+
+Limits of this evidence:
+
+- **Compiler.** This environment cannot download the pinned compiler `nightly-2026-02-09`. The tests ran on stable Rust 1.97.0 with `RUSTC_BOOTSTRAP=1`, which lets the stable compiler accept the nightly feature that one dependency enables. The tests exercise logic, not compiler behaviour, but a run on the pinned compiler is still necessary.
+- **Level.** The tests compare the order of the matched data that RSpace returns. They do not run a Rholang body. A Rholang test that sends *x* and *y* to different channels remains to be written.
+- **Path.** T-2 and T-6 cover the receive that arrives at stored data. The send that arrives at a stored join was not tested.
+- **Other suites.** The existing replay tests of the same test binary passed with the new module present (26 passed, 3 ignored, filter `replay_`). No other suite ran.
 
 ## 1. Summary
 
@@ -56,7 +82,7 @@ The data 2 and 1 wait on `c`, in that stored order, and the receive arrives.
 - The COMM that replay builds is equal to the recorded one, because a COMM does not record the assignment (H5). The assertion of H4 passes.
 - Replay then runs *P* with *x* and *y* exchanged. Any later event that depends on them differs from the record.
 
-This is a prediction from the code. Test T-2 decides it.
+Test T-2 confirmed this at the RSpace level on 2026-12-11 ([Test results](#test-results)).
 
 ## 4. The proposal
 
@@ -86,14 +112,16 @@ The guard is a function of the continuation and the matched data (H8). The recei
 | Change to the log format | None | None | Yes: a new field in the COMM event | None |
 | Size of the change | Two signatures, one predicate, one error variant | Two signatures, one predicate | Event format, both RSpace implementations, the merge code | — |
 
-**Recommendation: H-A now.** It is small, it uses play's predicate, and it does not change the log. H-C is the complete answer to defect 3.2 and belongs with O-1.
+**Recommendation: H-A now, and H-E for the assignment.** H-A is small, uses play's predicate, and does not change the log. It does not close O-1, which test T-6 confirmed. H-E closes O-1 without a change to the log. H-C closes it with one. Neither is ruled.
+
+**Option H-E: a canonical assignment.** When a search has chosen the set of data for a COMM, play and replay both assign that set to the binds by one fixed rule: a depth-first search over the chosen data in the order of their produce hashes, taking the first assignment that the predicate accepts. Play keeps its random choice of the set. The assignment inside the set is then a function of the COMM and the predicate, so replay reaches it with no record. The cost is a second, small search in play for a join that has two binds on one channel.
 
 ## 6. Escalations and open questions
 
 | # | Item | Options | Recommendation |
 |---|---|---|---|
-| O-1 | **Unguarded joins on one channel.** For `for (@x <- c & @y <- c) { P }` both assignments pass, in play and in replay. Play shuffles the data ([`ops_consume.rs`](../../../rspace++/src/rspace/rspace/ops_consume.rs) lines 153–162); replay takes the stored order (H6). If they differ, *P* runs with *x* and *y* exchanged. This note did not establish whether another mechanism prevents this. | (1) A test first (T-6). (2) If it fails: H-C. | (1). It is outside this hook, and it exists without any guard. |
-| O-2 | **Rollout.** The change makes replay stricter in one case (3.1) and more permissive in another (3.2). Old and new nodes can therefore disagree on a block. Honest play does not make a block of the first kind. | (1) Ship as a correction on `ca-canary` for every protocol version. (2) Gate it with the new f1r3lang protocol version. | (1), **if** no shard that carries value runs this code with guarded receives. Protocol 7 has the approval state "Testing" ([`resource_policy.rs`](../../../casper/src/rust/v6/resource_policy.rs) lines 36–40). The owner of the running shards must confirm. |
+| O-1 | **Unguarded joins on one channel.** For `for (@x <- c & @y <- c) { P }` both assignments pass, in play and in replay. Play shuffles the data ([`ops_consume.rs`](../../../rspace++/src/rspace/rspace/ops_consume.rs) lines 153–162); replay takes the stored order (H6). If they differ, *P* runs with *x* and *y* exchanged. Test T-6 shows that nothing at the RSpace level prevents it. | (1) H-E, a canonical assignment (section 5). (2) H-C, the assignment in the COMM record. | **Confirmed by T-6.** Needs H-E or H-C. This note recommends H-E: it changes no format. The defect exists on `ca-canary` today for honest blocks, and its owner must decide the priority. |
+| O-2 | **Rollout.** The change makes replay stricter in one case (3.1) and more permissive in another (3.2). Old and new nodes can therefore disagree on a block. Honest play does not make a block of the first kind. | (1) Ship as a correction on `ca-canary` for every protocol version. (2) Gate it with the new f1r3lang protocol version. | **With Meredith's team (2026-12-11).** This note's earlier view: (1), **if** no shard that carries value runs this code with guarded receives. |
 | O-3 | **The block verdict.** This note did not trace how an `RSpaceError` from `locked_consume` becomes a verdict on the block. | — | The implementing tranche confirms that a refusal makes the block invalid, and is not an internal error that a node retries. |
 | O-4 | **Relation to the ruling for Option B+.** Under B+, replay runs every charged check of an arrival. | — | Keep this hook a check of the verdict only. The charge walk of B+ is a separate step that can share the evaluator. |
 
@@ -101,11 +129,11 @@ The guard is a function of the continuation and the matched data (H8). The recei
 
 | # | Test | Expected today | Expected after H-A |
 |---|---|---|---|
-| T-1 | RSpace replay. A log records a COMM for a guarded receive that arrives at a stored datum on which the guard is false. | Replay accepts. | Replay fails with the new error. |
-| T-2 | Rholang play then replay. The join of section 3.2, with the data stored so that the first assignment fails the guard, and a body that sends *x* on one channel and *y* on another. | Replay diverges. | Replay passes. |
+| T-1 | RSpace replay. A log records a COMM for a guarded receive that arrives at a stored datum on which the guard is false. | Replay accepts. **Observed.** | Replay fails with the new error. |
+| T-2 | Rholang play then replay. The join of section 3.2, with the data stored so that the first assignment fails the guard, and a body that sends *x* on one channel and *y* on another. | Replay diverges. **Observed at the RSpace level**, without a Rholang body. | Replay passes. |
 | T-3 | Play then replay. A guarded receive arrives at stored data, and the guard is true. | Passes. | Passes. |
 | T-4 | Play then replay. A send arrives at a stored guarded receive, guard true and guard false. | Passes. | Passes. A recorded COMM with a false guard gives the new error. |
 | T-5 | The existing replay suites, with no guard. | Pass. | Pass, with no change in the count of matcher calls for unguarded receives. |
-| T-6 | Play then replay, many runs. The unguarded join of O-1, with a body that is not symmetric in *x* and *y*. | Not known. | Not changed by H-A. |
+| T-6 | Play then replay, many runs. The unguarded join of O-1, with a body that is not symmetric in *x* and *y*. | **Observed: differs in about half of the runs.** | Not changed by H-A. |
 
-T-1 needs a test matcher that implements `check_commit`, because the default implementation accepts everything ([`rspace++ match.rs`](../../../rspace++/src/rspace/match.rs) lines 15–41). No such test exists today (H13).
+The tests T-1, T-2, T-3, T-4 and T-6 exist ([Test results](#test-results)). T-5 is the existing suite.
