@@ -31,7 +31,7 @@ use rspace_plus_plus::rspace::hot_store_trie_action::{
 use rspace_plus_plus::rspace::internal::{Datum, WaitingContinuation};
 use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
 use rspace_plus_plus::rspace::shared::trie_exporter::{
-    KeyHash, NodePath, TrieExporter, TrieNode, Value,
+    KeyHash, NodePath, PageLayout, TrieExporter, TrieNode, Value,
 };
 use rspace_plus_plus::rspace::shared::trie_importer::TrieImporter;
 use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
@@ -1151,6 +1151,15 @@ impl TrieExporter for EmptyExporter {
     }
 
     fn get_data_items(&self, _keys: Vec<KeyHash>) -> Result<Vec<(KeyHash, Value)>, KvStoreError> {
+        todo!()
+    }
+
+    fn get_page_layout(
+        &self,
+        _start_path: NodePath,
+        _skip: i32,
+        _take: i32,
+    ) -> Result<PageLayout, RadixTreeError> {
         todo!()
     }
 }

@@ -5,7 +5,9 @@ use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
 use crate::rspace::errors::RadixTreeError;
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::history::instances::radix_history::RadixHistory;
-use crate::rspace::shared::trie_exporter::{KeyHash, NodePath, TrieExporter, TrieNode, Value};
+use crate::rspace::shared::trie_exporter::{
+    KeyHash, NodePath, PageLayout, TrieExporter, TrieNode, Value,
+};
 use crate::rspace::state::rspace_exporter::{RSpaceExporter, RSpaceExporterInstance};
 
 // See rspace/src/main/scala/coop/rchain/rspace/state/instances/
@@ -66,6 +68,19 @@ impl TrieExporter for RSpaceExporterImpl {
         keys: Vec<Blake2b256Hash>,
     ) -> Result<Vec<(KeyHash, Value)>, KvStoreError> {
         self.get_items(self.source_history_store.clone(), keys)
+    }
+
+    fn get_page_layout(
+        &self,
+        start_path: NodePath,
+        skip: i32,
+        take: i32,
+    ) -> Result<PageLayout, RadixTreeError> {
+        let source_trie_store = RadixHistory::create_store(self.source_history_store.clone());
+
+        RSpaceExporterInstance::try_page_layout_with_lookup(start_path, skip, take, |key| {
+            source_trie_store.get_one(key).map_err(RadixTreeError::from)
+        })
     }
 
     fn get_data_items(

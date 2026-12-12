@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use rspace_plus_plus::rspace::errors::RadixTreeError;
@@ -17,7 +17,9 @@ use rspace_plus_plus::rspace::rspace::RSpace;
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
+use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::{
+    RSpaceExporterItems, STORE_ITEM_OVERHEAD_BYTES,
+};
 use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporter;
 use rspace_plus_plus::rspace::state::rspace_importer::{
     RSpaceImporter, RSpaceImporterInstance, StateItemsError,
@@ -564,6 +566,173 @@ async fn a_page_with_a_forged_last_path_is_rejected() {
     }
 }
 
+#[derive(Default)]
+struct SyncedPages {
+    largest_page: u64,
+    truncated_pages: usize,
+    history_keys: HashSet<Blake2b256Hash>,
+    data_keys: HashSet<Blake2b256Hash>,
+}
+
+fn page_bytes(items: &[(Blake2b256Hash, ByteVector)]) -> u64 {
+    items
+        .iter()
+        .map(|(_, value)| value.len() as u64 + STORE_ITEM_OVERHEAD_BYTES)
+        .sum()
+}
+
+fn sync_pages(
+    exporter: Arc<dyn RSpaceExporter>,
+    importer: Arc<dyn RSpaceImporter>,
+    root: Blake2b256Hash,
+    page_size: i32,
+    max_bytes: u64,
+) -> SyncedPages {
+    let mut synced = SyncedPages::default();
+    let mut start_path = vec![(root, None)];
+    loop {
+        let page = RSpaceExporterItems::get_history_and_data_within(
+            exporter.clone(),
+            start_path.clone(),
+            0,
+            page_size,
+            max_bytes,
+        )
+        .unwrap();
+        let take =
+            RSpaceImporterInstance::page_take(page_size, page.page_take.unwrap_or(0)).unwrap();
+        RSpaceImporterInstance::validate_state_items(
+            &page.history.items,
+            &page.data.items,
+            start_path,
+            &page.history.last_path,
+            take,
+            0,
+            importer.clone(),
+        )
+        .unwrap();
+        synced.largest_page = synced
+            .largest_page
+            .max(page_bytes(&page.history.items) + page_bytes(&page.data.items));
+        synced.truncated_pages += usize::from(page.page_take.is_some());
+        synced
+            .history_keys
+            .extend(page.history.items.iter().map(|(key, _)| key.clone()));
+        synced
+            .data_keys
+            .extend(page.data.items.iter().map(|(key, _)| key.clone()));
+        importer.set_history_items(page.history.items);
+        importer.set_data_items(page.data.items);
+        if page.history.last_path.len() == 1 {
+            return synced;
+        }
+        start_path = page.history.last_path;
+    }
+}
+
+async fn state_with_large_values(
+    space: &RSpace<String, Pattern, String, String>,
+) -> Blake2b256Hash {
+    for i in 0..2_000 {
+        space
+            .produce(format!("ch{}", i), format!("data{}", i), false)
+            .await
+            .unwrap();
+    }
+    for i in 0..64 {
+        space
+            .produce(format!("large{}", i), format!("{}{}", i, "x".repeat(16 * 1024)), false)
+            .await
+            .unwrap();
+    }
+    space.create_checkpoint().await.unwrap().root
+}
+
+#[tokio::test]
+async fn byte_bounded_pages_stay_within_the_budget_and_cover_the_whole_state() {
+    let (space1, exporter1, _, _, _, importer2) = test_setup().await;
+    let (_, _, _, _, _, importer3) = test_setup().await;
+    let root = state_with_large_values(&space1).await;
+    let max_bytes = 128 * 1024;
+
+    let unbounded = sync_pages(exporter1.clone(), importer2, root.clone(), 750, 0);
+    assert!(unbounded.largest_page > max_bytes);
+    assert_eq!(unbounded.truncated_pages, 0);
+
+    let bounded = sync_pages(exporter1, importer3, root, 750, max_bytes);
+    assert!(
+        bounded.largest_page <= max_bytes,
+        "largest page {} exceeds the budget {}",
+        bounded.largest_page,
+        max_bytes
+    );
+    assert!(bounded.truncated_pages > 0);
+    assert_eq!(bounded.history_keys, unbounded.history_keys);
+    assert_eq!(bounded.data_keys, unbounded.data_keys);
+}
+
+#[tokio::test]
+async fn a_request_without_a_byte_limit_gets_the_unbounded_page() {
+    let (space1, exporter1, _, _, _, _) = test_setup().await;
+    let root = state_with_large_values(&space1).await;
+    let start_path = vec![(root, None)];
+
+    let (history, data) =
+        RSpaceExporterItems::get_history_and_data(exporter1.clone(), start_path.clone(), 0, 750)
+            .unwrap();
+    let page =
+        RSpaceExporterItems::get_history_and_data_within(exporter1, start_path, 0, 750, 0).unwrap();
+
+    assert_eq!(page.page_take, None);
+    let sorted = |mut items: Vec<(Blake2b256Hash, ByteVector)>| {
+        items.sort_by_key(|(key, _)| key.bytes());
+        items
+    };
+    assert_eq!(sorted(page.history.items), sorted(history.items));
+    assert_eq!(page.history.last_path, history.last_path);
+    assert_eq!(sorted(page.data.items), sorted(data.items));
+}
+
+#[tokio::test]
+async fn a_truncated_page_validates_only_with_its_page_take() {
+    let (space1, exporter1, importer1, _, _, _) = test_setup().await;
+    let root = state_with_large_values(&space1).await;
+    let start_path = vec![(root, None)];
+    let page = RSpaceExporterItems::get_history_and_data_within(
+        exporter1,
+        start_path.clone(),
+        0,
+        750,
+        128 * 1024,
+    )
+    .unwrap();
+    let page_take = page.page_take.expect("the first page must be truncated");
+    let validate = |take: i32| {
+        RSpaceImporterInstance::validate_state_items(
+            &page.history.items,
+            &page.data.items,
+            start_path.clone(),
+            &page.history.last_path,
+            take,
+            0,
+            importer1.clone(),
+        )
+    };
+
+    assert_eq!(validate(page_take), Ok(()));
+    assert_eq!(validate(750), Err(StateItemsError::LastPathMismatch));
+    assert_eq!(RSpaceImporterInstance::page_take(750, 0), Ok(750));
+    for invalid in [-1, 751] {
+        assert_eq!(
+            RSpaceImporterInstance::page_take(750, invalid),
+            Err(StateItemsError::InvalidPageTake {
+                page_size: 750,
+                page_take: invalid,
+            })
+        );
+    }
+}
+
 #[tokio::test]
 async fn malformed_radix_bytes_at_the_start_path_are_an_error_not_a_panic() {
     let (_, _, _, _, _, importer2) = test_setup().await;
@@ -732,6 +901,7 @@ fn empty_export() -> ExportData {
         node_values: Vec::new(),
         leaf_prefixes: Vec::new(),
         leaf_values: Vec::new(),
+        leaves_before_node: Vec::new(),
     }
 }
 

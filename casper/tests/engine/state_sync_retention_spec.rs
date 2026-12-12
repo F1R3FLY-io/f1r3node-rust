@@ -82,6 +82,7 @@ async fn check_checkpoint_retention(serve_descendants: bool) {
             start_path: vec![(start.clone(), None)],
             skip: 0,
             take: 750,
+            max_bytes: 0,
         })
     };
     let sent_packet_type = || {

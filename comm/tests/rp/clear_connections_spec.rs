@@ -45,6 +45,7 @@ fn conf(
         default_timeout: Duration::from_millis(1),
         max_num_of_connections,
         clear_connections: ClearConnectionsConf::new(num_of_connections_pinged.unwrap_or(5)),
+        max_stream_message_size: 0,
     }
 }
 
