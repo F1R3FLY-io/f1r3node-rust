@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Weekend and daily F1R3FLY merge-recovery soak trends, verdicts, and run history.">
+<meta name="description" content="Weekend, daily, and ca-release F1R3FLY merge-recovery soak trends, verdicts, and run history.">
 <title>F1R3FLY soak benchmarks</title>
 <style>
   :root { color-scheme: light dark; }
@@ -68,7 +68,7 @@
      bottom edge cut away so button and panel read as one surface. That seam is
      the visual statement that the panel's data belongs to the selected tab. */
   .tabbar {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 12rem));
+    display: grid; grid-template-columns: repeat(3, minmax(0, 12rem));
     gap: .5rem; align-items: stretch; margin: 0;
   }
   .tabbar label {
@@ -123,6 +123,7 @@
      to the untinted surface — the tint is a cue, not a load-bearing signal. */
   .tabbar label[for="tab-weekend"], #panel-weekend { --accent: var(--series-1); }
   .tabbar label[for="tab-daily"], #panel-daily { --accent: var(--good); }
+  .tabbar label[for="tab-ca-release"], #panel-ca-release { --accent: var(--series-3); }
   .tabbar label, .panel { --sheet: var(--surface-1); }
   @supports (background: color-mix(in srgb, red 4%, white)) {
     .tabbar label, .panel { --sheet: color-mix(in srgb, var(--accent) var(--tint), var(--surface-1)); }
@@ -139,36 +140,40 @@
      so the two form one continuous surface — the inactive tab stays visibly
      "behind" the sheet. */
   #tab-weekend:checked ~ .tabbar label[for="tab-weekend"],
-  #tab-daily:checked ~ .tabbar label[for="tab-daily"] {
+  #tab-daily:checked ~ .tabbar label[for="tab-daily"],
+  #tab-ca-release:checked ~ .tabbar label[for="tab-ca-release"] {
     background: var(--sheet); color: var(--text-primary);
     border-color: var(--grid); border-top-color: var(--accent);
     border-bottom-color: var(--sheet);
   }
   #tab-weekend:focus-visible ~ .tabbar label[for="tab-weekend"],
-  #tab-daily:focus-visible ~ .tabbar label[for="tab-daily"] {
+  #tab-daily:focus-visible ~ .tabbar label[for="tab-daily"],
+  #tab-ca-release:focus-visible ~ .tabbar label[for="tab-ca-release"] {
     outline: 3px solid var(--accent); outline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
     .tabbar label { transition: none; }
   }
-  /* Phone layout. The two tabs share the row as equal halves instead of
-     keeping the 11rem desktop floor — wrapping the second tab below the
+  /* Phone layout. The three tabs share the row as equal parts instead of
+     keeping the 11rem desktop floor — wrapping a tab below the
      first breaks the attached-tab seam, which is the one thing the tab
      design must preserve. Paddings tighten one step; the charts already
      stack single-column via the grid breakpoints. */
   @media (max-width: 640px) {
     body { padding: .75rem; }
-    .tabbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .tabbar label { padding: .6rem .7rem; }
+    .tabbar { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; }
+    .tabbar label { padding: .6rem .45rem; }
     .tab-hint, .tab-provenance { font-size: .74rem; }
     #tab-weekend:checked ~ #panel-weekend,
-    #tab-daily:checked ~ #panel-daily { padding: .85rem; }
+    #tab-daily:checked ~ #panel-daily,
+    #tab-ca-release:checked ~ #panel-ca-release { padding: .85rem; }
     figure { padding: .7rem; }
     th, td { padding: .35rem .45rem; }
   }
   .panel { display: none; }
   #tab-weekend:checked ~ #panel-weekend,
-  #tab-daily:checked ~ #panel-daily {
+  #tab-daily:checked ~ #panel-daily,
+  #tab-ca-release:checked ~ #panel-ca-release {
     display: block;
     border: 1px solid var(--grid); border-radius: 0 10px 10px 10px;
     background: var(--sheet); padding: 1.25rem; margin-bottom: 1.5rem;
@@ -256,6 +261,7 @@
 <main>
 <input class="tabs" type="radio" name="soak-tab" id="tab-weekend" value="weekend" checked>
 <input class="tabs" type="radio" name="soak-tab" id="tab-daily" value="daily">
+<input class="tabs" type="radio" name="soak-tab" id="tab-ca-release" value="ca-release">
 
 <div class="page-head">
   <a class="repo-link" href="https://github.com/F1R3FLY-io/f1r3node-rust"
@@ -283,6 +289,13 @@
     <span class="tab-uptime" id="uptime-daily"></span>
     <span class="tab-provenance" id="provenance-daily"></span>
   </label>
+  <label for="tab-ca-release">
+    <span class="tab-title">Cost Accounting</span>
+    <span class="tab-hint">60h · ca-release</span>
+    <span class="tab-status" id="status-ca-release">loading…</span>
+    <span class="tab-uptime" id="uptime-ca-release"></span>
+    <span class="tab-provenance" id="provenance-ca-release"></span>
+  </label>
 </div>
 
 <div class="panel" id="panel-weekend">
@@ -309,6 +322,19 @@
   <div class="table-wrap" id="table-daily"></div>
   <p class="sub" id="links-daily"></p>
 </div>
+
+<div class="panel" id="panel-ca-release">
+  <div class="panel-head">
+    <span class="meta">Release train gate soak of a <code>ca-release</code> commit. Fixed 60h span,
+      compared with the previous <code>ca-release</code> run. The verdict is the
+      <code>Soak Gate (60h)</code> status.</span>
+  </div>
+  <div id="progress-ca-release"></div>
+  <div id="failures-ca-release"></div>
+  <div class="grid" id="charts-ca-release"></div>
+  <div class="table-wrap" id="table-ca-release"></div>
+  <p class="sub" id="links-ca-release"></p>
+</div>
 </main>
 
 <script>
@@ -324,6 +350,10 @@
     { key: "daily", history: "data/history-daily.json", verdict: "data/latest-verdict-daily.json",
       report: "data/latest-report-daily.md",
       empty: "No daily soak runs recorded yet — the first nightly run populates this tab." },
+    { key: "ca-release", history: "data/history-ca-release.json",
+      verdict: "data/latest-verdict-ca-release.json",
+      report: "data/latest-report-ca-release.md",
+      empty: "No ca-release soak runs recorded yet — the first ca-release gate soak populates this tab." },
   ];
 
   const S = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
@@ -426,7 +456,7 @@
   function selectedSeriesFromLocation() {
     const requested = new URLSearchParams(location.search).get("series");
     if (SERIES.some(series => series.key === requested)) return requested;
-    const match = location.hash.match(/^#chart-(weekend|daily)-/);
+    const match = location.hash.match(/^#chart-(weekend|daily|ca-release)-/);
     return match ? match[1] : "weekend";
   }
 

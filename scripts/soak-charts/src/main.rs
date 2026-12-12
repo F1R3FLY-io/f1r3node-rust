@@ -1,6 +1,7 @@
 //! Publish-time chart renderer for the soak dashboard.
 //!
-//! Reads a soak history series (history.json / history-daily.json) and emits
+//! Reads a soak history series (history.json / history-daily.json /
+//! history-ca-release.json) and emits
 //! static SVG charts into the Pages site tree, one light and one dark variant
 //! per chart — colors are baked at render time, and the page swaps variants
 //! with the same theme logic as the rest of the dashboard. Run by the
@@ -1466,8 +1467,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let history_path = history_path.ok_or("--history is required")?;
     let out_dir = out_dir.ok_or("--out-dir is required")?;
     let series = series.ok_or("--series is required")?;
-    if series != "weekend" && series != "daily" {
-        return Err(format!("--series must be weekend or daily, got {series}").into());
+    if !["weekend", "daily", "ca-release"].contains(&series.as_str()) {
+        return Err(format!("--series must be weekend, daily, or ca-release, got {series}").into());
     }
 
     let raw = fs::read_to_string(&history_path)?;

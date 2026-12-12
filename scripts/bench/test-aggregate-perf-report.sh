@@ -276,4 +276,27 @@ jq -e '.verdict == "pass" and .bootstrap == false and .baseline_run.run_id == "6
 grep -q '| iterations | 49 | 49 |' "$TMP/large-baselined-report/perf-report.md"
 [ ! -e "$TMP/large-baselined-report/.null.json" ]
 
+jq -e '.run.kind == "daily" and .run.series == "daily"' \
+	"$TMP/large-baselined-report/weekly-summary.json" >/dev/null
+
+mkdir -p "$TMP/ca-release" "$TMP/ca-release-report"
+jq '.target_ref = "1111111111111111111111111111111111111111"' \
+	"$TMP/passing/summary.json" >"$TMP/ca-release/summary.json"
+SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-report" RUN_ID=11 RUN_ATTEMPT=1 \
+	SOAK_KIND=weekend SOAK_SERIES=ca-release DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \
+	RETRY_ATTEMPT=0 "$ROOT/scripts/bench/aggregate-perf-report.sh"
+jq -e '.run.kind == "weekend" and .run.series == "ca-release"' \
+	"$TMP/ca-release-report/weekly-summary.json" >/dev/null
+jq -e '.run.series == "ca-release" and .bootstrap == true' \
+	"$TMP/ca-release-report/verdict.json" >/dev/null
+jq -e '.label == "soak · ca-release"' "$TMP/ca-release-report/badge.json" >/dev/null
+
+if SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-report" RUN_ID=12 RUN_ATTEMPT=1 \
+	SOAK_KIND=weekend SOAK_SERIES=ca-item DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \
+	RETRY_ATTEMPT=0 "$ROOT/scripts/bench/aggregate-perf-report.sh" >"$TMP/bad-series.log" 2>&1; then
+	echo "an unknown soak series was accepted" >&2
+	exit 1
+fi
+grep -q "SOAK_SERIES must be" "$TMP/bad-series.log"
+
 printf 'soak report verdict tests passed\n'

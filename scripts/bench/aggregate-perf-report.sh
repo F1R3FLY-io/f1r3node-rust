@@ -67,6 +67,14 @@ daily | weekend | unknown) ;;
 	exit 2
 	;;
 esac
+SOAK_SERIES="${SOAK_SERIES:-$SOAK_KIND}"
+case "$SOAK_SERIES" in
+daily | weekend | ca-release | unknown) ;;
+*)
+	echo "SOAK_SERIES must be 'daily', 'weekend', 'ca-release', or 'unknown'" >&2
+	exit 2
+	;;
+esac
 DURATION_SECONDS="${DURATION_SECONDS:-0}"
 # Restart provenance. A run restarted mid-window covers only part of its
 # series' nominal span; the run object records both spans so the report and
@@ -185,6 +193,7 @@ jq -n \
 	--arg run_id "$RUN_ID" \
 	--argjson run_attempt "$RUN_ATTEMPT" \
 	--arg kind "$SOAK_KIND" \
+	--arg series "$SOAK_SERIES" \
 	--argjson duration "$DURATION_SECONDS" \
 	--argjson retry_attempt "$RETRY_ATTEMPT" \
 	--argjson window "$WINDOW_SECONDS" \
@@ -202,6 +211,7 @@ jq -n \
         run_id: $run_id,
         run_attempt: $run_attempt,
         kind: $kind,
+        series: $series,
         target_ref: ($passive.target_ref // "unknown"),
         target_sha: ($passive.target_sha // "unknown"),
         # How the run was triggered and how late it started relative to its
@@ -360,7 +370,7 @@ jq \
     # manual dispatch can pass either.
     (.run.target_ref // "") as $r
     | if ($r | test("^[A-Za-z0-9._/-]{1,24}$")) and (($r | test("^[0-9a-f]{7,40}$")) | not)
-      then $r else (.run.kind // "soak") end;
+      then $r else (.run.series // .run.kind // "soak") end;
   def hours: if . == null then null else (. / 3600 * 10 | floor / 10) end;
   {
     schemaVersion: 1,

@@ -180,13 +180,45 @@ fn empty_history_writes_an_empty_manifest_without_svg_files() {
 }
 
 #[test]
+fn ca_release_series_writes_its_own_manifest_and_charts() {
+    let test_dir = TestDir::new("ca-release");
+    let output = run_renderer(
+        &test_dir,
+        r#"[
+          {
+            "run": { "date": "2026-12-07T00:00:00Z" },
+            "passive": {
+              "iterations": 20,
+              "failures": 1,
+              "iterations_per_hour": 12.5
+            }
+          }
+        ]"#,
+        "ca-release",
+    );
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let files = manifest(&test_dir, "ca-release");
+    assert!(files.contains(&"failure-heatmap-ca-release-light.svg".to_string()));
+    assert!(files.contains(&"chart-throughput-ca-release-dark.svg".to_string()));
+    for file in &files {
+        assert!(test_dir.path().join("output").join(file).is_file());
+    }
+}
+
+#[test]
 fn unsupported_series_is_rejected_before_output_is_created() {
     let test_dir = TestDir::new("invalid-series");
     let output = run_renderer(&test_dir, "[]", "monthly");
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("--series must be weekend or daily, got monthly"));
+        .contains("--series must be weekend, daily, or ca-release, got monthly"));
     assert!(!test_dir.path().join("output").exists());
 }
 
