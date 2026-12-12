@@ -147,6 +147,13 @@ replay_cache_retained_bytes{source="casper"} 1048576
 block_processing_active{source="block-processor"} 2
 block_processing_parallel_limit{source="block-processor"} 2
 block_processing_queue_pending{source="block-processor"} 7
+v7_envelope_time_sum{source="casper",phase="play"} 0.0004
+v7_envelope_time_count{source="casper",phase="play"} 10
+v7_envelope_time_sum{source="casper",phase="replay"} 0.0006
+v7_envelope_time_count{source="casper",phase="replay"} 10
+accounting_seal_attribution_time_sum{source="casper",phase="play"} 0.0001
+accounting_seal_attribution_time_count{source="casper",phase="play"} 20
+v6_conservation_audit_runs 3
 METRICS
 SH
 chmod +x "$TMP/bin/poetry" "$TMP/bin/docker" "$TMP/bin/curl"
@@ -192,6 +199,12 @@ test -s "$TMP/output/iteration-00001-docker/resource-percore-timeseries.csv"
 test -s "$TMP/output/iteration-00001-docker/node-metrics-timeseries.csv"
 grep -q 'test.validator1.*12.*1048576.*2.*2.*7' \
 	"$TMP/output/iteration-00001-docker/node-memory-timeseries.tsv"
+CA_LOG="$TMP/output/iteration-00001-docker/cost-accounting-metrics.log"
+grep -qx 'SOAK_METRIC name=ca_envelope_mean_us value=50.000 node=rnode.test.validator1' "$CA_LOG"
+grep -qx 'SOAK_METRIC name=ca_seal_attribution_mean_us value=5.000 node=rnode.test.validator1' "$CA_LOG"
+grep -qx 'SOAK_METRIC name=ca_conservation_audit_failures value=0 node=rnode.test.validator1' "$CA_LOG"
+grep -qx 'SOAK_METRIC name=ca_conservation_audit_runs value=3 node=rnode.test.validator1' "$CA_LOG"
+test "$(grep -c 'name=ca_envelope_mean_us' "$CA_LOG")" -eq 1
 printf '%s\n' 'injected orchestrator host guardian breach' \
 	>"$TMP/output/host-guardian-breach.txt"
 
@@ -232,6 +245,10 @@ jq -e '
   and .iteration_metrics[0].too_far_ahead_errors == 1
   and .iteration_metrics[0].metrics.lfb_spread == {p50: 3, p95: 3, max: 3, min: 3, samples: 1}
   and .tracked_metrics.lfb_spread == {p50: 3, p95: 3, max: 3, samples: 1}
+  and .tracked_metrics.ca_envelope_mean_us == {p50: 50, p95: 50, max: 50, samples: 1}
+  and .tracked_metrics.ca_seal_attribution_mean_us == {p50: 5, p95: 5, max: 5, samples: 1}
+  and .tracked_metrics.ca_conservation_audit_failures.max == 0
+  and .tracked_metrics.ca_conservation_audit_runs.max == 3
 ' "$TMP/output/summary.json" >/dev/null
 grep -q 'replay_cache_retained_bytes,1048576' \
 	"$TMP/output/iteration-00001-docker/node-metrics-timeseries.csv"

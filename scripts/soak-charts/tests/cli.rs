@@ -111,7 +111,11 @@ fn manifest_tracks_rendered_panels_and_omits_all_zero_alert_panels() {
               "iterations_per_hour": 12.5,
               "too_far_ahead_errors": 0,
               "tracked_metrics": {
-                "lfb_spread": { "p95": 2, "max": 4 }
+                "lfb_spread": { "p95": 2, "max": 4 },
+                "ca_envelope_mean_us": { "p50": 180.5, "p95": 240.0, "max": 400.0 },
+                "ca_seal_attribution_mean_us": { "p50": 15.0, "p95": 20.0, "max": 31.0 },
+                "ca_conservation_audit_failures": { "max": 0 },
+                "ca_conservation_audit_runs": { "max": 12 }
               }
             }
           }
@@ -142,6 +146,9 @@ fn manifest_tracks_rendered_panels_and_omits_all_zero_alert_panels() {
     assert!(throughput.contains(">08-10</text>"));
     assert!(!throughput.contains(">date</text>"));
     assert!(!files.iter().any(|file| file.contains("too-far-ahead")));
+    assert!(files.contains(&"chart-ca-overhead-daily-light.svg".to_string()));
+    assert!(files.contains(&"chart-ca-overhead-daily-dark.svg".to_string()));
+    assert!(!files.iter().any(|file| file.contains("ca-audit-failures")));
     assert!(files
         .iter()
         .all(|file| test_dir.path().join("output").join(file).is_file()));

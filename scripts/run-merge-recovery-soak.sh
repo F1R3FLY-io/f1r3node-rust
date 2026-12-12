@@ -1243,7 +1243,43 @@ scrape_node_memory_timeseries() {
 				if (queued == "") queued = "-"
 				printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", elapsed, node, rss, entries, retained, active, limit, queued
 			}' >>"$tsv"
+		emit_cost_accounting_metrics "$iteration_dir" "$node" "$metrics_body" || true
 	done < <(docker ps --filter 'name=rnode.' --format '{{.Names}}' 2>/dev/null || true)
+}
+
+emit_cost_accounting_metrics() {
+	local iteration_dir="$1" node="$2" metrics_body="$3" state previous result
+	state="$1/.cost-accounting-state.${2//[^A-Za-z0-9._-]/_}"
+	previous="$(cat "$state" 2>/dev/null || true)"
+	result="$(printf '%s\n' "$metrics_body" | awk -v node="$node" -v previous="$previous" '
+		/^v[67]_envelope_time_sum[{ ]/ { envelope_sum += $NF; timed = 1 }
+		/^v[67]_envelope_time_count[{ ]/ { envelope_count += $NF }
+		/^accounting_seal_attribution_time_sum[{ ]/ { seal_sum += $NF; timed = 1 }
+		/^accounting_seal_attribution_time_count[{ ]/ { seal_count += $NF }
+		/^v6_conservation_audit_failures(_total)?[{ ]/ { failures += $NF; audited = 1 }
+		/^v6_conservation_audit_runs(_total)?[{ ]/ { runs += $NF; audited = 1 }
+		function sample(name, sum, count, old_sum, old_count) {
+			if (count < old_count) { old_sum = 0; old_count = 0 }
+			if (count > old_count)
+				printf "SOAK_METRIC name=%s value=%.3f node=%s\n", name, (sum - old_sum) / (count - old_count) * 1000000, node
+		}
+		END {
+			split(previous, old, " ")
+			if (timed) {
+				sample("ca_envelope_mean_us", envelope_sum, envelope_count, old[1] + 0, old[2] + 0)
+				sample("ca_seal_attribution_mean_us", seal_sum, seal_count, old[3] + 0, old[4] + 0)
+			}
+			if (audited) {
+				printf "SOAK_METRIC name=ca_conservation_audit_failures value=%d node=%s\n", failures, node
+				printf "SOAK_METRIC name=ca_conservation_audit_runs value=%d node=%s\n", runs, node
+			}
+			if (timed)
+				printf "STATE %.9f %d %.9f %d\n", envelope_sum, envelope_count, seal_sum, seal_count
+		}')" || return 0
+	case "$result" in
+		*STATE\ *) printf '%s\n' "$result" | sed -n 's/^STATE //p' >"$state" 2>/dev/null || true ;;
+	esac
+	printf '%s\n' "$result" | grep '^SOAK_METRIC ' >>"$iteration_dir/cost-accounting-metrics.log" 2>/dev/null || true
 }
 
 # Drop content-duplicate files from a newline-separated list on stdin (first

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "comment": "Registry of soak-tracked metrics. Adding a metric is data, not code: emit a SOAK_METRIC line from the integration harness and declare it here. The collector, the weekly/nightly aggregation, the dashboard charts and the gate all read this file.",
+  "comment": "Registry of soak-tracked metrics. Adding a metric is data, not code: emit a SOAK_METRIC line from the integration harness or the soak runner and declare it here. The collector, the weekly/nightly aggregation, the dashboard charts and the gate all read this file.",
   "line_format": "SOAK_METRIC name=<key> value=<number> [phase=<label>] [node=<name>]",
   "gate_policies": {
     "track": "Record and chart only. Never fails or warns on week-over-week movement. Use until enough history exists to set a defensible threshold. A max_abs ceiling, if set, still applies as a runaway guard.",
@@ -24,6 +24,74 @@
       "chart": {
         "show": true,
         "series": ["p95", "max"]
+      }
+    },
+    {
+      "key": "ca_envelope_mean_us",
+      "label": "Cost accounting envelope time",
+      "unit": "us",
+      "description": "Mean time for each deploy envelope of the cost accounting executor, for play and replay together. The soak runner calculates one sample for each node at each monitor snapshot from the sum and count of the node envelope time histogram.",
+      "aggregate": ["p50", "p95", "max"],
+      "direction": "lower_better",
+      "gate": {
+        "policy": "track",
+        "regression_threshold_pct": null,
+        "max_abs": null
+      },
+      "chart": {
+        "show": true,
+        "series": ["p95"]
+      }
+    },
+    {
+      "key": "ca_seal_attribution_mean_us",
+      "label": "Seal attribution time",
+      "unit": "us",
+      "description": "Mean seal attribution time for each deploy envelope, for play and replay together. The soak runner calculates one sample for each node at each monitor snapshot from the sum and count of the node seal attribution time histogram.",
+      "aggregate": ["p50", "p95", "max"],
+      "direction": "lower_better",
+      "gate": {
+        "policy": "track",
+        "regression_threshold_pct": null,
+        "max_abs": null
+      },
+      "chart": {
+        "show": true,
+        "series": ["p95"]
+      }
+    },
+    {
+      "key": "ca_conservation_audit_failures",
+      "label": "Conservation audit failures",
+      "unit": "failures",
+      "description": "Value of the conservation audit failure counter of one node. The roll-up keeps the largest value of one node in one iteration. The expected value is 0.",
+      "aggregate": ["max"],
+      "direction": "lower_better",
+      "gate": {
+        "policy": "track",
+        "regression_threshold_pct": null,
+        "max_abs": null
+      },
+      "chart": {
+        "show": true,
+        "series": ["max"]
+      }
+    },
+    {
+      "key": "ca_conservation_audit_runs",
+      "label": "Conservation audit runs",
+      "unit": "runs",
+      "description": "Value of the conservation audit run counter of one node. The roll-up keeps the largest value of one node in one iteration. It shows that the audit ran when the failure count is 0.",
+      "aggregate": ["max"],
+      "direction": "higher_better",
+      "gate": {
+        "policy": "track",
+        "regression_threshold_pct": null,
+        "max_abs": null
+      },
+      "chart": {
+        "show": false,
+        "series": ["max"]
       }
     }
   ]

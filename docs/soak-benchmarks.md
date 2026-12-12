@@ -213,6 +213,7 @@ the too-far-ahead counter is suppressed while it is all-zero — the page shows 
 no-data suppression: its stable eighth slot remains visible with an awaiting-data
 message until the harness emits its first sample, preventing a missing upstream
 contract from masquerading as a seven-chart layout.
+The two cost accounting panels also stay visible with an awaiting-data message until a soak records their first sample.
 
 Dashboard deep links use `?series=weekend` or `?series=daily`; chart permalinks
 add a stable fragment such as `#chart-weekend-lfb-spread`. The README badges use
@@ -449,11 +450,31 @@ Passive (the soak's own load, per iteration, rolled up per run):
 | finalization latency p50 / p95 / p99 | `f1r3fly.propose.timing` node logs |
 | too-far-ahead errors | count of proposal rejections logged as too far ahead of the last finalized block, node logs |
 | LFB convergence spread (p95 / max) | `SOAK_METRIC` registry (`scripts/bench/soak-metrics.json`), track-only |
+| cost accounting overhead (envelope p95, seal attribution p95) | node `/metrics` histograms, written as `SOAK_METRIC` lines by the soak runner, track-only |
+| conservation audit failures and audit runs (max) | node `/metrics` counters, written as `SOAK_METRIC` lines by the soak runner, track-only |
 
 Active (controlled-rate benchmark segments interleaved every Nth iteration —
 a fresh local shard flooded at a fixed deploy rate for run-over-run comparable
 latency): p50/p95 submit→finalize latency, throughput, finalization rate,
 peak RSS. See `scripts/bench/run-bench-segment.sh`.
+
+### Cost accounting metrics (2026-12-12)
+
+The [cost accounting](Glossary.md#cost-accounting) release train adds node metrics that `dev` and `master` code does not have.
+The soak runner reads them from the `/metrics` response that it already gets for the memory gauges.
+It writes `SOAK_METRIC` lines to `cost-accounting-metrics.log` in the iteration directory, and the registry collector reads that file.
+A node without these metrics writes no line, so the two panels stay empty for that soak.
+The scrape works only for the Docker provider.
+
+- **[Cost accounting overhead](Glossary.md#cost-accounting-overhead)** uses the keys `ca_envelope_mean_us` and `ca_seal_attribution_mean_us`.
+  The node exports the envelope time and the seal attribution time as bucket histograms with a smallest bucket of 1 ms.
+  The runner thus calculates a mean from the `_sum` and `_count` series, for each node, for the interval since the previous snapshot.
+  Each sample adds the `play` and `replay` phases together. The panel shows the p95 of the samples in microseconds.
+- **[Conservation audit failures](Glossary.md#conservation-audit-failures)** uses the keys `ca_conservation_audit_failures` and `ca_conservation_audit_runs`.
+  Each sample is the counter value of one node. The roll-up keeps the largest value.
+  The panel shows a zero badge while all values are 0, and its caption gives the latest audit run count.
+
+The [design note](designs/ca-telemetry-soak-charts.md) records the decisions.
 
 ### Newly added metrics (2026-07-30)
 

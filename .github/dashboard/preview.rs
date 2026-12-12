@@ -95,6 +95,9 @@ struct Run {
     too_far_ahead: u64,
     lfb_p95: u64,
     lfb_max: u64,
+    ca_envelope_us: f64,
+    ca_seal_us: f64,
+    ca_audit_runs: u64,
     docker: (u64, u64),
     subprocess: (u64, u64),
     active: bool,
@@ -137,7 +140,11 @@ impl Run {
                 r#""too_far_ahead_errors": {}, "#,
                 r#""providers": {{"docker": {{"iterations": {}, "failures": {}}}, "#,
                 r#""subprocess": {{"iterations": {}, "failures": {}}}}}, "#,
-                r#""tracked_metrics": {{"lfb_spread": {{"p95": {}, "max": {}}}}}}}, "active": {}}}"#
+                r#""tracked_metrics": {{"lfb_spread": {{"p95": {}, "max": {}}}, "#,
+                r#""ca_envelope_mean_us": {{"p50": {}, "p95": {}, "max": {}}}, "#,
+                r#""ca_seal_attribution_mean_us": {{"p50": {}, "p95": {}, "max": {}}}, "#,
+                r#""ca_conservation_audit_failures": {{"max": 0}}, "#,
+                r#""ca_conservation_audit_runs": {{"max": {}}}}}}}, "active": {}}}"#
             ),
             self.run_json(),
             self.iterations,
@@ -156,6 +163,13 @@ impl Run {
             self.subprocess.1,
             self.lfb_p95,
             self.lfb_max,
+            r(self.ca_envelope_us * 0.7, 1),
+            r(self.ca_envelope_us, 1),
+            r(self.ca_envelope_us * 1.6, 1),
+            r(self.ca_seal_us * 0.7, 1),
+            r(self.ca_seal_us, 1),
+            r(self.ca_seal_us * 1.6, 1),
+            self.ca_audit_runs,
             active
         )
     }
@@ -188,6 +202,8 @@ fn series(
         cpu = (cpu * (1.0 + rng.unif(-0.04, 0.05))).clamp(5.0, 100.0);
         let lfb_p95 = 1 + (rng.unif(0.0, 3.0) as u64);
         let lfb_max = lfb_p95 + (rng.unif(0.0, 2.0) as u64);
+        let ca_envelope_us = rng.unif(180.0, 260.0);
+        let ca_seal_us = ca_envelope_us * rng.unif(0.08, 0.14);
 
         // One deliberately regressed run per series, so the failure styling is
         // exercised by the default fixture instead of needing a hand edit.
@@ -226,6 +242,9 @@ fn series(
             too_far_ahead,
             lfb_p95,
             lfb_max,
+            ca_envelope_us,
+            ca_seal_us,
+            ca_audit_runs: it * 3,
             docker: (dk, (dk as f64 * f) as u64),
             subprocess: (sp, (sp as f64 * f * 1.3) as u64),
             active,

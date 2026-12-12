@@ -83,6 +83,15 @@ struct Passive {
 #[derive(Deserialize)]
 struct TrackedMetrics {
     lfb_spread: Option<LfbSpread>,
+    ca_envelope_mean_us: Option<TrackedValue>,
+    ca_seal_attribution_mean_us: Option<TrackedValue>,
+    ca_conservation_audit_failures: Option<TrackedValue>,
+}
+
+#[derive(Deserialize)]
+struct TrackedValue {
+    p95: Option<f64>,
+    max: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -203,8 +212,9 @@ struct PanelDef {
 fn p(e: &Entry) -> Option<&Passive> { e.passive.as_ref() }
 fn a(e: &Entry) -> Option<&Active> { e.active.as_ref() }
 fn lfb(e: &Entry) -> Option<&LfbSpread> { p(e)?.tracked_metrics.as_ref()?.lfb_spread.as_ref() }
+fn tracked(e: &Entry) -> Option<&TrackedMetrics> { p(e)?.tracked_metrics.as_ref() }
 
-const PANELS: [PanelDef; 7] = [
+const PANELS: [PanelDef; 9] = [
     PanelDef {
         slug: "throughput",
         y_title: "iterations / hour",
@@ -314,6 +324,35 @@ const PANELS: [PanelDef; 7] = [
         ],
         area_under_first: false,
         skip_if_all_zero: false,
+    },
+    PanelDef {
+        slug: "ca-overhead",
+        y_title: "µs / envelope",
+        series: &[
+            SeriesDef {
+                name: "envelope p95",
+                color: 0,
+                get: |e| tracked(e)?.ca_envelope_mean_us.as_ref()?.p95,
+            },
+            SeriesDef {
+                name: "seal attribution p95",
+                color: 1,
+                get: |e| tracked(e)?.ca_seal_attribution_mean_us.as_ref()?.p95,
+            },
+        ],
+        area_under_first: false,
+        skip_if_all_zero: false,
+    },
+    PanelDef {
+        slug: "ca-audit-failures",
+        y_title: "failures / node",
+        series: &[SeriesDef {
+            name: "max",
+            color: 2,
+            get: |e| tracked(e)?.ca_conservation_audit_failures.as_ref()?.max,
+        }],
+        area_under_first: false,
+        skip_if_all_zero: true,
     },
 ];
 
