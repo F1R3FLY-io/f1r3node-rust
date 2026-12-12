@@ -197,6 +197,12 @@ pub struct ApiServer {
     )]
     pub report_cache_retention_blocks: u32,
 
+    #[serde(rename = "report-capture-in-validation", default)]
+    pub report_capture_in_validation: bool,
+
+    #[serde(rename = "report-capture-verify-every", default)]
+    pub report_capture_verify_every: u32,
+
     #[serde(rename = "exploratory-deploy-max-concurrent")]
     pub exploratory_deploy_max_concurrent: usize,
     #[serde(rename = "exploratory-deploy-phlo-limit")]

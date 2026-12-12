@@ -796,6 +796,25 @@ curl "http://localhost:40453/reporting/trace?blockHash=3bfdf56f...&forceReplay=f
 | `422` | The block carries a deploy whose phlo limit is above `maxPhloLimit`, so it is not replayed. Genesis is exempt |
 | `500` | Node-side failure (`replay_failure`, `kv_store_error`, `lock_error`, `unknown_error`) |
 
+**Event counts.** The order of parallel Rholang branches depends on thread scheduling. A persistent receive, for example a contract, that fires at once is installed again, and the report then contains a second, identical `consume` event. Two reports of the same block can therefore differ in the number of `consume` and `produce` events. The `COMM` events and the post-state are always the same. To compare two reports, compare their `COMM` events.
+
+#### Block report capture metrics
+
+The node exports these metrics on `/metrics` of the HTTP API port.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `block_report_capture_stored` | counter | Validated blocks whose events the node kept |
+| `block_report_capture_used` | counter | Reports built from kept events |
+| `block_report_capture_rejected` | counter | Kept events that the node did not use (decode failure or different post-state); the node replayed the block |
+| `block_report_capture_evicted` | counter | Kept events removed before finalization because the buffer was full |
+| `block_report_capture_buffered`, `block_report_capture_buffered_bytes` | gauge | Blocks and bytes in the buffer |
+| `block_report_capture_encode_seconds` | histogram | Time to encode the kept events of one block |
+| `block_report_capture_verify_match` | counter | Comparisons with equivalent reports (`api-server.report-capture-verify-every`) |
+| `block_report_capture_verify_repeated_install` | counter | Of these, comparisons that differ only in repeated `consume` or `produce` events |
+| `block_report_capture_verify_mismatch` | counter | Comparisons with different reports; the node logs the difference |
+| `block_report_capture_verify_failed` | counter | Comparisons where the second replay failed |
+
 ---
 
 ### High-Level Query Endpoints
@@ -1140,6 +1159,8 @@ Proto definitions: `models/src/main/protobuf/DeployServiceV1.proto`, `ProposeSer
 | **Validator** | `null` (omitted) | Not emitted |
 
 `null` means transfers are unavailable: block replay requires readonly mode, and a readonly node replays a block below `api-server.report-cache-retention-blocks` (default 1000 heights) only while no other replay runs. Over gRPC, `transfers_available` is `false` in the same cases. An empty array `[]` means the deploy had no transfers. Transfer amounts are exact decimal strings, see [64-bit integers and token amounts](#64-bit-integers-and-token-amounts).
+
+A read-only node with `api-server.report-capture-in-validation = true` (the default) builds the report of a finalized block from the events of its validation replay. It does not replay the block a second time, so transfers are usually available sooner after finalization. When the node has no kept events for a block, for example after a restart, it replays the block as before.
 
 ---
 

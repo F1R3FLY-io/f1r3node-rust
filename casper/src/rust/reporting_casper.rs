@@ -4,6 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use models::casper::{
+    BlockEventInfo, DeployInfoWithEventData, SingleReport, SystemDeployInfoWithEventData,
+};
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, ProcessedDeploy, ProcessedSystemDeploy, SystemDeployData,
@@ -13,11 +16,15 @@ use rholang::rust::interpreter::system_processes::{BlockData, Definition};
 use rspace_plus_plus::rspace::errors::RSpaceError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::reporting_rspace::{ReportBatch, ReportingRspace};
+use rspace_plus_plus::rspace::reporting_transformer::ReportingTransformer;
 use rspace_plus_plus::rspace::rspace::RSpaceStore;
 use shared::rust::ByteString;
 
+use crate::rust::reporting_proto_transformer::{to_proto_phase, ReportingProtoTransformer};
+
 /// Reporting events for one phase-segment of a deploy's replay.
-type DeployReportEvents = Vec<ReportBatch<Par, BindPattern, ListParWithRandom, TaggedContinuation>>;
+pub type DeployReportEvents =
+    Vec<ReportBatch<Par, BindPattern, ListParWithRandom, TaggedContinuation>>;
 
 /// Deploy details + reporting events
 #[derive(Clone, Debug)]
@@ -41,7 +48,325 @@ pub struct ReplayResult {
     pub post_state_hash: ByteString,
 }
 
-type RhoReportingRspace = ReportingRspace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
+pub type RhoReportingRspace =
+    ReportingRspace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
+
+#[derive(Clone)]
+pub struct ReportCaptureBuffer {
+    capacity: usize,
+    inner: Arc<std::sync::Mutex<ReportCaptureInner>>,
+}
+
+#[derive(Default)]
+struct ReportCaptureInner {
+    order: std::collections::VecDeque<models::rust::block_hash::BlockHash>,
+    reports: HashMap<models::rust::block_hash::BlockHash, Vec<u8>>,
+    bytes: usize,
+}
+
+impl ReportCaptureInner {
+    fn publish_gauges(&self) {
+        metrics::gauge!("block_report.capture_buffered", "source" => "casper")
+            .set(self.reports.len() as f64);
+        metrics::gauge!("block_report.capture_buffered_bytes", "source" => "casper")
+            .set(self.bytes as f64);
+    }
+}
+
+impl ReportCaptureBuffer {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            inner: Arc::new(std::sync::Mutex::new(ReportCaptureInner::default())),
+        }
+    }
+
+    pub fn insert(&self, block_hash: models::rust::block_hash::BlockHash, encoded: Vec<u8>) {
+        let mut inner = self.inner.lock().expect("report capture buffer lock");
+        let added = encoded.len();
+        match inner.reports.insert(block_hash.clone(), encoded) {
+            Some(previous) => inner.bytes = inner.bytes.saturating_sub(previous.len()),
+            None => inner.order.push_back(block_hash),
+        }
+        inner.bytes += added;
+        while inner.reports.len() > self.capacity {
+            let Some(oldest) = inner.order.pop_front() else {
+                break;
+            };
+            if let Some(evicted) = inner.reports.remove(&oldest) {
+                inner.bytes = inner.bytes.saturating_sub(evicted.len());
+                metrics::counter!("block_report.capture_evicted", "source" => "casper")
+                    .increment(1);
+            }
+        }
+        if inner.order.len() > self.capacity.saturating_mul(2) {
+            let ReportCaptureInner { order, reports, .. } = &mut *inner;
+            order.retain(|hash| reports.contains_key(hash));
+        }
+        metrics::counter!("block_report.capture_stored", "source" => "casper").increment(1);
+        inner.publish_gauges();
+    }
+
+    pub fn take(&self, block_hash: &models::rust::block_hash::BlockHash) -> Option<Vec<u8>> {
+        let mut inner = self.inner.lock().expect("report capture buffer lock");
+        let taken = inner.reports.remove(block_hash);
+        if let Some(encoded) = &taken {
+            inner.bytes = inner.bytes.saturating_sub(encoded.len());
+        }
+        inner.publish_gauges();
+        taken
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner
+            .lock()
+            .expect("report capture buffer lock")
+            .reports
+            .len()
+    }
+
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
+}
+
+fn batches_to_proto(
+    transformer: &ReportingProtoTransformer,
+    batches: &DeployReportEvents,
+) -> Vec<SingleReport> {
+    batches
+        .iter()
+        .map(|batch| SingleReport {
+            events: batch
+                .events
+                .iter()
+                .map(|event| ReportingTransformer::transform_event(transformer, event))
+                .collect(),
+            phase: to_proto_phase(batch.phase),
+        })
+        .collect()
+}
+
+pub fn deploy_reports_to_proto(result: &[DeployReportResult]) -> Vec<DeployInfoWithEventData> {
+    let transformer = ReportingProtoTransformer::new();
+    result
+        .iter()
+        .map(|p| DeployInfoWithEventData {
+            deploy_info: Some(p.processed_deploy.clone().to_deploy_info()).into(),
+            report: batches_to_proto(&transformer, &p.events),
+        })
+        .collect()
+}
+
+pub fn system_deploy_reports_to_proto(
+    result: &[SystemDeployReportResult],
+) -> Vec<SystemDeployInfoWithEventData> {
+    let transformer = ReportingProtoTransformer::new();
+    result
+        .iter()
+        .map(|sd| SystemDeployInfoWithEventData {
+            system_deploy: Some(SystemDeployData::to_proto(
+                sd.processed_system_deploy.clone(),
+            ))
+            .into(),
+            report: batches_to_proto(&transformer, &sd.events),
+        })
+        .collect()
+}
+
+pub fn encode_captured_report(report: &ReplayResult) -> Vec<u8> {
+    let info = BlockEventInfo {
+        block_info: None.into(),
+        deploys: deploy_reports_to_proto(&report.deploy_report_result),
+        system_deploys: system_deploy_reports_to_proto(&report.system_deploy_report_result),
+        post_state_hash: report.post_state_hash.clone().into(),
+    };
+    prost::Message::encode_to_vec(&info)
+}
+
+pub fn same_single_reports(left: &[SingleReport], right: &[SingleReport]) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right.iter()).all(|(l, r)| {
+            if l.phase != r.phase || l.events.len() != r.events.len() {
+                return false;
+            }
+            if l.events == r.events {
+                return true;
+            }
+            let sorted = |report: &SingleReport| {
+                let mut keys: Vec<Vec<u8>> = report
+                    .events
+                    .iter()
+                    .map(prost::Message::encode_to_vec)
+                    .collect();
+                keys.sort_unstable();
+                keys
+            };
+            sorted(l) == sorted(r)
+        })
+}
+
+pub fn equivalent_single_reports(left: &[SingleReport], right: &[SingleReport]) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right.iter()).all(|(l, r)| {
+            if l.phase != r.phase {
+                return false;
+            }
+            if l.events == r.events {
+                return true;
+            }
+            let mut counts: HashMap<Vec<u8>, (usize, usize, bool)> = HashMap::new();
+            for (events, left_side) in [(&l.events, true), (&r.events, false)] {
+                for event in events.iter() {
+                    let is_comm = matches!(
+                        event.report,
+                        Some(models::casper::report_proto::Report::Comm(_))
+                    );
+                    let entry = counts
+                        .entry(prost::Message::encode_to_vec(event))
+                        .or_insert((0, 0, is_comm));
+                    if left_side {
+                        entry.0 += 1;
+                    } else {
+                        entry.1 += 1;
+                    }
+                }
+            }
+            counts.values().all(|(left_count, right_count, is_comm)| {
+                left_count == right_count || (!is_comm && *left_count > 0 && *right_count > 0)
+            })
+        })
+}
+
+pub fn describe_single_reports_diff(left: &[SingleReport], right: &[SingleReport]) -> String {
+    let shape = |reports: &[SingleReport]| {
+        reports
+            .iter()
+            .map(|report| format!("{}:{}", report.phase, report.events.len()))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut out = format!(
+        "batches left={} right={}; shape left=[{}] right=[{}]",
+        left.len(),
+        right.len(),
+        shape(left),
+        shape(right)
+    );
+    let truncate = |text: String| {
+        if text.len() > 800 {
+            let mut end = 800;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            format!("{}...", &text[..end])
+        } else {
+            text
+        }
+    };
+    let empty = SingleReport::default();
+    for index in 0..left.len().max(right.len()) {
+        let l = left.get(index).unwrap_or(&empty);
+        let r = right.get(index).unwrap_or(&empty);
+        if same_single_reports(std::slice::from_ref(l), std::slice::from_ref(r)) {
+            continue;
+        }
+        let mut left_keys: Vec<(Vec<u8>, usize)> = l
+            .events
+            .iter()
+            .enumerate()
+            .map(|(i, event)| (prost::Message::encode_to_vec(event), i))
+            .collect();
+        let mut right_keys: Vec<(Vec<u8>, usize)> = r
+            .events
+            .iter()
+            .enumerate()
+            .map(|(i, event)| (prost::Message::encode_to_vec(event), i))
+            .collect();
+        left_keys.sort_unstable();
+        right_keys.sort_unstable();
+        let (mut only_left, mut only_right) = (Vec::new(), Vec::new());
+        let (mut i, mut j) = (0, 0);
+        while i < left_keys.len() || j < right_keys.len() {
+            match (left_keys.get(i), right_keys.get(j)) {
+                (Some(a), Some(b)) if a.0 == b.0 => {
+                    i += 1;
+                    j += 1;
+                }
+                (Some(a), Some(b)) if a.0 < b.0 => {
+                    only_left.push(a.1);
+                    i += 1;
+                }
+                (Some(_), Some(b)) => {
+                    only_right.push(b.1);
+                    j += 1;
+                }
+                (Some(a), None) => {
+                    only_left.push(a.1);
+                    i += 1;
+                }
+                (None, Some(b)) => {
+                    only_right.push(b.1);
+                    j += 1;
+                }
+                (None, None) => break,
+            }
+        }
+        out.push_str(&format!(
+            "; first differing batch {} phase left={} right={}; only_left={} only_right={}",
+            index,
+            l.phase,
+            r.phase,
+            only_left.len(),
+            only_right.len()
+        ));
+        let window = |text: &str, at: usize| {
+            let mut start = at.saturating_sub(300);
+            while !text.is_char_boundary(start) {
+                start -= 1;
+            }
+            let mut end = (at + 500).min(text.len());
+            while !text.is_char_boundary(end) {
+                end += 1;
+            }
+            text[start..end].to_string()
+        };
+        for (left_position, right_position) in only_left.iter().zip(only_right.iter()).take(4) {
+            let left_text = format!("{:?}", l.events[*left_position]);
+            let right_text = format!("{:?}", r.events[*right_position]);
+            let first_diff = left_text
+                .bytes()
+                .zip(right_text.bytes())
+                .position(|(a, b)| a != b)
+                .unwrap_or(left_text.len().min(right_text.len()));
+            out.push_str(&format!(
+                "; pair L[{}]/R[{}] debug_equal={} len={}/{} first_diff_at={} L~[{}] R~[{}]",
+                left_position,
+                right_position,
+                left_text == right_text,
+                left_text.len(),
+                right_text.len(),
+                first_diff,
+                window(&left_text, first_diff),
+                window(&right_text, first_diff)
+            ));
+        }
+        for position in only_left.iter().skip(only_right.len()).take(3) {
+            out.push_str(&format!(
+                "; L[{}]={}",
+                position,
+                truncate(format!("{:?}", l.events[*position]))
+            ));
+        }
+        for position in only_right.iter().skip(only_left.len()).take(3) {
+            out.push_str(&format!(
+                "; R[{}]={}",
+                position,
+                truncate(format!("{:?}", r.events[*position]))
+            ));
+        }
+        break;
+    }
+    out
+}
 
 /// Trait for reporting casper functionality
 #[async_trait]
@@ -256,6 +581,28 @@ impl RhoReporterCasper {
 /// Factory function to create noop reporting casper
 pub fn noop() -> Arc<dyn ReportingCasper> { Arc::new(NoopReportingCasper) }
 
+pub fn same_report_events(left: &DeployReportEvents, right: &DeployReportEvents) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right.iter()).all(|(l, r)| {
+            if l.phase != r.phase || l.events.len() != r.events.len() {
+                return false;
+            }
+            if l.events == r.events {
+                return true;
+            }
+            let sorted = |batch: &ReportBatch<_, _, _, _>| {
+                let mut keys: Vec<String> = batch
+                    .events
+                    .iter()
+                    .map(|event| format!("{:?}", event))
+                    .collect();
+                keys.sort_unstable();
+                keys
+            };
+            sorted(l) == sorted(r)
+        })
+}
+
 /// Factory function to create rho reporter with real reporting capability
 pub fn rho_reporter(
     rspace_store: &RSpaceStore,
@@ -393,6 +740,9 @@ impl ReportingRuntime {
         .map_err(|e| e.to_string())?;
 
         rholang::rust::interpreter::rho_runtime::bootstrap_registry(&runtime).await;
+        reporting_space
+            .get_report()
+            .map_err(|e| format!("Failed to clear registry bootstrap report: {}", e))?;
 
         Ok(ReportingRuntime {
             runtime,

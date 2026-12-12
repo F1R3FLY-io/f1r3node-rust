@@ -179,6 +179,26 @@ where
         }
     }
 
+    pub fn spawn_from(
+        source: &ReplayRSpace<C, P, A, K>,
+        root: &crate::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
+        let report = Arc::new(Mutex::new(Vec::new()));
+        let soft_report = Arc::new(Mutex::new(Vec::new()));
+        let current_phase = Arc::new(Mutex::new(ReportPhase::Unspecified));
+        let logger = Box::new(ReportingLogger {
+            report: report.clone(),
+            soft_report: soft_report.clone(),
+        });
+        let replay_rspace = source.spawn_with_logger(root, logger)?;
+        Ok(ReportingRspace {
+            replay_rspace,
+            report,
+            soft_report,
+            current_phase,
+        })
+    }
+
     /// Creates [[ReportingRspace]] from [[KeyValueStore]]'s
     pub fn create(
         store: super::rspace::RSpaceStore,
