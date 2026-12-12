@@ -27,6 +27,7 @@ path = "src/bin/scaling_report.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "81094a169a84f0a4c354d02b519dba5e6f4e6b4a", optional = true }
 crypto = { path = "../crypto" }
 models = { path = "../models" }
 rho-pure-eval = { path = "../rho-pure-eval" }
@@ -96,6 +97,9 @@ proptest = { workspace = true }
 rand = { workspace = true }
 
 [features]
+# f1r3lang DDL parser and elaborator (Module/Theory declarations), from mettail-rust.
+# Off by default. No charging, storage or system process is attached yet.
+f1r3lang-ddl = ["dep:mettail-elab"]
 scaling-probes = ["shared/scaling-probes"]
 chromadb = [
 	"dep:chroma",
