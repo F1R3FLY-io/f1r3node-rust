@@ -92,6 +92,12 @@
       "sha256": "03861d661aebc68a6972745c26f97f9e70c62d276fec8e42d9525b2475f5d74a"
     },
     {
+      "file": "docs/casper/cbc-evidence/history/04159b83e1e171bc1b748643662f4efa62e4524a59e2f9f0891e98dd16299449-scripts-ci-verify-soak-cleanup-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-verify-soak-cleanup-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "04159b83e1e171bc1b748643662f4efa62e4524a59e2f9f0891e98dd16299449"
+    },
+    {
       "file": "docs/casper/cbc-evidence/history/045017bc52aa87b8306287c112cb4029382ddde00bb817c466b471c76d8dac08-scripts-cbc-sh.md",
       "original_path": "docs/casper/cbc-evidence/scripts-cbc-sh.md",
       "commit": "45a282f78db016c2b152ae5960bb9e2de025ca6f",
@@ -102,6 +108,12 @@
       "original_path": "docs/casper/cbc-evidence/scripts-ci-check-soak-cleanup-sh.md",
       "commit": "2b488eb5af3e2dd1ac56279758a7286d771a41bb",
       "sha256": "04643c8d3d9b7fabc6eb23c4ea0a88a2a3392665b50437bf1a1c78dd23f44478"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/059c6887a898a1dace2cc232c356390996224fb5733c6e7326a77350ef4c1298-scripts-ci-test-soak-cleanup-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-test-soak-cleanup-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "059c6887a898a1dace2cc232c356390996224fb5733c6e7326a77350ef4c1298"
     },
     {
       "file": "docs/casper/cbc-evidence/history/05f5768dbe403a98b6be3cd5fdecc0a1a90b3cd5e068c102e5226d6fb9fae989-scripts-ci-test-soak-cleanup-model-sh.md",
@@ -428,6 +440,12 @@
       "sha256": "151429587a9c54f83b82aaa9d2e3a346556a9c1518b40d11f584b79ef5861913"
     },
     {
+      "file": "docs/casper/cbc-evidence/history/15308e91cbfc210c8cdbd0ab49097f2127bd13d688ffaaed30f6b3298a550013-scripts-cbc-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-cbc-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "15308e91cbfc210c8cdbd0ab49097f2127bd13d688ffaaed30f6b3298a550013"
+    },
+    {
       "file": "docs/casper/cbc-evidence/history/15436fad19ec60d97a8236b3f68e0e649eaf3581041379e73c634e3319561078-formal-tlaplus-soak-cleanup-IgnoreStopFailure-cfg.md",
       "original_path": "docs/casper/cbc-evidence/formal-tlaplus-soak-cleanup-IgnoreStopFailure-cfg.md",
       "commit": "1941424286386ef410a84182f4ed16bde86e87cb",
@@ -674,6 +692,12 @@
       "sha256": "213153c2ddffa0de3d1d36ffe15ee8372805cf6e5a59e75d406c957140014c96"
     },
     {
+      "file": "docs/casper/cbc-evidence/history/21410c96563b67bb686b44d6f006c68ca2f60dd101e64e7ea432ec320064ab61-scripts-ci-check-soak-cleanup-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-check-soak-cleanup-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "21410c96563b67bb686b44d6f006c68ca2f60dd101e64e7ea432ec320064ab61"
+    },
+    {
       "file": "docs/casper/cbc-evidence/history/21750712b749bef8f3274991de60330c13f942976da8fd11e683925a505f0cb6-scripts-run-merge-recovery-soak-sh.md",
       "original_path": "docs/casper/cbc-evidence/scripts-run-merge-recovery-soak-sh.md",
       "commit": "c1d10ad99f0f2a5ea7092934fb137e22f4c89ea5",
@@ -726,6 +750,18 @@
       "original_path": "docs/casper/cbc-evidence/docs-casper-soak-cleanup-json.md",
       "commit": "19f78a4c66717450776a59db619a7169b6fd73b9",
       "sha256": "241c6475b31cdbc6a97598d93000808ebcfe5b5caa48f295121f3320f05197a0"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/242158158e82501276261f6e3e2d9c2383b0190cc785b72a01ba9294c17fc53e-formal-tlaplus-soak-cleanup-SkipResidualStop-cfg.md",
+      "original_path": "docs/casper/cbc-evidence/formal-tlaplus-soak-cleanup-SkipResidualStop-cfg.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "242158158e82501276261f6e3e2d9c2383b0190cc785b72a01ba9294c17fc53e"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/24a4a1a09e382da30c8717d1fe973be16b1b871b3390eb8668f562a1a4b43fea-formal-tlaplus-soak-cleanup-clean-cfg.md",
+      "original_path": "docs/casper/cbc-evidence/formal-tlaplus-soak-cleanup-clean-cfg.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "24a4a1a09e382da30c8717d1fe973be16b1b871b3390eb8668f562a1a4b43fea"
     },
     {
       "file": "docs/casper/cbc-evidence/history/25029493849ed336b1cd9d0288ff713fe64733276b4803b975742219d8850e36-scripts-ci-install-cbc-runtime-sh.md",
@@ -1376,6 +1412,12 @@
       "sha256": "441103a3fcad4d63b6260ee40b7a52c177f13fc0d9e873821f9581444d81af04"
     },
     {
+      "file": "docs/casper/cbc-evidence/history/449ab7b3af2605ae4c54dee347ad0b381c834a0a62b74828adb34045d5d47948-scripts-casper-soak-src-host-control-rs.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-casper-soak-src-host-control-rs.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "449ab7b3af2605ae4c54dee347ad0b381c834a0a62b74828adb34045d5d47948"
+    },
+    {
       "file": "docs/casper/cbc-evidence/history/44d0825ece1f618f5e783efcf5840185ac82d48d5d74f36c5267cd44701282e8-formal-tlaplus-soak-cleanup-IgnoreStopFailure-cfg.md",
       "original_path": "docs/casper/cbc-evidence/formal-tlaplus-soak-cleanup-IgnoreStopFailure-cfg.md",
       "commit": "3963e9c68abcebd48653e82c24630de41d87bcc4",
@@ -1452,6 +1494,12 @@
       "original_path": "docs/casper/cbc-evidence/github-actions-soak-segment-action-yml.md",
       "commit": "6fe625a984aafdfde7ed379dc2878c513238d881",
       "sha256": "48142a5d64de76883c783e823d09ae0f624d165fcf5f4d6587a7b438e03fde90"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/48300a5708832fdc2616b61b93d7d73aa2a92d3fa5e08af1bdde8eadc1a171b8-formal-tlaplus-soak-cleanup-SoakCleanup-tla.md",
+      "original_path": "docs/casper/cbc-evidence/formal-tlaplus-soak-cleanup-SoakCleanup-tla.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "48300a5708832fdc2616b61b93d7d73aa2a92d3fa5e08af1bdde8eadc1a171b8"
     },
     {
       "file": "docs/casper/cbc-evidence/history/48978803b817ae954af285fbc5678531f12bbf2d97655fd5382b7c0014e214b6-scripts-ci-test-soak-cleanup-sh.md",
@@ -1818,6 +1866,12 @@
       "original_path": "docs/casper/cbc-evidence/docs-casper-soak-cleanup-json.md",
       "commit": "d38d35d016588022ac88bb992f4ca589c510dfd6",
       "sha256": "58bc993c78703b7fd89725e252cc8379a4c166fe90c1c7cc7183619303248f39"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/594ff50c86ede20d5a4983142ecf19d3af391bbb01b71abfafb943551664388e-docs-casper-soak-cleanup-json.md",
+      "original_path": "docs/casper/cbc-evidence/docs-casper-soak-cleanup-json.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "594ff50c86ede20d5a4983142ecf19d3af391bbb01b71abfafb943551664388e"
     },
     {
       "file": "docs/casper/cbc-evidence/history/59e325cb89f61428a00734f2efb9931f2e4dbd68d0a8ade243f7809dfc9054b6-scripts-ci-test-soak-cleanup-regressions-sh.md",
@@ -2208,6 +2262,12 @@
       "original_path": "docs/casper/cbc-evidence/formal-tlaplus-soak-cleanup-EraseReason-cfg.md",
       "commit": "32e09bacef48ba50ec089748b0524db3aa6702c5",
       "sha256": "6d17c5182b83629961e876363755cd2101859391d5adf4dcf09720834d5ea72a"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/6d208fbfb6e8edbc36b347d9f7a6f762bc1788e712a3f4396824d5bb56af609c-scripts-run-merge-recovery-soak-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-run-merge-recovery-soak-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "6d208fbfb6e8edbc36b347d9f7a6f762bc1788e712a3f4396824d5bb56af609c"
     },
     {
       "file": "docs/casper/cbc-evidence/history/6d7c834ad54ea3db35baf13ba5a0e99d8432dd187e06d890fd6964847a853c65-scripts-ci-verify-soak-cleanup-sh.md",
@@ -2618,6 +2678,12 @@
       "sha256": "8041e8ac22ee4ac52be523a6cc45212ade870fc0c3bd9b37be1dbb421d26885a"
     },
     {
+      "file": "docs/casper/cbc-evidence/history/80a1c195507e6094d91fc694a8639a42fb5212154affe4490d69c24efc7f026f-scripts-ci-test-cbc-runtime-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-test-cbc-runtime-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "80a1c195507e6094d91fc694a8639a42fb5212154affe4490d69c24efc7f026f"
+    },
+    {
       "file": "docs/casper/cbc-evidence/history/81041a28b779e0e8b82c6bb16163ee0a5f12a7d1b9dcf1f9db60d3b0d16cd730-github-actions-soak-segment-action-yml.md",
       "original_path": "docs/casper/cbc-evidence/github-actions-soak-segment-action-yml.md",
       "commit": "09d45f2d29d91eb0bc731bbbe09a152476fe65e2",
@@ -2676,6 +2742,12 @@
       "original_path": "docs/casper/cbc-evidence/scripts-ci-test-soak-cleanup-sh.md",
       "commit": "9887a3af00349044a000a2ad37b2326efceb3008",
       "sha256": "8325868d06a4f3a2bda45885fe5137dd856813458ae1d50d1d9d241b99629457"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/838ed449960e2d3e9f6f2280df53b46b5bdd8183b5a355567a394c4ed7bd0f84-scripts-bench-test-run-merge-recovery-soak-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-bench-test-run-merge-recovery-soak-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "838ed449960e2d3e9f6f2280df53b46b5bdd8183b5a355567a394c4ed7bd0f84"
     },
     {
       "file": "docs/casper/cbc-evidence/history/839a6cca31aeee8621f029de7a46ef8054a4012b57e5d1b2c3a60146ea612b83-docs-claims-soak-segment-cleanup-md.md",
@@ -2930,6 +3002,12 @@
       "sha256": "94a8249296c21f37fd0a8e40a8207d6447af5e808bd15898a242e8135303e7fb"
     },
     {
+      "file": "docs/casper/cbc-evidence/history/94bfd2969d010663ed0d043152ae6e0998264950d995c75098f199e522bd94a7-formal-tlaplus-soak-cleanup-SkipOwnerStop-cfg.md",
+      "original_path": "docs/casper/cbc-evidence/formal-tlaplus-soak-cleanup-SkipOwnerStop-cfg.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "94bfd2969d010663ed0d043152ae6e0998264950d995c75098f199e522bd94a7"
+    },
+    {
       "file": "docs/casper/cbc-evidence/history/94db221ad761af0efa77cb7e777173d22be8cb7f8dffef171521dfab2f0c7f9a-scripts-bench-test-soak-segment-cleanup-sh.md",
       "original_path": "docs/casper/cbc-evidence/scripts-bench-test-soak-segment-cleanup-sh.md",
       "commit": "0e58dbeb9d875e4699f488996530ce26773e93c9",
@@ -3176,6 +3254,12 @@
       "sha256": "a12b08e81384e991a65448907dc447036633e3366860c4b14c0c8fcfe1c84114"
     },
     {
+      "file": "docs/casper/cbc-evidence/history/a19e94a349dfeca8d06b92b54b620eea735b8879b851f4a377a3ca34ebffea54-github-actions-soak-segment-action-yml.md",
+      "original_path": "docs/casper/cbc-evidence/github-actions-soak-segment-action-yml.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "a19e94a349dfeca8d06b92b54b620eea735b8879b851f4a377a3ca34ebffea54"
+    },
+    {
       "file": "docs/casper/cbc-evidence/history/a1b504ed809cf652e6a85a4c2c75842433eb940d7f9672e57ce97fabe22bec4b-scripts-casper-soak-src-host-control-rs.md",
       "original_path": "docs/casper/cbc-evidence/scripts-casper-soak-src-host-control-rs.md",
       "commit": "7e051e85110a28cb795828dc28e869ca78f18b92",
@@ -3368,6 +3452,12 @@
       "sha256": "abab21eca8f42b73fa2846cca8333cc376815ee1b80a496d3498230fc229d1e7"
     },
     {
+      "file": "docs/casper/cbc-evidence/history/abca8bbca271fbcbe1ed036d166916655d51553cf9001dc51df6d220bc35dd91-scripts-ci-test-soak-cleanup-model-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-test-soak-cleanup-model-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "abca8bbca271fbcbe1ed036d166916655d51553cf9001dc51df6d220bc35dd91"
+    },
+    {
       "file": "docs/casper/cbc-evidence/history/abe3b6446b9b8f60252e1344b933c509dd74c57ec07b8fff944b6c3bdfaa28cd-formal-tlaplus-soak-cleanup-SkipResidualStop-cfg.md",
       "original_path": "docs/casper/cbc-evidence/formal-tlaplus-soak-cleanup-SkipResidualStop-cfg.md",
       "commit": "bb7d2dfa4109ad6ea50b6a93d7f5c2011a51532d",
@@ -3440,6 +3530,12 @@
       "sha256": "aee94c815655f89113be84e0be7af71dcf2ede796fb512af4ab55506db3750a4"
     },
     {
+      "file": "docs/casper/cbc-evidence/history/af09733950496ae3a4a9b9d328febb6c8ee61de34ed335dd0e9b9802abc6ea8e-scripts-bench-test-soak-segment-cleanup-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-bench-test-soak-segment-cleanup-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "af09733950496ae3a4a9b9d328febb6c8ee61de34ed335dd0e9b9802abc6ea8e"
+    },
+    {
       "file": "docs/casper/cbc-evidence/history/af304e92e5a658db9b03e3325fc76f41756c52d1121cc8ac20c3d389a3c62206-github-workflows-merge-recovery-soak-yml.md",
       "original_path": "docs/casper/cbc-evidence/github-workflows-merge-recovery-soak-yml.md",
       "commit": "74d0a03c42336892cc1d3a2dd1f61c17d1cfdca8",
@@ -3456,6 +3552,12 @@
       "original_path": "docs/casper/cbc-evidence/github-workflows-merge-recovery-soak-yml.md",
       "commit": "48868405010d140f282601a506210753bc1d39cb",
       "sha256": "af494da03976e56da070a2ffd9e58632cd330f51414a14af3338e8fe4dcd3bb7"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/af5ab7215533f169c5f1966409786795b0d352b46353991483c7a7815a08627a-formal-tlaplus-soak-cleanup-IgnoreStopFailure-cfg.md",
+      "original_path": "docs/casper/cbc-evidence/formal-tlaplus-soak-cleanup-IgnoreStopFailure-cfg.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "af5ab7215533f169c5f1966409786795b0d352b46353991483c7a7815a08627a"
     },
     {
       "file": "docs/casper/cbc-evidence/history/af69e519d539093e1abd09c15cd06da558689bbaa2894bb3ad3b302d3e4c1779-formal-tlaplus-soak-cleanup-SkipResidualStop-cfg.md",
@@ -3480,6 +3582,12 @@
       "original_path": "docs/casper/cbc-evidence/scripts-ci-soak-cleanup-lock-closure-sh.md",
       "commit": "cf9405fef2b64a2c49f62ed0305a606ccb3c0f6b",
       "sha256": "b008a141aa909ec7e0c773f10e276cd79c788a8ba57d3a0184456c7250c52ef0"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/b0151549a1b86f7170d33a999c224cb59b603c9ec526e3ea04effca46d9199ba-docs-claims-soak-segment-cleanup-md.md",
+      "original_path": "docs/casper/cbc-evidence/docs-claims-soak-segment-cleanup-md.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "b0151549a1b86f7170d33a999c224cb59b603c9ec526e3ea04effca46d9199ba"
     },
     {
       "file": "docs/casper/cbc-evidence/history/b0cb628464131702857d36c110ad6b78f9755cb2076258f5c371872b70a73cb8-scripts-bench-test-run-merge-recovery-soak-sh.md",
@@ -3540,6 +3648,12 @@
       "original_path": "docs/casper/cbc-evidence/scripts-ci-soak-cleanup-lock-closure-sh.md",
       "commit": "45a282f78db016c2b152ae5960bb9e2de025ca6f",
       "sha256": "b4dc6f4c7a5d038582787bfb5640d4b404f632a5cc3c0f2025eda365a3198cac"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/b4ebea3a56340389c46a5bacd4304825cf9b0417d30c4ff4df9446f213d763b3-scripts-ci-test-soak-cleanup-regressions-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-test-soak-cleanup-regressions-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "b4ebea3a56340389c46a5bacd4304825cf9b0417d30c4ff4df9446f213d763b3"
     },
     {
       "file": "docs/casper/cbc-evidence/history/b507c3ac5a74519fa074ea44fd901d365d1ee7dbcef2aad43a5cbdce62e7c905-scripts-cbc-runtime-lock-json.md",
@@ -3674,6 +3788,12 @@
       "sha256": "bc9a619219bf2bb5928144eaa88b1d957e1112153bb87034fdca5c36715e8a69"
     },
     {
+      "file": "docs/casper/cbc-evidence/history/bcb2d6fbe75e0037e134564f6470022163e9f7dfcfcb4d88d726c0cbff9cfeca-scripts-ci-install-cbc-runtime-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-install-cbc-runtime-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "bcb2d6fbe75e0037e134564f6470022163e9f7dfcfcb4d88d726c0cbff9cfeca"
+    },
+    {
       "file": "docs/casper/cbc-evidence/history/bd2b3f50ab1bdfb890cb7c5e41209205d3a79caca498775ec594b01a766320fc-scripts-ci-soak-cleanup-lock-closure-sh.md",
       "original_path": "docs/casper/cbc-evidence/scripts-ci-soak-cleanup-lock-closure-sh.md",
       "commit": "06e3546da4bcbf862aa2daaaa022cc0606b96874",
@@ -3744,6 +3864,12 @@
       "original_path": "docs/casper/cbc-evidence/scripts-ci-test-soak-cleanup-regressions-sh.md",
       "commit": "9887a3af00349044a000a2ad37b2326efceb3008",
       "sha256": "bff27faefdf353dd9bac8bdf6abb4bd9ff9116aa94c82c767b607f8d38d6175a"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/bffb1382abf7e4cbd16c05ae815c96ba3aa1496aee031711af7c52d81b57219f-formal-tlaplus-soak-cleanup-EraseReason-cfg.md",
+      "original_path": "docs/casper/cbc-evidence/formal-tlaplus-soak-cleanup-EraseReason-cfg.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "bffb1382abf7e4cbd16c05ae815c96ba3aa1496aee031711af7c52d81b57219f"
     },
     {
       "file": "docs/casper/cbc-evidence/history/c06c169d7d11241db2b690230978ce06b253871824459a0f616af194972188ae-scripts-bench-test-run-merge-recovery-soak-sh.md",
@@ -4172,6 +4298,12 @@
       "sha256": "d7261ebb5d4dc71b58fb8e17d25773d45198e3775d0ca69454c7b8c8d7f5c383"
     },
     {
+      "file": "docs/casper/cbc-evidence/history/d846f369c6ee72f46b4c7d7e48fd484140c648528462280bb2269a986c7e836a-scripts-ci-configure-cbc-trust-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-configure-cbc-trust-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "d846f369c6ee72f46b4c7d7e48fd484140c648528462280bb2269a986c7e836a"
+    },
+    {
       "file": "docs/casper/cbc-evidence/history/d85e584251386d6895049d398e3e41556b4e7b14bf9d30955191fe0745253b35-scripts-ci-test-soak-cleanup-model-sh.md",
       "original_path": "docs/casper/cbc-evidence/scripts-ci-test-soak-cleanup-model-sh.md",
       "commit": "4ce4e3fbc000e7cdcde3411bfebd86883aecea36",
@@ -4236,6 +4368,12 @@
       "original_path": "docs/casper/cbc-evidence/scripts-casper-soak-src-host-control-rs.md",
       "commit": "7c3d48b850f0a43409abcb1d572e3eda8dd704f6",
       "sha256": "db2a207064c9326b34a81294cf6830a60f1f4bf61f91d8adc2cde1ac2e60fae3"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/db666a3f610477909be641d72641a84a33f3e21853ec6ae6b788107afaaa07eb-github-workflows-merge-recovery-soak-yml.md",
+      "original_path": "docs/casper/cbc-evidence/github-workflows-merge-recovery-soak-yml.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "db666a3f610477909be641d72641a84a33f3e21853ec6ae6b788107afaaa07eb"
     },
     {
       "file": "docs/casper/cbc-evidence/history/db6c83fe43f278a62665fd7c080c364111aa72c9b7d128d6712dddfb16dab7e9-formal-tlaplus-soak-cleanup-SkipResidualStop-cfg.md",
@@ -4548,6 +4686,12 @@
       "original_path": "docs/casper/cbc-evidence/formal-tlaplus-soak-cleanup-SoakCleanup-tla.md",
       "commit": "2c700e7a1b0141239466c2593526fad565d90b32",
       "sha256": "eaeb9a569ef410732993791c01b08160667562e6ce58d8dcd0a49ac4e04c4a22"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/eb4e74b96849f9317646d192d06f281bbf3840131953e0ee7d33456753dbfd5d-scripts-ci-soak-cleanup-lock-closure-sh.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-ci-soak-cleanup-lock-closure-sh.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "eb4e74b96849f9317646d192d06f281bbf3840131953e0ee7d33456753dbfd5d"
     },
     {
       "file": "docs/casper/cbc-evidence/history/ebcdf19df144bc52a59b6c3265d5da942fab45b133213d8984735e5972f8b2cb-scripts-ci-verify-soak-cleanup-sh.md",
@@ -4896,6 +5040,12 @@
       "original_path": "docs/casper/cbc-evidence/scripts-casper-soak-src-host-control-rs.md",
       "commit": "0b0eeef9aa8cbdbae58fe4e5fb1e68a877e654c1",
       "sha256": "fcf7e961599028e0f272d281fbea62ed5fe5fb3ce1d706aeb68cfc9dce463473"
+    },
+    {
+      "file": "docs/casper/cbc-evidence/history/fd0b8577b4998100c6a917d099f5e6364ce1f0980b91ebba069892602bd24262-scripts-cbc-runtime-lock-json.md",
+      "original_path": "docs/casper/cbc-evidence/scripts-cbc-runtime-lock-json.md",
+      "commit": "4c7dc973c6efc3938e32776e76a8886d66089e8b",
+      "sha256": "fd0b8577b4998100c6a917d099f5e6364ce1f0980b91ebba069892602bd24262"
     },
     {
       "file": "docs/casper/cbc-evidence/history/fd8cceaaf7e37709d966864f6aeffbeedfc4cedd1c430b76bcf05a7910a50858-scripts-ci-test-soak-cleanup-sh.md",
