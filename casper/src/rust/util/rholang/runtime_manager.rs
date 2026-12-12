@@ -1204,13 +1204,9 @@ impl RuntimeManager {
         Ok(computed)
     }
 
-    pub async fn committee(
-        &self,
-        which: crate::rust::rholang::runtime::Committee,
-        hash: &StateHash,
-    ) -> Result<Vec<Bond>, CasperError> {
+    pub async fn current_committee(&self, hash: &StateHash) -> Result<Vec<Bond>, CasperError> {
         let runtime = self.spawn_runtime(hash).await?;
-        RuntimeOps::new(runtime).committee(which, hash).await
+        RuntimeOps::new(runtime).current_committee(hash).await
     }
 
     pub async fn recorded_epochs(

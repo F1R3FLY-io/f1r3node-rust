@@ -109,13 +109,6 @@ pub struct ConsensusParameters {
     pub max_phlo_limit: i64,
 }
 
-/// Which of the two committees PoS keeps fixed between epoch changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Committee {
-    Current,
-    Next,
-}
-
 pub struct RuntimeOps {
     pub runtime: RhoRuntimeImpl,
 }
@@ -1502,19 +1495,13 @@ impl RuntimeOps {
         Self::to_bond_vec(bonds_pars[0].to_owned())
     }
 
-    /// The committee PoS picked for the epoch of `hash` (`Committee::Current`)
-    /// or the epoch after it (`Committee::Next`), with the stakes it was
-    /// picked with.
-    pub async fn committee(
-        &mut self,
-        which: Committee,
-        hash: &StateHash,
-    ) -> Result<Vec<Bond>, CasperError> {
-        let query = match which {
-            Committee::Current => Self::pos_query_par("getCurrentCommittee"),
-            Committee::Next => Self::pos_query_par("getNextCommittee"),
-        };
-        Self::to_bond_vec(self.single_result(query, hash).await?)
+    /// The committee PoS picked for the epoch of `hash`, with the stakes it
+    /// was picked with.
+    pub async fn current_committee(&mut self, hash: &StateHash) -> Result<Vec<Bond>, CasperError> {
+        Self::to_bond_vec(
+            self.single_result(Self::pos_query_par("getCurrentCommittee"), hash)
+                .await?,
+        )
     }
 
     /// The committees PoS holds at `hash` by the epoch each starts serving:
@@ -1671,19 +1658,14 @@ impl RuntimeOps {
         static QUERIES: OnceLock<HashMap<&'static str, Par>> = OnceLock::new();
         QUERIES
             .get_or_init(|| {
-                [
-                    "getCommittees",
-                    "getCurrentCommittee",
-                    "getNextCommittee",
-                    "getRecordedEpochs",
-                ]
-                .into_iter()
-                .map(|method| {
-                    let query = Compiler::source_to_adt(&Self::pos_query_source(method))
-                        .expect("a PoS query source compiles");
-                    (method, query)
-                })
-                .collect()
+                ["getCommittees", "getCurrentCommittee", "getRecordedEpochs"]
+                    .into_iter()
+                    .map(|method| {
+                        let query = Compiler::source_to_adt(&Self::pos_query_source(method))
+                            .expect("a PoS query source compiles");
+                        (method, query)
+                    })
+                    .collect()
             })
             .get(method)
             .expect("every PoS query is compiled above")

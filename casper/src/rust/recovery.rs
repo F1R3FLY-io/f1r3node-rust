@@ -380,36 +380,79 @@ pub fn recovery_statement(
     genesis: &crate::rust::committee_handoff::Genesis,
     threshold: crate::rust::safety::clique_oracle::FtThreshold,
 ) -> Result<Option<Statement>, CasperError> {
-    let mut blocks = Vec::new();
+    let assessed = assess(
+        own,
+        recovery_id,
+        justifications,
+        committee,
+        dag,
+        block_store,
+        genesis,
+        threshold,
+    )?;
+    let Some(unheard) = assessed.unheard else {
+        return Ok(None);
+    };
     let mut highest: Option<(ByteString, i32)> = None;
-    for committer in committers(
+    for (latest_hash, latest_seq) in assessed.named {
+        if !latest_hash.is_empty() && highest.as_ref().is_none_or(|(_, seq)| latest_seq > *seq) {
+            highest = Some((latest_hash, latest_seq));
+        }
+    }
+    Ok(Some(Statement::Recovery {
+        recovery_id: recovery_id.clone(),
+        recovered_to: highest.map_or_else(ByteString::new, |(hash, _)| hash),
+        unheard,
+    }))
+}
+
+/// The committers to `own`'s recovery among `justifications`: their blocks,
+/// the block of `own` each names, the committee without `own` they are
+/// weighed against, and the unheard proofs with which they hold its quorum,
+/// `None` while they hold none.
+struct Assessment {
+    blocks: Vec<BlockMessage>,
+    named: Vec<(ByteString, i32)>,
+    others: Vec<models::rust::casper::protocol::casper_message::Bond>,
+    unheard: Option<Vec<models::rust::casper::protocol::casper_message::Unheard>>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assess(
+    own: &[u8],
+    recovery_id: &ByteString,
+    justifications: &[models::rust::casper::protocol::casper_message::Justification],
+    committee: &[models::rust::casper::protocol::casper_message::Bond],
+    dag: &KeyValueDagRepresentation,
+    block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
+    genesis: &crate::rust::committee_handoff::Genesis,
+    threshold: crate::rust::safety::clique_oracle::FtThreshold,
+) -> Result<Assessment, CasperError> {
+    let (blocks, named): (Vec<_>, Vec<_>) = committers(
         own,
         recovery_id,
         justifications,
         &genesis.hash,
         dag,
         block_store,
-    )? {
-        if !committer.latest_hash.is_empty()
-            && highest
-                .as_ref()
-                .is_none_or(|(_, seq)| committer.latest_seq > *seq)
-        {
-            highest = Some((committer.latest_hash, committer.latest_seq));
-        }
-        blocks.push(committer.block);
-    }
+    )?
+    .into_iter()
+    .map(|committer| {
+        (
+            committer.block,
+            (committer.latest_hash, committer.latest_seq),
+        )
+    })
+    .unzip();
     let others = others_of(committee, own);
-    let Some(unheard) =
-        crate::rust::committee_handoff::quorum_proofs(&blocks, &others, genesis, threshold)
-    else {
-        return Ok(None);
-    };
-    Ok(Some(Statement::Recovery {
-        recovery_id: recovery_id.clone(),
-        recovered_to: highest.map_or_else(ByteString::new, |(hash, _)| hash),
+    let unheard =
+        crate::rust::committee_handoff::quorum_proofs(&blocks, &others, genesis, threshold);
+    Ok(Assessment {
+        blocks,
+        named,
+        others,
         unheard,
-    }))
+    })
 }
 
 /// How far a validator's recovery has come: its committers, their stake and
@@ -436,30 +479,36 @@ pub fn recovery_progress(
     genesis: &crate::rust::committee_handoff::Genesis,
     threshold: crate::rust::safety::clique_oracle::FtThreshold,
 ) -> Result<RecoveryProgress, CasperError> {
-    let blocks: Vec<BlockMessage> = committers(
+    let assessed = assess(
         own,
         recovery_id,
         justifications,
-        &genesis.hash,
+        committee,
         dag,
         block_store,
-    )?
-    .into_iter()
-    .map(|committer| committer.block)
-    .collect();
-    let others = others_of(committee, own);
+        genesis,
+        threshold,
+    )?;
     let stake_of = |validator: &ByteString| {
-        others
+        assessed
+            .others
             .iter()
             .find(|bond| bond.validator == *validator)
             .map_or_else(num_bigint::BigInt::default, |bond| bond.stake.to_bigint())
     };
     Ok(RecoveryProgress {
-        committers: blocks.len(),
-        committed_stake: blocks.iter().map(|block| stake_of(&block.sender)).sum(),
-        committee_stake: others.iter().map(|bond| bond.stake.to_bigint()).sum(),
-        quorum: crate::rust::committee_handoff::quorum_proofs(&blocks, &others, genesis, threshold)
-            .is_some(),
+        committers: assessed.blocks.len(),
+        committed_stake: assessed
+            .blocks
+            .iter()
+            .map(|block| stake_of(&block.sender))
+            .sum(),
+        committee_stake: assessed
+            .others
+            .iter()
+            .map(|bond| bond.stake.to_bigint())
+            .sum(),
+        quorum: assessed.unheard.is_some(),
     })
 }
 
@@ -471,12 +520,7 @@ pub fn snapshot_progress(
     recovery_id: &ByteString,
     block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
 ) -> Result<RecoveryProgress, CasperError> {
-    let genesis = block_store.get(&snapshot.chain_id)?.ok_or_else(|| {
-        CasperError::BlockNotHeld(
-            snapshot.chain_id.clone(),
-            shared::rust::store::key_value_store::MissingBlockContext::new("recovery genesis"),
-        )
-    })?;
+    let genesis = crate::rust::committee_handoff::held_genesis(block_store, &snapshot.chain_id)?;
     let justifications: Vec<_> = snapshot.justifications.iter().cloned().collect();
     recovery_progress(
         own,
@@ -543,22 +587,11 @@ fn floor_of(block: &BlockMessage) -> Option<&BlockHash> {
         .map(|floor| &floor.floor_hash)
 }
 
-/// Whether a block of `target` above `seq` on its chain is finalized at
+/// The lowest block of `target` above `seq` on its chain that is finalized at
 /// `floor`: one on a line the `named` block's line left behind is the
 /// target's stale history, which the shard ignores whatever merged it. A
 /// floor this node does not hold is judged by the floor check, so it
 /// finalizes nothing here.
-fn finalized_above(
-    floor: Option<&BlockHash>,
-    target: &[u8],
-    named: Option<&BlockHash>,
-    seq: i32,
-    dag: &KeyValueDagRepresentation,
-) -> Result<bool, CasperError> {
-    Ok(finalized_block_above(floor, target, named, seq, dag)?.is_some())
-}
-
-/// The block [`finalized_above`] finds, the lowest first.
 fn finalized_block_above(
     floor: Option<&BlockHash>,
     target: &[u8],
@@ -625,29 +658,26 @@ fn line_chains(
     let Some(named) = named else {
         return Ok(linked(later)?.map(|top| (vec![top], Vec::new())));
     };
-    let mut ends = [dag.lookup_unsafe(later)?, dag.lookup_unsafe(named)?];
-    let mut chains: [Vec<LinkedBlock>; 2] = [Vec::new(), Vec::new()];
-    while ends[0].block_hash != ends[1].block_hash {
-        let stepping: &[usize] = match ends[0].sequence_number.cmp(&ends[1].sequence_number) {
-            std::cmp::Ordering::Greater => &[0],
-            std::cmp::Ordering::Less => &[1],
-            std::cmp::Ordering::Equal => &[0, 1],
-        };
-        for &side in stepping {
-            let Some(step) = linked(&ends[side].block_hash)? else {
+    let Some([above, named]) = dag.walk_to_meeting(
+        ChainEnd::held(&dag.lookup_unsafe(later)?),
+        ChainEnd::held(&dag.lookup_unsafe(named)?),
+    )?
+    else {
+        return Ok(None);
+    };
+    let link_all = |steps: Vec<ChainEnd>| -> Result<Option<Vec<LinkedBlock>>, CasperError> {
+        let mut chain = Vec::with_capacity(steps.len());
+        for step in steps {
+            let Some(linked) = linked(step.hash())? else {
                 return Ok(None);
             };
-            let Some(below) = dag.self_justification(&ends[side].block_hash)? else {
-                return Ok(None);
-            };
-            let Some(below) = dag.lookup(&below)? else {
-                return Ok(None);
-            };
-            chains[side].push(step);
-            ends[side] = below;
+            chain.push(linked);
         }
-    }
-    let [above, named] = chains;
+        Ok(Some(chain))
+    };
+    let (Some(above), Some(named)) = (link_all(above)?, link_all(named)?) else {
+        return Ok(None);
+    };
     Ok(Some((above, named)))
 }
 
@@ -858,7 +888,8 @@ pub fn commitments_fault(
                 ));
             }
             let named = (!p.latest_hash.is_empty()).then_some(p.latest_hash);
-            if finalized_above(floor_of(block), p.target, named, p.latest_seq, dag)? {
+            if finalized_block_above(floor_of(block), p.target, named, p.latest_seq, dag)?.is_some()
+            {
                 return Ok(Some(
                     "its new recovery commitment names a block below one its floor finalizes",
                 ));
@@ -995,7 +1026,7 @@ pub fn owed_commitments(
             None => (ByteString::new(), 0),
         };
         let named = (!latest_hash.is_empty()).then_some(&latest_hash);
-        if finalized_above(floor, &intent.validator, named, latest_seq, dag)? {
+        if finalized_block_above(floor, &intent.validator, named, latest_seq, dag)?.is_some() {
             continue;
         }
         owed.made.push(Statement::RecoveryCommitment {

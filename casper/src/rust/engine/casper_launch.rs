@@ -711,10 +711,10 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunch for CasperL
                 } else {
                     // #1059: has-data resume hands the stored block to
                     // Initializing, which sends `ApprovedBlockRequest(trim_
-                    // state=true)`, learns the peer-reported `floor_seed.
-                    // floor_number`, and either short-circuits to Running
-                    // (within window) or runs LFS (below horizon). TLA+
-                    // contract: `formal/tlaplus/below_horizon_recovery`.
+                    // state=true)`, learns the floor number the peer's anchor
+                    // commits, and either short-circuits to Running (within
+                    // window) or runs LFS (below horizon). TLA+ contract:
+                    // `formal/tlaplus/below_horizon_recovery`.
                     let msg = "Approved block found, probing peer horizon before resuming";
                     let action_result = self
                         .connect_and_query_approved_block(

@@ -400,7 +400,6 @@ fn by_validator(
 #[tokio::test]
 async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
     use casper::rust::casper::MultiParentCasper;
-    use casper::rust::rholang::runtime::Committee;
     use casper::rust::safety::clique_oracle::FtThreshold;
 
     for stall in [6, 12] {
@@ -453,7 +452,7 @@ async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
             let records = all_records(&nodes[0], state).await;
             let in_force = nodes[0]
                 .runtime_manager
-                .committee(Committee::Current, state)
+                .current_committee(state)
                 .await
                 .expect("committee");
             joinable |= records.contains_key(&2)

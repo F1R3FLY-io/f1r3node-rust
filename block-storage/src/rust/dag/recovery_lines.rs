@@ -87,6 +87,8 @@ impl ChainEnd {
         }
     }
 
+    pub fn hash(&self) -> &BlockHash { &self.hash }
+
     fn recovery(&self, index: &RecoveryCommitmentIndex) -> Result<Option<Bytes>, KvStoreError> {
         match &self.recovery {
             Recovery::Carried(carried) => Ok(carried.clone()),
@@ -127,23 +129,33 @@ pub fn twin_of(
     Ok(twins.into_iter().min())
 }
 
-/// The side of the validator's later line when the two blocks stand on
-/// different lines; `None` when they stand on one, when one is in the
-/// other's chain, or when their chains do not meet among the held blocks.
-pub fn recovered_side(
+/// The blocks each of two blocks of one validator steps past, top first, down
+/// to the block where their chains meet; a side is empty when the other block
+/// is in its chain. `None` when a chain breaks among the held blocks.
+pub fn walk_to_meeting(
     first: ChainEnd,
     second: ChainEnd,
     lookup: impl Fn(&BlockHash) -> Result<Option<BlockMetadata>, KvStoreError>,
-    index: &RecoveryCommitmentIndex,
-) -> Result<Option<Side>, KvStoreError> {
+) -> Result<Option<[Vec<ChainEnd>; 2]>, KvStoreError> {
     let mut ends = [first, second];
-    let mut parting: [Option<ChainEnd>; 2] = [None, None];
+    let mut steps: [Vec<ChainEnd>; 2] = [Vec::new(), Vec::new()];
     while ends[0].hash != ends[1].hash {
         let stepping: &[usize] = match ends[0].seq_num.cmp(&ends[1].seq_num) {
             std::cmp::Ordering::Greater => &[0],
             std::cmp::Ordering::Less => &[1],
             std::cmp::Ordering::Equal => &[0, 1],
         };
+        // Two blocks naming one previous block meet there, whether or not
+        // this node holds it.
+        if stepping.len() == 2
+            && ends[0].self_parent.is_some()
+            && ends[0].self_parent == ends[1].self_parent
+        {
+            let [first, second] = ends;
+            steps[0].push(first);
+            steps[1].push(second);
+            return Ok(Some(steps));
+        }
         for &side in stepping {
             let Some(parent) = ends[side].self_parent.clone() else {
                 return Ok(None);
@@ -160,25 +172,48 @@ pub fn recovered_side(
                 }
                 below
             };
-            parting[side] = Some(std::mem::replace(&mut ends[side], below));
+            steps[side].push(std::mem::replace(&mut ends[side], below));
         }
     }
-    let [Some(first), Some(second)] = parting else {
-        return Ok(None);
-    };
-    Ok(match (first.recovery(index)?, second.recovery(index)?) {
+    Ok(Some(steps))
+}
+
+/// Of the two blocks where a validator's chains part, each with the id of
+/// the recovery it carries, its block number and its hash, the side of the
+/// later line when they stand on different lines.
+pub fn later_line(
+    first: (Option<&Bytes>, i64, &[u8]),
+    second: (Option<&Bytes>, i64, &[u8]),
+) -> Option<Side> {
+    match (first.0, second.0) {
         (first_id, second_id) if first_id == second_id => None,
         (Some(_), None) => Some(Side::First),
         (None, Some(_)) => Some(Side::Second),
-        (Some(_), Some(_)) => {
-            if (first.block_number, &first.hash) > (second.block_number, &second.hash) {
-                Some(Side::First)
-            } else {
-                Some(Side::Second)
-            }
-        }
-        (None, None) => None,
-    })
+        _ if (first.1, first.2) > (second.1, second.2) => Some(Side::First),
+        _ => Some(Side::Second),
+    }
+}
+
+/// The side of the validator's later line when the two blocks stand on
+/// different lines; `None` when they stand on one, when one is in the
+/// other's chain, or when their chains do not meet among the held blocks.
+pub fn recovered_side(
+    first: ChainEnd,
+    second: ChainEnd,
+    lookup: impl Fn(&BlockHash) -> Result<Option<BlockMetadata>, KvStoreError>,
+    index: &RecoveryCommitmentIndex,
+) -> Result<Option<Side>, KvStoreError> {
+    let Some([first_steps, second_steps]) = walk_to_meeting(first, second, lookup)? else {
+        return Ok(None);
+    };
+    let (Some(first), Some(second)) = (first_steps.last(), second_steps.last()) else {
+        return Ok(None);
+    };
+    let (first_id, second_id) = (first.recovery(index)?, second.recovery(index)?);
+    Ok(later_line(
+        (first_id.as_ref(), first.block_number, &first.hash),
+        (second_id.as_ref(), second.block_number, &second.hash),
+    ))
 }
 
 #[cfg(test)]

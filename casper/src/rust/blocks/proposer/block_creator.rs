@@ -30,7 +30,6 @@ use prost::Message;
 use rholang::rust::interpreter::system_processes::BlockData;
 use shared::rust::blocking::in_blocking;
 use shared::rust::shared::f1r3fly_event::DeployAdmission;
-use shared::rust::store::key_value_store::MissingBlockContext;
 use tracing;
 
 use crate::rust::blocks::proposer::propose_result::BlockCreatorResult;
@@ -358,13 +357,10 @@ fn quorum_record(
     if blocks.is_empty() {
         return Ok(None);
     }
-    let genesis = block_store.get(genesis_hash)?.ok_or_else(|| {
-        CasperError::BlockNotHeld(
-            genesis_hash.clone(),
-            MissingBlockContext::new("committee handoff record genesis"),
-        )
-    })?;
-    let genesis = committee_handoff::Genesis::of(&genesis);
+    let genesis = committee_handoff::Genesis::of(&committee_handoff::held_genesis(
+        block_store,
+        genesis_hash,
+    )?);
     Ok(
         committee_handoff::quorum_proofs(&blocks, prior, &genesis, threshold).map(|unheard| {
             HandoffRecord {
@@ -3742,12 +3738,7 @@ pub async fn create_with_progress(
     // its place.
     let recovery = match block_store.get_recovery_state()? {
         Some(state) => {
-            let genesis = block_store.get(&casper_snapshot.chain_id)?.ok_or_else(|| {
-                CasperError::BlockNotHeld(
-                    casper_snapshot.chain_id.clone(),
-                    MissingBlockContext::new("recovery genesis"),
-                )
-            })?;
+            let genesis = committee_handoff::held_genesis(block_store, &casper_snapshot.chain_id)?;
             Some(
                 crate::rust::recovery::recovery_statement(
                     &own,

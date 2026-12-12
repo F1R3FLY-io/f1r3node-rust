@@ -776,6 +776,59 @@ async fn a_slash_cites_the_blocks_where_the_validator_s_chains_part() {
     admit(&mut nodes[2], &slashing).await;
 }
 
+/// Block-store GC can prune the blocks where an equivocating validator's
+/// chains part before a node slashes it. That node issues no slash of it and
+/// still proposes; a node that holds the blocks slashes it.
+#[tokio::test]
+async fn a_node_that_no_longer_holds_an_equivocations_blocks_still_proposes() {
+    use models::rust::casper::protocol::casper_message::{ProcessedSystemDeploy, SystemDeployData};
+
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
+        ))
+        .await
+        .expect("genesis");
+    let mut nodes = TestNode::create_network(genesis.clone(), 4, Some(0.0), None, None, None)
+        .await
+        .expect("network");
+    let mut twin = TestNode::create_network(genesis, 1, Some(0.0), None, None, None)
+        .await
+        .expect("twin")
+        .remove(0);
+    for node in nodes.iter_mut().chain(std::iter::once(&mut twin)) {
+        node.allow_empty_blocks = true;
+    }
+    let a1 = nodes[0].create_block_unsafe(&[]).await.expect("a1");
+    let b1 = twin.create_block_unsafe(&[]).await.expect("b1");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &a1).await;
+        let _ = node.add_block(b1.clone()).await;
+    }
+    let slashes = |block: &BlockMessage| {
+        block
+            .body
+            .system_deploys
+            .iter()
+            .filter(|deploy| {
+                matches!(deploy, ProcessedSystemDeploy::Succeeded {
+                    system_deploy: SystemDeployData::Slash { .. },
+                    ..
+                })
+            })
+            .count()
+    };
+
+    let holding = nodes[2].create_block_unsafe(&[]).await.expect("block");
+    assert_eq!(slashes(&holding), 1, "a node holding the blocks slashes");
+    assert!(nodes[1].block_store.remove_if_matches(&a1).expect("remove"));
+    let pruned = nodes[1]
+        .create_block_unsafe(&[])
+        .await
+        .expect("a node without the blocks still proposes");
+    assert_eq!(slashes(&pruned), 0);
+}
+
 /// The validator signs two recoveries at one sequence number, which two
 /// nodes receive in opposite orders, so each holds a different one as the
 /// equivocation. They still agree on what follows: the validator's older

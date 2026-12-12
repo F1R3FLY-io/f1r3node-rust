@@ -304,6 +304,77 @@ async fn run_validation_steps(
 /// phlo limits, the equivocations it builds on or cites, its summary, its
 /// replay, its bonds, the equivocations it neglects and its phlo price. `equivocation_time` is
 /// the timing of the equivocation step, for the breakdown log.
+/// Why `block`'s statements or handoff record are invalid, if they are: a
+/// block carrying either needs a finalized floor; a handoff or record must be
+/// one that floor calls for; every block keeps its sender's live recovery
+/// commitments and makes only true ones; a recovery must hold.
+async fn statement_fault(
+    this: &MultiParentCasperImpl,
+    block: &BlockMessage,
+    snapshot: &dyn BlockValidationContext,
+    floor: Option<&crate::rust::finality::floor_context::FloorContext>,
+) -> Result<Option<&'static str>, CasperError> {
+    use models::rust::casper::protocol::casper_message::Statement;
+
+    use crate::rust::{committee_handoff, recovery};
+
+    let shard_conf = snapshot.shard_conf();
+    let record = proto_util::handoff_record(block);
+    if !block.body.statements.is_empty() || record.is_some() {
+        let Some(floor) = floor else {
+            return Ok(Some("it carries statements without a finalized floor"));
+        };
+        let hands_off = record.is_some()
+            || block
+                .body
+                .statements
+                .iter()
+                .any(|statement| matches!(statement, Statement::CommitteeHandoff { .. }));
+        if hands_off {
+            if let Some(fault) = committee_handoff::handoff_fault(
+                block,
+                record,
+                floor,
+                snapshot.chain_id(),
+                &this.block_store,
+                shard_conf,
+                &this.runtime_manager,
+            )
+            .await?
+            {
+                return Ok(Some(fault));
+            }
+        }
+    }
+    if let Some(fault) =
+        recovery::commitments_fault(block, snapshot.dag(), shard_conf.epoch_length)?
+    {
+        return Ok(Some(fault));
+    }
+    if !block
+        .body
+        .statements
+        .iter()
+        .any(|statement| matches!(statement, Statement::Recovery { .. }))
+    {
+        return Ok(None);
+    }
+    let genesis = committee_handoff::Genesis::of(&committee_handoff::held_genesis(
+        &this.block_store,
+        snapshot.chain_id(),
+    )?);
+    recovery::recovery_fault(
+        block,
+        snapshot.dag(),
+        &this.block_store,
+        &genesis,
+        crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+            shard_conf.fault_tolerance_threshold_ppm,
+        ),
+        shard_conf.epoch_length,
+    )
+}
+
 async fn validate_contents(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
@@ -372,41 +443,7 @@ async fn validate_contents(
         }
         // Judged from the floor alone, so before the replay: a forged handoff
         // record would otherwise surface as a post-state mismatch.
-        let handoff_record = proto_util::handoff_record(block);
-        if !block.body.statements.is_empty() || handoff_record.is_some() {
-            let Some(floor) = floor_ctx.as_ref() else {
-                return Ok(Either::Left(BlockError::Invalid(
-                    InvalidBlock::InvalidStatement,
-                )));
-            };
-            let hands_off = handoff_record.is_some()
-                || block.body.statements.iter().any(|statement| {
-                    matches!(
-                        statement,
-                        models::rust::casper::protocol::casper_message::Statement::CommitteeHandoff { .. }
-                    )
-                });
-            if hands_off {
-                if let Either::Left(block_error) = crate::rust::committee_handoff::validate_block(
-                    block,
-                    handoff_record,
-                    floor,
-                    snapshot.chain_id(),
-                    &this.block_store,
-                    snapshot.shard_conf(),
-                    &this.runtime_manager,
-                )
-                .await
-                {
-                    return Ok(Either::Left(block_error));
-                }
-            }
-        }
-        match crate::rust::recovery::commitments_fault(
-            block,
-            snapshot.dag(),
-            snapshot.shard_conf().epoch_length,
-        ) {
+        match statement_fault(this, block, &*snapshot, floor_ctx.as_ref()).await {
             Ok(None) => {}
             Ok(Some(fault)) => {
                 tracing::warn!(
@@ -418,54 +455,6 @@ async fn validate_contents(
                 )));
             }
             Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
-        }
-        let recovers = block.body.statements.iter().any(|statement| {
-            matches!(
-                statement,
-                models::rust::casper::protocol::casper_message::Statement::Recovery { .. }
-            )
-        });
-        if recovers {
-            let genesis = match this.block_store.get(snapshot.chain_id()) {
-                Ok(Some(genesis)) => crate::rust::committee_handoff::Genesis::of(&genesis),
-                Ok(None) => {
-                    return Ok(Either::Left(BlockError::from_validation_error(
-                        CasperError::BlockNotHeld(
-                            snapshot.chain_id().clone(),
-                            shared::rust::store::key_value_store::MissingBlockContext::new(
-                                "recovery genesis",
-                            ),
-                        ),
-                    )))
-                }
-                Err(ex) => {
-                    return Ok(Either::Left(BlockError::from_validation_error(
-                        CasperError::from(ex),
-                    )))
-                }
-            };
-            match crate::rust::recovery::recovery_fault(
-                block,
-                snapshot.dag(),
-                &this.block_store,
-                &genesis,
-                crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    snapshot.shard_conf().fault_tolerance_threshold_ppm,
-                ),
-                snapshot.shard_conf().epoch_length,
-            ) {
-                Ok(None) => {}
-                Ok(Some(fault)) => {
-                    tracing::warn!(
-                        "Block {} is invalid: {fault}.",
-                        PrettyPrinter::build_string_bytes(&block.block_hash)
-                    );
-                    return Ok(Either::Left(BlockError::Invalid(
-                        InvalidBlock::InvalidStatement,
-                    )));
-                }
-                Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
-            }
         }
         let (validate_block_checkpoint_result, t2) = timed_step(
             "checkpoint",

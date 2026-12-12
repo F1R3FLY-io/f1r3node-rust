@@ -18,7 +18,6 @@ use super::contracts::proof_of_stake::ProofOfStake;
 use super::contracts::standard_deploys;
 use super::contracts::vault::Vault;
 use crate::rust::errors::CasperError;
-use crate::rust::rholang::runtime::Committee;
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
@@ -241,9 +240,7 @@ impl Genesis {
         // Like every block's, genesis's bonds are its committee: the
         // validators PoS picked, which the active-validator cap may leave
         // short of every bond.
-        let committee = runtime_manager
-            .committee(Committee::Current, &state_hash)
-            .await?;
+        let committee = runtime_manager.current_committee(&state_hash).await?;
 
         let block_message = Self::create_processed_deploy(
             genesis,

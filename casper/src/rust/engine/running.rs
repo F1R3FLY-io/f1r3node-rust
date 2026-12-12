@@ -965,12 +965,8 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         conf: &crate::rust::casper::CasperShardConf,
     ) -> Result<Option<AnchorProof>, CasperError> {
         let block_store = self.casper.block_store();
-        let genesis = block_store.get(&anchor.header.chain_id)?.ok_or_else(|| {
-            CasperError::BlockNotHeld(
-                anchor.header.chain_id.clone(),
-                MissingBlockContext::new("anchor proof genesis"),
-            )
-        })?;
+        let genesis =
+            crate::rust::committee_handoff::held_genesis(block_store, &anchor.header.chain_id)?;
         let floor_epoch = crate::rust::committee_handoff::anchor_epoch(anchor, conf.epoch_length)
             .map_err(CasperError::RuntimeError)?;
         let last_record = crate::rust::committee_handoff::latest_record_at(

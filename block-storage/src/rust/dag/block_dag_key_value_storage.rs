@@ -66,7 +66,7 @@ use super::deploy_lifecycle_types::{
     TerminalRecord,
 };
 use super::recovery_commitment_index::RecoveryCommitmentIndex;
-use super::recovery_lines::{recovered_side, twin_of, ChainEnd, Side};
+use super::recovery_lines::{recovered_side, twin_of, walk_to_meeting, ChainEnd, Side};
 
 pub type DeployId = shared::rust::ByteString;
 
@@ -1035,6 +1035,17 @@ impl KeyValueDagRepresentation {
             |hash| self.lookup(hash),
             &self.recovery_commitments,
         )
+    }
+
+    /// The blocks two blocks of one validator step past, top first, down to
+    /// where their chains meet; `None` when a chain breaks among the held
+    /// blocks.
+    pub fn walk_to_meeting(
+        &self,
+        first: ChainEnd,
+        second: ChainEnd,
+    ) -> Result<Option<[Vec<ChainEnd>; 2]>, KvStoreError> {
+        walk_to_meeting(first, second, |hash| self.lookup(hash))
     }
 
     pub fn self_justification(

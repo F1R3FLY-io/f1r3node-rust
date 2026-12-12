@@ -2045,13 +2045,7 @@ impl Validate {
         let bonds = proto_util::bonds(b);
         let tuplespace_hash = proto_util::post_state_hash(b);
 
-        match runtime_manager
-            .committee(
-                crate::rust::rholang::runtime::Committee::Current,
-                &tuplespace_hash,
-            )
-            .await
-        {
+        match runtime_manager.current_committee(&tuplespace_hash).await {
             Ok(computed_bonds) => {
                 let bonds_set: HashSet<_> = bonds
                     .iter()

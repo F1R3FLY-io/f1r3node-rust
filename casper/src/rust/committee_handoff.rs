@@ -14,10 +14,8 @@ use models::rust::casper::protocol::casper_message::{
 };
 use num_bigint::BigInt;
 use prost::bytes::Bytes;
-use rspace_plus_plus::rspace::history::Either;
 use shared::rust::store::key_value_store::MissingBlockContext;
 
-use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use crate::rust::casper::CasperShardConf;
 use crate::rust::errors::CasperError;
 use crate::rust::finality::floor_context::FloorContext;
@@ -25,7 +23,6 @@ use crate::rust::safety::clique_oracle::{ft_decides_exact, FtThreshold};
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validate::Validate;
-use crate::rust::ValidBlockProcessing;
 
 /// The committees PoS keeps at a finalized floor, by the first epoch each
 /// serves: the latest recorded handoff's (epoch 0's before any), and each
@@ -99,6 +96,16 @@ impl Genesis {
             bonds: block.body.state.bonds.clone(),
         }
     }
+}
+
+/// The genesis block `hash` names, which every node holds.
+pub fn held_genesis(
+    block_store: &KeyValueBlockStore,
+    hash: &BlockHash,
+) -> Result<BlockMessage, CasperError> {
+    block_store
+        .get(hash)?
+        .ok_or_else(|| CasperError::BlockNotHeld(hash.clone(), MissingBlockContext::new("genesis")))
 }
 
 /// Whether `commitments` hold a finality quorum of `committee`: each is a
@@ -549,10 +556,11 @@ pub fn verify_anchor(
     .map_err(|reason| format!("its witnesses: {reason}"))
 }
 
-/// A block carries at most one handoff, of a committee its finalized floor
+/// Why `block`'s committee handoff or handoff record is invalid, if it is: a
+/// block carries at most one handoff, of a committee its finalized floor
 /// knows, and at most one handoff record, of the oldest handoff its floor
 /// has not recorded. Recovery commitments are judged in `recovery`.
-pub async fn validate_block(
+pub async fn handoff_fault(
     block: &BlockMessage,
     record: Option<&HandoffRecord>,
     floor: &FloorContext,
@@ -560,8 +568,7 @@ pub async fn validate_block(
     block_store: &KeyValueBlockStore,
     shard_conf: &CasperShardConf,
     runtime_manager: &RuntimeManager,
-) -> ValidBlockProcessing {
-    let invalid = || Either::Left(BlockError::Invalid(InvalidBlock::InvalidStatement));
+) -> Result<Option<&'static str>, CasperError> {
     let handoffs: Vec<&Statement> = block
         .body
         .statements
@@ -569,36 +576,21 @@ pub async fn validate_block(
         .filter(|statement| matches!(statement, Statement::CommitteeHandoff { .. }))
         .collect();
     if handoffs.len() > 1 {
-        return invalid();
+        return Ok(Some("it carries two committee handoffs"));
     }
-    let committees =
-        match FloorCommittees::read(floor, shard_conf.epoch_length, runtime_manager).await {
-            Ok(committees) => committees,
-            Err(error) => return Either::Left(BlockError::from_validation_error(error)),
-        };
+    let committees = FloorCommittees::read(floor, shard_conf.epoch_length, runtime_manager).await?;
     if handoffs.into_iter().any(|statement| match statement {
         Statement::CommitteeHandoff { epoch, .. } => {
             committees.handoff(*epoch).as_ref() != Some(statement)
         }
         Statement::RecoveryCommitment { .. } | Statement::Recovery { .. } => false,
     }) {
-        return invalid();
+        return Ok(Some(
+            "its committee handoff is not one its finalized floor calls for",
+        ));
     }
     if let Some(record) = record {
-        let genesis = match block_store.get(genesis_hash) {
-            Ok(Some(genesis)) => genesis,
-            Ok(None) => {
-                return Either::Left(BlockError::from_validation_error(
-                    CasperError::BlockNotHeld(
-                        genesis_hash.clone(),
-                        MissingBlockContext::new("committee handoff record genesis"),
-                    ),
-                ))
-            }
-            Err(error) => {
-                return Either::Left(BlockError::from_validation_error(CasperError::from(error)))
-            }
-        };
+        let genesis = held_genesis(block_store, genesis_hash)?;
         let threshold = FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm);
         let root = Bytes::copy_from_slice(&proto_util::bonds_root(&record.committee));
         let proven = committees.unrecorded().next() == Some(record.epoch)
@@ -611,10 +603,13 @@ pub async fn validate_block(
                 verify_record(record, prior, &Genesis::of(&genesis), threshold).is_ok()
             });
         if !proven {
-            return invalid();
+            return Ok(Some(
+                "its handoff record is not a proven record of the oldest handoff its finalized \
+                 floor has not recorded",
+            ));
         }
     }
-    Either::Right(ValidBlock::Valid)
+    Ok(None)
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
-use block_storage::rust::dag::recovery_lines::recovery_id_of;
+use block_storage::rust::dag::recovery_lines::{later_line, recovery_id_of, ChainEnd, Side};
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
@@ -270,25 +270,19 @@ pub fn liar_proven_by(
     else {
         return reject("the chains shown do not meet");
     };
-    let named_is_later = match (
-        recovery_id_of(&named_part.link.statements),
-        recovery_id_of(&above_part.link.statements),
-    ) {
-        (named_id, above_id) if named_id == above_id => false,
-        (Some(_), None) => true,
-        (None, Some(_)) => false,
-        (Some(_), Some(_)) => {
-            (
-                named_part.block.block_number,
-                proto_util::commitment_hash(&named_part.block),
-            ) > (
-                above_part.block.block_number,
-                proto_util::commitment_hash(&above_part.block),
-            )
-        }
-        (None, None) => false,
-    };
-    if named_is_later {
+    let named_line = later_line(
+        (
+            recovery_id_of(&named_part.link.statements),
+            named_part.block.block_number,
+            &proto_util::commitment_hash(&named_part.block),
+        ),
+        (
+            recovery_id_of(&above_part.link.statements),
+            above_part.block.block_number,
+            &proto_util::commitment_hash(&above_part.block),
+        ),
+    );
+    if named_line == Some(Side::First) {
         return reject("the later block is on a line its validator left behind");
     }
     Ok(block.sender.clone())
@@ -311,42 +305,42 @@ pub fn offender_proven_by(
 
 /// The evidence for the equivocation `invalid` is stored with: the pair of
 /// blocks below it and its sibling where the sender's two chains part, which
-/// name one previous block.
+/// name one previous block. `None` when this node no longer holds that pair,
+/// which block-store GC prunes: a node that still holds it issues the slash.
 fn evidence_for(
     invalid: &BlockMetadata,
     dag: &KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
-) -> Result<EquivocationEvidence, CasperError> {
-    let sibling = invalid.equivocates.clone().ok_or_else(|| {
+) -> Result<Option<EquivocationEvidence>, CasperError> {
+    let sibling = invalid.equivocates.as_ref().ok_or_else(|| {
         CasperError::RuntimeError(format!(
             "invalid block {} is stored without its pair",
             hex::encode(&invalid.block_hash)
         ))
     })?;
-    let (mut a, mut b) = (invalid.block_hash.clone(), sibling);
-    loop {
-        match (dag.self_justification(&a)?, dag.self_justification(&b)?) {
-            (Some(below_a), Some(below_b)) if below_a != below_b => {
-                a = below_a;
-                b = below_b;
-            }
-            _ => break,
-        }
-    }
-    let body = |hash: &BlockHash| {
-        block_store.get(hash)?.ok_or_else(|| {
-            CasperError::RuntimeError(format!(
-                "block {} of a recorded equivocation is not in the block store",
-                hex::encode(hash)
-            ))
-        })
+    let Some(sibling) = dag.lookup(sibling)? else {
+        return Ok(None);
     };
-    proto_util::equivocation_evidence(&body(&a)?, &body(&b)?).ok_or_else(|| {
-        CasperError::RuntimeError(format!(
-            "a block of the equivocation recorded on {} does not name its sender",
+    let Some([first, second]) =
+        dag.walk_to_meeting(ChainEnd::held(invalid), ChainEnd::held(&sibling))?
+    else {
+        return Ok(None);
+    };
+    let (Some(first), Some(second)) = (first.last(), second.last()) else {
+        return Ok(None);
+    };
+    let (Some(first), Some(second)) = (
+        block_store.get(first.hash())?,
+        block_store.get(second.hash())?,
+    ) else {
+        tracing::warn!(
+            "No slash for the equivocation recorded on {}: this node no longer holds the \
+             blocks where its sender's chains part",
             hex::encode(&invalid.block_hash)
-        ))
-    })
+        );
+        return Ok(None);
+    };
+    Ok(proto_util::equivocation_evidence(&first, &second))
 }
 
 /// The slashes the block being built issues: one per offender this node
@@ -369,8 +363,10 @@ pub fn authorized_slash_candidates(
         recorded.sort_by(|left, right| left.block_hash.cmp(&right.block_hash));
         let mut evidence = None;
         for invalid in recorded {
-            let equivocation =
-                SlashEvidence::Equivocation(evidence_for(&invalid, &snapshot.dag, block_store)?);
+            let Some(found) = evidence_for(&invalid, &snapshot.dag, block_store)? else {
+                continue;
+            };
+            let equivocation = SlashEvidence::Equivocation(found);
             if authorized(&equivocation).as_ref() == Ok(offender) {
                 evidence = Some(equivocation);
                 break;
