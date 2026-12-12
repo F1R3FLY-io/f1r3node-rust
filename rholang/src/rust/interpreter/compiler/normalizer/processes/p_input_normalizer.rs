@@ -178,6 +178,7 @@ pub fn normalize_p_input<'ast>(
                                             name: parser.ast_builder().alloc_str(&identifier),
                                             pos: SourcePos { line: 0, col: 0 },
                                         },
+                                        theory: None,
                                         uri: None,
                                     });
 

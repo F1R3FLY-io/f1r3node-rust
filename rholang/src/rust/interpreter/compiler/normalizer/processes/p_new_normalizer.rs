@@ -30,6 +30,20 @@ pub fn normalize_p_new<'ast>(
     env: &HashMap<String, Par>,
     parser: &'ast rholang_parser::RholangParser<'ast>,
 ) -> Result<ProcVisitOutputs, InterpreterError> {
+    // A typed declaration (`new s : Theory in ...`) is syntax only for now.
+    // Nothing checks a channel against its theory yet, so refuse the program
+    // instead of running it as though the annotation were absent.
+    if let Some((decl, theory)) = decls
+        .iter()
+        .find_map(|decl| decl.theory.map(|theory| (decl, theory)))
+    {
+        return Err(InterpreterError::TypedChannelNotYetChecked {
+            channel: decl.id.name.to_string(),
+            theory: theory.path.to_string(),
+            source_span: theory.span,
+        });
+    }
+
     // Partition each binder by whether its URN is a wildcard. Static binders
     // (no URI, or an exact URN) stay on the compile-time urn_map path; wildcard
     // binders get rewritten to a dynamic registry lookup round-trip, since
@@ -59,14 +73,16 @@ fn normalize_static_only<'ast>(
     let new_tagged_bindings: Vec<(Option<String>, String, VarSort, usize, usize)> = decls
         .iter()
         .map(|decl| match decl {
-            NameDecl { id, uri: None } => Ok((
+            NameDecl { id, uri: None, .. } => Ok((
                 None,
                 id.name.to_string(),
                 VarSort::NameSort,
                 id.pos.line,
                 id.pos.col,
             )),
-            NameDecl { id, uri: Some(urn) } => Ok((
+            NameDecl {
+                id, uri: Some(urn), ..
+            } => Ok((
                 Some((**urn).to_string()), // Dereference Uri to get the inner &str
                 id.name.to_string(),
                 VarSort::NameSort,
@@ -174,14 +190,16 @@ fn normalize_with_wildcards<'ast>(
     let mut static_tagged: Vec<(Option<String>, String, VarSort, usize, usize)> = static_decls
         .iter()
         .map(|decl| match decl {
-            NameDecl { id, uri: None } => (
+            NameDecl { id, uri: None, .. } => (
                 None,
                 id.name.to_string(),
                 VarSort::NameSort,
                 id.pos.line,
                 id.pos.col,
             ),
-            NameDecl { id, uri: Some(urn) } => (
+            NameDecl {
+                id, uri: Some(urn), ..
+            } => (
                 Some((**urn).to_string()),
                 id.name.to_string(),
                 VarSort::NameSort,
@@ -424,6 +442,54 @@ mod tests {
     use crate::rust::interpreter::util::prepend_new;
 
     #[test]
+    fn a_typed_channel_declaration_is_refused_naming_the_channel_and_theory() {
+        use crate::rust::interpreter::compiler::compiler::Compiler;
+        use crate::rust::interpreter::errors::InterpreterError;
+
+        // typed: refused, with the first typed declaration named
+        for (source, channel, theory) in [
+            ("new s : SystemF in { Nil }", "s", "SystemF"),
+            (
+                "new a, s : SystemF.Term, t : Other in { Nil }",
+                "s",
+                "SystemF.Term",
+            ),
+            (
+                "new out : SystemF(`rho:io:stdout`) in { Nil }",
+                "out",
+                "SystemF",
+            ),
+            ("new a in { new s : SystemF in { Nil } }", "s", "SystemF"),
+        ] {
+            match Compiler::source_to_adt(source) {
+                Err(InterpreterError::TypedChannelNotYetChecked {
+                    channel: got_channel,
+                    theory: got_theory,
+                    ..
+                }) => {
+                    assert_eq!(
+                        (got_channel.as_str(), got_theory.as_str()),
+                        (channel, theory)
+                    );
+                }
+                other => panic!("`{source}` should be refused as a typed channel, got {other:?}"),
+            }
+        }
+
+        let refusal = Compiler::source_to_adt("new s : SystemF in { Nil }").unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .contains("typed channels are not yet checked"),
+            "unexpected message: {refusal}"
+        );
+
+        // untyped: unchanged
+        assert!(Compiler::source_to_adt("new s in { Nil }").is_ok());
+        assert!(Compiler::source_to_adt("new a, out(`rho:io:stdout`) in { Nil }").is_ok());
+    }
+
+    #[test]
     fn p_new_should_bind_new_variables() {
         use rholang_parser::ast::{Id, NameDecl, SendType};
         use rholang_parser::SourcePos;
@@ -440,6 +506,7 @@ mod tests {
                     name: "x",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                theory: None,
                 uri: None,
             },
             NameDecl {
@@ -447,6 +514,7 @@ mod tests {
                     name: "y",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                theory: None,
                 uri: None,
             },
             NameDecl {
@@ -454,6 +522,7 @@ mod tests {
                     name: "z",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                theory: None,
                 uri: None,
             },
         ];
@@ -553,6 +622,7 @@ mod tests {
                     name: "x",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                theory: None,
                 uri: None,
             },
             NameDecl {
@@ -560,6 +630,7 @@ mod tests {
                     name: "y",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                theory: None,
                 uri: None,
             },
             NameDecl {
@@ -567,6 +638,7 @@ mod tests {
                     name: "r",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                theory: None,
                 uri: Some(Uri::from("rho:registry")),
             },
             NameDecl {
@@ -574,6 +646,7 @@ mod tests {
                     name: "out",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                theory: None,
                 uri: Some(Uri::from("rho:stdout")),
             },
             NameDecl {
@@ -581,6 +654,7 @@ mod tests {
                     name: "z",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                theory: None,
                 uri: None,
             },
         ];
@@ -724,6 +798,7 @@ mod tests {
                 name: "foo",
                 pos: SourcePos { line: 0, col: 0 },
             },
+            theory: None,
             uri: Some(Uri::from("rho:lib:*:abc:proj:*")),
         }];
         let body = ParBuilderUtil::create_ast_nil(&parser);
@@ -824,6 +899,7 @@ mod tests {
                     name: "stdout",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                theory: None,
                 uri: Some(Uri::from("rho:io:stdout")),
             },
             NameDecl {
@@ -831,6 +907,7 @@ mod tests {
                     name: "lib",
                     pos: SourcePos { line: 0, col: 0 },
                 },
+                theory: None,
                 uri: Some(Uri::from("rho:lib:*:abc:proj:*")),
             },
         ];
@@ -876,6 +953,7 @@ mod tests {
                 name: "lib",
                 pos: SourcePos { line: 0, col: 0 },
             },
+            theory: None,
             uri: Some(Uri::from("rho:lib:1.0.0:abc:proj:2.6.3")),
         }];
         let body = ParBuilderUtil::create_ast_nil(&parser);

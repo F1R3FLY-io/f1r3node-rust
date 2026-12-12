@@ -204,6 +204,7 @@ pub fn normalize_p_let<'ast>(
                         name: parser.ast_builder().alloc_str(&name),
                         pos: decl_span.start,
                     },
+                    theory: None,
                     uri: None,
                 }
             })

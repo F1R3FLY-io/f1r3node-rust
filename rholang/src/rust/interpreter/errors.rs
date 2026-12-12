@@ -93,6 +93,15 @@ pub enum InterpreterError {
         source_span: rholang_parser::SourceSpan,
     },
 
+    /// `new s : Theory in ...`: the declaration parses, but nothing checks a
+    /// channel against a theory yet, so the program is refused rather than
+    /// run as if the annotation were not there.
+    TypedChannelNotYetChecked {
+        channel: String,
+        theory: String,
+        source_span: rholang_parser::SourceSpan,
+    },
+
     UnexpectedNameContext {
         var_name: String,
         proc_var_source_span: rholang_parser::SourceSpan,
@@ -346,6 +355,18 @@ impl fmt::Display for InterpreterError {
                     f,
                     "Receiving on the same channels is currently not allowed (at {}).",
                     source_span
+                )
+            }
+
+            InterpreterError::TypedChannelNotYetChecked {
+                channel,
+                theory,
+                source_span,
+            } => {
+                write!(
+                    f,
+                    "Channel {} is declared at theory {} (at {}): typed channels are not yet checked.",
+                    channel, theory, source_span
                 )
             }
 
@@ -678,6 +699,17 @@ mod tests {
                 InterpreterError::ReceiveOnSameChannelsError { source_span: s },
                 format!(
                     "Receiving on the same channels is currently not allowed (at {}).",
+                    s
+                ),
+            ),
+            (
+                InterpreterError::TypedChannelNotYetChecked {
+                    channel: "s".to_string(),
+                    theory: "SystemF.Term".to_string(),
+                    source_span: s,
+                },
+                format!(
+                    "Channel s is declared at theory SystemF.Term (at {}): typed channels are not yet checked.",
                     s
                 ),
             ),
