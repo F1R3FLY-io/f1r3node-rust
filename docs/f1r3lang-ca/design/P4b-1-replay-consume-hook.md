@@ -23,6 +23,21 @@ What changes:
 - O-1 needs no escalation as a consensus defect. Options H-C and H-E matter only if the restriction on same-channel joins is lifted.
 - The summary's claim of two defects reduces to one that a block can show.
 
+## Gate for any tranche that lifts the same-channel restriction
+
+**A tranche that lifts the restriction on joins with two binds on one channel must first fix the binding order in replay.** Its gate is the three-bind test `t6_send_arrives_replay_binds_an_unguarded_three_bind_join_as_play_did` in `rspace++/tests/replay_guard_tests.rs` on branch `f1r3lang-ca/P4b-0-tests`: the test must pass with its `#[ignore]` mark removed, together with the two-bind tests T-2 and T-6 for the receive that arrives at stored data.
+
+"Lifts the restriction" means either of these:
+
+- the compile-time check in the normalizer is removed or weakened;
+- the run-time check in the reducer is removed or weakened, or a reducer without it is taken.
+
+The second case is not hypothetical. The reducer of `feature/f1r3lang-mettail-only` at 1b55b49cc has the compile-time check and does **not** have the run-time check. The record `docs/f1r3lang-ca/decisions/P4b-0-tests.md` on branch `f1r3lang-ca/P4b-0-tests`, section 3b, gives the references. An integration that takes that reducer lifts the restriction for joins whose names resolve to one channel at run time.
+
+## Follow-up of 2026-12-12: defect 3.1 at the interpreter level
+
+Defect 3.1 is confirmed through the interpreter. A proposer that ignores guards plays `for (@x <- @"c" where x > 5) { @"out"!(x) }` against the stored datum 1. Honest replay of its log raises no error, leaves no unused COMM, and reaches the same post-state hash. When the send arrives at the stored receive, replay refuses the log. The costs of play and replay are the same as in an honest case. The tests and the limits of this evidence are in section 3a of the same record. Casper block validation was not run.
+
 ## Status
 
 - **Tests.** T-1, T-2 and T-6 ran on 2026-12-11. All three show the defect. T-6 shows that the defect of section 3.2 also exists with no guard. See [Test results](#test-results).
