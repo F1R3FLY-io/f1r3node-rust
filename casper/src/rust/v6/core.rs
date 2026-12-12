@@ -743,7 +743,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         }
         if let Some(reason) = void {
             metrics::counter!(
-                crate::rust::metrics_constants::V6_VOID_BLOCKS_METRIC,
+                crate::rust::metrics_constants::V7_VOID_BLOCKS_METRIC,
                 "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE,
                 "reason" => reason.label()
             )

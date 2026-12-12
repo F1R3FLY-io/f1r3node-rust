@@ -24,8 +24,8 @@ use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
 pub const CONSERVATION_AUDIT_INTERVAL_DEFAULT: u64 = 64;
 
-const AUDIT_FAILURES_METRIC: &str = "v6.conservation.audit.failures";
-const AUDIT_RUNS_METRIC: &str = "v6.conservation.audit.runs";
+const AUDIT_FAILURES_METRIC: &str = "v7.conservation.audit.failures";
+const AUDIT_RUNS_METRIC: &str = "v7.conservation.audit.runs";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KindAudit {

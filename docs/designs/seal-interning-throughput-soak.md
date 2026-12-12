@@ -23,6 +23,8 @@ This profile compares two Protocol 7 builds that differ only by the seal-interni
 
 The maintainer answered the open decisions and approved this design on 2026-12-10. See [Decisions](#decisions).
 Amendment 1 corrects the Protocol 7 series and defines the timer regions. See [Amendment 1](#amendment-1-2026-12-10).
+
+Amendment 2 renames the envelope series. See [Amendment 2](#amendment-2-2026-12-11).
 The implementation is in [PR #1327](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1327).
 
 ## Roles and pins
@@ -114,7 +116,7 @@ It adds these series on every required node:
 | Group | Series |
 | --- | --- |
 | Seal-attribution time | `accounting.seal-attribution.time` and `accounting.seal-attribution.spans`, with the label `phase` |
-| Envelope time | `v6.envelope.time`, with the label `phase` |
+| Envelope time | `v7.envelope.time`, with the label `phase` |
 | Replay stages | `block.processing.stage.replay.time` |
 | Proposer time | `block-creator.compute-deploys-checkpoint.time`, `proposer.create.time` |
 | Validation | `block.validation.time` |
@@ -123,7 +125,7 @@ It adds these series on every required node:
 On Protocol 7, the envelope executor runs and replays each user deploy as one envelope.
 The three series are new. The executor records one sample of each series for each envelope, with `phase` set to `play` or `replay`.
 
-- `v6.envelope.time` is the time of the envelope run or replay.
+- `v7.envelope.time` is the time of the envelope run or replay.
 - `accounting.seal-attribution.time` is the time that the envelope spends in seal attribution.
 - `accounting.seal-attribution.spans` is the number of timed attribution regions in the envelope.
 
@@ -141,7 +143,7 @@ A region stops before the evaluation of a body, so nested evaluation is not coun
 One sample for each region would add too much cost to the path that the profile measures.
 
 The seal-attribution time per deploy is the sum of `accounting.seal-attribution.time` with `phase="replay"` over the window, divided by its sample count.
-The replay time per deploy is the same ratio for `v6.envelope.time` with `phase="replay"`.
+The replay time per deploy is the same ratio for `v7.envelope.time` with `phase="replay"`.
 Each timed region adds two clock reads. The span count lets a reviewer estimate this cost for each role.
 The collector reads the histogram sums at the start and the end of the measured window.
 It does not use samples from the warmup or the drain.
@@ -242,7 +244,14 @@ Ratified 2026-12-10 by jeffrey-l-turner, in the implementation session for PR #1
 
 ## Amendment 1 (2026-12-10)
 
-1. **Protocol 7 series.** Protocol 7 replay runs each deploy through the envelope executor. It does not record `block.replay.phase.user-deploys.time` or `block.replay.phase.user-deploys.work`. The replay time per deploy therefore uses the new `v6.envelope.time` series with `phase="replay"`.
+1. **Protocol 7 series.** Protocol 7 replay runs each deploy through the envelope executor. It does not record `block.replay.phase.user-deploys.time` or `block.replay.phase.user-deploys.work`. The replay time per deploy therefore uses the new `v6.envelope.time` series with `phase="replay"`. [Amendment 2](#amendment-2-2026-12-11) renames this series.
 2. **Timer regions.** The maintainer selected the four regions of [Observations](#observations) on 2026-12-10. The regions exist in both roles. The performance commits move work between them, so the timer adds all four.
 3. **Span count.** The node also records the number of timed regions in each envelope, so that a reviewer can estimate the cost of the timer.
 4. **Block values.** The node writes one log line for each replayed block, so that the bootstrap can resample whole blocks.
+
+## Amendment 2 (2026-12-11)
+
+1. **Series name.** The envelope series is `v7.envelope.time`. Amendment 1 used the name `v6.envelope.time`, which came from the name of the `casper/src/rust/v6` module. The series measures Protocol 7 envelopes, and the node supports no protocol 6. The maintainer selected the new name on 2026-12-11.
+2. **Scope.** Only the name changes. The labels, the unit, the recorded values, and the verdict rules stay the same.
+3. **Records.** Records that were written before this amendment keep the old name. The waiver reason for `reduce.rs` is one of them.
+4. **Soak telemetry.** `scripts/bench/extend-issue24-metrics.sh` adds `v7_envelope_time`, `accounting_seal_attribution_time`, and `accounting_seal_attribution_spans` to the series that a soak records. A soak runs this script from the commit that it tests, so each soak of a cost-accounting branch records the three series. The harness adds the `play` and `replay` phases together. These values are telemetry only, and they give no verdict.

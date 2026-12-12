@@ -19,7 +19,7 @@ pub const MIN_DISTINCT_N: usize = 4;
 pub const MIN_N_SPAN: u64 = 8;
 pub const FIXED_COST_FACTOR: f64 = 5.0;
 pub const ALIN_SERIES: &[&str] = &[
-    "v6.linearizer.alin-holds",
+    "v7.linearizer.alin-holds",
     "finalizer.commit.alin-violations",
 ];
 pub const ROLES: &[&str] = &["candidate", "baseline"];
