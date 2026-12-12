@@ -278,6 +278,26 @@ fn seed_sample(data: &Path) -> std::io::Result<()> {
         Some(15),
         false,
     );
+    let mut ca_release = series(
+        &mut rng,
+        days_from_civil(2026, 7, 13),
+        3,
+        7,
+        "weekend",
+        "ca-release",
+        216000,
+        60.0,
+        1240.0,
+        2520.0,
+        3.0,
+        0.02,
+        57.0,
+        None,
+        true,
+    );
+    for run in &mut ca_release {
+        run.run_id += 443;
+    }
 
     let arr = |runs: &[Run]| {
         format!(
@@ -292,6 +312,30 @@ fn seed_sample(data: &Path) -> std::io::Result<()> {
     write(data, "history-daily.json", &arr(&daily))?;
     write(data, "latest-summary.json", &weekend[weekend.len() - 1].to_json())?;
     write(data, "latest-summary-daily.json", &daily[daily.len() - 1].to_json())?;
+    write(data, "history-ca-release.json", &arr(&ca_release))?;
+    write(
+        data,
+        "latest-summary-ca-release.json",
+        &ca_release[ca_release.len() - 1].to_json(),
+    )?;
+    write(
+        data,
+        "latest-verdict-ca-release.json",
+        &format!(
+            concat!(
+                r#"{{"verdict": "pass", "run_id": "{}", "generated_at": "{}T07:30:00Z", "#,
+                r#""bootstrap": false, "failures": [], "warnings": [], "run": {}}}"#
+            ),
+            ca_release[ca_release.len() - 1].run_id,
+            ca_release[ca_release.len() - 1].date,
+            ca_release[ca_release.len() - 1].run_json()
+        ),
+    )?;
+    write(
+        data,
+        "latest-report-ca-release.md",
+        "# Sample ca-release soak report\n\nSynthetic local preview data.\n",
+    )?;
     write(
         data,
         "latest-verdict.json",
@@ -333,13 +377,19 @@ fn seed_sample(data: &Path) -> std::io::Result<()> {
         "latest-report-daily.md",
         "# Sample daily soak report\n\nSynthetic local preview data.\n",
     )?;
-    println!("  {} weekend runs, {} daily runs", weekend.len(), daily.len());
+    println!(
+        "  {} weekend runs, {} daily runs, {} ca-release runs",
+        weekend.len(),
+        daily.len(),
+        ca_release.len()
+    );
     Ok(())
 }
 
 fn seed_empty(data: &Path) -> std::io::Result<()> {
     write(data, "history.json", "[]")?;
     write(data, "history-daily.json", "[]")?;
+    write(data, "history-ca-release.json", "[]")?;
     println!("  empty series (bootstrap state)");
     Ok(())
 }
