@@ -223,6 +223,22 @@ fn cache_committed_floors(
     Ok(written)
 }
 
+/// Whether a validator restoring `anchor` must recover through its peers
+/// before it signs. A restore drops the key's blocks above the anchor, so it
+/// must when its signing record names no block of the anchor's chain. A
+/// restore of genesis drops none the shard has finalized: it is how every
+/// validator of a new shard starts, and its own blocks that peers hold reach
+/// it while it catches up.
+fn restore_needs_recovery(
+    anchor: &BlockMessage,
+    signing_record: Option<&crate::rust::signing_record::SigningRecord>,
+) -> bool {
+    if anchor.header.parents_hash_list.is_empty() {
+        return false;
+    }
+    signing_record.is_some_and(|record| record.last_signed_on(&anchor.header.chain_id).is_none())
+}
+
 /// Whether `block` belongs to the chain whose genesis is `genesis`.
 fn on_chain(block: &BlockMessage, genesis: &BlockHash) -> bool {
     if block.header.parents_hash_list.is_empty() {
@@ -1388,20 +1404,9 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                 "LFS block download did not store the approved anchor".to_string(),
             )
         })?;
-        // A restore drops this key's blocks above the anchor. When its
-        // signing record does not name the last one either, record a fresh
-        // recovery before the restored chain is visible, so a restart keeps
-        // it and no proposal goes out without it.
-        let chain = if block.header.parents_hash_list.is_empty() {
-            &block.block_hash
-        } else {
-            &block.header.chain_id
-        };
-        let unrecorded = self
-            .signing_record
-            .as_ref()
-            .is_some_and(|record| record.last_signed_on(chain).is_none());
-        if unrecorded {
+        // Record a fresh recovery before the restored chain is visible, so a
+        // restart keeps it and no proposal goes out without it.
+        if restore_needs_recovery(block, self.signing_record.as_deref()) {
             self.block_store.put_recovery_state(
                 &models::rust::casper::protocol::casper_message::RecoveryState {
                     recovery_id: rand::random::<[u8; 32]>().to_vec().into(),
@@ -2346,6 +2351,38 @@ mod tests {
     use super::*;
 
     fn hash(tag: &[u8]) -> BlockHash { BlockHash::from(tag.to_vec()) }
+
+    /// A validator restoring a later block recovers unless its signing record
+    /// names a block of that chain; one restoring genesis, as every validator
+    /// of a new shard does, and a node signing nothing, never recover.
+    #[test]
+    fn only_a_validator_restoring_past_genesis_with_no_record_of_the_chain_recovers() {
+        use crypto::rust::signatures::secp256k1::Secp256k1;
+        use crypto::rust::signatures::signatures_alg::SignaturesAlg;
+
+        use crate::rust::signing_record::SigningRecord;
+
+        let (secret, _) = Secp256k1.new_key_pair();
+        let identity = ValidatorIdentity::new(&secret);
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let record =
+            SigningRecord::open(&directory.path().join("record"), &identity.public_key.bytes)
+                .expect("record");
+        let genesis = restored_block(0, vec![], None);
+        let mut later = restored_block(5, vec![hash(&[0xaa; 32])], None);
+        later.header.chain_id = genesis.block_hash.clone();
+
+        assert!(!restore_needs_recovery(&genesis, Some(&record)));
+        assert!(restore_needs_recovery(&later, Some(&record)));
+        assert!(!restore_needs_recovery(&later, None));
+
+        let mut signed = restored_block(3, vec![hash(&[0xbb; 32])], None);
+        signed.header.chain_id = genesis.block_hash.clone();
+        record
+            .record(&identity.sign_block(&signed))
+            .expect("record");
+        assert!(!restore_needs_recovery(&later, Some(&record)));
+    }
 
     fn restored_block(
         number: i64,

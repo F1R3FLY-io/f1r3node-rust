@@ -1249,8 +1249,8 @@ async fn a_corrupt_store_items_chunk_is_rejected_and_the_restore_completes() {
     InitializingSpec::after_each(&fixture);
 }
 
-/// Restores `fixture`'s signed approved block with `signing_record`, to
-/// Running.
+/// Restores `fixture`'s signed approved block, its genesis, with
+/// `signing_record`, to Running.
 async fn restore_with_record(fixture: &TestFixture, signing_record: Arc<SigningRecord>) {
     let approved_block = signed_approved_block(fixture);
     let honest = honest_store_items(fixture, &approved_block);
@@ -1285,62 +1285,18 @@ fn chain_of(approved_block: &ApprovedBlock) -> Bytes {
     }
 }
 
-/// A restore drops this validator's blocks above the anchor. When its signing
-/// record names no block of the chain, the restore stores a recovery, and a
-/// later restore a fresh one.
+/// A validator of a new shard restores genesis with a signing record that
+/// names nothing: it starts no recovery, so its first block is not held.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_restore_without_a_record_of_the_chain_starts_a_recovery_and_a_later_one_a_new_one() {
+async fn a_validator_restoring_genesis_with_an_empty_record_starts_no_recovery() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let fixture = TestFixture::new().await;
     InitializingSpec::before_each(&fixture);
-    let empty = empty_record(&fixture, &directory);
 
-    restore_with_record(&fixture, empty.clone()).await;
-    let first = fixture
-        .block_store
-        .get_recovery_state()
-        .expect("store")
-        .expect("a restore without a record of the chain starts a recovery");
-    assert_eq!(
-        first.anchor_hash,
-        signed_approved_block(&fixture).candidate.block.block_hash
-    );
-
-    restore_with_record(&fixture, empty).await;
-    let second = fixture
-        .block_store
-        .get_recovery_state()
-        .expect("store")
-        .expect("a second restore starts a recovery");
-    assert_ne!(
-        second.recovery_id, first.recovery_id,
-        "a new restore starts a new recovery"
-    );
-    InitializingSpec::after_each(&fixture);
-}
-
-/// A restore of a validator whose signing record names a block of the chain
-/// starts no recovery: the record says which sequence numbers it used.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_restore_with_a_record_of_the_chain_starts_no_recovery() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let fixture = TestFixture::new().await;
-    InitializingSpec::before_each(&fixture);
-    let chain = chain_of(&signed_approved_block(&fixture));
-    let recorded = empty_record(&fixture, &directory);
-    let mut signed = fixture.genesis.clone();
-    signed.header.parents_hash_list = vec![chain.clone()];
-    signed.header.chain_id = chain;
-    signed.seq_num = 1;
-    recorded
-        .record(&fixture.validator_id.sign_block(&signed))
-        .expect("record");
-
-    restore_with_record(&fixture, recorded).await;
+    restore_with_record(&fixture, empty_record(&fixture, &directory)).await;
     assert_eq!(
         fixture.block_store.get_recovery_state().expect("store"),
-        None,
-        "the record protects a chain it names a block on"
+        None
     );
     InitializingSpec::after_each(&fixture);
 }
