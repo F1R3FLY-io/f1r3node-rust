@@ -88,12 +88,13 @@ stacker = "0.1"
 [profile.dev]
 debug = true
 
-# Local integration override pinned to the clean rholang-rs-mettail worktree at
-# 02cef80d32214ecdac3ee7d3b91c3786a34174d5. This keeps all three parser crates
-# on one committed AST while the cost-accounting worktree is actively refactored.
-# Replace these paths with one published revision before distributing the branch;
-# the parser revision is part of normalized-Par byte identity.
-[patch."https://github.com/F1R3FLY-io/rholang-rs"]
-rholang-parser = { path = "../mettail-module-dev/rholang-rs-mettail/rholang-parser" }
-rholang-tree-sitter = { path = "../mettail-module-dev/rholang-rs-mettail/rholang-tree-sitter" }
-rholang-tree-sitter-proc-macro = { path = "../mettail-module-dev/rholang-rs-mettail/rholang-tree-sitter-proc-macro" }
+# Development snapshot f1r3lang-dev-snapshot-20261212: the parser comes from
+# its published revision in [workspace.dependencies]. The MeTTaIL crates pin
+# these node crates by git revision; this patch uses the crates of this
+# workspace for them, so that the build has one copy of each crate.
+[patch."https://github.com/F1R3FLY-io/f1r3node-rust"]
+models = { path = "models" }
+rholang = { path = "rholang" }
+rho-pure-eval = { path = "rho-pure-eval" }
+rspace_plus_plus = { path = "rspace++" }
+crypto = { path = "crypto" }

@@ -17,8 +17,8 @@ schnorr_secp256k1_experimental = [
 doctest = false
 
 [dependencies]
-mettail-rholang-runtime = { package = "rholang-runtime", path = "../../mettail-module-dev/mettail-rust/rholang-runtime", optional = true, default-features = false, features = ["rholang-runtime"] }
-mettail-elab = { path = "../../mettail-module-dev/mettail-rust/mettail-elab", optional = true }
+mettail-rholang-runtime = { package = "rholang-runtime", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "698d7c22a9217e2d69dac9baa05dbb3845e2b8e6", optional = true, default-features = false, features = ["rholang-runtime"] }
+mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "698d7c22a9217e2d69dac9baa05dbb3845e2b8e6", optional = true }
 models = { path = "../models" }
 crypto = { path = "../crypto" }
 rholang = { path = "../rholang" }
@@ -79,9 +79,9 @@ sysinfo = "0.28"
 tonic-reflection = "0.14"
 
 [dev-dependencies]
-mettail-dovetail-runtime = { package = "dovetail-runtime", path = "../../mettail-module-dev/mettail-rust/dovetail-runtime" }
-mettail-grammar-core = { path = "../../mettail-module-dev/mettail-rust/grammar-core" }
-mettail-rholang-codegen = { package = "rholang-codegen", path = "../../mettail-module-dev/mettail-rust/rholang-codegen" }
+mettail-dovetail-runtime = { package = "dovetail-runtime", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "698d7c22a9217e2d69dac9baa05dbb3845e2b8e6" }
+mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "698d7c22a9217e2d69dac9baa05dbb3845e2b8e6" }
+mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "698d7c22a9217e2d69dac9baa05dbb3845e2b8e6" }
 tokio = { workspace = true }
 rspace_plus_plus = { path = "../rspace++" }
 casper = { path = "../casper", features = ["test-utils"] }

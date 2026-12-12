@@ -36,3 +36,9 @@ frequency = "never"
 
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "target-feature=+aes,+sse2"]
+
+# The development snapshot takes MeTTaIL and the parser by git revision. The
+# git command-line client uses the developer's own credentials (SSH keys or a
+# credential helper) to fetch them.
+[net]
+git-fetch-with-cli = true

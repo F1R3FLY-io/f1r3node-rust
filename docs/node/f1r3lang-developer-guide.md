@@ -7,14 +7,16 @@ branches after this snapshot, so start your own work from the tag.
 
 ## Snapshot
 
-The tag `f1r3lang-dev-snapshot-20261212` names the snapshot commit in each of
-the three repositories.
+The tag `f1r3lang-dev-snapshot-20261212` names the snapshot commit in the node
+and MeTTaIL repositories, and the parser commit in the parser fork. In this
+snapshot the node takes MeTTaIL and the parser by git revision, so a build needs
+only the node checkout.
 
-| Repository | Branch | Snapshot content |
+| Repository | Snapshot commit | Content |
 | --- | --- | --- |
-| `f1r3node-rust-f1r3lang` (the node) | `feature/f1r3lang-mettail-only` | Node `8ec590412` and this guide |
-| `mettail-module-dev/mettail-rust` (MeTTaIL) | `feature/rholang-mettail-modules` | MeTTaIL `d693ab356`, with the node revision pin |
-| `mettail-module-dev/rholang-rs-mettail` (Rholang parser fork) | `feature/rholang-mettail-modules` | Parser fork `02cef80d` |
+| `F1R3FLY-io/f1r3node-rust` (the node) | The tagged commit, on branch `snapshot/f1r3lang-dev-20261212` | Node `8ec590412`, this guide, and the git pins |
+| `F1R3FLY-io/mettail-rust` (MeTTaIL) | `698d7c22a`, on branch `snapshot/f1r3lang-dev-20261212` | MeTTaIL `d693ab356`, with the node crates pinned to the node commit `302e75a74` |
+| `F1R3FLY-io/rholang-rs` (Rholang parser) | `02cef80d` | The published parser revision |
 
 Toolchain: Rust `nightly-2026-09-03` (`rustc 1.100.0-nightly (2e2b193f8 2026-09-02)`)
 for both the node and MeTTaIL. MeTTaIL uses the cranelift code generator, so add
@@ -24,23 +26,42 @@ MeTTaIL links with `mold`.
 The node branch is on the cost-accounted Rholang base. A later step of the
 campaign moves F1R3Lang onto `ca-canary`.
 
-## Checkout layout
+## Dependencies
 
-The node builds MeTTaIL and the parser fork from relative paths. Put the three
-checkouts in this layout:
+Clone only the node repository and check out the tag. Cargo fetches MeTTaIL at
+`698d7c22a` and the parser at `02cef80d` by git revision, and the node's
+`Cargo.lock` pins every dependency. The node's `.cargo/config.toml` makes cargo
+fetch with the git command-line client, so your SSH keys or your git credential
+helper give access to the repositories.
 
-```text
-<workspace>/
-├── f1r3node-rust-f1r3lang/                 node
-└── mettail-module-dev/
-    ├── mettail-rust/                       MeTTaIL
-    └── rholang-rs-mettail/                 Rholang parser fork
-```
+The MeTTaIL crates also use five node crates (`models`, `rholang`,
+`rho-pure-eval`, `rspace_plus_plus`, `crypto`). The `[patch]` section of the
+node's `Cargo.toml` makes them use the crates of the node checkout, so the build
+has one copy of each crate.
 
-The node's `Cargo.lock` is tracked. It also pins the dependencies of the
-MeTTaIL crates that the node builds. The MeTTaIL repository does not track its
-own `Cargo.lock`, so a MeTTaIL-only build resolves its dependencies when it
-starts.
+To change MeTTaIL and the node together, use one of these methods:
+
+- Use the campaign branches, `feature/f1r3lang-mettail-only` and
+  `feature/rholang-mettail-modules`, with the parser fork. They keep relative
+  paths and need this layout:
+
+  ```text
+  <workspace>/
+  ├── f1r3node-rust-f1r3lang/                 node
+  └── mettail-module-dev/
+      ├── mettail-rust/                       MeTTaIL
+      └── rholang-rs-mettail/                 Rholang parser fork
+  ```
+
+- Or clone MeTTaIL at the snapshot tag and add a
+  `[patch."https://github.com/F1R3FLY-io/mettail-rust"]` section to the node's
+  `Cargo.toml` that names a local path for each of the 16 MeTTaIL crates that the
+  node uses: `ascent_syntax_export`, `ast`, `dovetail`, `dovetail-runtime`,
+  `languages`, `macros`, `mettail-elab`, `mettail-grammar-core` (folder
+  `grammar-core`), `mettail-rholang-frontend` (folder `rholang-frontend`),
+  `mettail-semantic-key` (folder `semantic-key`), `prattail`, `rholang-codegen`,
+  `rholang-runtime`, `rigail`, `runtime` and `simulation`. Patch all of them: a
+  partial patch builds two copies of the shared crates.
 
 ## Build the node
 
@@ -182,7 +203,8 @@ These items do not work at this snapshot. The campaign plans most of them.
 
 ## Run the tests
 
-MeTTaIL, in `mettail-module-dev/mettail-rust` (`cargo nextest` is required):
+MeTTaIL, in a MeTTaIL checkout (`cargo nextest` is required). The campaign gates ran
+these commands in the sibling layout of the campaign branches:
 
 ```sh
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
