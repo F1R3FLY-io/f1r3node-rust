@@ -4,6 +4,20 @@ Follow-up to tranche P4a-1 of "f1r3lang on the cost-accounted line". Branch `f1r
 
 This record is a reading report with proposals for Meredith to decide. It changes no node behaviour.
 
+## Rulings
+
+Meredith accepted D-1 to D-5 of [section 6](#6-decisions-needed) as recommended, on 2026-12-11. The rulings came through the manager session.
+
+| Decision | Ruling |
+|---|---|
+| D-1 | A prepared pattern lives in a pattern record in the tuple space. The table of the process is a cache. |
+| D-2 | A pattern name with no record at the root means "no match". |
+| D-3 | A condition of the host stops the validator. It never reaches a reply. |
+| D-4 | The theorem-channel services are not registered on chain in the first release. |
+| D-5 | An error reply holds a numeric error code only. |
+
+The list of [section 7](#7-the-changes-that-follow) is therefore the work list for the implementing tranche.
+
 **Verification.** Every statement about existing code comes from reading `mettail-rust`, branch `feature/rholang-mettail-modules`, at dd3bc6cb9. References have the form **[M: path, lines]** and are pinned in [External references](#external-references). No test and no build ran. The record read the handlers and the methods that they call directly. It did not read the parser, the reduction kernel or the reflection code beneath them. Section 5 lists what that leaves open.
 
 ## 1. Summary
@@ -114,15 +128,15 @@ The `where` condition of an installed language is decided in the matcher through
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
-| D-1 | **Where a prepared pattern lives** (section 4.2). | (1) A *pattern record* in the tuple space, keyed by the pattern name, that holds the language fingerprint, the pieces, the holes and the category. The table of the process becomes a cache that is filled from the record. (2) The receive pattern holds the pieces, the holes and the category itself, with no name. (3) Keep the process table. | (1). It is the design of the language record, applied again. The record is addressed by content, so two equal preparations store one thing, and question Q-11 of the installation record covers its merge. (2) is cleaner and changes the bytes of every such pattern. (3) cannot work on a shard. |
-| D-2 | **What an unknown pattern name does in the matcher** (P4). | (1) After D-1, a name with no record at the root is "no match". (2) It is an error that fails the deploy. | (1), once the record is the authority. Today's silent "no match" is only wrong because the table is local. |
-| D-3 | **Conditions of the host** (section 4.3). | (1) They stop the validator and never reach a reply. (2) Keep the codes. | (1). The codes for allocation failure, poisoned lock, unavailable profile and missing image leave the on-chain reply format. |
-| D-4 | **The theorem-channel services** (section 4.6). | (1) Not registered on chain in the first release. (2) Redesign them with the state as authority. | (1). They are outside the aim of this project as stated: Theory and Module declarations, `where` clauses, and the checker. |
-| D-5 | **Error text** in parse replies (section 4.3). | As question Q-10 of the installation record | Code only. |
+| D-1 | **Where a prepared pattern lives** (section 4.2). | (1) A *pattern record* in the tuple space, keyed by the pattern name, that holds the language fingerprint, the pieces, the holes and the category. The table of the process becomes a cache that is filled from the record. (2) The receive pattern holds the pieces, the holes and the category itself, with no name. (3) Keep the process table. | (1). It is the design of the language record, applied again. The record is addressed by content, so two equal preparations store one thing, and question Q-11 of the installation record covers its merge. (2) is cleaner and changes the bytes of every such pattern. (3) cannot work on a shard. **Ruled 2026-12-11: (1).** |
+| D-2 | **What an unknown pattern name does in the matcher** (P4). | (1) After D-1, a name with no record at the root is "no match". (2) It is an error that fails the deploy. | (1), once the record is the authority. Today's silent "no match" is only wrong because the table is local. **Ruled 2026-12-11: (1).** |
+| D-3 | **Conditions of the host** (section 4.3). | (1) They stop the validator and never reach a reply. (2) Keep the codes. | (1). The codes for allocation failure, poisoned lock, unavailable profile and missing image leave the on-chain reply format. **Ruled 2026-12-11: (1).** |
+| D-4 | **The theorem-channel services** (section 4.6). | (1) Not registered on chain in the first release. (2) Redesign them with the state as authority. | (1). They are outside the aim of this project as stated: Theory and Module declarations, `where` clauses, and the checker. **Ruled 2026-12-11: (1).** |
+| D-5 | **Error text** in parse replies (section 4.3). | As question Q-10 of the installation record | Code only. **Ruled 2026-12-11: a numeric code only.** |
 
 ## 7. The changes that follow
 
-If the recommendations are accepted, the implementing tranche has this list:
+The recommendations are accepted (see Rulings). The implementing tranche has this list:
 
 1. One `resolve` that reads the language record at the current root, for every service and for the matcher (4.1, 4.7).
 2. A pattern record, written by the pattern service and read by the matcher (D-1).
