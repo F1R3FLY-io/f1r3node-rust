@@ -12,6 +12,7 @@ use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::initializing::Initializing;
 use casper::rust::engine::lfs_tuple_space_requester;
 use casper::rust::errors::CasperError;
+use casper::rust::signing_record::SigningRecord;
 use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::protocol_helper::packet_with_content;
 use comm::rust::test_instances::TransportLayerStub;
@@ -394,8 +395,30 @@ async fn create_initializing_engine(
         the_init,
         engine_cell,
         fixture.block_dag_storage.clone(),
+        None,
     )
     .await
+}
+
+/// An Initializing engine over an empty DAG: a node holding no chain of its own.
+async fn engine_on_an_empty_dag(fixture: &TestFixture) -> Arc<Initializing<TransportLayerStub>> {
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    let dag_storage = BlockDagKeyValueStorage::new(&mut InMemoryStoreManager::new())
+        .await
+        .expect("empty DAG storage");
+    let the_init = Arc::new(|| {
+        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+    });
+    create_initializing_engine_with_dag(
+        fixture,
+        the_init,
+        Arc::new(EngineCell::init()),
+        dag_storage,
+        None,
+    )
+    .await
+    .expect("Failed to create Initializing engine")
 }
 
 #[allow(clippy::type_complexity)]
@@ -406,20 +429,7 @@ async fn create_initializing_engine_with_dag(
     >,
     engine_cell: Arc<EngineCell>,
     block_dag_storage: BlockDagKeyValueStorage,
-) -> Result<Arc<Initializing<TransportLayerStub>>, String> {
-    create_initializing_engine_with_record(fixture, the_init, engine_cell, block_dag_storage, None)
-        .await
-}
-
-#[allow(clippy::type_complexity)]
-async fn create_initializing_engine_with_record(
-    fixture: &TestFixture,
-    the_init: Arc<
-        dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>> + Send + Sync,
-    >,
-    engine_cell: Arc<EngineCell>,
-    block_dag_storage: BlockDagKeyValueStorage,
-    signing_record: Option<Arc<casper::rust::signing_record::SigningRecord>>,
+    signing_record: Option<Arc<SigningRecord>>,
 ) -> Result<Arc<Initializing<TransportLayerStub>>, String> {
     // Create engine-specific channels (each Initializing instance needs its own)
     let (block_tx, block_rx) = mpsc::channel::<BlockMessage>(50);
@@ -911,6 +921,21 @@ fn honest_store_items(
     }
 }
 
+/// The content of each packet of `type_id` the node has sent.
+fn sent(fixture: &TestFixture, type_id: &str) -> Vec<Bytes> {
+    fixture
+        .transport_layer
+        .get_all_requests()
+        .iter()
+        .filter_map(|request| match &request.msg.message {
+            Some(ProtocolMessage::Packet(packet)) if packet.type_id == type_id => {
+                Some(packet.content.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn stranger() -> comm::rust::peer_node::PeerNode {
     use comm::rust::peer_node::{Endpoint, NodeIdentifier, PeerNode};
     PeerNode {
@@ -945,14 +970,7 @@ fn forged_anchor(fixture: &TestFixture) -> ApprovedBlock {
     }
 }
 
-fn pinned_to_its_chain(approved: &ApprovedBlock) -> Option<Bytes> {
-    let block = &approved.candidate.block;
-    Some(if block.header.parents_hash_list.is_empty() {
-        block.block_hash.clone()
-    } else {
-        block.header.chain_id.clone()
-    })
-}
+fn pinned_to_its_chain(approved: &ApprovedBlock) -> Option<Bytes> { Some(chain_of(approved)) }
 
 /// Any peer may serve the approved block; it is judged by what it proves.
 /// Genesis with its ceremony's signatures starts a restore from a peer that is
@@ -990,7 +1008,6 @@ async fn starts_a_restore_from(
     pin: impl Fn(&ApprovedBlock) -> Option<Bytes>,
 ) -> bool {
     use casper::rust::engine::engine::Engine;
-    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
     let fixture = TestFixture::new().await;
     InitializingSpec::before_each(&fixture);
@@ -998,20 +1015,7 @@ async fn starts_a_restore_from(
     if let Some(pin) = pin(&approved) {
         fixture.rp_conf_ask.chain_id.set_once(pin).expect("pin");
     }
-    let dag_storage = BlockDagKeyValueStorage::new(&mut InMemoryStoreManager::new())
-        .await
-        .expect("empty DAG storage");
-    let the_init = Arc::new(|| {
-        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
-    });
-    let initializing = create_initializing_engine_with_dag(
-        &fixture,
-        the_init,
-        Arc::new(EngineCell::init()),
-        dag_storage,
-    )
-    .await
-    .expect("Failed to create Initializing engine");
+    let initializing = engine_on_an_empty_dag(&fixture).await;
     let returned = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         initializing.handle(sender(&fixture), CasperMessage::ApprovedBlock(approved)),
@@ -1042,20 +1046,12 @@ async fn start_restore(
     fixture: &TestFixture,
     engine_cell: &Arc<EngineCell>,
     approved_block: &ApprovedBlock,
-) -> tokio::task::JoinHandle<Result<(), CasperError>> {
-    start_restore_with_record(fixture, engine_cell, approved_block, None).await
-}
-
-async fn start_restore_with_record(
-    fixture: &TestFixture,
-    engine_cell: &Arc<EngineCell>,
-    approved_block: &ApprovedBlock,
-    signing_record: Option<Arc<casper::rust::signing_record::SigningRecord>>,
+    signing_record: Option<Arc<SigningRecord>>,
 ) -> tokio::task::JoinHandle<Result<(), CasperError>> {
     let the_init = Arc::new(|| {
         Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
     });
-    let initializing = create_initializing_engine_with_record(
+    let initializing = create_initializing_engine_with_dag(
         fixture,
         the_init,
         engine_cell.clone(),
@@ -1139,7 +1135,7 @@ async fn a_corrupt_store_items_chunk_is_rejected_and_the_restore_completes() {
         "first chunk carries data items"
     );
 
-    let restore = start_restore(&fixture, &engine_cell, &approved_block).await;
+    let restore = start_restore(&fixture, &engine_cell, &approved_block, None).await;
     deliver_genesis_once_requested(&fixture, &engine_cell).await;
     deliver(&engine_cell, &fixture.local, &[corrupt]).await;
     deliver(&engine_cell, &fixture.local, &honest).await;
@@ -1160,28 +1156,34 @@ async fn a_corrupt_store_items_chunk_is_rejected_and_the_restore_completes() {
     InitializingSpec::after_each(&fixture);
 }
 
-/// Restores `approved_block` on `fixture` from the state chunks `honest` with
-/// `signing_record`, to Running.
-async fn restore_with_record(
-    fixture: &TestFixture,
-    approved_block: &ApprovedBlock,
-    honest: &[StoreItemsMessage],
-    signing_record: Arc<casper::rust::signing_record::SigningRecord>,
-) {
+/// Restores `fixture`'s signed approved block with `signing_record`, to
+/// Running.
+async fn restore_with_record(fixture: &TestFixture, signing_record: Arc<SigningRecord>) {
+    let approved_block = signed_approved_block(fixture);
+    let honest = honest_store_items(fixture, &approved_block);
     let engine_cell = Arc::new(EngineCell::init());
-    let restore =
-        start_restore_with_record(fixture, &engine_cell, approved_block, Some(signing_record))
-            .await;
+    let restore = start_restore(fixture, &engine_cell, &approved_block, Some(signing_record)).await;
     deliver_genesis_once_requested(fixture, &engine_cell).await;
-    deliver(&engine_cell, &fixture.local, honest).await;
+    deliver(&engine_cell, &fixture.local, &honest).await;
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(120), restore)
         .await
         .expect("restore finishes");
     assert!(matches!(outcome, Ok(Ok(()))), "restore: {outcome:?}");
 }
 
+/// An empty signing record of `fixture`'s validator in `directory`.
+fn empty_record(fixture: &TestFixture, directory: &tempfile::TempDir) -> Arc<SigningRecord> {
+    Arc::new(
+        SigningRecord::open(
+            &directory.path().join("record"),
+            &fixture.validator_id.public_key.bytes,
+        )
+        .expect("record"),
+    )
+}
+
 /// The chain the approved block is on: its own hash for genesis.
-fn chain_of(approved_block: &ApprovedBlock) -> prost::bytes::Bytes {
+fn chain_of(approved_block: &ApprovedBlock) -> Bytes {
     let anchor = &approved_block.candidate.block;
     if anchor.header.parents_hash_list.is_empty() {
         anchor.block_hash.clone()
@@ -1195,30 +1197,23 @@ fn chain_of(approved_block: &ApprovedBlock) -> prost::bytes::Bytes {
 /// later restore a fresh one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_restore_without_a_record_of_the_chain_starts_a_recovery_and_a_later_one_a_new_one() {
-    use casper::rust::signing_record::SigningRecord;
-
     let directory = tempfile::tempdir().expect("temporary directory");
     let fixture = TestFixture::new().await;
     InitializingSpec::before_each(&fixture);
-    let approved_block = signed_approved_block(&fixture);
-    let honest = honest_store_items(&fixture, &approved_block);
-    let empty = Arc::new(
-        SigningRecord::open(
-            &directory.path().join("record"),
-            &fixture.validator_id.public_key.bytes,
-        )
-        .expect("record"),
-    );
+    let empty = empty_record(&fixture, &directory);
 
-    restore_with_record(&fixture, &approved_block, &honest, empty.clone()).await;
+    restore_with_record(&fixture, empty.clone()).await;
     let first = fixture
         .block_store
         .get_recovery_state()
         .expect("store")
         .expect("a restore without a record of the chain starts a recovery");
-    assert_eq!(first.anchor_hash, approved_block.candidate.block.block_hash);
+    assert_eq!(
+        first.anchor_hash,
+        signed_approved_block(&fixture).candidate.block.block_hash
+    );
 
-    restore_with_record(&fixture, &approved_block, &honest, empty).await;
+    restore_with_record(&fixture, empty).await;
     let second = fixture
         .block_store
         .get_recovery_state()
@@ -1235,21 +1230,11 @@ async fn a_restore_without_a_record_of_the_chain_starts_a_recovery_and_a_later_o
 /// starts no recovery: the record says which sequence numbers it used.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_restore_with_a_record_of_the_chain_starts_no_recovery() {
-    use casper::rust::signing_record::SigningRecord;
-
     let directory = tempfile::tempdir().expect("temporary directory");
     let fixture = TestFixture::new().await;
     InitializingSpec::before_each(&fixture);
-    let approved_block = signed_approved_block(&fixture);
-    let honest = honest_store_items(&fixture, &approved_block);
-    let chain = chain_of(&approved_block);
-    let recorded = Arc::new(
-        SigningRecord::open(
-            &directory.path().join("record"),
-            &fixture.validator_id.public_key.bytes,
-        )
-        .expect("record"),
-    );
+    let chain = chain_of(&signed_approved_block(&fixture));
+    let recorded = empty_record(&fixture, &directory);
     let mut signed = fixture.genesis.clone();
     signed.header.parents_hash_list = vec![chain.clone()];
     signed.header.chain_id = chain;
@@ -1258,7 +1243,7 @@ async fn a_restore_with_a_record_of_the_chain_starts_no_recovery() {
         .record(&fixture.validator_id.sign_block(&signed))
         .expect("record");
 
-    restore_with_record(&fixture, &approved_block, &honest, recorded).await;
+    restore_with_record(&fixture, recorded).await;
     assert_eq!(
         fixture.block_store.get_recovery_state().expect("store"),
         None,
@@ -1280,7 +1265,7 @@ async fn store_items_from_a_peer_that_was_not_asked_are_ignored() {
     let mut corrupt = honest[0].clone();
     corrupt.data_items.pop();
 
-    let restore = start_restore(&fixture, &engine_cell, &approved_block).await;
+    let restore = start_restore(&fixture, &engine_cell, &approved_block, None).await;
     deliver_genesis_once_requested(&fixture, &engine_cell).await;
     deliver(&engine_cell, &stranger(), &[corrupt]).await;
     deliver(&engine_cell, &stranger(), &honest).await;
@@ -1360,7 +1345,6 @@ async fn run_restore_that_cites_pruned_genesis(
     use models::rust::casper::protocol::casper_message::{
         ApprovedBlockCandidate, BlockPrunedResponse, FinalizedFloor, Justification,
     };
-    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
     let genesis = pruned_genesis();
     let genesis_hash = genesis.block_hash.clone();
@@ -1417,22 +1401,7 @@ async fn run_restore_that_cites_pruned_genesis(
         anchor_proof: Some(super::setup::witnessed(&genesis, &anchor)),
     };
     let honest = honest_store_items(fixture, &approved_block);
-
-    let mut kvm = InMemoryStoreManager::new();
-    let dag_storage = BlockDagKeyValueStorage::new(&mut kvm)
-        .await
-        .expect("empty DAG storage");
-    let the_init = Arc::new(|| {
-        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
-    });
-    let engine = create_initializing_engine_with_dag(
-        fixture,
-        the_init,
-        Arc::new(EngineCell::init()),
-        dag_storage,
-    )
-    .await
-    .expect("Failed to create Initializing engine");
+    let engine = engine_on_an_empty_dag(fixture).await;
 
     let restore = tokio::spawn({
         let (engine, local) = (engine.clone(), fixture.local.clone());
@@ -1452,21 +1421,9 @@ async fn run_restore_that_cites_pruned_genesis(
             .expect("StoreItemsMessage handling");
     }
 
-    let asked_again = || {
-        fixture
-            .transport_layer
-            .get_all_requests()
-            .iter()
-            .filter(|request| {
-                matches!(&request.msg.message, Some(ProtocolMessage::Packet(packet))
-                    if packet.type_id == "ApprovedBlockRequest")
-            })
-            .count()
-            > 0
-    };
     let restarted = tokio::time::timeout(within, async {
         let mut answered = 0;
-        while !asked_again() {
+        while sent(fixture, "ApprovedBlockRequest").is_empty() {
             let requests = fixture.transport_layer.get_all_requests();
             let seen = requests.len();
             for request in requests.iter().skip(answered) {
@@ -1644,22 +1601,7 @@ async fn join_with_record_pages(
         anchor_proof: Some(proof),
     };
 
-    let mut kvm =
-        rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager::new();
-    let dag_storage = BlockDagKeyValueStorage::new(&mut kvm)
-        .await
-        .expect("empty DAG storage");
-    let the_init = Arc::new(|| {
-        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
-    });
-    let engine = create_initializing_engine_with_dag(
-        fixture,
-        the_init,
-        Arc::new(EngineCell::init()),
-        dag_storage,
-    )
-    .await
-    .expect("Failed to create Initializing engine");
+    let engine = engine_on_an_empty_dag(fixture).await;
     let joining = tokio::spawn({
         let (engine, sender) = (engine.clone(), fixture.local.clone());
         async move {
@@ -1668,25 +1610,11 @@ async fn join_with_record_pages(
                 .await
         }
     });
-    let sent = |type_id: &str| -> Vec<Bytes> {
-        fixture
-            .transport_layer
-            .get_all_requests()
-            .iter()
-            .filter_map(|request| match &request.msg.message {
-                Some(ProtocolMessage::Packet(packet)) if packet.type_id == type_id => {
-                    Some(packet.content.clone())
-                }
-                _ => None,
-            })
-            .collect()
-    };
-
     let mut asked = Vec::new();
     for page in pages {
         let request = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
-                if let Some(content) = sent("HandoffRecordsRequest").get(asked.len()) {
+                if let Some(content) = sent(fixture, "HandoffRecordsRequest").get(asked.len()) {
                     return HandoffRecordsRequestProto::decode(content.as_ref())
                         .expect("HandoffRecordsRequest");
                 }
@@ -1714,13 +1642,13 @@ async fn join_with_record_pages(
             .expect("page handling");
     }
     let restored = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while sent("BlockRequest").is_empty() && !joining.is_finished() {
+        while sent(fixture, "BlockRequest").is_empty() && !joining.is_finished() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
     .await
     .is_ok()
-        && !sent("BlockRequest").is_empty();
+        && !sent(fixture, "BlockRequest").is_empty();
     joining.abort();
     (asked, restored)
 }
