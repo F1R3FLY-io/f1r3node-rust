@@ -82,6 +82,9 @@ Record the package for this branch after PR #1353 merges into `dev` and `dev` is
 - The `ca-release` series exists only after PR #1353 merges. The panels apply to each series, so that series gets them without more work.
 - The envelope metric is recorded only after PR #1351 merges into `ca-canary`.
 - A mean hides rare slow envelopes. A later change can add the bucket counts if the mean is not sufficient.
+- A node restart in an iteration resets the counters. The runner detects a reset when a count or a sum decreases, and it then uses the new values without the previous snapshot.
+- The audit failure count and the audit run count are cumulative values of a node, not values for one snapshot. The iteration value is the maximum.
+- The runner adds the `v6` and the `v7` envelope series. A node exports only one of them, because PR #1351 renames the metric.
 
 ## Approved decisions
 

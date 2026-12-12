@@ -1259,7 +1259,7 @@ emit_cost_accounting_metrics() {
 		/^v6_conservation_audit_failures(_total)?[{ ]/ { failures += $NF; audited = 1 }
 		/^v6_conservation_audit_runs(_total)?[{ ]/ { runs += $NF; audited = 1 }
 		function sample(name, sum, count, old_sum, old_count) {
-			if (count < old_count) { old_sum = 0; old_count = 0 }
+			if (count < old_count || sum < old_sum) { old_sum = 0; old_count = 0 }
 			if (count > old_count)
 				printf "SOAK_METRIC name=%s value=%.3f node=%s\n", name, (sum - old_sum) / (count - old_count) * 1000000, node
 		}
