@@ -18,6 +18,8 @@ Meredith accepted D-1 to D-5 of [section 6](#6-decisions-needed) as recommended,
 
 The list of [section 7](#7-the-changes-that-follow) is therefore the work list for the implementing tranche.
 
+Meredith also ruled on 2026-12-11 that the new protocol version activates only at a fresh genesis. No receive with a pattern name of the old, process-held form exists on such a chain, so the pattern record of D-1 needs no migration.
+
 **Verification.** Every statement about existing code comes from reading `mettail-rust`, branch `feature/rholang-mettail-modules`, at dd3bc6cb9. References have the form **[M: path, lines]** and are pinned in [External references](#external-references). No test and no build ran. The record read the handlers and the methods that they call directly. It did not read the parser, the reduction kernel or the reflection code beneath them. Section 5 lists what that leaves open.
 
 ## 1. Summary
