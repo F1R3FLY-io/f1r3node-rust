@@ -689,52 +689,23 @@ mod tests {
             signer.sign_block(&block)
         };
 
+        let verify =
+            |blocks: Vec<BlockMessage>| verify_record(&record(blocks), &prior, &genesis, threshold);
+
+        assert_eq!(verify(vec![by(&members[0]), by(&members[1])]), Ok(()));
         assert_eq!(
-            verify_record(
-                &record(vec![by(&members[0]), by(&members[1])]),
-                &prior,
-                &genesis,
-                threshold
-            ),
-            Ok(())
-        );
-        assert_eq!(
-            verify_record(
-                &record(vec![committing(&members[0]), committing(&members[1])]),
-                &prior,
-                &genesis,
-                threshold
-            ),
+            verify(vec![committing(&members[0]), committing(&members[1])]),
             Ok(()),
             "a handoff counts whatever else its block carries"
         );
-        assert!(
-            verify_record(&record(vec![by(&members[0])]), &prior, &genesis, threshold).is_err()
-        );
-        assert!(verify_record(
-            &record(vec![by(&members[0]), by(&members[0])]),
-            &prior,
-            &genesis,
-            threshold
-        )
-        .is_err());
-        assert!(verify_record(
-            &record(vec![by(&members[0]), by(&identity())]),
-            &prior,
-            &genesis,
-            threshold
-        )
-        .is_err());
+        assert!(verify(vec![by(&members[0])]).is_err());
+        assert!(verify(vec![by(&members[0]), by(&members[0])]).is_err());
+        assert!(verify(vec![by(&members[0]), by(&identity())]).is_err());
         let other_committee = vec![bond(&identity(), 5)];
-        assert!(verify_record(
-            &record(vec![
-                by(&members[0]),
-                handoff_block(&members[1], handoff(4, &other_committee), Vec::new())
-            ]),
-            &prior,
-            &genesis,
-            threshold
-        )
+        assert!(verify(vec![
+            by(&members[0]),
+            handoff_block(&members[1], handoff(4, &other_committee), Vec::new())
+        ])
         .is_err());
         let mut unproven = record(vec![by(&members[0]), by(&members[1])]);
         unproven.handoff_proofs.pop();

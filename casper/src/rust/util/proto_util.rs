@@ -2520,36 +2520,25 @@ mod merkle_block_hash_tests {
     }
 
     #[test]
-    fn the_block_hash_commits_to_its_floor() {
+    fn the_block_hash_commits_to_its_floor_and_its_statements() {
         let block = populated_block();
         let mut other_frontier = block.clone();
         if let Some(floor) = other_frontier.body.state.floor.as_mut() {
             floor.frontier_number = 40;
         }
-        let mut none = block.clone();
-        none.body.state.floor = None;
-
-        assert_ne!(hash_block(&block), hash_block(&other_frontier));
-        assert_ne!(hash_block(&block), hash_block(&none));
-        assert_eq!(
-            commitment_hash(&block_commitment(&block)),
-            hash_block(&block)
-        );
-    }
-
-    #[test]
-    fn the_block_hash_commits_to_its_statements() {
-        let block = populated_block();
+        let mut no_floor = block.clone();
+        no_floor.body.state.floor = None;
         let mut other_root = block.clone();
         other_root.body.statements = vec![Statement::CommitteeHandoff {
             epoch: 18,
             committee_root: Bytes::from(vec![20; 32]),
         }];
-        let mut none = block.clone();
-        none.body.statements.clear();
+        let mut no_statements = block.clone();
+        no_statements.body.statements.clear();
 
-        assert_ne!(hash_block(&block), hash_block(&other_root));
-        assert_ne!(hash_block(&block), hash_block(&none));
+        for changed in [other_frontier, no_floor, other_root, no_statements] {
+            assert_ne!(hash_block(&block), hash_block(&changed));
+        }
         assert_eq!(
             commitment_hash(&block_commitment(&block)),
             hash_block(&block)

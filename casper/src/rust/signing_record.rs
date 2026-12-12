@@ -195,20 +195,31 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_block_is_read_back_by_the_next_open() {
+    fn each_chains_record_is_read_back_by_the_next_open_and_still_binds() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("not-yet-created").join("record");
         let key = identity();
-        let block = signed(&key, 4, b"chain");
-
-        SigningRecord::open(&path, &key.public_key.bytes)
-            .unwrap()
-            .record(&block)
-            .unwrap();
+        let block = signed(&key, 5, b"chain");
+        let record = SigningRecord::open(&path, &key.public_key.bytes).unwrap();
+        record.record(&block).unwrap();
+        record.record(&signed(&key, 1, b"other chain")).unwrap();
 
         let reopened = SigningRecord::open(&path, &key.public_key.bytes).unwrap();
         assert_eq!(reopened.last_signed_on(b"chain"), Some(block));
-        assert_eq!(reopened.last_signed_on(b"other"), None);
+        assert_eq!(
+            reopened
+                .last_signed_on(b"other chain")
+                .map(|block| block.seq_num),
+            Some(1)
+        );
+        assert_eq!(reopened.last_signed_on(b"unused"), None);
+        assert_eq!(
+            reopened.record(&signed(&key, 3, b"chain")),
+            Err(SigningRecordError::NotAbove {
+                requested: 3,
+                recorded: 5
+            })
+        );
     }
 
     #[test]
@@ -229,37 +240,7 @@ mod tests {
             );
         }
         record.record(&signed(&key, 5, b"chain")).unwrap();
-        record.record(&signed(&key, 1, b"new chain")).unwrap();
         assert_eq!(record.last_signed_on(b"chain").unwrap().seq_num, 5);
-    }
-
-    #[test]
-    fn signing_on_another_chain_keeps_this_chains_record() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("record");
-        let key = identity();
-        let record = SigningRecord::open(&path, &key.public_key.bytes).unwrap();
-        record.record(&signed(&key, 5, b"chain")).unwrap();
-        record.record(&signed(&key, 1, b"other chain")).unwrap();
-
-        let reopened = SigningRecord::open(&path, &key.public_key.bytes).unwrap();
-        assert_eq!(
-            reopened.last_signed_on(b"chain").map(|block| block.seq_num),
-            Some(5)
-        );
-        assert_eq!(
-            reopened
-                .last_signed_on(b"other chain")
-                .map(|block| block.seq_num),
-            Some(1)
-        );
-        assert_eq!(
-            reopened.record(&signed(&key, 3, b"chain")),
-            Err(SigningRecordError::NotAbove {
-                requested: 3,
-                recorded: 5
-            })
-        );
     }
 
     #[test]

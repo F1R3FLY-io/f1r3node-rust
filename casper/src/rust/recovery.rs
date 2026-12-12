@@ -1150,94 +1150,27 @@ mod tests {
             .is_some()
         };
 
-        for (stakes, committing, ppm, expected, case) in [
-            (
-                &[10, 10, 10][..],
-                1,
-                100_000,
-                false,
-                "3 validators, one of two peers",
-            ),
-            (
-                &[10, 10, 10][..],
-                2,
-                100_000,
-                true,
-                "3 validators, both peers",
-            ),
-            (
-                &[10, 10, 10][..],
-                1,
-                670_000,
-                false,
-                "3 validators at 0.67, one peer",
-            ),
-            (
-                &[10, 10, 10][..],
-                2,
-                670_000,
-                true,
-                "3 validators at 0.67, both peers",
-            ),
-            (
-                &[10, 10, 10, 10][..],
-                1,
-                100_000,
-                false,
-                "4 validators, one of three",
-            ),
-            (
-                &[10, 10, 10, 10][..],
-                2,
-                100_000,
-                true,
-                "4 validators, two of three",
-            ),
-            (
-                &[10, 10, 10, 10][..],
-                2,
-                670_000,
-                false,
-                "4 validators at 0.67, two of three",
-            ),
-            (
-                &[10, 10, 10, 10][..],
-                3,
-                670_000,
-                true,
-                "4 validators at 0.67, all three",
-            ),
-            (&[10, 10, 10, 10][..], 1, 0, false, "θ = 0, one of three"),
-            (
-                &[10, 10, 10, 10][..],
-                2,
-                0,
-                true,
-                "θ = 0, a strict majority",
-            ),
-            (
-                &[10, 10][..],
-                1,
-                100_000,
-                true,
-                "2 validators, the one peer",
-            ),
-            (
-                &[10, 11, 9][..],
-                1,
-                100_000,
-                false,
-                "exactly (1 + θ)/2 is not more",
-            ),
-            (
-                &[10, 11, 9][..],
-                2,
-                100_000,
-                true,
-                "both of the unequal peers",
-            ),
+        for (stakes, committing, ppm, expected) in [
+            (&[10, 10, 10][..], 1, 100_000, false),
+            (&[10, 10, 10][..], 2, 100_000, true),
+            (&[10, 10, 10][..], 1, 670_000, false),
+            (&[10, 10, 10][..], 2, 670_000, true),
+            (&[10, 10, 10, 10][..], 1, 100_000, false),
+            (&[10, 10, 10, 10][..], 2, 100_000, true),
+            (&[10, 10, 10, 10][..], 2, 670_000, false),
+            (&[10, 10, 10, 10][..], 3, 670_000, true),
+            (&[10, 10, 10, 10][..], 1, 0, false),
+            (&[10, 10, 10, 10][..], 2, 0, true),
+            (&[10, 10][..], 1, 100_000, true),
+            // 11 of 20 is exactly (1 + θ)/2, which is not more.
+            (&[10, 11, 9][..], 1, 100_000, false),
+            (&[10, 11, 9][..], 2, 100_000, true),
         ] {
-            assert_eq!(quorum(stakes, committing, ppm), expected, "{case}");
+            assert_eq!(
+                quorum(stakes, committing, ppm),
+                expected,
+                "stakes {stakes:?}, {committing} committing, θ {ppm} ppm"
+            );
         }
     }
 

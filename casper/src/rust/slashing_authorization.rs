@@ -504,15 +504,8 @@ mod tests {
         shard: &str,
         chain: &[u8],
     ) -> (BlockCommitment, EvidenceLink) {
-        shown(&block_for(
-            secret,
-            seq_num,
-            nonce,
-            shard,
-            chain,
-            &PREVIOUS,
-            Vec::new(),
-        ))
+        let block = block_for(secret, seq_num, nonce, shard, chain, &PREVIOUS, Vec::new());
+        shown(&block)
     }
 
     fn signed_commitment(
@@ -577,37 +570,14 @@ mod tests {
     #[test]
     fn a_slash_cites_where_the_chains_part_and_no_recovery_separates() {
         let secret = key(0x11);
-        let plain = |nonce| {
+        let at_four = |nonce, previous: &[u8], statements| {
             shown(&block_for(
-                &secret,
-                4,
-                nonce,
-                SHARD,
-                &CHAIN,
-                &PREVIOUS,
-                Vec::new(),
+                &secret, 4, nonce, SHARD, &CHAIN, previous, statements,
             ))
         };
-        let recovering = |nonce| {
-            shown(&block_for(
-                &secret,
-                4,
-                nonce,
-                SHARD,
-                &CHAIN,
-                &PREVIOUS,
-                vec![recovery()],
-            ))
-        };
-        let elsewhere = shown(&block_for(
-            &secret,
-            4,
-            3,
-            SHARD,
-            &CHAIN,
-            &[0xBB; 32],
-            Vec::new(),
-        ));
+        let plain = |nonce| at_four(nonce, &PREVIOUS, Vec::new());
+        let recovering = |nonce| at_four(nonce, &PREVIOUS, vec![recovery()]);
+        let elsewhere = at_four(3, &[0xBB; 32], Vec::new());
 
         let twin_recoveries = ordered(recovering(1), recovering(2));
         assert_eq!(
@@ -615,13 +585,11 @@ mod tests {
             Ok(twin_recoveries.first.sender.clone())
         );
 
-        let later_recovery = shown(&block_for(&secret, 4, 4, SHARD, &CHAIN, &PREVIOUS, vec![
-            Statement::Recovery {
-                recovery_id: Bytes::from_static(&[9; 32]),
-                recovered_to: Bytes::copy_from_slice(&PREVIOUS),
-                unheard: Vec::new(),
-            },
-        ]));
+        let later_recovery = at_four(4, &PREVIOUS, vec![Statement::Recovery {
+            recovery_id: Bytes::from_static(&[9; 32]),
+            recovered_to: Bytes::copy_from_slice(&PREVIOUS),
+            unheard: Vec::new(),
+        }]);
 
         let mut hidden = ordered(plain(1), plain(2));
         hidden.first_link.statements.push(recovery());
