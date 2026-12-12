@@ -13,6 +13,7 @@ mod search_charge_merge;
 mod foreign_genesis_rejection;
 mod store_items_flood_resilience;
 mod twin_arrival_order_spec;
+mod restore_kit;
 mod restored_validator_sequence_spec;
 mod restored_validator_catch_up_spec;
 mod committee_handoff_spec;

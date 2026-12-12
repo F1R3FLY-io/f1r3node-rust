@@ -1,10 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 
-use casper::rust::block_status::ValidBlock;
 use casper::rust::blocks::proposer::propose_result::NotReadyReason;
-use casper::rust::blocks::proposer::proposer::{new_proposer, ProposeReturnType};
 use casper::rust::casper::MultiParentCasper;
 use casper::rust::recovery::sign_intent;
 use casper::rust::signing_record::SigningRecord;
@@ -16,20 +13,13 @@ use models::rust::casper::protocol::casper_message::{
 };
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::history::Either;
-use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
 use shared::rust::token_amount::TokenAmount;
 
+use super::restore_kit::{admit, equal_stakes, propose};
 use crate::helper::test_node::TestNode;
 use crate::util::genesis_builder::{GenesisBuilder, GenesisContext, GenesisParameters};
 
 const VALIDATOR: usize = 0;
-
-fn equal_stakes(validators: Vec<PublicKey>) -> HashMap<PublicKey, TokenAmount> {
-    validators
-        .into_iter()
-        .map(|validator| (validator, 10u64.into()))
-        .collect()
-}
 
 fn equal(validators: usize) -> GenesisParameters {
     GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(validators))
@@ -67,40 +57,6 @@ async fn shard(
 
 fn identity(node: &TestNode) -> ValidatorIdentity {
     node.validator_id_opt.clone().expect("validator")
-}
-
-async fn admit(node: &mut TestNode, block: &BlockMessage) {
-    let verdict = node.add_block(block.clone()).await.expect("process");
-    assert!(
-        matches!(verdict, Either::Right(ValidBlock::Valid)),
-        "block #{} refused: {verdict:?}",
-        block.body.state.block_number
-    );
-}
-
-/// Proposes as `node`'s validator, keeping its signing record at `record`.
-async fn propose(node: &TestNode, record: &Path) -> ProposeReturnType {
-    let identity = identity(node);
-    let signing_record =
-        Arc::new(SigningRecord::open(record, &identity.public_key.bytes).expect("signing record"));
-    let mut proposer = new_proposer(
-        identity,
-        None,
-        node.runtime_manager.clone(),
-        node.block_store.clone(),
-        node.deploy_storage.clone(),
-        node.rejected_deploy_buffer.clone(),
-        node.tle.clone(),
-        node.connections_cell.clone(),
-        node.rp_conf.clone(),
-        F1r3flyEvents::new(),
-        true,
-        signing_record,
-    );
-    proposer
-        .propose(node.casper.clone(), true)
-        .await
-        .expect("propose")
 }
 
 async fn signed_by_validator(node: &TestNode, record: &Path) -> BlockMessage {
