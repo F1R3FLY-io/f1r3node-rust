@@ -77,7 +77,41 @@ The script found both same-channel joins in a probe file that held two, so it de
 
 - **O-1 does not need escalation as a consensus defect.** It needs a note beside the restriction: the two checks of section 2.3 are what keeps RSpace replay correct for joins, and a change that lifts them must first make the assignment of data to binds reproducible in replay.
 - **The silent drop is a behaviour that a developer can meet.** `f!("c", "c")` in section 2.2 gives no error and no COMM. This record takes no position on it.
-- **T-1 stands.** The gap on the replay consume path for a false guard is reachable in principle by a proposer that writes its own log. This tranche did not test it at the interpreter level.
+- **T-1 stands, and is confirmed at the interpreter level** (section 3a).
+
+## 3a. Follow-up of 2026-12-12: the false guard at the interpreter level
+
+File [`false_guard_replay_spec.rs`](../../../rholang/tests/false_guard_replay_spec.rs). The deploy is `for (@x <- @"c" where x > 5) { @"out"!(x) }` and the datum is 1, so the guard is false.
+
+**How the dishonest log is made.** A second play runtime uses the same stores and a matcher that is the real matcher with one change: its `check_commit` always answers true. This is a proposer that ignores guards. It plays the deploy from the honest pre-state, the receive fires, and `@"out"` holds 1. An honest play of the same deploy from the same pre-state leaves `@"out"` empty; the test asserts both. The honest replay runtime, with the real matcher, then replays the dishonest log from the pre-state.
+
+| Arrival order | Result, three executions |
+|---|---|
+| The receive arrives at the stored datum | **Replay accepts.** No evaluation error, no unused COMM, and the post-state hash of replay equals the hash of the dishonest play. |
+| The send arrives at the stored receive | **Replay refuses.** The recorded COMM stays unused (`check_replay_data` fails). |
+| Control: true guard (datum 9), the receive arrives | Replay accepts, as it must. |
+
+**Does a dishonest block pass validation?** At the level that these tests reach: **yes, for the first arrival order.** Replay checks three things here, and the dishonest log passes all three. The costs do not separate the cases either: the dishonest play reported 437 and its replay 415, and the honest control reported the same two numbers.
+
+This is not a run of Casper block validation. That code replays each deploy through this runtime and adds the search charge that it recomputes from the log ([`replay_runtime.rs`](../../../casper/src/rust/rholang/replay_runtime.rs) lines 498–518). This tranche found no further check there that looks at a guard, and it did not run one. A test through the block validator is still necessary before the defect is stated as proven at block level.
+
+The failing test carries `#[ignore]` with the same reference as the others. The default run of the file gives 2 passed, 1 ignored.
+
+## 3b. Follow-up of 2026-12-12: the same-channel checks on the mettail-only line
+
+Reading only, at `feature/f1r3lang-mettail-only` 1b55b49cc (see [External references](#external-references)).
+
+| Check | On `ca-canary` and the integration branch | On the mettail-only line |
+|---|---|---|
+| Compile time, in the normalizer | Present (section 2.3) | **Present.** `rholang/src/rust/interpreter/compiler/normalizer/processes/p_input_normalizer.rs` lines 468–496. |
+| Run time, in the reducer | Present (section 2.3) | **Absent.** `eval_receive` in `rholang/src/rust/interpreter/reduce.rs`, lines 2483–2677, builds the binds and calls the consume with no comparison of the channels. A text search of the file for the check found nothing. |
+
+On that line, a join whose names resolve to one channel at run time therefore reaches RSpace. A test on that line builds such a join in code and states that it consumes two data: `rholang/src/rust/interpreter/accounting/delta_sigma/estimate/tests.rs` lines 436–441. The line treats the aliased join as a join that works.
+
+Consequences for the integration:
+
+- If the integration takes the reducer of the mettail-only line, the replay binding defect of section 2.1 becomes reachable by a deploy. The integration must keep the run-time check of `ca-canary`, or first fix the binding order in replay.
+- This record did not establish whether that line ever had the run-time check, or whether the generated-parser front end of that line reaches the normalizer check for every form of receive.
 
 ## 4. Decisions logged
 
@@ -89,6 +123,8 @@ The script found both same-channel joins in a probe file that held two, so it de
 | 4 | Used the `stable` toolchain name. | The pinned name `1.97.0` | The pinned name needs a download that this environment refuses. The compiler version is the same. |
 | 5 | Wrote this record on the test branch, and a correction to the note on `f1r3lang-ca/P4b-1`. | One place | The results belong with the tests. The note must not keep a wrong example. |
 | 6 | Did not run the STE Check, the reference checker or `rustfmt`. | — | The first two are outside this repository. The formatter settings of the repository need a nightly compiler. |
+| 7 | Made the dishonest log with a play runtime whose matcher ignores guards, on the same stores. | Edit the bytes of a recorded log or of a stored datum | The hash of a receive covers its guard and the hash of a datum covers its value, so an edited log does not match the replayed deploy. A proposer that ignores guards is the attack as it would happen. |
+| 8 | Added an honest control with a true guard to the same file. | Only the two orders that the task names | The control gives the cost numbers that show that cost does not separate the dishonest case. |
 
 ## External references
 
@@ -99,4 +135,17 @@ reference:
   branch: f1r3lang-ca/P4b-1
   path: docs/f1r3lang-ca/design/P4b-1-replay-consume-hook.md
   url: https://github.com/F1R3FLY-io/f1r3node-rust/blob/f1r3lang-ca/P4b-1/docs/f1r3lang-ca/design/P4b-1-replay-consume-hook.md
+```
+
+```yaml cross-reference
+reference:
+  purpose: current
+  repository: https://github.com/F1R3FLY-io/f1r3node-rust
+  revision: 1b55b49ccbb9e9bf946999e1b7e7a2d7cce825e3
+  branch: feature/f1r3lang-mettail-only
+  paths:
+    - rholang/src/rust/interpreter/compiler/normalizer/processes/p_input_normalizer.rs
+    - rholang/src/rust/interpreter/reduce.rs
+    - rholang/src/rust/interpreter/accounting/delta_sigma/estimate/tests.rs
+  url: https://github.com/F1R3FLY-io/f1r3node-rust/tree/1b55b49ccbb9e9bf946999e1b7e7a2d7cce825e3
 ```
