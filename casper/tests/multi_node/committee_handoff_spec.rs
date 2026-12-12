@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
+use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
+use casper::rust::safety::clique_oracle::FtThreshold;
 use casper::rust::util::construct_deploy::{DEFAULT_PUB, DEFAULT_SEC};
 use casper::rust::util::proto_util;
 use crypto::rust::public_key::PublicKey;
@@ -71,6 +73,48 @@ async fn verdict_of(node: &mut TestNode, block: BlockMessage) -> Either<BlockErr
     node.add_block(block).await.expect("block processing")
 }
 
+/// Every node that does not hold `block` admits it as valid.
+async fn admit_everywhere(nodes: &mut [TestNode], block: &BlockMessage) {
+    for node in nodes.iter_mut() {
+        if !node.contains(&block.block_hash) {
+            assert_eq!(
+                verdict_of(node, block.clone()).await,
+                Either::Right(ValidBlock::Valid),
+                "block #{}",
+                block.body.state.block_number
+            );
+        }
+    }
+}
+
+/// The shard's fault-tolerance threshold and its genesis, as `node` holds them.
+fn threshold_and_genesis(node: &TestNode) -> (FtThreshold, BlockMessage) {
+    use casper::rust::casper::MultiParentCasper;
+
+    let threshold = FtThreshold::from_ppm(
+        node.casper
+            .casper_shard_conf()
+            .fault_tolerance_threshold_ppm,
+    );
+    let genesis = node
+        .block_store
+        .get(&node.genesis.block_hash)
+        .expect("block store")
+        .expect("genesis");
+    (threshold, genesis)
+}
+
+/// `node`'s DAG and its last finalized block.
+fn last_finalized(node: &TestNode) -> (KeyValueDagRepresentation, BlockMessage) {
+    let dag = node.block_dag_storage.get_representation().expect("dag");
+    let lfb = node
+        .block_store
+        .get(&dag.last_finalized_block())
+        .expect("block store")
+        .expect("last finalized block");
+    (dag, lfb)
+}
+
 /// Three genesis validators with stakes 1, 3 and 5, and a fourth node whose
 /// key bonds `newcomer_stake` in the first block and never proposes.
 async fn network_with_a_newcomer(newcomer_stake: u64) -> (Vec<TestNode>, String) {
@@ -132,14 +176,7 @@ async fn a_silent_newcomer_does_not_block_the_next_handoff_record() {
                 .create_block_unsafe(&[])
                 .await
                 .expect("block creation");
-            for node in nodes.iter_mut() {
-                if !node.contains(&block.block_hash) {
-                    assert_eq!(
-                        verdict_of(node, block.clone()).await,
-                        Either::Right(ValidBlock::Valid)
-                    );
-                }
-            }
+            admit_everywhere(&mut nodes, &block).await;
             block
         };
         if let Some(found) = proto_util::handoff_record(&block).filter(|r| r.epoch == 3) {
@@ -170,26 +207,14 @@ async fn a_silent_newcomer_does_not_block_the_next_handoff_record() {
 /// the anchor's floor epoch.
 #[tokio::test]
 async fn a_joiner_checks_the_anchor_against_signatures_from_genesis_on() {
-    use casper::rust::casper::MultiParentCasper;
     use casper::rust::committee_handoff::{
         anchor_epoch, anchor_proof, latest_record_at, verify_anchor, CommitteeChain,
     };
-    use casper::rust::safety::clique_oracle::FtThreshold;
     use casper::rust::util::proto_util::hash_block;
 
     let (mut nodes, _) = network_with_a_newcomer(1000).await;
     let mut withheld_checked = false;
-    let threshold = FtThreshold::from_ppm(
-        nodes[0]
-            .casper
-            .casper_shard_conf()
-            .fault_tolerance_threshold_ppm,
-    );
-    let genesis = nodes[0]
-        .block_store
-        .get(&nodes[0].genesis.block_hash)
-        .expect("block store")
-        .expect("genesis");
+    let (threshold, genesis) = threshold_and_genesis(&nodes[0]);
     let mut proven = Vec::new();
     let mut refused = Vec::new();
     for round in 0..6 + MAX_ROUNDS {
@@ -202,23 +227,8 @@ async fn a_joiner_checks_the_anchor_against_signatures_from_genesis_on() {
             .create_block_unsafe(&[])
             .await
             .expect("block creation");
-        for node in nodes.iter_mut() {
-            if !node.contains(&block.block_hash) {
-                assert_eq!(
-                    verdict_of(node, block.clone()).await,
-                    Either::Right(ValidBlock::Valid)
-                );
-            }
-        }
-        let dag = nodes[0]
-            .block_dag_storage
-            .get_representation()
-            .expect("dag");
-        let anchor = nodes[0]
-            .block_store
-            .get(&dag.last_finalized_block())
-            .expect("block store")
-            .expect("last finalized block");
+        admit_everywhere(&mut nodes, &block).await;
+        let (dag, anchor) = last_finalized(&nodes[0]);
         if anchor.header.parents_hash_list.is_empty() {
             continue;
         }
@@ -330,7 +340,7 @@ async fn followed_page_by_page(
     state: &Bytes,
     proof: &models::rust::casper::protocol::casper_message::AnchorProof,
     genesis_hash: &Bytes,
-    threshold: casper::rust::safety::clique_oracle::FtThreshold,
+    threshold: FtThreshold,
 ) -> Result<casper::rust::committee_handoff::CommitteeChain, String> {
     use casper::rust::committee_handoff::{records_page, CommitteeChain};
 
@@ -365,7 +375,7 @@ fn derived_committee(
         i64,
         models::rust::casper::protocol::casper_message::HandoffRecord,
     >,
-    threshold: casper::rust::safety::clique_oracle::FtThreshold,
+    threshold: FtThreshold,
 ) -> Vec<models::rust::casper::protocol::casper_message::Bond> {
     let mut committee = genesis.body.state.bonds.clone();
     for record in records.values() {
@@ -399,22 +409,9 @@ fn by_validator(
 /// once the finalized floor holds the record.
 #[tokio::test]
 async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
-    use casper::rust::casper::MultiParentCasper;
-    use casper::rust::safety::clique_oracle::FtThreshold;
-
     for stall in [6, 12] {
         let (mut nodes, _) = network_with_a_newcomer(1000).await;
-        let threshold = FtThreshold::from_ppm(
-            nodes[0]
-                .casper
-                .casper_shard_conf()
-                .fault_tolerance_threshold_ppm,
-        );
-        let genesis = nodes[0]
-            .block_store
-            .get(&nodes[0].genesis.block_hash)
-            .expect("block store")
-            .expect("genesis");
+        let (threshold, genesis) = threshold_and_genesis(&nodes[0]);
         let mut joinable = false;
         let mut pruned = false;
         let mut carriers = 0;
@@ -431,23 +428,8 @@ async fn a_handoff_is_recorded_however_far_a_stalled_floor_jumps() {
             if proto_util::handoff_record(&block).is_some_and(|record| record.epoch == 2) {
                 carriers += 1;
             }
-            for node in nodes.iter_mut() {
-                if !node.contains(&block.block_hash) {
-                    assert_eq!(
-                        verdict_of(node, block.clone()).await,
-                        Either::Right(ValidBlock::Valid)
-                    );
-                }
-            }
-            let dag = nodes[0]
-                .block_dag_storage
-                .get_representation()
-                .expect("dag");
-            let lfb = nodes[0]
-                .block_store
-                .get(&dag.last_finalized_block())
-                .expect("block store")
-                .expect("last finalized block");
+            admit_everywhere(&mut nodes, &block).await;
+            let (dag, lfb) = last_finalized(&nodes[0]);
             let state = &lfb.body.state.post_state_hash;
             let records = all_records(&nodes[0], state).await;
             let in_force = nodes[0]
@@ -509,14 +491,7 @@ async fn sibling_blocks_recording_one_handoff_merge_into_one_record() {
             siblings = Some((proposer, block, sibling));
             break;
         }
-        for node in nodes.iter_mut() {
-            if !node.contains(&block.block_hash) {
-                assert_eq!(
-                    verdict_of(node, block.clone()).await,
-                    Either::Right(ValidBlock::Valid)
-                );
-            }
-        }
+        admit_everywhere(&mut nodes, &block).await;
     }
     let (proposer, first, second) = siblings.expect("a block records the handoff of epoch 2");
     assert!(
@@ -524,14 +499,7 @@ async fn sibling_blocks_recording_one_handoff_merge_into_one_record() {
         "the sibling, which has not seen the first, records the handoff too"
     );
     for block in [&first, &second] {
-        for node in nodes.iter_mut() {
-            if !node.contains(&block.block_hash) {
-                assert_eq!(
-                    verdict_of(node, block.clone()).await,
-                    Either::Right(ValidBlock::Valid)
-                );
-            }
-        }
+        admit_everywhere(&mut nodes, block).await;
     }
     let merger = (proposer + 2) % GENESIS_VALIDATORS;
     let merging = nodes[merger]
@@ -544,14 +512,7 @@ async fn sibling_blocks_recording_one_handoff_merge_into_one_record() {
             .all(|block| merging.header.parents_hash_list.contains(&block.block_hash)),
         "the third block builds on both"
     );
-    for node in nodes.iter_mut() {
-        if !node.contains(&merging.block_hash) {
-            assert_eq!(
-                verdict_of(node, merging.clone()).await,
-                Either::Right(ValidBlock::Valid)
-            );
-        }
-    }
+    admit_everywhere(&mut nodes, &merging).await;
 
     let state = &merging.body.state.post_state_hash;
     let carried =
@@ -586,10 +547,6 @@ async fn sibling_blocks_recording_one_handoff_merge_into_one_record() {
     assert_eq!(read.len(), 1, "every read finds the same record");
 }
 
-/// Three genesis validators; a fourth bonds in the first block. The
-/// committee picked at the epoch change at block 4 adds it, so the members
-/// of the current committee each hand off epoch 2's committee once, and no
-/// handoff names epoch 1, whose committee is genesis's.
 /// Two members commit to a recovering validator while the committee changes,
 /// so their handoff blocks carry the commitment too. The handoff still counts
 /// and is recorded.
@@ -627,14 +584,7 @@ async fn a_handoff_made_beside_a_recovery_commitment_is_recorded() {
         if !handoffs(&block).is_empty() && block.body.statements.len() > 1 {
             committed_handoffs += 1;
         }
-        for node in nodes.iter_mut() {
-            if !node.contains(&block.block_hash) {
-                assert_eq!(
-                    verdict_of(node, block.clone()).await,
-                    Either::Right(ValidBlock::Valid)
-                );
-            }
-        }
+        admit_everywhere(&mut nodes, &block).await;
         if let Some(found) = proto_util::handoff_record(&block) {
             record = Some(found.clone());
             break;
@@ -648,6 +598,10 @@ async fn a_handoff_made_beside_a_recovery_commitment_is_recorded() {
     assert_eq!(record.expect("the handoff is recorded").epoch, 2);
 }
 
+/// Three genesis validators; a fourth bonds in the first block. The
+/// committee picked at the epoch change at block 4 adds it, so the members
+/// of the current committee each hand off epoch 2's committee once, and no
+/// handoff names epoch 1, whose committee is genesis's.
 #[tokio::test]
 async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_invalid() {
     let (mut nodes, _) = network_with_a_newcomer(1000).await;
@@ -711,18 +665,7 @@ async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_i
             record_block = Some(block.clone());
         }
 
-        for node in nodes.iter_mut() {
-            if node.contains(&block.block_hash) {
-                continue;
-            }
-            assert_eq!(
-                verdict_of(node, block.clone()).await,
-                Either::Right(ValidBlock::Valid),
-                "every node accepts block #{} with handoffs {:?}",
-                block.body.state.block_number,
-                block_handoffs
-            );
-        }
+        admit_everywhere(&mut nodes, &block).await;
         made.entry(block.sender.clone())
             .or_default()
             .extend(block_handoffs);
