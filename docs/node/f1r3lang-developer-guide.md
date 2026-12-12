@@ -14,7 +14,7 @@ git revision, so a build needs only the node checkout.
 | Repository | Snapshot commit | Content |
 | --- | --- | --- |
 | `F1R3FLY-io/f1r3node-rust` (the node) | The tagged commit | Node `8ec590412`, this guide, and the git pins |
-| `F1R3FLY-io/mettail-rust` (MeTTaIL) | `39eb4942f`, the tagged commit | MeTTaIL `d693ab356`, with the node crates pinned to the node commit `302e75a74` |
+| `F1R3FLY-io/mettail-rust` (MeTTaIL) | `e3c492dcd`, the tagged commit | MeTTaIL `60864c65a` (batch B1 included), with the node crates pinned to the node commit `302e75a74` |
 | `F1R3FLY-io/rholang-rs` (Rholang parser) | `02cef80d` | The published parser revision |
 
 Toolchain: Rust `nightly-2026-09-03` (`rustc 1.100.0-nightly (2e2b193f8 2026-09-02)`)
@@ -28,7 +28,7 @@ campaign moves F1R3Lang onto `ca-canary`.
 ## Dependencies
 
 Clone only the node repository and check out the tag. Cargo fetches MeTTaIL at
-`39eb4942f` and the parser at `02cef80d` by git revision, and the node's
+`e3c492dcd` and the parser at `02cef80d` by git revision, and the node's
 `Cargo.lock` pins every dependency. The node's `.cargo/config.toml` makes cargo
 fetch with the git command-line client, so cargo uses your git configuration:
 your credential helper for the HTTPS URLs, or your SSH keys if a
@@ -123,7 +123,7 @@ target/debug/node --grpc-host=127.0.0.1 --grpc-port=42402 \
 
 The examples are in the MeTTaIL repository, in `rholang-runtime/tests/fixtures/`.
 After a build, cargo's copy of MeTTaIL holds them in
-`~/.cargo/git/checkouts/mettail-rust-*/39eb494/rholang-runtime/tests/fixtures/`
+`~/.cargo/git/checkouts/mettail-rust-*/e3c492d/rholang-runtime/tests/fixtures/`
 (cargo uses `~/.cargo` unless `CARGO_HOME` names another folder):
 
 | File | Content |
@@ -137,18 +137,17 @@ After a build, cargo's copy of MeTTaIL holds them in
 
 At the snapshot, a standalone node with the policy above evaluated each example
 without an error: the client exited with 0, and the client output and the node
-log contained no error. The table shows the run of the relative-path build. A
-node built from the git revisions of the tag gave the same results, each time
-within 2 s of the table.
+log contained no error. The table shows the run of a node built from the git
+revisions of the tag.
 
 | File | Time |
 | --- | --- |
-| `regex_gslt.rho` | 8 s |
-| `regex_gslt_with_actions.rho` | 9 s |
+| `regex_gslt.rho` | 10 s |
+| `regex_gslt_with_actions.rho` | 8 s |
 | `regex_extension.rho` | 1 s |
 | `rewrite_graph_slice.rho` | 2 s |
 | `scope_bridge_slice.rho` | 4 s |
-| `regex_gslt_application.rho` | 128 s |
+| `regex_gslt_application.rho` | 127 s |
 
 The application publishes its labelled results, for example `regex.match` and
 `regex.replace-first`. After a restart on the same data folder,
@@ -208,8 +207,11 @@ These items do not work at this snapshot. The campaign plans most of them.
   constructed data is not tested yet.
 - **Registry.** A module that imports a Registry module with projection
   exports refuses.
-- **Host profiles.** Complete host profiles (version 3) and withheld subterms
-  are not implemented.
+- **Host profiles.** MeTTaIL defines complete host profiles (version 3) and
+  inert withheld subterms, and it installs, authorizes and revokes complete
+  bindings. Programs at the node cannot use them yet: sealed host handles for
+  them are not published, and the installed FLT route refuses the new value
+  forms.
 - **Node.** The F1R3Lang node is a standalone evaluator. Signed deploys, replay
   and peer source refuse.
 - **Tests that need the campaign layout.** At this tag the node's public-route
@@ -251,6 +253,6 @@ cargo +nightly-2026-09-03 test --locked -p node --no-default-features --features
   --lib rust::api::repl_grpc_service::prepared_route_tests -- --test-threads=1
 ```
 
-Results at this snapshot: the MeTTaIL library census passed 7256 of 7257 tests
+Results at this snapshot: the MeTTaIL library census passed 7288 of 7289 tests
 (the known failure above), the integration targets 106 of 106 and
-`dovetail-runtime` 248 of 248. The node's public-route tests passed 34 of 34.
+`dovetail-runtime` 251 of 251. The node's public-route tests passed 34 of 34.
