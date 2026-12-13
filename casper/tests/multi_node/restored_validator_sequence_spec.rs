@@ -216,11 +216,14 @@ async fn a_validator_that_restarts_while_recovering_keeps_its_recovery() {
 }
 
 /// A peer keeps a recovery intent only when it is signed for this chain by a
-/// validator bonded at its last finalized block.
+/// validator bonded at its last finalized block or in the latest block of
+/// some validator: one just activated, whose stake finality may need, is
+/// heard before any block bonding it is finalized.
 #[tokio::test]
 async fn a_peer_keeps_only_a_recovery_intent_its_bonded_validator_signed_for_this_chain() {
     use crypto::rust::signatures::secp256k1::Secp256k1;
     use crypto::rust::signatures::signatures_alg::SignaturesAlg;
+    use models::rust::casper::protocol::casper_message::{Bond, Justification};
 
     let directory = tempfile::tempdir().expect("temporary directory");
     let record = directory.path().join("signing-record");
@@ -229,18 +232,52 @@ async fn a_peer_keeps_only_a_recovery_intent_its_bonded_validator_signed_for_thi
     let (state, intent) = intent_for(&nodes, 7);
     let chain = peer.genesis.block_hash.clone();
     let (stranger_key, _) = Secp256k1.new_key_pair();
+    let stranger = ValidatorIdentity::new(&stranger_key);
 
     assert!(peer.casper.note_recovery_intent(intent).expect("intent"));
     assert!(
         !peer
             .casper
-            .note_recovery_intent(sign_intent(
-                &ValidatorIdentity::new(&stranger_key),
-                &state,
-                &chain
-            ))
+            .note_recovery_intent(sign_intent(&stranger, &state, &chain))
             .expect("intent"),
         "a validator not bonded is ignored"
+    );
+
+    let activating = identity(&nodes[2]);
+    let previous = latest_of(peer, &activating.public_key.bytes).expect("a latest block");
+    let parent = peer
+        .block_store
+        .get(&previous)
+        .expect("store")
+        .expect("the latest block");
+    let mut latest = models::rust::block_implicits::get_random_block_default();
+    latest.header.parents_hash_list = vec![parent.block_hash.clone()];
+    latest.header.chain_id = chain.clone();
+    latest.shard_id = peer.genesis.shard_id.clone();
+    latest.body.state.block_number = parent.body.state.block_number + 1;
+    latest.body.state.bonds = peer.genesis.body.state.bonds.clone();
+    latest.body.state.bonds.push(Bond {
+        validator: stranger.public_key.bytes.clone(),
+        stake: 10u64.into(),
+    });
+    latest.justifications = vec![Justification {
+        validator: activating.public_key.bytes.clone(),
+        latest_block_hash: previous,
+    }];
+    latest.seq_num = parent.seq_num + 1;
+    let latest = activating.sign_block(&latest);
+    peer.block_store.put_block_message(&latest).expect("store");
+    peer.block_dag_storage
+        .insert(
+            &latest,
+            block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Normal,
+        )
+        .expect("insert");
+    assert!(
+        peer.casper
+            .note_recovery_intent(sign_intent(&stranger, &state, &chain))
+            .expect("intent"),
+        "a validator bonded in the latest block of another is heard"
     );
     assert!(
         !peer

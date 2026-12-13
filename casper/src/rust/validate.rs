@@ -165,12 +165,15 @@ impl Validate {
 
     /// Whether `approved_block` is proven on its chain: genesis by the
     /// ceremony's signatures, a later block by its anchor proof against
-    /// `chain`, the committee followed from the pinned genesis.
+    /// `against`: the committee followed from the pinned genesis, with the
+    /// shard's epoch length and fault-tolerance threshold.
     pub fn approved_block(
         approved_block: &ApprovedBlock,
-        chain: Option<&crate::rust::committee_handoff::CommitteeChain>,
-        epoch_length: i32,
-        threshold: crate::rust::safety::clique_oracle::FtThreshold,
+        against: Option<(
+            &crate::rust::committee_handoff::CommitteeChain,
+            i32,
+            crate::rust::safety::clique_oracle::FtThreshold,
+        )>,
     ) -> Result<(), String> {
         let block = &approved_block.candidate.block;
         if matches!(Self::block_hash(block), Either::Left(_)) {
@@ -187,7 +190,8 @@ impl Validate {
             .anchor_proof
             .as_ref()
             .ok_or("it carries no anchor proof")?;
-        let chain = chain.ok_or("its handoff records were not followed")?;
+        let (chain, epoch_length, threshold) =
+            against.ok_or("its handoff records were not followed")?;
         crate::rust::committee_handoff::verify_anchor(block, proof, chain, epoch_length, threshold)
     }
 
@@ -2166,12 +2170,7 @@ mod previous_hash_rule_tests {
     }
 
     fn checked(block: &BlockMessage) -> Result<(), String> {
-        Validate::approved_block(
-            &approved(block.clone()),
-            None,
-            4,
-            crate::rust::safety::clique_oracle::FtThreshold::from_ppm(100_000),
-        )
+        Validate::approved_block(&approved(block.clone()), None)
     }
 
     #[test]

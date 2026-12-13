@@ -314,6 +314,9 @@ impl MultiParentCasperImpl {
         if !crate::rust::recovery::signed_for(&intent, &chain_id) {
             return Ok(false);
         }
+        // Bonded at the last finalized block, or in the bonds of the latest
+        // block of some validator: a validator just activated holds stake
+        // finality may need, so its intent cannot wait for finality.
         let dag = self.block_dag_storage.get_representation()?;
         let lfb_hash = dag.last_finalized_block();
         let lfb = self.block_store.get(&lfb_hash)?.ok_or_else(|| {
@@ -324,13 +327,17 @@ impl MultiParentCasperImpl {
                 ),
             )
         })?;
-        if !lfb
+        let bonded = lfb
             .body
             .state
             .bonds
             .iter()
             .any(|bond| bond.validator == intent.validator)
-        {
+            || dag
+                .latest_messages()?
+                .values()
+                .any(|latest| latest.weight_map.contains_key(&intent.validator));
+        if !bonded {
             return Ok(false);
         }
         self.block_store.put_recovery_intent(&intent)?;

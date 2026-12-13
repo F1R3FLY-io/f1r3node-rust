@@ -188,6 +188,11 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     /// them: a node launched with its shard checks genesis against them.
     genesis_inputs: Option<GenesisInputs>,
     genesis_asked_at: Mutex<Option<Instant>>,
+    /// The genesis block this node awaits, with where to hand it over.
+    awaited_genesis: Mutex<Option<(BlockHash, tokio::sync::oneshot::Sender<BlockMessage>)>>,
+    /// The shard's fault-tolerance threshold and epoch length, read from its
+    /// genesis once.
+    shard_rules: tokio::sync::Mutex<Option<(crate::rust::safety::clique_oracle::FtThreshold, i32)>>,
 }
 
 /// Cache each restored block's own committed floor and frontier, so the first
@@ -412,6 +417,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             stored_approved_block: Arc::new(Mutex::new(stored_approved_block)),
             genesis_inputs,
             genesis_asked_at: Mutex::new(None),
+            awaited_genesis: Mutex::new(None),
+            shard_rules: tokio::sync::Mutex::new(None),
         };
         metrics::gauge!(
             INIT_BLOCK_MESSAGE_QUEUE_PENDING_METRIC,
@@ -616,6 +623,24 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Initializing<
                     PrettyPrinter::build_string_block_message(&block_message, true),
                     peer
                 );
+                let awaited = {
+                    let mut slot = self.awaited_genesis.lock().map_err(|_| {
+                        CasperError::RuntimeError(
+                            "Failed to acquire awaited_genesis lock".to_string(),
+                        )
+                    })?;
+                    match slot.take() {
+                        Some((hash, to)) if hash == block_message.block_hash => Some(to),
+                        other => {
+                            *slot = other;
+                            None
+                        }
+                    }
+                };
+                if let Some(to) = awaited {
+                    let _ = to.send(block_message);
+                    return Ok(());
+                }
                 // Enqueue into block message channel for requester stream
                 let sender = self.block_message_tx.lock().unwrap().as_ref().cloned();
                 if let Some(tx) = sender {
@@ -786,6 +811,85 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         Ok(false)
     }
 
+    /// The shard's fault-tolerance threshold and epoch length, read from the
+    /// state of the genesis this node pins. They are fixed in the PoS contract
+    /// at genesis, so a joiner checks anchors and handoff records with the
+    /// shard's own values, whatever its configuration says. The genesis block
+    /// comes from the block store or, asked by its hash, from `sender`.
+    async fn shard_rules(
+        &self,
+        sender: &PeerNode,
+        genesis: &BlockHash,
+    ) -> Result<(crate::rust::safety::clique_oracle::FtThreshold, i32), String> {
+        let mut rules = self.shard_rules.lock().await;
+        if let Some(known) = *rules {
+            return Ok(known);
+        }
+        let held = self
+            .block_store
+            .get(genesis)
+            .map_err(|e| format!("reading the genesis block failed: {e}"))?;
+        let block = match held {
+            Some(block) => block,
+            None => {
+                let (to, from) = tokio::sync::oneshot::channel();
+                *self
+                    .awaited_genesis
+                    .lock()
+                    .map_err(|_| "Failed to acquire awaited_genesis lock".to_string())? =
+                    Some((genesis.clone(), to));
+                self.transport_layer
+                    .send_message_to_peer(
+                        &self.rp_conf_ask,
+                        sender,
+                        Arc::new(
+                            models::rust::casper::protocol::casper_message::BlockRequest {
+                                hash: genesis.clone(),
+                            }
+                            .to_proto(),
+                        ),
+                    )
+                    .await
+                    .map_err(|e| format!("asking {sender} for the genesis block failed: {e}"))?;
+                tokio::time::timeout(HANDOFF_RECORDS_TIMEOUT, from)
+                    .await
+                    .map_err(|_| format!("{sender} sent no genesis block in time"))?
+                    .map_err(|_| "the genesis block wait closed".to_string())?
+            }
+        };
+        if !block.header.parents_hash_list.is_empty() || proto_util::hash_block(&block) != *genesis
+        {
+            return Err("the genesis block received is not this node's genesis".to_string());
+        }
+        self.replay_genesis_block(&block)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.block_store
+            .put_block_message(&block)
+            .map_err(|e| format!("storing the genesis block failed: {e}"))?;
+        let state = &block.body.state.post_state_hash;
+        let ppm =
+            crate::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm(
+                &self.runtime_manager,
+                state,
+            )
+            .await
+            .map_err(|e| format!("reading genesis's fault-tolerance threshold failed: {e}"))?;
+        let parameters =
+            crate::rust::util::token_metadata_check::read_on_chain_consensus_parameters(
+                &self.runtime_manager,
+                state,
+            )
+            .await
+            .map_err(|e| format!("reading genesis's consensus parameters failed: {e}"))?;
+        let known = (
+            crate::rust::safety::clique_oracle::FtThreshold::from_ppm(ppm),
+            parameters.epoch_length,
+        );
+        *rules = Some(known);
+        Ok(known)
+    }
+
     /// The committee `approved_block`'s proof is checked against, followed from
     /// this node's `genesis` through the handoff records `sender` sends a page
     /// at a time, up to the epoch the proof names. `None` for genesis itself,
@@ -911,21 +1015,32 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             &genesis,
             Ok(Some(genesis)) if on_chain(&approved_block.candidate.block, genesis)
         );
-        let threshold = crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            self.casper_shard_conf.fault_tolerance_threshold_ppm,
-        );
         let proven = match &genesis {
+            // Genesis, or an anchor with no proof that the check refuses:
+            // neither needs the shard's rules.
+            Ok(Some(_))
+                if approved_block
+                    .candidate
+                    .block
+                    .header
+                    .parents_hash_list
+                    .is_empty()
+                    || approved_block.anchor_proof.is_none() =>
+            {
+                Validate::approved_block(&approved_block, None)
+            }
             Ok(Some(genesis)) if shard_name_is_valid && on_this_chain => {
-                match self
-                    .follow_handoff_records(&sender, &approved_block, genesis, threshold)
-                    .await
-                {
-                    Ok(chain) => Validate::approved_block(
-                        &approved_block,
-                        chain.as_ref(),
-                        self.casper_shard_conf.epoch_length,
-                        threshold,
-                    ),
+                match self.shard_rules(&sender, genesis).await {
+                    Ok((threshold, epoch_length)) => match self
+                        .follow_handoff_records(&sender, &approved_block, genesis, threshold)
+                        .await
+                    {
+                        Ok(chain) => Validate::approved_block(
+                            &approved_block,
+                            chain.as_ref().map(|chain| (chain, epoch_length, threshold)),
+                        ),
+                        Err(reason) => Err(reason),
+                    },
                     Err(reason) => Err(reason),
                 }
             }
@@ -1741,8 +1856,9 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         Ok(())
     }
 
-    /// Replay genesis block to populate its mergeable channel cache entry.
-    /// Genesis is special because it starts from empty state.
+    /// Replays the genesis block from empty state, which stores its state and
+    /// its mergeable channel cache entry; its post-state must be the one it
+    /// names.
     async fn replay_genesis_block(&self, block: &BlockMessage) -> Result<(), CasperError> {
         let block_hash = &block.block_hash;
         let block_number = proto_util::block_number(block);
@@ -1779,10 +1895,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // store would be silently incomplete — a consensus hazard once the
         // node is Running. Fail bootstrap loudly instead.
         let computed_post_state = result.map_err(|e| {
-            CasperError::RuntimeError(format!(
-                "Genesis block replay failed while populating mergeable channel cache: {:?}",
-                e
-            ))
+            CasperError::RuntimeError(format!("Genesis block replay failed: {:?}", e))
         })?;
         let expected_post_state = &block.body.state.post_state_hash;
         if computed_post_state != *expected_post_state {

@@ -391,8 +391,8 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                         }
                         Ok(false) => tracing::info!(
                             "Ignoring a recovery intent from {}: it is not signed for this chain \
-                             by validator {validator}, or that validator is not bonded at the \
-                             last finalized block.",
+                             by validator {validator}, or that validator is not bonded in this \
+                             node's view.",
                             peer
                         ),
                         Err(error) => tracing::warn!(

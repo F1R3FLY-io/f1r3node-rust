@@ -88,6 +88,11 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
     let dag = BlockDagKeyValueStorage::new(&mut stores).await.unwrap();
     dag.record_genesis_hash(serving_node.genesis.block_hash.clone())
         .unwrap();
+    // The joiner holds the genesis it pins, from which it reads the shard's
+    // rules before it judges an anchor.
+    block_store
+        .put_block_message(&serving_node.genesis)
+        .unwrap();
     let (ingest, _ports) = IngestHandle::open(block_store.clone(), dag.clone()).unwrap();
     let deploy_store = key_value_deploy_storage_from_dyn(&mut stores)
         .await

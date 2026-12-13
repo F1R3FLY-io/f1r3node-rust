@@ -74,6 +74,12 @@ async fn joiner_retries_a_pruned_checkpoint_and_completes_state_sync() {
         .block_store
         .put_block_message(&bootstrap.genesis)
         .unwrap();
+    // The joiner holds the genesis it pins, from which it reads the shard's
+    // rules before it judges an anchor.
+    joiner
+        .block_store
+        .put_block_message(&bootstrap.genesis)
+        .unwrap();
     let retained_root =
         Blake2b256Hash::from_bytes_prost(&bootstrap.genesis.body.state.post_state_hash);
     let mut stale_checkpoint = bootstrap.approved_block_candidate.clone();

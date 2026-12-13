@@ -270,9 +270,9 @@ pub trait MultiParentCasper: Casper + Send + Sync {
         &self,
     ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>;
 
-    /// Keeps a peer's recovery intent when it is signed by a validator bonded
-    /// at this node's last finalized block, for this chain. Returns whether
-    /// it was kept.
+    /// Keeps a peer's recovery intent when it is signed, for this chain, by a
+    /// validator bonded at this node's last finalized block or in the latest
+    /// block of some validator. Returns whether it was kept.
     fn note_recovery_intent(
         &self,
         intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
