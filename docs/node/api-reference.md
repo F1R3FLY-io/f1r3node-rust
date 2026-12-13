@@ -41,7 +41,7 @@ All HTTP endpoints return errors as structured JSON. Every non-2xx response body
 | `502` | Upstream or peer communication failure | `comm_error`, `external_service_error` |
 | `503` | Node cannot serve the request yet, retry later | `observer_busy`, `block_not_held`, `not_ready`, `missing_block`, `deploy_pool_busy`, `deploy_admission_busy`, `validator_not_bonded` (a deploy; a refused propose answers `409`) |
 
-A `not_ready` body also carries `reason`: why the node may not sign a block yet. `history_incomplete` and `behind_network` (still catching up), `own_block_pending` (bringing in the last block its signing record holds) and, with `409`, `foreign_signer` (this key has a block its signing record does not hold: another process signs with it, or the record was rolled back).
+A `not_ready` body also carries `reason`: why the node may not sign a block yet. `history_incomplete` and `behind_network` (still catching up), `own_block_pending` (bringing in the last block its signing record holds), `recovering` (a restore lost this key's signing record, and the node waits for its peers to commit to its last block; see `recovery` in the status) and, with `409`, `foreign_signer` (this key has a block its signing record does not hold: another process signs with it, or the record was rolled back).
 
 ### JSON request validation
 
@@ -796,6 +796,15 @@ curl "http://localhost:40453/reporting/trace?blockHash=3bfdf56f...&forceReplay=f
 }
 ```
 
+A slash in `systemDeploys` carries `issuerPublicKey` and its evidence, in one of two forms:
+
+| Evidence | Fields |
+|----------|--------|
+| Equivocation | `first`, `second`: the commitments of the two blocks one sender signed at one sequence number, ordered by block hash; `firstLink`, `secondLink`: each block's proof of the previous block it names and of its statements (base64 protobuf `EvidenceLinkProto`) |
+| False recovery commitment | `lyingBlock`: the commitment of the block carrying the commitment; `lie`: the proof that its signer's own blocks show the commitment false (base64 protobuf `LyingCommitmentEvidenceProto`) |
+
+Fields of the other form are absent.
+
 | Status | Condition |
 |--------|-----------|
 | `200` | Trace report returned |
@@ -1080,7 +1089,7 @@ curl -X POST http://localhost:40405/api/propose
 | `409` | This key has a block its signing record does not hold (`not_ready`, reason `foreign_signer`) |
 | `500` | Node-side propose failure (`unknown_error`, `replay_failure`) |
 | `503` | Propose refused until the node catches up (`missing_block`, `floor_distance_hold`) |
-| `503` | The node may not sign a block yet (`not_ready`, reason `history_incomplete`, `behind_network` or `own_block_pending`) |
+| `503` | The node may not sign a block yet (`not_ready`, reason `history_incomplete`, `behind_network`, `own_block_pending` or `recovering`) |
 
 ### Local mempool operator API
 

@@ -586,7 +586,7 @@ pub fn unsigned_block_proto_with_leaves(
 }
 
 // =========================================================================
-// Block hash — Merkle scheme v3
+// Block hash — Merkle scheme v4
 // =========================================================================
 //
 // Shape:
@@ -597,8 +597,9 @@ pub fn unsigned_block_proto_with_leaves(
 // deploys first, then system deploys, in commit order) and
 // `header_preimage` concatenates header + body-state + metadata fields,
 // each variable-length field preceded by its u32 little-endian length,
-// together with Merkle roots of the bonds, justifications, rejected-deploy
-// and applied-from-scope lists; `header_preimage` gives the field order.
+// together with Merkle roots of the bonds, justifications (sorted, with
+// their count), rejected-deploy, applied-from-scope and statement lists and
+// the committed finalized floor; `header_preimage` gives the field order.
 // Hard-fork surface: the domain-byte constants below
 // pin the shape — any change flips every block hash on-network.
 //

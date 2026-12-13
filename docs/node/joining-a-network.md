@@ -58,6 +58,10 @@ downloads anything, it checks the proof:
 4. A quorum of that committee signed the anchor or blocks that build on it.
    The quorum is weighed as finality weighs it.
 
+The fault-tolerance threshold and the epoch length these checks use are the
+shard's: the joiner fetches the pinned genesis block and reads them from its
+state, never from its own configuration.
+
 The joiner refuses an anchor that fails a check and asks again. A short refusal
 is normal right after a committee change: the anchor can be newer than the
 record of that change.
@@ -117,6 +121,24 @@ reconnecting` and is back in about a second. There is no second LFS fetch.
 identity is the TLS certificate inside it, so wiping it produces a new identity
 and a full re-join, while peers keep the old one in their routing tables.
 
+## Restoring a validator
+
+A validator whose data is lost restores from its peers like a joiner. Its
+signing record decides what happens next:
+
+- **Record kept.** The record names the last block the key signed on this
+  chain, so the validator signs above it as soon as it runs.
+- **Record lost.** The node cannot know which blocks the key signed, so it
+  holds its proposals (propose answers `not_ready`, reason `recovering`) and
+  asks its peers to commit to the last block of it they hold. Once a quorum of
+  the committee, weighed as finality weighs it, has committed, its next block
+  carries a `Recovery` statement and continues above the highest block they
+  committed to. `GET /api/status` reports the progress in `recovery`.
+
+A restore of genesis starts no recovery: no block of the chain is lost. A
+validator new to the chain also goes through the recovery before its first
+block, since an empty record looks the same as a lost one.
+
 ## Bonding a joiner as a validator
 
 A node can join as an observer or as a validator; the join itself is identical.
@@ -125,7 +147,9 @@ Start it in its final role rather than converting it later: a node started with
 logs that it is not bonded, skips proposing, and picks up its bond when it
 takes effect, with no restart. A validator key also requires
 `--signing-record-path`, a file on a different volume from the data directory
-that records the last block the key signed.
+that records the last block the key signed. Its first block after the bond
+takes effect waits until its peers commit to its recovery (see
+[Restoring a validator](#restoring-a-validator)).
 
 Bond with the PoS contract — `rholang/examples/bond/bond.rho`, or a client that
 wraps it. Three things decide whether it works:

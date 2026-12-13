@@ -86,7 +86,10 @@ A relaunched network can reuse its `networkId`, so `networkId` cannot separate t
 **When a node learns its identity**:
 - Restart on existing data: from storage, at startup (`node/src/rust/runtime/setup.rs`).
 - First launch: when the node enters the Running state (`engine::transition_to_running`).
-- Joining node: from its configuration, `casper.genesis-block-hash`, at startup. A joining node that neither pins its genesis nor holds a chain of its own refuses every approved block.
+- Joining node: from its configuration, `casper.genesis-block-hash`, at startup.
+- Node launched with its shard that missed the ceremony: from the genesis block it receives, once the block matches what the node builds from its own genesis inputs (bonds and wallets files, genesis parameters), the check a ceremony member makes (`Initializing::learn_genesis`). Offered a later block, it asks its bootstrap for genesis first.
+
+A node that neither pins its genesis, holds genesis inputs, nor holds a chain of its own refuses every approved block.
 
 **Where the genesis hash comes from**: `BlockDagKeyValueStorage::genesis_hash` gives the value. It is the held height-0 block, or the hash that the node recorded with `record_genesis_hash`. The register is write-once and persists across restarts. A node that ran the genesis ceremony holds the genesis block. A restored node holds it too: every block names its chain's genesis in `Header.chainId`, and the restore downloads the genesis block by that hash. The identity is never the hash of the approved block or of a snapshot anchor.
 
@@ -94,7 +97,7 @@ A relaunched network can reuse its `networkId`, so `networkId` cannot separate t
 
 **A node does not run without its identity**: `transition_to_running` publishes the genesis hash from storage before the node enters the Running state. It fails if the hash is missing or unreadable, or if it differs from an identity that the node already published, such as its pinned one. A restart on data without a genesis hash fails at startup, so the operator must resync the node.
 
-**A restore and its identity**: a restore lands the genesis block it downloaded, checks that it hashes to this node's genesis hash, and publishes that hash before its replay and before it creates Casper. A restore whose peer has pruned the genesis block fails at that point, and the bounded restore retry asks for the approved state again. A conflict with an identity already published stops the restore and is not retried: the chain identity and the `networkId` stay fixed while the process runs, so every retry fails the same way.
+**A restore and its identity**: a joiner restoring past genesis fetches the genesis block first, checks that it hashes to its pin, and replays it to read the shard's fault-tolerance threshold and epoch length, by which it judges the anchor. After the download, the restore lands the genesis block, checks that it hashes to this node's genesis hash, and publishes that hash before it puts the anchor and the restored blocks in the DAG, before its replay and before it creates Casper: a block where a bond takes effect seeds the newcomer's slot with that hash (`land_restored_chain`). A restore whose peer has pruned the genesis block fails at that point, and the bounded restore retry asks for the approved state again. A conflict with an identity already published stops the restore and is not retried: the chain identity and the `networkId` stay fixed while the process runs, so every retry fails the same way.
 
 **Before a node knows its identity**: a node that does not know its identity yet sends an empty chain identity, and its handshakes, heartbeats, and requests are pulls.
 
@@ -113,7 +116,7 @@ Each packet declares its pull or push class beside its wire tag in `impl_packet!
 The macro generates packet conversion and class lookup from these declarations.
 Control messages without a packet (handshake, heartbeat, disconnect) are pulls. These request types are also pulls:
 
-- `ApprovedBlockRequest`, `BlockRequest`, `HasBlockRequest`, `ForkChoiceTipRequest`, `StoreItemsMessageRequest`, `MergeableEntryRequest`
+- `ApprovedBlockRequest`, `BlockRequest`, `HasBlockRequest`, `ForkChoiceTipRequest`, `StoreItemsMessageRequest`, `MergeableEntryRequest`, `HandoffRecordsRequest`
 - snapshot requests: `GetSnapshotChunkRequest`, `HasSnapshotRequest`
 - write-ahead log (WAL) payload requests: `GetWalPayloadRequest`, `HasWalPayloadRequest`
 

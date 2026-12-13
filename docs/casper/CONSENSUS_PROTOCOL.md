@@ -71,7 +71,7 @@ GenesisValidator ───────┘
 |-------|------|----------------|
 | `GenesisCeremonyMaster` | One node coordinates genesis. Collects `required_signatures` block approvals from genesis validators. | Initializing (once approved) |
 | `GenesisValidator` | Other validators. Send `UnapprovedBlock`, wait for `ApprovedBlock`. | Initializing (on receipt) |
-| `Initializing` | Stores approved block, creates `MultiParentCasper` instance from storage. | Running |
+| `Initializing` | Restores an approved block on its pinned chain, creates `MultiParentCasper` instance from storage. A genesis validator that missed the ceremony learns genesis from its own genesis inputs (see [joining a network](../node/joining-a-network.md)). | Running |
 | `Running` | Active consensus. Handles blocks, requests, proposals. | Terminal |
 
 ### Genesis Ceremony
@@ -82,7 +82,7 @@ Genesis creates the first block containing:
 - Shard parameters in the proof-of-stake contract (section 10 lists them)
 - System contracts (PoS, vault, registry)
 
-**Why this matters**: These shard parameters are on-chain values. Every node adopts them at startup, whatever its local configuration says. No method changes them on a running shard, so a change requires a new genesis (new network).
+**Why this matters**: These shard parameters are on-chain values. Every node adopts them at startup, whatever its local configuration says. A joiner reads them from the genesis it pins before it judges a starting block. No method changes them on a running shard, so a change requires a new genesis (new network).
 
 The synchrony constraint threshold is not one of them. It is a node-local proposer setting. The [shard parameter governance design](../designs/shard-parameter-governance.md) proposes a change path without a new genesis.
 
@@ -119,6 +119,8 @@ Before building a block, the proposer verifies:
 | Constraint | What it checks | Why |
 |------------|---------------|-----|
 | Active validator | Sender is in bonded validator set with non-zero stake | Only bonded validators can propose |
+| Readiness | One gate, `NotReadyReason`: history complete, not behind the network, the signing record's last block held, no recovery pending ([section 9](#validator-recovery)), and no block of this key that the record does not hold | A node signs only from a view in which it cannot repeat or contradict its own blocks |
+| Signing record | The new block's sequence number is above the last block the record holds for this chain | The record survives a lost or rolled-back data directory, so a key never signs a sequence number twice |
 | Synchrony constraint | Other validators have produced recent blocks (see [section 8](#8-liveness-heartbeat-proposer)) | Prevents isolation attacks |
 | Height constraint | Block height < LFB height + threshold | Prevents runaway chain growth |
 
@@ -168,11 +170,12 @@ Finally: `create_checkpoint()` produces the post-state hash.
 ### Step 5: Assemble & Sign
 
 - Header: version, timestamp, sender, block number (max parent + 1), sequence number
-- Body: pre-state hash, post-state hash, processed deploys, rejected deploys, system deploys
+- Body: pre-state hash, post-state hash, processed deploys, rejected deploys, system deploys, and statements: the next epoch's committee handoff when the block's floor calls for one, the recovery commitments the sender owes or restates, and its `Recovery` when it recovers ([section 9](#validator-recovery))
+- State: the finalized floor and frontier the block's parents and justifications derive (`F1r3flyState.floor`); validation recomputes and compares it
 - Justifications: One per bonded validator, in strictly ascending validator order
 - Bonds cache: Current validator set with stakes
-- Hash the block with the Merkle block hash, scheme version 3 (`proto_util::hash_block`). The top hash combines a header leaf and a Merkle root of the processed and system deploys. The header leaf includes Merkle roots of the bonds, the justifications, the rejected deploys, and the applied-from-scope signatures. Each variable-length field of the header leaf is preceded by its length, so bytes cannot move between adjacent fields. The hash covers every field except `blockHash` and `sig`.
-- Sign the block hash with validator's Secp256k1 key
+- Hash the block with the Merkle block hash, scheme version 4 (`proto_util::hash_block`). The top hash combines a header leaf and a Merkle root of the processed and system deploys. The header leaf includes Merkle roots of the bonds, the justifications (sorted, with their count), the rejected deploys, the applied-from-scope signatures and the statements, and the committed floor. Each variable-length field of the header leaf is preceded by its length, so bytes cannot move between adjacent fields. The hash covers every field except `blockHash` and `sig`.
+- Sign the block hash with validator's Secp256k1 key, and record the block in the signing record before the node stores or serves it
 
 **Timestamp hardening**: If current time < max parent timestamp (clock skew), the timestamp is clamped to the parent's timestamp. This prevents `InvalidTimestamp` validation errors.
 
@@ -182,7 +185,7 @@ The proposer validates its own block before broadcasting. If pre/post-state hash
 
 ### Block Hash Compatibility
 
-The fix for issue #679 changed the block hash rule. The old rule and the new rule give different hashes for the same block, so builds before and after the fix are not compatible:
+The fix for issue #679 changed the block hash rule, and validator recovery changed it again (scheme 4: statements, committed floor, counted justifications). Each time the old rule and the new rule give different hashes for the same block, so builds before and after the change are not compatible:
 
 - A node of the new build refuses blocks, approved blocks, and genesis blocks that an older build hashed.
 - A node of an older build refuses blocks of the new build as `InvalidBlockHash`.
@@ -251,6 +254,10 @@ The node limits these checks. It runs at most 2 checks at a time, and one at a t
 ### Step 8: Block Summary
 - Recompute the block hash again
 - Structural consistency: block number progression, justification format
+
+### Statements
+- Judged from the block's finalized floor alone, before the replay (`validation_dispatcher::statement_fault`): a committee handoff must be the one the floor calls for, with its record proven against the committee before it; recovery commitments must restate the sender's live ones and make new ones only for a bonded target it cites, in its epoch; a `Recovery` must hold a quorum of commitments. Any fault is `InvalidStatement`
+- The floor and frontier the block commits must be the ones its parents and justifications derive (`Validate::floor_packaging`, with the bonds check): otherwise `InvalidFloor`
 
 ### Step 9: Checkpoint Validation (Deploy Replay)
 - **Replay every deploy** via `ReplayRSpace` (replay runtime, not play runtime)
@@ -357,6 +364,22 @@ The soak gate uses the repository workload and finalization limit. A runner fail
 ### System Deploys
 
 System deploys (`SlashDeploy`, `CloseBlockDeploy`) are deterministic and non-conflicting. They are not subject to conflict resolution.
+
+### Epochs and Committee Handoffs
+
+Each epoch boundary activates the committee picked at the boundary before it
+and picks the next one, so a bond becomes active at the second boundary after
+it. The current and next committees stay fixed between boundaries.
+
+When the next committee differs, members of the current committee state a
+`CommitteeHandoff` (the epoch and the new committee's bonds root) in the
+blocks whose floor calls for it. Once a quorum of the current committee,
+weighed as finality weighs the stake that has been heard from, has stated it,
+a close-block deploy records the handoff record in PoS: the new committee, the
+commitments of the blocks that stated it, and proofs of the members not heard
+from. PoS keeps each changed committee until its handoff is recorded. A joiner
+follows these records from genesis to its anchor (see
+[joining a network](../node/joining-a-network.md)).
 
 ---
 
@@ -540,6 +563,43 @@ An equivocation is stored without a judgement of its contents, and without
 a replay. A block built on one has that parent's contents judged first
 (step 6 of [Block Validation](#4-block-validation)).
 
+### Validator recovery
+
+A validator keeps a signing record (`signing_record::SigningRecord`): for each
+chain, the last block its key signed. A restore that keeps the record signs
+above that block. A restore past genesis whose record names nothing of the
+chain cannot know which blocks the key signed. It records a recovery
+(`RecoveryState`: a fresh recovery id and the anchor) before the restored chain
+is visible, and the proposer holds with `recovering`. A restore of genesis
+starts none.
+
+1. **Intent.** While it recovers, the node puts a signed `RecoveryIntent`
+   (validator, recovery id, anchor) on its fork-choice tip requests. A peer
+   keeps an intent only from a validator bonded at its last finalized block or
+   in one of its latest messages (`keep_recovery_intent`).
+2. **Commitment.** A peer's next block answers a kept intent with a
+   `RecoveryCommitment`: the target's latest block that the peer cites (hash
+   and sequence number) and the epoch of the promise. The peer restates the
+   commitment in each later block while it is live, and it lapses at the end of
+   the epoch after that one (`recovery::owed_commitments`).
+3. **Recovery.** Once the committers hold a quorum of the committee without the
+   recovering validator, weighed as finality weighs stake, the validator's next
+   block carries a `Recovery` and continues above the highest block they
+   committed to (`recovery::recovery_statement`). Committers that name two
+   blocks at one sequence number of it admit no recovery. The node then clears
+   its recovery state.
+4. **Lines.** A recovery starts a new line of its validator. The blocks it left
+   behind stay valid stale history and are no equivocation evidence (see
+   above). A commitment that its committer's own blocks prove false, because it
+   names a block of the target below one the committer had (cited by its
+   previous block or finalized by its floor), is slashable.
+
+`GET /api/status` reports a node's recovery in `recovery`. Metrics:
+`recovery.recovering` and `recovery.committed-stake` (gauges);
+`recovery.intents.sent`, `recovery.intents.received` (label `outcome`, kept or
+refused), `recovery.commitments.made`, `recovery.completed`,
+`recovery.separated-lines` and `recovery.lies-kept` (counters).
+
 ### Slashing Flow
 
 1. The stored invalid block's metadata records its sibling (`BlockMetadata::equivocates`). A node that refuses a block whose new recovery commitment the committer's own blocks show false keeps that proof (`recovery::lie_evidence`).
@@ -674,6 +734,14 @@ See [F1R3FLY-io/f1r3node issues](https://github.com/F1R3FLY-io/f1r3node/issues) 
 | `casper/src/rust/util/rholang/system_deploy_util.rs` | System-deploy RNG seeds (slash seed keyed on the cited block) |
 | `casper/src/rust/util/rholang/costacc/slash_deploy.rs` | `SlashDeploy` system-deploy definition |
 | `casper/src/rust/blocks/proposer/block_creator.rs` | `prepare_slashing_deploys` |
+
+### Validator Recovery and Committees
+| File | Role |
+|------|------|
+| `casper/src/rust/signing_record.rs` | The last block each key signed, per chain |
+| `casper/src/rust/recovery.rs` | Intents, commitments, the `Recovery` statement, recovery lines and false-commitment evidence |
+| `casper/src/rust/committee_handoff.rs` | Committee handoffs, handoff records, the anchor proof a joiner checks |
+| `casper/src/rust/engine/initializing.rs` | Restore: genesis pin and learning, the shard's rules from genesis, the recovery a restore starts |
 
 ### Liveness
 | File | Role |

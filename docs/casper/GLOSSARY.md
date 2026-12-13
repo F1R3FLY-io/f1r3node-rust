@@ -148,7 +148,8 @@ the property's needs (three, for detector models).
 ### Equivocation
 
 Equivocation is a validator signing two distinct blocks at the same sequence
-number (Definition 4.1 of the slashing specification; taxonomy in
+number on one [recovery line](#recovery-line) (Definition 4.1 of the slashing
+specification; taxonomy in
 `02-glossary-and-notation.md` §2.6). The equivocation-class `InvalidBlock`
 variants are `AdmissibleEquivocation`, `NeglectedEquivocation`, and
 (post-fix) `IgnorableEquivocation`.
@@ -832,6 +833,77 @@ length, and the quarantine length. A missing or out-of-range value stops the nod
 **Preferred usage.** Use "adoption point" for `hash_set_casper`.
 *Distinguish from* a [parameter change](../Glossary.md#parameter-change).
 Adoption reads values once, and no change path exists yet.
+
+### Signing record
+
+A signing record is the file, kept apart from a node's data directory, that
+holds for each chain the last block a validator key signed
+(`signing_record::SigningRecord`). The node signs only above it.
+
+**Preferred usage.** Use for the per-key file that `casper.signing-record-path`
+names. *Distinguish from* the node's block store, which a restore can lose or
+roll back. *Avoid*: "slashing protection database".
+
+### Validator recovery
+
+Validator recovery is how a validator restored without its signing record
+rejoins its sequence: it holds its proposals, asks its peers to commit to its
+last block, and signs a `Recovery` above the highest committed block once a
+quorum has committed. See
+[validator recovery](CONSENSUS_PROTOCOL.md#validator-recovery).
+
+**Preferred usage.** Use for the peer protocol a restore starts.
+*Distinguish from* a restart, which keeps the signing record and needs no
+recovery, and from deploy recovery (the rejected deploy buffer).
+
+### Recovery commitment
+
+A recovery commitment is a block statement in which a peer promises a
+recovering validator the last block of it that the peer cites, restated while
+it is live. A commitment that the committer's own blocks prove false is
+slashable.
+
+**Preferred usage.** Use for the `RecoveryCommitment` statement.
+*Distinguish from* the recovering validator's `RecoveryIntent`, which asks for
+commitments and is not in any block.
+
+### Recovery line
+
+A recovery line is one of a validator's chains as its recoveries divide them:
+two of its blocks are on different lines when the blocks where their chains
+part carry different recoveries. Equivocation is judged within a line; a block
+a recovery left behind is stale history.
+
+**Preferred usage.** Use when the sender's chains part at a recovery.
+*Distinguish from* a fork of the DAG.
+
+### Block statement
+
+A block statement is a claim a sender makes by signing a block, judged against
+the block's finalized floor: a committee handoff, a recovery commitment or a
+recovery.
+
+**Preferred usage.** Use for the entries of `Body.statements`. *Distinguish
+from* deploys, which change state; statements change none.
+
+### Committee handoff record
+
+A committee handoff record is what a close-block deploy records in PoS once a
+quorum of the current committee has stated the next epoch's committee: the
+committee, the blocks that stated it, and proofs of members not heard from.
+
+**Preferred usage.** Use for the stored record a joiner follows.
+*Distinguish from* the `CommitteeHandoff` statement each member makes.
+
+### Anchor proof
+
+An anchor proof is what a peer serves with a restore's starting block: the
+pinned genesis, the epoch of the last handoff record up to the anchor, and
+blocks of a quorum of the committee built on the anchor. A joiner checks it
+before it downloads anything.
+
+**Preferred usage.** Use for `ApprovedBlock.anchorProof`. *Distinguish from*
+the soak-net [Anchor](../Glossary.md#anchor), a node role.
 
 ### Cooperative multi-signature vault
 
