@@ -207,6 +207,7 @@ runs:
         OUT_DIR: /tmp/merge-recovery-soak/checkpoint
         SOAK_STATUS: in_progress
         SOAK_KIND: ${{ inputs.kind }}
+        SOAK_SERIES: ${{ inputs.gate == 'ca-release' && 'ca-release' || inputs.kind }}
         RUN_ID: ${{ github.run_id }}
         RUN_ATTEMPT: ${{ github.run_attempt }}
         DURATION_SECONDS: ${{ inputs.duration_seconds }}

@@ -55,7 +55,7 @@ permissions:
 jobs:
   publish:
     name: Publish Soak Checkpoint
-    if: inputs.gate == ''
+    if: inputs.gate == '' || inputs.gate == 'ca-release'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -87,8 +87,17 @@ jobs:
           RUN_ATTEMPT: ${{ inputs.run_attempt }}
           ARTIFACT: ${{ inputs.artifact }}
           KIND: ${{ inputs.kind }}
+          GATE: ${{ inputs.gate }}
         shell: bash -euo pipefail {0}
         run: |
+          case "$GATE:$KIND" in
+            :daily | :weekend) series="$KIND" ;;
+            ca-release:weekend) series="ca-release" ;;
+            *)
+              echo "::error::gate ${GATE} with the ${KIND} kind publishes no series"
+              exit 1
+              ;;
+          esac
           # Dispatch inputs are caller-supplied. They are only ever used as
           # quoted environment values, never interpolated into this script, but
           # constrain their shape anyway: run_id addresses a run and artifact
@@ -141,10 +150,12 @@ jobs:
             --arg run_id "$RUN_ID" \
             --argjson run_attempt "$RUN_ATTEMPT" \
             --arg kind "$KIND" \
+            --arg series "$series" \
             '.run.status == "in_progress"
              and (.run.run_id | tostring) == $run_id
              and .run.run_attempt == $run_attempt
              and .run.kind == $kind
+             and (.run.series // .run.kind) == $series
              and (.run.started_at | type) == "number"
              and (.run.elapsed_seconds | type) == "number"' \
             checkpoint/weekly-summary.json >/dev/null || {
@@ -157,7 +168,7 @@ jobs:
         shell: bash -euo pipefail {0}
         env:
           DASHBOARD_URL: https://f1r3fly-io.github.io/f1r3node-rust/
-          SERIES_SUFFIX: ${{ inputs.kind == 'daily' && '-daily' || '' }}
+          SERIES_SUFFIX: ${{ inputs.gate == 'ca-release' && '-ca-release' || inputs.kind == 'daily' && '-daily' || '' }}
           RUN_ID: ${{ inputs.run_id }}
           RUN_ATTEMPT: ${{ inputs.run_attempt }}
         run: |
@@ -169,12 +180,14 @@ jobs:
           # an absent file, anything else aborts rather than publishing a site
           # with a series missing.
           cb="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          for f in history.json latest-summary.json latest-verdict.json latest-report.md \
-                   history-daily.json latest-summary-daily.json latest-verdict-daily.json \
-                   latest-report-daily.md \
-                   badge-soak.json badge-soak-daily.json \
-                   badge-stability.json badge-stability-daily.json \
-                   badge-perf.json badge-perf-daily.json; do
+          series_suffixes=("" "-daily" "-ca-release")
+          carried=()
+          for s in "${series_suffixes[@]}"; do
+            carried+=("history${s}.json" "latest-summary${s}.json" "latest-verdict${s}.json" \
+              "latest-report${s}.md" "badge-soak${s}.json" "badge-stability${s}.json" \
+              "badge-perf${s}.json")
+          done
+          for f in "${carried[@]}"; do
             code="$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -w '%{http_code}' \
               -o "site/data/${f}" "${DASHBOARD_URL}data/${f}?cb=${cb}")" || code=000
             case "$code" in
@@ -192,7 +205,7 @@ jobs:
           # produced). Manifest entries are remote content — only bare
           # <name>.svg tokens are accepted, and every fetched body must look
           # like an SVG so a cached error page is never published as a chart.
-          for m in charts-manifest-weekend.json charts-manifest-daily.json; do
+          for m in charts-manifest-weekend.json charts-manifest-daily.json charts-manifest-ca-release.json; do
             code="$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -w '%{http_code}' \
               -o "site/data/${m}" "${DASHBOARD_URL}data/${m}?cb=${cb}")" || code=000
             case "$code" in
@@ -245,22 +258,20 @@ jobs:
             done | jq -R . | jq -s . > "site/data/${m}.filtered"
             mv -f "site/data/${m}.filtered" "site/data/${m}"
           done
-          for f in history.json history-daily.json; do
+          for s in "${series_suffixes[@]}"; do
+            f="history${s}.json"
             [ -e "site/data/${f}" ] || continue
             jq -e 'type == "array"' "site/data/${f}" >/dev/null 2>&1 || {
               echo "::error::published ${f} is not a JSON array; refusing to replace it"; exit 1; }
           done
-          for f in latest-summary.json latest-verdict.json \
-                   latest-summary-daily.json latest-verdict-daily.json \
-                   badge-soak.json badge-soak-daily.json \
-                   badge-stability.json badge-stability-daily.json \
-                   badge-perf.json badge-perf-daily.json; do
+          for f in "${carried[@]}"; do
+            case "$f" in history*|*.md) continue ;; esac
             [ -e "site/data/${f}" ] || continue
             jq -e 'type == "object"' "site/data/${f}" >/dev/null 2>&1 || {
               echo "::error::published ${f} is not a JSON object; refusing to republish it"; exit 1; }
           done
 
-          for s in "" "-daily"; do
+          for s in "${series_suffixes[@]}"; do
             h="site/data/history${s}.json"
             [ -e "$h" ] && [ "$(jq 'length' "$h" 2>/dev/null || echo 0)" -gt 0 ] || continue
             for f in "latest-summary${s}.json" "latest-verdict${s}.json"; do

@@ -348,6 +348,25 @@ dashboard reports p95 and maximum run aggregates in blocks.
 state. *Distinguish from* finalization distance from the block graph tip.
 *Avoid*: block height and finalization latency.
 
+### Cost accounting overhead
+
+Cost accounting overhead is the time that the [cost accounting](#cost-accounting) executor uses for one deploy envelope.
+The soak runner calculates one mean for each node at each monitor snapshot, for play and replay together.
+The dashboard reports the p95 of these means in microseconds, with the seal attribution part as a second line.
+
+**Preferred usage.** Use this term for the dashboard measurement of executor accounting time.
+*Distinguish from* [Finalization latency p95](#finalization-latency-p95): accounting time for one envelope versus proposal-processing time.
+*Avoid*: a percentile of single envelopes.
+
+### Conservation audit failures
+
+Conservation audit failures is the largest failure count that one node reports in one soak iteration.
+A conservation audit checks that settlement did not create or destroy accounted tokens.
+The expected value is 0.
+
+**Preferred usage.** Use this term for the dashboard count, and give the audit run count with it.
+*Avoid*: the conclusion that 0 failures without audit runs shows conservation.
+
 ### Correct by Construction
 
 Correct by Construction (CbC) is the development process that connects a correctness claim to implementation behavior, formal verification, and retained evidence.
