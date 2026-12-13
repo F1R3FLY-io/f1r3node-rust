@@ -10,6 +10,7 @@ use casper::rust::heartbeat_signal::new_heartbeat_signal_ref;
 use casper::rust::protocol::{
     casper_message_from_proto, extract_packet_from_protocol, to_casper_message_proto,
 };
+use casper::rust::signing_record::SigningRecord;
 use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::connect::{Connections, ConnectionsCell};
 use comm::rust::test_instances::TransportLayerStub;
@@ -292,4 +293,180 @@ async fn joiner_retries_a_pruned_checkpoint_and_completes_state_sync() {
         saved.candidate.block.block_hash,
         bootstrap.genesis.block_hash
     );
+}
+
+/// `bootstrap`'s block on its genesis carrying no deploys, so its state is
+/// genesis's, signed by its validator and served as an anchor with its proof.
+fn block_on_genesis(bootstrap: &TestFixture) -> ApprovedBlock {
+    let genesis = &bootstrap.genesis;
+    let mut candidate = bootstrap.approved_block_candidate.clone();
+    candidate.block.body.deploys.clear();
+    candidate.block.body.system_deploys.clear();
+    candidate.block.body.rejected_deploys.clear();
+    candidate.block.body.state.pre_state_hash = genesis.body.state.post_state_hash.clone();
+    candidate.block.body.state.block_number = 1;
+    candidate.block.header.parents_hash_list = vec![genesis.block_hash.clone()];
+    candidate.block.header.chain_id = genesis.block_hash.clone();
+    candidate.block.body.state.floor = Some(FinalizedFloor {
+        floor_hash: genesis.block_hash.clone(),
+        floor_number: 0,
+        frontier_hash: genesis.block_hash.clone(),
+        frontier_number: 0,
+    });
+    candidate.block = bootstrap.validator_id.sign_block(&candidate.block);
+    let anchor_proof = witnessed(genesis, &candidate.block);
+    ApprovedBlock {
+        candidate,
+        sigs: Vec::new(),
+        anchor_proof: Some(anchor_proof),
+    }
+}
+
+/// Restores `anchor` from `bootstrap` onto `joiner` as its validator with
+/// `signing_record`, relaying every request to `bootstrap` until the joiner
+/// runs.
+async fn restore_as_validator(
+    bootstrap: &TestFixture,
+    joiner: &TestFixture,
+    anchor: ApprovedBlock,
+    signing_record: Arc<SigningRecord>,
+) {
+    let joiner_peer = peer_node("joiner", 40401);
+    let mut joiner_conf = joiner.rp_conf_ask.clone();
+    joiner_conf.local = joiner_peer.clone();
+    joiner_conf.bootstrap = Some(bootstrap.local.clone());
+    bootstrap
+        .block_store
+        .put_block_message(&bootstrap.genesis)
+        .unwrap();
+    bootstrap
+        .block_store
+        .put_block_message(&anchor.candidate.block)
+        .unwrap();
+
+    let mut empty_store = InMemoryStoreManager::new();
+    let (runtime_manager, history) = mk_runtime_manager_with_history_at(&mut empty_store).await;
+    let state_manager = RSpaceStateManager::new(history.exporter(), history.importer());
+    let dag = BlockDagKeyValueStorage::new(&mut empty_store)
+        .await
+        .unwrap();
+    dag.record_genesis_hash(bootstrap.genesis.block_hash.clone())
+        .unwrap();
+    let (ingest, _ingest_ports) =
+        IngestHandle::open(joiner.block_store.clone(), dag.clone()).unwrap();
+    let (blocks, block_rx) = mpsc::channel(50);
+    let (state_chunks, state_rx) = mpsc::channel(50);
+    let engine_cell = Arc::new(EngineCell::init());
+    let initializing = Arc::new(Initializing::new(
+        joiner.transport_layer.as_ref().clone(),
+        joiner_conf,
+        ConnectionsCell {
+            peers: Arc::new(Mutex::new(Connections::from_vec(vec![bootstrap
+                .local
+                .clone()]))),
+        },
+        joiner.last_approved_block.clone(),
+        joiner.block_store.clone(),
+        dag,
+        joiner.deploy_storage.clone(),
+        joiner.rejected_deploy_buffer.clone(),
+        state_manager,
+        ingest,
+        joiner.casper_shard_conf.clone(),
+        Some(joiner.validator_id.clone()),
+        Some(signing_record),
+        Arc::new(|| Box::pin(async { Ok(()) })),
+        blocks,
+        block_rx,
+        state_chunks,
+        state_rx,
+        true,
+        false,
+        joiner.event_publisher.clone(),
+        engine_cell.clone(),
+        Arc::new(runtime_manager),
+        joiner.estimator.clone(),
+        new_heartbeat_signal_ref(),
+        None,
+        None,
+        None,
+    ));
+
+    let mut from_joiner = 0;
+    let mut from_bootstrap = 0;
+    initializing.init().await.unwrap();
+    assert!(matches!(
+        next_message(&joiner.transport_layer, &mut from_joiner, &bootstrap.local).await,
+        CasperMessage::ApprovedBlockRequest(_)
+    ));
+    let restore = initializing.handle(
+        bootstrap.local.clone(),
+        CasperMessage::ApprovedBlock(anchor),
+    );
+    let relay = async {
+        loop {
+            let request =
+                wait_for_message(&joiner.transport_layer, &mut from_joiner, &bootstrap.local).await;
+            bootstrap
+                .engine
+                .handle(joiner_peer.clone(), request)
+                .await
+                .unwrap();
+            let response = wait_for_message(
+                &bootstrap.transport_layer,
+                &mut from_bootstrap,
+                &joiner_peer,
+            )
+            .await;
+            initializing
+                .handle(bootstrap.local.clone(), response)
+                .await
+                .unwrap();
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(90), async {
+        tokio::select! {
+            result = restore => result.unwrap(),
+            () = relay => unreachable!(),
+        }
+    })
+    .await
+    .expect("the restore finishes");
+    assert!(
+        engine_cell.get().await.with_casper().is_some(),
+        "the joiner runs"
+    );
+}
+
+/// A validator restoring a block past genesis with a signing record that
+/// names nothing of the chain cannot know which of its blocks it signed last:
+/// it records a recovery from that anchor before the restored chain is
+/// visible, under an id no other restore uses.
+#[tokio::test]
+async fn a_validator_restoring_past_genesis_with_no_record_of_the_chain_starts_a_fresh_recovery() {
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let bootstrap = TestFixture::new().await;
+        let joiner = TestFixture::new().await;
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let record = Arc::new(
+            SigningRecord::open(
+                &directory.path().join("record"),
+                &joiner.validator_id.public_key.bytes,
+            )
+            .expect("record"),
+        );
+        let anchor = block_on_genesis(&bootstrap);
+        let anchor_hash = anchor.candidate.block.block_hash.clone();
+
+        restore_as_validator(&bootstrap, &joiner, anchor, record).await;
+        let state = joiner
+            .block_store
+            .get_recovery_state()
+            .expect("store")
+            .expect("a restore past genesis with no record of the chain starts a recovery");
+        assert_eq!(state.anchor_hash, anchor_hash);
+        ids.push(state.recovery_id);
+    }
+    assert_ne!(ids[0], ids[1], "each restore starts its own recovery");
 }
