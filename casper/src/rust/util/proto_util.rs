@@ -2549,7 +2549,7 @@ mod merkle_block_hash_tests {
     /// dropped from or reordered in the preimage changes it.
     #[test]
     fn hash_block_populated_golden_hex() {
-        const EXPECTED: &str = "c947fbb4a635fc20bec315942151682931b47c17857fed7d4ab3b5707be7cffe";
+        const EXPECTED: &str = "51754d87673458bb9fa7b3d4711333e7b4311c69106c6923ec26e7df647ee761";
         assert_eq!(
             hex::encode(hash_block(&populated_block())),
             EXPECTED,

@@ -426,8 +426,8 @@ message BlockCommitmentProto {
   bytes deploysRoot          = 15;
   bytes sig                  = 16;
   bytes justificationsRoot   = 17;
-  bytes statementsRoot       = 18;
-  FinalizedFloorProto floor  = 19;
+  bytes statementsRoot       = 19;
+  FinalizedFloorProto floor  = 20;
 }
 
 // A slash's evidence: either two blocks one sender signed at one sequence
@@ -601,7 +601,7 @@ message BodyProto {
   bytes mergeBase                                   = 7;
   // Statements the sender makes by signing the block. They carry no state
   // effect; each kind is judged against the block's finalized floor.
-  repeated StatementProto statements                = 8;
+  repeated StatementProto statements                = 9;
 }
 
 message StatementProto {
