@@ -216,6 +216,16 @@ fn normalize_ann_proc_level<'ast>(
             "foreach is not supported".to_string(),
         )),
 
+        // A foreign-language term is syntax only for now: nothing checks or
+        // evaluates its guest text. Every position it can occur in (process,
+        // quoted name, receive pattern, where clause) is normalized through
+        // here, so this one arm refuses them all.
+        Proc::ForeignTerm(term) => Err(InterpreterError::ForeignTermNotYetChecked {
+            selector: term.selector.name.to_string(),
+            ty: term.ty.path.to_string(),
+            source_span: proc.span,
+        }),
+
         Proc::Nil => Ok(ProcVisitOutputs {
             par: input.par.clone(),
             free_map: input.free_map.clone(),
@@ -572,6 +582,67 @@ mod tests {
         proc_visit_inputs_and_env, proc_visit_inputs_with_updated_vec_bound_map_chain,
     };
     use crate::rust::interpreter::util::prepend_expr;
+
+    #[test]
+    fn a_foreign_term_is_refused_naming_its_selector_and_type() {
+        use crate::rust::interpreter::errors::InterpreterError;
+
+        // a send argument, a receive pattern, a where clause, and a few
+        // other positions: each is refused with the term named
+        for (source, selector, ty) in [
+            ("new s in { s!(lambda:Term`lam x. x`) }", "lambda", "Term"),
+            (
+                "new s in { for(@lambda:Term`${r}` <- s) { Nil } }",
+                "lambda",
+                "Term",
+            ),
+            (
+                "new s in { for(@x <- s where x == church:SystemF.Term`lam x. x`) { Nil } }",
+                "church",
+                "SystemF.Term",
+            ),
+            ("lambda:Term{ lam x. { x } }", "lambda", "Term"),
+            ("new s in { @lambda:Term```x```!(1) }", "lambda", "Term"),
+            (
+                "new s in { s!(1) | match 1 { assay:Term`${y}` => Nil } }",
+                "assay",
+                "Term",
+            ),
+        ] {
+            match Compiler::source_to_adt(source) {
+                Err(InterpreterError::ForeignTermNotYetChecked {
+                    selector: got_selector,
+                    ty: got_ty,
+                    ..
+                }) => {
+                    assert_eq!((got_selector.as_str(), got_ty.as_str()), (selector, ty));
+                }
+                other => panic!("`{source}` should be refused as a foreign term, got {other:?}"),
+            }
+        }
+
+        let refusal = Compiler::source_to_adt("new s in { s!(lambda:Term`x`) }").unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .contains("foreign-language terms are not yet checked"),
+            "unexpected message: {refusal}"
+        );
+
+        // programs without foreign terms are unchanged, including ones whose
+        // text resembles a term's head or body
+        for source in [
+            "new s in { s!(1) | for(@x <- s) { Nil } }",
+            "new s in { for(@x <- s where x == 1) { Nil } }",
+            "new out(`rho:io:stdout`) in { out!(\"lambda:Term`x`\") }",
+            "new s in { s!({\"k\": 1}) }",
+        ] {
+            assert!(
+                Compiler::source_to_adt(source).is_ok(),
+                "`{source}` should still normalize"
+            );
+        }
+    }
 
     #[test]
     fn p_nil_should_compile_as_no_modification() {

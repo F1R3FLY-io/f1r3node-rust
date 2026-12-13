@@ -102,6 +102,14 @@ pub enum InterpreterError {
         source_span: rholang_parser::SourceSpan,
     },
 
+    /// `lambda:Term`...``: a foreign-language term parses, but nothing checks
+    /// or evaluates its guest text yet, so the program is refused.
+    ForeignTermNotYetChecked {
+        selector: String,
+        ty: String,
+        source_span: rholang_parser::SourceSpan,
+    },
+
     UnexpectedNameContext {
         var_name: String,
         proc_var_source_span: rholang_parser::SourceSpan,
@@ -367,6 +375,18 @@ impl fmt::Display for InterpreterError {
                     f,
                     "Channel {} is declared at theory {} (at {}): typed channels are not yet checked.",
                     channel, theory, source_span
+                )
+            }
+
+            InterpreterError::ForeignTermNotYetChecked {
+                selector,
+                ty,
+                source_span,
+            } => {
+                write!(
+                    f,
+                    "Foreign-language term {}:{} (at {}): foreign-language terms are not yet checked.",
+                    selector, ty, source_span
                 )
             }
 
@@ -710,6 +730,17 @@ mod tests {
                 },
                 format!(
                     "Channel s is declared at theory SystemF.Term (at {}): typed channels are not yet checked.",
+                    s
+                ),
+            ),
+            (
+                InterpreterError::ForeignTermNotYetChecked {
+                    selector: "lambda".to_string(),
+                    ty: "SystemF.Term".to_string(),
+                    source_span: s,
+                },
+                format!(
+                    "Foreign-language term lambda:SystemF.Term (at {}): foreign-language terms are not yet checked.",
                     s
                 ),
             ),
