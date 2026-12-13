@@ -104,8 +104,8 @@ pub const DAG_MERGE_APPLY_TRIE_ACTIONS_TIME_METRIC: &str = "dag.merge.apply-trie
 pub const DAG_MERGE_BRANCHES_TIME_METRIC: &str = "dag.merge.branches.time";
 pub const DAG_MERGE_CONFLICTS_MAP_TIME_METRIC: &str = "dag.merge.conflicts-map.time";
 pub const DAG_MERGE_REJECTION_OPTIONS_TIME_METRIC: &str = "dag.merge.rejection-options.time";
-pub const DAG_MERGE_REJECTION_SELECTION_TIME_METRIC: &str = "dag.merge.rejection-selection.time";
 pub const DAG_MERGE_REJECTION_GREEDY_GROUPS_METRIC: &str = "dag.merge.rejection-greedy-groups";
+pub const DAG_MERGE_REJECTION_SELECTION_TIME_METRIC: &str = "dag.merge.rejection-selection.time";
 pub const DAG_MERGE_RELATION_ITEMS_METRIC: &str = "dag.merge.relation.items";
 pub const DAG_MERGE_RELATION_BRANCHES_METRIC: &str = "dag.merge.relation.branches";
 pub const DAG_MERGE_CONFLICT_EDGES_METRIC: &str = "dag.merge.conflict.edges";
@@ -131,6 +131,9 @@ pub const BLOCK_ARRIVAL_DEPTH_METRIC: &str = "block.arrival.depth";
 pub const BLOCK_ARRIVED_UNCITABLE_METRIC: &str = "block.arrived-uncitable";
 pub const BLOCK_DOWNLOAD_END_TO_END_TIME_METRIC: &str = "block.download.end-to-end-time";
 pub const BLOCK_REPLAY_PHASE_RESET_TIME_METRIC: &str = "block.replay.phase.reset.time";
+pub const V7_ENVELOPE_TIME_METRIC: &str = "v7.envelope.time";
+pub const SEAL_ATTRIBUTION_TIME_METRIC: &str = "accounting.seal-attribution.time";
+pub const SEAL_ATTRIBUTION_SPANS_METRIC: &str = "accounting.seal-attribution.spans";
 pub const BLOCK_REPLAY_PHASE_USER_DEPLOYS_TIME_METRIC: &str =
     "block.replay.phase.user-deploys.time";
 pub const BLOCK_REPLAY_PHASE_SYSTEM_DEPLOYS_TIME_METRIC: &str =
@@ -424,6 +427,7 @@ pub const MERGE_SCOPE_BACKSTOP_ERROR_METRIC: &str =
 // backstop keys on and the ratchet driver we bound; watching its distribution
 // is how an operator sees finality lag before it approaches the backstop.
 pub const FLOOR_DISTANCE_METRIC: &str = "compute-parents-post-state.floor-distance";
+pub const FLOOR_PACING_ENGAGED_METRIC: &str = "block-creator.floor-pacing-engaged";
 
 // Histogram of the merge scope size (|visible_blocks| in the unfinalized band).
 // Demoted from a reject condition to an observability metric: unlike the floor
@@ -469,6 +473,16 @@ pub const FINALIZER_RUN_TIME_METRIC: &str = "finalizer.run.time";
 pub const FINALIZER_RUN_FAILURES_METRIC: &str = "finalizer.run.failures";
 // Counter: cycles abandoned by the finalizer's backstop compute timeout.
 pub const FINALIZER_RUN_TIMEOUTS_METRIC: &str = "finalizer.run.timeouts";
+pub const FINALIZER_CURSOR_YIELDS_METRIC: &str = "finalizer.cursor.yields";
+pub const FINALIZER_CURSOR_RESUMES_METRIC: &str = "finalizer.cursor.resumes";
+pub const FINALIZER_CURSOR_INVALIDATIONS_METRIC: &str = "finalizer.cursor.invalidations";
+pub const FINALIZER_CURSOR_FREEZES_METRIC: &str = "finalizer.cursor.freezes";
+pub const COMMIT_LFB_REFUSALS_METRIC: &str = "finalizer.commit.refusals";
+pub const COMMIT_LFB_ALIN_VIOLATIONS_METRIC: &str = "finalizer.commit.alin-violations";
+pub const V7_VOID_BLOCKS_METRIC: &str = "v7.void-blocks";
+pub const V7_LINEARIZER_ALIN_HOLDS_METRIC: &str = "v7.linearizer.alin-holds";
+pub const V7_LINEARIZER_ADVANCE_TIME_METRIC: &str = "v7.linearizer.advance.time";
+pub const FINALIZATION_EVENTS_REPLAYED_METRIC: &str = "finalizer.events.replayed";
 // Counter: cycles that ended with a trigger pending, so another cycle follows.
 pub const FINALIZER_RUN_RERUNS_METRIC: &str = "finalizer.run.reruns";
 // Counter: triggers that arrived while a finalizer run was in progress.
@@ -533,3 +547,12 @@ pub const DEPLOY_LIFECYCLE_RELEASE_FAILURES_METRIC: &str = "deploy-lifecycle.rel
 pub const DEPLOY_LIFECYCLE_SETTLE_ROW_FAILURES_METRIC: &str =
     "deploy-lifecycle.settle.row-failures";
 pub const DEPLOY_ADMISSION_REFUSED_METRIC: &str = "deploy-admission.refused";
+
+pub fn register_zero_series() {
+    for name in [
+        V7_LINEARIZER_ALIN_HOLDS_METRIC,
+        COMMIT_LFB_ALIN_VIOLATIONS_METRIC,
+    ] {
+        metrics::counter!(name, "source" => CASPER_METRICS_SOURCE).increment(0);
+    }
+}
