@@ -312,6 +312,77 @@ fn land_genesis(
     publish_chain_identity(Ok(Some(genesis.clone())), chain_id)
 }
 
+/// Land a restored chain in the DAG: genesis, then the anchor, then the blocks
+/// the restore downloaded (`height_map`, covering from `min_height`), newest
+/// first.
+///
+/// Genesis goes first because the block where a bond takes effect names the
+/// newcomer before any block cites it, and a newcomer that has not signed
+/// gets the genesis hash as its latest message: every node seeds the slot
+/// with that one value, so the hash must be known before that block lands.
+pub fn land_restored_chain(
+    block_dag_storage: &BlockDagKeyValueStorage,
+    block_store: &KeyValueBlockStore,
+    genesis: &BlockHash,
+    chain_id: &ChainIdCell,
+    anchor: &BlockMessage,
+    min_height: i64,
+    height_map: &BTreeMap<i64, HashSet<BlockHash>>,
+) -> Result<(), CasperError> {
+    land_genesis(block_dag_storage, block_store, genesis, chain_id)?;
+    block_dag_storage.insert(
+        anchor,
+        block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Approved,
+    )?;
+    tracing::info!("Adding blocks for approved state to DAG.");
+    let mut inserted = 0usize;
+    for hash in blocks_for_dag(height_map) {
+        let block = block_store.get_unsafe(&hash);
+        tracing::info!(
+            "Adding {}.",
+            PrettyPrinter::build_string(CasperMessage::BlockMessage(block.clone()), true)
+        );
+        block_dag_storage.insert(
+            &block,
+            block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Normal,
+        )?;
+        inserted += 1;
+    }
+
+    // What the horizon walk will actually see. The requester's `finished`
+    // count is not this number — it counts downloads, and anything the
+    // height map dropped never reaches the DAG. `min_height` is the
+    // requester's bound, reported because the DAG now reaches below it.
+    let lowest_height = height_map.keys().next().copied();
+    let coverage_from = contiguous_coverage_start(height_map, min_height);
+    if let Some(lowest_held) = coverage_from {
+        block_dag_storage.record_carrier_coverage_from(lowest_held)?;
+    }
+
+    // Issue #1134. Any block the node held below `min_height` is now
+    // unreachable from the restored DAG: pre-restore cruft from before this
+    // join, or data left by a prior LFS whose anchor this restore has
+    // superseded. Without a floor, GC's ancestor walk cannot cross the gap
+    // to prove those blocks are moved past, so bodies leak indefinitely.
+    // The floor is strict: `min_height` itself is part of the restore
+    // coverage; only strictly-below blocks are admitted to collection.
+    // `advance_restore_floor` is monotonic, so a fresh LFS at or below
+    // genesis is a no-op. `try_gc_store` is None on in-memory fixtures
+    // that have no transactional storage — GC is unreachable there anyway.
+    if let Some(gc) = block_dag_storage.try_gc_store() {
+        gc.advance_restore_floor(min_height.saturating_sub(1))?;
+    }
+
+    tracing::info!(
+        inserted,
+        min_height,
+        lowest_height,
+        coverage_from,
+        "Blocks for approved state added to DAG."
+    );
+    Ok(())
+}
+
 /// A restore failure that every retry repeats.
 ///
 /// The chain identity and the network identifier stay fixed while the process
@@ -1529,25 +1600,21 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                 },
             )?;
         }
-        self.block_dag_storage.insert(
-            &stored_anchor,
-            block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Approved,
-        )?;
-
-        let restored: Vec<BlockHash> = st.height_map.values().flatten().cloned().collect();
-        self.populate_dag(st.coverage_bound(), st.height_map)
-            .await?;
         let genesis = self.expected_genesis()?.ok_or_else(|| {
             CasperError::RuntimeError(
                 "this node does not know its genesis hash; set casper.genesis-block-hash"
                     .to_string(),
             )
         })?;
-        land_genesis(
+        let restored: Vec<BlockHash> = st.height_map.values().flatten().cloned().collect();
+        land_restored_chain(
             &self.block_dag_storage,
             &self.block_store,
             &genesis,
             &self.rp_conf_ask.chain_id,
+            &stored_anchor,
+            st.coverage_bound(),
+            &st.height_map,
         )?;
         // After the blocks are in, never before: a cached floor naming a block
         // the DAG does not hold reads back as a missing block, not a floor.
@@ -1698,66 +1765,6 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
     }
 
     fn validate_block(&self, block: &BlockMessage) -> bool { Validate::historical_block(block) }
-
-    async fn populate_dag(
-        &self,
-        min_height: i64,
-        height_map: BTreeMap<i64, HashSet<BlockHash>>,
-    ) -> Result<(), CasperError> {
-        tracing::info!("Adding blocks for approved state to DAG.");
-
-        let mut inserted = 0usize;
-
-        // Add sorted DAG in order from approved block to oldest
-        for hash in blocks_for_dag(&height_map) {
-            // NOTE: This is not in original Scala code. Added because we changed block_store
-            // to Option<KeyValueBlockStore> to support moving it in create_casper_and_transition_to_running
-            let block = self.block_store.get_unsafe(&hash);
-            tracing::info!(
-                "Adding {}.",
-                PrettyPrinter::build_string(CasperMessage::BlockMessage(block.clone()), true)
-            );
-            self.block_dag_storage.insert(
-                &block,
-                block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Normal,
-            )?;
-            inserted += 1;
-        }
-
-        // What the horizon walk will actually see. The requester's `finished`
-        // count is not this number — it counts downloads, and anything the
-        // height map dropped never reaches the DAG. `min_height` is the
-        // requester's bound, reported because the DAG now reaches below it.
-        let lowest_height = height_map.keys().next().copied();
-        let coverage_from = contiguous_coverage_start(&height_map, min_height);
-        if let Some(lowest_held) = coverage_from {
-            self.block_dag_storage
-                .record_carrier_coverage_from(lowest_held)?;
-        }
-
-        // Issue #1134. Any block the node held below `min_height` is now
-        // unreachable from the restored DAG: pre-restore cruft from before this
-        // join, or data left by a prior LFS whose anchor this restore has
-        // superseded. Without a floor, GC's ancestor walk cannot cross the gap
-        // to prove those blocks are moved past, so bodies leak indefinitely.
-        // The floor is strict: `min_height` itself is part of the restore
-        // coverage; only strictly-below blocks are admitted to collection.
-        // `advance_restore_floor` is monotonic, so a fresh LFS at or below
-        // genesis is a no-op. `try_gc_store` is None on in-memory fixtures
-        // that have no transactional storage — GC is unreachable there anyway.
-        if let Some(gc) = self.block_dag_storage.try_gc_store() {
-            gc.advance_restore_floor(min_height.saturating_sub(1))?;
-        }
-
-        tracing::info!(
-            inserted,
-            min_height,
-            lowest_height,
-            coverage_from,
-            "Blocks for approved state added to DAG."
-        );
-        Ok(())
-    }
 
     /// Replay blocks in topological order to populate the mergeable channel cache.
     /// This is necessary for multi-parent block validation, which requires mergeable

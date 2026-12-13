@@ -704,3 +704,77 @@ async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_i
         );
     }
 }
+
+/// The block where a bond takes effect names the newcomer before any block
+/// cites it. A node restoring past that block, while the newcomer has never
+/// signed, lands the chain, and the newcomer's slot holds the genesis hash
+/// every node seeded it with.
+#[tokio::test]
+async fn a_restore_past_the_bond_of_a_validator_that_never_signed_lands_the_chain() {
+    use std::collections::BTreeMap;
+
+    use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
+    use casper::rust::engine::initializing::land_restored_chain;
+    use comm::rust::rp::chain_id::ChainIdCell;
+    use models::rust::block_hash::BlockHash;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    let (mut nodes, _) = network_with_a_newcomer(1).await;
+    let newcomer = Bytes::copy_from_slice(&DEFAULT_PUB.bytes);
+    let mut finalized_with_the_newcomer = 0;
+    for round in 0..MAX_ROUNDS {
+        let block = nodes[round % GENESIS_VALIDATORS]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block creation");
+        admit_everywhere(&mut nodes, &block).await;
+        let (_, lfb) = last_finalized(&nodes[0]);
+        if lfb
+            .body
+            .state
+            .bonds
+            .iter()
+            .any(|bond| bond.validator == newcomer)
+        {
+            finalized_with_the_newcomer += 1;
+            if finalized_with_the_newcomer == 3 {
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        finalized_with_the_newcomer, 3,
+        "the newcomer's bond takes effect in the finalized chain"
+    );
+    let genesis = nodes[0].genesis.block_hash.clone();
+    let (dag, anchor) = last_finalized(&nodes[0]);
+    assert_eq!(dag.latest_message_hash(&newcomer), Some(genesis.clone()));
+    let height_map: BTreeMap<i64, HashSet<BlockHash>> = dag
+        .topo_sort(0, Some(anchor.body.state.block_number))
+        .expect("topological sort")
+        .into_iter()
+        .enumerate()
+        .map(|(height, hashes)| (height as i64, hashes.into_iter().collect()))
+        .collect();
+
+    let mut store = InMemoryStoreManager::new();
+    let restored = BlockDagKeyValueStorage::new(&mut store).await.expect("dag");
+    land_restored_chain(
+        &restored,
+        &nodes[0].block_store,
+        &genesis,
+        &ChainIdCell::known(genesis.clone()),
+        &anchor,
+        0,
+        &height_map,
+    )
+    .expect("the restored chain lands");
+    assert_eq!(
+        restored
+            .get_representation()
+            .expect("dag")
+            .latest_message_hash(&newcomer),
+        Some(genesis),
+        "the newcomer's slot holds the genesis hash every node seeded it with"
+    );
+}
