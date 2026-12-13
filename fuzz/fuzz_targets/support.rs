@@ -12,7 +12,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
@@ -183,20 +183,7 @@ fn empty_dag() -> KeyValueDagRepresentation {
 }
 
 fn metadata(held: &Held) -> BlockMetadata {
-    BlockMetadata {
-        block_hash: held.block.block_hash.clone(),
-        parents: vec![],
-        sender: held.block.sender.clone(),
-        justifications: vec![],
-        weight_map: BTreeMap::new(),
-        block_number: held.block.body.state.block_number,
-        sequence_number: held.block.seq_num,
-        equivocates: held.equivocates.clone(),
-        directly_finalized: false,
-        finalized: false,
-        fault_tolerance_value: 0.0,
-        merge_base: Bytes::new(),
-    }
+    BlockMetadata::from_block(&held.block, held.equivocates.clone(), None, None)
 }
 
 /// A snapshot holding `held` and bonding `bonds`. A repeated block hash is
