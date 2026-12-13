@@ -96,6 +96,22 @@ impl Compiler {
         source: &str,
         normalizer_env: HashMap<String, Par>,
     ) -> Result<Par, InterpreterError> {
+        Self::compile(source, normalizer_env, true)
+    }
+
+    /// The normalizer alone, without the sort check in front of it. For the
+    /// tests of the normalizer's own "not yet checked" refusals, most of
+    /// whose programs the sort check now rejects first.
+    #[cfg(test)]
+    pub(crate) fn source_to_adt_without_sort_check(source: &str) -> Result<Par, InterpreterError> {
+        Self::compile(source, HashMap::new(), false)
+    }
+
+    fn compile(
+        source: &str,
+        normalizer_env: HashMap<String, Par>,
+        sort_checked: bool,
+    ) -> Result<Par, InterpreterError> {
         let preprocessed_source = preprocess_floats(source);
         let parser = rholang_parser::RholangParser::new();
         let result = parser.parse(&preprocessed_source);
@@ -104,6 +120,11 @@ impl Compiler {
             validated::Validated::Good(procs) => {
                 if procs.len() == 1 {
                     let proc = procs.into_iter().next().unwrap();
+                    // Before elaboration and normalization, so that it runs
+                    // ahead of the two "not yet checked" refusals.
+                    if sort_checked {
+                        super::sort_check::check(&proc)?;
+                    }
                     let proc = if super::normalizer::cost_accounting::elaborate::current()
                         .is_some_and(|e| e.pass)
                     {

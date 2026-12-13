@@ -1,0 +1,1422 @@
+//! The sort check (tranche T-3a).
+//!
+//! Every channel is typed. `new s : T` carries terms of theory `T` only.
+//! `new c`, and every other channel, carries rho terms only. This pass walks
+//! the parsed program once, before normalization, and reports the first
+//! violation in source order. It loads no theory and parses no term text: a
+//! term's theory is its selector, its type is the path after the colon, and
+//! its holes are the names the parser recorded.
+//!
+//! The five rules, as numbered in the tranche:
+//!
+//! 1. a foreign-language term in the payload of a send on an untyped channel,
+//!    at any depth;
+//! 2. an argument of a send on a typed channel that is not a term of the
+//!    channel's theory or a variable bound to one;
+//! 3. a receive on a typed channel whose pattern is not a term pattern of
+//!    that theory, and a term pattern on an untyped channel;
+//! 4. a theory-typed variable (or a term) used where a rho term is required,
+//!    and a rho variable used where a term is required;
+//! 5. the name of a typed channel sent, or used in a pattern, or used in any
+//!    way other than sending on it and receiving from it.
+//!
+//! A program that passes and uses typed channels or terms is still refused
+//! by the normalizer's "not yet checked" errors. The readings of the rules
+//! this file follows are in `docs/f1r3lang-ca/decisions/T-3a.md`.
+
+use rholang_parser::ast::{
+    AnnProc, BinaryExpOp, Bind, Collection, ForeignTerm, Id, LetBinding, Name, Names, Proc,
+    Signature, Source, SyncSendCont, Var,
+};
+use rholang_parser::SourceSpan;
+
+use crate::rust::interpreter::errors::InterpreterError;
+use crate::rust::interpreter::nesting::MAX_NESTING_DEPTH;
+
+/// Where no channel is involved in a violation.
+pub const NO_CHANNEL: &str = "(none)";
+
+/// What a variable in scope stands for.
+#[derive(Clone, Debug)]
+enum Sort {
+    /// Anything that carries or is a rho term, including every channel not
+    /// declared at a theory.
+    Rho,
+    /// A channel declared `new s : path`.
+    Channel { path: String },
+    /// A variable bound to a term of `theory`. `ty` is the term's type when
+    /// it is known: a variable bound by a hole has none.
+    Term { theory: String, ty: Option<String> },
+}
+
+/// A send's payload on an untyped channel is checked more strictly than code.
+#[derive(Clone, Copy)]
+enum Mode<'m> {
+    Code,
+    /// Inside the payload of a send on the untyped channel named here.
+    Payload(&'m str),
+}
+
+/// The channel named by the source of a send or a receive.
+enum Subject {
+    Typed { name: String, path: String },
+    Untyped { name: String },
+}
+
+type Checked = Result<(), InterpreterError>;
+
+fn violation(
+    rule: u8,
+    channel: &str,
+    theory: &str,
+    problem: impl Into<String>,
+    source_span: SourceSpan,
+) -> InterpreterError {
+    InterpreterError::SortError {
+        rule,
+        channel: channel.to_string(),
+        theory: theory.to_string(),
+        problem: problem.into(),
+        source_span,
+    }
+}
+
+fn at(id: &Id<'_>) -> SourceSpan {
+    SourceSpan {
+        start: id.pos,
+        end: id.pos,
+    }
+}
+
+/// `SystemF.Term` on a channel is theory `SystemF` restricted to type `Term`.
+fn split(path: &str) -> (&str, Option<&str>) {
+    match path.split_once('.') {
+        Some((theory, ty)) => (theory, Some(ty)),
+        None => (path, None),
+    }
+}
+
+fn written(term: &ForeignTerm<'_>) -> String {
+    format!("{}:{}", term.selector.name, term.ty.path)
+}
+
+/// Check `proc`. `Ok` means no rule is violated.
+///
+/// A program that declares no typed channel and contains no term cannot
+/// violate any rule, and is accepted after one flat scan without being
+/// walked: the check cannot change what happens to such a program.
+pub fn check<'a>(proc: &AnnProc<'a>) -> Checked {
+    if !mentions_a_theory(proc) {
+        return Ok(());
+    }
+    Checker {
+        scope: Vec::new(),
+        here: proc.span,
+        depth: 0,
+    }
+    .proc(proc, Mode::Code)
+}
+
+/// Whether the program declares a typed channel or contains a term anywhere.
+/// A loop over a work list, so its stack use does not grow with the program.
+fn mentions_a_theory<'a>(proc: &AnnProc<'a>) -> bool {
+    let mut pending = vec![*proc];
+    while let Some(next) = pending.pop() {
+        match next.proc {
+            Proc::ForeignTerm(_) => return true,
+            Proc::New { decls, .. } if decls.iter().any(|decl| decl.theory.is_some()) => {
+                return true
+            }
+            other => {
+                let mut parts = Parts::default();
+                parts_of(other, &mut parts);
+                for part in parts.in_order {
+                    match part {
+                        Part::Proc(proc) => pending.push(proc),
+                        Part::Name(Name::Quote(quoted)) => pending.push(*quoted),
+                        Part::Name(Name::NameVar(_)) | Part::Var(_) => {}
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The checker recurses once per level of the program. Past this many levels
+/// it stops with the normalizer's own nesting error; the bound is the
+/// normalizer's bound on its open calls.
+const MAX_DEPTH: usize = 16 * MAX_NESTING_DEPTH;
+const STACK_RED_ZONE: usize = 128 * 1024;
+const STACK_GROW_SIZE: usize = 1024 * 1024;
+
+struct Checker<'a> {
+    /// Innermost binding last; lookup runs from the back, so an inner
+    /// declaration hides an outer one of the same name.
+    scope: Vec<(&'a str, Sort)>,
+    /// The receive, contract or `let` being checked: the position reported
+    /// for a pattern that has none of its own (a wildcard).
+    here: SourceSpan,
+    /// Open calls of `proc` and `pattern`.
+    depth: usize,
+}
+
+impl<'a> Checker<'a> {
+    fn sort_of(&self, name: &str) -> Sort {
+        self.scope
+            .iter()
+            .rev()
+            .find(|(bound, _)| *bound == name)
+            .map(|(_, sort)| sort.clone())
+            // Free variables and channels the program does not declare are
+            // untyped.
+            .unwrap_or(Sort::Rho)
+    }
+
+    /// A term, or a variable bound to one: its theory and, if known, type.
+    fn as_term(&self, proc: &AnnProc<'a>) -> Option<(String, Option<String>)> {
+        match proc.proc {
+            Proc::ForeignTerm(term) => Some((
+                term.selector.name.to_string(),
+                Some(term.ty.path.to_string()),
+            )),
+            Proc::ProcVar(Var::Id(id)) => match self.sort_of(id.name) {
+                Sort::Term { theory, ty } => Some((theory, ty)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A term in a position where terms are allowed: every hole must name a
+    /// variable bound to a term of the same theory.
+    fn holes_of_a_term_in_use(&self, term: &ForeignTerm<'a>) -> Checked {
+        let theory = term.selector.name;
+        for hole in &term.holes {
+            let name = hole.name.trim();
+            match self.sort_of(name) {
+                Sort::Term { theory: bound, .. } if bound == theory => {}
+                Sort::Term { theory: bound, .. } => {
+                    return Err(violation(
+                        4,
+                        NO_CHANNEL,
+                        theory,
+                        format!(
+                            "hole `{name}` of a {} term names a variable bound to a term of theory {bound}",
+                            written(term)
+                        ),
+                        hole.span,
+                    ))
+                }
+                Sort::Channel { path } => {
+                    return Err(violation(
+                        5,
+                        name,
+                        &path,
+                        format!("typed channel `{name}` is used in a hole of a {} term", written(term)),
+                        hole.span,
+                    ))
+                }
+                Sort::Rho => {
+                    return Err(violation(
+                        4,
+                        NO_CHANNEL,
+                        theory,
+                        format!(
+                            "hole `{name}` of a {} term names a variable that is not bound to a term of theory {theory}",
+                            written(term)
+                        ),
+                        hole.span,
+                    ))
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // ---- processes ----
+
+    /// Check a process. A parallel composition of any width is taken apart
+    /// in a loop, left to right, and adds no depth.
+    fn proc(&mut self, proc: &AnnProc<'a>, mode: Mode<'_>) -> Checked {
+        if let Proc::Par { .. } = proc.proc {
+            let mut pending = vec![*proc];
+            while let Some(next) = pending.pop() {
+                match next.proc {
+                    Proc::Par { left, right } => {
+                        pending.push(*right);
+                        pending.push(*left);
+                    }
+                    _ => self.proc(&next, mode)?,
+                }
+            }
+            return Ok(());
+        }
+        self.descend(|checker| checker.proc_at(proc, mode))
+    }
+
+    /// One more level, on a stack that grows if it has to.
+    fn descend(&mut self, step: impl FnOnce(&mut Self) -> Checked) -> Checked {
+        if self.depth >= MAX_DEPTH {
+            return Err(InterpreterError::NestingLimitExceeded {
+                limit: MAX_NESTING_DEPTH,
+            });
+        }
+        self.depth += 1;
+        let outcome = stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || step(self));
+        self.depth -= 1;
+        outcome
+    }
+
+    fn proc_at(&mut self, proc: &AnnProc<'a>, mode: Mode<'_>) -> Checked {
+        match proc.proc {
+            Proc::ForeignTerm(term) => Err(match mode {
+                Mode::Payload(channel) => violation(
+                    1,
+                    channel,
+                    term.selector.name,
+                    format!(
+                        "a {} term is sent on the untyped channel `{channel}`",
+                        written(term)
+                    ),
+                    proc.span,
+                ),
+                Mode::Code => violation(
+                    4,
+                    NO_CHANNEL,
+                    term.selector.name,
+                    format!(
+                        "a {} term is used where a rho term is required",
+                        written(term)
+                    ),
+                    proc.span,
+                ),
+            }),
+
+            Proc::ProcVar(Var::Id(id)) => self.rho_use(id, proc.span, mode),
+            Proc::VarRef { var, .. } => self.rho_use(var, proc.span, mode),
+
+            Proc::Send {
+                channel, inputs, ..
+            } => self.send(channel, inputs, proc.span, mode),
+            Proc::SendSync {
+                channel,
+                inputs,
+                cont,
+            } => {
+                self.send(channel, inputs, proc.span, mode)?;
+                match cont {
+                    SyncSendCont::Empty => Ok(()),
+                    SyncSendCont::NonEmpty(cont) => self.proc(cont, mode),
+                }
+            }
+
+            Proc::ForComprehension { receipts, proc } => {
+                let mark = self.scope.len();
+                let outcome = (|| {
+                    for receipt in receipts {
+                        let mut bound = Vec::new();
+                        for bind in &receipt.binds {
+                            self.here = proc.span;
+                            self.bind(bind, mode, &mut bound)?;
+                        }
+                        self.scope.extend(bound);
+                        if let Some(guard) = &receipt.guard {
+                            self.proc(guard, mode)?;
+                        }
+                    }
+                    self.proc(proc, mode)
+                })();
+                self.scope.truncate(mark);
+                outcome
+            }
+
+            Proc::Select { branches } => {
+                for branch in branches {
+                    let mark = self.scope.len();
+                    let outcome = (|| {
+                        let mut bound = Vec::new();
+                        for pattern in &branch.patterns {
+                            self.here = proc.span;
+                            self.receive(&pattern.lhs, &pattern.rhs, mode, &mut bound)?;
+                        }
+                        self.scope.extend(bound);
+                        if let Some(guard) = &branch.guard {
+                            self.proc(guard, mode)?;
+                        }
+                        self.proc(&branch.proc, mode)
+                    })();
+                    self.scope.truncate(mark);
+                    outcome?;
+                }
+                Ok(())
+            }
+
+            Proc::Contract {
+                name,
+                formals,
+                body,
+            } => {
+                let mark = self.scope.len();
+                let outcome = (|| {
+                    let mut bound = Vec::new();
+                    self.here = proc.span;
+                    self.receive_on(formals, name, mode, &mut bound)?;
+                    self.scope.extend(bound);
+                    self.proc(body, mode)
+                })();
+                self.scope.truncate(mark);
+                outcome
+            }
+
+            Proc::Match { expression, cases } => {
+                let target = match mode {
+                    Mode::Code => self.as_term(expression),
+                    // In a payload a term is refused wherever it stands.
+                    Mode::Payload(_) => None,
+                };
+                match &target {
+                    Some(_) => {
+                        if let Proc::ForeignTerm(term) = expression.proc {
+                            self.holes_of_a_term_in_use(term)?;
+                        }
+                    }
+                    None => self.proc(expression, mode)?,
+                }
+                for case in cases {
+                    let mark = self.scope.len();
+                    let outcome = (|| {
+                        let mut bound = Vec::new();
+                        match &target {
+                            Some((theory, _)) => match case.pattern.proc {
+                                Proc::ForeignTerm(pattern) if pattern.selector.name == theory => {
+                                    bind_holes(pattern, &mut bound)
+                                }
+                                Proc::ForeignTerm(pattern) => {
+                                    return Err(violation(
+                                        3,
+                                        NO_CHANNEL,
+                                        theory,
+                                        format!(
+                                            "a term of theory {theory} is matched against a {} pattern",
+                                            written(pattern)
+                                        ),
+                                        case.pattern.span,
+                                    ))
+                                }
+                                _ => {
+                                    return Err(violation(
+                                        3,
+                                        NO_CHANNEL,
+                                        theory,
+                                        format!(
+                                            "a term of theory {theory} is matched against a pattern that is not a term pattern"
+                                        ),
+                                        case.pattern.span,
+                                    ))
+                                }
+                            },
+                            None => self.pattern(&case.pattern, NO_CHANNEL, mode, &mut bound)?,
+                        }
+                        self.scope.extend(bound);
+                        if let Some(guard) = &case.guard {
+                            self.proc(guard, mode)?;
+                        }
+                        self.proc(&case.proc, mode)
+                    })();
+                    self.scope.truncate(mark);
+                    outcome?;
+                }
+                Ok(())
+            }
+
+            Proc::Let {
+                bindings,
+                body,
+                concurrent,
+            } => {
+                let mark = self.scope.len();
+                let outcome = (|| {
+                    let mut held = Vec::new();
+                    for binding in bindings {
+                        let mut bound = Vec::new();
+                        self.here = proc.span;
+                        self.let_binding(binding, mode, &mut bound)?;
+                        if *concurrent {
+                            held.extend(bound);
+                        } else {
+                            // `let x = a; y = b`: `b` sees `x`.
+                            self.scope.extend(bound);
+                        }
+                    }
+                    self.scope.extend(held);
+                    self.proc(body, mode)
+                })();
+                self.scope.truncate(mark);
+                outcome
+            }
+
+            Proc::New { decls, proc } => {
+                let mark = self.scope.len();
+                let outcome = (|| {
+                    for decl in decls {
+                        match (&decl.theory, mode) {
+                            (Some(theory), Mode::Payload(channel)) => {
+                                return Err(violation(
+                                    5,
+                                    decl.id.name,
+                                    theory.path,
+                                    format!(
+                                        "typed channel `{}` is declared inside the payload of a send on the untyped channel `{channel}`",
+                                        decl.id.name
+                                    ),
+                                    theory.span,
+                                ))
+                            }
+                            (Some(theory), Mode::Code) => self.scope.push((
+                                decl.id.name,
+                                Sort::Channel {
+                                    path: theory.path.to_string(),
+                                },
+                            )),
+                            (None, _) => self.scope.push((decl.id.name, Sort::Rho)),
+                        }
+                    }
+                    self.proc(proc, mode)
+                })();
+                self.scope.truncate(mark);
+                outcome
+            }
+
+            Proc::BinaryExp {
+                op: BinaryExpOp::Eq | BinaryExpOp::Neq,
+                left,
+                right,
+            } if matches!(mode, Mode::Code)
+                && (self.as_term(left).is_some() || self.as_term(right).is_some()) =>
+            {
+                // `==` and `!=` take two terms, or variables bound to terms,
+                // of one theory.
+                for side in [left, right] {
+                    if let Proc::ForeignTerm(term) = side.proc {
+                        self.holes_of_a_term_in_use(term)?;
+                    }
+                }
+                match (self.as_term(left), self.as_term(right)) {
+                    (Some((l, _)), Some((r, _))) if l == r => Ok(()),
+                    (Some((l, _)), Some((r, _))) => Err(violation(
+                        4,
+                        NO_CHANNEL,
+                        &l,
+                        format!("a term of theory {l} is compared with a term of theory {r}"),
+                        right.span,
+                    )),
+                    (Some((theory, _)), None) => Err(violation(
+                        4,
+                        NO_CHANNEL,
+                        &theory,
+                        format!("a term of theory {theory} is compared with a rho term"),
+                        right.span,
+                    )),
+                    (None, Some((theory, _))) => Err(violation(
+                        4,
+                        NO_CHANNEL,
+                        &theory,
+                        format!("a rho term is compared with a term of theory {theory}"),
+                        left.span,
+                    )),
+                    (None, None) => unreachable!("guarded above"),
+                }
+            }
+
+            Proc::Lambda { params, body } => {
+                let mark = self.scope.len();
+                let outcome = (|| {
+                    for (_, ty) in params {
+                        if let Some(ty) = ty {
+                            self.proc(ty, mode)?;
+                        }
+                    }
+                    self.scope
+                        .extend(params.iter().map(|(id, _)| (id.name, Sort::Rho)));
+                    self.proc(body, mode)
+                })();
+                self.scope.truncate(mark);
+                outcome
+            }
+            Proc::Pi { params, codomain } => {
+                let mark = self.scope.len();
+                let outcome = (|| {
+                    for (id, ty) in params {
+                        self.proc(ty, mode)?;
+                        self.scope.push((id.name, Sort::Rho));
+                    }
+                    self.proc(codomain, mode)
+                })();
+                self.scope.truncate(mark);
+                outcome
+            }
+            Proc::Foreach {
+                binds,
+                where_cond,
+                yield_name,
+                proc: body,
+            } => {
+                let mark = self.scope.len();
+                let outcome = (|| {
+                    for (id, source) in binds {
+                        self.proc(source, mode)?;
+                        self.scope.push((id.name, Sort::Rho));
+                    }
+                    if let Some(cond) = where_cond {
+                        self.proc(cond, mode)?;
+                    }
+                    self.rho_use(yield_name, proc.span, mode)?;
+                    self.proc(body, mode)
+                })();
+                self.scope.truncate(mark);
+                outcome
+            }
+
+            // Everything else binds nothing and gives a term no place to
+            // stand: check each part as code (or payload) in turn.
+            other => {
+                let mut parts = Parts::default();
+                parts_of(other, &mut parts);
+                for part in parts.in_order {
+                    match part {
+                        Part::Proc(proc) => self.proc(&proc, mode)?,
+                        Part::Name(name) => self.name_as_rho(name, proc.span, mode)?,
+                        Part::Var(_) => {}
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// A variable used where a rho term or an untyped name is required.
+    fn rho_use(&self, id: &Id<'a>, span: SourceSpan, mode: Mode<'_>) -> Checked {
+        match self.sort_of(id.name) {
+            Sort::Rho => Ok(()),
+            Sort::Term { theory, .. } => Err(violation(
+                4,
+                match mode {
+                    Mode::Payload(channel) => channel,
+                    Mode::Code => NO_CHANNEL,
+                },
+                &theory,
+                format!(
+                    "variable `{}` is bound to a term of theory {theory} and is used where a rho term is required",
+                    id.name
+                ),
+                span,
+            )),
+            Sort::Channel { path } => Err(violation(
+                5,
+                id.name,
+                &path,
+                format!(
+                    "typed channel `{}` is used as a value; it may only be sent on and received from",
+                    id.name
+                ),
+                span,
+            )),
+        }
+    }
+
+    /// A name anywhere other than as the channel of a send or a receive:
+    /// `*x`, a seal, a method argument.
+    fn name_as_rho(&mut self, name: &Name<'a>, span: SourceSpan, mode: Mode<'_>) -> Checked {
+        match name {
+            Name::NameVar(Var::Wildcard) => Ok(()),
+            Name::NameVar(Var::Id(id)) => self.rho_use(id, span, mode),
+            Name::Quote(quoted) => self.proc(quoted, mode),
+        }
+    }
+
+    fn signature(&mut self, sig: &Signature<'a>, span: SourceSpan, mode: Mode<'_>) -> Checked {
+        match sig {
+            Signature::Ground(name) => self.name_as_rho(name, span, mode),
+            Signature::Hash(proc) => self.proc(proc, mode),
+            Signature::Compound(left, right) | Signature::Transfer(left, right) => {
+                self.signature(left, span, mode)?;
+                self.signature(right, span, mode)
+            }
+        }
+    }
+
+    // ---- sends ----
+
+    fn subject(
+        &mut self,
+        name: &Name<'a>,
+        span: SourceSpan,
+        mode: Mode<'_>,
+    ) -> Result<Subject, InterpreterError> {
+        match name {
+            Name::NameVar(Var::Wildcard) => Ok(Subject::Untyped {
+                name: "_".to_string(),
+            }),
+            Name::NameVar(Var::Id(id)) => match self.sort_of(id.name) {
+                Sort::Rho => Ok(Subject::Untyped {
+                    name: id.name.to_string(),
+                }),
+                Sort::Channel { path } => match mode {
+                    Mode::Code => Ok(Subject::Typed {
+                        name: id.name.to_string(),
+                        path,
+                    }),
+                    Mode::Payload(channel) => Err(violation(
+                        5,
+                        id.name,
+                        &path,
+                        format!(
+                            "typed channel `{}` is mentioned inside the payload of a send on the untyped channel `{channel}`",
+                            id.name
+                        ),
+                        span,
+                    )),
+                },
+                Sort::Term { theory, .. } => Err(violation(
+                    4,
+                    NO_CHANNEL,
+                    &theory,
+                    format!(
+                        "variable `{}` is bound to a term of theory {theory} and is used as a channel",
+                        id.name
+                    ),
+                    span,
+                )),
+            },
+            Name::Quote(quoted) => {
+                self.proc(quoted, mode)?;
+                Ok(Subject::Untyped {
+                    name: match quoted.proc {
+                        Proc::StringLiteral(text) => format!("@\"{text}\""),
+                        _ => "@{...}".to_string(),
+                    },
+                })
+            }
+        }
+    }
+
+    fn send(
+        &mut self,
+        channel: &Name<'a>,
+        inputs: &[AnnProc<'a>],
+        span: SourceSpan,
+        mode: Mode<'_>,
+    ) -> Checked {
+        match self.subject(channel, span, mode)? {
+            Subject::Untyped { name } => {
+                for input in inputs {
+                    self.proc(input, Mode::Payload(&name))?;
+                }
+                Ok(())
+            }
+            Subject::Typed { name, path } => {
+                for input in inputs {
+                    self.argument_on_typed_channel(input, &name, &path)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn argument_on_typed_channel(&self, input: &AnnProc<'a>, channel: &str, path: &str) -> Checked {
+        let (theory, restriction) = split(path);
+        match input.proc {
+            Proc::ForeignTerm(term) => {
+                if term.selector.name != theory {
+                    return Err(violation(
+                        2,
+                        channel,
+                        path,
+                        format!(
+                            "a {} term is sent on `{channel}`, which carries terms of theory {theory}",
+                            written(term)
+                        ),
+                        input.span,
+                    ));
+                }
+                if restriction.is_some_and(|ty| ty != term.ty.path) {
+                    return Err(violation(
+                        2,
+                        channel,
+                        path,
+                        format!(
+                            "a {} term is sent on `{channel}`, which carries terms of type {path} only",
+                            written(term)
+                        ),
+                        input.span,
+                    ));
+                }
+                self.holes_of_a_term_in_use(term)
+            }
+            Proc::ProcVar(Var::Id(id)) => match self.sort_of(id.name) {
+                Sort::Term { theory: bound, ty } => {
+                    if bound != theory {
+                        Err(violation(
+                            2,
+                            channel,
+                            path,
+                            format!(
+                                "variable `{}` is bound to a term of theory {bound} and is sent on `{channel}`, which carries terms of theory {theory}",
+                                id.name
+                            ),
+                            input.span,
+                        ))
+                    } else if let (Some(wanted), Some(have)) = (restriction, ty.as_deref()) {
+                        // A hole variable has no known type and is let
+                        // through; a let-bound one carries its term's type.
+                        if wanted == have {
+                            Ok(())
+                        } else {
+                            Err(violation(
+                                2,
+                                channel,
+                                path,
+                                format!(
+                                    "variable `{}` is bound to a {theory}:{have} term and is sent on `{channel}`, which carries terms of type {path} only",
+                                    id.name
+                                ),
+                                input.span,
+                            ))
+                        }
+                    } else {
+                        Ok(())
+                    }
+                }
+                Sort::Channel { path: sent } => Err(violation(
+                    5,
+                    id.name,
+                    &sent,
+                    format!("typed channel `{}` is sent on `{channel}`", id.name),
+                    input.span,
+                )),
+                Sort::Rho => Err(violation(
+                    4,
+                    channel,
+                    path,
+                    format!(
+                        "variable `{}` is not bound to a term of theory {theory} and is sent on `{channel}`, which carries terms of theory {theory}",
+                        id.name
+                    ),
+                    input.span,
+                )),
+            },
+            Proc::Eval {
+                name: Name::NameVar(Var::Id(id)),
+            } if matches!(self.sort_of(id.name), Sort::Channel { .. }) => {
+                self.rho_use(id, input.span, Mode::Code)
+            }
+            _ => Err(violation(
+                2,
+                channel,
+                path,
+                format!(
+                    "a rho term is sent on `{channel}`, which carries terms of theory {theory}"
+                ),
+                input.span,
+            )),
+        }
+    }
+
+    // ---- receives ----
+
+    fn bind(
+        &mut self,
+        bind: &Bind<'a>,
+        mode: Mode<'_>,
+        bound: &mut Vec<(&'a str, Sort)>,
+    ) -> Checked {
+        match bind {
+            Bind::Linear { lhs, rhs } => self.receive(lhs, rhs, mode, bound),
+            Bind::Repeated { lhs, rhs } | Bind::Peek { lhs, rhs } => {
+                self.receive_on(lhs, rhs, mode, bound)
+            }
+            Bind::Signed { lhs, rhs, sig } => {
+                self.receive(lhs, rhs, mode, bound)?;
+                self.signature(sig, names_span(lhs, self.here), mode)
+            }
+        }
+    }
+
+    fn receive(
+        &mut self,
+        lhs: &Names<'a>,
+        source: &Source<'a>,
+        mode: Mode<'_>,
+        bound: &mut Vec<(&'a str, Sort)>,
+    ) -> Checked {
+        match source {
+            Source::Simple { name } | Source::ReceiveSend { name } => {
+                self.receive_on(lhs, name, mode, bound)
+            }
+            Source::SendReceive { name, inputs } => {
+                // `x <- c!?(args)`: a send on `c` and a receive of the reply.
+                self.send(name, inputs, names_span(lhs, self.here), mode)?;
+                self.receive_on(lhs, name, mode, bound)
+            }
+        }
+    }
+
+    /// The patterns `lhs` of a receive on `channel`, each judged by that
+    /// channel. Variables the patterns bind are added to `bound`.
+    fn receive_on(
+        &mut self,
+        lhs: &Names<'a>,
+        channel: &Name<'a>,
+        mode: Mode<'_>,
+        bound: &mut Vec<(&'a str, Sort)>,
+    ) -> Checked {
+        let span = names_span(lhs, self.here);
+        match self.subject(channel, span, mode)? {
+            Subject::Typed { name, path } => {
+                let (theory, restriction) = split(&path);
+                for pattern in &lhs.names {
+                    let quoted = match pattern {
+                        Name::Quote(quoted) => quoted,
+                        Name::NameVar(var) => {
+                            return Err(violation(
+                                3,
+                                &name,
+                                &path,
+                                format!(
+                                    "a receive on `{name}` binds {}; on a typed channel every pattern must be a term pattern of theory {theory}",
+                                    match var {
+                                        Var::Wildcard => "a wildcard".to_string(),
+                                        Var::Id(id) => format!("the bare variable `{}`", id.name),
+                                    }
+                                ),
+                                match var {
+                                    Var::Wildcard => span,
+                                    Var::Id(id) => at(id),
+                                },
+                            ))
+                        }
+                    };
+                    match quoted.proc {
+                        Proc::ForeignTerm(term)
+                            if term.selector.name == theory
+                                && restriction.is_none_or(|ty| ty == term.ty.path) =>
+                        {
+                            bind_holes(term, bound)
+                        }
+                        Proc::ForeignTerm(term) => {
+                            return Err(violation(
+                                3,
+                                &name,
+                                &path,
+                                format!(
+                                    "a receive on `{name}` has a {} pattern; the channel carries terms of {} {path}",
+                                    written(term),
+                                    if restriction.is_some() { "type" } else { "theory" },
+                                ),
+                                quoted.span,
+                            ))
+                        }
+                        _ => {
+                            return Err(violation(
+                                3,
+                                &name,
+                                &path,
+                                format!(
+                                    "a receive on `{name}` has a pattern that is not a term pattern; the channel carries terms of theory {theory}"
+                                ),
+                                quoted.span,
+                            ))
+                        }
+                    }
+                }
+                if lhs.remainder.is_some() {
+                    return Err(violation(
+                        3,
+                        &name,
+                        &path,
+                        format!(
+                            "a receive on `{name}` binds a remainder, which is not a term pattern"
+                        ),
+                        span,
+                    ));
+                }
+                Ok(())
+            }
+            Subject::Untyped { name } => self.rho_names(lhs, &name, mode, bound),
+        }
+    }
+
+    /// Patterns over rho terms: they bind rho variables and contain no term
+    /// pattern.
+    fn rho_names(
+        &mut self,
+        lhs: &Names<'a>,
+        channel: &str,
+        mode: Mode<'_>,
+        bound: &mut Vec<(&'a str, Sort)>,
+    ) -> Checked {
+        for name in &lhs.names {
+            match name {
+                Name::NameVar(Var::Wildcard) => {}
+                Name::NameVar(Var::Id(id)) => bound.push((id.name, Sort::Rho)),
+                Name::Quote(quoted) => self.pattern(quoted, channel, mode, bound)?,
+            }
+        }
+        if let Some(Var::Id(id)) = lhs.remainder {
+            bound.push((id.name, Sort::Rho));
+        }
+        Ok(())
+    }
+
+    fn pattern(
+        &mut self,
+        pattern: &AnnProc<'a>,
+        channel: &str,
+        mode: Mode<'_>,
+        bound: &mut Vec<(&'a str, Sort)>,
+    ) -> Checked {
+        if let Proc::Par { .. } = pattern.proc {
+            let mut pending = vec![*pattern];
+            while let Some(next) = pending.pop() {
+                match next.proc {
+                    Proc::Par { left, right } => {
+                        pending.push(*right);
+                        pending.push(*left);
+                    }
+                    _ => self.pattern(&next, channel, mode, bound)?,
+                }
+            }
+            return Ok(());
+        }
+        self.descend(|checker| checker.pattern_at(pattern, channel, mode, bound))
+    }
+
+    fn pattern_at(
+        &mut self,
+        pattern: &AnnProc<'a>,
+        channel: &str,
+        mode: Mode<'_>,
+        bound: &mut Vec<(&'a str, Sort)>,
+    ) -> Checked {
+        match pattern.proc {
+            Proc::ForeignTerm(term) => Err(match mode {
+                Mode::Payload(outer) => violation(
+                    1,
+                    outer,
+                    term.selector.name,
+                    format!(
+                        "a {} term pattern stands inside the payload of a send on the untyped channel `{outer}`",
+                        written(term)
+                    ),
+                    pattern.span,
+                ),
+                Mode::Code => violation(
+                    3,
+                    channel,
+                    term.selector.name,
+                    if channel == NO_CHANNEL {
+                        format!("a {} term pattern is matched against a rho term", written(term))
+                    } else {
+                        format!(
+                            "a {} term pattern is used in a receive on the untyped channel `{channel}`",
+                            written(term)
+                        )
+                    },
+                    pattern.span,
+                ),
+            }),
+            Proc::ProcVar(Var::Id(id)) => {
+                bound.push((id.name, Sort::Rho));
+                Ok(())
+            }
+            // `=x` and `=*x` refer to a variable in scope.
+            Proc::VarRef { var, .. } => self.rho_use(var, pattern.span, mode),
+            Proc::Eval {
+                name: Name::NameVar(Var::Id(id)),
+            } => match self.sort_of(id.name) {
+                // `@{*s}` with `s` a typed channel in scope.
+                Sort::Channel { .. } => self.rho_use(id, pattern.span, mode),
+                _ => {
+                    bound.push((id.name, Sort::Rho));
+                    Ok(())
+                }
+            },
+            other => {
+                let mut parts = Parts::default();
+                parts_of(other, &mut parts);
+                for part in parts.in_order {
+                    match part {
+                        Part::Proc(proc) => self.pattern(&proc, channel, mode, bound)?,
+                        Part::Name(Name::Quote(quoted)) => {
+                            self.pattern(quoted, channel, mode, bound)?
+                        }
+                        Part::Name(Name::NameVar(Var::Id(id))) => bound.push((id.name, Sort::Rho)),
+                        Part::Var(Var::Id(id)) => bound.push((id.name, Sort::Rho)),
+                        Part::Name(Name::NameVar(Var::Wildcard)) | Part::Var(Var::Wildcard) => {}
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    // ---- let ----
+
+    fn let_binding(
+        &mut self,
+        binding: &LetBinding<'a>,
+        mode: Mode<'_>,
+        bound: &mut Vec<(&'a str, Sort)>,
+    ) -> Checked {
+        let paired =
+            binding.lhs.names.len() == binding.rhs.len() && binding.lhs.remainder.is_none();
+        if !paired {
+            for value in &binding.rhs {
+                self.proc(value, mode)?;
+            }
+            return self.rho_names(&binding.lhs, NO_CHANNEL, mode, bound);
+        }
+        for (name, value) in binding.lhs.names.iter().zip(&binding.rhs) {
+            let term = match mode {
+                Mode::Code => self.as_term(value),
+                Mode::Payload(_) => None,
+            };
+            let Some((theory, ty)) = term else {
+                self.proc(value, mode)?;
+                match name {
+                    Name::NameVar(Var::Wildcard) => {}
+                    Name::NameVar(Var::Id(id)) => bound.push((id.name, Sort::Rho)),
+                    Name::Quote(quoted) => self.pattern(quoted, NO_CHANNEL, mode, bound)?,
+                }
+                continue;
+            };
+            if let Proc::ForeignTerm(term) = value.proc {
+                self.holes_of_a_term_in_use(term)?;
+            }
+            // `let t = term`: `t` is theory-typed, with the term's type.
+            let variable = match name {
+                Name::NameVar(var) => Some(*var),
+                Name::Quote(quoted) => match quoted.proc {
+                    Proc::ProcVar(var) => Some(*var),
+                    _ => None,
+                },
+            };
+            match (variable, name) {
+                (Some(Var::Wildcard), _) => {}
+                (Some(Var::Id(id)), _) => bound.push((
+                    id.name,
+                    Sort::Term {
+                        theory: theory.clone(),
+                        ty: ty.clone(),
+                    },
+                )),
+                (None, Name::Quote(quoted)) => match quoted.proc {
+                    Proc::ForeignTerm(pattern) if pattern.selector.name == theory => {
+                        bind_holes(pattern, bound)
+                    }
+                    _ => {
+                        return Err(violation(
+                            3,
+                            NO_CHANNEL,
+                            &theory,
+                            format!(
+                                "a term of theory {theory} is bound by `let` to a pattern that is not a term pattern of that theory"
+                            ),
+                            quoted.span,
+                        ))
+                    }
+                },
+                (None, Name::NameVar(_)) => unreachable!("a name variable is a variable"),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The variables a term pattern binds: one per hole, of the term's theory
+/// and of no known type within it.
+fn bind_holes<'a>(term: &ForeignTerm<'a>, bound: &mut Vec<(&'a str, Sort)>) {
+    for hole in &term.holes {
+        bound.push((
+            hole.name.trim(),
+            Sort::Term {
+                theory: term.selector.name.to_string(),
+                ty: None,
+            },
+        ));
+    }
+}
+
+fn names_span(names: &Names<'_>, otherwise: SourceSpan) -> SourceSpan {
+    let of = |name: &Name<'_>| match name {
+        Name::NameVar(Var::Id(id)) => Some(at(id)),
+        Name::Quote(quoted) => Some(quoted.span),
+        Name::NameVar(Var::Wildcard) => None,
+    };
+    names.names.iter().find_map(of).unwrap_or(otherwise)
+}
+
+// ---- the direct parts of a process, in source order ----
+
+enum Part<'a> {
+    Proc(AnnProc<'a>),
+    Name(&'a Name<'a>),
+    Var(Var<'a>),
+}
+
+#[derive(Default)]
+struct Parts<'a> {
+    in_order: Vec<Part<'a>>,
+}
+
+impl<'a> Parts<'a> {
+    fn proc(&mut self, proc: &AnnProc<'a>) {
+        self.in_order.push(Part::Proc(*proc));
+    }
+    fn procs(&mut self, procs: &[AnnProc<'a>]) {
+        procs.iter().for_each(|proc| self.proc(proc));
+    }
+    fn name(&mut self, name: &'a Name<'a>) {
+        self.in_order.push(Part::Name(name));
+    }
+    fn names(&mut self, names: &'a Names<'a>) {
+        names.names.iter().for_each(|name| self.name(name));
+        self.var(names.remainder);
+    }
+    fn var(&mut self, var: Option<Var<'a>>) {
+        if let Some(var) = var {
+            self.in_order.push(Part::Var(var));
+        }
+    }
+    fn id(&mut self, id: &Id<'a>) {
+        self.in_order.push(Part::Var(Var::Id(*id)));
+    }
+    fn signature(&mut self, sig: &'a Signature<'a>) {
+        match sig {
+            Signature::Ground(name) => self.name(name),
+            Signature::Hash(proc) => self.proc(proc),
+            Signature::Compound(left, right) | Signature::Transfer(left, right) => {
+                self.signature(left);
+                self.signature(right);
+            }
+        }
+    }
+    fn source(&mut self, source: &'a Source<'a>) {
+        match source {
+            Source::Simple { name } | Source::ReceiveSend { name } => self.name(name),
+            Source::SendReceive { name, inputs } => {
+                self.name(name);
+                self.procs(inputs);
+            }
+        }
+    }
+}
+
+/// Every direct part of `proc`. Exhaustive, so a new kind of process cannot
+/// be added to the parser without this pass being told how to walk it.
+fn parts_of<'a>(proc: &'a Proc<'a>, parts: &mut Parts<'a>) {
+    match proc {
+        Proc::Nil
+        | Proc::Unit
+        | Proc::BoolLiteral(_)
+        | Proc::LongLiteral(_)
+        | Proc::SignedIntLiteral { .. }
+        | Proc::UnsignedIntLiteral { .. }
+        | Proc::BigIntLiteral(_)
+        | Proc::BigRatLiteral(_)
+        | Proc::FloatLiteral { .. }
+        | Proc::FixedPointLiteral { .. }
+        | Proc::StringLiteral(_)
+        | Proc::UriLiteral(_)
+        | Proc::SimpleType(_)
+        | Proc::ForeignTerm(_)
+        | Proc::Bad => {}
+        Proc::ProcVar(var) => parts.var(Some(*var)),
+        Proc::VarRef { var, .. } => parts.id(var),
+        Proc::Collection(collection) => match collection {
+            Collection::Tuple(elements) => parts.procs(elements),
+            Collection::List {
+                elements,
+                remainder,
+            }
+            | Collection::Set {
+                elements,
+                remainder,
+            }
+            | Collection::PathMap {
+                elements,
+                remainder,
+            } => {
+                parts.procs(elements);
+                parts.var(*remainder);
+            }
+            Collection::Map {
+                elements,
+                remainder,
+            } => {
+                for (key, value) in elements {
+                    parts.proc(key);
+                    parts.proc(value);
+                }
+                parts.var(*remainder);
+            }
+        },
+        Proc::Par { left, right } => {
+            parts.proc(left);
+            parts.proc(right);
+        }
+        Proc::IfThenElse {
+            condition,
+            if_true,
+            if_false,
+        } => {
+            parts.proc(condition);
+            parts.proc(if_true);
+            if let Some(if_false) = if_false {
+                parts.proc(if_false);
+            }
+        }
+        Proc::Send {
+            channel, inputs, ..
+        } => {
+            parts.name(channel);
+            parts.procs(inputs);
+        }
+        Proc::SendSync {
+            channel,
+            inputs,
+            cont,
+        } => {
+            parts.name(channel);
+            parts.procs(inputs);
+            if let SyncSendCont::NonEmpty(cont) = cont {
+                parts.proc(cont);
+            }
+        }
+        Proc::ForComprehension { receipts, proc } => {
+            for receipt in receipts {
+                for bind in &receipt.binds {
+                    match bind {
+                        Bind::Linear { lhs, rhs } => {
+                            parts.names(lhs);
+                            parts.source(rhs);
+                        }
+                        Bind::Repeated { lhs, rhs } | Bind::Peek { lhs, rhs } => {
+                            parts.names(lhs);
+                            parts.name(rhs);
+                        }
+                        Bind::Signed { lhs, rhs, sig } => {
+                            parts.names(lhs);
+                            parts.source(rhs);
+                            parts.signature(sig);
+                        }
+                    }
+                }
+                if let Some(guard) = &receipt.guard {
+                    parts.proc(guard);
+                }
+            }
+            parts.proc(proc);
+        }
+        Proc::Match { expression, cases } => {
+            parts.proc(expression);
+            for case in cases {
+                parts.proc(&case.pattern);
+                if let Some(guard) = &case.guard {
+                    parts.proc(guard);
+                }
+                parts.proc(&case.proc);
+            }
+        }
+        Proc::Select { branches } => {
+            for branch in branches {
+                for pattern in &branch.patterns {
+                    parts.names(&pattern.lhs);
+                    parts.source(&pattern.rhs);
+                }
+                if let Some(guard) = &branch.guard {
+                    parts.proc(guard);
+                }
+                parts.proc(&branch.proc);
+            }
+        }
+        Proc::Bundle { proc, .. } => parts.proc(proc),
+        Proc::Let { bindings, body, .. } => {
+            for binding in bindings {
+                parts.names(&binding.lhs);
+                parts.procs(&binding.rhs);
+            }
+            parts.proc(body);
+        }
+        Proc::New { decls, proc } => {
+            decls.iter().for_each(|decl| parts.id(&decl.id));
+            parts.proc(proc);
+        }
+        Proc::Contract {
+            name,
+            formals,
+            body,
+        } => {
+            parts.name(name);
+            parts.names(formals);
+            parts.proc(body);
+        }
+        Proc::Eval { name } => parts.name(name),
+        Proc::Method { receiver, args, .. } => {
+            parts.proc(receiver);
+            parts.procs(args);
+        }
+        Proc::UnaryExp { arg, .. } => parts.proc(arg),
+        Proc::BinaryExp { left, right, .. } => {
+            parts.proc(left);
+            parts.proc(right);
+        }
+        Proc::SignedTerm { proc, sig, .. } => {
+            parts.proc(proc);
+            parts.signature(sig);
+        }
+        Proc::TokenStack { stack } => stack.layers.iter().for_each(|sig| parts.signature(sig)),
+        Proc::FixedPointPattern { scale } => {
+            if let Some(scale) = scale {
+                parts.proc(scale);
+            }
+        }
+        Proc::Lambda { params, body } => {
+            for (id, ty) in params {
+                parts.id(id);
+                if let Some(ty) = ty {
+                    parts.proc(ty);
+                }
+            }
+            parts.proc(body);
+        }
+        Proc::App { fun, args } => {
+            parts.proc(fun);
+            parts.procs(args);
+        }
+        Proc::Pi { params, codomain } => {
+            for (id, ty) in params {
+                parts.id(id);
+                parts.proc(ty);
+            }
+            parts.proc(codomain);
+        }
+        Proc::Foreach {
+            binds,
+            where_cond,
+            yield_name,
+            proc,
+        } => {
+            for (id, source) in binds {
+                parts.id(id);
+                parts.proc(source);
+            }
+            if let Some(cond) = where_cond {
+                parts.proc(cond);
+            }
+            parts.id(yield_name);
+            parts.proc(proc);
+        }
+    }
+}

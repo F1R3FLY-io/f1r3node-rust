@@ -588,7 +588,10 @@ mod tests {
         use crate::rust::interpreter::errors::InterpreterError;
 
         // a send argument, a receive pattern, a where clause, and a few
-        // other positions: each is refused with the term named
+        // other positions: each is refused with the term named. Since T-3a
+        // the sort check runs first and rejects most of these programs (a
+        // term on an untyped channel), so this test of the normalizer's own
+        // refusal goes to the normalizer directly.
         for (source, selector, ty) in [
             ("new s in { s!(lambda:Term`lam x. x`) }", "lambda", "Term"),
             (
@@ -609,7 +612,7 @@ mod tests {
                 "Term",
             ),
         ] {
-            match Compiler::source_to_adt(source) {
+            match Compiler::source_to_adt_without_sort_check(source) {
                 Err(InterpreterError::ForeignTermNotYetChecked {
                     selector: got_selector,
                     ty: got_ty,
@@ -621,7 +624,8 @@ mod tests {
             }
         }
 
-        let refusal = Compiler::source_to_adt("new s in { s!(lambda:Term`x`) }").unwrap_err();
+        let refusal = Compiler::source_to_adt_without_sort_check("new s in { s!(lambda:Term`x`) }")
+            .unwrap_err();
         assert!(
             refusal
                 .to_string()

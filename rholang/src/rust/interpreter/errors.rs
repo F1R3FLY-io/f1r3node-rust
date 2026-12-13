@@ -110,6 +110,18 @@ pub enum InterpreterError {
         source_span: rholang_parser::SourceSpan,
     },
 
+    /// The sort check: a typed channel carries terms of its theory only and
+    /// every other channel carries rho terms only. `rule` is the number of
+    /// the rule violated (1 to 5); `channel` is `(none)` when no channel is
+    /// involved.
+    SortError {
+        rule: u8,
+        channel: String,
+        theory: String,
+        problem: String,
+        source_span: rholang_parser::SourceSpan,
+    },
+
     UnexpectedNameContext {
         var_name: String,
         proc_var_source_span: rholang_parser::SourceSpan,
@@ -375,6 +387,20 @@ impl fmt::Display for InterpreterError {
                     f,
                     "Channel {} is declared at theory {} (at {}): typed channels are not yet checked.",
                     channel, theory, source_span
+                )
+            }
+
+            InterpreterError::SortError {
+                rule,
+                channel,
+                theory,
+                problem,
+                source_span,
+            } => {
+                write!(
+                    f,
+                    "Sort error (rule {}): {} (channel {}, theory {}, at {}).",
+                    rule, problem, channel, theory, source_span
                 )
             }
 
