@@ -577,6 +577,8 @@ CI does not run on a `labeled` event. A run for a label replaces the checks of t
 
 The **CI Heavy Label** workflow reruns the newest CI run of the head when the `ci-heavy` label is added, and when a waiver takes effect. It does not rerun a run whose heavy pipeline already runs or passed, so the label that Mergify adds at open does not restart CI. The rerun keeps the `pull_request` event, and Resolve Target reads the current labels to start or skip the heavy pipeline. Other labels, for example `queued` and `dequeued`, do not start CI. An edit of the pull request still starts CI, because a base change arrives as an edit.
 
+The workflow uses the head commit of the label event. If the pull request head moved after that event, the workflow cancels nothing and reruns nothing. A rerun of the old run would cancel the run of the new head, because the two runs are in one concurrency group (pull request #1358, 2026-12-12). The run of the new head starts after the label event, so it reads the current labels. The workflow reads the head again after it waits for a cancelled run, because the head can move during the wait.
+
 | Queue | Pull requests | Queue and merge conditions |
 |---|---|---|
 | `dev` | Any pull request of this repository into `dev`, also the `master` back-merge | An approval or a `ci-maintainers` author, requested reviews, no requested changes, the `devProtect` checks, Promotion Source, and `ci-heavy` with the gates, or a maintainer waiver |
