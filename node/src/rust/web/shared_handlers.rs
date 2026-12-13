@@ -645,6 +645,7 @@ fn classify_interpreter_error(ie: &InterpreterError) -> (StatusCode, &'static st
         | UnboundVariableRefSpan { .. }
         | UnboundVariableRefPos { .. }
         | ReceiveOnSameChannelsError { .. }
+        | TypedChannelNotYetChecked { .. }
         | PatternReceiveError(_)
         | UnexpectedBundleContent(_) => (S::BAD_REQUEST, "rholang_bad_term", ie.to_string()),
 

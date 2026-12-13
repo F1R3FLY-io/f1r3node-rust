@@ -91,6 +91,7 @@ pub fn normalize_p_send_sync<'ast>(
             name: identifier_str,
             pos: span.start,
         },
+        theory: None,
         uri: None,
     };
 
