@@ -1,13 +1,58 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use casper::rust::engine::engine_cell::EngineCell;
+use casper::rust::v6::resource_policy::PROTOCOL_V7;
+use casper::rust::v6::V6Engine;
 use crypto::rust::public_key::PublicKey;
 use models::casper::{BlockEventInfo, ReportPhase, TransferInfo};
 use models::rhoapi::Par;
+use models::rust::block_hash::BlockHash;
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
 use super::transaction::{helpers, Transaction};
 
 mod canary;
+
+pub struct TransferSummaries {
+    engine: Option<Arc<V6Engine>>,
+    genesis: Option<BlockHash>,
+}
+
+impl TransferSummaries {
+    pub async fn load(engine_cell: &EngineCell) -> Self {
+        match engine_cell.get().await.with_casper() {
+            Some(casper) => Self {
+                engine: casper.v6_engine(),
+                genesis: casper.genesis_block_hash().ok().flatten(),
+            },
+            None => Self {
+                engine: None,
+                genesis: None,
+            },
+        }
+    }
+
+    pub fn by_deploy(
+        &self,
+        report: &BlockEventInfo,
+        transfer_unforgeable: &Par,
+    ) -> Option<HashMap<String, Vec<TransferInfo>>> {
+        let Some(info) = report
+            .block_info
+            .as_ref()
+            .filter(|info| info.version == PROTOCOL_V7)
+        else {
+            return Some(extract_transfers_from_report(report, transfer_unforgeable));
+        };
+        let hash = BlockHash::from(hex::decode(&info.block_hash).ok()?);
+        if self.genesis.as_ref() == Some(&hash) {
+            return Some(extract_transfers_from_report(report, transfer_unforgeable));
+        }
+        let record = self.engine.as_ref()?.record(&hash)?;
+        Some(canary::extract(report, record.settlement()))
+    }
+}
 
 /// Extract user transfers from a report, keyed by deploy signature.
 ///
@@ -96,13 +141,6 @@ pub fn extract_transfers_from_report(
     report: &BlockEventInfo,
     transfer_unforgeable: &Par,
 ) -> HashMap<String, Vec<TransferInfo>> {
-    if report
-        .block_info
-        .as_ref()
-        .is_some_and(|info| info.version == casper::rust::v6::resource_policy::PROTOCOL_V7)
-    {
-        return canary::extract(report);
-    }
     let mut transfers_by_deploy: HashMap<String, Vec<TransferInfo>> = HashMap::new();
 
     for deploy in &report.deploys {
@@ -522,6 +560,56 @@ mod tests {
             system_deploys: vec![],
             post_state_hash: vec![].into(),
         }
+    }
+
+    #[test]
+    fn transfer_summaries_decode_protocol_1_and_genesis_reports_and_need_the_record_for_protocol_7()
+    {
+        let transfer_unforgeable = make_transfer_unforgeable();
+        let (deployer_hex, deployer_addr) = make_deployer();
+        let report = make_block_event(DeployInfoWithEventData {
+            deploy_info: Some(make_deploy_info_with_charge(
+                "deploy_abc",
+                &deployer_hex,
+                100,
+                1,
+            ))
+            .into(),
+            report: vec![make_transfer_report_phase(
+                &transfer_unforgeable,
+                &deployer_addr,
+                "receiver_addr",
+                1000,
+                ReportPhase::User,
+            )],
+        });
+        let genesis = BlockHash::from(vec![7; 32]);
+        let summaries = TransferSummaries {
+            engine: None,
+            genesis: Some(genesis.clone()),
+        };
+        let at = |version: i64, hash: &[u8]| {
+            let mut report = report.clone();
+            let info = report
+                .block_info
+                .as_mut()
+                .expect("the report names its block");
+            info.version = version;
+            info.block_hash = hex::encode(hash);
+            report
+        };
+        for decoded in [at(1, &[8; 32]), at(PROTOCOL_V7, &genesis)] {
+            let expected = extract_transfers_from_report(&decoded, &transfer_unforgeable);
+            assert_eq!(expected["deploy_abc"].len(), 1);
+            assert_eq!(
+                summaries.by_deploy(&decoded, &transfer_unforgeable),
+                Some(expected)
+            );
+        }
+        assert_eq!(
+            summaries.by_deploy(&at(PROTOCOL_V7, &[8; 32]), &transfer_unforgeable),
+            None
+        );
     }
 
     // 1. [precharge, user], amounts consistent → one user transfer, precharge

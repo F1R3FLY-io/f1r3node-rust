@@ -319,19 +319,16 @@ impl DeployGrpcServiceV1Impl {
             .await
         {
             Ok(report) => {
-                let canonical = report.block_info.as_ref().is_some_and(|info| {
-                    info.version == casper::rust::v6::resource_policy::PROTOCOL_V7
-                });
-                let transfers_by_deploy =
-                    crate::rust::web::block_info_enricher::extract_transfers_from_report(
-                        &report,
-                        &self.transfer_unforgeable,
-                    );
+                let Some(transfers_by_deploy) =
+                    crate::rust::web::block_info_enricher::TransferSummaries::load(
+                        &self.engine_cell,
+                    )
+                    .await
+                    .by_deploy(&report, &self.transfer_unforgeable)
+                else {
+                    return;
+                };
                 for deploy in &mut block_info.deploys {
-                    if canonical && !transfers_by_deploy.contains_key(&deploy.sig) {
-                        deploy.transfers_available = false;
-                        continue;
-                    }
                     deploy.transfers_available = true;
                     if let Some(transfers) = transfers_by_deploy.get(&deploy.sig) {
                         deploy.transfers = transfers.clone();

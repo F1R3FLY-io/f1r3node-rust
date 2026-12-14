@@ -144,6 +144,17 @@ pub enum BlockReportError {
     SemaphoreError(String),
 }
 
+impl BlockReportError {
+    pub fn is_retryable(&self) -> bool {
+        matches!(
+            self,
+            BlockReportError::StoreError(_)
+                | BlockReportError::CasperNotInitialized
+                | BlockReportError::ExecutionUnavailable(_)
+        )
+    }
+}
+
 pub type ApiErr<T> = Result<T, BlockReportError>;
 
 /// BlockReportAPI provides functionality to replay blocks and generate event reports
@@ -535,12 +546,7 @@ impl BlockReportAPI {
                     }
                     Err(error) => {
                         tracing::debug!(block_hash = %hex::encode(&hash), %error, "Could not recover block report");
-                        if matches!(
-                            error,
-                            BlockReportError::StoreError(_)
-                                | BlockReportError::CasperNotInitialized
-                                | BlockReportError::ExecutionUnavailable(_)
-                        ) {
+                        if error.is_retryable() {
                             retry_error = Some(error);
                         }
                     }

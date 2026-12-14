@@ -576,6 +576,31 @@ async fn report_recovery_fills_missing_cache_entries_across_pages() {
     assert_eq!(replays.load(Ordering::SeqCst), 32);
 }
 
+#[test]
+fn report_recovery_retries_store_casper_and_execution_errors_only() {
+    let hash = Bytes::from(vec![1; 32]);
+    let errors = [
+        (BlockReportError::StoreError("store".into()), true),
+        (BlockReportError::CasperNotInitialized, true),
+        (BlockReportError::ExecutionUnavailable(hash.clone()), true),
+        (BlockReportError::ReadOnlyRequired, false),
+        (BlockReportError::BlockNotFound(hash.clone()), false),
+        (BlockReportError::StateUnavailable(hash.clone()), false),
+        (
+            BlockReportError::ExcessivePhloLimit {
+                block: hash.clone(),
+                cap: 1,
+            },
+            false,
+        ),
+        (BlockReportError::Busy, false),
+        (BlockReportError::ReplayFailed("replay".into()), false),
+    ];
+    for (error, retryable) in errors {
+        assert_eq!(error.is_retryable(), retryable, "{error}");
+    }
+}
+
 #[tokio::test]
 async fn report_recovery_retries_protocol_7_blocks_awaiting_canonical_execution() {
     use block_storage::rust::dag::block_dag_key_value_storage::{
