@@ -239,7 +239,7 @@ pub struct FinalizedFloorSerde {
 
 /// A slash and its evidence: either two blocks one sender signed at one
 /// sequence number, ordered by block hash, with the proofs of the previous
-/// block each names and the statements it carries; or a block whose recovery
+/// block each names and of the statements slash evidence reads; or a block whose recovery
 /// commitment its signer's own blocks prove false, with that proof. Proofs
 /// are their protobuf encodings.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -677,6 +677,7 @@ mod tests {
             justifications_tree: vec![seed; 32].into(),
             previous: None,
             statements: Vec::new(),
+            withheld_roots: vec![vec![seed + 1; 32].into()],
         }
     }
 

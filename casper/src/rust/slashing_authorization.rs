@@ -1,8 +1,8 @@
 //! Authorization of `Slash` system deploys.
 //!
 //! A slash carries its own evidence: two blocks one sender signed at one
-//! sequence number, each with the previous block it names and the statements
-//! it carries. The proposer and every receiver apply the same rule to
+//! sequence number, each with the previous block it names and its recovery
+//! statements. The proposer and every receiver apply the same rule to
 //! it, and the rule reads only the evidence and the stake a slash can take
 //! at the block's floor, its bonds and any stake in quarantine, so honest
 //! nodes reach the same verdict whatever order they saw the equivocation in

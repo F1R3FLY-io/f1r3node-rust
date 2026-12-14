@@ -174,7 +174,7 @@ Finally: `create_checkpoint()` produces the post-state hash.
 - State: the finalized floor and frontier the block's parents and justifications derive (`F1r3flyState.floor`); validation recomputes and compares it
 - Justifications: One per bonded validator, in strictly ascending validator order
 - Bonds cache: Current validator set with stakes
-- Hash the block with the Merkle block hash, scheme version 4 (`proto_util::hash_block`). The top hash combines a header leaf and a Merkle root of the processed and system deploys. The header leaf includes Merkle roots of the bonds, the justifications (in block order, which signing sorts by validator, with their count), the rejected deploys, the applied-from-scope signatures and the statements, and the committed floor. Each variable-length field of the header leaf is preceded by its length, so bytes cannot move between adjacent fields. The hash covers every field except `blockHash` and `sig`.
+- Hash the block with the Merkle block hash, scheme version 4 (`proto_util::hash_block`). The top hash combines a header leaf and a Merkle root of the processed and system deploys. The header leaf includes Merkle roots of the bonds, the justifications (in block order, which signing sorts by validator, with their count), the rejected deploys, the applied-from-scope signatures and the statements (a root per statement kind, combined in kind order), and the committed floor. Each variable-length field of the header leaf is preceded by its length, so bytes cannot move between adjacent fields. The hash covers every field except `blockHash` and `sig`.
 - Sign the block hash with validator's Secp256k1 key, and record the block in the signing record before the node stores or serves it
 
 **Timestamp hardening**: If current time < max parent timestamp (clock skew), the timestamp is clamped to the parent's timestamp. This prevents `InvalidTimestamp` validation errors.
@@ -611,8 +611,8 @@ refused), `recovery.commitments.made`, `recovery.completed`,
 1. The stored invalid block's metadata records its sibling (`BlockMetadata::equivocates`). A node that refuses a block whose new recovery commitment the committer's own blocks show false keeps that proof (`recovery::lie_evidence`).
 2. A bonded proposer issues one `SlashDeploy` per offender whose pair or false commitment it holds and that still holds stake at the block's floor (`slashing_authorization::authorized_slash_candidates`, called from `prepare_slashing_deploys`). Stake in withdrawal quarantine counts. The proposer issues only evidence that its own receivers authorize.
 3. The evidence is self-contained: any node can check it without its own DAG. It is one of:
-   - An equivocation: the commitments of the two blocks where the sender's chains part, ordered by block hash, each with the previous block it names and the statements it carries.
-   - A false recovery commitment: the committing block and its previous block with their statements, the previous block's entry or the parent path from the committing block's floor that shows a later block of the target, and the target's chains down to where they meet.
+   - An equivocation: the commitments of the two blocks where the sender's chains part, ordered by block hash, each with the previous block it names and its recovery statements.
+   - A false recovery commitment: the committing block and its previous block with their recovery statements, the previous block's entry or the parent path from the committing block's floor that shows a later block of the target, and the target's chains down to where they meet.
 4. A receiver accepts the block's slashes only if each slash meets all of these conditions (`validate_received_slash_deploys`):
    - The block's sender issued it.
    - Its evidence proves the offence on this shard and chain (`equivocator_proven_by`, `liar_proven_by`).

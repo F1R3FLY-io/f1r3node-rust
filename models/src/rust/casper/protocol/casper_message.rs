@@ -1196,7 +1196,41 @@ pub enum Statement {
     },
 }
 
+/// The kinds of statement, in the order a block's statements root commits
+/// the root of each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatementKind {
+    CommitteeHandoff,
+    RecoveryCommitment,
+    Recovery,
+}
+
+impl StatementKind {
+    pub const ALL: [StatementKind; 3] = [
+        StatementKind::CommitteeHandoff,
+        StatementKind::RecoveryCommitment,
+        StatementKind::Recovery,
+    ];
+
+    /// Whether slash evidence reads statements of this kind, so that an
+    /// evidence link carries them rather than only their root.
+    pub fn read_by_evidence(self) -> bool {
+        match self {
+            StatementKind::RecoveryCommitment | StatementKind::Recovery => true,
+            StatementKind::CommitteeHandoff => false,
+        }
+    }
+}
+
 impl Statement {
+    pub fn kind(&self) -> StatementKind {
+        match self {
+            Statement::CommitteeHandoff { .. } => StatementKind::CommitteeHandoff,
+            Statement::RecoveryCommitment { .. } => StatementKind::RecoveryCommitment,
+            Statement::Recovery { .. } => StatementKind::Recovery,
+        }
+    }
+
     pub fn from_proto(proto: StatementProto) -> Result<Self, String> {
         match proto.statement {
             Some(statement_proto::Statement::CommitteeHandoff(handoff)) => {
@@ -1512,7 +1546,7 @@ impl ProcessedDeploy {
 }
 
 /// Two blocks one sender signed at one sequence number, each with the
-/// previous block it names and the statements it carries: proof of an
+/// previous block it names and its recovery statements: proof of an
 /// equivocation that needs nothing else to check.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EquivocationEvidence {
@@ -1539,8 +1573,8 @@ impl SlashEvidence {
     }
 }
 
-/// A block with its link: the entry naming its sender's previous block and the
-/// statements it carries.
+/// A block with its link: the entry naming its sender's previous block and its
+/// recovery statements.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkedBlock {
     pub block: BlockCommitment,
@@ -1631,13 +1665,15 @@ impl LyingCommitmentEvidence {
 
 /// The entry of a block's justifications that names its sender's previous
 /// block, proven under the `justification_count` entries of
-/// `justifications_tree`, and every statement the block carries.
+/// `justifications_tree`; every statement the block carries of the kinds
+/// slash evidence reads; and the root of each other kind, in kind order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvidenceLink {
     pub justification_count: u32,
     pub justifications_tree: [u8; 32],
     pub previous: JustificationEntry,
     pub statements: Vec<Statement>,
+    pub withheld_roots: Vec<[u8; 32]>,
 }
 
 impl EvidenceLink {
@@ -1655,6 +1691,7 @@ impl EvidenceLink {
                 .into_iter()
                 .map(Statement::from_proto)
                 .collect::<Result<Vec<_>, String>>()?,
+            withheld_roots: roots_from_proto("withheldRoots", &proto.withheld_roots)?,
         })
     }
 
@@ -1664,6 +1701,44 @@ impl EvidenceLink {
             justifications_tree: self.justifications_tree.to_vec().into(),
             previous: Some(self.previous.to_proto()),
             statements: self.statements.iter().map(Statement::to_proto).collect(),
+            withheld_roots: roots_to_proto(&self.withheld_roots),
+        }
+    }
+}
+
+fn roots_from_proto(name: &str, roots: &[ByteString]) -> Result<Vec<[u8; 32]>, String> {
+    roots
+        .iter()
+        .map(|root| commitment_root(name, root))
+        .collect()
+}
+
+fn roots_to_proto(roots: &[[u8; 32]]) -> Vec<ByteString> {
+    roots.iter().map(|root| root.to_vec().into()).collect()
+}
+
+/// The proof that a block's statements root commits one statement: its place
+/// among the statements of its kind, and the root of every kind, in kind
+/// order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatementProof {
+    pub within: crypto::rust::hash::merkle::MerkleProof,
+    pub kind_roots: Vec<[u8; 32]>,
+}
+
+impl StatementProof {
+    fn from_proto(proto: &StatementProofProto) -> Result<Self, String> {
+        Ok(Self {
+            within: merkle_proof_from_proto(proto.index, &proto.path)?,
+            kind_roots: roots_from_proto("kindRoots", &proto.kind_roots)?,
+        })
+    }
+
+    fn to_proto(&self) -> StatementProofProto {
+        StatementProofProto {
+            index: self.within.index,
+            path: merkle_path_to_proto(&self.within),
+            kind_roots: roots_to_proto(&self.kind_roots),
         }
     }
 }
@@ -1677,7 +1752,7 @@ pub struct HandoffRecord {
     pub committee: Vec<Bond>,
     pub commitments: Vec<BlockCommitment>,
     pub unheard: Vec<Unheard>,
-    pub handoff_proofs: Vec<crypto::rust::hash::merkle::MerkleProof>,
+    pub handoff_proofs: Vec<StatementProof>,
 }
 
 fn merkle_proof_from_proto(
@@ -1731,7 +1806,7 @@ impl HandoffRecord {
             handoff_proofs: proto
                 .handoff_proofs
                 .iter()
-                .map(|proof| merkle_proof_from_proto(proof.index, &proof.path))
+                .map(StatementProof::from_proto)
                 .collect::<Result<Vec<_>, String>>()?,
         })
     }
@@ -1749,10 +1824,7 @@ impl HandoffRecord {
             handoff_proofs: self
                 .handoff_proofs
                 .iter()
-                .map(|proof| StatementProofProto {
-                    index: proof.index,
-                    path: merkle_path_to_proto(proof),
-                })
+                .map(StatementProof::to_proto)
                 .collect(),
         }
     }
@@ -2961,6 +3033,7 @@ mod tests {
                 recovered_to: Bytes::from(vec![seed + 2; 32]),
                 unheard: Vec::new(),
             }],
+            withheld_roots: vec![[seed + 3; 32]],
         }
     }
 
@@ -3075,9 +3148,12 @@ mod tests {
                     above: None,
                 }],
             }],
-            handoff_proofs: vec![crypto::rust::hash::merkle::MerkleProof {
-                index: 2,
-                siblings: vec![([6; 32], true)],
+            handoff_proofs: vec![StatementProof {
+                within: crypto::rust::hash::merkle::MerkleProof {
+                    index: 2,
+                    siblings: vec![([6; 32], true)],
+                },
+                kind_roots: vec![[7; 32], [8; 32], [9; 32]],
             }],
         };
         for close in [

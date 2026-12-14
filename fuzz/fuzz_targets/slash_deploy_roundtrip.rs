@@ -92,6 +92,7 @@ struct LinkInput {
     index: u32,
     siblings: Vec<([u8; 32], bool)>,
     recovery: Option<(Vec<u8>, Vec<u8>)>,
+    withheld_roots: Vec<[u8; 32]>,
 }
 
 impl LinkInput {
@@ -118,6 +119,7 @@ impl LinkInput {
                     unheard: Vec::new(),
                 })
                 .collect(),
+            withheld_roots: self.withheld_roots,
         }
     }
 }

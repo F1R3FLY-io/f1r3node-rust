@@ -15,8 +15,8 @@ use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
     BlockCommitment, BlockMessage, Body, Bond, DeployData, EquivocationEvidence, EvidenceLink,
     HandoffRecord, Header, Justification, JustificationEntry, ProcessedDeploy,
-    ProcessedSystemDeploy, RejectedDeploy, SlashEvidence, Statement, SystemDeployData,
-    UnheardProof,
+    ProcessedSystemDeploy, RejectedDeploy, SlashEvidence, Statement, StatementKind, StatementProof,
+    SystemDeployData, UnheardProof,
 };
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
@@ -639,6 +639,7 @@ const LEAF_BOND: u8 = 0x15;
 const LEAF_JUSTIFICATION: u8 = 0x16;
 const LEAF_STATEMENT: u8 = 0x17;
 const LEAF_JUSTIFICATION_COUNT: u8 = 0x18;
+const LEAF_STATEMENT_KINDS: u8 = 0x19;
 
 const MERKLE_PARAMS: crypto::rust::hash::merkle::MerkleParams =
     crypto::rust::hash::merkle::MerkleParams::new(INTERIOR_DOMAIN);
@@ -891,8 +892,8 @@ pub(crate) fn proves_unheard(
 }
 
 /// The proof, from `block`'s justifications and body, of the previous block
-/// its sender names and of the statements it carries; `None` for a block that
-/// does not name its sender.
+/// its sender names and of the statements of the kinds slash evidence reads;
+/// `None` for a block that does not name its sender.
 pub fn evidence_link(block: &BlockMessage) -> Option<EvidenceLink> {
     let previous = justification_entry(block, &block.sender)?;
     let leaves: Vec<[u8; 32]> = block
@@ -900,18 +901,28 @@ pub fn evidence_link(block: &BlockMessage) -> Option<EvidenceLink> {
         .iter()
         .map(justification_leaf)
         .collect();
+    let statements = &block.body.statements;
     Some(EvidenceLink {
         justification_count: justification_count(&block.justifications),
         justifications_tree: crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves),
         previous,
-        statements: block.body.statements.clone(),
+        statements: statements
+            .iter()
+            .filter(|statement| statement.kind().read_by_evidence())
+            .cloned()
+            .collect(),
+        withheld_roots: StatementKind::ALL
+            .into_iter()
+            .filter(|kind| !kind.read_by_evidence())
+            .map(|kind| kind_root(statements, kind))
+            .collect(),
     })
 }
 
 /// The previous block `link` shows the block `commitment` commits names for
 /// its sender, when the link holds for that commitment: the entry is the
-/// sender's and in its justifications root, and the statements are the ones
-/// its statements root commits.
+/// sender's and in its justifications root, and the statements it carries,
+/// with the roots it withholds, rebuild the commitment's statements root.
 pub fn linked_previous<'a>(
     link: &'a EvidenceLink,
     commitment: &BlockCommitment,
@@ -927,8 +938,34 @@ pub fn linked_previous<'a>(
             &entry.proof,
             link.justification_count,
         )
-        && statements_root(&link.statements) == commitment.statements_root;
+        && linked_statements_root(link) == Some(commitment.statements_root);
     holds.then_some(&entry.justification.latest_block_hash)
+}
+
+/// The statements root `link` rebuilds: the root of each kind it carries from
+/// its statements, and of each other kind from its withheld roots, in kind
+/// order. `None` when it carries a statement of a withheld kind or withholds
+/// a root for other than every such kind.
+fn linked_statements_root(link: &EvidenceLink) -> Option<[u8; 32]> {
+    if link
+        .statements
+        .iter()
+        .any(|statement| !statement.kind().read_by_evidence())
+    {
+        return None;
+    }
+    let mut withheld = link.withheld_roots.iter();
+    let kind_roots: Vec<[u8; 32]> = StatementKind::ALL
+        .into_iter()
+        .map(|kind| match kind.read_by_evidence() {
+            true => Some(kind_root(&link.statements, kind)),
+            false => withheld.next().copied(),
+        })
+        .collect::<Option<_>>()?;
+    withheld
+        .next()
+        .is_none()
+        .then(|| combined_root(&kind_roots))
 }
 
 /// The block `entry` names, when `entry` is among the justifications of the
@@ -1010,39 +1047,75 @@ fn statement_leaf(statement: &Statement) -> [u8; 32] {
     )
 }
 
-/// Merkle root over the statements, in body order.
-pub(crate) fn statements_root(statements: &[Statement]) -> [u8; 32] {
-    let leaves: Vec<[u8; 32]> = statements.iter().map(statement_leaf).collect();
-    crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
+fn leaves_of_kind(statements: &[Statement], kind: StatementKind) -> Vec<[u8; 32]> {
+    statements
+        .iter()
+        .filter(|statement| statement.kind() == kind)
+        .map(statement_leaf)
+        .collect()
 }
 
-/// The proof that `statement` is among `statements` under their root; `None`
-/// when it is not among them.
-pub fn statement_proof(
-    statements: &[Statement],
-    statement: &Statement,
-) -> Option<crypto::rust::hash::merkle::MerkleProof> {
-    let index = statements.iter().position(|carried| carried == statement)?;
-    let leaves: Vec<[u8; 32]> = statements.iter().map(statement_leaf).collect();
-    crypto::rust::hash::merkle::build_proof(
-        &MERKLE_PARAMS,
-        &leaves,
-        u32::try_from(index).expect("a block carries fewer than 2^32 statements"),
-    )
+/// Merkle root over the statements of `kind`, in body order.
+fn kind_root(statements: &[Statement], kind: StatementKind) -> [u8; 32] {
+    crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves_of_kind(statements, kind))
+}
+
+/// The statements root over the root of every kind, in kind order.
+fn combined_root(kind_roots: &[[u8; 32]]) -> [u8; 32] {
+    crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_STATEMENT_KINDS, &kind_roots.concat())
+}
+
+/// The root of each kind of statement, so evidence can carry the kinds it
+/// reads and only the root of the rest.
+pub(crate) fn statements_root(statements: &[Statement]) -> [u8; 32] {
+    let kind_roots: Vec<[u8; 32]> = StatementKind::ALL
+        .into_iter()
+        .map(|kind| kind_root(statements, kind))
+        .collect();
+    combined_root(&kind_roots)
+}
+
+/// The proof that the statements root of `statements` commits `statement`;
+/// `None` when it is not among them.
+pub fn statement_proof(statements: &[Statement], statement: &Statement) -> Option<StatementProof> {
+    let leaves = leaves_of_kind(statements, statement.kind());
+    let index = leaves
+        .iter()
+        .position(|leaf| *leaf == statement_leaf(statement))?;
+    Some(StatementProof {
+        within: crypto::rust::hash::merkle::build_proof(
+            &MERKLE_PARAMS,
+            &leaves,
+            u32::try_from(index).expect("a block carries fewer than 2^32 statements"),
+        )?,
+        kind_roots: StatementKind::ALL
+            .into_iter()
+            .map(|kind| kind_root(statements, kind))
+            .collect(),
+    })
 }
 
 /// Whether `proof` shows `statement` among the statements `root` commits.
 pub(crate) fn proves_statement(
     root: &[u8; 32],
     statement: &Statement,
-    proof: &crypto::rust::hash::merkle::MerkleProof,
+    proof: &StatementProof,
 ) -> bool {
-    crypto::rust::hash::merkle::verify_proof(
-        &MERKLE_PARAMS,
-        root,
-        &statement_leaf(statement),
-        proof,
-    )
+    let Some(kind_root) = StatementKind::ALL
+        .iter()
+        .position(|kind| *kind == statement.kind())
+        .and_then(|position| proof.kind_roots.get(position))
+    else {
+        return false;
+    };
+    proof.kind_roots.len() == StatementKind::ALL.len()
+        && combined_root(&proof.kind_roots) == *root
+        && crypto::rust::hash::merkle::verify_proof(
+            &MERKLE_PARAMS,
+            kind_root,
+            &statement_leaf(statement),
+            &proof.within,
+        )
 }
 
 /// Build the header-side preimage.  Any change here is a hard fork —
@@ -2466,7 +2539,7 @@ mod merkle_block_hash_tests {
         // pre/post state hashes, sender = 33 zero bytes, timestamp =
         // 1_700_000_000_000, version = 1, shard_id = "test-shard",
         // sig_algorithm = "secp256k1".
-        const EXPECTED: &str = "5914bfcf3923b2063d31a7cdfc859caef43fab6626097f0b88dd4b7daab8d84f";
+        const EXPECTED: &str = "84737f0e0af0a2ff8b2edc7c4cf437900e881e058e652badc36ff46148882df9";
         assert_eq!(hex, EXPECTED, "block-hash recipe changed");
     }
 
@@ -2540,11 +2613,55 @@ mod merkle_block_hash_tests {
         );
     }
 
+    /// Slash evidence reads a linked block's recovery and its recovery
+    /// commitments, and nothing else of its statements: a link proves the
+    /// block's statements root while carrying only those, however many
+    /// statements of other kinds the block makes. A link that leaves one of
+    /// them out proves nothing.
+    #[test]
+    fn an_evidence_link_carries_only_the_statements_evidence_reads() {
+        let commitment = Statement::RecoveryCommitment {
+            target: Bytes::from(vec![8; 65]),
+            recovery_id: Bytes::from(vec![9; 32]),
+            latest_hash: Bytes::from(vec![10; 32]),
+            latest_seq: 3,
+            since_epoch: 1,
+        };
+        let recovery = Statement::Recovery {
+            recovery_id: Bytes::from(vec![11; 32]),
+            recovered_to: Bytes::new(),
+            unheard: vec![],
+        };
+        let handoff = Statement::CommitteeHandoff {
+            epoch: 2,
+            committee_root: Bytes::from(vec![12; 32]),
+        };
+        let mut block = linked_block(Bytes::from(vec![7; 65]));
+        block.body.statements = vec![handoff, commitment.clone(), recovery.clone()];
+        let committed = block_commitment(&block);
+
+        let link = evidence_link(&block).expect("a linked block");
+        assert_eq!(link.statements, vec![commitment, recovery]);
+        assert!(
+            linked_previous(&link, &committed).is_some(),
+            "the link proves the block's statements root"
+        );
+
+        let mut hidden = link.clone();
+        hidden
+            .statements
+            .retain(|statement| !matches!(statement, Statement::RecoveryCommitment { .. }));
+        assert!(
+            linked_previous(&hidden, &committed).is_none(),
+            "a link hiding a commitment proves nothing"
+        );
+    }
+
     /// Pins the hash of a block with every committed field set, so a field
     /// dropped from or reordered in the preimage changes it.
     #[test]
     fn hash_block_populated_golden_hex() {
-        const EXPECTED: &str = "51754d87673458bb9fa7b3d4711333e7b4311c69106c6923ec26e7df647ee761";
+        const EXPECTED: &str = "faced642956137cceaa958d41ac4118c4cd2cdad4319d843ed660e0c291c7aec";
         assert_eq!(
             hex::encode(hash_block(&populated_block())),
             EXPECTED,

@@ -431,8 +431,8 @@ message BlockCommitmentProto {
 }
 
 // A slash's evidence: either two blocks one sender signed at one sequence
-// number, ordered by block hash, each with the previous block it names and the
-// statements it carries; or, in `lie`, a recovery commitment its own signer's
+// number, ordered by block hash, each with the previous block it names and its
+// recovery statements; or, in `lie`, a recovery commitment its own signer's
 // blocks prove false.
 message SlashSystemDeployDataProto {
   reserved 1, 3;
@@ -467,13 +467,15 @@ message LinkedBlockProto {
 }
 
 // The entry of a block's justifications that names its sender's previous
-// block, proven under the justifications root, and every statement the block
-// carries, which its statements root commits.
+// block, proven under the justifications root; every statement the block
+// carries of the kinds slash evidence reads; and the root of each other kind,
+// in kind order. Together they rebuild the block's statements root.
 message EvidenceLinkProto {
   uint32 justificationCount        = 1;
   bytes justificationsTree         = 2;
   JustificationEntryProto previous = 3;
   repeated StatementProto statements = 4;
+  repeated bytes withheldRoots     = 5;
 }
 
 message CloseBlockSystemDeployDataProto{
@@ -490,14 +492,17 @@ message HandoffRecordProto {
   // Members of the committee before that no signer had heard from, left out
   // of the stake the record is weighed against.
   repeated UnheardProto unheard             = 4;
-  // Per commitment, in order: the path proving the handoff is among the
-  // statements its statements root commits.
+  // Per commitment, in order: the proof that its statements root commits the
+  // handoff.
   repeated StatementProofProto handoffProofs = 5;
 }
 
+// A statement's place among the statements of its kind, and the root of every
+// kind, in kind order.
 message StatementProofProto {
   uint32 index                       = 1;
   repeated MerkleStepProto path      = 2;
+  repeated bytes kindRoots           = 3;
 }
 
 // Evidence that an approved block after genesis is on the chain whose
