@@ -656,6 +656,26 @@ else
 	fi
 fi
 
+pages_publishers=(
+	.github/workflows/merge-recovery-soak.yml
+	.github/workflows/soak-checkpoint-publish.yml
+	.github/workflows/soak-dashboard-pages.yml
+)
+pages_upload_refs="$(grep -hoE 'uses:[[:space:]]*actions/upload-pages-artifact@[^[:space:]]+' "${pages_publishers[@]}" | sed -E 's/^uses:[[:space:]]*//' | sort -u)"
+pages_upload_missing=""
+for publisher in "${pages_publishers[@]}"; do
+	if [ "$(grep -cE 'uses:[[:space:]]*actions/upload-pages-artifact@' "$publisher")" -ne 1 ]; then
+		pages_upload_missing="$pages_upload_missing $publisher"
+	fi
+done
+if [ -n "$pages_upload_missing" ]; then
+	err "each Pages publisher must use actions/upload-pages-artifact exactly once:$pages_upload_missing"
+elif [ "$(printf '%s\n' "$pages_upload_refs" | wc -l | tr -d ' ')" -ne 1 ]; then
+	err "the Pages publishers must use one commit of actions/upload-pages-artifact, found: $(printf '%s' "$pages_upload_refs" | tr '\n' ' ')"
+else
+	ok "the Pages publishers use one commit of actions/upload-pages-artifact ($pages_upload_refs)"
+fi
+
 if [ "$fail" -ne 0 ]; then
 	printf '::error::%s\n' "workflow security invariants violated; see errors above"
 	exit 1
