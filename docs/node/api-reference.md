@@ -805,6 +805,8 @@ A slash in `systemDeploys` carries `issuerPublicKey` and its evidence, in one of
 
 Fields of the other form are absent.
 
+The close-block system deploy of a block that records a committee handoff carries `handoffRecord`: the new committee, and the commitments of the blocks in which a quorum of the committee before it handed it off, with their proofs (base64 protobuf `HandoffRecordProto`). A close-block system deploy of any other block carries no fields.
+
 | Status | Condition |
 |--------|-----------|
 | `200` | Trace report returned |

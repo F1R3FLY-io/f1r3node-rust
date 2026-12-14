@@ -25,7 +25,7 @@ impl AdminWebApiRoutes {
             (status = 409, description = "Propose refused: this key has a block its signing record does not hold (`not_ready`, reason `foreign_signer`)", body = NotReadyErrorResponse),
             (status = 500, description = "Node-side propose failure (`unknown_error`, `replay_failure`)", body = ApiErrorResponse),
             (status = 503, description = "Propose refused until the node catches up (`missing_block`, `floor_distance_hold`)", body = ApiErrorResponse),
-            (status = 503, description = "The node may not sign a block yet (`not_ready`, reason `history_incomplete`, `behind_network` or `own_block_pending`)", body = NotReadyErrorResponse),
+            (status = 503, description = "The node may not sign a block yet (`not_ready`, reason `history_incomplete`, `behind_network`, `own_block_pending` or `recovering`)", body = NotReadyErrorResponse),
         ),
         tag = "AdminAPI"
     )]

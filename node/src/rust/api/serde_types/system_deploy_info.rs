@@ -314,17 +314,34 @@ impl From<SlashSystemDeployDataSerde> for SlashSystemDeployDataProto {
     }
 }
 
+/// A block's closing system deploy. In the block that records a committee
+/// handoff it carries the record: the new committee, and the commitments of
+/// the blocks in which a quorum of the committee before handed it off, with
+/// their proofs. The record is its protobuf encoding.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CloseBlockSystemDeployDataSerde {}
+pub struct CloseBlockSystemDeployDataSerde {
+    #[serde(
+        rename = "handoffRecord",
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub handoff_record: Option<models::casper::HandoffRecordProto>,
+}
 
 impl From<CloseBlockSystemDeployDataProto> for CloseBlockSystemDeployDataSerde {
-    fn from(_data: CloseBlockSystemDeployDataProto) -> Self { Self {} }
+    fn from(data: CloseBlockSystemDeployDataProto) -> Self {
+        Self {
+            handoff_record: data.handoff_record,
+        }
+    }
 }
 
 impl From<CloseBlockSystemDeployDataSerde> for CloseBlockSystemDeployDataProto {
-    fn from(_data: CloseBlockSystemDeployDataSerde) -> Self {
+    fn from(data: CloseBlockSystemDeployDataSerde) -> Self {
         Self {
-            handoff_record: None,
+            handoff_record: data.handoff_record,
         }
     }
 }
@@ -346,7 +363,9 @@ impl From<SystemDeployDataProto> for SystemDeployDataSerde {
                     close,
                 ),
             ) => Self::CloseBlockSystemDeploy(close.into()),
-            None => Self::CloseBlockSystemDeploy(CloseBlockSystemDeployDataSerde {}),
+            None => Self::CloseBlockSystemDeploy(CloseBlockSystemDeployDataSerde {
+                handoff_record: None,
+            }),
         }
     }
 }
@@ -706,6 +725,38 @@ mod tests {
 
             assert_eq!(back, proto);
         }
+    }
+
+    #[test]
+    fn a_handoff_record_round_trips_through_json_and_is_absent_without_one() {
+        let recorded = CloseBlockSystemDeployDataProto {
+            handoff_record: Some(models::casper::HandoffRecordProto {
+                epoch: 3,
+                committee: vec![models::casper::BondProto {
+                    validator: vec![0x04; 65].into(),
+                    stake: vec![100].into(),
+                }],
+                commitments: vec![commitment(1), commitment(20)],
+                unheard: Vec::new(),
+                handoff_proofs: Vec::new(),
+            }),
+        };
+        let json = serde_json::to_string(&CloseBlockSystemDeployDataSerde::from(recorded.clone()))
+            .unwrap();
+        assert!(json.contains("\"handoffRecord\""));
+        let back: CloseBlockSystemDeployDataProto =
+            serde_json::from_str::<CloseBlockSystemDeployDataSerde>(&json)
+                .unwrap()
+                .into();
+        assert_eq!(back, recorded);
+
+        let plain = CloseBlockSystemDeployDataProto {
+            handoff_record: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&CloseBlockSystemDeployDataSerde::from(plain)).unwrap(),
+            "{}"
+        );
     }
 
     #[test]
