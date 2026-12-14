@@ -391,17 +391,24 @@ pub(crate) async fn run_cycle<E, F, Fut, A, AFut>(
     after(advanced).await;
 }
 
-/// The work after one cycle that reads the persisted LFB, on the blocking
-/// pool: the bond-cache refresh, the deploy-verdict settle and the pool
-/// release. They run every cycle, not only on an advance: each is idempotent,
-/// and an advance persisted by a cycle that then failed, timed out or crashed
-/// is otherwise not seen until the next advance. The carrier prune is
-/// retention only, so it waits for an advance.
+/// The work after one cycle that reads the persisted LFB: the bond-cache
+/// refresh first, then on the blocking pool the deploy-verdict settle and the
+/// pool release. They run every cycle, not only on an advance: each is
+/// idempotent, and an advance persisted by a cycle that then failed, timed out
+/// or crashed is otherwise not seen until the next advance. The carrier prune
+/// is retention only, so it waits for an advance.
 async fn settle_after_cycle(
     ctx: FinalizationContext,
     memo: Arc<parking_lot::Mutex<LineageMemo>>,
     advanced: bool,
 ) {
+    if let Err(e) = ctx.finalized_bond_cache.refresh(&ctx.block_dag_storage) {
+        tracing::error!(
+            target: "f1r3fly.casper",
+            error = %e,
+            "finalized bond cache refresh failed; the next cycle retries"
+        );
+    }
     let basis = resolve_verdict_basis(&ctx).await;
     if advanced {
         if let Ok(floor) = &basis {
@@ -477,13 +484,6 @@ fn settle_blocking(
         carrier_prune_cutoff, record_settle_timing, release_settled, settle, Settled,
     };
 
-    if let Err(e) = ctx.finalized_bond_cache.refresh(&ctx.block_dag_storage) {
-        tracing::error!(
-            target: "f1r3fly.casper",
-            error = %e,
-            "finalized bond cache refresh failed; the next cycle retries"
-        );
-    }
     let dag = ctx.block_dag_storage.get_representation()?;
     let settle_started = std::time::Instant::now();
     let settled = match basis {
@@ -750,6 +750,14 @@ async fn adopt(
         .await;
     emit(EventKind::EffectReturn, Some(persisted.is_ok()));
     persisted.map_err(CasperError::KvStoreError)?;
+    // Deploy admission reads the cache; the LFB is visible from here on.
+    if let Err(e) = ctx.finalized_bond_cache.refresh(&ctx.block_dag_storage) {
+        tracing::error!(
+            target: "f1r3fly.casper",
+            error = %e,
+            "finalized bond cache refresh failed; the next cycle retries"
+        );
+    }
     tracing::debug!(
         target: "f1r3fly.casper.finalizer.effect.timing",
         "record_directly_finalized_total_ms={}",
