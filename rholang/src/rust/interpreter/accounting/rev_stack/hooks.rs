@@ -386,28 +386,32 @@ mod tests {
         let payee = keys(1).remove(0);
         install_genesis_hooks(store.as_ref(), &HookAuthority::new(ks.clone(), 2).unwrap()).unwrap();
         assert_eq!(compute_balance(store.clone()).unwrap(), 0);
-        deposit_compute(store.clone(), 70).unwrap();
-        deposit_compute(store.clone(), 30).unwrap();
+        let rev = |n: u64| super::super::RevAmount::from(n);
+        deposit_compute(store.clone(), rev(70)).unwrap();
+        deposit_compute(store.clone(), rev(30)).unwrap();
         assert_eq!(compute_balance(store.clone()).unwrap(), 100);
 
         use super::super::process::process_owner;
         let seal = |owners: &[WalletOwner]| WalletOwner::compound(owners.to_vec()).unwrap();
         let one = seal(&ks[..1]);
-        assert!(spend_compute(store.clone(), &one, &payee, 10).is_err());
+        assert!(spend_compute(store.clone(), &one, &payee, rev(10)).is_err());
         let outsider = seal(&[ks[0].clone(), payee.clone()]);
-        assert!(spend_compute(store.clone(), &outsider, &payee, 10).is_err());
+        assert!(spend_compute(store.clone(), &outsider, &payee, rev(10)).is_err());
         let two = seal(&ks[1..]);
-        assert!(spend_compute(store.clone(), &two, &compute_wallet_owner(), 10).is_err());
-        assert!(spend_compute(store.clone(), &two, &payee, 101).is_err());
-        assert_eq!(spend_compute(store.clone(), &two, &payee, 40).unwrap(), 60);
+        assert!(spend_compute(store.clone(), &two, &compute_wallet_owner(), rev(10)).is_err());
+        assert!(spend_compute(store.clone(), &two, &payee, rev(101)).is_err());
+        assert_eq!(
+            spend_compute(store.clone(), &two, &payee, rev(40)).unwrap(),
+            60
+        );
         let installed = RhoNumber::create_par(7);
         let as_hook = process_owner(&installed);
-        assert!(spend_compute(store.clone(), &as_hook, &payee, 10).is_err());
+        assert!(spend_compute(store.clone(), &as_hook, &payee, rev(10)).is_err());
         replace_rev_hook(store.as_ref(), &two, RevHook::Contract(installed)).unwrap();
         let called = process_owner(&RhoNumber::create_par(8));
-        assert!(spend_compute(store.clone(), &called, &payee, 10).is_err());
+        assert!(spend_compute(store.clone(), &called, &payee, rev(10)).is_err());
         assert_eq!(
-            spend_compute(store.clone(), &as_hook, &payee, 60).unwrap(),
+            spend_compute(store.clone(), &as_hook, &payee, rev(60)).unwrap(),
             0
         );
         assert_eq!(RevStacks::new(store.clone()).balance(&payee).unwrap(), 100);

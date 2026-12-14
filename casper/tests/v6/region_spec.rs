@@ -18,7 +18,7 @@ use models::rust::block::state_hash::StateHash;
 use models::rust::casper::protocol::casper_message::{Cosignature, DeployData};
 use rholang::rust::interpreter::accounting::rev_stack::journal::Source;
 use rholang::rust::interpreter::accounting::rev_stack::{
-    wallet_channel_id, CellStore, RevStacks, TokenKind, WalletOwner,
+    wallet_channel_id, CellStore, RevAmount, RevStacks, TokenKind, WalletOwner,
 };
 use rholang::rust::interpreter::rho_type::RhoString;
 use rholang::rust::interpreter::system_processes::BlockData;
@@ -84,7 +84,11 @@ fn block_data(proposer: &Party) -> BlockData {
 }
 
 async fn balance(rm: &RuntimeManager, root: &StateHash, who: &Party) -> u64 {
-    read_wallet_balance(rm, root, &who.owner).await.unwrap()
+    read_wallet_balance(rm, root, &who.owner)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap()
 }
 
 fn wallet(who: &Party) -> Vec<u8> {
@@ -198,7 +202,12 @@ async fn a_stack_literal_moves_one_unit_per_cell_and_replays() {
     assert!(!played.processed[0].is_failed);
     assert_eq!(played.merged, vec![true]);
     assert!(played.settlement.is_balanced());
-    let moved: u64 = played.settlement.transfers.iter().map(|t| t.amount).sum();
+    let moved: u64 = played
+        .settlement
+        .transfers
+        .iter()
+        .map(|t| t.amount.to_u64().unwrap())
+        .sum();
     assert_eq!(moved, 2);
     assert_eq!(
         balance(&rm, &played.settled_root, &alice).await,
@@ -403,7 +412,7 @@ async fn seed(
         .await
         .unwrap();
     RevStacks::over_hot_store(runtime.reducer.space.hot_store().unwrap())
-        .deposit(owner, amount)
+        .deposit(owner, RevAmount::from(amount))
         .unwrap();
     runtime.create_checkpoint().await.root.to_bytes_prost()
 }
@@ -439,7 +448,11 @@ async fn a_funded_joint_wallet_pays_once_for_its_compound() {
     let settled = &played.settled_root;
     let each = joint_charge.comm_rev + joint_charge.compute_rev;
     assert_eq!(
-        read_wallet_balance(&rm, settled, &pair).await.unwrap(),
+        read_wallet_balance(&rm, settled, &pair)
+            .await
+            .unwrap()
+            .to_u64()
+            .unwrap(),
         50_000 - each
     );
     assert_eq!(
@@ -490,7 +503,11 @@ async fn a_joint_wallet_is_spent_only_by_all_its_signers() {
         .copied()
         .unwrap_or(0);
     assert_eq!(
-        read_wallet_balance(&rm, settled, &pair).await.unwrap(),
+        read_wallet_balance(&rm, settled, &pair)
+            .await
+            .unwrap()
+            .to_u64()
+            .unwrap(),
         50_000 - 700 - paid
     );
     assert_eq!(balance(&rm, settled, &bob).await, 700);
@@ -526,7 +543,11 @@ async fn a_joint_wallet_is_spent_only_by_all_its_signers() {
         .copied()
         .unwrap_or(0);
     assert_eq!(
-        read_wallet_balance(&rm, settled, &pair).await.unwrap(),
+        read_wallet_balance(&rm, settled, &pair)
+            .await
+            .unwrap()
+            .to_u64()
+            .unwrap(),
         50_000 - paid
     );
     assert_eq!(balance(&rm, settled, &bob).await, 0);
@@ -587,6 +608,8 @@ async fn kind_balance(
     RevStacks::new(Arc::new(cells_at(rm, root).await.unwrap()))
         .of_kind(kind)
         .balance(owner)
+        .unwrap()
+        .to_u64()
         .unwrap()
 }
 
@@ -973,7 +996,11 @@ fn paid(played: &casper::rust::v6::executor::ExecutedBlock, who: &Party) -> u64 
 
 async fn rev_at(rm: &RuntimeManager, root: &StateHash, channel: &str) -> u64 {
     let slot = WalletOwner::Unforgeable(published(rm, root, channel).await);
-    read_wallet_balance(rm, root, &slot).await.unwrap()
+    read_wallet_balance(rm, root, &slot)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -1244,7 +1271,7 @@ async fn an_unfunded_stored_receive_is_not_a_match_candidate_in_play_or_replay()
         .await
         .unwrap();
     RevStacks::over_hot_store(runtime.reducer.space.hot_store().unwrap())
-        .deposit(&process, 10_000)
+        .deposit(&process, RevAmount::from(10_000u64))
         .unwrap();
     let pre = runtime.create_checkpoint().await.root.to_bytes_prost();
     let executor = EnvelopeExecutor::new(rm.clone(), 2);
@@ -1265,7 +1292,11 @@ async fn an_unfunded_stored_receive_is_not_a_match_candidate_in_play_or_replay()
     );
     assert!(!first.processed[0].is_failed);
     let root = first.settled_root.clone();
-    let left = read_wallet_balance(&rm, &root, &process).await.unwrap();
+    let left = read_wallet_balance(&rm, &root, &process)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap();
     assert!(left > 1 && left < 10_000);
 
     let call = || envelope(r#"@"svc"!(0)"#, 2, &bob, 1_000, 1);
@@ -1279,6 +1310,8 @@ async fn an_unfunded_stored_receive_is_not_a_match_candidate_in_play_or_replay()
     assert_eq!(
         read_wallet_balance(&rm, &funded.settled_root, &process)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         left - 1
     );
@@ -1395,8 +1428,11 @@ async fn a_firing_within_its_bound_keeps_its_effects_and_its_installer_pays_its_
     let worked = work_of(&played, 0, &alice);
     assert!(worked > 0 && worked < 1_500, "{worked}");
     assert_eq!(
-        played.metered[0].held.get(&alice.owner.canonical_bytes()),
-        Some(&firing_hold(1_500, 1))
+        played.metered[0]
+            .held
+            .get(&alice.owner.canonical_bytes())
+            .copied(),
+        Some(RevAmount::from(firing_hold(1_500, 1)))
     );
     assert_eq!(
         replays_to(&executor, &root, &played, &proposer).await,
@@ -1629,8 +1665,11 @@ async fn the_bound_comes_only_from_the_installers_seal_and_no_received_term_chan
             "call {ts}: a firing over its bound fails the run"
         );
         assert_eq!(
-            played.metered[0].held.get(&alice.owner.canonical_bytes()),
-            Some(&alice_hold),
+            played.metered[0]
+                .held
+                .get(&alice.owner.canonical_bytes())
+                .copied(),
+            Some(RevAmount::from(alice_hold)),
             "call {ts}: the hold is the installer's bound whatever the client sends"
         );
         assert!(
@@ -1980,7 +2019,7 @@ async fn funded_process(
         .await
         .unwrap();
     RevStacks::over_hot_store(runtime.reducer.space.hot_store().unwrap())
-        .deposit(&process, amount)
+        .deposit(&process, RevAmount::from(amount))
         .unwrap();
     (
         process,
@@ -2007,7 +2046,11 @@ async fn two_runs_that_each_fit_a_gated_wallet_but_not_together_pay_in_full() {
         .await
         .expect("the service installs");
     let root = first.settled_root.clone();
-    let left = read_wallet_balance(&rm, &root, &process).await.unwrap();
+    let left = read_wallet_balance(&rm, &root, &process)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap();
     let room = left;
     let calls = vec![
         envelope(r#"@"svc"!(0)"#, 4, &bob, 1_000, 1),

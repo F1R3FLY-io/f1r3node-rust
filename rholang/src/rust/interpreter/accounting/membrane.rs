@@ -49,11 +49,13 @@ pub struct Metered {
 }
 
 fn add(map: &mut BTreeMap<Vec<u8>, RevAmount>, key: &[u8], amount: RevAmount) {
-    let entry = map.entry(key.to_vec()).or_insert(0);
+    let entry = map.entry(key.to_vec()).or_insert(RevAmount::ZERO);
     *entry = entry.saturating_add(amount);
 }
 
-fn priced(phlo: i64, price: u64) -> RevAmount { (phlo.max(0) as u64).saturating_mul(price) }
+fn priced(phlo: i64, price: u64) -> RevAmount {
+    RevAmount::from((phlo.max(0) as u64).saturating_mul(price))
+}
 
 fn limit_of(record: &SealRecord) -> i64 { record.origin.phlo_limit.min(i64::MAX as u64) as i64 }
 
@@ -116,7 +118,11 @@ impl MembraneMeter {
         }
         for record in data.iter().filter(|r| self.gates(r)) {
             for wallet in record.purse() {
-                add(&mut needs, &wallet.canonical_bytes(), record.price());
+                add(
+                    &mut needs,
+                    &wallet.canonical_bytes(),
+                    RevAmount::from(record.price()),
+                );
             }
         }
         needs
@@ -135,7 +141,7 @@ impl MembraneMeter {
             };
             held.get(wallet)
                 .copied()
-                .unwrap_or(0)
+                .unwrap_or(RevAmount::ZERO)
                 .checked_add(*need)
                 .is_some_and(|total| total <= self.funding.limit(&owner))
         });
@@ -305,7 +311,7 @@ mod tests {
     use crate::rust::interpreter::accounting::comm_ledger::Surface;
     use crate::rust::interpreter::accounting::rev_stack::seal::{Origin, SealKind};
 
-    struct Fixed(Vec<(WalletOwner, RevAmount)>);
+    struct Fixed(Vec<(WalletOwner, u64)>);
 
     impl Funding for Fixed {
         fn gates(&self, record: &SealRecord) -> bool {
@@ -316,8 +322,7 @@ mod tests {
             self.0
                 .iter()
                 .find(|(w, _)| w == wallet)
-                .map(|(_, l)| *l)
-                .unwrap_or(0)
+                .map_or(RevAmount::ZERO, |(_, l)| RevAmount::from(*l))
         }
     }
 
@@ -339,8 +344,8 @@ mod tests {
         let meter = MembraneMeter::play(Arc::new(Fixed(vec![(owner(1), 1_000_000)])));
         let needs = meter.comm_needs(Some((&record(1, 2, 100), &[])), &[], 1);
         assert_eq!(
-            needs.get(&owner(1).canonical_bytes()),
-            Some(&(2 * (100 + follow(1))))
+            needs.get(&owner(1).canonical_bytes()).copied(),
+            Some(RevAmount::from(2 * (100 + follow(1))))
         );
         assert!(meter.hold(&needs));
         assert_eq!(meter.take().held, needs);
@@ -356,8 +361,8 @@ mod tests {
         assert!(meter.hold(&needs));
         assert!(!meter.hold(&needs), "a fourth firing passes the share");
         assert_eq!(
-            meter.take().held.get(&owner(1).canonical_bytes()),
-            Some(&share)
+            meter.take().held.get(&owner(1).canonical_bytes()).copied(),
+            Some(RevAmount::from(share))
         );
     }
 
@@ -365,7 +370,10 @@ mod tests {
     fn an_ungated_record_holds_nothing_and_a_gated_datum_holds_its_cell() {
         let meter = MembraneMeter::play(Arc::new(Fixed(vec![(owner(2), 5)])));
         let needs = meter.comm_needs(Some((&record(9, 2, 100), &[])), &[record(2, 5, 0)], 1);
-        assert_eq!(needs, BTreeMap::from([(owner(2).canonical_bytes(), 5)]));
+        assert_eq!(
+            needs,
+            BTreeMap::from([(owner(2).canonical_bytes(), RevAmount::from(5u64))])
+        );
         assert!(meter.hold(&needs));
         assert!(!meter.hold(&needs));
     }
@@ -375,7 +383,10 @@ mod tests {
         let r = record(1, 1, 50);
         let meter = MembraneMeter::play(Arc::new(Fixed(vec![(owner(1), 1_000), (owner(3), 49)])));
         let needs = meter.comm_needs(Some((&r, &[owner(3)])), &[], 1);
-        assert_eq!(needs.get(&owner(3).canonical_bytes()), Some(&50));
+        assert_eq!(
+            needs.get(&owner(3).canonical_bytes()).copied(),
+            Some(RevAmount::from(50u64))
+        );
         assert!(
             !meter.hold(&needs),
             "the named wallet cannot hold the bound"

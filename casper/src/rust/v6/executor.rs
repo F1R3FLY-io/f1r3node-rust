@@ -22,7 +22,7 @@ use rholang::rust::interpreter::accounting::rev_stack::reserve::{
     clear_reservation, set_reservation, Reservation,
 };
 use rholang::rust::interpreter::accounting::rev_stack::{
-    wallet_channel_id, wallet_channel_id_of, HotStoreCells, WalletOwner,
+    wallet_channel_id, wallet_channel_id_of, HotStoreCells, RevAmount, WalletOwner,
 };
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -72,7 +72,7 @@ pub struct ExecutedBlock {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunMeter {
-    pub held: std::collections::BTreeMap<Vec<u8>, u64>,
+    pub held: std::collections::BTreeMap<Vec<u8>, RevAmount>,
 }
 
 impl From<Metered> for RunMeter {

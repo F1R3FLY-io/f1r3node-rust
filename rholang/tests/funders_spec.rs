@@ -10,7 +10,9 @@ use rholang::rust::interpreter::accounting::rev_stack::hooks::{
     install_genesis_hooks, HookAuthority,
 };
 use rholang::rust::interpreter::accounting::rev_stack::process::process_owner;
-use rholang::rust::interpreter::accounting::rev_stack::{HotStoreCells, RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{
+    HotStoreCells, RevAmount, RevStacks, WalletOwner,
+};
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoNumber, RhoString, RhoTuple2};
@@ -104,8 +106,12 @@ fn process() -> WalletOwner { process_owner(&Compiler::source_to_adt(PROCESS).un
 async fn deposits_are_recorded_per_funder_and_only_the_authority_refuses_a_share() {
     let runtime = runtime().await;
     let (alice, carol, bob, dave) = (key(), key(), key(), key());
-    stacks(&runtime).deposit(&alice.owner, 5_000).unwrap();
-    stacks(&runtime).deposit(&carol.owner, 5_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(5_000u64))
+        .unwrap();
+    stacks(&runtime)
+        .deposit(&carol.owner, RevAmount::from(5_000u64))
+        .unwrap();
     install_genesis_hooks(
         &cells(&runtime),
         &HookAuthority::new(vec![bob.owner.clone(), dave.owner.clone()], 2).unwrap(),
@@ -196,13 +202,18 @@ async fn a_debit_draws_pro_rata_across_funders() {
     let runtime = runtime().await;
     let (alice, carol, erin) = (key(), key(), key());
     for k in [&alice, &carol, &erin] {
-        stacks(&runtime).deposit(&k.owner, 5_000).unwrap();
+        stacks(&runtime)
+            .deposit(&k.owner, RevAmount::from(5_000u64))
+            .unwrap();
     }
     assert!(reply(&runtime, &alice, &[], &fund(1, "o3"), "o3").await.0);
     assert!(reply(&runtime, &carol, &[], &fund(1, "o4"), "o4").await.0);
     assert!(reply(&runtime, &erin, &[], &fund(1, "o5"), "o5").await.0);
-    let drawn = draw(&cells(&runtime), &process(), 2).unwrap();
-    assert_eq!(drawn.iter().map(|(_, a)| a).sum::<u64>(), 2);
+    let drawn = draw(&cells(&runtime), &process(), RevAmount::from(2u64)).unwrap();
+    assert_eq!(
+        RevAmount::checked_sum(drawn.iter().map(|(_, a)| *a)),
+        Some(RevAmount::from(2u64))
+    );
     let left = shares(&cells(&runtime), &process()).unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].1, 1);

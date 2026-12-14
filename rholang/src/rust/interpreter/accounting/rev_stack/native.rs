@@ -7,6 +7,7 @@ use models::rhoapi::{
 use models::rust::rholang::implicits::single_expr;
 use rspace_plus_plus::rspace::hot_store::HotStore;
 
+use super::amount::{amount_par, positive_amount_arg, stored_amount};
 use super::channel::wallet_channel;
 use super::compute::compute_wallet_owner;
 use super::grant::Grant;
@@ -43,13 +44,13 @@ pub fn handle(
             let balance = stacks.balance(&owner).map_err(|e| e.to_string())?;
             let reserved = reservation(stacks.cells(), &owner).map_err(|e| e.to_string())?;
             let shown = visible_balance(balance, reserved.visible);
-            Ok(RhoNumber::create_par(shown as i64))
+            Ok(amount_par(shown))
         }),
         "kindBalance" => with_stacks(store, |stacks| {
             let (kind, owner) = kind_args(arg)?;
             let wallets = stacks.of_kind(&kind);
             let balance = wallets.balance(&owner).map_err(|e| e.to_string())?;
-            Ok(RhoNumber::create_par(balance as i64))
+            Ok(amount_par(balance))
         }),
         "transfer" => with_stacks(store, |stacks| {
             let (from, presented, to, amount) = transfer_args(arg)?;
@@ -97,7 +98,7 @@ pub fn handle(
             let (owner, funder) = (grant.owner(), owner_of(&funder)?);
             let share =
                 funders::share(stacks.cells(), &owner, &funder).map_err(|e| e.to_string())?;
-            if share == 0 {
+            if share.is_zero() {
                 return Err("the funder holds no share of this grant".to_string());
             }
             if journal_open(stacks.cells()) {
@@ -105,14 +106,14 @@ pub fn handle(
                 return journaled_transfer(
                     stacks.cells(),
                     balance,
-                    0,
+                    RevAmount::ZERO,
                     JournalEntry::refusal(owner, funder, share),
                 )
                 .map(|_| Par::default())
                 .map_err(transfer_error);
             }
             stacks
-                .transfer_keeping(&owner, &funder, share, 0)
+                .transfer_keeping(&owner, &funder, share, RevAmount::ZERO)
                 .map_err(transfer_error)?;
             funders::refuse(stacks.cells(), &owner, &funder, share).map_err(|e| e.to_string())?;
             Ok(Par::default())
@@ -152,7 +153,7 @@ pub fn handle(
             let balance = stacks
                 .balance(&grant_of(arg)?.owner())
                 .map_err(|e| e.to_string())?;
-            Ok(RhoNumber::create_par(balance as i64))
+            Ok(amount_par(balance))
         }),
         "fund" => with_stacks(store, |stacks| {
             let (from, process, amount) = fund_args(arg)?;
@@ -183,7 +184,7 @@ pub fn handle(
             let (process, funder) = share_args(arg)?;
             let share =
                 funders::share(stacks.cells(), &process, &funder).map_err(|e| e.to_string())?;
-            Ok(RhoNumber::create_par(share as i64))
+            Ok(amount_par(share))
         }),
         "refuse" => with_stacks(store, |stacks| {
             let (process, funder) = share_args(arg)?;
@@ -195,7 +196,7 @@ pub fn handle(
             }
             let share =
                 funders::share(stacks.cells(), &process, &funder).map_err(|e| e.to_string())?;
-            if share == 0 {
+            if share.is_zero() {
                 return Err("the funder holds no share of this process".to_string());
             }
             let held = reservation(stacks.cells(), &process)
@@ -373,10 +374,9 @@ pub fn parse_balance(par: &Par) -> Result<RevAmount, String> {
     let (flag, value) =
         RhoTuple2::unapply(par).ok_or_else(|| "expected an (ok, value) pair".to_string())?;
     match RhoBoolean::unapply(&flag) {
-        Some(true) => RhoNumber::unapply(&value)
-            .filter(|n| *n >= 0)
-            .map(|n| n as RevAmount)
-            .ok_or_else(|| "expected a non-negative balance".to_string()),
+        Some(true) => {
+            stored_amount(&value).ok_or_else(|| "expected a non-negative balance".to_string())
+        }
         Some(false) => {
             Err(RhoString::unapply(&value).unwrap_or_else(|| "lookup failed".to_string()))
         }
@@ -400,14 +400,9 @@ fn tuple_of(arg: &Par, usage: &str) -> Result<Vec<Par>, String> {
 fn fund_args(arg: &Par) -> Result<(WalletOwner, WalletOwner, RevAmount), String> {
     let usage = "fund expects (deployerId, process, amount)";
     let [deployer_id, process, amount] = tuple_of(arg, usage)?.try_into().map_err(|_| usage)?;
-    let amount = RhoNumber::unapply(&amount)
-        .filter(|a| *a > 0)
-        .ok_or_else(|| "Amount must be positive value".to_string())?;
-    Ok((
-        payer_of(&deployer_id)?,
-        process_owner(&process),
-        amount as RevAmount,
-    ))
+    let amount =
+        positive_amount_arg(&amount).ok_or_else(|| "Amount must be positive value".to_string())?;
+    Ok((payer_of(&deployer_id)?, process_owner(&process), amount))
 }
 
 fn share_args(arg: &Par) -> Result<(WalletOwner, WalletOwner), String> {
@@ -417,10 +412,7 @@ fn share_args(arg: &Par) -> Result<(WalletOwner, WalletOwner), String> {
 }
 
 fn amount_of(par: &Par) -> Result<RevAmount, String> {
-    RhoNumber::unapply(par)
-        .filter(|a| *a > 0)
-        .map(|a| a as RevAmount)
-        .ok_or_else(|| "Amount must be positive value".to_string())
+    positive_amount_arg(par).ok_or_else(|| "Amount must be positive value".to_string())
 }
 
 fn grant_of(par: &Par) -> Result<Grant, String> {

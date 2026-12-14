@@ -181,9 +181,15 @@ async fn run(executor: &BlockExecutor, root: &StateHash, block: &BlockMessage) -
 
 async fn close_work_charge(rm: &RuntimeManager, pre: &StateHash, record: &BlockRecord) -> u64 {
     let compute = compute_wallet_owner();
-    let before = read_wallet_balance(rm, pre, &compute).await.unwrap();
+    let before = read_wallet_balance(rm, pre, &compute)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap();
     let after = read_wallet_balance(rm, record.post_root(), &compute)
         .await
+        .unwrap()
+        .to_u64()
         .unwrap();
     after - before - record.settlement().unwrap().compute_credit
 }
@@ -267,6 +273,8 @@ async fn a_withdrawn_bond_is_released_to_its_validator_after_quarantine() {
     assert_eq!(
         read_bond_balance(&rm, &bonded, &alice.pk.bytes)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         1_000
     );
@@ -287,6 +295,8 @@ async fn a_withdrawn_bond_is_released_to_its_validator_after_quarantine() {
     assert_eq!(
         read_bond_balance(&rm, &withdrawn, &alice.pk.bytes)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         1_000
     );
@@ -295,23 +305,31 @@ async fn a_withdrawn_bond_is_released_to_its_validator_after_quarantine() {
     assert_eq!(
         read_bond_balance(&rm, &quarantined, &alice.pk.bytes)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         1_000
     );
 
     let before = read_wallet_balance(&rm, &quarantined, &alice.owner)
         .await
+        .unwrap()
+        .to_u64()
         .unwrap();
     let released = run(&executor, &quarantined, &block(4, vec![], &proposer)).await;
     assert_eq!(
         read_bond_balance(&rm, &released, &alice.pk.bytes)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         0
     );
     assert_eq!(
         read_wallet_balance(&rm, &released, &alice.owner)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         before + 1_000
     );
@@ -340,11 +358,17 @@ async fn two_pos_bonds_on_one_native_bond_admit_the_first_and_release_the_rest()
     assert_eq!(
         read_bond_balance(&rm, &post, &alice.pk.bytes)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         1_000
     );
     assert_eq!(
-        read_wallet_balance(&rm, &post, &alice.owner).await.unwrap(),
+        read_wallet_balance(&rm, &post, &alice.owner)
+            .await
+            .unwrap()
+            .to_u64()
+            .unwrap(),
         1_000_000 - 1_500 - charge + 500 - close_work_charge(&rm, &genesis, &record).await
     );
 }
@@ -385,6 +409,8 @@ async fn a_pending_bond_backed_only_by_a_withdrawn_bond_is_dropped() {
         .to_string();
     let before = read_wallet_balance(&rm, &withdrawn, &alice.owner)
         .await
+        .unwrap()
+        .to_u64()
         .unwrap();
     let record = run_record(
         &executor,
@@ -398,12 +424,16 @@ async fn a_pending_bond_backed_only_by_a_withdrawn_bond_is_dropped() {
     assert_eq!(
         read_bond_balance(&rm, &rebonded, &alice.pk.bytes)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         1_000
     );
     assert_eq!(
         read_wallet_balance(&rm, &rebonded, &alice.owner)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         before
             - record.settlement().unwrap().debited()
@@ -503,11 +533,15 @@ async fn a_slash_moves_the_offenders_bond_to_the_compute_wallet() {
     let offender = validators[0].clone();
     let stake = read_bond_balance(&rm, &genesis, &offender.bytes)
         .await
+        .unwrap()
+        .to_u64()
         .unwrap();
     assert!(stake > 0);
     assert_eq!(pos_bond(&rm, &genesis, &offender).await, Some(stake as i64));
     let compute = read_wallet_balance(&rm, &genesis, &compute_wallet_owner())
         .await
+        .unwrap()
+        .to_u64()
         .unwrap();
 
     let mut first = block(0, vec![], &proposer);
@@ -549,6 +583,8 @@ async fn a_slash_moves_the_offenders_bond_to_the_compute_wallet() {
     assert_eq!(
         read_bond_balance(&rm, &slashed, &offender.bytes)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         0
     );
@@ -556,6 +592,8 @@ async fn a_slash_moves_the_offenders_bond_to_the_compute_wallet() {
     assert_eq!(
         read_wallet_balance(&rm, &slashed, &compute_wallet_owner())
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         compute + stake
     );
@@ -592,14 +630,26 @@ async fn a_continuation_fired_inside_the_close_is_paid_by_its_installer() {
     let settlement = record.settlement().unwrap().clone();
     let charged_in_run = settlement.debited();
     let expected_without_close = 1_000_000 - 1_000 - charged_in_run;
-    let left = read_wallet_balance(&rm, &post, &alice.owner).await.unwrap();
+    let left = read_wallet_balance(&rm, &post, &alice.owner)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap();
     assert!(
         left < expected_without_close,
         "the close charged the installer"
     );
     let in_close = expected_without_close - left;
-    let before = read_wallet_balance(&rm, &genesis, &compute).await.unwrap();
-    let after = read_wallet_balance(&rm, &post, &compute).await.unwrap();
+    let before = read_wallet_balance(&rm, &genesis, &compute)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap();
+    let after = read_wallet_balance(&rm, &post, &compute)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap();
     assert_eq!(after - before, settlement.compute_credit + in_close);
 }
 
@@ -819,7 +869,13 @@ async fn an_epoch_close_releases_every_withdrawer_whose_quarantine_has_ended() {
 async fn released(rm: &RuntimeManager, root: &StateHash, parties: &[&Party]) -> usize {
     let mut count = 0;
     for who in parties {
-        if read_bond_balance(rm, root, &who.pk.bytes).await.unwrap() == 0 {
+        if read_bond_balance(rm, root, &who.pk.bytes)
+            .await
+            .unwrap()
+            .to_u64()
+            .unwrap()
+            == 0
+        {
             count += 1;
         }
     }
@@ -843,7 +899,7 @@ async fn move_native(
         .await
         .unwrap();
     RevStacks::over_hot_store(runtime.reducer.space.hot_store().unwrap())
-        .transfer(from, to, amount)
+        .transfer(from, to, amount.into())
         .unwrap();
     runtime.create_checkpoint().await.root.to_bytes_prost()
 }
@@ -895,6 +951,8 @@ async fn a_failed_release_keeps_the_withdrawer_and_the_next_epoch_tries_again() 
     let drained = move_native(&rm, &withdrawn, &native, &elsewhere, 1_000).await;
     let before = read_wallet_balance(&rm, &drained, &alice.owner)
         .await
+        .unwrap()
+        .to_u64()
         .unwrap();
 
     let failed = run(&executor, &drained, &block(10, vec![], &proposer)).await;
@@ -911,6 +969,8 @@ async fn a_failed_release_keeps_the_withdrawer_and_the_next_epoch_tries_again() 
     assert_eq!(
         read_wallet_balance(&rm, &failed, &alice.owner)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         before
     );
@@ -925,12 +985,16 @@ async fn a_failed_release_keeps_the_withdrawer_and_the_next_epoch_tries_again() 
     assert_eq!(
         read_bond_balance(&rm, &retried, &alice.pk.bytes)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         0
     );
     assert_eq!(
         read_wallet_balance(&rm, &retried, &alice.owner)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         before + 1_000
     );
@@ -992,6 +1056,8 @@ async fn a_bond_made_during_quarantine_is_released_at_its_own_end_and_the_first_
 
     let before = read_wallet_balance(&rm, &moved_again, &alice.owner)
         .await
+        .unwrap()
+        .to_u64()
         .unwrap();
     let first_end = run(&executor, &moved_again, &block(30, vec![], &proposer)).await;
     assert_eq!(
@@ -1002,12 +1068,16 @@ async fn a_bond_made_during_quarantine_is_released_at_its_own_end_and_the_first_
     assert_eq!(
         read_wallet_balance(&rm, &first_end, &alice.owner)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         before + 1_000
     );
     assert_eq!(
         read_bond_balance(&rm, &first_end, &alice.pk.bytes)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         500
     );
@@ -1017,12 +1087,16 @@ async fn a_bond_made_during_quarantine_is_released_at_its_own_end_and_the_first_
     assert_eq!(
         read_wallet_balance(&rm, &second_end, &alice.owner)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         before + 1_500
     );
     assert_eq!(
         read_bond_balance(&rm, &second_end, &alice.pk.bytes)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         0,
         "nothing stays locked"

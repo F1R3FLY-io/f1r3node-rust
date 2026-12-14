@@ -5,6 +5,7 @@ use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{GPrivate, Par};
 use models::rust::rholang::implicits::single_expr;
 
+use super::amount::{amount_par, positive_amount_arg};
 use super::compute::compute_wallet_owner;
 use super::journal::{journal_open, journaled_transfer, JournalEntry};
 use super::native::RhoHotStore;
@@ -14,7 +15,7 @@ use super::region::admissible;
 use super::reserve::reservation;
 use super::{RevAmount, RevStackError};
 use crate::rust::interpreter::rho_type::{
-    RhoBoolean, RhoByteArray, RhoDeployerId, RhoName, RhoNumber, RhoString, RhoTuple2,
+    RhoBoolean, RhoByteArray, RhoDeployerId, RhoName, RhoString, RhoTuple2,
 };
 
 pub const REV_BOND_URN: &str = "rho:rev:bond";
@@ -50,7 +51,7 @@ pub fn slash(store: Arc<dyn CellStore>, validator_pk: &[u8]) -> Result<RevAmount
     let stacks = RevStacks::new(store);
     let owner = bond_owner(validator_pk);
     let held = stacks.balance(&owner)?;
-    if held > 0 {
+    if !held.is_zero() {
         stacks.transfer(&owner, &compute_wallet_owner(), held)?;
     }
     Ok(held)
@@ -156,7 +157,7 @@ pub fn handle(
         }
         "balance" => bytes(arg).and_then(|pk| {
             bond_balance(cells()?, &pk)
-                .map(|b| RhoNumber::create_par(b as i64))
+                .map(amount_par)
                 .map_err(|e| e.to_string())
         }),
         _ => return None,
@@ -182,10 +183,7 @@ fn bytes(par: &Par) -> Result<Vec<u8>, String> {
 }
 
 fn positive(par: &Par) -> Result<RevAmount, String> {
-    RhoNumber::unapply(par)
-        .filter(|a| *a > 0)
-        .map(|a| a as RevAmount)
-        .ok_or_else(|| "Amount must be positive value".to_string())
+    positive_amount_arg(par).ok_or_else(|| "Amount must be positive value".to_string())
 }
 
 fn funds_error(e: RevStackError) -> String {
@@ -215,7 +213,7 @@ pub fn admin_handle(store: Option<RhoHotStore>, command: &str, arg: &Par) -> Opt
         "handleOf" => bytes(arg).map(|pk| validator_handle(&pk)),
         "slash" => bytes(arg).and_then(|pk| {
             slash(cells()?, &pk)
-                .map(|held| RhoNumber::create_par(held as i64))
+                .map(amount_par)
                 .map_err(|e| e.to_string())
         }),
         _ => return None,

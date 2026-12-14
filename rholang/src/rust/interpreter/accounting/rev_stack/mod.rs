@@ -1,3 +1,4 @@
+pub mod amount;
 pub mod bond;
 pub mod cell;
 pub mod channel;
@@ -19,20 +20,19 @@ pub mod seal;
 #[cfg(test)]
 mod tests;
 
+pub use amount::RevAmount;
 pub use channel::{wallet_channel, wallet_channel_id, wallet_channel_id_of, wallet_channel_of};
 pub use kind::TokenKind;
 pub use ops::{CellStore, HotStoreCells, RevStacks};
 pub use owner::WalletOwner;
 
-pub type RevAmount = u64;
-
-pub const MAX_AMOUNT: RevAmount = i64::MAX as RevAmount;
+pub const MAX_AMOUNT: RevAmount = RevAmount::MAX;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RevStackError {
     #[error("invalid wallet owner: {0}")]
     InvalidOwner(String),
-    #[error("invalid cell amount {0}: must be in 1..=i64::MAX")]
+    #[error("invalid cell amount {0}: must be in 1..=2^256-1")]
     InvalidAmount(RevAmount),
     #[error("insufficient funds: balance {balance}, requested {requested}")]
     InsufficientFunds {

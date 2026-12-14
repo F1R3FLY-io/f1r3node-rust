@@ -6,7 +6,7 @@ use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GDeployerId, GUnforgeable, Par};
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::rev_stack::process::process_owner;
-use rholang::rust::interpreter::accounting::rev_stack::{RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, RevStacks, WalletOwner};
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -137,7 +137,9 @@ async fn a_stored_hash_sealed_term_runs_for_any_deployment_that_fires_it() {
 #[tokio::test]
 async fn a_stack_cell_naming_a_hash_deposits_into_that_process_wallet() {
     with_runtime("hash-seal-", |runtime| async move {
-        stacks(&runtime).deposit(&owner(&ALICE), 100).unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&ALICE), RevAmount::from(100u64))
+            .unwrap();
         let errors = run_as(
             &runtime,
             &ALICE,
@@ -158,7 +160,9 @@ async fn a_stack_cell_naming_a_hash_deposits_into_that_process_wallet() {
 #[tokio::test]
 async fn each_instance_of_a_hash_sealed_template_has_its_own_wallet() {
     with_runtime("hash-seal-", |runtime| async move {
-        stacks(&runtime).deposit(&owner(&ALICE), 100).unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&ALICE), RevAmount::from(100u64))
+            .unwrap();
         let template = r#"for (@x <= @"in") { {% @"out"!(x) %}[# { @"out"!(x) }] } |
                           @"in"!(1) | @"in"!(2)"#;
         let errors = run_as(&runtime, &ALICE, template).await;
@@ -270,7 +274,9 @@ async fn with_seal_records_a_hash_seal_is_still_checked_on_the_substituted_proce
 #[tokio::test]
 async fn with_seal_records_each_instance_of_a_hash_sealed_template_still_has_its_own_wallet() {
     with_seal_records(|runtime| async move {
-        stacks(&runtime).deposit(&owner(&ALICE), 100).unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&ALICE), RevAmount::from(100u64))
+            .unwrap();
         let template = r#"for (@x <= @"in") { {% @"out"!(x) %}[# { @"out"!(x) }] } |
                           @"in"!(1) | @"in"!(2)"#;
         let errors = run_as(&runtime, &ALICE, template).await;
