@@ -89,7 +89,7 @@ pub struct GrpcTransportClient {
     packet_chunk_size: i32,
     client_queue_size: i32,
     channels_map: Arc<Mutex<HashMap<PeerNode, Arc<OnceCell<Arc<BufferedGrpcStreamChannel>>>>>>,
-    dns_failures: Arc<Mutex<HashMap<NodeIdentifier, String>>>,
+    dns_failures: Arc<Mutex<DnsFailures>>,
     unreachable_peers: UnreachablePeers,
     default_send_timeout: Duration,
     cache: OutgoingPacketCache,
@@ -97,9 +97,48 @@ pub struct GrpcTransportClient {
 
 const MIN_PEER_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_CHANNEL_MAP_ENTRIES: usize = 1024;
+const MAX_DNS_FAILURE_ENTRIES: usize = MAX_CHANNEL_MAP_ENTRIES;
 /// Assumes a ~200 KB/s transfer floor when sizing per-packet send timeouts.
 const STREAM_TIMEOUT_MICROS_PER_BYTE: u64 = 5;
 const CHANNEL_LIVENESS_CHECK_TIMEOUT: Duration = Duration::from_millis(50);
+
+#[derive(Default)]
+struct DnsFailures {
+    entries: HashMap<NodeIdentifier, (String, u64)>,
+    next_seq: u64,
+}
+
+impl DnsFailures {
+    fn mark(&mut self, peer: &PeerNode) -> bool {
+        let address = peer.to_address();
+        if self
+            .entries
+            .get(&peer.id)
+            .is_some_and(|(marked, _)| *marked == address)
+        {
+            return false;
+        }
+        if !self.entries.contains_key(&peer.id) && self.entries.len() >= MAX_DNS_FAILURE_ENTRIES {
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, seq))| *seq)
+                .map(|(id, _)| id.clone());
+            if let Some(oldest) = oldest {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.entries
+            .insert(peer.id.clone(), (address, self.next_seq));
+        self.next_seq += 1;
+        true
+    }
+
+    fn remove(&mut self, peer_id: &NodeIdentifier) { self.entries.remove(peer_id); }
+
+    #[cfg(test)]
+    fn len(&self) -> usize { self.entries.len() }
+}
 
 fn stream_timeout(packet_size: usize, default_send_timeout: Duration) -> Duration {
     let packet_based_timeout =
@@ -205,7 +244,7 @@ impl GrpcTransportClient {
             packet_chunk_size,
             client_queue_size,
             channels_map,
-            dns_failures: Arc::new(Mutex::new(HashMap::new())),
+            dns_failures: Arc::new(Mutex::new(DnsFailures::default())),
             unreachable_peers: new_unreachable_peers(),
             default_send_timeout: effective_timeout,
             cache: Arc::new(dashmap::DashMap::new()),
@@ -232,14 +271,7 @@ impl GrpcTransportClient {
     }
 
     async fn mark_dns_failure(&self, peer: &PeerNode) -> bool {
-        let mut failures = self.dns_failures.lock().await;
-        let address = peer.to_address();
-        if failures.get(&peer.id) == Some(&address) {
-            false
-        } else {
-            failures.insert(peer.id.clone(), address);
-            true
-        }
+        self.dns_failures.lock().await.mark(peer)
     }
 
     async fn clear_dns_failure(&self, peer: &PeerNode) {
@@ -1069,6 +1101,80 @@ mod tests {
         assert!(
             !c.mark_dns_failure(&p).await,
             "disconnect must not clear the DNS mark"
+        );
+    }
+
+    #[tokio::test]
+    async fn dns_failures_stay_bounded_under_peer_churn() {
+        let c = client(Duration::from_secs(5));
+        let churn = MAX_DNS_FAILURE_ENTRIES + 16;
+        for i in 0..churn {
+            let p = peer(&format!("churn-{i}"));
+            assert!(c.mark_dns_failure(&p).await);
+            c.disconnect(&p).await.unwrap();
+            assert!(c.dns_failures.lock().await.len() <= MAX_DNS_FAILURE_ENTRIES);
+        }
+        assert_eq!(c.dns_failures.lock().await.len(), MAX_DNS_FAILURE_ENTRIES);
+        assert!(
+            !c.mark_dns_failure(&peer(&format!("churn-{}", churn - 1)))
+                .await,
+            "the newest mark must survive eviction"
+        );
+        assert!(
+            c.mark_dns_failure(&peer("churn-0")).await,
+            "the oldest mark must be evicted first"
+        );
+    }
+
+    #[tokio::test]
+    async fn dns_failures_eviction_keeps_a_remarked_peer() {
+        let c = client(Duration::from_secs(5));
+        for i in 0..MAX_DNS_FAILURE_ENTRIES {
+            assert!(c.mark_dns_failure(&peer(&format!("full-{i}"))).await);
+        }
+        let mut moved = peer("full-0");
+        moved.endpoint.host = "moved-host".to_string();
+        assert!(c.mark_dns_failure(&moved).await);
+        assert!(c.mark_dns_failure(&peer("newcomer")).await);
+        assert_eq!(c.dns_failures.lock().await.len(), MAX_DNS_FAILURE_ENTRIES);
+        assert!(!c.mark_dns_failure(&moved).await);
+        assert!(c.mark_dns_failure(&peer("full-1")).await);
+    }
+
+    #[tokio::test]
+    async fn terminated_channel_cleanup_does_not_clear_the_dns_mark() {
+        let c = client(Duration::from_secs(5));
+        let mut p = peer("terminated");
+        p.endpoint.host = "unresolvable.invalid".to_string();
+
+        let grpc_channel = Channel::from_static("http://127.0.0.1:1").connect_lazy();
+        let transport_client = TransportLayerClient::new(InterceptedService::new(
+            grpc_channel.clone(),
+            SslSessionClientInterceptor::new("test".to_string()),
+        ));
+        let buffer = Arc::new(StreamObservable::new(
+            p.clone(),
+            16,
+            Arc::new(dashmap::DashMap::new()),
+        ));
+        buffer.close_and_discard();
+        let terminated = BufferedGrpcStreamChannel::new(
+            grpc_channel,
+            transport_client,
+            buffer,
+            tokio::spawn(async {}),
+            1024,
+        );
+        c.channels_map.lock().await.insert(
+            p.clone(),
+            Arc::new(OnceCell::new_with(Some(Arc::new(terminated)))),
+        );
+
+        assert!(c.mark_dns_failure(&p).await);
+        assert!(c.get_channel(&p).await.is_err());
+        assert!(
+            !c.mark_dns_failure(&p).await,
+            "terminated-channel cleanup must not clear the DNS mark"
         );
     }
 
