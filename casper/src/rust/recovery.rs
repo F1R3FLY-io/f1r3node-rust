@@ -90,6 +90,18 @@ fn others_of(
         .collect()
 }
 
+/// Whether `validator` holds stake in `committee`. A committer outside the
+/// committee a recovery is weighed against adds no stake to it, but the block
+/// it names still bounds the block the recovery continues above.
+fn is_member(
+    committee: &[models::rust::casper::protocol::casper_message::Bond],
+    validator: &[u8],
+) -> bool {
+    committee
+        .iter()
+        .any(|bond| bond.validator.as_ref() == validator)
+}
+
 /// A block that commits to a validator's recovery, and the block of the
 /// validator it names, with its sequence number.
 pub struct Committer {
@@ -155,11 +167,12 @@ pub fn committers(
 
 /// Why `block`'s recovery is invalid, if it carries one. Its committers are
 /// the senders of the blocks it cites that carry a commitment to its sender
-/// with its recovery id. They must hold a quorum of its bonds, the sender
-/// left out, weighed as finality weighs stake. It continues above the
-/// highest block they committed to, which every other committed block is
-/// at or below in the sender's chain, and no two name different blocks at
-/// one sequence number. A validator recovers at most once an epoch.
+/// with its recovery id. Those among its bonds, the sender left out, must
+/// hold a quorum of them, weighed as finality weighs stake. It continues
+/// above the highest block any committer committed to, which every other
+/// committed block is at or below in the sender's chain, and no two name
+/// different blocks at one sequence number. A validator recovers at most
+/// once an epoch.
 pub fn recovery_fault(
     block: &BlockMessage,
     dag: &KeyValueDagRepresentation,
@@ -194,15 +207,16 @@ pub fn recovery_fault(
         dag,
         block_store,
     )?;
+    let committee = others_of(&block.body.state.bonds, &block.sender);
     let signed: Vec<_> = found
         .iter()
+        .filter(|committer| is_member(&committee, &committer.block.sender))
         .map(|committer| crate::rust::util::proto_util::block_commitment(&committer.block))
         .collect();
     let committed: Vec<(ByteString, i32)> = found
         .into_iter()
         .map(|committer| (committer.latest_hash, committer.latest_seq))
         .collect();
-    let committee = others_of(&block.body.state.bonds, &block.sender);
     if crate::rust::committee_handoff::heard_quorum(
         &signed, unheard, &committee, genesis, threshold,
     )
@@ -359,9 +373,9 @@ fn kept_by(
 }
 
 /// The recovery `own` may sign as its next block, citing `justifications`:
-/// the committers among them hold a quorum of `committee` with the proofs it
-/// needs, and it continues above the highest block they committed to.
-/// `None` while they do not.
+/// the committers among them that are members of `committee` hold a quorum
+/// of it with the proofs it needs, and it continues above the highest block
+/// any committer committed to. `None` while they do not.
 pub fn recovery_statement(
     own: &[u8],
     recovery_id: &ByteString,
@@ -398,10 +412,10 @@ pub fn recovery_statement(
     }))
 }
 
-/// The committers to `own`'s recovery among `justifications`: their blocks,
-/// the block of `own` each names, the committee without `own` they are
-/// weighed against, and the unheard proofs with which they hold its quorum,
-/// `None` while they hold none.
+/// The committers to `own`'s recovery among `justifications`: the blocks of
+/// those in the committee without `own`, which they are weighed against, the
+/// block of `own` each committer names, and the unheard proofs with which
+/// the members hold its quorum, `None` while they hold none.
 struct Assessment {
     blocks: Vec<BlockMessage>,
     named: Vec<(ByteString, i32)>,
@@ -420,23 +434,24 @@ fn assess(
     genesis: &crate::rust::committee_handoff::Genesis,
     threshold: crate::rust::safety::clique_oracle::FtThreshold,
 ) -> Result<Assessment, CasperError> {
-    let (blocks, named): (Vec<_>, Vec<_>) = committers(
+    let found = committers(
         own,
         recovery_id,
         justifications,
         &genesis.hash,
         dag,
         block_store,
-    )?
-    .into_iter()
-    .map(|committer| {
-        (
-            committer.block,
-            (committer.latest_hash, committer.latest_seq),
-        )
-    })
-    .unzip();
+    )?;
     let others = others_of(committee, own);
+    let named = found
+        .iter()
+        .map(|committer| (committer.latest_hash.clone(), committer.latest_seq))
+        .collect();
+    let blocks: Vec<BlockMessage> = found
+        .into_iter()
+        .filter(|committer| is_member(&others, &committer.block.sender))
+        .map(|committer| committer.block)
+        .collect();
     let unheard =
         crate::rust::committee_handoff::quorum_proofs(&blocks, &others, genesis, threshold);
     Ok(Assessment {
@@ -505,20 +520,29 @@ pub fn recovery_progress(
 }
 
 /// The progress of `own`'s recovery `recovery_id` in `snapshot`: its
-/// justifications, against the committee its bonds name.
-pub fn snapshot_progress(
+/// justifications, against the committee of the floor a block built on it
+/// commits, which is the committee that block's recovery is weighed against.
+pub async fn snapshot_progress(
     snapshot: &crate::rust::casper::CasperSnapshot,
     own: &[u8],
     recovery_id: &ByteString,
     block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
+    runtime_manager: &crate::rust::util::rholang::runtime_manager::RuntimeManager,
 ) -> Result<RecoveryProgress, CasperError> {
+    let floor =
+        crate::rust::blocks::proposer::block_creator::derive_floor_context(snapshot, block_store)
+            .await?
+            .ok_or_else(crate::rust::blocks::proposer::block_creator::no_floor_for_bonds)?;
+    let committee =
+        crate::rust::finality::floor::floor_committee(runtime_manager, &floor.floor_state).await?;
     let genesis = crate::rust::committee_handoff::held_genesis(block_store, &snapshot.chain_id)?;
-    let justifications: Vec<_> = snapshot.justifications.iter().cloned().collect();
+    let mut justifications: Vec<_> = snapshot.justifications.iter().cloned().collect();
+    justifications.sort_by(|a, b| a.validator.cmp(&b.validator));
     recovery_progress(
         own,
         recovery_id,
         &justifications,
-        &committee_of(&snapshot.on_chain_state.bonds_map)?,
+        &committee,
         &snapshot.dag,
         block_store,
         &crate::rust::committee_handoff::Genesis::of(&genesis),
@@ -551,22 +575,6 @@ pub fn report_progress(progress: Option<&RecoveryProgress>) {
         .unwrap_or(0.0);
     metrics::gauge!(RECOVERY_COMMITTED_STAKE_METRIC, "source" => CASPER_METRICS_SOURCE)
         .set(committed);
-}
-
-/// The committee a snapshot's bonds name, as a block's bonds list it.
-pub fn committee_of(
-    bonds_map: &std::collections::HashMap<models::rust::validator::Validator, num_bigint::BigInt>,
-) -> Result<Vec<models::rust::casper::protocol::casper_message::Bond>, CasperError> {
-    bonds_map
-        .iter()
-        .map(|(validator, stake)| {
-            Ok(models::rust::casper::protocol::casper_message::Bond {
-                validator: validator.clone(),
-                stake: shared::rust::token_amount::TokenAmount::new(stake.clone())
-                    .map_err(|error| CasperError::RuntimeError(format!("stake: {error}")))?,
-            })
-        })
-        .collect()
 }
 
 /// The floor `block` commits.

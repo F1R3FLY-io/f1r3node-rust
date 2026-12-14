@@ -190,7 +190,9 @@ impl MultiParentCasper for MultiParentCasperImpl {
             &identity.public_key.bytes,
             &state.recovery_id,
             &self.block_store,
-        )?;
+            &self.runtime_manager,
+        )
+        .await?;
         Ok(Some((state, progress)))
     }
 

@@ -190,7 +190,7 @@ impl ProposeEffectHandler for TestProposeEffectHandler {
         Ok(None)
     }
 
-    fn recovery_formable(
+    async fn recovery_formable(
         &self,
         _: &casper::rust::casper::CasperSnapshot,
         _: &[u8],
@@ -240,7 +240,7 @@ impl ProposeEffectHandler for TrackingProposeEffectHandler {
         Ok(None)
     }
 
-    fn recovery_formable(
+    async fn recovery_formable(
         &self,
         _: &casper::rust::casper::CasperSnapshot,
         _: &[u8],

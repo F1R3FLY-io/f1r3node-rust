@@ -32,7 +32,7 @@ use shared::rust::blocking::in_blocking;
 use shared::rust::shared::f1r3fly_event::DeployAdmission;
 use tracing;
 
-use crate::rust::blocks::proposer::propose_result::BlockCreatorResult;
+use crate::rust::blocks::proposer::propose_result::{BlockCreatorResult, NotReadyReason};
 use crate::rust::casper::CasperSnapshot;
 use crate::rust::committee_handoff;
 use crate::rust::errors::CasperError;
@@ -675,7 +675,7 @@ pub async fn prepare_user_deploys(
 /// snapshot has no parents (parentless fixtures and the pre-genesis shape) —
 /// there is no floor to derive, and every consumer's walk over zero parents
 /// is empty anyway.
-async fn derive_floor_context(
+pub(crate) async fn derive_floor_context(
     casper_snapshot: &CasperSnapshot,
     block_store: &KeyValueBlockStore,
 ) -> Result<Option<FloorContext>, CasperError> {
@@ -706,6 +706,15 @@ async fn derive_floor_context(
     )
     .await
     .map(Some)
+}
+
+/// A block's bonds are its floor's committee, so a snapshot with no derivable
+/// floor cannot package bonds; only parentless fixture shapes have none.
+pub(crate) fn no_floor_for_bonds() -> CasperError {
+    CasperError::Other(
+        "finalized_floor requires a non-empty parent set; genesis pre-state comes from config"
+            .to_string(),
+    )
 }
 
 enum ProposalShape {
@@ -3118,6 +3127,45 @@ pub async fn create_with_progress(
         }
     }
 
+    // In the order the signed block lists them: a recovery's proofs follow its
+    // committers in that order.
+    let mut cited: Vec<Justification> = justifications.iter().cloned().collect();
+    cited.sort_by(|a, b| a.validator.cmp(&b.validator));
+    let own: Validator = validator_identity.public_key.bytes.clone().into();
+
+    // A recovering validator's next block is its recovery, weighed against the
+    // committee of this block's floor as validation weighs it; it never signs
+    // another block in its place. Nothing below changes that committee, so it
+    // is decided before any deploy work.
+    let recovery = match block_store.get_recovery_state()? {
+        Some(state) => {
+            let ctx = floor_ctx.as_ref().ok_or_else(no_floor_for_bonds)?;
+            let committee =
+                crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state)
+                    .await?;
+            let genesis = committee_handoff::held_genesis(block_store, &casper_snapshot.chain_id)?;
+            match crate::rust::recovery::recovery_statement(
+                &own,
+                &state.recovery_id,
+                &cited,
+                &committee,
+                &casper_snapshot.dag,
+                block_store,
+                &committee_handoff::Genesis::of(&genesis),
+                FtThreshold::from_ppm(
+                    casper_snapshot
+                        .on_chain_state
+                        .shard_conf
+                        .fault_tolerance_threshold_ppm,
+                ),
+            )? {
+                Some(recovery) => Some(recovery),
+                None => return Ok(BlockCreatorResult::NotReady(NotReadyReason::Recovering)),
+            }
+        }
+        None => None,
+    };
+
     tracing::info!(
         "Creating block #{} (seqNum {})",
         next_block_num,
@@ -3680,12 +3728,7 @@ pub async fn create_with_progress(
     // The floor requirement is real here even for parentless fixture shapes:
     // a block's bonds are the floor committee, so a snapshot with no
     // derivable floor cannot package bonds.
-    let ctx = floor_ctx.as_ref().ok_or_else(|| {
-        CasperError::Other(
-            "finalized_floor requires a non-empty parent set; genesis pre-state comes from config"
-                .to_string(),
-        )
-    })?;
+    let ctx = floor_ctx.as_ref().ok_or_else(no_floor_for_bonds)?;
     let block_bonds = {
         let committee: Vec<Bond> =
             crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state)
@@ -3702,11 +3745,6 @@ pub async fn create_with_progress(
         committee
     };
 
-    // In the order the signed block lists them: a recovery's proofs follow its
-    // committers in that order.
-    let mut cited: Vec<Justification> = justifications.iter().cloned().collect();
-    cited.sort_by(|a, b| a.validator.cmp(&b.validator));
-    let own: Validator = validator_identity.public_key.bytes.clone().into();
     let own_latest = cited
         .iter()
         .find(|justification| justification.validator == own)
@@ -3736,39 +3774,6 @@ pub async fn create_with_progress(
         }
     }
     let commitments = owed.restated.into_iter().chain(owed.made);
-    // A recovering validator's next block is its recovery, built against this
-    // block's bonds as validation weighs it; it never signs another block in
-    // its place.
-    let recovery = match block_store.get_recovery_state()? {
-        Some(state) => {
-            let genesis = committee_handoff::held_genesis(block_store, &casper_snapshot.chain_id)?;
-            Some(
-                crate::rust::recovery::recovery_statement(
-                    &own,
-                    &state.recovery_id,
-                    &cited,
-                    &block_bonds,
-                    &casper_snapshot.dag,
-                    block_store,
-                    &committee_handoff::Genesis::of(&genesis),
-                    FtThreshold::from_ppm(
-                        casper_snapshot
-                            .on_chain_state
-                            .shard_conf
-                            .fault_tolerance_threshold_ppm,
-                    ),
-                )?
-                .ok_or_else(|| {
-                    CasperError::RuntimeError(
-                        "no quorum of this block's committee has committed to this validator's \
-                         recovery yet"
-                            .to_string(),
-                    )
-                })?,
-            )
-        }
-        None => None,
-    };
     let statements: Vec<Statement> = statements
         .into_iter()
         .chain(commitments)

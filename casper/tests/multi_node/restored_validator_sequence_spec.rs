@@ -1028,13 +1028,68 @@ async fn judge_recovery(
     committed: [Option<&BlockMessage>; 3],
     recovered_to: Bytes,
 ) -> Option<&'static str> {
+    judge_recovery_against(
+        nodes,
+        held,
+        own_previous,
+        committed,
+        recovered_to,
+        held.genesis.body.state.bonds.clone(),
+    )
+}
+
+/// [`judge_recovery`] of a recovery whose bonds are `bonds`.
+fn judge_recovery_against(
+    nodes: &[TestNode],
+    held: &TestNode,
+    own_previous: Option<&BlockMessage>,
+    committed: [Option<&BlockMessage>; 3],
+    recovered_to: Bytes,
+    bonds: Vec<models::rust::casper::protocol::casper_message::Bond>,
+) -> Option<&'static str> {
     use casper::rust::committee_handoff::Genesis;
     use casper::rust::recovery::recovery_fault;
     use casper::rust::safety::clique_oracle::FtThreshold;
-    use models::rust::casper::protocol::casper_message::{Justification, Statement};
+    use models::rust::casper::protocol::casper_message::Statement;
 
     let recovering = identity(&nodes[VALIDATOR]);
-    let target: Bytes = recovering.public_key.bytes.clone();
+    let parent = own_previous.unwrap_or(&held.genesis);
+    let justifications = committed_justifications(nodes, held, own_previous, committed);
+    let mut recovery = models::rust::block_implicits::get_random_block_default();
+    recovery.header.chain_id = held.genesis.block_hash.clone();
+    recovery.body.state.block_number = parent.body.state.block_number + 2;
+    recovery.body.state.bonds = bonds;
+    recovery.justifications = justifications;
+    recovery.body.statements = vec![Statement::Recovery {
+        recovery_id: vec![7; 32].into(),
+        recovered_to,
+        unheard: Vec::new(),
+    }];
+    let recovery = recovering.sign_block(&recovery);
+    let dag = held.block_dag_storage.get_representation().expect("dag");
+    recovery_fault(
+        &recovery,
+        &dag,
+        &held.block_store,
+        &Genesis::of(&held.genesis),
+        FtThreshold::from_ppm(100_000),
+        1000,
+    )
+    .expect("judged")
+}
+
+/// The justifications of a recovery of the validator whose own previous block
+/// is `own_previous`: each of the three peers cites a settled block of its own
+/// committing to the block `committed` names for it.
+fn committed_justifications(
+    nodes: &[TestNode],
+    held: &TestNode,
+    own_previous: Option<&BlockMessage>,
+    committed: [Option<&BlockMessage>; 3],
+) -> Vec<models::rust::casper::protocol::casper_message::Justification> {
+    use models::rust::casper::protocol::casper_message::{Justification, Statement};
+
+    let target: Bytes = identity(&nodes[VALIDATOR]).public_key.bytes.clone();
     let recovery_id: Bytes = vec![7; 32].into();
     let parent = own_previous.unwrap_or(&held.genesis);
     let mut justifications = Vec::new();
@@ -1061,31 +1116,118 @@ async fn judge_recovery(
     }
     if let Some(previous) = own_previous {
         justifications.push(Justification {
-            validator: target.clone(),
+            validator: target,
             latest_block_hash: previous.block_hash.clone(),
         });
     }
-    let mut recovery = models::rust::block_implicits::get_random_block_default();
-    recovery.header.chain_id = held.genesis.block_hash.clone();
-    recovery.body.state.block_number = parent.body.state.block_number + 2;
-    recovery.body.state.bonds = held.genesis.body.state.bonds.clone();
-    recovery.justifications = justifications;
-    recovery.body.statements = vec![Statement::Recovery {
-        recovery_id,
-        recovered_to,
-        unheard: Vec::new(),
-    }];
-    let recovery = recovering.sign_block(&recovery);
-    let dag = held.block_dag_storage.get_representation().expect("dag");
-    recovery_fault(
-        &recovery,
-        &dag,
-        &held.block_store,
-        &Genesis::of(&held.genesis),
-        FtThreshold::from_ppm(100_000),
-        1000,
-    )
-    .expect("judged")
+    justifications.sort_by(|a, b| a.validator.cmp(&b.validator));
+    justifications
+}
+
+/// A peer that has left the committee a recovery is weighed against adds no
+/// stake to it, so the members alone hold its quorum; the block that peer
+/// committed to still bounds the block the recovery continues above. The
+/// recovering validator forms the recovery as validation judges it.
+#[tokio::test]
+async fn a_committer_outside_the_committee_adds_no_stake_but_bounds_the_recovery() {
+    use casper::rust::committee_handoff::Genesis;
+    use casper::rust::recovery::recovery_statement;
+    use casper::rust::safety::clique_oracle::FtThreshold;
+    use models::rust::casper::protocol::casper_message::Statement;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (nodes, mut held, lost) = restored_after_losing_the_latest_block(&record).await;
+    admit(&mut held, &lost).await;
+    let departed = identity(&nodes[3]).public_key.bytes.clone();
+    let committee: Vec<_> = held
+        .genesis
+        .body
+        .state
+        .bonds
+        .iter()
+        .filter(|bond| bond.validator != departed)
+        .cloned()
+        .collect();
+    let earlier = held
+        .block_store
+        .get(
+            &held
+                .block_dag_storage
+                .get_representation()
+                .expect("dag")
+                .blocks_at(&lost.sender, lost.seq_num - 1)
+                .expect("blocks at the sequence number before")[0],
+        )
+        .expect("block store")
+        .expect("the validator's block before the lost one");
+    let formed = |committed: [Option<&BlockMessage>; 3], own_previous: &BlockMessage| {
+        let justifications = committed_justifications(&nodes, &held, Some(own_previous), committed);
+        let dag = held.block_dag_storage.get_representation().expect("dag");
+        match recovery_statement(
+            &lost.sender,
+            &vec![7; 32].into(),
+            &justifications,
+            &committee,
+            &dag,
+            &held.block_store,
+            &Genesis::of(&held.genesis),
+            FtThreshold::from_ppm(100_000),
+        )
+        .expect("formed")
+        {
+            Some(Statement::Recovery { recovered_to, .. }) => Some(recovered_to),
+            _ => None,
+        }
+    };
+
+    assert_eq!(
+        judge_recovery_against(
+            &nodes,
+            &held,
+            Some(&lost),
+            [Some(&lost); 3],
+            lost.block_hash.clone(),
+            committee.clone()
+        ),
+        None,
+        "the two members that committed hold the quorum without the departed one"
+    );
+    assert_eq!(
+        formed([Some(&lost); 3], &lost),
+        Some(lost.block_hash.clone()),
+        "the validator forms the recovery the members' quorum admits"
+    );
+
+    let departed_names_the_highest = [Some(&earlier), Some(&earlier), Some(&lost)];
+    assert_eq!(
+        judge_recovery_against(
+            &nodes,
+            &held,
+            Some(&earlier),
+            departed_names_the_highest,
+            earlier.block_hash.clone(),
+            committee.clone()
+        ),
+        Some("it does not continue above the highest committed block"),
+        "the departed committer's block bounds the recovery"
+    );
+    assert_eq!(
+        judge_recovery_against(
+            &nodes,
+            &held,
+            Some(&lost),
+            departed_names_the_highest,
+            lost.block_hash.clone(),
+            committee.clone()
+        ),
+        None
+    );
+    assert_eq!(
+        formed(departed_names_the_highest, &lost),
+        Some(lost.block_hash.clone()),
+        "the validator recovers above the departed committer's block"
+    );
 }
 
 /// The validator signed two blocks at one sequence number before it lost
@@ -1840,12 +1982,15 @@ async fn a_recovering_validator_reports_its_progress_and_counts_its_steps() {
     let own = lost.sender.clone();
     let progress = |node: &TestNode| {
         let node_store = node.block_store.clone();
+        let runtime_manager = node.runtime_manager.clone();
         let casper = node.casper.clone();
         let id = state.recovery_id.clone();
         let own = own.clone();
         async move {
             let snapshot = casper.get_snapshot().await.expect("snapshot");
-            snapshot_progress(&snapshot, &own, &id, &node_store).expect("progress")
+            snapshot_progress(&snapshot, &own, &id, &node_store, &runtime_manager)
+                .await
+                .expect("progress")
         }
     };
     let new_record = directory.path().join("record-of-a-new-volume");

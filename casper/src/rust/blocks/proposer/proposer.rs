@@ -191,8 +191,8 @@ pub trait ProposeEffectHandler {
     fn recovery_state(&self) -> Result<Option<RecoveryState>, CasperError>;
 
     /// Whether `own` can sign its recovery from `casper_snapshot`: a quorum
-    /// of the committee there has committed to it.
-    fn recovery_formable(
+    /// of the committee of the floor its block would have has committed to it.
+    async fn recovery_formable(
         &self,
         casper_snapshot: &CasperSnapshot,
         own: &[u8],
@@ -300,11 +300,10 @@ where
                 crate::rust::recovery::report_progress(None);
                 return Ok(None);
             };
-            let formable = self.propose_effect_handler.recovery_formable(
-                casper_snapshot,
-                &self.validator.public_key.bytes,
-                &state,
-            )?;
+            let formable = self
+                .propose_effect_handler
+                .recovery_formable(casper_snapshot, &self.validator.public_key.bytes, &state)
+                .await?;
             return Ok((!formable).then_some(NotReadyReason::Recovering));
         };
         crate::rust::recovery::report_progress(None);
@@ -460,6 +459,15 @@ where
             BlockCreatorResult::NoNewDeploys => {
                 record_propose_steps(constraints_ms, create_ms, 0, 0);
                 Ok((ProposeResult::failure(ProposeFailure::NoNewDeploys), None))
+            }
+            BlockCreatorResult::NotReady(reason) => {
+                record_propose_steps(constraints_ms, create_ms, 0, 0);
+                Ok((
+                    ProposeResult::failure(ProposeFailure::CheckConstraintsFailure(
+                        CheckProposeConstraintsFailure::NotReady(reason),
+                    )),
+                    None,
+                ))
             }
             BlockCreatorResult::Created(
                 block,
@@ -877,6 +885,7 @@ pub fn new_proposer<T: TransportLayer + Send + Sync + 'static>(
             conf,
             event_publisher,
             signing_record.clone(),
+            runtime_manager,
         ),
         allow_empty_blocks,
         signing_record,
@@ -1004,6 +1013,7 @@ pub struct ProductionProposeEffectHandler<T: TransportLayer + Send + Sync> {
     conf: RPConf,
     event_publisher: F1r3flyEvents,
     signing_record: Arc<SigningRecord>,
+    runtime_manager: RuntimeManager,
 }
 
 impl<T: TransportLayer + Send + Sync> ProductionProposeEffectHandler<T> {
@@ -1014,6 +1024,7 @@ impl<T: TransportLayer + Send + Sync> ProductionProposeEffectHandler<T> {
         conf: RPConf,
         event_publisher: F1r3flyEvents,
         signing_record: Arc<SigningRecord>,
+        runtime_manager: RuntimeManager,
     ) -> Self {
         Self {
             block_store,
@@ -1022,6 +1033,7 @@ impl<T: TransportLayer + Send + Sync> ProductionProposeEffectHandler<T> {
             conf,
             event_publisher,
             signing_record,
+            runtime_manager,
         }
     }
 }
@@ -1123,7 +1135,7 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
         Ok(self.block_store.get_recovery_state()?)
     }
 
-    fn recovery_formable(
+    async fn recovery_formable(
         &self,
         casper_snapshot: &CasperSnapshot,
         own: &[u8],
@@ -1134,7 +1146,9 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
             own,
             &state.recovery_id,
             &self.block_store,
-        )?;
+            &self.runtime_manager,
+        )
+        .await?;
         crate::rust::recovery::report_progress(Some(&progress));
         Ok(progress.quorum)
     }

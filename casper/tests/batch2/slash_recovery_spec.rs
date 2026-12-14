@@ -754,7 +754,7 @@ async fn a_slash_lost_to_the_merge_is_issued_again_by_the_merge_proposer() {
         .expect("create merge block")
     {
         BlockCreatorResult::Created(block, ..) => block,
-        BlockCreatorResult::NoNewDeploys => {
+        BlockCreatorResult::NoNewDeploys | BlockCreatorResult::NotReady(_) => {
             panic!("the merge proposer issues no block for the slash its merge lost")
         }
     };

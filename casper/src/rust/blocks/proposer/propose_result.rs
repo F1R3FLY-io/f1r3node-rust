@@ -107,6 +107,9 @@ pub enum BlockCreatorResult {
     /// expensive checkpoint replay during self-validation. The admission says how the
     /// block took fresh user deploys; `None` when it selected none.
     Created(BlockMessage, Bytes, Bytes, Option<DeployAdmission>),
+    /// The block this node would sign from the snapshot is not one it may
+    /// sign yet.
+    NotReady(NotReadyReason),
 }
 
 impl CheckProposeConstraintsResult {
