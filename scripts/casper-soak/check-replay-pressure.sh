@@ -18,7 +18,7 @@ finish() {
     elif [[ "$status" == 0 ]]; then
         status=1
     fi
-    printf '{"scope":"controlled-replay-pressure-profile","checks":"%s","exit":%s,"claim_discharge":"pending","node_execution":false,"required_rust_tests":24}\n' "$outcome" "$status" >"$OUT/summary.json.tmp"
+    printf '{"scope":"controlled-replay-pressure-profile","checks":"%s","exit":%s,"claim_discharge":"pending","node_execution":false,"required_rust_tests":34}\n' "$outcome" "$status" >"$OUT/summary.json.tmp"
     mv "$OUT/summary.json.tmp" "$OUT/summary.json"
     printf '%s\n' "$status" >"$OUT/exit.txt"
     exit "$status"
@@ -35,12 +35,12 @@ FILES=(
     scripts/casper-soak/src/lib.rs
     scripts/casper-soak/src/manifest.rs
     scripts/casper-soak/Cargo.toml Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml
-    docs/designs/replay-pressure-soak.md
+    docs/designs/replay-pressure-soak.md docs/designs/seal-interning-throughput-soak.md
 )
 shasum -a 256 "${FILES[@]}" >"$OUT/source-before.sha256"
 { rustc --version; cargo --version; } >"$OUT/tools.txt" 2>&1
 cargo test --locked --release -p casper-soak --bin casper-replay-pressure --test replay_pressure >"$OUT/fixtures.txt" 2>&1
-grep -F 'test result: ok. 24 passed; 0 failed; 0 ignored;' "$OUT/fixtures.txt" >/dev/null
+grep -F 'test result: ok. 34 passed; 0 failed; 0 ignored;' "$OUT/fixtures.txt" >/dev/null
 BIN="${CARGO_TARGET_DIR:-target}/release/casper-replay-pressure"
 "$BIN" identity >"$OUT/identity.json"
 jq -e '.profile_id == "replay-pressure" and (.source_digests | length) == 4 and (.executable_sha256 | test("^[0-9a-f]{64}$"))' "$OUT/identity.json" >/dev/null

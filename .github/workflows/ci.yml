@@ -296,7 +296,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ steps.target.outputs.target_sha }}
           fetch-depth: 0
@@ -364,7 +364,7 @@ jobs:
 
       - name: Upload exact target evidence
         if: inputs.target_sha != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: ci-target-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-target/ci-target.json
@@ -439,7 +439,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
@@ -464,7 +464,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -494,7 +494,7 @@ jobs:
       actions: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -644,7 +644,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -677,7 +677,7 @@ jobs:
         run: cargo test --locked -p supply-chain
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@v2.9.2
         with:
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') }}
 
@@ -702,7 +702,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -933,7 +933,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -944,7 +944,7 @@ jobs:
           toolchain: nightly-2026-02-09
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@v2.9.2
         with:
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') }}
 
@@ -1000,7 +1000,7 @@ jobs:
 
       - name: Retain cleanup verification
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: soak-cleanup-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -1025,7 +1025,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -1045,7 +1045,7 @@ jobs:
 
       - name: Upload supply-chain evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: supply-chain
           path: target/supply-chain/
@@ -1063,13 +1063,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
 
       - name: Link Checker
-        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        uses: lycheeverse/lychee-action@v2.9.0
         with:
           # Scope: local file links plus repository-hosting URLs only.
           # The broad exclude drops every http(s) URL; the includes add
@@ -1124,7 +1124,7 @@ jobs:
           - deploy-queue
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -1136,7 +1136,7 @@ jobs:
           components: llvm-tools-preview
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@v2.9.2
         with:
           shared-key: test-${{ matrix.crate }}
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') }}
@@ -1145,7 +1145,7 @@ jobs:
         run: bash .github/scripts/install-system-dependencies.sh
 
       - name: Install llvm-cov and nextest
-        uses: taiki-e/install-action@84f5ac3124727fb3d284d4d22ee9ab3654fd09a6 # v2.87.7
+        uses: taiki-e/install-action@v2.87.7
         with:
           tool: cargo-llvm-cov,nextest
 
@@ -1160,14 +1160,14 @@ jobs:
 
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: test-logs-${{ matrix.crate }}
           path: /tmp/test-logs/
           retention-days: 7
 
       - name: Upload coverage data
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: coverage-${{ matrix.crate }}
           path: target/coverage/coverage-${{ matrix.crate }}.lcov
@@ -1179,7 +1179,7 @@ jobs:
           vars.ENABLE_CODECOV == 'true'
           && github.event_name == 'pull_request'
           && github.event.pull_request.head.repo.full_name == github.repository
-        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        uses: codecov/codecov-action@v5.5.5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: target/coverage/coverage-${{ matrix.crate }}.lcov
@@ -1204,7 +1204,7 @@ jobs:
         partition: [1, 2]
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -1216,7 +1216,7 @@ jobs:
           components: llvm-tools-preview
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@v2.9.2
         with:
           shared-key: test-casper
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') }}
@@ -1225,7 +1225,7 @@ jobs:
         run: bash .github/scripts/install-system-dependencies.sh
 
       - name: Install llvm-cov and nextest
-        uses: taiki-e/install-action@84f5ac3124727fb3d284d4d22ee9ab3654fd09a6 # v2.87.7
+        uses: taiki-e/install-action@v2.87.7
         with:
           tool: cargo-llvm-cov,nextest
 
@@ -1256,14 +1256,14 @@ jobs:
 
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: test-logs-casper-${{ matrix.partition }}
           path: /tmp/test-logs/
           retention-days: 7
 
       - name: Upload coverage data
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: coverage-casper-${{ matrix.partition }}
           path: target/coverage/coverage-casper-${{ matrix.partition }}.lcov
@@ -1275,7 +1275,7 @@ jobs:
           vars.ENABLE_CODECOV == 'true'
           && github.event_name == 'pull_request'
           && github.event.pull_request.head.repo.full_name == github.repository
-        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        uses: codecov/codecov-action@v5.5.5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: target/coverage/coverage-casper-${{ matrix.partition }}.lcov
@@ -1300,7 +1300,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -1311,7 +1311,7 @@ jobs:
 
       - name: Download coverage data
         continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           pattern: coverage-*
           path: /tmp/coverage
@@ -1327,7 +1327,7 @@ jobs:
 
       - name: Upload summary
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: coverage-summary
           path: target-coverage-summary.md
@@ -1632,14 +1632,14 @@ jobs:
 
       - name: Checkout (for version)
         if: steps.publish_gate.outputs.publish == 'true'
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Load AMD64 Docker Image
         if: steps.publish_gate.outputs.publish == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-amd64
           path: /tmp/amd64
@@ -1651,7 +1651,7 @@ jobs:
 
       - name: Load ARM64 Docker Image
         if: steps.publish_gate.outputs.publish == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-arm64
           path: /tmp/arm64
@@ -1663,7 +1663,7 @@ jobs:
 
       - name: Log in to Docker Hub
         if: steps.publish_gate.outputs.publish == 'true'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        uses: docker/login-action@v3.7.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -1744,7 +1744,7 @@ jobs:
 
       - name: Log in to OCIR
         if: steps.publish_gate.outputs.publish == 'true'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        uses: docker/login-action@v3.7.0
         with:
           registry: ${{ secrets.OCIR_REGISTRY }}
           username: ${{ secrets.OCIR_USERNAME }}
@@ -1857,18 +1857,18 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout (for CHANGELOG.md)
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           persist-credentials: false
 
       - name: Load Docker artifact (amd64)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-amd64
           path: /tmp/amd64
 
       - name: Load Docker artifact (arm64)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-arm64
           path: /tmp/arm64
@@ -1921,7 +1921,7 @@ jobs:
           awk '/^## \[/{if(found) exit; found=1} found' CHANGELOG.md > RELEASE_NOTES.md
 
       - name: Update release and release artifacts
-        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
+        uses: ncipollo/release-action@v1.21.0
         with:
           artifacts: /tmp/artifacts/f1r3node-linux-amd64,/tmp/artifacts/f1r3node-linux-arm64
           prerelease: ${{ steps.release_type.outputs.prerelease }}

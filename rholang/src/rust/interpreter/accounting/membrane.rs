@@ -3,8 +3,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use super::comm_ledger::{CommLedger, Surface};
+use super::comm_ledger::CommLedger;
 use super::costs::comm_event_storage_cost;
 use super::rev_stack::seal::{purse_of, SealRecord};
 use super::rev_stack::{RevAmount, WalletOwner};
@@ -20,6 +21,26 @@ pub struct MembraneMeter {
     funding: Arc<dyn Funding>,
     replay: bool,
     held: Mutex<BTreeMap<Vec<u8>, RevAmount>>,
+    attribution_ns: AtomicU64,
+    attribution_spans: AtomicU64,
+}
+
+pub struct AttributionSpan(Option<(Arc<MembraneMeter>, Instant)>);
+
+impl AttributionSpan {
+    pub fn start() -> Self {
+        AttributionSpan(super::rev_stack::seal::meter().map(|meter| (meter, Instant::now())))
+    }
+}
+
+impl Drop for AttributionSpan {
+    fn drop(&mut self) {
+        if let Some((meter, started)) = self.0.take() {
+            let elapsed = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            meter.attribution_ns.fetch_add(elapsed, Ordering::Relaxed);
+            meter.attribution_spans.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,12 +77,21 @@ impl MembraneMeter {
             funding,
             replay,
             held: Mutex::new(BTreeMap::new()),
+            attribution_ns: AtomicU64::new(0),
+            attribution_spans: AtomicU64::new(0),
         })
     }
 
     pub fn gates(&self, record: &SealRecord) -> bool { self.funding.gates(record) }
 
     pub fn is_replay(&self) -> bool { self.replay }
+
+    pub fn attribution(&self) -> (Duration, u64) {
+        (
+            Duration::from_nanos(self.attribution_ns.load(Ordering::Relaxed)),
+            self.attribution_spans.load(Ordering::Relaxed),
+        )
+    }
 
     pub fn comm_needs(
         &self,
@@ -130,7 +160,7 @@ pub type Deferred = Pin<Box<dyn Future<Output = Result<(), InterpreterError>> + 
 struct FiringState {
     cost: i64,
     exhausted: bool,
-    work: Vec<(Surface, i64)>,
+    work: Vec<(SealRecord, i64)>,
     ops: Vec<Deferred>,
 }
 
@@ -196,7 +226,7 @@ impl Firing {
             state.ops.clear();
             return Err(InterpreterError::FiringExhausted);
         }
-        state.work.push((Surface::of(record), phlo));
+        state.work.push((record.clone(), phlo));
         Ok(())
     }
 
@@ -213,11 +243,11 @@ impl Firing {
     pub fn finish(&self, ledger: &CommLedger) -> Finished {
         let state = std::mem::take(&mut *self.state.lock().expect("firing lock"));
         if state.exhausted {
-            ledger.on_work(Some(Surface::of(&self.bound)), self.limit);
+            ledger.on_work_of(Some(&self.bound), self.limit);
             return Finished::Exhausted;
         }
-        for (surface, phlo) in state.work {
-            ledger.on_work(Some(surface), phlo);
+        for (record, phlo) in state.work {
+            ledger.on_work_of(Some(&record), phlo);
         }
         Finished::Within(state.ops)
     }
@@ -272,6 +302,7 @@ pub(crate) fn count_unbounded() { UNBOUNDED.fetch_add(1, Ordering::Relaxed); }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rust::interpreter::accounting::comm_ledger::Surface;
     use crate::rust::interpreter::accounting::rev_stack::seal::{Origin, SealKind};
 
     struct Fixed(Vec<(WalletOwner, RevAmount)>);
@@ -293,16 +324,12 @@ mod tests {
     fn owner(n: u8) -> WalletOwner { WalletOwner::Unforgeable(vec![n; 32]) }
 
     fn record(n: u8, price: u64, limit: u64) -> SealRecord {
-        SealRecord {
-            owner: owner(n),
-            kind: SealKind::Process,
-            origin: Origin {
-                envelope: vec![n],
-                signers: vec![owner(n)],
-                phlo_price: price,
-                phlo_limit: limit,
-            },
-        }
+        SealRecord::new(owner(n), SealKind::Process, Origin {
+            envelope: vec![n],
+            signers: vec![owner(n)],
+            phlo_price: price,
+            phlo_limit: limit,
+        })
     }
 
     fn follow(channels: i64) -> u64 { (1 + comm_event_storage_cost(channels).value) as u64 }
@@ -453,5 +480,30 @@ mod tests {
         let taken = precharged(async { (take_precharged(), take_precharged()) }).await;
         assert_eq!(taken, (true, false));
         assert!(!take_precharged());
+    }
+
+    #[tokio::test]
+    async fn an_attribution_span_adds_its_time_to_the_meter_in_scope() {
+        let meter = MembraneMeter::replay(Arc::new(Fixed(vec![])));
+        crate::rust::interpreter::accounting::rev_stack::seal::funded_by(
+            Some(meter.clone()),
+            async {
+                let span = AttributionSpan::start();
+                std::thread::sleep(Duration::from_millis(2));
+                drop(span);
+                drop(AttributionSpan::start());
+            },
+        )
+        .await;
+        let (elapsed, spans) = meter.attribution();
+        assert_eq!(spans, 2);
+        assert!(elapsed >= Duration::from_millis(2), "{elapsed:?}");
+    }
+
+    #[test]
+    fn an_attribution_span_outside_every_meter_records_nothing() {
+        let meter = MembraneMeter::play(Arc::new(Fixed(vec![])));
+        drop(AttributionSpan::start());
+        assert_eq!(meter.attribution(), (Duration::ZERO, 0));
     }
 }

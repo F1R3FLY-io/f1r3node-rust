@@ -154,6 +154,26 @@ I want an expiry outcome for an accepted deploy that no block includes.
 
 ## Planned Stories
 
+#### US-019: A concurrency contract for execution on RSpace
+
+> As a **virtual machine implementer**, I want **a stated concurrency contract for RSpace and measured scaling limits** so that **a machine other than the Rholang interpreter can use RSpace without a change to its correctness rules**.
+
+**Implemented in:** [EPIC-035](ToDos.md#epic-035-rspace-concurrency-roadmap)
+
+**Value Stream:** Ecosystem Integration
+
+**Status:** Planned
+
+**Design:** [RSpace Concurrency Roadmap](designs/rspace-concurrency-roadmap.md). This story is aspirational and has no schedule.
+
+**Acceptance Criteria:**
+- [ ] A benchmark measures RSpace with no interpreter, and a report gives the lock share of each serialization point on both lines.
+- [ ] Each change that removes a serialization point has an equivalence check on charges and traces.
+- [ ] A port between RSpace and a virtual machine exists, and the Rholang interpreter uses it with no behavior change.
+- [ ] The maintainer has recorded the data model, cost unit, and mixed COMM decisions of the design.
+
+---
+
 #### US-018: DePIN as the primary CI runner infrastructure
 
 > As a **CI maintainer**, I want **the ephemeral CI runners to use DePIN infrastructure first and OCI as the fallback, selected through a GitHub repository variable** so that **CI capacity does not depend on one cloud provider and its daily instance quota**.

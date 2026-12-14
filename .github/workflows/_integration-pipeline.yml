@@ -113,7 +113,7 @@ jobs:
           rm -rf ../artifacts /tmp/rust-node-docker.tar.gz
 
       - name: Clone Repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: ${{ inputs.checkout_repository != '' && inputs.checkout_repository || github.repository }}
           ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || github.sha }}
@@ -136,7 +136,7 @@ jobs:
           allow-unsafe-pr-checkout: true
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        uses: docker/setup-buildx-action@v3.12.0
 
       - name: Enable Containerd Image Store
         shell: bash -ex {0}
@@ -203,7 +203,7 @@ jobs:
               | gzip > /tmp/rust-node-docker.tar.gz
 
       - name: Save Docker Image
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: artifacts-docker-${{ matrix.arch }}
           path: /tmp/rust-node-docker.tar.gz
@@ -257,7 +257,7 @@ jobs:
       system_integration_ref: ${{ steps.pin.outputs.system_integration_ref }}
     steps:
       - name: Checkout pin reader
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
@@ -321,7 +321,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Clone system-integration
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: F1R3FLY-io/system-integration
           ref: ${{ env.SYSTEM_INTEGRATION_REF }}
@@ -402,7 +402,7 @@ jobs:
 
       - name: Create runner-management token
         id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@v3.2.0
         with:
           app-id: ${{ vars.CI_GITHUB_APP_ID }}
           private-key: ${{ secrets.CI_GITHUB_APP_PRIVATE_KEY }}
@@ -611,7 +611,7 @@ jobs:
             }
     steps:
       - name: Clone Repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: ${{ inputs.checkout_repository != '' && inputs.checkout_repository || github.repository }}
           ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || github.sha }}
@@ -633,7 +633,7 @@ jobs:
           allow-unsafe-pr-checkout: true
 
       - name: Clone system-integration
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: F1R3FLY-io/system-integration
           ref: ${{ needs.resolve_harness.outputs.system_integration_ref }}
@@ -641,7 +641,7 @@ jobs:
           persist-credentials: false
 
       - name: Load Docker Image (from build_docker_image artifact)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-${{ matrix.arch }}
           path: /tmp
@@ -709,7 +709,7 @@ jobs:
 
       - name: Upload Integration Test Logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: integration-logs-${{ matrix.arch }}-${{ matrix.provider }}-run${{ github.run_id }}-attempt${{ github.run_attempt }}
           path: system-integration/integration-tests/
@@ -776,7 +776,7 @@ jobs:
             }
     steps:
       - name: Clone Repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: ${{ inputs.checkout_repository != '' && inputs.checkout_repository || github.repository }}
           ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || github.sha }}
@@ -784,7 +784,7 @@ jobs:
           allow-unsafe-pr-checkout: true
 
       - name: Clone system-integration
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: F1R3FLY-io/system-integration
           ref: ${{ needs.resolve_harness.outputs.system_integration_ref }}
@@ -792,7 +792,7 @@ jobs:
           persist-credentials: false
 
       - name: Load Docker Image (from build_docker_image artifact)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-${{ matrix.arch }}
           path: /tmp
@@ -848,7 +848,7 @@ jobs:
 
       - name: Upload Slashing Test Logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: slash-logs-${{ matrix.arch }}-${{ matrix.provider }}-run${{ github.run_id }}-attempt${{ github.run_attempt }}
           path: system-integration/integration-tests/
@@ -900,7 +900,7 @@ jobs:
             }
     steps:
       - name: Clone Repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: ${{ inputs.checkout_repository != '' && inputs.checkout_repository || github.repository }}
           ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || github.sha }}
@@ -910,7 +910,7 @@ jobs:
           allow-unsafe-pr-checkout: true
 
       - name: Clone system-integration
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: F1R3FLY-io/system-integration
           ref: ${{ needs.resolve_harness.outputs.system_integration_ref }}
@@ -918,7 +918,7 @@ jobs:
           persist-credentials: false
 
       - name: Load Docker Image (from build_docker_image artifact)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-${{ matrix.arch }}
           path: /tmp
@@ -969,7 +969,7 @@ jobs:
 
       - name: Upload UCC Test Logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: ucc-logs-${{ matrix.arch }}-${{ matrix.provider }}-run${{ github.run_id }}-attempt${{ github.run_attempt }}
           path: system-integration/integration-tests/
@@ -992,7 +992,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Clone system-integration
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: F1R3FLY-io/system-integration
           ref: ${{ env.SYSTEM_INTEGRATION_REF }}
@@ -1035,7 +1035,7 @@ jobs:
 
       - name: Create runner-management token
         id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@v3.2.0
         with:
           app-id: ${{ vars.CI_GITHUB_APP_ID }}
           private-key: ${{ secrets.CI_GITHUB_APP_PRIVATE_KEY }}
@@ -1149,7 +1149,7 @@ jobs:
       contents: read
     steps:
       - name: Clone Repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: ${{ inputs.checkout_repository != '' && inputs.checkout_repository || github.repository }}
           ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || github.sha }}
@@ -1171,7 +1171,7 @@ jobs:
           allow-unsafe-pr-checkout: true
 
       - name: Load Docker Image
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-amd64
           path: /tmp
@@ -1261,7 +1261,7 @@ jobs:
             docker logs "$c" > "/tmp/logs/${name}.log" 2>&1 || true
           done
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@v4.6.2
         if: always()
         with:
           name: smoke-logs-docker-standalone
@@ -1283,7 +1283,7 @@ jobs:
       contents: read
     steps:
       - name: Clone Repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: ${{ inputs.checkout_repository != '' && inputs.checkout_repository || github.repository }}
           ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || github.sha }}
@@ -1305,7 +1305,7 @@ jobs:
           allow-unsafe-pr-checkout: true
 
       - name: Load Docker Image
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-amd64
           path: /tmp
@@ -1388,7 +1388,7 @@ jobs:
             docker logs "$c" > "/tmp/logs/${name}.log" 2>&1 || true
           done
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@v4.6.2
         if: always()
         with:
           name: smoke-logs-docker-shard
@@ -1410,7 +1410,7 @@ jobs:
       contents: read
     steps:
       - name: Clone Repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           repository: ${{ inputs.checkout_repository != '' && inputs.checkout_repository || github.repository }}
           ref: ${{ inputs.checkout_ref != '' && inputs.checkout_ref || github.sha }}
@@ -1447,7 +1447,7 @@ jobs:
           just --version
 
       - name: Load Docker Image
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-amd64
           path: /tmp
@@ -1537,7 +1537,7 @@ jobs:
           mkdir -p /tmp/logs
           cp /tmp/node-stdout.log /tmp/logs/ 2>/dev/null || true
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@v4.6.2
         if: always()
         with:
           name: smoke-logs-local-standalone

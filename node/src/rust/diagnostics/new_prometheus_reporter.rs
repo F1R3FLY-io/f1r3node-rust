@@ -222,7 +222,7 @@ mod upkeep_tests {
 
         let output = reporter.scrape_data();
         for expected in [
-            "v6_linearizer_alin_holds{source=\"f1r3fly.casper\"} 0",
+            "v7_linearizer_alin_holds{source=\"f1r3fly.casper\"} 0",
             "finalizer_commit_alin_violations{source=\"f1r3fly.casper\"} 0",
         ] {
             assert!(output.lines().any(|line| line == expected), "{output}");

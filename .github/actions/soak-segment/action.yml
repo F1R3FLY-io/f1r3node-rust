@@ -207,6 +207,7 @@ runs:
         OUT_DIR: /tmp/merge-recovery-soak/checkpoint
         SOAK_STATUS: in_progress
         SOAK_KIND: ${{ inputs.kind }}
+        SOAK_SERIES: ${{ inputs.gate == 'ca-release' && 'ca-release' || inputs.kind }}
         RUN_ID: ${{ github.run_id }}
         RUN_ATTEMPT: ${{ github.run_attempt }}
         DURATION_SECONDS: ${{ inputs.duration_seconds }}
@@ -263,7 +264,7 @@ runs:
     # console-history typo invisible for as long as it was.
     - name: Upload checkpoint (${{ inputs.label }})
       if: always() && inputs.deadline_epoch != '' && steps.aggregate.outputs.ready == 'true'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: soak-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.label }}
         path: /tmp/merge-recovery-soak/checkpoint

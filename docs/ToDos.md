@@ -26,6 +26,11 @@ The migration epics, EPIC-003 through EPIC-008, used a local coordination file, 
 
 ## Active Coordination
 
+- **CbC evidence history bloat (2026-12-11).** The `top-level-gitlab-profile` repository owns the design and the runtime change. The thread is its `docs/ToDos.md` INBOX entry "CbC evidence history bloat (from f1r3node-rust, 2026-12-11)", and the design is its `docs/designs/cbc-history-retention.md`. The maintainer approved the design on 2026-12-11. Runtime revision `d4078ea91ae8da71048d5c490f95e9f2760f319e` contains the change and `cbc-history-prune.py`. `claude-session-f1r3node-rust-d376e13c` claims the consumer work on branch `ci/cbc-evidence-history-git`:
+  1. Done: `cbc-history-prune.py --branch origin/dev --apply` from that revision removed 1,501 history files and wrote 51 `INDEX.json` files. Each removed file was compared with its recorded commit and path. The cleanup gate stays accepted, and strict discharge of all 422 tagged files gives the same result as before.
+  2. Next: remove the misnamed inventory `docs/cbc-evidence/history/9ba146f7...-casper-src-rust-casper-rs.claims.json` in a separate commit. Its bytes are the same as the correctly named `6a7bbe98...` copy, and no file names it.
+  3. Done on branch `ci/cbc-runtime-auto-prune-pin`: the `master` back-merge reached `dev` in PR #1349. The prune ran again from runtime revision `2cfd9faff91e021e1ac3c754278c3ead15973468` and removed the 26 history files that the back-merge brought.
+  4. Done on that branch in PR #1352, by `claude-session-f1r3node-rust-d376e13c`: `scripts/cbc-runtime.lock.json` pins revision `2cfd9faf`, and the lock and `scripts/ci/install-cbc-runtime.sh` add `cbc-history-prune.py`. That revision runs the prune before a command that writes evidence, unless `CI` is set or `CBC_HISTORY_PRUNE=off`. `scripts/ci/verify-soak-cleanup.sh` removes `model.json` and `regressions.json` from a package after it writes `report.json`, because the report contains them. The three files are cleanup artifacts, so the change needed cleanup package `soak-cleanup-20261211-02`. The maintainer signed one set approval on 2026-12-12 (UTC), and the cleanup gate reports `accepted`.
 - **Heartbeat H1 coordination (2026-10-19).** `pi-session-heartbeat-h1-cbc` owns H1 implementation and TASK-021-28 after the runtime handoff. `claude-session-f1r3node-rust-71` runs the outside-sandbox checks. F1/F2 are the baseline at `ed9b3c996`. The [design](designs/deploy-heartbeat-wake.md) records the H1 prototype. Local coordination uses `docs/handoffs/channel-deploy-heartbeat-wake-2026-10-18.md`, not a published reference.
 - **Maintainer identity ratification (2026-11-13).** Status: implemented locally on `ci/maintainer-identity-ratificatio`, claimed by Codex. The maintainer selected active `ci-maintainers` membership as an additional authority for commit authors. Focused policy, workflow, queue, and release checks passed. The registry proposal was removed. Review, commit, App configuration, and rollout through `master` and `ca-canary` remain pending.
 - **Consensus boundary track (2026-10-12).** EPIC-025 tracks the design PR #627 and the implementation by Nama21yo: issue #624 with PR #651, and issue #625. Decision D7 layers the PR #651 lifecycle runtime under the ReplicationMedium contract. Our role on PR #651 and issue #625 is reviewer feedback only.
@@ -5226,11 +5231,15 @@ blocked_by:
 tasks:
   - id: TASK-032-1
     title: "Register the A-LIN counters at zero and add the linearizer.advance timer"
-    status: in_progress
+    status: complete
+    completed_at: 2026-12-10
+    commit: 98234aa61e
     branch: ca/feature-alin-zero-counters-linearizer-timer
     pr_base_branch: ca-canary
     pull_request: 1234
     notes:
+      - "2026-12-11: the maintainer renamed the two series to v7.linearizer.alin-holds and v7.linearizer.advance.time (Amendment 4 of the design). The acceptance lines below keep the names of that time."
+      - "2026-12-10: PR #1234 merged into ca-canary as 98234aa61e."
       - "2026-12-09: review fixes in 2a3a3b86a0. The timer starts after the step holds the engine locks, immediately before Linearizer::advance. A step that fails after an emit logs the emitted blocks with partial=true and records no sample."
       - "2026-12-09: 0c5f41b958 adds V6Engine::catch_up. While its guard is held, emitting steps record no sample and log catch_up=true. The restore loop of PR #1307 (restore_approved) calls tick() and must hold this guard, or its catch-up steps enter the timer."
     acceptance:
@@ -5300,6 +5309,57 @@ tasks:
       - "The run plan pins the candidate, the master baseline, the shared rate, and the durations before the paired runs."
       - "Docker and subprocess verdicts are reported separately."
       - "The slope verdict for each provider is posted on issue #1213."
+  - id: TASK-032-6
+    title: "Add the envelope and seal-attribution series for the seal-interning soak"
+    status: complete
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-10T21:00:00Z
+    completed_at: 2026-12-10
+    commit: c57a3feb51
+    branch: ca/feature-throughput-scaling-suite
+    pr_base_branch: ca/perf-seal-interning
+    pull_request: 1327
+    notes:
+      - "2026-12-10: the maintainer approved docs/designs/seal-interning-throughput-soak.md. Amendment 1 uses v6.envelope.time, because Protocol 7 replay does not record block.replay.phase.user-deploys.*."
+      - "The timer adds four regions: dispatch, handle_result, eval_cost_signed_term, and seal::admits_comm. The accumulator is in MembraneMeter, so no new task-local grows spawned futures."
+      - "reduce.rs is cbc=mandatory. The reduce.rs waiver covers this change: ba8fb77522 extended it to the seal-attribution spans, together with the PR #1322 seal-entry memo."
+      - "2026-12-11: the maintainer renamed the envelope series to v7.envelope.time (Amendment 2 of the design). The series measures Protocol 7 envelopes. Earlier notes and the reduce.rs waiver reason keep the old name."
+      - "2026-12-11: the same change renamed v7.void-blocks, v7.conservation.audit.failures, and v7.conservation.audit.runs from the v6 prefix."
+      - "2026-12-11: scripts/bench/extend-issue24-metrics.sh adds the envelope and seal-attribution series to the telemetry that each soak records. The harness adds the play and replay phases together."
+    acceptance:
+      - "Each play and replay envelope records v6.envelope.time, accounting.seal-attribution.time, and accounting.seal-attribution.spans with a phase label."
+      - "A test plays and replays a block with a COMM and checks the samples."
+      - "Each block replay writes one 'replayed block envelopes' log line with the block sums (added with TASK-032-7)."
+  - id: TASK-032-7
+    title: "Add the same-protocol seal-interning mode to the replay-pressure profile"
+    status: complete
+    completed_at: 2026-12-11
+    claimed_by: claude-session-d376e13c
+    claimed_at: 2026-12-10T22:00:00Z
+    branch: ca/feature-throughput-scaling-suite
+    pull_request: 1327
+    notes:
+      - "2026-12-10: the mode, 10 new fixture tests (34 in total), the claim text, and the check script are done. check-replay-pressure.sh passes."
+      - "2026-12-10: review package casper-replay-pressure-20261210-01 at ba8fb77522. The check script exits 0, the 34 tests pass, and the sources do not change during the check. The four ledgers are pending against the new report."
+      - "2026-12-11: jltatbeach accepted the binding in PR #1327 comment 7619265061 at f8d0faea03 and signed the acceptance payload in the cbc-acceptance namespace. The acceptance package casper-replay-pressure-acceptance-20261210-01 and the four discharged ledgers carry the new claim digest."
+      - "2026-12-11: the review of PR #1327 found that the first payload copied an incorrect limit: no CI workflow runs the replay-pressure fixtures. jltatbeach signed a corrected payload. Package casper-replay-pressure-acceptance-20261210-02 supersedes -01, and the four ledgers point to it."
+      - "2026-12-11: the profile reads v7.linearizer.alin-holds after the rename in 3dd58ad32e. Review package casper-replay-pressure-20261211-01 at 3dd58ad32e: the check script exits 0, the 34 tests pass, and the sources do not change during the check. The four ledgers are pending against the new report. Remaining: a new maintainer acceptance of CLAIM-CASPER-SOAK-009."
+      - "2026-12-12 (UTC): jltatbeach accepted the binding in PR #1351 comment 7644300892 at 7ac21f8c87 and signed the acceptance payload in the cbc-acceptance namespace. The acceptance package casper-replay-pressure-acceptance-20261211-01 records the signature. The four ledgers are discharged."
+    acceptance:
+      - "The mode checks the revert, the cross-build observer, coverage, and the gain verdict of the design."
+      - "The replay-pressure claim gets the new statements, and its CbC evidence is verified and accepted again."
+  - id: TASK-032-8
+    title: "Add the seal deploy kind to the system-integration capacity harness and repin"
+    status: pending
+    notes:
+      - "Cross-repository: the change is in system-integration. Record the request in its docs/ToDos.md INBOX."
+  - id: TASK-032-9
+    title: "Build the baseline revert, the cross-build observer adapter, and the L1 sweep for both roles"
+    status: pending
+    blocked_by: [TASK-032-6, TASK-032-7, TASK-032-8]
+    notes:
+      - "The baseline is the candidate head with 9482dc11c7, e5e178df76, and c1f93b1f3a reverted. The revert conflicts in dispatch.rs, reduce.rs, and seal.rs must keep the four timer regions."
+      - "The adapter must write the overlay for the baseline in the seal-interning mode, start the readonly node with the other binary, and make replay_block observations from the 'replayed block envelopes' log lines in the measured window."
 ```
 
 **Context:** Issue #24 closes when this profile shows that the Protocol 7 A-LIN path scales as O(n) and the regular-train merge scales as O(n²). The design records the decisions of 2026-11-29 and 2026-12-01.
@@ -5466,6 +5526,71 @@ reference:
 
 ---
 
+### EPIC-035: RSpace Concurrency Roadmap
+
+```yaml
+epic_id: EPIC-035
+title: "RSpace Concurrency Roadmap"
+status: pending
+priority: p3
+user_story: US-019
+branch: ca/docs-rspace-concurrency-roadmap
+pr_base_branch: ca-canary
+created_at: 2026-12-11
+updated_at: 2026-12-11
+claimed_by: null
+claimed_at: null
+blocked_by:
+  - "The design is a proposal. The maintainer has not ratified it or answered decisions D1 to D5."
+decision: "2026-12-11: the user asked for an aspirational roadmap document on a branch from ca-canary, with a machine-neutral contract, a code reading only, and proposals for new or extended benchmarks."
+tasks:
+  - id: TASK-035-1
+    title: "RSpace benchmark with a trivial matcher and no interpreter (B1)"
+    status: pending
+    priority: p3
+    claimed_by: null
+    blocked_by: []
+    acceptance:
+      - "The benchmark runs produce and consume on byte types with a matcher that compares bytes"
+      - "The report gives throughput for each core count on the dev and ca-canary revisions"
+
+  - id: TASK-035-2
+    title: "Probes on the channel locks, the checkpoint mutex, and the hot store shards (B4)"
+    status: pending
+    priority: p3
+    claimed_by: null
+    blocked_by: []
+    acceptance:
+      - "The lock probe reports acquisitions, contended acquisitions, and wait time for each new site"
+      - "The probes compile to plain locks when the scaling-probes feature is off"
+
+  - id: TASK-035-3
+    title: "Stripe collision report (B5)"
+    status: pending
+    priority: p3
+    claimed_by: null
+    blocked_by: []
+    acceptance:
+      - "The report gives the stripes held for each operation and the collision rate for each workload"
+
+  - id: TASK-035-4
+    title: "Lock share report and a ranked plan for opportunities O1 to O8"
+    status: pending
+    priority: p3
+    claimed_by: null
+    blocked_by:
+      - TASK-035-1
+      - TASK-035-2
+      - TASK-035-3
+    acceptance:
+      - "The design document records the lock share of each site and marks each opportunity as supported or not supported"
+```
+
+The design is the [RSpace Concurrency Roadmap](designs/rspace-concurrency-roadmap.md).
+The tasks cover its first phase only. Later phases get tasks after TASK-035-4.
+
+---
+
 ## Epic Dependency Graph
 
 ```text
@@ -5477,6 +5602,7 @@ EPIC-020 (node log and accept-path limits, complete 2026-10-06) ─> merged to d
 EPIC-017 harness + PR #441 stage metrics ─> EPIC-021 (issue #24 root cause, fix/issue-24 -> dev)
 EPIC-021 evidence + EPIC-025 boundary (PR #651) ─> EPIC-027 (issue #24 close-out, perf/issue-24-adaptive-execution -> dev)
 PR #1118 + PR #1201 ratification ─> EPIC-032 (issue #24 comparison, ca/feature-protocol-7-replay-pressure-soak -> ca-canary)
+PR #1327 scaling harness ─> EPIC-035 (RSpace concurrency roadmap, ca/docs-rspace-concurrency-roadmap -> ca-canary)
 EPIC-019 (node observation, PR #447 -> dev) ─> EPIC-017 TASK-017-12 node prerequisite (soak branch)
 EPIC-011 (TLA exhaustive baseline, complete) ─> EPIC-012 / TASK-012-22
 EPIC-012 (open-issue PR queue)              (all other lanes start independently)

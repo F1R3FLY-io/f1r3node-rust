@@ -106,16 +106,16 @@ mod tests {
     use crate::rust::interpreter::accounting::rev_stack::WalletOwner;
 
     fn payer(owner: u8) -> Option<SealRecord> {
-        Some(SealRecord {
-            owner: WalletOwner::Unforgeable(vec![owner; 32]),
-            kind: SealKind::Signed,
-            origin: Origin {
+        Some(SealRecord::new(
+            WalletOwner::Unforgeable(vec![owner; 32]),
+            SealKind::Signed,
+            Origin {
                 envelope: vec![9; 64],
                 signers: vec![WalletOwner::Unforgeable(vec![owner; 32])],
                 phlo_price: 1,
                 phlo_limit: 0,
             },
-        })
+        ))
     }
 
     #[test]

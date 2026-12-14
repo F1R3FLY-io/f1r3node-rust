@@ -104,7 +104,7 @@ impl WalletOwner {
     pub fn canonical_bytes(&self) -> Vec<u8> {
         match self {
             WalletOwner::Address(address) => {
-                let s = address.to_base58();
+                let s = address.as_base58();
                 let mut out = Vec::with_capacity(1 + 4 + s.len());
                 out.push(TAG_ADDRESS);
                 push_len_prefixed(&mut out, s.as_bytes());

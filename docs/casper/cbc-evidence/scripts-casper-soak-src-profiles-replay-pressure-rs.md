@@ -1,50 +1,49 @@
 # CbC Evidence: scripts/casper-soak/src/profiles/replay_pressure.rs
 
-The controlled fixtures pass at the per-session revision. The binding waits for a new human acceptance. Node correctness and live execution are outside this claim.
+jltatbeach accepted this bounded binding in PR #1351 comment 7644300892 and signed the acceptance payload. Node correctness and live execution are outside this discharge.
 
 ```json
 {
   "artifact": {
     "path": "scripts/casper-soak/src/profiles/replay_pressure.rs",
     "id": "scripts-casper-soak-src-profiles-replay-pressure-rs",
-    "commit": "ac00ee223365f4ddc47b50191b23efbd645054ea",
+    "commit": "3dd58ad32e5338af58a2c643dd81ffa848867406",
     "commit_is_base": true,
     "working_tree": false,
-    "sha256": "2f12870f613356be7c09675bd1000114069256c0b54a108cf0a1e177f83de486"
+    "sha256": "f2936d64102cf5ea6d651f76814dde54b6303f557b3b2279cff4b5024a987bab"
   },
   "claim": "docs/claims/casper-soak-replay-pressure.md",
   "claim_ids": [
     "CLAIM-CASPER-SOAK-009"
   ],
   "claim_digests": {
-    "docs/claims/casper-soak-replay-pressure.md": "514cd94511e6f71a7032c84b39c59b8be14b4819618eb7302dd5e698d58ea28a"
+    "docs/claims/casper-soak-replay-pressure.md": "7bb55cd165bad83c2951b0bddd67552e34d80ffc8d98203171491780fb0a9d5f"
   },
   "adapter": "embedded",
-  "status": "pending",
+  "status": "discharged",
   "scope": "controlled-replay-pressure-profile",
   "evidence": {
-    "kind": "controlled-fixtures-awaiting-binding-review",
-    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261209-02/report.json",
-    "sha256": "bce3c496fbaf415efae3c000294bfb57a86310e5752444347dd4785e56615d2e"
+    "kind": "accepted-controlled-fixtures",
+    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261211-01/report.json",
+    "sha256": "4a004c490382917631e709d81bdeb542b69636e1d51d2cad4192d3e5ec18700c"
   },
   "tiers": {
     "refutation": "controlled-fixtures-pass",
     "construction": "not-applicable",
-    "binding": "pending"
+    "binding": "passed"
   },
   "phase_status": {
-    "pre_task_032_4": "pending"
+    "pre_task_032_4": "discharged"
   },
   "soak": "pending",
   "waiver": null,
-  "verified_at": "2026-12-09T17:52:27Z",
-  "pending": [
-    "human-binding-acceptance"
-  ],
+  "verified_at": "2026-12-12T04:25:04Z",
+  "pending": [],
+  "accepted_by": "jltatbeach",
   "previous_ledger": {
-    "commit": "ac00ee223365f4ddc47b50191b23efbd645054ea",
+    "commit": "7ac21f8c87f1eb5f6d87b1dcd356a053e81239db",
     "path": "docs/casper/cbc-evidence/scripts-casper-soak-src-profiles-replay-pressure-rs.md",
-    "sha256": "69f54c43a5b96c525fcd085b50bb2f426422469f6c36b9047021cd04c58d5747"
+    "sha256": "6908d0244bc52e966f869134ebda38fdae7d44e4a591ded24e82f346122632d9"
   }
 }
 ```
