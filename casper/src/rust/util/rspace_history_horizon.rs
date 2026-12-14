@@ -47,7 +47,6 @@ use models::rust::casper::protocol::casper_message::BlockMessage;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use shared::rust::store::key_value_store::KvStoreError;
 
-use crate::rust::casper::CasperShardConf;
 use crate::rust::util::bounded_cache::BoundedCache;
 
 pub(crate) type StateRootsCache = BoundedCache<BlockHash, [Blake2b256Hash; 2]>;
@@ -107,14 +106,14 @@ pub fn compute_forward_horizon_roots(
     dag: &KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
     lfb: &BlockMessage,
-    casper_shard_conf: &CasperShardConf,
+    max_parent_depth: i32,
     min_block_number: i64,
 ) -> Result<Vec<Blake2b256Hash>, KvStoreError> {
     compute_forward_horizon_roots_cached(
         dag,
         block_store,
         lfb,
-        casper_shard_conf,
+        max_parent_depth,
         min_block_number,
         None,
     )
@@ -124,11 +123,11 @@ pub(crate) fn compute_forward_horizon_roots_cached(
     dag: &KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
     lfb: &BlockMessage,
-    casper_shard_conf: &CasperShardConf,
+    max_parent_depth: i32,
     min_block_number: i64,
     cache: Option<&StateRootsCache>,
 ) -> Result<Vec<Blake2b256Hash>, KvStoreError> {
-    if casper_shard_conf.max_parent_depth == i32::MAX {
+    if max_parent_depth == i32::MAX {
         // Depth check disabled — joiner can validate against any historical
         // block. Fall back to no horizon sync; caller can opt into full
         // replay (`disable-lfs = true`) instead.

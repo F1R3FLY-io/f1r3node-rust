@@ -101,7 +101,7 @@ async fn returns_empty_when_max_parent_depth_is_unlimited() {
         let dag = block_dag_storage.get_representation().expect("dag representation");
         let conf = mk_conf(i32::MAX, 0);
 
-        let roots = compute_forward_horizon_roots(&dag, &block_store, &chain[4], &conf, horizon_floor(&chain[4], &conf)).unwrap();
+        let roots = compute_forward_horizon_roots(&dag, &block_store, &chain[4], conf.max_parent_depth, horizon_floor(&chain[4], &conf)).unwrap();
         assert!(
             roots.is_empty(),
             "horizon should be empty when max_parent_depth is unlimited (caller falls back to disable-lfs replay)"
@@ -131,7 +131,7 @@ async fn includes_main_chain_ancestors_within_horizon() {
             &dag,
             &block_store,
             &chain[5],
-            &conf,
+            conf.max_parent_depth,
             horizon_floor(&chain[5], &conf),
         )
         .unwrap();
@@ -173,7 +173,7 @@ async fn excludes_blocks_outside_horizon() {
             &dag,
             &block_store,
             &chain[9],
-            &conf,
+            conf.max_parent_depth,
             horizon_floor(&chain[9], &conf),
         )
         .unwrap();
@@ -231,7 +231,7 @@ async fn returns_lfb_only_when_horizon_at_genesis() {
             &dag,
             &block_store,
             &chain[1],
-            &conf,
+            conf.max_parent_depth,
             horizon_floor(&chain[1], &conf),
         )
         .unwrap();
@@ -267,7 +267,7 @@ async fn ordered_by_descending_height() {
             &dag,
             &block_store,
             &chain[5],
-            &conf,
+            conf.max_parent_depth,
             horizon_floor(&chain[5], &conf),
         )
         .unwrap();
@@ -365,7 +365,7 @@ async fn pre_state_included_for_multi_parent_block() {
             &dag,
             &block_store,
             &merged,
-            &conf,
+            conf.max_parent_depth,
             horizon_floor(&merged, &conf),
         )
         .unwrap();
@@ -414,7 +414,7 @@ async fn single_parent_pre_state_dedupes_against_parent_post_state() {
             &dag,
             &block_store,
             &chain[3],
-            &conf,
+            conf.max_parent_depth,
             horizon_floor(&chain[3], &conf),
         )
         .unwrap();
@@ -477,11 +477,16 @@ async fn horizon_roots_must_cover_every_block_the_replay_resets_to() {
         let dag = block_dag_storage
             .get_representation()
             .expect("dag representation");
-        let roots: std::collections::HashSet<Blake2b256Hash> =
-            compute_forward_horizon_roots(&dag, &block_store, &lfb, &conf, replay_floor)
-                .unwrap()
-                .into_iter()
-                .collect();
+        let roots: std::collections::HashSet<Blake2b256Hash> = compute_forward_horizon_roots(
+            &dag,
+            &block_store,
+            &lfb,
+            conf.max_parent_depth,
+            replay_floor,
+        )
+        .unwrap()
+        .into_iter()
+        .collect();
 
         let mut missing: Vec<String> = Vec::new();
         for b in chain

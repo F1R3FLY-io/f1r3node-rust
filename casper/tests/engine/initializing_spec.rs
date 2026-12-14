@@ -1668,6 +1668,165 @@ async fn a_joiner_judges_an_anchor_by_its_shards_epoch_length_not_its_own() {
     InitializingSpec::after_each(&fixture);
 }
 
+/// A joiner configured with a shallower parent depth and deploy lifespan than
+/// its shard's still fetches the history the shard's rules read: a block
+/// inside the shard's restore window but below the one its own configuration
+/// gives has its parent requested.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_joiner_sizes_its_restore_window_by_its_shards_parameters_not_its_own() {
+    use casper::rust::engine::engine::Engine;
+    use models::rust::block_implicits::get_random_block;
+    use models::rust::casper::protocol::casper_message::{ApprovedBlockCandidate, FinalizedFloor};
+
+    let mut fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    fixture.casper_shard_conf.max_parent_depth = 1;
+    fixture.casper_shard_conf.deploy_lifespan = 1;
+    let genesis = fixture.genesis.clone();
+    fixture
+        .rp_conf_ask
+        .chain_id
+        .set_once(genesis.block_hash.clone())
+        .expect("pin the genesis");
+
+    let block_at = |number: i64, parents: Vec<Bytes>| {
+        let mut block = get_random_block(
+            Some(number),
+            None,
+            None,
+            Some(genesis.body.state.post_state_hash.clone()),
+            None,
+            None,
+            None,
+            Some(parents),
+            Some(vec![]),
+            Some(vec![]),
+            Some(vec![]),
+            Some(vec![]),
+            Some(fixture.casper_shard_conf.shard_name.clone()),
+            None,
+        );
+        block.header.chain_id = genesis.block_hash.clone();
+        block.body.state.bonds = genesis.body.state.bonds.clone();
+        block
+    };
+    // The shard's window reaches its parent depth, gc buffer and deploy
+    // lifespan below the anchor; the joiner's own reaches 12 below it.
+    let anchor_number = 100;
+    let below_parent = Bytes::from(vec![0xab; 32]);
+    let parent = fixture
+        .validator_id
+        .sign_block(&block_at(anchor_number - 40, vec![below_parent.clone()]));
+    let mut anchor = block_at(anchor_number, vec![parent.block_hash.clone()]);
+    anchor.body.state.floor = Some(FinalizedFloor {
+        floor_hash: Bytes::from(vec![0xcd; 32]),
+        floor_number: anchor_number - 1,
+        frontier_hash: Bytes::from(vec![0xcd; 32]),
+        frontier_number: anchor_number - 1,
+    });
+    let anchor = fixture.validator_id.sign_block(&anchor);
+    let approved_block = ApprovedBlock {
+        candidate: ApprovedBlockCandidate {
+            block: anchor.clone(),
+            required_sigs: 0,
+        },
+        sigs: vec![],
+        anchor_proof: Some(super::setup::witnessed(&genesis, &anchor)),
+    };
+
+    let requested = |hash: &Bytes| {
+        sent(&fixture, "BlockRequest").iter().any(|content| {
+            models::casper::BlockRequestProto::decode(content.as_ref())
+                .expect("BlockRequest")
+                .hash
+                == *hash
+        })
+    };
+    let wait_for_request = |hash: Bytes| {
+        let requested = &requested;
+        async move {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while !requested(&hash) {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .is_ok()
+        }
+    };
+
+    let engine = engine_on_an_empty_dag(&fixture, None).await;
+    let joining = tokio::spawn({
+        let (engine, sender) = (engine.clone(), fixture.local.clone());
+        async move {
+            engine
+                .handle(sender, CasperMessage::ApprovedBlock(approved_block))
+                .await
+        }
+    });
+    assert!(
+        wait_for_request(genesis.block_hash.clone()).await,
+        "the joiner asks for its genesis"
+    );
+    engine
+        .handle(
+            fixture.local.clone(),
+            CasperMessage::BlockMessage(genesis.clone()),
+        )
+        .await
+        .expect("genesis handling");
+    assert!(
+        wait_for_request(anchor.block_hash.clone()).await,
+        "the restore asks for the anchor"
+    );
+    engine
+        .handle(
+            fixture.local.clone(),
+            CasperMessage::BlockMessage(anchor.clone()),
+        )
+        .await
+        .expect("anchor handling");
+    let sent_so_far = || {
+        fixture
+            .transport_layer
+            .get_all_requests()
+            .iter()
+            .filter_map(|request| match &request.msg.message {
+                Some(ProtocolMessage::Packet(packet)) if packet.type_id == "BlockRequest" => {
+                    Some(hex::encode(
+                        models::casper::BlockRequestProto::decode(packet.content.as_ref())
+                            .expect("BlockRequest")
+                            .hash,
+                    ))
+                }
+                Some(ProtocolMessage::Packet(packet)) => Some(packet.type_id.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        wait_for_request(parent.block_hash.clone()).await,
+        "the restore asks for the anchor's parent {}; sent {:?}, joining finished {}",
+        hex::encode(&parent.block_hash),
+        sent_so_far(),
+        joining.is_finished()
+    );
+    engine
+        .handle(
+            fixture.local.clone(),
+            CasperMessage::BlockMessage(parent.clone()),
+        )
+        .await
+        .expect("parent handling");
+    let fetched_below = wait_for_request(below_parent).await;
+    joining.abort();
+    InitializingSpec::after_each(&fixture);
+    assert!(
+        fetched_below,
+        "a block 40 below the anchor is inside the shard's window, so its parent is fetched"
+    );
+}
+
 /// A page whose record is signed by too little of the committee before it
 /// proves nothing, and the joiner does not restore the anchor.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -190,9 +190,19 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     genesis_asked_at: Mutex<Option<Instant>>,
     /// The genesis block this node awaits, with where to hand it over.
     awaited_genesis: Mutex<Option<(BlockHash, tokio::sync::oneshot::Sender<BlockMessage>)>>,
-    /// The shard's fault-tolerance threshold and epoch length, read from its
-    /// genesis once.
-    shard_rules: tokio::sync::Mutex<Option<(crate::rust::safety::clique_oracle::FtThreshold, i32)>>,
+    /// The shard's rules, read from its genesis once.
+    shard_rules: tokio::sync::Mutex<Option<ShardRules>>,
+}
+
+/// What a joiner reads from the genesis it pins before it holds any other
+/// state: the rules that check an anchor, and those that size the history a
+/// restore fetches below it.
+#[derive(Clone, Copy, Debug)]
+struct ShardRules {
+    threshold: crate::rust::safety::clique_oracle::FtThreshold,
+    epoch_length: i32,
+    max_parent_depth: i32,
+    deploy_lifespan: i64,
 }
 
 /// Cache each restored block's own committed floor and frontier, so the first
@@ -891,16 +901,16 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         Ok(false)
     }
 
-    /// The shard's fault-tolerance threshold and epoch length, read from the
-    /// state of the genesis this node pins. They are fixed in the PoS contract
-    /// at genesis, so a joiner checks anchors and handoff records with the
-    /// shard's own values, whatever its configuration says. The genesis block
-    /// comes from the block store or, asked by its hash, from `sender`.
+    /// The shard's rules, read from the state of the genesis this node pins.
+    /// They are fixed in the PoS contract at genesis, so a joiner checks
+    /// anchors and handoff records, and sizes its restore, with the shard's
+    /// own values, whatever its configuration says. The genesis block comes
+    /// from the block store or, asked by its hash, from `sender`.
     async fn shard_rules(
         &self,
         sender: &PeerNode,
         genesis: &BlockHash,
-    ) -> Result<(crate::rust::safety::clique_oracle::FtThreshold, i32), String> {
+    ) -> Result<ShardRules, String> {
         let mut rules = self.shard_rules.lock().await;
         if let Some(known) = *rules {
             return Ok(known);
@@ -962,12 +972,27 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             )
             .await
             .map_err(|e| format!("reading genesis's consensus parameters failed: {e}"))?;
-        let known = (
-            crate::rust::safety::clique_oracle::FtThreshold::from_ppm(ppm),
-            parameters.epoch_length,
-        );
+        let known = ShardRules {
+            threshold: crate::rust::safety::clique_oracle::FtThreshold::from_ppm(ppm),
+            epoch_length: parameters.epoch_length,
+            max_parent_depth: parameters.max_parent_depth,
+            deploy_lifespan: parameters.deploy_lifespan,
+        };
         *rules = Some(known);
         Ok(known)
+    }
+
+    /// The rules read from genesis when this node checked the proof of the
+    /// anchor it restores. Every anchor above genesis that starts a restore
+    /// passed that check.
+    async fn read_shard_rules(&self) -> Result<ShardRules, CasperError> {
+        (*self.shard_rules.lock().await).ok_or_else(|| {
+            CasperError::RuntimeError(
+                "an anchor above genesis is restored only after its proof check read the \
+                 shard's rules from genesis"
+                    .to_string(),
+            )
+        })
     }
 
     /// The committee `approved_block`'s proof is checked against, followed from
@@ -1111,13 +1136,15 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             }
             Ok(Some(genesis)) if shard_name_is_valid && on_this_chain => {
                 match self.shard_rules(&sender, genesis).await {
-                    Ok((threshold, epoch_length)) => match self
-                        .follow_handoff_records(&sender, &approved_block, genesis, threshold)
+                    Ok(rules) => match self
+                        .follow_handoff_records(&sender, &approved_block, genesis, rules.threshold)
                         .await
                     {
                         Ok(chain) => Validate::approved_block(
                             &approved_block,
-                            chain.as_ref().map(|chain| (chain, epoch_length, threshold)),
+                            chain
+                                .as_ref()
+                                .map(|chain| (chain, rules.epoch_length, rules.threshold)),
                         ),
                         Err(reason) => Err(reason),
                     },
@@ -1240,11 +1267,12 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                             .max()
                             .unwrap_or(0);
                         let shard = &self.casper_shard_conf;
+                        let rules = self.read_shard_rules().await?;
                         let required = horizon_required_height(
                             peer_floor,
-                            shard.max_parent_depth,
+                            rules.max_parent_depth,
                             shard.mergeable_channels_gc_depth_buffer,
-                            shard.deploy_lifespan,
+                            rules.deploy_lifespan,
                             shard.enable_block_store_gc,
                             shard.enable_history_pruning,
                         );
@@ -1447,18 +1475,39 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // Starting minimum block height. When latest blocks are downloaded new minimum will be calculated.
         let block = &approved_block.candidate.block;
         let start_block_number = proto_util::block_number(block);
+        let depth_buffer = self.casper_shard_conf.mergeable_channels_gc_depth_buffer;
+        // The windows are sized by the shard's rules, not this node's
+        // configuration: they must hold what every block it judges reads.
         // Compute the LFS lower bound: take the lower (= older floor) of
         // (a) deploy_lifespan window and (b) forward-horizon parent reach.
         // See `rspace_history_horizon::lfs_min_block_number` for the rule
         // and `casper/tests/util/rspace_history_horizon_test.rs` plus the
-        // module's `#[cfg(test)] mod tests` for the spec.
-        let unseeded_min_block_number =
-            crate::rust::util::rspace_history_horizon::lfs_min_block_number(
-                start_block_number,
-                self.casper_shard_conf.deploy_lifespan,
-                self.casper_shard_conf.max_parent_depth,
-                self.casper_shard_conf.mergeable_channels_gc_depth_buffer,
-            );
+        // module's `#[cfg(test)] mod tests` for the spec. Genesis has nothing
+        // below it.
+        let rules = if block.header.parents_hash_list.is_empty() {
+            None
+        } else {
+            Some(self.read_shard_rules().await?)
+        };
+        let (unseeded_min_block_number, min_state_block_number) = match rules {
+            None => (0, 0),
+            Some(rules) => (
+                crate::rust::util::rspace_history_horizon::lfs_min_block_number(
+                    start_block_number,
+                    rules.deploy_lifespan,
+                    rules.max_parent_depth,
+                    depth_buffer,
+                ),
+                // How deep rspace state and the mergeable replay reach.
+                // Shallower than the block floor by design — see
+                // `lfs_min_state_block_number`.
+                crate::rust::util::rspace_history_horizon::lfs_min_state_block_number(
+                    start_block_number,
+                    rules.max_parent_depth,
+                    depth_buffer,
+                ),
+            ),
+        };
 
         // The anchor commits its floor and frontier, and a restored node needs
         // to hold both blocks to derive finality from the anchor up. Widening
@@ -1473,15 +1522,6 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             ),
             None => unseeded_min_block_number,
         };
-
-        // How deep rspace state and the mergeable replay reach. Shallower than
-        // the block floor by design — see `lfs_min_state_block_number`.
-        let min_state_block_number =
-            crate::rust::util::rspace_history_horizon::lfs_min_state_block_number(
-                start_block_number,
-                self.casper_shard_conf.max_parent_depth,
-                self.casper_shard_conf.mergeable_channels_gc_depth_buffer,
-            );
 
         tracing::info!(
             "request_approved_state: start (block {}, min_height {}, state_min_height {}, unseeded_min_height {}, floor committed {})",
@@ -1646,15 +1686,20 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // check in `validate::parents`.
         {
             let dag = self.block_dag_storage.get_representation()?;
-            let horizon_roots =
-                crate::rust::util::rspace_history_horizon::compute_forward_horizon_roots(
-                    &dag,
-                    &self.block_store,
-                    &approved_block.candidate.block,
-                    &self.casper_shard_conf,
-                    min_state_block_number,
-                )
-                .map_err(CasperError::from)?;
+            let horizon_roots = match rules {
+                Some(rules) => {
+                    crate::rust::util::rspace_history_horizon::compute_forward_horizon_roots(
+                        &dag,
+                        &self.block_store,
+                        &approved_block.candidate.block,
+                        rules.max_parent_depth,
+                        min_state_block_number,
+                    )
+                    .map_err(CasperError::from)?
+                }
+                // Genesis has no state below it to sync.
+                None => Vec::new(),
+            };
 
             if !horizon_roots.is_empty() {
                 // Phase 1's tuple_space_message_receiver was consumed by

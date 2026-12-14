@@ -473,7 +473,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                             &dag,
                             &block_store,
                             &anchor,
-                            &conf,
+                            conf.max_parent_depth,
                             floor,
                             Some(&roots_cache),
                         )?;
