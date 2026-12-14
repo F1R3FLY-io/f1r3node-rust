@@ -469,8 +469,7 @@ for lookup in \
 	[ "$(wc -l <"$TMP/lookup/calls" | tr -d ' ')" = "$calls" ] ||
 		fail "the baseline lookup made the wrong number of requests for HTTP $code"
 done
-grep -Fq '(if $gate == "" then {} else {gate:$gate,gate_pr:$gate_pr,target_sha:$target_sha} end)' "$ROOT/.github/actions/soak-segment/action.yml" ||
-	fail "the segment checkpoint dispatch does not send the gate inputs only for a gate run"
+bash "$ROOT/oci/soak-checkpoint-dispatch/test-handler.sh"
 
 for bad in GATE= GATE=ca-other TARGET_SHA=main GATE_PR=x RUN_URL=https://github.com/other/repo/actions/runs/1; do
 	report final "${PASS[@]}" "$bad"
