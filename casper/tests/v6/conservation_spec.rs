@@ -356,9 +356,12 @@ async fn late_restore_recovers_canonical_execution_and_priors_without_moving_the
         vec![initial.clone(), transfer(&alice, &bob, 100)],
         2,
     );
-    ordered(&mut approved, &first, checkpoint.clone(), &[
-        first_record.clone()
-    ]);
+    ordered(
+        &mut approved,
+        &first,
+        checkpoint.clone(),
+        std::slice::from_ref(&first_record),
+    );
     let prior = Prior::from([(initial.deploy.sig.clone(), PriorStatus::Included)]);
     let approved_record = executor
         .execute_after(&checkpoint.root, &approved, &prior)
@@ -463,9 +466,12 @@ async fn late_restore_recovers_canonical_execution_and_priors_without_moving_the
     resumed.restore_approved(&approved, &joiner).await.unwrap();
     assert_eq!(resumed.canonical_len(), 2);
     let mut next = block(&proposer, vec![], 3);
-    ordered(&mut next, &approved, checkpoint.clone(), &[
-        approved_record.clone()
-    ]);
+    ordered(
+        &mut next,
+        &approved,
+        checkpoint.clone(),
+        std::slice::from_ref(&approved_record),
+    );
     blocks.put(next.block_hash.clone(), &next).unwrap();
     storage.insert(&next, InsertMode::Normal).unwrap();
     storage
