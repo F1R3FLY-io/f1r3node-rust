@@ -56,6 +56,18 @@ The repository setting **Require actions to be pinned to a full-length commit SH
 A workflow run that reaches a reference without a full SHA fails, unless the lockfile covers the workflow.
 To update an action, replace the SHA and the tag comment in one change.
 
+The rule also applies to the actions that a pinned action uses.
+A composite action can have a full SHA and still call a second action by tag.
+The run then fails when it reaches the second action.
+Before you pin an action, make sure that the release pins its own actions.
+For example, `actions/upload-pages-artifact` pins its inner action from v4.0.0.
+
+Three workflows publish the soak dashboard to GitHub Pages: `merge-recovery-soak.yml`, `soak-checkpoint-publish.yml`, and `soak-dashboard-pages.yml`.
+Each one uses `actions/upload-pages-artifact` one time, and all three use the same commit.
+`check-workflow-invariants.sh` checks this rule.
+Update the three references in one change.
+`merge-recovery-soak.yml` is a soak cleanup artifact, so the change also needs a new signed soak-cleanup package.
+
 ### Workflow dependency lockfile
 
 `.github/workflows/actions.lock` is the workflow dependency lockfile.
