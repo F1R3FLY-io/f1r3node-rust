@@ -23,11 +23,13 @@ async fn state_query_reads_the_verified_body_once() {
     let hash = hex::encode(&genesis.genesis_block.block_hash);
     for target in [None, Some(hash.clone())] {
         let before = node.block_store.test_body_reads();
-        let (data, block, _) = BlockAPI::query_state(
+        let (data, block, _) = BlockAPI::exploratory_deploy(
             &node.engine_cell,
             "new ret in {ret!(7)}".into(),
             target,
             false,
+            false,
+            None,
             Vec::new(),
         )
         .await
@@ -59,59 +61,69 @@ async fn state_query_preserves_target_errors_and_busy_precedence() {
         permits.push(permit);
     }
     for target in ["1", "zzzzzz"] {
-        let error = BlockAPI::query_state(
+        let error = BlockAPI::exploratory_deploy(
             &node.engine_cell,
             "Nil".into(),
             Some(target.into()),
             false,
+            false,
+            None,
             Vec::new(),
         )
         .await
         .unwrap_err();
         assert!(error.downcast_ref::<InvalidHashError>().is_some());
     }
-    let error = BlockAPI::query_state(
+    let error = BlockAPI::exploratory_deploy(
         &node.engine_cell,
         "Nil".into(),
         Some("ff".repeat(32)),
         false,
+        false,
+        None,
         Vec::new(),
     )
     .await
     .unwrap_err();
     assert!(error.downcast_ref::<BlockNotFoundError>().is_some());
-    let error = BlockAPI::query_state(
+    let error = BlockAPI::exploratory_deploy(
         &node.engine_cell,
         "Nil".into(),
         Some(hash.clone()),
         false,
+        false,
+        None,
         Vec::new(),
     )
     .await
     .unwrap_err();
     assert!(error.downcast_ref::<ExploratoryDeployBusyError>().is_some());
     let prefix = hash[..6].to_string();
-    let error = BlockAPI::query_state(
+    let error = BlockAPI::exploratory_deploy(
         &node.engine_cell,
         "Nil".into(),
         Some(prefix.clone()),
         false,
+        false,
+        None,
         Vec::new(),
     )
     .await
     .unwrap_err();
     assert!(error.downcast_ref::<ExploratoryDeployBusyError>().is_some());
     drop(permits);
-    let error = BlockAPI::query_state(
+    let (_, block, _) = BlockAPI::exploratory_deploy(
         &node.engine_cell,
         "Nil".into(),
         Some(prefix),
         false,
+        false,
+        None,
         Vec::new(),
     )
     .await
-    .unwrap_err();
-    assert!(error.downcast_ref::<BlockNotFoundError>().is_some());
+    .unwrap();
+    assert_eq!(block.block_hash, hash);
     let stored = node
         .block_store
         .get(&genesis.genesis_block.block_hash)
@@ -121,11 +133,13 @@ async fn state_query_preserves_target_errors_and_busy_precedence() {
     node.casper
         .effective_anchor_handle()
         .store(-1, Ordering::Release);
-    let error = BlockAPI::query_state(
+    let error = BlockAPI::exploratory_deploy(
         &node.engine_cell,
         "Nil".into(),
         Some(hash.clone()),
         false,
+        false,
+        None,
         Vec::new(),
     )
     .await
@@ -134,11 +148,13 @@ async fn state_query_preserves_target_errors_and_busy_precedence() {
     node.casper
         .effective_anchor_handle()
         .store(0, Ordering::Release);
-    let error = BlockAPI::query_state(
+    let error = BlockAPI::exploratory_deploy(
         &node.engine_cell,
         "Nil".into(),
         Some(hash),
         false,
+        false,
+        None,
         Vec::new(),
     )
     .await
@@ -160,11 +176,13 @@ async fn state_query_still_verifies_deploy_signatures() {
     assert!(!corrupt.body.deploys.is_empty());
     corrupt.body.deploys[0].deploy.sig = vec![0; 64].into();
     node.block_store.put_block_message(&corrupt).unwrap();
-    let error = BlockAPI::query_state(
+    let error = BlockAPI::exploratory_deploy(
         &node.engine_cell,
         "Nil".into(),
         Some(hex::encode(&corrupt.block_hash)),
         false,
+        false,
+        None,
         Vec::new(),
     )
     .await
@@ -179,10 +197,20 @@ async fn state_query_keeps_validator_read_restriction() {
         .await
         .unwrap();
     let node = TestNode::standalone(genesis).await.unwrap();
-    let error = BlockAPI::query_state(&node.engine_cell, "Nil".into(), None, false, Vec::new())
+    for target in [None, Some("1".into()), Some("ff".repeat(32))] {
+        let error = BlockAPI::exploratory_deploy(
+            &node.engine_cell,
+            "Nil".into(),
+            target,
+            false,
+            false,
+            None,
+            Vec::new(),
+        )
         .await
         .unwrap_err();
-    assert!(error
-        .downcast_ref::<ExploratoryDeployReadOnlyError>()
-        .is_some());
+        assert!(error
+            .downcast_ref::<ExploratoryDeployReadOnlyError>()
+            .is_some());
+    }
 }

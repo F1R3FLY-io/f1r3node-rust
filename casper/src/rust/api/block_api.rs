@@ -48,14 +48,6 @@ use crate::rust::util::{event_converter, proto_util};
 use crate::rust::ProposeFunction;
 pub struct BlockAPI;
 
-enum ExploratoryTarget {
-    Hash(Option<String>),
-    Resolved {
-        block: Box<BlockMessage>,
-        requested_hash: Option<String>,
-    },
-}
-
 pub type ApiErr<T> = eyre::Result<T>;
 
 #[derive(Debug, thiserror::Error)]
@@ -2477,12 +2469,16 @@ impl BlockAPI {
             "Could not execute exploratory deploy, casper instance was not available yet.";
         let eng = engine_cell.get().await;
         if let Some(casper) = eng.with_casper() {
+            if casper.get_validator().is_some() && !dev_mode {
+                return Err(eyre::Report::new(ExploratoryDeployReadOnlyError));
+            }
+            let block =
+                Self::resolve_exploratory_target(casper.as_ref(), block_hash.as_deref()).await?;
             Self::run_exploratory(
                 casper.as_ref(),
                 term,
-                ExploratoryTarget::Hash(block_hash),
+                &block,
                 use_pre_state_hash,
-                dev_mode,
                 deployer,
                 parameters,
             )
@@ -2493,198 +2489,85 @@ impl BlockAPI {
         }
     }
 
-    /// Execute `term` against one verified target block and return the result
-    /// with the same block's metadata.
-    ///
-    /// An explicit target is resolved through `get_block_message`; the latest
-    /// finalized target is read once from the block store. The target is
-    /// resolved before the exploratory capacity permit to keep target errors
-    /// ahead of the busy answer, so a rejected request still performs one
-    /// verified body read.
-    pub async fn query_state(
-        engine_cell: &EngineCell,
-        term: String,
-        block_hash: Option<String>,
-        dev_mode: bool,
-        parameters: Vec<DeployParameter>,
-    ) -> ApiErr<(Vec<Par>, LightBlockInfo, ExploratoryCost)> {
-        let eng = engine_cell.get().await;
-        let casper = eng.with_casper().ok_or_else(|| {
-            eyre::eyre!(
-                "Error: {}",
-                if block_hash.is_some() {
-                    "Could not get block, casper instance was not available yet."
-                } else {
-                    "Could not get last finalized block, casper instance was not available yet."
-                }
-            )
-        })?;
-        let block = match block_hash.as_deref() {
-            Some(hash) => Self::get_block_message(casper.as_ref(), hash).await?,
-            None => {
-                let dag = casper.block_dag().await?;
-                let hash = dag.last_finalized_block();
-                casper.block_store().get(&hash)?.ok_or_else(|| {
-                    eyre::eyre!(
-                        "Error: Failure to find last finalized block with hash: {}",
-                        PrettyPrinter::build_string_no_limit(&hash)
-                    )
-                })?
-            }
-        };
-        Self::run_exploratory(
-            casper.as_ref(),
-            term,
-            ExploratoryTarget::Resolved {
-                block: Box::new(block),
-                requested_hash: block_hash,
-            },
-            false,
-            dev_mode,
-            None,
-            parameters,
-        )
-        .await
+    async fn resolve_exploratory_target(
+        casper: &dyn MultiParentCasper,
+        block_hash: Option<&str>,
+    ) -> ApiErr<BlockMessage> {
+        match block_hash {
+            Some(hash) => Self::get_block_message(casper, hash).await,
+            None => Ok(casper.last_finalized_block().await?),
+        }
     }
 
     async fn run_exploratory(
         casper: &dyn MultiParentCasper,
         term: String,
-        target: ExploratoryTarget,
+        block: &BlockMessage,
         use_pre_state_hash: bool,
-        dev_mode: bool,
         deployer: Option<PublicKey>,
         parameters: Vec<DeployParameter>,
     ) -> ApiErr<(Vec<Par>, LightBlockInfo, ExploratoryCost)> {
-        let is_read_only = casper.get_validator().is_none();
-        if is_read_only || dev_mode {
-            let runtime_manager = casper.runtime_manager();
-            let execution_budget = runtime_manager.exploratory_deploy_execution_timeout_value();
-            let permit = runtime_manager
-                .try_acquire_exploratory_deploy_permit()
-                .ok_or_else(|| {
-                    metrics::counter!(
-                        "exploratory_deploy.rejected",
-                        "source" => "casper"
-                    )
-                    .increment(1);
-                    eyre::Report::new(ExploratoryDeployBusyError::with_budget(execution_budget))
-                })?;
+        let runtime_manager = casper.runtime_manager();
+        let execution_budget = runtime_manager.exploratory_deploy_execution_timeout_value();
+        let permit = runtime_manager
+            .try_acquire_exploratory_deploy_permit()
+            .ok_or_else(|| {
+                metrics::counter!(
+                    "exploratory_deploy.rejected",
+                    "source" => "casper"
+                )
+                .increment(1);
+                eyre::Report::new(ExploratoryDeployBusyError::with_budget(execution_budget))
+            })?;
 
-            let (state_hash, target_block) = match target {
-                ExploratoryTarget::Resolved {
-                    block,
-                    requested_hash,
-                } => {
-                    // Balance queries execute only full hashes. An accepted
-                    // prefix is resolved above to classify target errors, then
-                    // rejected here after the permit so a busy answer keeps
-                    // precedence over not-found, matching the previous balance
-                    // path.
-                    if let Some(hash) = requested_hash.filter(|hash| hash.len() != 64) {
-                        return Err(eyre::Report::new(BlockNotFoundError { hash }));
-                    }
-                    Self::pre_check_state_retention(casper, &block)
-                        .await
-                        .map_err(eyre::Report::new)?;
-                    (proto_util::post_state_hash(&block), Some(*block))
-                }
-                ExploratoryTarget::Hash(None) => {
-                    let lfb = casper.last_finalized_block().await?;
-                    (proto_util::post_state_hash(&lfb), Some(lfb))
-                }
-                ExploratoryTarget::Hash(Some(hash_str)) => {
-                    // Specific block requested: use its post-state
-                    let padded_hash = pad_hex_string(&hash_str);
-                    let hash_byte_string = hex::decode(&padded_hash).map_err(|_| {
-                        eyre::Report::new(InvalidHashError(format!(
-                            "Input hash value is not valid hex string: {}",
-                            hash_str
-                        )))
-                    })?;
-                    let block_opt = casper.block_store().get(&hash_byte_string.into())?;
-
-                    match block_opt {
-                        Some(b) => {
-                            // Issue #1157: refuse early if the target block's
-                            // state has been swept — a structured answer beats
-                            // a mid-walk `MissingNode` propagated as prose.
-                            Self::pre_check_state_retention(casper, &b)
-                                .await
-                                .map_err(eyre::Report::new)?;
-                            let state = if use_pre_state_hash {
-                                proto_util::pre_state_hash(&b)
-                            } else {
-                                proto_util::post_state_hash(&b)
-                            };
-                            (state, Some(b))
-                        }
-                        None => {
-                            return Err(eyre::Report::new(BlockNotFoundError {
-                                hash: hash_str.to_string(),
-                            }));
-                        }
-                    }
-                }
-            };
-
-            match target_block {
-                Some(b) => {
-                    let timeout = execution_budget;
-                    let outcome = Arc::new(AtomicU8::new(ExploratoryDeployOutcome::Failed as u8));
-                    let task_outcome = outcome.clone();
-                    let task_runtime_manager = runtime_manager.clone();
-                    let task = tokio::spawn(async move {
-                        let _permit = permit;
-                        let _metrics = ExploratoryDeployMetrics::new(task_outcome.clone());
-                        let result = task_runtime_manager
-                            .play_exploratory_deploy(term, &state_hash, deployer, parameters)
-                            .await;
-                        if result.is_ok() {
-                            task_outcome.store(
-                                ExploratoryDeployOutcome::Completed as u8,
-                                Ordering::Relaxed,
-                            );
-                        }
-                        result
-                    });
-
-                    let (res, cost) = match await_exploratory_deploy_task(task, timeout, outcome)
-                        .await
-                    {
-                        Ok(Ok(outcome)) => outcome,
-                        // Issue #1164: translate a mid-walk
-                        // `RadixTreeError::MissingNode` that raced the
-                        // pre-check into a structured
-                        // `PrunedStateError`, so the typed `pruned`
-                        // answer survives a late sweep.
-                        Ok(Err(error)) => {
-                            return Err(Self::translate_pruned_race(
-                                casper,
-                                &b,
-                                eyre::Report::new(error),
-                            )
-                            .await);
-                        }
-                        Err(ExploratoryDeployTaskError::Join(error)) => {
-                            return Err(eyre::eyre!("Exploratory query task failed: {}", error));
-                        }
-                        Err(ExploratoryDeployTaskError::Timeout) => {
-                            return Err(eyre::Report::new(ExploratoryDeployTimeoutError {
-                                timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
-                            }));
-                        }
-                    };
-                    let light_block_info = Self::get_light_block_info(casper, &b).await?;
-                    Ok((res, light_block_info, cost))
-                }
-                None => Err(eyre::eyre!(
-                    "target block unexpectedly absent from block store (internal inconsistency)"
-                )),
-            }
+        Self::pre_check_state_retention(casper, block)
+            .await
+            .map_err(eyre::Report::new)?;
+        let state_hash = if use_pre_state_hash {
+            proto_util::pre_state_hash(block)
         } else {
-            Err(eyre::Report::new(ExploratoryDeployReadOnlyError))
-        }
+            proto_util::post_state_hash(block)
+        };
+
+        let timeout = execution_budget;
+        let outcome = Arc::new(AtomicU8::new(ExploratoryDeployOutcome::Failed as u8));
+        let task_outcome = outcome.clone();
+        let task_runtime_manager = runtime_manager.clone();
+        let task = tokio::spawn(async move {
+            let _permit = permit;
+            let _metrics = ExploratoryDeployMetrics::new(task_outcome.clone());
+            let result = task_runtime_manager
+                .play_exploratory_deploy(term, &state_hash, deployer, parameters)
+                .await;
+            if result.is_ok() {
+                task_outcome.store(ExploratoryDeployOutcome::Completed as u8, Ordering::Relaxed);
+            }
+            result
+        });
+
+        let (res, cost) = match await_exploratory_deploy_task(task, timeout, outcome).await {
+            Ok(Ok(outcome)) => outcome,
+            // Issue #1164: translate a mid-walk
+            // `RadixTreeError::MissingNode` that raced the
+            // pre-check into a structured
+            // `PrunedStateError`, so the typed `pruned`
+            // answer survives a late sweep.
+            Ok(Err(error)) => {
+                return Err(
+                    Self::translate_pruned_race(casper, block, eyre::Report::new(error)).await,
+                );
+            }
+            Err(ExploratoryDeployTaskError::Join(error)) => {
+                return Err(eyre::eyre!("Exploratory query task failed: {}", error));
+            }
+            Err(ExploratoryDeployTaskError::Timeout) => {
+                return Err(eyre::Report::new(ExploratoryDeployTimeoutError {
+                    timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+                }));
+            }
+        };
+        let light_block_info = Self::get_light_block_info(casper, block).await?;
+        Ok((res, light_block_info, cost))
     }
 
     pub async fn get_latest_message(engine_cell: &EngineCell) -> ApiErr<BlockMetadata> {

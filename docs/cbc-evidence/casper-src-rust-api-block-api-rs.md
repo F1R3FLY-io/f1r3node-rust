@@ -2,38 +2,38 @@
 
 - **Status:** discharged
 - **Adapter:** rust-regression
-- **Commit:** b645e8c012333f514a93a76b65f0a0b8e168a2f6
-- **Verified:** 2026-12-11T15:29:57.719336+00:00
+- **Commit:** 5920aceb8147e563e1e558638cb777317e8de0b2
+- **Verified:** 2026-12-14T13:41:28.532993+00:00
 
 Claim:
 
-> A balance query reads and decodes the target block body one time. It keeps deploy-signature verification, the state-retention checks, the execution limits, the validator restrictions, and the order of target errors and busy errors.
+> Successful balance queries and other exploratory-deploy callers resolve, read, and decode the selected block body once per request. Deploy-signature verification, state-retention checks, execution limits, and validator restrictions remain in place. Block-hash syntax and block-body availability errors are classified before the exploratory capacity check.
 
 ```json
 {
   "artifact": {
     "path": "casper/src/rust/api/block_api.rs",
-    "commit": "b645e8c012333f514a93a76b65f0a0b8e168a2f6"
+    "commit": "5920aceb8147e563e1e558638cb777317e8de0b2"
   },
-  "claim": "A balance query reads and decodes the target block body one time. It keeps deploy-signature verification, the state-retention checks, the execution limits, the validator restrictions, and the order of target errors and busy errors.",
+  "claim": "Successful balance queries and other exploratory-deploy callers resolve, read, and decode the selected block body once per request. Deploy-signature verification, state-retention checks, execution limits, and validator restrictions remain in place. Block-hash syntax and block-body availability errors are classified before the exploratory capacity check.",
   "adapter": "rust-regression",
   "status": "discharged",
   "evidence": {
     "kind": "rust-binding-tests",
     "ref": "docs/cbc-evidence/balance-query-block-reuse.md"
   },
-  "verified_at": "2026-12-11T15:29:57.719336+00:00",
-  "verification_id": "80a45a42-3909-44ba-843d-703899857a6c",
+  "verified_at": "2026-12-14T13:41:28.532993+00:00",
+  "verification_id": "e52e686d-6e75-4c78-bb63-bb71217c6920",
   "inputs": {
     "artifact": "casper/src/rust/api/block_api.rs",
-    "source_sha256": "5bb38487b023c7b262a06631a0bdd5d01a039d537dc6479e64d19842a6e4017f",
+    "source_sha256": "fc15efddb3aa53e13707d1d90c69834edbbeeedf256dbee09a1c003f841a33d3",
     "claim": {
       "path": "docs/claims/balance-query-block-reuse.md",
-      "sha256": "8b05b485711ff1fa4abb283ca7a9d984b1ff6ebdaa1a89183c3dba66b2acd6b7"
+      "sha256": "4a3b5f3e4e5140de6424f212089dc9d3638cd248a3816504792761c2516fc595"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/balance-query-block-reuse.md": "5d7825391ce2eca35b2b29d15862f9bb19593857ff24d927c6001f5c110d3113"
+    "docs/cbc-evidence/balance-query-block-reuse.md": "545c8c8cea38fd95c8bcb12de4dcf484426b8aa6df59473861c393a6dcad9a0a"
   }
 }
 ```
