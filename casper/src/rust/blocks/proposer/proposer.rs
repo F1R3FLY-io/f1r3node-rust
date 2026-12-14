@@ -333,16 +333,31 @@ where
             .get(&own)
             .map(|seq| *seq as i64)
             .unwrap_or(0);
-        let foreign_above = match recorded.seq_num.checked_add(1) {
-            Some(next) => foreign_at(next)?,
-            // No block can carry a sequence number above i32::MAX.
-            None => false,
+        let foreign = || -> Result<bool, CasperError> {
+            let foreign_above = match recorded.seq_num.checked_add(1) {
+                Some(next) => foreign_at(next)?,
+                // No block can carry a sequence number above i32::MAX.
+                None => false,
+            };
+            Ok(own_latest > i64::from(recorded.seq_num)
+                || foreign_at(recorded.seq_num)?
+                || foreign_above)
         };
-        if own_latest > i64::from(recorded.seq_num)
-            || foreign_at(recorded.seq_num)?
-            || foreign_above
-        {
-            return Ok(Some(NotReadyReason::ForeignSigner));
+        match foreign() {
+            Ok(true) => return Ok(Some(NotReadyReason::ForeignSigner)),
+            Ok(false) => {}
+            // Which line a block of this key stands on shows only below a
+            // block this node does not hold; it does not sign until it does.
+            Err(CasperError::BlockNotHeld(missing, _)) => {
+                tracing::info!(
+                    target: "f1r3fly.casper.proposer",
+                    "Not proposing: telling this key's lines apart needs {}, which this node does \
+                     not hold.",
+                    PrettyPrinter::build_string_bytes(&missing)
+                );
+                return Ok(Some(NotReadyReason::HistoryIncomplete));
+            }
+            Err(error) => return Err(error),
         }
         // The block creator signs at `own_latest + 1`; passing only when that
         // is exactly the next sequence number keeps the record's own refusal,

@@ -288,6 +288,13 @@ async fn run_validation_steps(
     if let Either::Left(block_error) = equivocation_result {
         return Ok(Either::Left(block_error));
     }
+    // Inserting the block decides whether it takes its sender's latest
+    // message, which walks the sender's chains down to where they meet.
+    if let Err(error) = snapshot.dag().takes_latest_slot(block) {
+        return Ok(Either::Left(BlockError::from_validation_error(
+            CasperError::from(error),
+        )));
+    }
 
     validate_contents(
         this,

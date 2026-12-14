@@ -202,7 +202,7 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
 ///
 /// A pair naming a block the restore did not download is left out: it would
 /// turn every walk that reads it into a demand for a block nothing fetches.
-fn cache_committed_floors(
+pub fn cache_committed_floors(
     dag: &block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
     restored: impl IntoIterator<Item = BlockHash>,
@@ -312,9 +312,11 @@ fn land_genesis(
     publish_chain_identity(Ok(Some(genesis.clone())), chain_id)
 }
 
-/// Land a restored chain in the DAG: genesis, then the anchor, then the blocks
-/// the restore downloaded (`height_map`, covering from `min_height`), newest
-/// first.
+/// Land a restored chain in the DAG: genesis, then the blocks the restore
+/// downloaded (`height_map`, covering from `min_height`), oldest first, the
+/// anchor approved at its height. Each block lands after its sender's chain
+/// below it, so telling two of a sender's blocks apart can walk down to where
+/// they meet, and a sender's later block takes its latest-message slot.
 ///
 /// Genesis goes first because the block where a bond takes effect names the
 /// newcomer before any block cites it, and a newcomer that has not signed
@@ -329,24 +331,31 @@ pub fn land_restored_chain(
     min_height: i64,
     height_map: &BTreeMap<i64, HashSet<BlockHash>>,
 ) -> Result<(), CasperError> {
+    use block_storage::rust::dag::block_dag_key_value_storage::InsertMode;
+
     land_genesis(block_dag_storage, block_store, genesis, chain_id)?;
-    block_dag_storage.insert(
-        anchor,
-        block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Approved,
-    )?;
     tracing::info!("Adding blocks for approved state to DAG.");
+    let anchor_number = anchor.body.state.block_number;
+    let mut anchor_landed = false;
     let mut inserted = 0usize;
     for hash in blocks_for_dag(height_map) {
+        if hash == anchor.block_hash {
+            continue;
+        }
         let block = block_store.get_unsafe(&hash);
+        if !anchor_landed && block.body.state.block_number > anchor_number {
+            block_dag_storage.insert(anchor, InsertMode::Approved)?;
+            anchor_landed = true;
+        }
         tracing::info!(
             "Adding {}.",
             PrettyPrinter::build_string(CasperMessage::BlockMessage(block.clone()), true)
         );
-        block_dag_storage.insert(
-            &block,
-            block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Normal,
-        )?;
+        block_dag_storage.insert(&block, InsertMode::Normal)?;
         inserted += 1;
+    }
+    if !anchor_landed {
+        block_dag_storage.insert(anchor, InsertMode::Approved)?;
     }
 
     // What the horizon walk will actually see. The requester's `finished`
@@ -2383,7 +2392,9 @@ fn blocks_for_mergeable_replay(
     Ok(blocks)
 }
 
-/// The blocks the restored DAG must hold, highest height first.
+/// The blocks the restored DAG must hold, lowest height first, so each lands
+/// with its sender's chain below it held: telling two of a sender's blocks at
+/// one sequence number apart walks down to where their chains meet.
 ///
 /// The height map is the requester's own record of what it downloaded and
 /// validated, and it fetched each of those because something needs it — it
@@ -2392,9 +2403,8 @@ fn blocks_for_mergeable_replay(
 /// then holds blocks whose parents it threw away.
 fn blocks_for_dag(height_map: &BTreeMap<i64, HashSet<BlockHash>>) -> Vec<BlockHash> {
     height_map
-        .iter()
-        .rev()
-        .flat_map(|(_, hashes)| hashes.iter().cloned())
+        .values()
+        .flat_map(|hashes| hashes.iter().cloned())
         .collect()
 }
 
@@ -2642,10 +2652,9 @@ mod tests {
             "every height-map entry is a block that was fetched and validated"
         );
         assert_eq!(
-            selected.first(),
-            Some(&tip),
-            "highest height first: inserting descending keeps each sender's latest \
-             message at its highest sequence number"
+            selected,
+            vec![deep, boundary, tip],
+            "lowest height first: each block lands after its sender's chain below it"
         );
     }
 

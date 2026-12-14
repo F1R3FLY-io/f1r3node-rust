@@ -66,7 +66,7 @@ use super::deploy_lifecycle_types::{
     TerminalRecord,
 };
 use super::recovery_commitment_index::RecoveryCommitmentIndex;
-use super::recovery_lines::{recovered_side, twin_of, walk_to_meeting, ChainEnd, Side};
+use super::recovery_lines::{recovered_side, takes_slot, twin_of, walk_to_meeting, ChainEnd, Side};
 
 pub type DeployId = shared::rust::ByteString;
 
@@ -1017,6 +1017,22 @@ impl KeyValueDagRepresentation {
         twin_of(
             block,
             self.blocks_at(&block.sender, block.seq_num)?,
+            |hash| self.lookup(hash),
+            &self.recovery_commitments,
+        )
+    }
+
+    /// Whether `block`, once inserted, takes its sender's latest-message slot
+    /// in this view; `true` when the slot is empty. A block the comparison
+    /// walks and this view does not hold is a missing block.
+    pub fn takes_latest_slot(&self, block: &BlockMessage) -> Result<bool, KvStoreError> {
+        let Some(slot) = self.latest_message_hash(&block.sender) else {
+            return Ok(true);
+        };
+        let slot = self.lookup_unsafe(&slot)?;
+        takes_slot(
+            block,
+            &slot,
             |hash| self.lookup(hash),
             &self.recovery_commitments,
         )
@@ -2190,25 +2206,12 @@ impl BlockDagKeyValueStorage {
         )
     }
 
-    /// Whether `block` takes its sender's latest-message slot from `slot`. A
-    /// block on a recovery the slot's chain lacks takes it, a block lacking a
-    /// recovery the slot's chain holds never does, and otherwise the higher
-    /// sequence number does.
     fn takes_slot(&self, block: &BlockMessage, slot: &BlockMetadata) -> Result<bool, KvStoreError> {
-        if slot.sender != block.sender {
-            return Ok(block.seq_num >= slot.sequence_number);
-        }
-        Ok(
-            match recovered_side(
-                ChainEnd::arriving(block),
-                ChainEnd::held(slot),
-                |hash| self.block_metadata_index.read().get(hash),
-                &self.recovery_commitments,
-            )? {
-                Some(Side::First) => true,
-                Some(Side::Second) => false,
-                None => block.seq_num >= slot.sequence_number,
-            },
+        takes_slot(
+            block,
+            slot,
+            |hash| self.block_metadata_index.read().get(hash),
+            &self.recovery_commitments,
         )
     }
 

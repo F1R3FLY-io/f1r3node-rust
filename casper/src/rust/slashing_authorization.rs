@@ -21,6 +21,7 @@ use models::rust::casper::protocol::casper_message::{
 };
 use models::rust::validator::{self, Validator};
 use num_bigint::BigInt;
+use shared::rust::store::key_value_store::KvStoreError;
 
 use crate::rust::casper::CasperSnapshot;
 use crate::rust::errors::CasperError;
@@ -305,8 +306,9 @@ pub fn offender_proven_by(
 
 /// The evidence for the equivocation `invalid` is stored with: the pair of
 /// blocks below it and its sibling where the sender's two chains part, which
-/// name one previous block. `None` when this node no longer holds that pair,
-/// which block-store GC prunes: a node that still holds it issues the slash.
+/// name one previous block. `None` when this node does not hold that pair or
+/// a block above it, which block-store GC prunes and a restore may not have
+/// fetched: a node that holds them issues the slash.
 fn evidence_for(
     invalid: &BlockMetadata,
     dag: &KeyValueDagRepresentation,
@@ -321,11 +323,12 @@ fn evidence_for(
     let Some(sibling) = dag.lookup(sibling)? else {
         return Ok(None);
     };
-    let Some([first, second]) =
-        dag.walk_to_meeting(ChainEnd::held(invalid), ChainEnd::held(&sibling))?
-    else {
-        return Ok(None);
-    };
+    let [first, second] =
+        match dag.walk_to_meeting(ChainEnd::held(invalid), ChainEnd::held(&sibling)) {
+            Ok(Some(steps)) => steps,
+            Ok(None) | Err(KvStoreError::MissingBlock { .. }) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
     let (Some(first), Some(second)) = (first.last(), second.last()) else {
         return Ok(None);
     };

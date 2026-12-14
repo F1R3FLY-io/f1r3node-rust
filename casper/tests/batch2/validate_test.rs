@@ -4513,14 +4513,11 @@ async fn justification_regressions_use_the_signed_predecessor_during_catch_up() 
             (&sender, &candidate),
             (&peer, &peer_later),
         ]);
-        for block in [&peer_later, &sender_later] {
+        // A node holds a sender's later block only with the chain below it,
+        // the candidate included.
+        for block in [&peer_later, &candidate, &sender_later] {
             storage.insert(block, InsertMode::Normal).unwrap();
         }
-        assert!(!storage
-            .get_representation()
-            .unwrap()
-            .contains(&candidate.block_hash)
-            .unwrap());
         assert_eq!(
             check(&candidate, &storage),
             Either::Right(ValidBlock::Valid)

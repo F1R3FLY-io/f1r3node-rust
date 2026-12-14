@@ -795,6 +795,8 @@ fn finalized_at(node: &TestNode, block: &BlockMessage) -> bool {
 /// Five validators of equal stake. The validator's third block is finalized
 /// while node 4 stays silent. Asked to commit then, node 4 refuses to name
 /// a block below the finalized one, and a block of it that does is invalid.
+/// A node restored above the validator's second block judges that block
+/// alike, once it has fetched the blocks the judgment walks.
 #[tokio::test]
 async fn a_new_commitment_below_a_block_its_floor_finalizes_is_invalid() {
     use casper::rust::blocks::proposer::block_creator;
@@ -815,8 +817,8 @@ async fn a_new_commitment_below_a_block_its_floor_finalizes_is_invalid() {
         .iter()
         .map(|(_, public)| (public.clone(), 10u64.into()))
         .collect();
-    let (_, mut nodes, _) =
-        shard(GenesisBuilder::build_genesis_parameters(keys, &bonds), 5, 0).await;
+    let (_, mut nodes, mut extra) =
+        shard(GenesisBuilder::build_genesis_parameters(keys, &bonds), 5, 1).await;
     let everyone = [0, 1, 2, 3, 4];
     rounds(
         &mut nodes,
@@ -893,9 +895,40 @@ async fn a_new_commitment_below_a_block_its_floor_finalizes_is_invalid() {
         commitments_fault(&block, &dag, epoch_length).expect("judged"),
         None
     );
+    let refused = Some("its new recovery commitment names a block below one its floor finalizes");
     assert_eq!(
         commitments_fault(&lie, &dag, epoch_length).expect("judged"),
-        Some("its new recovery commitment names a block below one its floor finalizes")
+        refused
+    );
+
+    let mut window = extra.pop().expect("restored node");
+    let anchor = nodes[1]
+        .block_store
+        .get(&dag.last_finalized_block())
+        .expect("store")
+        .expect("anchor");
+    let from = dag.lookup_unsafe(&second).expect("held").block_number + 1;
+    land_window(&mut window, &nodes[1], &anchor, from);
+    let mut fetched = Vec::new();
+    let restored_verdict = loop {
+        let window_dag = window.block_dag_storage.get_representation().expect("dag");
+        match commitments_fault(&lie, &window_dag, epoch_length) {
+            Err(casper::rust::errors::CasperError::BlockNotHeld(hash, _)) => {
+                assert!(
+                    fetched.len() < 8,
+                    "judging kept asking for blocks: {fetched:?}"
+                );
+                admit_settled_from(&mut window, &nodes[1], &hash);
+                fetched.push(hash);
+            }
+            other => break other.expect("judged"),
+        }
+    };
+    assert_eq!(restored_verdict, refused, "as the full node");
+    assert_eq!(
+        fetched,
+        vec![second],
+        "the restored node fetches the block the commitment names, below its window"
     );
 }
 
@@ -1988,4 +2021,504 @@ async fn a_validator_never_commits_to_its_own_recovery() {
 
     let block = nodes[1].create_block_unsafe(&[]).await.expect("block");
     assert_eq!(commitments(&block), vec![]);
+}
+
+/// The block `missing` that judging asked for, if `verdict` asks for one.
+fn asked_for(
+    verdict: &casper::rust::ValidBlockProcessing,
+) -> Option<models::rust::block_hash::BlockHash> {
+    use casper::rust::block_status::BlockError;
+    use casper::rust::errors::CasperError;
+
+    match verdict {
+        Either::Left(BlockError::Undecidable(hash)) => Some(hash.clone()),
+        Either::Left(BlockError::BlockException(CasperError::BlockNotHeld(hash, _))) => {
+            Some(hash.clone())
+        }
+        _ => None,
+    }
+}
+
+/// Gives `node` the block `hash` from `source` as settled history, as block
+/// ingest admits a block below a restored node's anchor.
+fn admit_settled_from(
+    node: &mut TestNode,
+    source: &TestNode,
+    hash: &models::rust::block_hash::BlockHash,
+) {
+    use block_storage::rust::dag::block_dag_key_value_storage::InsertMode;
+
+    let block = source
+        .block_store
+        .get(hash)
+        .expect("store")
+        .expect("the full node holds every block judging asks for");
+    node.block_store.put_block_message(&block).expect("store");
+    node.block_dag_storage
+        .insert(&block, InsertMode::SettledHistory)
+        .expect("settled history");
+}
+
+/// Lands on `node`, as a restore does, the blocks `source` holds from height
+/// `from` up, approved at `anchor`: their bodies, the chain, and the floors
+/// they commit.
+fn land_window(node: &mut TestNode, source: &TestNode, anchor: &BlockMessage, from: i64) {
+    use std::collections::{BTreeMap, HashSet};
+
+    use casper::rust::engine::initializing::{cache_committed_floors, land_restored_chain};
+    use comm::rust::rp::chain_id::ChainIdCell;
+    use models::rust::block_hash::BlockHash;
+
+    let full = source.block_dag_storage.get_representation().expect("dag");
+    let height_map: BTreeMap<i64, HashSet<BlockHash>> = full
+        .topo_sort(from, None)
+        .expect("topological sort")
+        .into_iter()
+        .enumerate()
+        .map(|(offset, hashes)| (from + offset as i64, hashes.into_iter().collect()))
+        .collect();
+    for hash in height_map.values().flatten() {
+        let block = source.block_store.get(hash).expect("store").expect("held");
+        node.block_store.put_block_message(&block).expect("store");
+    }
+    let genesis = node.genesis.block_hash.clone();
+    land_restored_chain(
+        &node.block_dag_storage,
+        &node.block_store,
+        &genesis,
+        &ChainIdCell::known(genesis.clone()),
+        anchor,
+        from,
+        &height_map,
+    )
+    .expect("the window lands");
+    cache_committed_floors(
+        &node.block_dag_storage.get_representation().expect("dag"),
+        &node.block_store,
+        height_map.values().flatten().cloned(),
+    )
+    .expect("committed floors");
+}
+
+/// `node`'s verdict on `block` once it holds every block judging it asks
+/// for, each fetched from `source`, and the blocks it asked for in order.
+async fn judged_after_fetching(
+    node: &mut TestNode,
+    source: &TestNode,
+    block: &BlockMessage,
+) -> (
+    casper::rust::ValidBlockProcessing,
+    Vec<models::rust::block_hash::BlockHash>,
+) {
+    use casper::rust::block_status::BlockError;
+    use casper::rust::casper::Casper;
+    use casper::rust::util::proto_util;
+
+    // Block ingest holds a block until its dependencies are held, then
+    // validates it; validation asks for any other block it walks.
+    let mut fetched = Vec::new();
+    for hash in proto_util::dependencies_hashes_of(block) {
+        if !node.contains(&hash) {
+            admit_settled_from(node, source, &hash);
+            fetched.push(hash);
+        }
+    }
+    for _ in 0..16 {
+        let verdict = match node
+            .casper
+            .validate(block)
+            .await
+            .expect("validation")
+            .verdict
+        {
+            Ok(status) => status,
+            Err(error) if error.is_availability() => {
+                Either::Left(BlockError::from_validation_error(error))
+            }
+            Err(error) => panic!("validation failed without a verdict: {error}"),
+        };
+        let Some(hash) = asked_for(&verdict) else {
+            return (verdict, fetched);
+        };
+        assert!(
+            !fetched.contains(&hash),
+            "judging asked for a block it was given"
+        );
+        admit_settled_from(node, source, &hash);
+        fetched.push(hash);
+    }
+    panic!("judging kept asking for blocks: {fetched:?}");
+}
+
+/// A node restored above a finalized recovery holds blocks of the recovered
+/// validator made after it, not the recovery. A committer that kept its
+/// promise no longer restates it; the restored node fetches the recovery the
+/// promise was kept by and accepts the block, as a full node does, instead of
+/// refusing it for dropping the promise.
+#[tokio::test]
+async fn a_node_restored_above_a_finalized_recovery_fetches_it_and_accepts_the_kept_promise() {
+    use casper::rust::block_status::ValidBlock;
+    use casper::rust::casper::Casper;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (genesis, mut nodes, mut extra, lost) = restored_with(&record, equal(3), 3, 1).await;
+    let mut restored = extra.pop().expect("restored node");
+    let (state, intent) = intent_for(&nodes, 7);
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    admit(&mut restored, &lost).await;
+    let lost_record = directory.path().join("record-of-a-new-volume");
+    for peer in [1, 2] {
+        commit(&mut nodes, peer, &intent, &mut [&mut restored]).await;
+    }
+    let recovery = propose(&restored, &lost_record)
+        .await
+        .block_message_opt
+        .expect("recovery");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+    }
+
+    let mut made = Vec::new();
+    for _ in 0..16 {
+        if finalized_at(&nodes[2], &recovery) && made.len() >= 6 {
+            break;
+        }
+        let ours = propose(&restored, &lost_record)
+            .await
+            .block_message_opt
+            .expect("the recovered validator proposes");
+        for node in nodes.iter_mut().skip(1) {
+            admit(node, &ours).await;
+        }
+        made.push(ours);
+        let theirs = nodes[2].create_block_unsafe(&[]).await.expect("block");
+        admit(&mut nodes[1], &theirs).await;
+        admit(&mut nodes[2], &theirs).await;
+        admit(&mut restored, &theirs).await;
+        made.push(theirs);
+    }
+    assert!(
+        finalized_at(&nodes[2], &recovery),
+        "the recovery is finalized"
+    );
+    let lfb_hash = nodes[2]
+        .block_dag_storage
+        .get_representation()
+        .expect("dag")
+        .last_finalized_block();
+    let anchor = made
+        .iter()
+        .find(|block| block.block_hash == lfb_hash)
+        .cloned()
+        .expect("the anchor is a block made after the recovery");
+    assert!(anchor.body.state.block_number > recovery.body.state.block_number);
+
+    let mut probe = TestNode::create_network(genesis, 1, Some(0.0), None, None, None)
+        .await
+        .expect("probe node")
+        .remove(0);
+    let window_from = recovery.body.state.block_number + 1;
+    land_window(&mut probe, &nodes[2], &anchor, window_from);
+    probe.casper.effective_anchor_handle().store(
+        anchor.body.state.block_number,
+        std::sync::atomic::Ordering::Release,
+    );
+    assert!(!probe.contains(&recovery.block_hash));
+
+    let after = nodes[1].create_block_unsafe(&[]).await.expect("block");
+    assert_eq!(
+        commitments(&after),
+        vec![],
+        "the kept promise is not restated"
+    );
+    let full = nodes[2].add_block(after.clone()).await.expect("process");
+    assert_eq!(full, Either::Right(ValidBlock::Valid), "full node");
+
+    let (verdict, fetched) = judged_after_fetching(&mut probe, &nodes[2], &after).await;
+    assert_eq!(
+        verdict,
+        Either::Right(ValidBlock::Valid),
+        "as the full node"
+    );
+    assert!(
+        fetched.contains(&recovery.block_hash),
+        "the restored node fetches the recovery the promise was kept by"
+    );
+    // The rest is the history below the window that the block's dependencies
+    // and its justifications' chains walk through.
+    let below_window: Vec<i64> = fetched
+        .iter()
+        .map(|hash| {
+            nodes[2]
+                .block_store
+                .get(hash)
+                .expect("store")
+                .expect("held")
+                .body
+                .state
+                .block_number
+        })
+        .collect();
+    assert!(
+        below_window.iter().all(|number| *number < window_from),
+        "every block fetched is below the window from #{window_from}: {below_window:?}"
+    );
+}
+
+/// The validator signs three blocks only the smallest peer holds, loses them,
+/// recovers through the others, and signs two more: its third block after the
+/// recovery shares a sequence number with the top stale block, on another
+/// line, and the two lines part below both. A restore whose window starts at
+/// the top stale block cannot tell the two apart from what it downloaded, so
+/// landing it refuses; the download fetches each stale block down to where the
+/// lines meet, and the landed pair stands on two lines as on a full node.
+#[tokio::test]
+async fn a_restore_fetches_a_pair_s_lines_down_to_where_they_meet_before_landing_it() {
+    use std::collections::{BTreeMap, HashSet};
+
+    use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
+    use casper::rust::engine::initializing::land_restored_chain;
+    use casper::rust::engine::lfs_block_requester::{LineStep, ST};
+    use casper::rust::errors::CasperError;
+    use casper::rust::util::proto_util;
+    use comm::rust::rp::chain_id::ChainIdCell;
+    use models::rust::block_hash::BlockHash;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let parameters =
+        GenesisBuilder::build_genesis_parameters_with_defaults(Some(skewed_stakes), Some(4));
+    let (_, mut nodes, mut restored, lost) = restored_with(&record, parameters, 4, 1).await;
+    let mut recovering = restored.pop().expect("the restored node");
+    admit(&mut recovering, &lost).await;
+    let mut stale = Vec::new();
+    for _ in 0..3 {
+        stale.push(signed_by_validator(&nodes[VALIDATOR], &record).await);
+    }
+    for x in &stale {
+        admit(&mut nodes[3], x).await;
+    }
+
+    let (state, intent) = intent_for(&nodes, 7);
+    recovering
+        .block_store
+        .put_recovery_state(&state)
+        .expect("state");
+    for peer in [1, 2] {
+        commit(&mut nodes, peer, &intent, &mut [&mut recovering]).await;
+    }
+    let new_record = directory.path().join("record-of-the-restore");
+    let mut line = Vec::new();
+    for _ in 0..3 {
+        let block = propose(&recovering, &new_record)
+            .await
+            .block_message_opt
+            .expect("the recovered validator proposes");
+        for node in nodes.iter_mut().skip(1) {
+            admit(node, &block).await;
+        }
+        line.push(block);
+    }
+    for x in &stale {
+        for node in [1, 2] {
+            admit(&mut nodes[node], x).await;
+        }
+    }
+    for round in 0..6 {
+        let block = nodes[1 + round % 3]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block");
+        for node in nodes.iter_mut().skip(1) {
+            admit(node, &block).await;
+        }
+    }
+    let (top_stale, third) = (&stale[2], &line[2]);
+    assert_eq!(
+        top_stale.seq_num, third.seq_num,
+        "a pair at one sequence number"
+    );
+
+    let full = nodes[1]
+        .block_dag_storage
+        .get_representation()
+        .expect("dag");
+    let judged =
+        |dag: &block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation,
+         block: &BlockMessage| {
+            dag.lookup_unsafe(&block.block_hash)
+                .expect("landed")
+                .is_invalid()
+        };
+    let lowest = top_stale.body.state.block_number;
+    let window: BTreeMap<i64, HashSet<BlockHash>> = full
+        .topo_sort(lowest, None)
+        .expect("topological sort")
+        .into_iter()
+        .enumerate()
+        .map(|(offset, hashes)| (lowest + offset as i64, hashes.into_iter().collect()))
+        .collect();
+    let in_window =
+        |block: &BlockMessage| window.values().any(|row| row.contains(&block.block_hash));
+    assert!(in_window(top_stale) && in_window(third));
+    assert!(!in_window(&stale[1]) && !in_window(&stale[0]));
+    let anchor_hash = full.last_finalized_block();
+    let anchor = nodes[1]
+        .block_store
+        .get(&anchor_hash)
+        .expect("store")
+        .expect("anchor");
+    let genesis = nodes[1].genesis.block_hash.clone();
+    /// Lands `height_map` above `anchor` into a fresh DAG, as a restore does.
+    async fn land(
+        block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
+        genesis: &BlockHash,
+        anchor: &BlockMessage,
+        lowest: i64,
+        height_map: &BTreeMap<i64, HashSet<BlockHash>>,
+    ) -> (BlockDagKeyValueStorage, Result<(), CasperError>) {
+        let mut store = InMemoryStoreManager::new();
+        let storage = BlockDagKeyValueStorage::new(&mut store).await.expect("dag");
+        let landed = land_restored_chain(
+            &storage,
+            block_store,
+            genesis,
+            &ChainIdCell::known(genesis.clone()),
+            anchor,
+            lowest,
+            height_map,
+        );
+        (storage, landed)
+    }
+
+    let (_, landed) = land(&nodes[1].block_store, &genesis, &anchor, lowest, &window).await;
+    match landed {
+        Err(CasperError::BlockNotHeld(hash, _)) => assert_eq!(
+            hash, stale[1].block_hash,
+            "landing asks for the stale block below the pair"
+        ),
+        other => panic!("landing must refuse to guess the pair's lines: {other:?}"),
+    }
+
+    let step = |block: &BlockMessage| LineStep {
+        sender: block.sender.clone(),
+        seq_num: block.seq_num,
+        self_parent: proto_util::creator_justification_block_message(block)
+            .map(|justification| justification.latest_block_hash),
+    };
+    let mut downloads = ST::new(HashSet::new(), None, Some(lowest));
+    for hash in window.values().flatten() {
+        let block = nodes[1]
+            .block_store
+            .get(hash)
+            .expect("store")
+            .expect("held");
+        downloads = downloads.record_line(hash.clone(), step(&block));
+    }
+    let mut height_map = window.clone();
+    let mut fetched = Vec::new();
+    while let Some(hash) = downloads
+        .d
+        .keys()
+        .find(|hash| !fetched.contains(*hash))
+        .cloned()
+    {
+        let block = nodes[1]
+            .block_store
+            .get(&hash)
+            .expect("store")
+            .expect("held");
+        height_map
+            .entry(block.body.state.block_number)
+            .or_default()
+            .insert(hash.clone());
+        downloads = downloads.record_line(hash.clone(), step(&block));
+        fetched.push(hash);
+    }
+    assert_eq!(
+        fetched.iter().collect::<HashSet<_>>(),
+        HashSet::from([&stale[1].block_hash, &stale[0].block_hash]),
+        "the download fetches the stale blocks down to where the lines meet"
+    );
+
+    let (storage, landed) = land(
+        &nodes[1].block_store,
+        &genesis,
+        &anchor,
+        lowest,
+        &height_map,
+    )
+    .await;
+    landed.expect("the restore lands");
+    let restored_dag = storage.get_representation().expect("dag");
+    for block in [top_stale, third] {
+        assert_eq!(
+            judged(&restored_dag, block),
+            judged(&full, block),
+            "landed as on the full node"
+        );
+    }
+    assert!(
+        !judged(&restored_dag, third),
+        "the recovery's line is no equivocation"
+    );
+}
+
+/// Four validators of equal stake all build on the last finalized block. Its
+/// anchor proof carries the witnesses that first hold a quorum, not one per
+/// member: the walk up its descendants stops there.
+#[tokio::test]
+async fn an_anchor_proof_stops_at_the_witnesses_that_first_hold_a_quorum() {
+    use casper::rust::casper::Casper;
+    use casper::rust::committee_handoff::anchor_proof;
+    use casper::rust::safety::clique_oracle::FtThreshold;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (_, mut nodes, _) = shard(equal(4), 4, 0).await;
+    let everyone = [0, 1, 2, 3];
+    for _ in 0..6 {
+        rounds(&mut nodes, &everyone, &everyone, &record).await;
+    }
+    let threshold = FtThreshold::from_ppm(
+        nodes[1]
+            .casper
+            .get_snapshot()
+            .await
+            .expect("snapshot")
+            .on_chain_state
+            .shard_conf
+            .fault_tolerance_threshold_ppm,
+    );
+    let dag = nodes[1]
+        .block_dag_storage
+        .get_representation()
+        .expect("dag");
+    let anchor = nodes[1]
+        .block_store
+        .get(&dag.last_finalized_block())
+        .expect("store")
+        .expect("anchor");
+    assert!(!anchor.header.parents_hash_list.is_empty());
+    let proof = anchor_proof(
+        &anchor,
+        &nodes[1].genesis,
+        None,
+        &dag,
+        &nodes[1].block_store,
+        threshold,
+    )
+    .expect("anchor proof")
+    .expect("every member built on the anchor");
+    assert!(
+        proof.witnesses.len() < everyone.len(),
+        "the proof stops at a quorum: {} witnesses of {} members",
+        proof.witnesses.len(),
+        everyone.len()
+    );
 }

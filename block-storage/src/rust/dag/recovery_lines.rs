@@ -20,7 +20,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{BlockMessage, Statement};
 use prost::bytes::Bytes;
-use shared::rust::store::key_value_store::KvStoreError;
+use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
 
 use super::recovery_commitment_index::RecoveryCommitmentIndex;
 
@@ -129,9 +129,38 @@ pub fn twin_of(
     Ok(twins.into_iter().min())
 }
 
+/// Whether `block` takes its sender's latest-message slot from `slot`. A
+/// block on a recovery the slot's chain lacks takes it, a block lacking a
+/// recovery the slot's chain holds never does, and otherwise the higher
+/// sequence number does.
+pub fn takes_slot(
+    block: &BlockMessage,
+    slot: &BlockMetadata,
+    lookup: impl Fn(&BlockHash) -> Result<Option<BlockMetadata>, KvStoreError>,
+    index: &RecoveryCommitmentIndex,
+) -> Result<bool, KvStoreError> {
+    if slot.sender != block.sender {
+        return Ok(block.seq_num >= slot.sequence_number);
+    }
+    Ok(
+        match recovered_side(
+            ChainEnd::arriving(block),
+            ChainEnd::held(slot),
+            lookup,
+            index,
+        )? {
+            Some(Side::First) => true,
+            Some(Side::Second) => false,
+            None => block.seq_num >= slot.sequence_number,
+        },
+    )
+}
+
 /// The blocks each of two blocks of one validator steps past, top first, down
 /// to the block where their chains meet; a side is empty when the other block
-/// is in its chain. `None` when a chain breaks among the held blocks.
+/// is in its chain. `None` when a chain begins or its sequence numbers do not
+/// fall before the chains meet. A previous block this node does not hold is a
+/// missing block: the chains may part below it, which only it can show.
 pub fn walk_to_meeting(
     first: ChainEnd,
     second: ChainEnd,
@@ -164,7 +193,10 @@ pub fn walk_to_meeting(
                 ends[1 - side].clone()
             } else {
                 let Some(metadata) = lookup(&parent)? else {
-                    return Ok(None);
+                    return Err(KvStoreError::MissingBlock {
+                        hash: parent,
+                        context: MissingBlockContext::new("recovery line walk"),
+                    });
                 };
                 let below = ChainEnd::held(&metadata);
                 if below.seq_num >= ends[side].seq_num {
@@ -196,7 +228,8 @@ pub fn later_line(
 
 /// The side of the validator's later line when the two blocks stand on
 /// different lines; `None` when they stand on one, when one is in the
-/// other's chain, or when their chains do not meet among the held blocks.
+/// other's chain, or when a chain begins before they meet. A previous block not held on the way down is a missing
+/// block, as [`walk_to_meeting`] reports it.
 pub fn recovered_side(
     first: ChainEnd,
     second: ChainEnd,
@@ -387,5 +420,98 @@ mod tests {
             None,
             "a recovery on the stale line twins neither line: it is judged as a recovery"
         );
+    }
+
+    /// The recovery's r5 takes the latest-message slot from the stale x4 on a
+    /// node that holds both chains down to b2; a node holding only x4 and r5
+    /// asks for the block below r5 instead of comparing sequence numbers.
+    #[test]
+    fn the_latest_message_slot_is_decided_where_the_lines_part_or_asked_for() {
+        let b1 = block(1, 1, None, false);
+        let b2 = block(2, 2, Some(&b1), false);
+        let x3 = block(3, 3, Some(&b2), false);
+        let x4 = block(4, 4, Some(&x3), false);
+        let r3 = block(5, 3, Some(&b2), true);
+        let r4 = block(6, 4, Some(&r3), false);
+        let r5 = block(7, 5, Some(&r4), false);
+        let mut full = Held {
+            blocks: HashMap::new(),
+            index: RecoveryCommitmentIndex::in_memory(),
+        };
+        for block in [&b1, &b2, &x3, &x4, &r3, &r4] {
+            full.hold(block, false);
+        }
+        let slot = full.blocks[&x4.block_hash].clone();
+        assert!(takes_slot(
+            &r5,
+            &slot,
+            |hash| Ok(full.blocks.get(hash).cloned()),
+            &full.index
+        )
+        .unwrap());
+
+        let mut window = Held {
+            blocks: HashMap::new(),
+            index: RecoveryCommitmentIndex::in_memory(),
+        };
+        window.hold(&x4, false);
+        match takes_slot(
+            &r5,
+            &slot,
+            |hash| Ok(window.blocks.get(hash).cloned()),
+            &window.index,
+        ) {
+            Err(KvStoreError::MissingBlock { hash, .. }) => assert_eq!(hash, r4.block_hash),
+            other => panic!("the window node must ask for a block, not compare: {other:?}"),
+        }
+    }
+
+    /// A node holding only x4 and r4 cannot see that their lines part at r3:
+    /// it asks for the previous block it lacks instead of naming a twin.
+    #[test]
+    fn lines_parting_below_the_held_blocks_ask_for_the_block_below() {
+        let b1 = block(1, 1, None, false);
+        let b2 = block(2, 2, Some(&b1), false);
+        let x3 = block(3, 3, Some(&b2), false);
+        let x4 = block(4, 4, Some(&x3), false);
+        let r3 = block(5, 3, Some(&b2), true);
+        let r4 = block(6, 4, Some(&r3), false);
+        let mut full = Held {
+            blocks: HashMap::new(),
+            index: RecoveryCommitmentIndex::in_memory(),
+        };
+        for block in [&b1, &b2, &x3, &x4, &r3, &r4] {
+            full.hold(block, false);
+        }
+        let mut window = Held {
+            blocks: HashMap::new(),
+            index: RecoveryCommitmentIndex::in_memory(),
+        };
+        for block in [&x4, &r4] {
+            window.hold(block, false);
+        }
+        let at_four = vec![x4.block_hash.clone(), r4.block_hash.clone()];
+        assert_eq!(
+            twin_of(
+                &r4,
+                at_four.clone(),
+                |hash| Ok(full.blocks.get(hash).cloned()),
+                &full.index,
+            )
+            .unwrap(),
+            None,
+            "two lines on the node holding both down to b2"
+        );
+        match twin_of(
+            &r4,
+            at_four,
+            |hash| Ok(window.blocks.get(hash).cloned()),
+            &window.index,
+        ) {
+            Err(KvStoreError::MissingBlock { hash, .. }) => {
+                assert_eq!(hash, r3.block_hash, "the first previous block not held")
+            }
+            other => panic!("the window node must ask for a block, not judge: {other:?}"),
+        }
     }
 }

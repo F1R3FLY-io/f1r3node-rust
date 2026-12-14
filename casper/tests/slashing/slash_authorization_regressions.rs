@@ -168,7 +168,8 @@ async fn an_offender_with_several_equivocations_is_one_candidate() {
     let fixture = DetectorFixture::new().await;
     let offender = key(0x11);
     let (a3, b3) = (signed(&offender, 3, 1), signed(&offender, 3, 2));
-    let (a5, b5) = (signed(&offender, 5, 3), signed(&offender, 5, 4));
+    let a5 = signed_on(&offender, 5, 3, a3.block_hash.clone());
+    let b5 = signed_on(&offender, 5, 4, a3.block_hash.clone());
     hold(&fixture, &a3, &b3);
     hold(&fixture, &a5, &b5);
 

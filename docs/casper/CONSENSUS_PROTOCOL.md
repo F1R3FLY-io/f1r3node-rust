@@ -174,7 +174,7 @@ Finally: `create_checkpoint()` produces the post-state hash.
 - State: the finalized floor and frontier the block's parents and justifications derive (`F1r3flyState.floor`); validation recomputes and compares it
 - Justifications: One per bonded validator, in strictly ascending validator order
 - Bonds cache: Current validator set with stakes
-- Hash the block with the Merkle block hash, scheme version 4 (`proto_util::hash_block`). The top hash combines a header leaf and a Merkle root of the processed and system deploys. The header leaf includes Merkle roots of the bonds, the justifications (sorted, with their count), the rejected deploys, the applied-from-scope signatures and the statements, and the committed floor. Each variable-length field of the header leaf is preceded by its length, so bytes cannot move between adjacent fields. The hash covers every field except `blockHash` and `sig`.
+- Hash the block with the Merkle block hash, scheme version 4 (`proto_util::hash_block`). The top hash combines a header leaf and a Merkle root of the processed and system deploys. The header leaf includes Merkle roots of the bonds, the justifications (in block order, which signing sorts by validator, with their count), the rejected deploys, the applied-from-scope signatures and the statements, and the committed floor. Each variable-length field of the header leaf is preceded by its length, so bytes cannot move between adjacent fields. The hash covers every field except `blockHash` and `sig`.
 - Sign the block hash with validator's Secp256k1 key, and record the block in the signing record before the node stores or serves it
 
 **Timestamp hardening**: If current time < max parent timestamp (clock skew), the timestamp is clamped to the parent's timestamp. This prevents `InvalidTimestamp` validation errors.
@@ -593,6 +593,12 @@ starts none.
    above). A commitment that its committer's own blocks prove false, because it
    names a block of the target below one the committer had (cited by its
    previous block or finalized by its floor), is slashable.
+
+Whether a commitment is kept, whether a block of its target is finalized
+above it, and whether two blocks of a validator stand on one line, each walk
+the validator's chain down. A node that does not hold a block of that walk, as
+after a restore, defers the block it judges and fetches the missing one, so it
+judges as a node that holds the whole chain does.
 
 `GET /api/status` reports a node's recovery in `recovery`. Metrics:
 `recovery.recovering` and `recovery.committed-stake` (gauges);
