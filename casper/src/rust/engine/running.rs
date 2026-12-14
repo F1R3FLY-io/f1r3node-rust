@@ -709,6 +709,9 @@ pub struct Running<T: TransportLayer + Send + Sync> {
     wal_payload_ctx: std::sync::OnceLock<WalPayloadContext>,
     state_export_limiter: StateExportLimiter,
     export_state_roots: Arc<StateRootsCache>,
+    /// The last anchor proof built, by the anchor it proves: every request
+    /// while the last finalized block stands gets it without a walk.
+    anchor_proof: std::sync::Mutex<Option<(BlockHash, AnchorProof)>>,
 }
 
 impl<T: TransportLayer + Send + Sync> Running<T> {
@@ -738,6 +741,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             wal_payload_ctx: std::sync::OnceLock::new(),
             state_export_limiter: StateExportLimiter::default(),
             export_state_roots: Arc::new(StateRootsCache::new(4096)),
+            anchor_proof: std::sync::Mutex::new(None),
         }
     }
 
@@ -957,13 +961,25 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
 
     /// The proof that `anchor`, this node's last finalized block, is on its
     /// chain. `None`, logged, when this node holds no quorum of witnesses yet:
-    /// the joiner refuses the block and asks again.
+    /// the joiner refuses the block and asks again. A proof found is kept for
+    /// as long as `anchor` stands; none found is looked for again, since its
+    /// witnesses may arrive.
     async fn anchor_proof(
         &self,
         anchor: &BlockMessage,
         dag: &KeyValueDagRepresentation,
         conf: &crate::rust::casper::CasperShardConf,
     ) -> Result<Option<AnchorProof>, CasperError> {
+        if let Some((proven, proof)) = self
+            .anchor_proof
+            .lock()
+            .expect("the anchor proof lock is never held across a panic")
+            .as_ref()
+        {
+            if *proven == anchor.block_hash {
+                return Ok(Some(proof.clone()));
+            }
+        }
         let block_store = self.casper.block_store();
         let genesis =
             crate::rust::committee_handoff::held_genesis(block_store, &anchor.header.chain_id)?;
@@ -985,12 +1001,19 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                 conf.fault_tolerance_threshold_ppm,
             ),
         )?;
-        if proof.is_none() {
-            tracing::info!(
+        match &proof {
+            Some(proof) => {
+                *self
+                    .anchor_proof
+                    .lock()
+                    .expect("the anchor proof lock is never held across a panic") =
+                    Some((anchor.block_hash.clone(), proof.clone()));
+            }
+            None => tracing::info!(
                 "No quorum of the committee of {} has built on it here yet; it goes without an \
                  anchor proof.",
                 PrettyPrinter::build_string_bytes(&anchor.block_hash)
-            );
+            ),
         }
         Ok(proof)
     }

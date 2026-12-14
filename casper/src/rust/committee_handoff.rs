@@ -368,8 +368,8 @@ pub fn anchor_epoch(anchor: &BlockMessage, epoch_length: i32) -> Result<i64, Str
 /// Each witness is the block of a member of that committee nearest the anchor
 /// by parents, the anchor itself included. An honest validator signs only
 /// blocks it found valid, its own included. One walk up the anchor's
-/// descendants finds every witness. `None` when the witnesses this node holds
-/// are no quorum.
+/// descendants finds the witnesses, and stops once they hold a quorum.
+/// `None` when the witnesses this node holds are no quorum.
 pub fn anchor_proof(
     anchor: &BlockMessage,
     genesis: &BlockMessage,
@@ -382,11 +382,22 @@ pub fn anchor_proof(
         .map_or(&genesis.body.state.bonds, |record| &record.committee)
         .clone();
     let members: HashSet<&Bytes> = committee.iter().map(|bond| &bond.validator).collect();
+    let witnessed = Witnessed {
+        anchor,
+        genesis,
+        last_record,
+        committee: &committee,
+        block_store,
+        threshold,
+    };
     let mut nearest: BTreeMap<Bytes, BlockHash> = BTreeMap::new();
+    let mut parent_of: BTreeMap<BlockHash, BlockHash> = BTreeMap::new();
     if members.contains(&anchor.sender) {
         nearest.insert(anchor.sender.clone(), anchor.block_hash.clone());
+        if let Some(proof) = witnessed.proof(&nearest, &parent_of)? {
+            return Ok(Some(proof));
+        }
     }
-    let mut parent_of: BTreeMap<BlockHash, BlockHash> = BTreeMap::new();
     let mut queue = std::collections::VecDeque::from([anchor.block_hash.clone()]);
     while nearest.len() < members.len() {
         let Some(hash) = queue.pop_front() else {
@@ -400,48 +411,76 @@ pub fn anchor_proof(
                 continue;
             };
             parent_of.insert(child.clone(), hash.clone());
-            if members.contains(&meta.sender) {
-                nearest.entry(meta.sender).or_insert_with(|| child.clone());
+            if members.contains(&meta.sender) && !nearest.contains_key(&meta.sender) {
+                nearest.insert(meta.sender, child.clone());
+                if let Some(proof) = witnessed.proof(&nearest, &parent_of)? {
+                    return Ok(Some(proof));
+                }
             }
             queue.push_back(child);
         }
     }
-    let mut paths = Vec::new();
-    for member in &committee {
-        let Some(top) = nearest.get(&member.validator) else {
-            continue;
-        };
-        let mut path = Vec::new();
-        let mut cursor = top.clone();
-        let complete = loop {
-            let Some(block) = block_store.get(&cursor)? else {
-                break false;
+    Ok(None)
+}
+
+/// What an anchor proof is built from, apart from the witnesses found.
+struct Witnessed<'a> {
+    anchor: &'a BlockMessage,
+    genesis: &'a BlockMessage,
+    last_record: Option<&'a HandoffRecord>,
+    committee: &'a [Bond],
+    block_store: &'a KeyValueBlockStore,
+    threshold: FtThreshold,
+}
+
+impl Witnessed<'_> {
+    /// The proof the witnesses `nearest` give, each with its chain of parents
+    /// down to the anchor in `parent_of`; `None` while they hold no quorum.
+    fn proof(
+        &self,
+        nearest: &BTreeMap<Bytes, BlockHash>,
+        parent_of: &BTreeMap<BlockHash, BlockHash>,
+    ) -> Result<Option<AnchorProof>, CasperError> {
+        let (anchor, genesis, committee) = (self.anchor, self.genesis, self.committee);
+        let (block_store, threshold, last_record) =
+            (self.block_store, self.threshold, self.last_record);
+        let mut paths = Vec::new();
+        for member in committee {
+            let Some(top) = nearest.get(&member.validator) else {
+                continue;
             };
-            path.push(block);
-            match parent_of.get(&cursor) {
-                Some(parent) if *parent != anchor.block_hash => cursor = parent.clone(),
-                _ => break true,
+            let mut path = Vec::new();
+            let mut cursor = top.clone();
+            let complete = loop {
+                let Some(block) = block_store.get(&cursor)? else {
+                    break false;
+                };
+                path.push(block);
+                match parent_of.get(&cursor) {
+                    Some(parent) if *parent != anchor.block_hash => cursor = parent.clone(),
+                    _ => break true,
+                }
+            };
+            if complete {
+                paths.push(path);
             }
-        };
-        if complete {
-            paths.push(path);
         }
+        let tops: Vec<BlockMessage> = paths.iter().map(|path| path[0].clone()).collect();
+        let genesis_facts = Genesis::of(genesis);
+        let Some(unheard) = quorum_proofs(&tops, committee, &genesis_facts, threshold) else {
+            return Ok(None);
+        };
+        Ok(Some(AnchorProof {
+            genesis: proto_util::block_commitment(genesis),
+            genesis_bonds: genesis.body.state.bonds.clone(),
+            witnesses: paths
+                .iter()
+                .map(|path| path.iter().map(proto_util::block_commitment).collect())
+                .collect(),
+            unheard,
+            last_record_epoch: last_record.map_or(0, |record| record.epoch),
+        }))
     }
-    let tops: Vec<BlockMessage> = paths.iter().map(|path| path[0].clone()).collect();
-    let genesis_facts = Genesis::of(genesis);
-    let Some(unheard) = quorum_proofs(&tops, &committee, &genesis_facts, threshold) else {
-        return Ok(None);
-    };
-    Ok(Some(AnchorProof {
-        genesis: proto_util::block_commitment(genesis),
-        genesis_bonds: genesis.body.state.bonds.clone(),
-        witnesses: paths
-            .iter()
-            .map(|path| path.iter().map(proto_util::block_commitment).collect())
-            .collect(),
-        unheard,
-        last_record_epoch: last_record.map_or(0, |record| record.epoch),
-    }))
 }
 
 /// The shortest chain of parents from `from` down to a block whose parents
