@@ -329,11 +329,6 @@ in {
                   returnCh!(state.get("currentCommittee"))
                 }
               } |
-              contract PoS(@"getNextCommittee", returnCh) = {
-                for (@state <<- stateCh) {
-                  returnCh!(state.get("nextCommittee"))
-                }
-              } |
               contract PoS(@"getActiveValidators", returnCh) = {
                 for (@state <<- stateCh) {
                   returnCh!(state.get("activeValidators"))

@@ -3702,7 +3702,10 @@ pub async fn create_with_progress(
         committee
     };
 
-    let cited: Vec<Justification> = justifications.iter().cloned().collect();
+    // In the order the signed block lists them: a recovery's proofs follow its
+    // committers in that order.
+    let mut cited: Vec<Justification> = justifications.iter().cloned().collect();
+    cited.sort_by(|a, b| a.validator.cmp(&b.validator));
     let own: Validator = validator_identity.public_key.bytes.clone().into();
     let own_latest = cited
         .iter()

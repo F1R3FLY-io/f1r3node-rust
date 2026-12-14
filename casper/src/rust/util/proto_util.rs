@@ -597,8 +597,8 @@ pub fn unsigned_block_proto_with_leaves(
 // deploys first, then system deploys, in commit order) and
 // `header_preimage` concatenates header + body-state + metadata fields,
 // each variable-length field preceded by its u32 little-endian length,
-// together with Merkle roots of the bonds, justifications (sorted, with
-// their count), rejected-deploy, applied-from-scope and statement lists and
+// together with Merkle roots of the bonds, justifications (in the order
+// signing gives them, with their count), rejected-deploy, applied-from-scope and statement lists and
 // the committed finalized floor; `header_preimage` gives the field order.
 // Hard-fork surface: the domain-byte constants below
 // pin the shape — any change flips every block hash on-network.
@@ -782,13 +782,6 @@ fn justification_leaf(j: &Justification) -> [u8; 32] {
     crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_JUSTIFICATION, &buf)
 }
 
-/// The justifications sorted by validator, the order their root commits.
-fn sorted_justifications(justifications: &[Justification]) -> Vec<&Justification> {
-    let mut sorted: Vec<&Justification> = justifications.iter().collect();
-    sorted.sort_by(|a, b| a.validator.as_ref().cmp(b.validator.as_ref()));
-    sorted
-}
-
 fn justification_count(justifications: &[Justification]) -> u32 {
     u32::try_from(justifications.len()).expect("a block justifies fewer than 2^32 validators")
 }
@@ -803,10 +796,7 @@ fn justifications_root_of(count: u32, tree: &[u8; 32]) -> [u8; 32] {
 }
 
 fn justifications_root(justifications: &[Justification]) -> [u8; 32] {
-    let leaves: Vec<[u8; 32]> = sorted_justifications(justifications)
-        .into_iter()
-        .map(justification_leaf)
-        .collect();
+    let leaves: Vec<[u8; 32]> = justifications.iter().map(justification_leaf).collect();
     justifications_root_of(
         justification_count(justifications),
         &crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves),
@@ -821,8 +811,10 @@ pub(crate) fn unheard_proof(
     validator: &[u8],
     genesis: &BlockHash,
 ) -> Option<UnheardProof> {
-    let sorted = sorted_justifications(&block.justifications);
-    let leaves: Vec<[u8; 32]> = sorted.iter().copied().map(justification_leaf).collect();
+    // Signing sorts a block's justifications by validator, and validation
+    // refuses any other order.
+    let sorted = &block.justifications;
+    let leaves: Vec<[u8; 32]> = sorted.iter().map(justification_leaf).collect();
     let entry = |index: usize| JustificationEntry {
         justification: sorted[index].clone(),
         proof: crypto::rust::hash::merkle::build_proof(
@@ -902,8 +894,9 @@ pub(crate) fn proves_unheard(
 /// does not name its sender.
 pub fn evidence_link(block: &BlockMessage) -> Option<EvidenceLink> {
     let previous = justification_entry(block, &block.sender)?;
-    let leaves: Vec<[u8; 32]> = sorted_justifications(&block.justifications)
-        .into_iter()
+    let leaves: Vec<[u8; 32]> = block
+        .justifications
+        .iter()
         .map(justification_leaf)
         .collect();
     Some(EvidenceLink {
@@ -958,13 +951,13 @@ pub fn linked_justification<'a>(
 
 /// The entry of `block`'s justifications for `validator`, with its proof.
 pub fn justification_entry(block: &BlockMessage, validator: &[u8]) -> Option<JustificationEntry> {
-    let sorted = sorted_justifications(&block.justifications);
-    let index = sorted
+    let justifications = &block.justifications;
+    let index = justifications
         .iter()
         .position(|justification| justification.validator.as_ref() == validator)?;
-    let leaves: Vec<[u8; 32]> = sorted.iter().copied().map(justification_leaf).collect();
+    let leaves: Vec<[u8; 32]> = justifications.iter().map(justification_leaf).collect();
     Some(JustificationEntry {
-        justification: sorted[index].clone(),
+        justification: justifications[index].clone(),
         proof: crypto::rust::hash::merkle::build_proof(
             &MERKLE_PARAMS,
             &leaves,
@@ -2743,20 +2736,9 @@ mod hash_block_tests {
         }
     }
 
-    #[test]
-    fn the_block_hash_does_not_depend_on_the_order_of_justifications() {
-        let mut block = get_random_block_default();
-        block.justifications = vec![
-            justification(5, 1),
-            justification(1, 2),
-            justification(3, 3),
-        ];
-        let mut reordered = block.clone();
-        reordered.justifications.reverse();
-        assert_eq!(hash_block(&reordered), hash_block(&block));
-    }
-
-    fn justified_by(justifications: Vec<Justification>) -> BlockMessage {
+    /// A block justified by `justifications`, listed as signing lists them.
+    fn justified_by(mut justifications: Vec<Justification>) -> BlockMessage {
+        justifications.sort_by(|a, b| a.validator.cmp(&b.validator));
         let mut block = get_random_block_default();
         block.justifications = justifications;
         block
