@@ -711,6 +711,19 @@ async fn each_member_hands_off_a_changed_committee_once_and_a_wrong_handoff_is_i
 /// every node seeded it with.
 #[tokio::test]
 async fn a_restore_past_the_bond_of_a_validator_that_never_signed_lands_the_chain() {
+    restore_past_a_never_signed_bond(0).await;
+}
+
+/// As above, with a restore window that starts above genesis, so the node
+/// holds no block at height 0 when the block naming the newcomer lands.
+#[tokio::test]
+async fn a_restore_window_above_genesis_lands_past_the_bond_of_a_validator_that_never_signed() {
+    restore_past_a_never_signed_bond(2).await;
+}
+
+/// Restores the chain from `min_height` up to the last finalized block, after
+/// the newcomer's bond took effect while it never signed.
+async fn restore_past_a_never_signed_bond(min_height: i64) {
     use std::collections::BTreeMap;
 
     use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
@@ -749,13 +762,37 @@ async fn a_restore_past_the_bond_of_a_validator_that_never_signed_lands_the_chai
     let genesis = nodes[0].genesis.block_hash.clone();
     let (dag, anchor) = last_finalized(&nodes[0]);
     assert_eq!(dag.latest_message_hash(&newcomer), Some(genesis.clone()));
-    let height_map: BTreeMap<i64, HashSet<BlockHash>> = dag
-        .topo_sort(0, Some(anchor.body.state.block_number))
+    let mut height_map: BTreeMap<i64, HashSet<BlockHash>> = BTreeMap::new();
+    for hash in dag
+        .topo_sort(min_height, Some(anchor.body.state.block_number))
         .expect("topological sort")
         .into_iter()
-        .enumerate()
-        .map(|(height, hashes)| (height as i64, hashes.into_iter().collect()))
-        .collect();
+        .flatten()
+    {
+        let height = dag.lookup_unsafe(&hash).expect("held block").block_number;
+        height_map.entry(height).or_default().insert(hash);
+    }
+    let names_the_newcomer = |hash: &BlockHash| {
+        nodes[0]
+            .block_store
+            .get(hash)
+            .expect("block store")
+            .expect("window block")
+            .body
+            .state
+            .bonds
+            .iter()
+            .any(|bond| bond.validator == newcomer)
+    };
+    assert_eq!(
+        height_map.keys().next() == Some(&0),
+        min_height == 0,
+        "the window holds genesis only when it starts at height 0"
+    );
+    assert!(
+        height_map.values().flatten().any(names_the_newcomer),
+        "the window holds a block whose bonds name the newcomer"
+    );
 
     let mut store = InMemoryStoreManager::new();
     let restored = BlockDagKeyValueStorage::new(&mut store).await.expect("dag");
@@ -765,7 +802,7 @@ async fn a_restore_past_the_bond_of_a_validator_that_never_signed_lands_the_chai
         &genesis,
         &ChainIdCell::known(genesis.clone()),
         &anchor,
-        0,
+        min_height,
         &height_map,
     )
     .expect("the restored chain lands");
