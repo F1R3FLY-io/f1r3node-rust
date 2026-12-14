@@ -2059,7 +2059,9 @@ async fn reference_refuses_restore_seeds_without_provenance() {
     use casper::rust::soak_observer::reference::Reference;
     let base = Fixture::new().await;
     let restored = graph_block(&base.chain[0], 10, 10, 7, &[9], &[(7, 9)]);
-    let genesis = graph_block(&base.chain[0], 1, 0, 7, &[], &[]);
+    // Another validator's root: a restored node lands no earlier block of the
+    // restored block's sender unless its chain down to it is held.
+    let genesis = graph_block(&base.chain[0], 1, 0, 8, &[], &[]);
     let fixture = Fixture::from_chain(vec![genesis, restored.clone()]).await;
     let captured = snapshot(&fixture, &[]);
     let mut reference = Reference::new(&captured, meter(work_limits()), 500_000);
