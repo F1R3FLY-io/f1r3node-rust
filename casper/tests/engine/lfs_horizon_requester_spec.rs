@@ -610,6 +610,80 @@ async fn an_empty_answer_for_a_root_ends_the_sync() {
     assert!(error.is_some());
 }
 
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+}
+
+impl Captured {
+    fn stall_reports(&self) -> usize {
+        String::from_utf8(self.0.lock().unwrap().clone())
+            .unwrap()
+            .matches("LFS forward-horizon: no imported chunk for")
+            .count()
+    }
+}
+
+/// A stall is reported one request timeout after the last import, wherever
+/// that import falls in the period of the resend clock, which starts with the
+/// sync.
+#[tokio::test]
+async fn a_stall_is_reported_one_request_timeout_after_the_last_import() {
+    let fixture = TestFixture::new().await;
+    let served = genesis_root(&fixture);
+    let first: StatePartPath = vec![(served.clone(), None)];
+    let page = export_page(&fixture.rspace_store, &first, PAGE_SIZE).expect("genesis exports");
+    let store = private_store().await;
+    let ops = RecordingOps::default();
+    let (items_tx, items_rx) = mpsc::channel(64);
+    let logs = Captured::default();
+    let writer = logs.clone();
+    let _subscriber = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let request_timeout = Duration::from_secs(30);
+
+    tokio::time::pause();
+    let run = drive(
+        vec![
+            served,
+            Blake2b256Hash::new(b"a horizon root no peer answers for"),
+        ],
+        &store,
+        ops.clone(),
+        items_rx,
+        request_timeout,
+        Duration::from_secs(600),
+    )
+    .await;
+    wait_for("the served root's request", || ops.requests_for(&first) > 0).await;
+    tokio::time::sleep(request_timeout / 2).await;
+    items_tx.send(page).await.expect("the sync receives");
+    tokio::time::sleep(request_timeout * 9 / 10).await;
+    assert_eq!(
+        logs.stall_reports(),
+        0,
+        "no stall is reported before a request timeout has passed since the import"
+    );
+    tokio::time::sleep(request_timeout / 5).await;
+    assert_eq!(
+        logs.stall_reports(),
+        1,
+        "the stall is reported once a request timeout has passed since the import"
+    );
+    run.abort();
+}
+
 #[tokio::test]
 async fn a_lost_response_is_asked_again_with_backoff() {
     let fixture = TestFixture::new().await;
