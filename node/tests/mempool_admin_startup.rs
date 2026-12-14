@@ -1,4 +1,4 @@
-#![cfg(unix)]
+#![cfg(all(unix, feature = "cbc-casper"))]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
