@@ -2,6 +2,7 @@
 
 [![Soak · master](https://img.shields.io/endpoint?url=https%3A%2F%2Ff1r3fly-io.github.io%2Ff1r3node-rust%2Fdata%2Fbadge-soak.json)](https://f1r3fly-io.github.io/f1r3node-rust/?series=weekend)
 [![Soak · dev](https://img.shields.io/endpoint?url=https%3A%2F%2Ff1r3fly-io.github.io%2Ff1r3node-rust%2Fdata%2Fbadge-soak-daily.json)](https://f1r3fly-io.github.io/f1r3node-rust/?series=daily)
+[![Soak · ca-release](https://img.shields.io/endpoint?url=https%3A%2F%2Ff1r3fly-io.github.io%2Ff1r3node-rust%2Fdata%2Fbadge-soak-ca-release.json)](https://f1r3fly-io.github.io/f1r3node-rust/?series=ca-release)
 [![Stability](https://img.shields.io/endpoint?url=https%3A%2F%2Ff1r3fly-io.github.io%2Ff1r3node-rust%2Fdata%2Fbadge-stability.json)](https://f1r3fly-io.github.io/f1r3node-rust/?series=weekend)
 [![Performance](https://img.shields.io/endpoint?url=https%3A%2F%2Ff1r3fly-io.github.io%2Ff1r3node-rust%2Fdata%2Fbadge-perf.json)](https://f1r3fly-io.github.io/f1r3node-rust/?series=weekend)
 
@@ -15,6 +16,7 @@ The badges report shard results from sustained-load tests. They do not report bu
 
 - `soak · master` shows the release verdict from the latest weekend run.
 - `soak · dev` shows the verdict from the latest daily run.
+- `soak · ca-release` shows the verdict from the latest 60h gate soak of the cost accounting release train.
 - `stability` shows the percentage of iterations that passed the complete lifecycle.
 - `performance` shows finalization p95 and iteration throughput.
 

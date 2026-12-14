@@ -44,6 +44,47 @@ Their operation input selects the direction, while their workflow branch remains
 `test-ci-stack-gate.sh` checks event revision selection and exact-target dispatches with mocked GitHub responses.
 See the GitHub documentation for [workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) and [local reusable workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows).
 
+### Action pins
+
+Each `uses:` reference to an action in another repository gives the full 40-character commit SHA.
+A trailing comment gives the release tag of that commit, for example `# v4.6.2`.
+A tag or a branch name is not a permitted reference, because its owner can move it to different code.
+Local references that start with `./` do not need a pin.
+The only exception is a workflow that the workflow dependency lockfile covers.
+
+The repository setting **Require actions to be pinned to a full-length commit SHA** enforces this rule.
+A workflow run that reaches a reference without a full SHA fails, unless the lockfile covers the workflow.
+To update an action, replace the SHA and the tag comment in one change.
+
+### Workflow dependency lockfile
+
+`.github/workflows/actions.lock` is the workflow dependency lockfile.
+For each covered workflow, it records the commit of each action that the workflow uses.
+It also records the commits of the actions that those actions use.
+GitHub Actions runs the recorded commit and refuses a commit that the recorded tag does not contain.
+
+The `gh actions-lock` extension of the GitHub CLI writes the lockfile.
+Do not edit the lockfile by hand.
+The lockfile covers `ci.yml` and `_integration-pipeline.yml`.
+The other workflows keep full commit SHA references.
+
+In a covered workflow, each `uses:` reference gives the full release tag, for example `actions/checkout@v5.1.0`.
+The extension replaces a full SHA with the release tag of the same commit.
+The `supply-chain` test accepts a tag only when the lockfile lists the reference for that workflow with a commit.
+
+To update an action in a covered workflow:
+
+1. Change the release tag in the `uses:` reference.
+2. Run `gh actions-lock .github/workflows/ci.yml .github/workflows/_integration-pipeline.yml`.
+3. Commit the workflow and the lockfile in one change.
+
+Always give the workflow paths.
+A run without paths adds all workflows to the lockfile and replaces their SHA references.
+
+When you review a lockfile change, a different `commit` value means that the workflow runs different code.
+A different `owner_id` or `repo_id` value means that a different repository now has the action name.
+Find the cause before you approve that change.
+
 ### Candidate integration pins
 
 The test harness follows `SYSTEM_INTEGRATION_REF` in `.github/oci-validation.env` at the exact node commit under test.
@@ -535,6 +576,10 @@ On `master`, the waiver covers a hotfix that a ci-maintainers member authored. T
 CI does not run on a `labeled` event. A run for a label replaces the checks of the pull request head with pending checks. The merge queue adds the `queued` label when it queues a pull request, so the required checks became pending and the merge failed (pull request #826).
 
 The **CI Heavy Label** workflow reruns the newest CI run of the head when the `ci-heavy` label is added, and when a waiver takes effect. It does not rerun a run whose heavy pipeline already runs or passed, so the label that Mergify adds at open does not restart CI. The rerun keeps the `pull_request` event, and Resolve Target reads the current labels to start or skip the heavy pipeline. Other labels, for example `queued` and `dequeued`, do not start CI. An edit of the pull request still starts CI, because a base change arrives as an edit.
+
+The workflow uses the head commit of the label event. It reads the pull request head before it looks for the CI run. If the head moved after the label event, the workflow cancels nothing and reruns nothing. A rerun of the old run would cancel the run of the new head, because the two runs are in one concurrency group (pull request #1358, 2026-12-12). The run of the new head starts after the label event, so it reads the current labels.
+
+The head can move during the run lookup or during the wait for a cancelled run. Thus the workflow reads the head again immediately before the rerun request. If the head moved, the workflow can cancel the run of the old head, but it does not rerun that run. The cancel request has no effect on the run of the new head. The head can also move between the second check and the rerun request. The workflow does not prevent a rerun in that short interval.
 
 | Queue | Pull requests | Queue and merge conditions |
 |---|---|---|
