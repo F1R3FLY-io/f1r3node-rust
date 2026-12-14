@@ -86,5 +86,15 @@ metrics-util = "0.17"
 rholang-parser = { version = "0.1.0", git = "https://github.com/F1R3FLY-io/rholang-rs", rev = "f1752beb24ad86049dbb12d022263fdd4f462c56" }
 reqwest = "0.12"
 
+# mettail-rust's rholang-codegen names this repository's crates by git revision. Patch that
+# source back to the workspace paths so the node compiles exactly one copy of each.
+# The URL must stay spelled as mettail-rust spells it (no `.git` suffix).
+[patch."https://github.com/F1R3FLY-io/f1r3node-rust"]
+models = { path = "models" }
+crypto = { path = "crypto" }
+rholang = { path = "rholang" }
+rho-pure-eval = { path = "rho-pure-eval" }
+rspace_plus_plus = { path = "rspace++" }
+
 [profile.dev]
 debug = true
