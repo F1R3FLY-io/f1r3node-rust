@@ -37,7 +37,7 @@ use crate::rust::engine::snapshot_chunk_wire::{
     handle_get_snapshot_chunk_request, handle_has_snapshot_request,
 };
 use crate::rust::engine::state_export_limiter::{
-    StateExportLimiter, StreamLoad, MAX_PENDING_REQUESTS_PER_PEER, QUEUED_STREAM_BYTES_BUDGET,
+    StateExportLimiter, MAX_PENDING_REQUESTS_PER_PEER, QUEUED_STREAM_BYTES_BUDGET,
     QUEUED_STREAM_BYTES_PER_PEER,
 };
 use crate::rust::engine::wal_payload_wire::{
@@ -1086,14 +1086,16 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             );
             return Ok(());
         };
-        let Some(permit) = self
+        let admitted = self
             .state_export_limiter
-            .acquire(&slot, || StreamLoad {
-                total_bytes: self.transport.queued_stream_bytes(),
-                peer: self.transport.peer_stream_queue(&peer),
-            })
-            .await
-        else {
+            .acquire(
+                &slot,
+                || self.transport.queued_stream_bytes(),
+                || self.transport.peer_stream_queue(&peer).bytes,
+                || self.transport.reserve_stream_slot(&peer),
+            )
+            .await?;
+        let Some((permit, queue_slot)) = admitted else {
             tracing::warn!(
                 %peer,
                 budget = QUEUED_STREAM_BYTES_BUDGET,
@@ -1158,7 +1160,12 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                     retention_floor,
                 };
                 self.transport
-                    .stream_message_to_peer(&self.conf, &peer, Arc::new(resp.to_proto()))
+                    .stream_message_in_slot(
+                        &self.conf,
+                        &peer,
+                        Arc::new(resp.to_proto()),
+                        queue_slot,
+                    )
                     .await?;
                 return Ok(());
             }
@@ -1188,7 +1195,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         let resp_proto = resp.to_proto();
 
         self.transport
-            .stream_message_to_peer(&self.conf, &peer, Arc::new(resp_proto))
+            .stream_message_in_slot(&self.conf, &peer, Arc::new(resp_proto), queue_slot)
             .await?;
 
         if self.casper.casper_shard_conf().enable_history_pruning {

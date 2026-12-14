@@ -22,6 +22,7 @@ use crate::rust::peer_node::PeerNode;
 use crate::rust::rp::connect::ConnectionsCell;
 use crate::rust::rp::protocol_helper;
 use crate::rust::rp::rp_conf::RPConf;
+use crate::rust::transport::stream_observable::StreamObservable;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeerStreamQueue {
@@ -36,6 +37,26 @@ impl Default for PeerStreamQueue {
             packets: 0,
             bytes: 0,
             capacity: usize::MAX,
+        }
+    }
+}
+
+pub struct StreamSlot {
+    queue: Option<Arc<StreamObservable>>,
+}
+
+impl StreamSlot {
+    pub fn unbounded() -> Self { Self { queue: None } }
+
+    pub(crate) fn reserved(queue: Arc<StreamObservable>) -> Self { Self { queue: Some(queue) } }
+
+    pub(crate) fn take_queue(&mut self) -> Option<Arc<StreamObservable>> { self.queue.take() }
+}
+
+impl Drop for StreamSlot {
+    fn drop(&mut self) {
+        if let Some(queue) = self.queue.take() {
+            queue.release_reservation();
         }
     }
 }
@@ -95,6 +116,20 @@ pub trait TransportLayer {
 
     fn peer_stream_queue(&self, _peer: &PeerNode) -> PeerStreamQueue { PeerStreamQueue::default() }
 
+    async fn reserve_stream_slot(&self, _peer: &PeerNode) -> Result<Option<StreamSlot>, CommError> {
+        Ok(Some(StreamSlot::unbounded()))
+    }
+
+    async fn stream_in_slot(
+        &self,
+        peer: &PeerNode,
+        blob: &Blob,
+        slot: StreamSlot,
+    ) -> Result<(), CommError> {
+        drop(slot);
+        self.stream(peer, blob).await
+    }
+
     /// Disconnect from a peer, shutting down any gRPC channels
     async fn disconnect(&self, peer: &PeerNode) -> Result<(), CommError>;
 
@@ -145,6 +180,20 @@ pub trait TransportLayer {
     ) -> Result<(), CommError> {
         let packet = msg.mk_packet();
         self.stream_packet_to_peer(conf, peer, packet).await
+    }
+
+    async fn stream_message_in_slot(
+        &self,
+        conf: &RPConf,
+        peer: &PeerNode,
+        msg: Arc<dyn ToPacket + Send + Sync>,
+        slot: StreamSlot,
+    ) -> Result<(), CommError> {
+        let blob = Blob {
+            sender: conf.local.clone(),
+            packet: msg.mk_packet(),
+        };
+        self.stream_in_slot(peer, &blob, slot).await
     }
 
     async fn send_to_bootstrap(

@@ -1,11 +1,11 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use comm::rust::peer_node::PeerNode;
-use comm::rust::transport::transport_layer::PeerStreamQueue;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::Instant;
+use tokio::time::{timeout_at, Instant};
 
 pub const MAX_CONCURRENT_EXPORTS: usize = 2;
 pub const MAX_PENDING_REQUESTS_PER_PEER: usize = 256;
@@ -13,12 +13,6 @@ pub const QUEUED_STREAM_BYTES_BUDGET: usize = 256 * 1024 * 1024;
 pub const QUEUED_STREAM_BYTES_PER_PEER: usize = QUEUED_STREAM_BYTES_BUDGET / 4;
 pub const QUEUED_STREAM_BYTES_WAIT: Duration = Duration::from_secs(30);
 const QUEUED_STREAM_BYTES_POLL: Duration = Duration::from_millis(50);
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct StreamLoad {
-    pub total_bytes: usize,
-    pub peer: PeerStreamQueue,
-}
 
 struct PeerState {
     requests: usize,
@@ -28,9 +22,20 @@ struct PeerState {
 
 type PeerStates = Arc<Mutex<HashMap<PeerNode, PeerState>>>;
 
+fn release(peers: &PeerStates, peer: &PeerNode, update: impl FnOnce(&mut PeerState)) {
+    let mut peers = peers.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(state) = peers.get_mut(peer) {
+        update(state);
+        if state.requests == 0 && state.exporting == 0 {
+            peers.remove(peer);
+        }
+    }
+}
+
 pub struct StateExportLimiter {
     exports: Arc<Semaphore>,
     peers: PeerStates,
+    total_bytes: Mutex<Option<(Instant, usize)>>,
     max_concurrent_exports: usize,
     max_pending_per_peer: usize,
     queued_bytes_budget: usize,
@@ -46,17 +51,9 @@ pub struct PeerSlot<'a> {
 
 impl Drop for PeerSlot<'_> {
     fn drop(&mut self) {
-        let mut peers = self
-            .limiter
-            .peers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(state) = peers.get_mut(&self.peer) {
-            state.requests -= 1;
-            if state.requests == 0 {
-                peers.remove(&self.peer);
-            }
-        }
+        release(&self.limiter.peers, &self.peer, |state| {
+            state.requests = state.requests.saturating_sub(1)
+        });
     }
 }
 
@@ -69,10 +66,9 @@ pub struct ExportPermit {
 
 impl Drop for ExportPermit {
     fn drop(&mut self) {
-        let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(state) = peers.get_mut(&self.peer) {
-            state.exporting -= 1;
-        }
+        release(&self.peers, &self.peer, |state| {
+            state.exporting = state.exporting.saturating_sub(1)
+        });
     }
 }
 
@@ -99,6 +95,7 @@ impl StateExportLimiter {
         Self {
             exports: Arc::new(Semaphore::new(max_concurrent_exports)),
             peers: Arc::new(Mutex::new(HashMap::new())),
+            total_bytes: Mutex::new(None),
             max_concurrent_exports,
             max_pending_per_peer,
             queued_bytes_budget,
@@ -129,54 +126,68 @@ impl StateExportLimiter {
         Arc::clone(&self.exports).try_acquire_owned().ok()
     }
 
-    pub async fn acquire(
+    pub async fn acquire<R, E, F>(
         &self,
         slot: &PeerSlot<'_>,
-        load: impl Fn() -> StreamLoad,
-    ) -> Option<ExportPermit> {
-        let turn = Arc::clone(&slot.turn).acquire_owned().await.ok()?;
+        total_bytes: impl Fn() -> usize,
+        peer_bytes: impl Fn() -> usize,
+        reserve_queue_slot: impl Fn() -> F,
+    ) -> Result<Option<(ExportPermit, R)>, E>
+    where
+        F: Future<Output = Result<Option<R>, E>>,
+    {
         let deadline = Instant::now() + self.queued_bytes_wait;
-        loop {
-            while !self.has_room(&slot.peer, &load()) {
-                if Instant::now() >= deadline {
-                    return None;
-                }
-                tokio::time::sleep(QUEUED_STREAM_BYTES_POLL).await;
-            }
-            let export = Arc::clone(&self.exports).acquire_owned().await.ok()?;
-            if self.start_export(&slot.peer, &load()) {
-                return Some(ExportPermit {
-                    _export: export,
-                    _turn: turn,
-                    peers: Arc::clone(&self.peers),
-                    peer: slot.peer.clone(),
-                });
-            }
-        }
-    }
-
-    fn fits(&self, exporting: usize, load: &StreamLoad) -> bool {
-        load.total_bytes < self.queued_bytes_budget
-            && load.peer.bytes < self.queued_bytes_per_peer
-            && load.peer.packets.saturating_add(exporting) < load.peer.capacity
-    }
-
-    fn has_room(&self, peer: &PeerNode, load: &StreamLoad) -> bool {
-        let peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
-        let exporting = peers.get(peer).map_or(0, |state| state.exporting);
-        self.fits(exporting, load)
-    }
-
-    fn start_export(&self, peer: &PeerNode, load: &StreamLoad) -> bool {
-        let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(state) = peers.get_mut(peer) else {
-            return false;
+        let Ok(Ok(turn)) = timeout_at(deadline, Arc::clone(&slot.turn).acquire_owned()).await
+        else {
+            return Ok(None);
         };
-        if !self.fits(state.exporting, load) {
-            return false;
+        let queue_slot = loop {
+            if self.measured_total_bytes(&total_bytes) < self.queued_bytes_budget
+                && peer_bytes() < self.queued_bytes_per_peer
+            {
+                if let Some(queue_slot) = reserve_queue_slot().await? {
+                    break queue_slot;
+                }
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            tokio::time::sleep(QUEUED_STREAM_BYTES_POLL).await;
+        };
+        let Ok(Ok(export)) = timeout_at(deadline, Arc::clone(&self.exports).acquire_owned()).await
+        else {
+            return Ok(None);
+        };
+        {
+            let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(state) = peers.get_mut(&slot.peer) {
+                state.exporting += 1;
+            }
         }
-        state.exporting += 1;
-        true
+        Ok(Some((
+            ExportPermit {
+                _export: export,
+                _turn: turn,
+                peers: Arc::clone(&self.peers),
+                peer: slot.peer.clone(),
+            },
+            queue_slot,
+        )))
+    }
+
+    fn measured_total_bytes(&self, measure: &impl Fn() -> usize) -> usize {
+        let mut measured = self
+            .total_bytes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match *measured {
+            Some((at, bytes)) if at.elapsed() < QUEUED_STREAM_BYTES_POLL => bytes,
+            _ => {
+                let bytes = measure();
+                *measured = Some((Instant::now(), bytes));
+                bytes
+            }
+        }
     }
 }
 
@@ -186,6 +197,11 @@ mod tests {
     use std::sync::Arc;
 
     use comm::rust::peer_node::{Endpoint, NodeIdentifier};
+    use comm::rust::transport::stream_observable::StreamObservable;
+    use comm::rust::transport::transport_layer::Blob;
+    use dashmap::DashMap;
+    use futures::StreamExt;
+    use models::routing::Packet;
     use prost::bytes::Bytes;
 
     use super::*;
@@ -209,7 +225,38 @@ mod tests {
         )
     }
 
-    fn idle() -> StreamLoad { StreamLoad::default() }
+    fn no_bytes() -> usize { 0 }
+
+    async fn any_queue_slot() -> Result<Option<()>, ()> { Ok(Some(())) }
+
+    async fn no_queue_slot() -> Result<Option<()>, ()> { Ok(None) }
+
+    async fn admit(limiter: &StateExportLimiter, slot: &PeerSlot<'_>) -> Option<ExportPermit> {
+        limiter
+            .acquire(slot, no_bytes, no_bytes, any_queue_slot)
+            .await
+            .unwrap()
+            .map(|(permit, ())| permit)
+    }
+
+    fn peer_state(limiter: &StateExportLimiter, peer: &PeerNode) -> Option<(usize, usize)> {
+        limiter
+            .peers
+            .lock()
+            .unwrap()
+            .get(peer)
+            .map(|state| (state.requests, state.exporting))
+    }
+
+    fn blob(type_id: &str) -> Blob {
+        Blob {
+            sender: peer("server"),
+            packet: Packet {
+                type_id: type_id.to_string(),
+                content: Bytes::from_static(b"page"),
+            },
+        }
+    }
 
     #[test]
     fn reserve_caps_pending_requests_per_peer_and_releases_on_drop() {
@@ -239,10 +286,10 @@ mod tests {
             limiter.reserve(&b).unwrap(),
             limiter.reserve(&c).unwrap(),
         );
-        let first = limiter.acquire(&slot_a, idle).await.expect("first permit");
-        let _second = limiter.acquire(&slot_b, idle).await.expect("second permit");
+        let first = admit(&limiter, &slot_a).await.expect("first permit");
+        let _second = admit(&limiter, &slot_b).await.expect("second permit");
 
-        let third = limiter.acquire(&slot_c, idle);
+        let third = admit(&limiter, &slot_c);
         tokio::pin!(third);
         assert!(
             futures::poll!(third.as_mut()).is_pending(),
@@ -279,11 +326,35 @@ mod tests {
         let a = peer("a");
         let slot = limiter.reserve(&a).unwrap();
         assert!(
-            tokio::time::timeout(Duration::from_secs(5), limiter.acquire(&slot, idle))
+            tokio::time::timeout(Duration::from_secs(5), admit(&limiter, &slot))
                 .await
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_request_keeps_the_peer_entry_until_its_export_finishes() {
+        let limiter = unbounded(2);
+        let a = peer("a");
+        let old_slot = limiter.reserve(&a).unwrap();
+        let old_export = admit(&limiter, &old_slot).await.unwrap();
+        drop(old_slot);
+        assert_eq!(peer_state(&limiter, &a), Some((0, 1)));
+
+        let new_slot = limiter.reserve(&a).unwrap();
+        let new_export = admit(&limiter, &new_slot).await.unwrap();
+        assert_eq!(peer_state(&limiter, &a), Some((1, 2)));
+
+        drop(old_export);
+        assert_eq!(
+            peer_state(&limiter, &a),
+            Some((1, 1)),
+            "the old export releases only its own count"
+        );
+
+        drop((new_export, new_slot));
+        assert!(limiter.peers.lock().unwrap().is_empty());
     }
 
     #[tokio::test(start_paused = true)]
@@ -291,10 +362,7 @@ mod tests {
         let limiter =
             StateExportLimiter::new(1, usize::MAX, 100, usize::MAX, Duration::from_secs(30));
         let queued = Arc::new(AtomicUsize::new(100));
-        let load = || StreamLoad {
-            total_bytes: queued.load(Ordering::SeqCst),
-            ..StreamLoad::default()
-        };
+        let total = || queued.load(Ordering::SeqCst);
         let a = peer("a");
         let slot = limiter.reserve(&a).unwrap();
 
@@ -304,16 +372,49 @@ mod tests {
             drained.store(99, Ordering::SeqCst);
         });
         let started = Instant::now();
-        let permit = limiter.acquire(&slot, load).await;
+        let permit = limiter
+            .acquire(&slot, total, no_bytes, any_queue_slot)
+            .await
+            .unwrap();
         assert!(permit.is_some());
         assert!(started.elapsed() >= Duration::from_secs(5));
         drop(permit);
 
         queued.store(100, Ordering::SeqCst);
+        tokio::time::sleep(QUEUED_STREAM_BYTES_POLL).await;
         assert!(
-            limiter.acquire(&slot, load).await.is_none(),
+            limiter
+                .acquire(&slot, total, no_bytes, any_queue_slot)
+                .await
+                .unwrap()
+                .is_none(),
             "the request is dropped when the queue does not drain in time"
         );
+    }
+
+    #[tokio::test]
+    async fn total_bytes_are_measured_once_per_poll_interval() {
+        let limiter = unbounded(1);
+        let measured = AtomicUsize::new(0);
+        let total = || {
+            measured.fetch_add(1, Ordering::SeqCst);
+            0
+        };
+        let slots: Vec<_> = (0..8)
+            .map(|index| {
+                limiter
+                    .reserve(&peer(["a", "b", "c", "d", "e", "f", "g", "h"][index]))
+                    .unwrap()
+            })
+            .collect();
+        for slot in &slots {
+            let permit = limiter
+                .acquire(slot, total, no_bytes, any_queue_slot)
+                .await
+                .unwrap();
+            drop(permit);
+        }
+        assert_eq!(measured.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -332,7 +433,7 @@ mod tests {
                 let limiter = &limiter;
                 let order = &order;
                 async move {
-                    let _permit = limiter.acquire(slot, idle).await.unwrap();
+                    let _permit = admit(limiter, slot).await.unwrap();
                     order.lock().unwrap().push(name);
                     tokio::task::yield_now().await;
                 }
@@ -342,7 +443,7 @@ mod tests {
         let order = order.into_inner().unwrap();
         let position = order.iter().position(|name| *name == "b").unwrap();
         assert!(
-            position <= MAX_CONCURRENT_EXPORTS,
+            position <= limiter.max_concurrent_exports,
             "peer b waited behind {position} exports of peer a: {order:?}"
         );
     }
@@ -353,31 +454,51 @@ mod tests {
         let (slow, fast) = (peer("slow"), peer("fast"));
         let slow_slot = limiter.reserve(&slow).unwrap();
         let fast_slot = limiter.reserve(&fast).unwrap();
-        let stalled = || StreamLoad {
-            total_bytes: 100,
-            peer: PeerStreamQueue {
-                bytes: 100,
-                ..PeerStreamQueue::default()
-            },
-        };
-        let draining = || StreamLoad {
-            total_bytes: 100,
-            ..StreamLoad::default()
-        };
+        let total = || 100;
 
-        let slow_request = limiter.acquire(&slow_slot, stalled);
+        let slow_request = limiter.acquire(&slow_slot, total, || 100, any_queue_slot);
         tokio::pin!(slow_request);
         assert!(futures::poll!(slow_request.as_mut()).is_pending());
 
         let started = Instant::now();
-        let fast_permit = limiter.acquire(&fast_slot, draining).await;
+        let fast_permit = limiter
+            .acquire(&fast_slot, total, no_bytes, any_queue_slot)
+            .await
+            .unwrap();
         assert!(fast_permit.is_some());
         assert_eq!(started.elapsed(), Duration::ZERO);
         drop(fast_permit);
 
         assert!(
-            slow_request.await.is_none(),
+            slow_request.await.unwrap().is_none(),
             "the stalled peer's request is dropped after the wait"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_wait_limit_starts_when_the_request_is_admitted() {
+        let limiter = StateExportLimiter::new(
+            1,
+            usize::MAX,
+            usize::MAX,
+            usize::MAX,
+            Duration::from_secs(30),
+        );
+        let a = peer("a");
+        let (first, second) = (limiter.reserve(&a).unwrap(), limiter.reserve(&a).unwrap());
+
+        let started = Instant::now();
+        let (first, second) = tokio::join!(
+            limiter.acquire(&first, no_bytes, no_bytes, no_queue_slot),
+            limiter.acquire(&second, no_bytes, no_bytes, no_queue_slot),
+        );
+
+        assert!(first.unwrap().is_none());
+        assert!(second.unwrap().is_none());
+        assert!(
+            started.elapsed() <= Duration::from_secs(30) + QUEUED_STREAM_BYTES_POLL,
+            "the request waiting for the peer turn waited {:?}",
+            started.elapsed()
         );
     }
 
@@ -391,37 +512,57 @@ mod tests {
             Duration::from_secs(30),
         );
         let a = peer("a");
-        let queued = Arc::new(AtomicUsize::new(1));
-        let load = || StreamLoad {
-            total_bytes: 0,
-            peer: PeerStreamQueue {
-                packets: queued.load(Ordering::SeqCst),
-                bytes: 0,
-                capacity: 2,
-            },
+        let mut queue = StreamObservable::new(a.clone(), 1, Arc::new(DashMap::new()));
+        let mut sent = queue.subscribe().unwrap();
+        let queue = Arc::new(queue);
+        let reserve = || {
+            let queue = Arc::clone(&queue);
+            async move { Ok::<_, ()>(queue.try_reserve().then_some(())) }
         };
-        let first_slot = limiter.reserve(&a).unwrap();
-        let second_slot = limiter.reserve(&a).unwrap();
+        queue.enque(&blob("BlockMessage")).await.unwrap();
+        let slot = limiter.reserve(&a).unwrap();
 
-        let first = limiter.acquire(&first_slot, load).await;
-        assert!(
-            first.is_some(),
-            "one queued packet leaves room for one more"
-        );
-
-        let second = limiter.acquire(&second_slot, load);
-        tokio::pin!(second);
-        assert!(
-            futures::poll!(second.as_mut()).is_pending(),
-            "the export in progress takes the last place in the queue"
-        );
-
-        queued.store(2, Ordering::SeqCst);
-        drop(first);
+        let request = limiter.acquire(&slot, no_bytes, no_bytes, reserve);
+        tokio::pin!(request);
         tokio::time::sleep(Duration::from_secs(1)).await;
-        assert!(futures::poll!(second.as_mut()).is_pending());
+        assert!(futures::poll!(request.as_mut()).is_pending());
 
-        queued.store(1, Ordering::SeqCst);
-        assert!(second.await.is_some());
+        assert_eq!(sent.next().await.unwrap().size, 4);
+        assert!(request.await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_page_keeps_its_reserved_place_when_another_message_fills_the_queue() {
+        let limiter = unbounded(2);
+        let a = peer("a");
+        let cache = Arc::new(DashMap::new());
+        let mut queue = StreamObservable::new(a.clone(), 2, Arc::clone(&cache));
+        let mut sent = queue.subscribe().unwrap();
+        let queue = Arc::new(queue);
+        let reserve = || {
+            let queue = Arc::clone(&queue);
+            async move { Ok::<_, ()>(queue.try_reserve().then_some(())) }
+        };
+        let slot = limiter.reserve(&a).unwrap();
+        let (_permit, ()) = limiter
+            .acquire(&slot, no_bytes, no_bytes, reserve)
+            .await
+            .unwrap()
+            .expect("the queue has room");
+
+        queue.enque(&blob("FloorCacheResponse")).await.unwrap();
+        queue.enque(&blob("BlockMessage")).await.unwrap();
+        queue
+            .enque_reserved(&blob("StoreItemsMessage"))
+            .await
+            .unwrap();
+
+        let mut delivered = Vec::new();
+        for _ in 0..2 {
+            let key = sent.next().await.unwrap().key;
+            delivered.push(cache.get(&key).unwrap().type_id.clone());
+        }
+        assert_eq!(delivered, ["FloorCacheResponse", "StoreItemsMessage"]);
+        assert_eq!(queue.queued().packets, 0);
     }
 }

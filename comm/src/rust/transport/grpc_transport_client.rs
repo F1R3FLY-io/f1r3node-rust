@@ -24,7 +24,9 @@ use crate::rust::transport::grpc_transport::{GrpcTransport, TransportLayerClient
 use crate::rust::transport::packet_ops::{OutgoingPacketCache, PacketOps};
 use crate::rust::transport::ssl_session_client_interceptor::SslSessionClientInterceptor;
 use crate::rust::transport::stream_observable::StreamObservable;
-use crate::rust::transport::transport_layer::{best_effort, Blob, PeerStreamQueue, TransportLayer};
+use crate::rust::transport::transport_layer::{
+    best_effort, Blob, PeerStreamQueue, StreamSlot, TransportLayer,
+};
 use crate::rust::utils::resolve_hostname_to_ip;
 
 /// GRPC channel with a message buffer protecting it from resource exhaustion
@@ -351,10 +353,6 @@ impl GrpcTransportClient {
 
         // Create buffer subscriber
         let buffer = Arc::new(buffer);
-        self.stream_queues
-            .retain(|_, queue| queue.strong_count() > 0);
-        self.stream_queues
-            .insert(peer.clone(), Arc::downgrade(&buffer));
         let buffer_subscriber = {
             let peer_clone = peer.clone();
             let buffer_for_task = buffer.clone();
@@ -443,6 +441,7 @@ impl GrpcTransportClient {
                                 if let Some(victim_channel) = victim_channel_cell.get() {
                                     victim_channel.buffer_subscriber.abort();
                                     victim_channel.buffer.close_and_discard();
+                                    self.unpublish_stream_queue(&victim, victim_channel);
                                 }
                                 evicted_peer_ids.push(victim.id);
                             }
@@ -497,6 +496,7 @@ impl GrpcTransportClient {
                 // Clean up: cancel subscriber and remove from map
                 channel.buffer_subscriber.abort();
                 channel.buffer.close_and_discard();
+                self.unpublish_stream_queue(peer, channel);
 
                 {
                     let mut channels_map = self.channels_map.lock().await;
@@ -517,9 +517,26 @@ impl GrpcTransportClient {
                 continue;
             }
 
-            // Channel is valid, return it
+            self.publish_stream_queue(peer, channel);
             return Ok(channel.clone());
         }
+    }
+
+    fn publish_stream_queue(&self, peer: &PeerNode, channel: &BufferedGrpcStreamChannel) {
+        let published = self
+            .stream_queues
+            .get(peer)
+            .is_some_and(|queue| std::ptr::eq(queue.as_ptr(), Arc::as_ptr(&channel.buffer)));
+        if !published {
+            self.stream_queues
+                .insert(peer.clone(), Arc::downgrade(&channel.buffer));
+        }
+    }
+
+    fn unpublish_stream_queue(&self, peer: &PeerNode, channel: &BufferedGrpcStreamChannel) {
+        self.stream_queues.remove_if(peer, |_, queue| {
+            std::ptr::eq(queue.as_ptr(), Arc::as_ptr(&channel.buffer))
+        });
     }
 
     /// Execute a request with a gRPC client, handling timeouts and errors
@@ -825,6 +842,34 @@ impl TransportLayer for GrpcTransportClient {
             .sum()
     }
 
+    async fn reserve_stream_slot(&self, peer: &PeerNode) -> Result<Option<StreamSlot>, CommError> {
+        let published = self
+            .stream_queues
+            .get(peer)
+            .and_then(|queue| queue.upgrade())
+            .filter(|queue| !queue.is_complete());
+        let queue = match published {
+            Some(queue) => queue,
+            None => Arc::clone(&self.get_channel(peer).await?.buffer),
+        };
+        Ok(queue.try_reserve().then(|| StreamSlot::reserved(queue)))
+    }
+
+    async fn stream_in_slot(
+        &self,
+        peer: &PeerNode,
+        blob: &Blob,
+        mut slot: StreamSlot,
+    ) -> Result<(), CommError> {
+        if let Some(queue) = slot.take_queue() {
+            match queue.enque_reserved(blob).await {
+                Err(CommError::PeerUnavailable(_)) if queue.is_complete() => {}
+                result => return result,
+            }
+        }
+        self.stream(peer, blob).await
+    }
+
     fn peer_stream_queue(&self, peer: &PeerNode) -> PeerStreamQueue {
         match self
             .stream_queues
@@ -854,6 +899,7 @@ impl TransportLayer for GrpcTransportClient {
             if let Some(channel) = channel_cell.get() {
                 channel.buffer_subscriber.abort();
                 channel.buffer.close_and_discard();
+                self.unpublish_stream_queue(peer, channel);
             }
             // The channel itself will be dropped when removed from the map
         }

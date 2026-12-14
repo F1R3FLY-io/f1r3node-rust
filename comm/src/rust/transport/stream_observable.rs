@@ -1,8 +1,7 @@
 // See comm/src/main/scala/coop/rchain/comm/transport/StreamObservable.scala
 
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{NaiveDateTime, Utc};
 
@@ -27,6 +26,7 @@ static STREAM_CACHE_ENQUEUES: AtomicUsize = AtomicUsize::new(0);
 pub struct Stream {
     pub key: String,
     pub sender: PeerNode,
+    pub size: usize,
 }
 
 /// StreamObservable provides bounded buffering for streaming messages with overflow handling
@@ -35,7 +35,8 @@ pub struct StreamObservable {
     peer: PeerNode,
     cache: OutgoingPacketCache,
     subject: FlumeLimitedBuffer<Stream>,
-    queued_keys: Mutex<HashSet<String>>,
+    reserved: Mutex<usize>,
+    queued_bytes: Arc<AtomicUsize>,
 }
 
 impl StreamObservable {
@@ -136,44 +137,68 @@ impl StreamObservable {
             peer,
             cache,
             subject,
-            queued_keys: Mutex::new(HashSet::new()),
+            reserved: Mutex::new(0),
+            queued_bytes: Arc::new(AtomicUsize::new(0)),
         }
     }
 
+    fn reserved(&self) -> std::sync::MutexGuard<'_, usize> {
+        self.reserved.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn queued(&self) -> PeerStreamQueue {
-        let mut keys = self
-            .queued_keys
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut bytes = 0;
-        keys.retain(|key| match self.cache.get(key) {
-            Some(packet) => {
-                bytes += packet.content.len();
-                true
-            }
-            None => false,
-        });
+        let reserved = *self.reserved();
         PeerStreamQueue {
-            packets: keys.len(),
-            bytes,
+            packets: self.subject.len() + reserved,
+            bytes: self.queued_bytes.load(Ordering::Acquire),
             capacity: self.subject.buffer_size(),
         }
     }
 
-    fn track_queued_key(&self, key: String) {
-        let mut keys = self
-            .queued_keys
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if keys.len() >= self.subject.buffer_size() {
-            keys.retain(|key| self.cache.contains_key(key));
+    pub fn try_reserve(&self) -> bool {
+        let mut reserved = self.reserved();
+        if self.subject.is_complete()
+            || self.subject.len() + *reserved >= self.subject.buffer_size()
+        {
+            return false;
         }
-        keys.insert(key);
+        *reserved += 1;
+        true
+    }
+
+    pub fn release_reservation(&self) {
+        let mut reserved = self.reserved();
+        *reserved = reserved.saturating_sub(1);
+    }
+
+    fn push(&self, stream_msg: Stream, reserved: bool) -> bool {
+        let mut slots = self.reserved();
+        if reserved {
+            *slots = slots.saturating_sub(1);
+        } else if self.subject.len() + *slots >= self.subject.buffer_size() {
+            return false;
+        }
+        let size = stream_msg.size;
+        self.queued_bytes.fetch_add(size, Ordering::AcqRel);
+        let pushed = self.subject.push_next(stream_msg);
+        if !pushed {
+            self.queued_bytes.fetch_sub(size, Ordering::AcqRel);
+        }
+        pushed
     }
 
     /// Enqueue a blob for streaming
-    pub async fn enque(&self, blob: &Blob) -> Result<(), CommError> {
+    pub async fn enque(&self, blob: &Blob) -> Result<(), CommError> { self.enque_into(blob, false) }
+
+    pub async fn enque_reserved(&self, blob: &Blob) -> Result<(), CommError> {
+        self.enque_into(blob, true)
+    }
+
+    fn enque_into(&self, blob: &Blob, reserved: bool) -> Result<(), CommError> {
         if self.subject.is_complete() {
+            if reserved {
+                self.release_reservation();
+            }
             return Err(CommError::PeerUnavailable(self.peer.to_address()));
         }
         // Log stream information
@@ -196,10 +221,11 @@ impl StreamObservable {
                 let stream_msg = Stream {
                     key: key.clone(),
                     sender: blob.sender.clone(),
+                    size: blob.packet.content.len(),
                 };
 
                 // Try to push to buffer
-                let push_succeed = self.subject.push_next(stream_msg);
+                let push_succeed = self.push(stream_msg, reserved);
 
                 if !push_succeed && self.subject.is_complete() {
                     self.cache.remove(&key);
@@ -207,9 +233,7 @@ impl StreamObservable {
                     return Err(CommError::PeerUnavailable(self.peer.to_address()));
                 }
 
-                if push_succeed {
-                    self.track_queued_key(key);
-                } else {
+                if !push_succeed {
                     // Buffer is full
                     tracing::warn!(
                         "Client stream message queue for {} is full ({} items). Dropping message.",
@@ -222,6 +246,9 @@ impl StreamObservable {
                 self.update_stream_cache_metrics();
             }
             Err(e) => {
+                if reserved {
+                    self.release_reservation();
+                }
                 tracing::error!(error = %e, "blob packet cache store failed");
                 self.update_stream_cache_metrics();
             }
@@ -241,6 +268,8 @@ impl StreamObservable {
         let discarded = self.subject.close_and_drain();
         for stream_msg in &discarded {
             self.cache.remove(&stream_msg.key);
+            self.queued_bytes
+                .fetch_sub(stream_msg.size, Ordering::AcqRel);
         }
         self.update_stream_cache_metrics();
         discarded.len()
@@ -251,7 +280,13 @@ impl StreamObservable {
 
     /// Get a stream subscription
     pub fn subscribe(&mut self) -> Option<impl tokio_stream::Stream<Item = Stream> + Unpin> {
-        self.subject.subscribe()
+        let queued_bytes = Arc::clone(&self.queued_bytes);
+        self.subject.subscribe().map(|subscription| {
+            tokio_stream::StreamExt::map(subscription, move |stream_msg: Stream| {
+                queued_bytes.fetch_sub(stream_msg.size, Ordering::AcqRel);
+                stream_msg
+            })
+        })
     }
 
     /// Get the peer this observable is associated with
@@ -404,8 +439,7 @@ mod tests {
             capacity: 4,
         });
 
-        let sent = subscription.next().await.expect("first packet");
-        cache.remove(&sent.key);
+        subscription.next().await.expect("first packet");
         assert_eq!(observable.queued(), PeerStreamQueue {
             packets: 2,
             bytes: 50,
@@ -413,8 +447,80 @@ mod tests {
         });
 
         observable.close_and_discard();
-        assert_eq!(observable.queued().packets, 0);
+        assert_eq!(observable.queued(), PeerStreamQueue {
+            packets: 0,
+            bytes: 0,
+            capacity: 4,
+        });
         assert_eq!(other.queued().bytes, 7);
+    }
+
+    #[tokio::test]
+    async fn queued_counts_buffered_packets_whose_cache_entry_was_evicted() {
+        let cache = create_test_cache();
+        let observable = StreamObservable::new(create_test_peer(), 2, cache.clone());
+        let sender = create_test_peer();
+        for _ in 0..2 {
+            observable
+                .enque(&create_test_blob(sender.clone(), vec![0; 5]))
+                .await
+                .unwrap();
+        }
+
+        cache.clear();
+
+        assert_eq!(observable.queued().packets, 2);
+        assert!(!observable.try_reserve(), "the buffer is still full");
+    }
+
+    #[tokio::test]
+    async fn a_reserved_place_is_kept_from_other_messages() {
+        let cache = create_test_cache();
+        let mut observable = StreamObservable::new(create_test_peer(), 2, cache.clone());
+        let mut subscription = observable.subscribe().expect("Should get subscription");
+        let sender = create_test_peer();
+        let blob = |type_id: &str| Blob {
+            sender: sender.clone(),
+            packet: Packet {
+                type_id: type_id.to_string(),
+                content: Bytes::from_static(b"x"),
+            },
+        };
+
+        assert!(observable.try_reserve());
+        assert!(observable.try_reserve());
+        assert!(!observable.try_reserve(), "both places are reserved");
+        observable.enque(&blob("other")).await.unwrap();
+        assert_eq!(cache.len(), 0, "an unreserved message finds the queue full");
+        assert_eq!(observable.queued().packets, 2);
+
+        observable.enque_reserved(&blob("page-1")).await.unwrap();
+        observable.release_reservation();
+        observable.enque(&blob("other")).await.unwrap();
+
+        let mut delivered = Vec::new();
+        for _ in 0..2 {
+            let key = subscription.next().await.unwrap().key;
+            delivered.push(cache.get(&key).unwrap().type_id.clone());
+        }
+        assert_eq!(delivered, ["page-1", "other"]);
+    }
+
+    #[tokio::test]
+    async fn dropping_an_unused_stream_slot_releases_its_place() {
+        let observable = Arc::new(StreamObservable::new(
+            create_test_peer(),
+            1,
+            create_test_cache(),
+        ));
+        assert!(observable.try_reserve());
+        let slot =
+            crate::rust::transport::transport_layer::StreamSlot::reserved(Arc::clone(&observable));
+        assert!(!observable.try_reserve());
+
+        drop(slot);
+
+        assert!(observable.try_reserve());
     }
 
     #[tokio::test]
@@ -502,6 +608,7 @@ mod tests {
         let stream_msg = Stream {
             key: "test_key".to_string(),
             sender: sender.clone(),
+            size: 0,
         };
 
         assert_eq!(stream_msg.key, "test_key");
