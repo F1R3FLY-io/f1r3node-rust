@@ -61,9 +61,13 @@ The self-created block check compares the returned hashes with the block fields,
 
 ### API
 
-The block API continues to report the attested root as the pre-state hash of a Protocol 7 block.
-The API reads the value through the shared function.
-API clients see no change.
+The block API continues to report the attested root in `preStateHash` and in `postStateHash` of a Protocol 7 block.
+The API reads the pre-state value through the shared function.
+A read at the pre-state of a Protocol 7 block continues to use the attested root.
+
+One reported value changes.
+The API calculates `blockSize` from the serialized block.
+The serialized block no longer contains the pre-state hash, so `blockSize` is 34 bytes smaller for a 32-byte root.
 
 ## Not changed
 
@@ -78,8 +82,23 @@ A node with this change rejects the Protocol 7 blocks of a node without it, and 
 A Protocol 7 shard thus needs a fresh genesis to take this change.
 Protocol 7 activation is in the Testing state, and no production shard runs Protocol 7.
 
+### Rollout
+
+This change does not change genesis creation.
+The chain ID of a shard is its genesis hash.
+A genesis ceremony with the same inputs and a fixed deploy timestamp can thus produce the old chain ID.
+Old and new nodes would then share a chain ID and reject the blocks of each other.
+
+Do these steps for each Protocol 7 test shard that takes this change:
+
+1. Change one genesis input, for example the deploy timestamp.
+2. Create the new genesis.
+3. Compare the new genesis hash with the genesis hash of the old shard.
+4. Start the replacement shard only if the two hashes are different.
+
 ## Verification
 
 - Unit tests of the v6 structural check: an empty `preStateHash` passes, and a block that carries a pre-state hash fails.
 - Unit tests of `proto_util::pre_state_hash` for a block with and without the v6 body extension.
+- The [Protocol 7 verification package](../../formal/rocq/protocol7/README.md) models the selection of the post-state root. The [verification record](../cbc-evidence/protocol-7-pr-1376.md) gives the checks that ran.
 - The existing v6 test suite and the Protocol 7 integration legs of the Heavy Pipeline.
