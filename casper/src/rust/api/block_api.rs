@@ -2261,7 +2261,9 @@ impl BlockAPI {
                 .map(|h| PrettyPrinter::build_string_no_limit(h))
                 .collect(),
             block_number: block.body.state.block_number,
-            pre_state_hash: PrettyPrinter::build_string_no_limit(&block.body.state.pre_state_hash),
+            pre_state_hash: PrettyPrinter::build_string_no_limit(&proto_util::pre_state_hash(
+                block,
+            )),
             post_state_hash: PrettyPrinter::build_string_no_limit(
                 &block.body.state.post_state_hash,
             ),
