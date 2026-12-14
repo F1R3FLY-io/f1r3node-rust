@@ -16,6 +16,7 @@ pub mod external_services;
 #[cfg(feature = "f1r3lang-ddl")]
 pub mod f1r3lang_ddl;
 pub mod garbage;
+pub mod guard;
 pub mod host_work;
 pub mod interpreter;
 pub mod io;

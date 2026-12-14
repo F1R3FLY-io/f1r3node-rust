@@ -1,14 +1,13 @@
 use std::marker::{Send, Sync};
 
-use models::rhoapi::expr::ExprInstance;
 use models::rust::rholang::implicits::vector_par;
 use models::rust::utils::{new_elist_expr, to_vec};
 use prost::Message;
-use rho_pure_eval::Env as PureEnv;
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::search_charge::GuardSize;
 
 use super::exports::*;
+use crate::rust::interpreter::guard;
 use super::fold_match::FoldMatch;
 use super::spatial_matcher::SpatialMatcherContext;
 
@@ -79,10 +78,11 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
     fn data_size(&self, data: &ListParWithRandom) -> usize { data_size(data) }
 
     fn guard_size(&self, k: &TaggedContinuation) -> Option<GuardSize> {
-        let guard = k.guard.as_ref().filter(|guard| !is_empty_par(guard))?;
+        let whole = k.guard.as_ref()?;
+        let guard = guard::recognise(whole)?;
         Some(GuardSize {
-            size: guard.encoded_len(),
-            references: rho_pure_eval::variable_references(guard),
+            size: whole.encoded_len(),
+            references: rho_pure_eval::variable_references(guard.condition),
         })
     }
 
@@ -101,52 +101,6 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
 }
 
 fn guard_holds(k: &TaggedContinuation, matched: &[ListParWithRandom]) -> bool {
-    let Some(guard) = k.guard.as_ref() else {
-        return true;
-    };
-    if is_empty_par(guard) {
-        return true;
-    }
-    let mut combined: Vec<Par> = Vec::new();
-    for m in matched {
-        combined.extend_from_slice(&m.pars);
-    }
-    guard_passes(guard, &combined)
-}
-
-fn is_empty_par(par: &Par) -> bool { par == &Par::default() }
-
-/// Evaluates a guard against the combined cross-bind variables.
-/// Returns true iff the guard reduces to GBool(true). Anything else
-/// (false, non-bool, or eval-error) is treated as guard-fail.
-fn guard_passes(condition: &Par, bound_pars: &[Par]) -> bool {
-    let mut env: PureEnv<Par> = PureEnv::new();
-    for p in bound_pars.iter() {
-        env = env.put(p.clone());
-    }
-    match rho_pure_eval::eval(condition, &env) {
-        Ok(result) => extract_bool(&result) == Some(true),
-        Err(_) => false,
-    }
-}
-
-fn extract_bool(par: &Par) -> Option<bool> {
-    if !par.sends.is_empty()
-        || !par.receives.is_empty()
-        || !par.news.is_empty()
-        || !par.matches.is_empty()
-        || !par.bundles.is_empty()
-        || !par.unforgeables.is_empty()
-        || !par.connectives.is_empty()
-        || !par.conditionals.is_empty()
-        || !par.cost_signed_terms.is_empty()
-        || !par.cost_stacks.is_empty()
-        || par.exprs.len() != 1
-    {
-        return None;
-    }
-    match par.exprs[0].expr_instance.as_ref()? {
-        ExprInstance::GBool(b) => Some(*b),
-        _ => None,
-    }
+    guard::decide(&guard::Expressions, k, matched, u64::MAX)
+        .is_none_or(|decision| decision.verdict == guard::Verdict::Holds)
 }

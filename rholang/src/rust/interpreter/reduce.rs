@@ -64,6 +64,7 @@ use super::accounting::rev_stack::{RevAmount, RevStackError, RevStacks, WalletOw
 use super::accounting::{_cost, membrane};
 use super::dispatch::{DispatchType, RhoDispatch, RholangAndScalaDispatcher};
 use super::env::Env;
+use super::guard;
 use super::errors::InterpreterError;
 use super::matcher::has_locally_free::HasLocallyFree;
 use super::metrics_constants::{
@@ -1387,16 +1388,15 @@ impl DebruijnInterpreter {
             self.check_region_signature(signature, None, env).await?;
         }
 
-        // Optional `where`-clause guard. Substituted at depth=1 so any
-        // variables in scope at the receive site (but not pattern-bound)
-        // get replaced with their values, while pattern-bound free vars
-        // stay as free vars for the matcher to fill in. Stored once on
-        // the TaggedContinuation so it sees every bound variable across
-        // every bind. Plan §7.12.
+        let guard_env = env.shift(receive.bind_count);
         let subst_guard = match receive.condition {
-            Some(c) if c != Par::default() => {
-                Some(self.substitute.substitute_and_charge(c, 1, env)?)
-            }
+            Some(c) if c != Par::default() => match guard::sealed(&c) {
+                Some(term) => {
+                    self.check_guard_seal(term, &guard_env).await?;
+                    Some(self.substitute.substitute_and_charge(c, 0, &guard_env)?)
+                }
+                None => Some(self.substitute.substitute_and_charge(c, 1, env)?),
+            },
             _ => None,
         };
 
@@ -1919,6 +1919,31 @@ impl DebruijnInterpreter {
             SealKind::Signed
         };
         Ok((owner, kind))
+    }
+
+    async fn check_guard_seal(
+        &self,
+        term: &CostSignedTerm,
+        env: &Env<Par>,
+    ) -> Result<(), InterpreterError> {
+        let signature = unwrap_option_safe(term.signature.clone())?;
+        let condition = unwrap_option_ref(&term.body)?;
+        let written_here = match (seal::current(), &term.seal) {
+            (Some(record), Some(term_seal)) => {
+                term_seal.origin.as_slice() == record.origin_digest()
+            }
+            _ => false,
+        };
+        if !written_here && names_a_signer(&signature) {
+            return Err(InterpreterError::ReduceError(
+                "a sealed guard is refused: it names a signer by index outside the origin that \
+                 wrote it"
+                    .to_string(),
+            ));
+        }
+        self.check_region_signature(signature, Some(condition), env)
+            .await
+            .map(|_| ())
     }
 
     async fn eval_cost_stack(
