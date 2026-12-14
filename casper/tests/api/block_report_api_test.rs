@@ -555,7 +555,6 @@ async fn report_recovery_fills_missing_cache_entries_across_pages() {
             assert_eq!(chain[height as usize].block_hash, hash);
             assert!(recovered.insert(hash, height).is_none());
         },
-        |_, _| panic!("every block is reportable"),
     )
     .await
     .unwrap();
@@ -569,7 +568,6 @@ async fn report_recovery_fills_missing_cache_entries_across_pages() {
         &dag,
         |hash| !recovered.contains_key(hash),
         |_, _, _| panic!("report was already recovered"),
-        |_, _| panic!("every block is reportable"),
     )
     .await
     .unwrap();
@@ -638,27 +636,23 @@ async fn report_recovery_retries_protocol_7_blocks_awaiting_canonical_execution(
         .await
         .unwrap();
 
-    let mut unavailable = std::collections::HashMap::new();
     let result = api
         .recover_finalized_reports(
             &dag,
             |_| true,
             |_, _, _| panic!("canonical execution is not yet available"),
-            |hash, height| assert!(unavailable.insert(hash, height).is_none()),
         )
         .await;
     assert!(matches!(
         result,
         Err(BlockReportError::ExecutionUnavailable(_))
     ));
-    assert!(unavailable.is_empty());
 
     let result = api
         .recover_finalized_reports(
             &dag,
-            |hash| !unavailable.contains_key(hash),
+            |_| true,
             |_, _, _| panic!("canonical execution is not yet available"),
-            |_, _| panic!("pending execution must remain retryable"),
         )
         .await;
     assert!(matches!(
@@ -699,14 +693,9 @@ async fn live_prewarm_can_complete_before_the_recovery_scan_finishes() {
     let recovery_started = Notify::new();
     let recovery_finished = AtomicBool::new(false);
     let recovery = async {
-        api.recover_finalized_reports(
-            &dag,
-            |_| true,
-            |_, _, _| recovery_started.notify_one(),
-            |_, _| panic!("every block is reportable"),
-        )
-        .await
-        .unwrap();
+        api.recover_finalized_reports(&dag, |_| true, |_, _, _| recovery_started.notify_one())
+            .await
+            .unwrap();
         recovery_finished.store(true, Ordering::SeqCst);
     };
     let live = async {

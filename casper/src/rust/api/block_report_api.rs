@@ -119,11 +119,6 @@ pub enum BlockReportError {
     },
     #[error("Block {block:?} carries a deploy whose phlo limit exceeds the shard cap of {cap}")]
     ExcessivePhloLimit { block: BlockHash, cap: i64 },
-    #[error(
-        "Block report is not available for protocol {version} block {block:?}: the v6 executor \
-         applies its deploys in a later block"
-    )]
-    UnavailableForProtocol { block: BlockHash, version: i64 },
     #[error("Block reporter is busy; retry later")]
     Busy,
     #[error("Failed to trace block: {0}")]
@@ -526,7 +521,6 @@ impl BlockReportAPI {
         dag: &KeyValueDagRepresentation,
         mut should_report: impl FnMut(&BlockHash) -> bool,
         mut on_report: impl FnMut(BlockHash, i64, BlockEventInfo),
-        mut on_unavailable: impl FnMut(BlockHash, i64),
     ) -> ApiErr<()> {
         let mut retry_error = None;
         for page in self.finalized_report_pages(dag)? {
@@ -541,9 +535,6 @@ impl BlockReportAPI {
                 };
                 match report {
                     Ok(report) => on_report(hash, height, report),
-                    Err(BlockReportError::UnavailableForProtocol { .. }) => {
-                        on_unavailable(hash, height)
-                    }
                     Err(error) => {
                         tracing::debug!(block_hash = %hex::encode(&hash), %error, "Could not recover block report");
                         if error.is_retryable() {

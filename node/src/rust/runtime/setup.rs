@@ -1969,22 +1969,6 @@ async fn handle_block_finalized(
                 &report,
             )
         }
-        Err(
-            e @ casper::rust::api::block_report_api::BlockReportError::UnavailableForProtocol {
-                ..
-            },
-        ) => {
-            tracing::debug!(
-                target: "f1r3fly.node.transaction",
-                %block_hash,
-                error = %e,
-                "Block report is not available; not retried"
-            );
-            let start = report_api.recovery_window_start(block_number);
-            reported
-                .lock()
-                .record(block_hash_bytes, block_number, start);
-        }
         Err(e) => {
             tracing::warn!(
                 target: "f1r3fly.node.transaction",
@@ -2108,10 +2092,6 @@ async fn recover_block_reports(
                         &report,
                     );
                 }
-            },
-            |hash, height| {
-                let start = report_api.recovery_window_start(height);
-                reported.lock().record(hash, height, start);
             },
         )
         .await?;
