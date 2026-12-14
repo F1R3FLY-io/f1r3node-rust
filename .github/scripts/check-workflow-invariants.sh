@@ -661,19 +661,36 @@ pages_publishers=(
 	.github/workflows/soak-checkpoint-publish.yml
 	.github/workflows/soak-dashboard-pages.yml
 )
-pages_upload_refs="$(grep -hoE 'uses:[[:space:]]*actions/upload-pages-artifact@[^[:space:]]+' "${pages_publishers[@]}" | sed -E 's/^uses:[[:space:]]*//' | sort -u)"
-pages_upload_missing=""
-for publisher in "${pages_publishers[@]}"; do
-	if [ "$(grep -cE 'uses:[[:space:]]*actions/upload-pages-artifact@' "$publisher")" -ne 1 ]; then
-		pages_upload_missing="$pages_upload_missing $publisher"
-	fi
-done
-if [ -n "$pages_upload_missing" ]; then
-	err "each Pages publisher must use actions/upload-pages-artifact exactly once:$pages_upload_missing"
-elif [ "$(printf '%s\n' "$pages_upload_refs" | wc -l | tr -d ' ')" -ne 1 ]; then
-	err "the Pages publishers must use one commit of actions/upload-pages-artifact, found: $(printf '%s' "$pages_upload_refs" | tr '\n' ' ')"
+if ! pages_upload_ref="$(
+	ruby -ryaml - "${pages_publishers[@]}" 2>&1 <<'RUBY'
+def pages_uploads(workflow)
+  steps = workflow.fetch("jobs").values.flat_map { |job| job.fetch("steps", []) }
+  steps.map { |step| step["uses"] }.grep(%r{\Aactions/upload-pages-artifact@})
+end
+
+probe = YAML.safe_load(<<~YAML)
+  jobs:
+    publish:
+      steps:
+        # - uses: actions/upload-pages-artifact@old
+        - run: 'echo uses: actions/upload-pages-artifact@old'
+        - uses: "actions/upload-pages-artifact@current"
+YAML
+abort "Pages upload self-test failed" unless pages_uploads(probe) == ["actions/upload-pages-artifact@current"]
+
+refs = ARGV.map do |path|
+  uploads = pages_uploads(YAML.safe_load(File.read(path)))
+  abort "#{path} must use actions/upload-pages-artifact exactly once, found #{uploads.size}" unless uploads.size == 1
+  uploads.first
+end.uniq
+abort "the Pages publishers must use one commit of actions/upload-pages-artifact, found #{refs.join(', ')}" unless refs.size == 1
+abort "the Pages upload must use a full commit SHA, found #{refs.first}" unless refs.first.match?(%r{\Aactions/upload-pages-artifact@[0-9a-fA-F]{40}\z})
+puts refs.first
+RUBY
+)"; then
+	err "$pages_upload_ref"
 else
-	ok "the Pages publishers use one commit of actions/upload-pages-artifact ($pages_upload_refs)"
+	ok "the Pages publishers use one commit of actions/upload-pages-artifact ($pages_upload_ref)"
 fi
 
 if [ "$fail" -ne 0 ]; then
