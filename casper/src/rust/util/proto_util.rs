@@ -598,8 +598,9 @@ pub fn unsigned_block_proto_with_leaves(
 // `header_preimage` concatenates header + body-state + metadata fields,
 // each variable-length field preceded by its u32 little-endian length,
 // together with Merkle roots of the bonds, justifications (in the order
-// signing gives them, with their count), rejected-deploy, applied-from-scope and statement lists and
-// the committed finalized floor; `header_preimage` gives the field order.
+// signing gives them, with their count), rejected-deploy,
+// applied-from-scope and statement lists and the committed finalized floor;
+// `header_preimage` gives the field order.
 // Hard-fork surface: the domain-byte constants below
 // pin the shape — any change flips every block hash on-network.
 //

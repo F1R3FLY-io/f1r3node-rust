@@ -352,9 +352,10 @@ where
                 tracing::info!(
                     target: "f1r3fly.casper.proposer",
                     "Not proposing: telling this key's lines apart needs {}, which this node does \
-                     not hold.",
+                     not hold; asking peers for it.",
                     PrettyPrinter::build_string_bytes(&missing)
                 );
+                casper.request_block_from_peers(missing).await?;
                 return Ok(Some(NotReadyReason::HistoryIncomplete));
             }
             Err(error) => return Err(error),

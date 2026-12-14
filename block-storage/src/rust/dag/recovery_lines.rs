@@ -228,8 +228,9 @@ pub fn later_line(
 
 /// The side of the validator's later line when the two blocks stand on
 /// different lines; `None` when they stand on one, when one is in the
-/// other's chain, or when a chain begins before they meet. A previous block not held on the way down is a missing
-/// block, as [`walk_to_meeting`] reports it.
+/// other's chain, or when a chain begins before they meet. A previous block
+/// not held on the way down is a missing block, as [`walk_to_meeting`]
+/// reports it.
 pub fn recovered_side(
     first: ChainEnd,
     second: ChainEnd,

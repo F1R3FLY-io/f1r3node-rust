@@ -2269,6 +2269,93 @@ async fn a_node_restored_above_a_finalized_recovery_fetches_it_and_accepts_the_k
     );
 }
 
+/// A node holds the committers' blocks and the recovered validator's block
+/// above its recovery, but not the recovery. A committer whose promise the
+/// recovery kept no longer restates it: the node asks for the recovery instead
+/// of refusing the block for dropping a live promise, and once it holds the
+/// recovery it judges the block as a full node does.
+#[tokio::test]
+async fn a_node_without_the_recovery_asks_for_it_before_judging_a_kept_promise() {
+    use block_storage::rust::dag::block_dag_key_value_storage::InsertMode;
+    use casper::rust::casper::Casper;
+    use casper::rust::errors::CasperError;
+    use casper::rust::recovery::commitments_fault;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (_, mut nodes, mut extra, lost) = restored_with(&record, equal(3), 3, 2).await;
+    let mut probe = extra.pop().expect("probe node");
+    let mut restored = extra.pop().expect("restored node");
+    let (state, intent) = intent_for(&nodes, 7);
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    admit(&mut restored, &lost).await;
+    admit(&mut probe, &lost).await;
+    let lost_record = directory.path().join("record-of-a-new-volume");
+    for peer in [1, 2] {
+        commit(&mut nodes, peer, &intent, &mut [&mut restored, &mut probe]).await;
+    }
+    let recovery = propose(&restored, &lost_record)
+        .await
+        .block_message_opt
+        .expect("recovery");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+    }
+    let above = propose(&restored, &lost_record)
+        .await
+        .block_message_opt
+        .expect("block above the recovery");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &above).await;
+    }
+    probe.block_store.put_block_message(&above).expect("store");
+    probe
+        .block_dag_storage
+        .insert(&above, InsertMode::SettledHistory)
+        .expect("settled insert");
+    assert!(!probe.contains(&recovery.block_hash));
+
+    let after = nodes[1].create_block_unsafe(&[]).await.expect("block");
+    assert_eq!(
+        commitments(&after),
+        vec![],
+        "the kept promise is not restated"
+    );
+    let epoch_length = nodes[2]
+        .casper
+        .get_snapshot()
+        .await
+        .expect("snapshot")
+        .on_chain_state
+        .shard_conf
+        .epoch_length;
+    let full_dag = nodes[2]
+        .block_dag_storage
+        .get_representation()
+        .expect("dag");
+    let on_full = commitments_fault(&after, &full_dag, epoch_length).expect("full node");
+    assert_eq!(on_full, None, "full node");
+
+    let probe_dag = probe.block_dag_storage.get_representation().expect("dag");
+    match commitments_fault(&after, &probe_dag, epoch_length) {
+        Err(CasperError::BlockNotHeld(hash, _)) => assert_eq!(
+            hash, recovery.block_hash,
+            "the node asks for the recovery the promise was kept by"
+        ),
+        other => panic!("the node must ask for the recovery, not judge: {other:?}"),
+    }
+    admit_settled_from(&mut probe, &nodes[2], &recovery.block_hash);
+    let probe_dag = probe.block_dag_storage.get_representation().expect("dag");
+    assert_eq!(
+        commitments_fault(&after, &probe_dag, epoch_length).expect("judged"),
+        on_full,
+        "as the full node, once it holds the recovery"
+    );
+}
+
 /// The validator signs three blocks only the smallest peer holds, loses them,
 /// recovers through the others, and signs two more: its third block after the
 /// recovery shares a sequence number with the top stale block, on another

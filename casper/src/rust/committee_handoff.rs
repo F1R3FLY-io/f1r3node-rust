@@ -394,8 +394,10 @@ pub fn anchor_proof(
     let mut parent_of: BTreeMap<BlockHash, BlockHash> = BTreeMap::new();
     if members.contains(&anchor.sender) {
         nearest.insert(anchor.sender.clone(), anchor.block_hash.clone());
-        if let Some(proof) = witnessed.proof(&nearest, &parent_of)? {
-            return Ok(Some(proof));
+        if witnessed.may_hold(&nearest) {
+            if let Some(proof) = witnessed.proof(&nearest, &parent_of)? {
+                return Ok(Some(proof));
+            }
         }
     }
     let mut queue = std::collections::VecDeque::from([anchor.block_hash.clone()]);
@@ -413,8 +415,10 @@ pub fn anchor_proof(
             parent_of.insert(child.clone(), hash.clone());
             if members.contains(&meta.sender) && !nearest.contains_key(&meta.sender) {
                 nearest.insert(meta.sender, child.clone());
-                if let Some(proof) = witnessed.proof(&nearest, &parent_of)? {
-                    return Ok(Some(proof));
+                if witnessed.may_hold(&nearest) {
+                    if let Some(proof) = witnessed.proof(&nearest, &parent_of)? {
+                        return Ok(Some(proof));
+                    }
                 }
             }
             queue.push_back(child);
@@ -434,6 +438,39 @@ struct Witnessed<'a> {
 }
 
 impl Witnessed<'_> {
+    /// Whether the members `nearest` names could hold a quorum: their stake
+    /// against the committee's, less the most stake a proof can leave out as
+    /// unheard, every member genesis did not bond and none of them is.
+    fn may_hold(&self, nearest: &BTreeMap<Bytes, BlockHash>) -> bool {
+        let genesis_bonded = |validator: &Bytes| {
+            self.genesis
+                .body
+                .state
+                .bonds
+                .iter()
+                .any(|bond| bond.validator == *validator)
+        };
+        let mut found = BigInt::from(0);
+        let mut total = BigInt::from(0);
+        for member in self.committee {
+            let stake = member.stake.to_bigint();
+            if nearest.contains_key(&member.validator) {
+                found += &stake;
+                total += stake;
+            } else if genesis_bonded(&member.validator) {
+                total += stake;
+            }
+        }
+        ft_decides_exact(
+            found.clone(),
+            found,
+            total,
+            self.threshold.num,
+            self.threshold.den,
+            true,
+        )
+    }
+
     /// The proof the witnesses `nearest` give, each with its chain of parents
     /// down to the anchor in `parent_of`; `None` while they hold no quorum.
     fn proof(
