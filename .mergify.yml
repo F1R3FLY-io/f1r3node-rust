@@ -61,6 +61,20 @@
 # list the required checks of the devProtect and masterProtect rulesets.
 # test-mergify-config.sh keeps the lists and these rules in step.
 
+commands_restrictions:
+  update:
+    conditions:
+      - or:
+          - sender-permission>=write
+          - and:
+              - sender={{author}}
+              - from-fork
+          - and:
+              - sender=f1r3node-promotion[bot]
+              - author=f1r3node-promotion[bot]
+              - -from-fork
+              - head~=^(backmerge/(master|ca-release)|ca/sync-dev)-[0-9a-f]{12}$
+
 merge_queue:
   mode: serial
   max_parallel_checks: 1

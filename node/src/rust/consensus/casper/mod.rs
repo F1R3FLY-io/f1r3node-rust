@@ -29,8 +29,6 @@ use comm::rust::transport::transport_layer::TransportLayer;
 use consensus_api::{AdapterContext, ConsensusAdapter, ConsensusCommand, ConsensusError, ObjectId};
 use consensus_runtime::TaskScope;
 use futures::future::BoxFuture;
-use models::rust::casper::protocol::casper_message::DeployData;
-use prost::Message;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
 use tokio::sync::{mpsc, oneshot, watch, RwLock};
@@ -322,11 +320,8 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> ConsensusAdapter
                         let Some(command) = command.try_start() else { return Ok(()); };
                         match command {
                             ConsensusCommand::Submit { payload, reply, .. } => {
-                                let result = match models::casper::DeployDataProto::decode(payload.as_slice()) {
-                                    Ok(proto) => match DeployData::from_proto(proto) {
-                                        Ok(deploy) => BlockAPI::deploy_supervised(&engine, deploy, &if autopropose { propose.clone() } else { None }, propose.is_none(), &shard, &Some(task_spawner)).await.map_err(api_compat::command_error),
-                                        Err(error) => Err(native_error(error)),
-                                    },
+                                let result = match api_compat::decode_submission(&payload) {
+                                    Ok((deploy, owner)) => BlockAPI::deploy_supervised(&engine, deploy, &if autopropose { propose.clone() } else { None }, propose.is_none(), &shard, owner, &Some(task_spawner)).await.map_err(api_compat::command_error),
                                     Err(error) => Err(native_error(error)),
                                 };
                                 let _ = reply.send(result);

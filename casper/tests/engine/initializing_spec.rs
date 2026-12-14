@@ -620,6 +620,80 @@ async fn a_failed_restore_requests_the_approved_block_again() {
     InitializingSpec::after_each(&fixture);
 }
 
+/// Issue #1299: Initializing keeps re-sending ApprovedBlockRequest while
+/// waiting, because a single send can be lost on the responder when a cached
+/// channel still points at the validator's previous pod.
+#[tokio::test(start_paused = true)]
+async fn periodic_retry_re_asks_the_approved_block_while_waiting() {
+    use std::time::Duration;
+
+    use casper::rust::engine::engine::Engine;
+    use models::casper::ApprovedBlockRequestProto;
+    use prost::Message;
+
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+
+    let the_init = Arc::new(|| {
+        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+    });
+
+    let engine_cell = Arc::new(EngineCell::init());
+    let initializing_engine = create_initializing_engine(&fixture, the_init, engine_cell.clone())
+        .await
+        .expect("Failed to create Initializing engine");
+
+    initializing_engine
+        .init()
+        .await
+        .expect("init should succeed");
+
+    let expected_content = prost::bytes::Bytes::from(
+        ApprovedBlockRequestProto {
+            identifier: String::new(),
+            trim_state: true,
+        }
+        .encode_to_vec(),
+    );
+    let count_approved_requests = || {
+        fixture
+            .transport_layer
+            .get_all_requests()
+            .iter()
+            .filter(|req| match &req.msg.message {
+                Some(ProtocolMessage::Packet(packet)) => packet.content == expected_content,
+                _ => false,
+            })
+            .count()
+    };
+
+    let after_init = count_approved_requests();
+    assert!(
+        after_init >= 1,
+        "init() must send at least one ApprovedBlockRequest, got {after_init}"
+    );
+
+    tokio::task::yield_now().await;
+
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::task::yield_now().await;
+    let after_one_tick = count_approved_requests();
+    assert!(
+        after_one_tick > after_init,
+        "the retry loop must re-send ApprovedBlockRequest after one interval: \
+         before={after_init}, after={after_one_tick}"
+    );
+
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::task::yield_now().await;
+    assert!(
+        count_approved_requests() > after_one_tick,
+        "the retry loop must keep re-sending across intervals, not stop after one tick"
+    );
+
+    InitializingSpec::after_each(&fixture);
+}
+
 /// An Initializing engine whose DAG holds only the anchor of a truncated
 /// restore, at height 5. Such a restore learns its genesis hash only from the
 /// bootstrap's floor-cache response.

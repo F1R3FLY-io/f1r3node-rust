@@ -54,6 +54,8 @@ const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(1);
 const ACCEPT_ERROR_SUMMARY_INTERVAL: Duration = Duration::from_secs(60);
 const TIMER_ROUND_UP: Duration = Duration::from_nanos(999_999);
 
+pub(crate) fn new_conn_id() -> String { format!("{:08x}", rand::random::<u32>()) }
+
 #[derive(Default)]
 struct AcceptErrorLog {
     last_error: Option<tokio::time::Instant>,
@@ -261,11 +263,30 @@ impl F1r3flyServer {
                             .peer_addr()
                             .unwrap_or_else(|_| std::net::SocketAddr::from(([0, 0, 0, 0], 0)));
 
+                        let conn_id = new_conn_id();
+                        // `accepted_at` must stay outside the spawned task:
+                        // its subtraction from the task's first poll time is
+                        // the scheduling-delay signal this diagnostic exists
+                        // to surface. Moving it inside would always yield ~0.
+                        let accepted_at = tokio::time::Instant::now();
+
                         // Spawn TLS handshake in background
                         let acceptor_clone = acceptor.clone();
                         let tx_clone = tx.clone();
 
                         handshakes.spawn(async move {
+                            let first_poll_at = tokio::time::Instant::now();
+                            let scheduling_delay = first_poll_at.saturating_duration_since(accepted_at);
+                            tracing::debug!(
+                                conn_id = %conn_id,
+                                peer = %peer_addr,
+                                scheduling_delay_ms = scheduling_delay.as_millis() as u64,
+                                "F1r3fly TLS handshake task first poll (conn_id={}, peer={}, scheduling_delay_ms={})",
+                                conn_id,
+                                peer_addr,
+                                scheduling_delay.as_millis() as u64,
+                            );
+
                             let result = match tokio::time::timeout(
                                 handshake_timeout,
                                 acceptor_clone.accept(tcp_stream),
@@ -273,25 +294,46 @@ impl F1r3flyServer {
                             .await
                             {
                                 Ok(Ok(f1r3fly_transport)) => {
+                                    let handshake_ms = first_poll_at.elapsed().as_millis() as u64;
                                     tracing::debug!(
-                                        "F1r3fly TLS handshake successful for {}",
-                                        peer_addr
+                                        conn_id = %conn_id,
+                                        peer = %peer_addr,
+                                        handshake_ms = handshake_ms,
+                                        scheduling_delay_ms = scheduling_delay.as_millis() as u64,
+                                        "F1r3fly TLS handshake successful for {} (handshake_ms={}, scheduling_delay_ms={})",
+                                        peer_addr,
+                                        handshake_ms,
+                                        scheduling_delay.as_millis() as u64,
                                     );
                                     Ok(F1r3flyServerConnection::new(f1r3fly_transport, peer_addr))
                                 }
                                 Ok(Err(e)) => {
+                                    let handshake_ms = first_poll_at.elapsed().as_millis() as u64;
                                     tracing::warn!(
-                                        "F1r3fly TLS handshake failed for {}: {}",
+                                        conn_id = %conn_id,
+                                        peer = %peer_addr,
+                                        handshake_ms = handshake_ms,
+                                        scheduling_delay_ms = scheduling_delay.as_millis() as u64,
+                                        "F1r3fly TLS handshake failed for {}: {} (handshake_ms={}, scheduling_delay_ms={})",
                                         peer_addr,
-                                        e
+                                        e,
+                                        handshake_ms,
+                                        scheduling_delay.as_millis() as u64,
                                     );
                                     Err(F1r3flyServerError::TlsTransport(e))
                                 }
                                 Err(_elapsed) => {
+                                    let handshake_ms = first_poll_at.elapsed().as_millis() as u64;
                                     tracing::warn!(
-                                        "F1r3fly TLS handshake timed out for {} after {:?}",
+                                        conn_id = %conn_id,
+                                        peer = %peer_addr,
+                                        handshake_ms = handshake_ms,
+                                        scheduling_delay_ms = scheduling_delay.as_millis() as u64,
+                                        "F1r3fly TLS handshake timed out for {} after {:?} (handshake_ms={}, scheduling_delay_ms={})",
                                         peer_addr,
-                                        handshake_timeout
+                                        handshake_timeout,
+                                        handshake_ms,
+                                        scheduling_delay.as_millis() as u64,
                                     );
                                     Err(F1r3flyServerError::Io(io::Error::new(
                                         io::ErrorKind::TimedOut,

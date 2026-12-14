@@ -157,7 +157,7 @@ impl TestNode {
     ) -> Result<BlockCreatorResult, CasperError> {
         // Deploy all datums
         for deploy_datum in deploy_datums {
-            self.casper.deploy(deploy_datum.clone())?;
+            self.casper.deploy(deploy_datum.clone(), None)?;
         }
 
         // Get snapshot
@@ -1184,6 +1184,8 @@ impl TestNode {
                 ),
             ),
             committee_exit_proofs: std::sync::Arc::new(dashmap::DashMap::new()),
+            pending_deploys_view: std::sync::Arc::new(parking_lot::Mutex::new(None)),
+            pending_deploys_refresh: std::sync::Arc::new(tokio::sync::Mutex::new(())),
         };
 
         let casper = Arc::new(casper_impl);

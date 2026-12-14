@@ -44,6 +44,47 @@ Their operation input selects the direction, while their workflow branch remains
 `test-ci-stack-gate.sh` checks event revision selection and exact-target dispatches with mocked GitHub responses.
 See the GitHub documentation for [workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) and [local reusable workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows).
 
+### Action pins
+
+Each `uses:` reference to an action in another repository gives the full 40-character commit SHA.
+A trailing comment gives the release tag of that commit, for example `# v4.6.2`.
+A tag or a branch name is not a permitted reference, because its owner can move it to different code.
+Local references that start with `./` do not need a pin.
+The only exception is a workflow that the workflow dependency lockfile covers.
+
+The repository setting **Require actions to be pinned to a full-length commit SHA** enforces this rule.
+A workflow run that reaches a reference without a full SHA fails, unless the lockfile covers the workflow.
+To update an action, replace the SHA and the tag comment in one change.
+
+### Workflow dependency lockfile
+
+`.github/workflows/actions.lock` is the workflow dependency lockfile.
+For each covered workflow, it records the commit of each action that the workflow uses.
+It also records the commits of the actions that those actions use.
+GitHub Actions runs the recorded commit and refuses a commit that the recorded tag does not contain.
+
+The `gh actions-lock` extension of the GitHub CLI writes the lockfile.
+Do not edit the lockfile by hand.
+The lockfile covers `ci.yml` and `_integration-pipeline.yml`.
+The other workflows keep full commit SHA references.
+
+In a covered workflow, each `uses:` reference gives the full release tag, for example `actions/checkout@v5.1.0`.
+The extension replaces a full SHA with the release tag of the same commit.
+The `supply-chain` test accepts a tag only when the lockfile lists the reference for that workflow with a commit.
+
+To update an action in a covered workflow:
+
+1. Change the release tag in the `uses:` reference.
+2. Run `gh actions-lock .github/workflows/ci.yml .github/workflows/_integration-pipeline.yml`.
+3. Commit the workflow and the lockfile in one change.
+
+Always give the workflow paths.
+A run without paths adds all workflows to the lockfile and replaces their SHA references.
+
+When you review a lockfile change, a different `commit` value means that the workflow runs different code.
+A different `owner_id` or `repo_id` value means that a different repository now has the action name.
+Find the cause before you approve that change.
+
 ### Candidate integration pins
 
 The test harness follows `SYSTEM_INTEGRATION_REF` in `.github/oci-validation.env` at the exact node commit under test.
@@ -330,11 +371,14 @@ A fork head that a maintainer pushes to a branch of this repository is accepted.
 | Build Docker Image (*arch*) | Build |
 | Launch Ephemeral Runners | Setup |
 | Integration Tests (*arch*-*provider*) | Integration test |
+| Integration Tests (*arch*-*provider*, slash) | Integration test |
 | Integration Tests (*arch*-*provider*, ucc) | Integration test |
 | Reclaim Ephemeral Runners | Setup |
 | Smoke Test (Docker Standalone), (Docker Shard), (Local Standalone) | Integration test |
 
-The input `oci_tests` (default `true`) controls Launch Ephemeral Runners. When it is `false`, the integration and UCC tests and Reclaim Ephemeral Runners skip too. The image build and the smoke tests always run.
+The input `oci_tests` (default `true`) controls Launch Ephemeral Runners. When it is `false`, the integration, slash, and UCC tests and Reclaim Ephemeral Runners skip too. The image build and the smoke tests always run.
+
+The slash legs run `test_slash.py` and `test_validator_lifecycle.py` for each architecture and provider. The main integration job deselects these two files. The two files take about 50 minutes in sequence, and the main job ran close to its 90-minute limit on arm64 with them.
 
 ## Old and new check names
 
@@ -371,7 +415,7 @@ When the push run reuses a merge group or pull request result, both Integration 
 
 ## Promotion from dev to master
 
-Run `just promote` to open the promotion pull request. The command runs `.github/scripts/open-promotion-pr.sh`. It creates a temporary `promote/<UTC timestamp>` branch at the `origin/dev` commit and opens the pull request to `master` with your `gh` login.
+Run `just promote` to open the promotion pull request. The command runs `.github/scripts/open-promotion-pr.sh`. It creates a temporary `promote/<UTC timestamp>` branch at the `origin/dev` commit and opens the pull request to `master` with your `gh` login. The pull request has the `ci-heavy` label, so the heavy pipeline runs on it. `just ca-promote` also adds the label.
 
 GitHub applies closing keywords only to pull requests into `master`, so a `Closes #N` line in a pull request into `dev` does not close the issue. The promotion body therefore lists a `Closes #N` line for each issue that a promoted pull request closes in its current description. GitHub closes those issues when the promotion merges. The script ignores fenced code blocks, inline code, HTML comments, and issues in other repositories.
 
@@ -398,6 +442,16 @@ Do not open a promotion with head `dev`. The repository deletes the head branch 
 ## Back-merge from master to dev
 
 After a `hotfix/` pull request merges into `master`, merge `master` back into `dev`. Run `just backmerge` to open the back-merge pull request. The command runs `.github/scripts/open-backmerge-pr.sh`. It creates a temporary `backmerge/master-<12-character SHA>` branch at the `origin/master` commit. It then opens the pull request to `dev` with your `gh` login. If `dev` already contains `master`, the command does nothing.
+
+The rulesets require an up-to-date head. After the script opens the pull request, it comments `@Mergifyio update` on the URL that `gh pr create` printed. When `dev` has commits that `master` does not have, Mergify merges `dev` into the branch. The required checks thus run on the merged result before the queue. The queue runs them again only if `dev` changes before the merge. The `ca-backmerge` and `ca-sync` commands use the same script and do the same.
+
+The `mergify[bot]` merge commit already has a ratified identity. The promotion app identity does not, so the script does not create the merge commit itself. If the comment fails, the script prints a warning. Post the comment by hand.
+
+By default, Mergify accepts `update` from a sender with write permission, or from the author of a fork pull request. The promotion app has no repository role, and its pull requests do not come from a fork. The `commands_restrictions` rule in `.mergify.yml` therefore also accepts `update` from the promotion app on its own pull requests. The head must be a `backmerge/master-*`, `backmerge/ca-release-*`, or `ca/sync-dev-*` branch. Mergify reads this rule from `master`.
+
+A posted comment does not prove that Mergify did the update. If the pull request stays behind, read the Mergify reply on the pull request.
+
+The `opened` event starts CI on the first head. The Mergify update then starts CI on the new head, and the concurrency group cancels the first run.
 
 You can also run the **Promote and Back-merge** workflow from `master` with **operation** set to `backmerge`. It runs the same script with the promotion app token. The pull request body then names the user who started the workflow and asks a different member of `@F1R3FLY-io/ci-maintainers` to approve.
 
@@ -522,6 +576,10 @@ On `master`, the waiver covers a hotfix that a ci-maintainers member authored. T
 CI does not run on a `labeled` event. A run for a label replaces the checks of the pull request head with pending checks. The merge queue adds the `queued` label when it queues a pull request, so the required checks became pending and the merge failed (pull request #826).
 
 The **CI Heavy Label** workflow reruns the newest CI run of the head when the `ci-heavy` label is added, and when a waiver takes effect. It does not rerun a run whose heavy pipeline already runs or passed, so the label that Mergify adds at open does not restart CI. The rerun keeps the `pull_request` event, and Resolve Target reads the current labels to start or skip the heavy pipeline. Other labels, for example `queued` and `dequeued`, do not start CI. An edit of the pull request still starts CI, because a base change arrives as an edit.
+
+The workflow uses the head commit of the label event. It reads the pull request head before it looks for the CI run. If the head moved after the label event, the workflow cancels nothing and reruns nothing. A rerun of the old run would cancel the run of the new head, because the two runs are in one concurrency group (pull request #1358, 2026-12-12). The run of the new head starts after the label event, so it reads the current labels.
+
+The head can move during the run lookup or during the wait for a cancelled run. Thus the workflow reads the head again immediately before the rerun request. If the head moved, the workflow can cancel the run of the old head, but it does not rerun that run. The cancel request has no effect on the run of the new head. The head can also move between the second check and the rerun request. The workflow does not prevent a rerun in that short interval.
 
 | Queue | Pull requests | Queue and merge conditions |
 |---|---|---|

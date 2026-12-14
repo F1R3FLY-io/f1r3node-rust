@@ -27,7 +27,7 @@ use shared::rust::store::key_value_store::MissingBlockContext;
 use super::replay_failure::ReplayFailure;
 use super::runtime_manager::RuntimeManager;
 use crate::rust::block_status::{BlockError, BlockStatus};
-use crate::rust::casper::CasperSnapshot;
+use crate::rust::casper::{BlockValidationContext, CasperSnapshot};
 use crate::rust::errors::CasperError;
 use crate::rust::finality::block_facts::{block_facts, held_block_facts};
 use crate::rust::merging::block_index::BlockIndex;
@@ -399,7 +399,7 @@ fn state_facts_mismatch(
 pub async fn validate_block_checkpoint(
     block: &BlockMessage,
     block_store: &KeyValueBlockStore,
-    s: &mut CasperSnapshot,
+    s: &mut dyn BlockValidationContext,
     runtime_manager: &RuntimeManager,
     rejected_deploy_buffer: Option<
         &std::sync::Arc<
@@ -1079,7 +1079,7 @@ pub(crate) fn merge_scope_backstop_exceeded(floor_distance: i64) -> bool {
 /// post-state — the merge base.
 async fn resolve_merge_floor(
     block_store: &KeyValueBlockStore,
-    s: &CasperSnapshot,
+    s: &dyn BlockValidationContext,
     parent_hashes: &[BlockHash],
     latest_messages: &BTreeMap<Validator, BlockHash>,
     floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
@@ -1102,12 +1102,12 @@ async fn resolve_merge_floor(
         None => {
             let (floor, settled_floors) =
                 crate::rust::finality::floor::finalized_floor_with_candidates(
-                    &s.dag,
+                    s.dag(),
                     block_store,
                     parent_hashes,
                     latest_messages,
                     crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                        s.on_chain_state.shard_conf.fault_tolerance_threshold_ppm,
+                        s.shard_conf().fault_tolerance_threshold_ppm,
                     ),
                 )
                 .await?;
@@ -1171,7 +1171,7 @@ fn parent_state_holds_floor(
 pub async fn compute_parents_post_state(
     block_store: &KeyValueBlockStore,
     parents: Vec<BlockMessage>,
-    s: &CasperSnapshot,
+    s: &dyn BlockValidationContext,
     runtime_manager: &RuntimeManager,
     // The block's frozen justification snapshot (proposer's justifications at
     // propose, the block's recorded justifications at validate) — NEVER the live
@@ -1250,7 +1250,8 @@ pub async fn compute_parents_post_state(
                 let resolved =
                     resolve_merge_floor(block_store, s, &parent_hashes, latest_messages, floor_ctx)
                         .await?;
-                if parent_state_holds_floor(&s.dag, block_store, parent, &resolved.0, resolved.2)? {
+                if parent_state_holds_floor(s.dag(), block_store, parent, &resolved.0, resolved.2)?
+                {
                     let state = proto_util::post_state_hash(parent);
                     tracing::debug!(
                         target: "f1r3fly.casper.compute_parents_post_state.timing",
@@ -1295,7 +1296,7 @@ pub async fn compute_parents_post_state(
                         .filter(|p| p.block_hash != candidate.block_hash)
                     {
                         if !s
-                            .dag
+                            .dag()
                             .is_dag_ancestor(&parent.block_hash, &candidate.block_hash)?
                         {
                             covers_all = false;
@@ -1312,7 +1313,7 @@ pub async fn compute_parents_post_state(
                         )
                         .await?;
                         if parent_state_holds_floor(
-                            &s.dag,
+                            s.dag(),
                             block_store,
                             candidate,
                             &resolved.0,
@@ -1369,7 +1370,7 @@ pub async fn compute_parents_post_state(
             parent_hashes_for_key.sort();
             let cache_key = super::runtime_manager::ParentsPostStateCacheKey {
                 sorted_parent_hashes: parent_hashes_for_key,
-                snapshot_lfb_hash: s.last_finalized_block.clone(),
+                snapshot_lfb_hash: s.last_finalized_block().clone(),
                 // BTreeMap iteration is key-ordered, so this is deterministic.
                 sorted_latest_messages: latest_messages
                     .iter()
@@ -1541,7 +1542,7 @@ pub async fn compute_parents_post_state(
             let mut containment_memo = crate::rust::finality::floor::IntroducedSigsMemo::new();
             let base_holds_floor = in_blocking(|| {
                 crate::rust::finality::floor::state_contains(
-                    &s.dag,
+                    s.dag(),
                     block_store,
                     &crate::rust::finality::floor::Floor {
                         hash: main_parent_hash.clone(),
@@ -1588,7 +1589,7 @@ pub async fn compute_parents_post_state(
                     let mut cursor = Some(scope_anchor_hash.clone());
                     while let Some(hash) = cursor {
                         let number = s
-                            .dag
+                            .dag()
                             .block_number_unsafe(&hash)
                             .map_err(CasperError::from)?;
                         if number <= floor_block_number {
@@ -1596,7 +1597,7 @@ pub async fn compute_parents_post_state(
                         }
                         let mut seen_by_every_other_parent = true;
                         for other in parent_hashes.iter().skip(1) {
-                            if !s.dag.is_dag_ancestor(&hash, other)? {
+                            if !s.dag().is_dag_ancestor(&hash, other)? {
                                 seen_by_every_other_parent = false;
                                 break;
                             }
@@ -1605,7 +1606,7 @@ pub async fn compute_parents_post_state(
                             break;
                         }
                         base_lineage_blocks.insert(hash.clone());
-                        cursor = s.dag.main_parent(&hash)?;
+                        cursor = s.dag().main_parent(&hash)?;
                     }
                     Ok(base_lineage_blocks)
                 })?;
@@ -1630,9 +1631,9 @@ pub async fn compute_parents_post_state(
                         Vec::new();
                     for parent_hash in &parent_hashes {
                         let visible_ancestors =
-                            s.dag.try_with_ancestors(parent_hash.clone(), |bh| {
+                            s.dag().try_with_ancestors(parent_hash.clone(), |bh| {
                                 block_in_base_merge_scope(
-                                    &s.dag,
+                                    s.dag(),
                                     bh,
                                     &scope_anchor_hash,
                                     scope_anchor_number,
@@ -1666,7 +1667,7 @@ pub async fn compute_parents_post_state(
                 let mut scoped_visible_blocks = HashSet::new();
                 for hash in visible_blocks {
                     if block_in_base_merge_scope(
-                        &s.dag,
+                        s.dag(),
                         &hash,
                         &scope_anchor_hash,
                         scope_anchor_number,
@@ -1796,8 +1797,7 @@ pub async fn compute_parents_post_state(
             // unique sig per merge call). The walk bound is the validity
             // window's floor edge: a scope-live sig's window was open at
             // its execution, so nothing deeper can hold its effect.
-            let settled_walk_bound =
-                floor_block_number - s.on_chain_state.shard_conf.deploy_lifespan;
+            let settled_walk_bound = floor_block_number - s.shard_conf().deploy_lifespan;
             // "Already settled in the base" asks about the state the merge
             // builds on — the scope anchor, which is the floor when the main
             // parent's state lacks the floor's settled content. Asking the
@@ -1876,7 +1876,7 @@ pub async fn compute_parents_post_state(
                     // a held-set gap, not the window edge: defer, never walk a
                     // shorter lineage. `main_parent` is `None` only for a block
                     // whose metadata is present and records no parent (genesis).
-                    let number = s.dag.block_number(&hash)?.ok_or_else(|| {
+                    let number = s.dag().block_number(&hash)?.ok_or_else(|| {
                         CasperError::BlockNotHeld(
                             hash.clone(),
                             MissingBlockContext::new("rejected-slash lineage walk"),
@@ -1885,7 +1885,7 @@ pub async fn compute_parents_post_state(
                     if number < settled_walk_bound {
                         break;
                     }
-                    cursor = s.dag.main_parent(&hash)?;
+                    cursor = s.dag().main_parent(&hash)?;
                     count_visible.insert(hash);
                 }
                 dag_merger::scope_prior_rejection_counts(count_visible, |hash: &BlockHash| {
@@ -1924,7 +1924,7 @@ pub async fn compute_parents_post_state(
                                 floor.hash.clone(),
                                 floor
                                     .block_number
-                                    .saturating_sub(s.on_chain_state.shard_conf.deploy_lifespan),
+                                    .saturating_sub(s.shard_conf().deploy_lifespan),
                             )
                         })
                         .collect(),
@@ -1950,7 +1950,7 @@ pub async fn compute_parents_post_state(
             };
             let name_seeds = in_blocking(|| {
                 merge_name_seeds(
-                    &s.dag,
+                    s.dag(),
                     block_store,
                     &visible_blocks,
                     &scope_anchor_hash,
@@ -1960,7 +1960,7 @@ pub async fn compute_parents_post_state(
             let merge_started = std::time::Instant::now();
             let merger_result = in_blocking(|| {
                 dag_merger::merge(
-                    &s.dag,
+                    s.dag(),
                     &scope_anchor_hash,
                     &base_state,
                     |hash: &BlockHash| -> Result<Vec<DeployChainIndex>, CasperError> {
@@ -1971,7 +1971,7 @@ pub async fn compute_parents_post_state(
                     dag_merger::cost_optimal_rejection_alg(),
                     Some(visible_blocks.clone()),
                     floor_block_number,
-                    s.on_chain_state.shard_conf.deploy_lifespan,
+                    s.shard_conf().deploy_lifespan,
                     &sig_settled_in_base,
                     &sig_settled_in_floor,
                     &base_lineage_blocks,
@@ -1997,7 +1997,7 @@ pub async fn compute_parents_post_state(
                     block_store,
                     &settled_floors,
                     &rejected_user_records,
-                    s.on_chain_state.shard_conf.deploy_lifespan,
+                    s.shard_conf().deploy_lifespan,
                 )?;
                 suppress_already_recorded_rejections(
                     block_store,
@@ -2051,7 +2051,7 @@ pub async fn compute_parents_post_state(
                     let floor_won = canonical_won_sigs(
                         block_store,
                         std::slice::from_ref(&floor_hash),
-                        floor_block_number - s.on_chain_state.shard_conf.deploy_lifespan,
+                        floor_block_number - s.shard_conf().deploy_lifespan,
                     )?;
                     let mut by_block: HashMap<BlockHash, Vec<Bytes>> = HashMap::new();
                     for record in &rejected_user_records {
@@ -2151,7 +2151,7 @@ pub async fn compute_parents_post_state(
                     }
                     let skipped = retain_recoverable_rejected_deploys_for_buffer(
                         floor_block_number,
-                        s.on_chain_state.shard_conf.deploy_lifespan,
+                        s.shard_conf().deploy_lifespan,
                         &mut deploys_to_buffer,
                     );
                     if skipped > 0 {

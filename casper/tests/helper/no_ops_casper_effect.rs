@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use block_storage::rust::dag::block_dag_key_value_storage::{DeployId, KeyValueDagRepresentation};
+use block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use casper::rust::casper::{
-    Casper, CasperShardConf, CasperSnapshot, DeployError, MultiParentCasper,
+    Casper, CasperShardConf, CasperSnapshot, DeployError, IncomingValidation, MultiParentCasper,
 };
 use casper::rust::errors::CasperError;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
@@ -215,6 +216,14 @@ impl MultiParentCasper for NoOpsCasperEffect {
     fn runtime_manager(&self) -> Arc<RuntimeManager> { self.runtime_manager.clone() }
 
     async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> { Ok(false) }
+
+    fn evict_pending_deploy(
+        &self,
+        _sig: &[u8],
+        _owner: Option<[u8; 32]>,
+    ) -> Result<MempoolEviction, CasperError> {
+        Ok(MempoolEviction::NotFound)
+    }
 }
 
 #[async_trait]
@@ -241,9 +250,12 @@ impl Casper for NoOpsCasperEffect {
         Ok(false)
     }
 
+    fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> { Vec::new() }
+
     fn deploy(
         &self,
         _deploy: Signed<DeployData>,
+        _owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError> {
         Ok(Either::Right(DeployId::default()))
     }
@@ -257,12 +269,11 @@ impl Casper for NoOpsCasperEffect {
 
     fn get_version(&self) -> i64 { 1 }
 
-    async fn validate(
-        &self,
-        _block: &BlockMessage,
-        _snapshot: &mut CasperSnapshot,
-    ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-        Ok(Either::Right(ValidBlock::Valid))
+    async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+        Ok(IncomingValidation {
+            dag: self.block_dag_storage.clone(),
+            verdict: Ok(Either::Right(ValidBlock::Valid)),
+        })
     }
 
     async fn validate_self_created(

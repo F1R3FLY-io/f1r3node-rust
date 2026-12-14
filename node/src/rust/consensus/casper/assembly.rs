@@ -262,6 +262,22 @@ pub async fn prepare<T: TransportLayer + Send + Sync + Clone + 'static>(
     event_publisher: F1r3flyEvents,
     node_discovery: Arc<dyn NodeDiscovery + Send + Sync>,
 ) -> Result<PreparedNode, CasperError> {
+    #[cfg(unix)]
+    let mempool_socket = match conf.api_server.mempool_admin_socket.as_deref() {
+        Some(path) => Some(
+            super::web::mempool_admin::bind(path)
+                .await
+                .map_err(|error| CasperError::RuntimeError(error.to_string()))?,
+        ),
+        None => None,
+    };
+    #[cfg(not(unix))]
+    if conf.api_server.mempool_admin_socket.is_some() {
+        return Err(CasperError::RuntimeError(
+            "The mempool admin socket requires Unix".into(),
+        ));
+    }
+
     let validator_identity_opt = {
         use casper::rust::validator_identity::ValidatorIdentity;
 
@@ -377,7 +393,8 @@ pub async fn prepare<T: TransportLayer + Send + Sync + Clone + 'static>(
     let (deploy_storage, deploy_storage_arc) = {
         use block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage;
 
-        let deploy_storage = KeyValueDeployStorage::new(&mut rnode_store_manager).await?;
+        let deploy_storage =
+            KeyValueDeployStorage::new_with_evictions(&mut rnode_store_manager).await?;
         let deploy_storage_arc = Arc::new(deploy_storage.clone());
         (deploy_storage, deploy_storage_arc)
     };
@@ -1108,7 +1125,7 @@ pub async fn prepare<T: TransportLayer + Send + Sync + Clone + 'static>(
     };
 
     // Admin Web API - Admin HTTP REST API implementation
-    let admin_web_api = {
+    let admin_web_api = Arc::new({
         use crate::rust::consensus::casper::api::admin_web_api::AdminWebApiImpl;
 
         AdminWebApiImpl::new(
@@ -1117,7 +1134,21 @@ pub async fn prepare<T: TransportLayer + Send + Sync + Clone + 'static>(
             Arc::new(engine_cell.clone()),
         )
         .with_consensus(handle.clone())
-    };
+        .with_background_tasks(task_spawner.clone())
+    });
+
+    #[cfg(unix)]
+    if let Some(socket) = mempool_socket {
+        let api = admin_web_api.clone();
+        background.push((
+            "mempool-admin",
+            Box::pin(async move {
+                super::web::mempool_admin::serve(socket, api)
+                    .await
+                    .map_err(|error| CasperError::RuntimeError(error.to_string()))
+            }),
+        ));
+    }
 
     // Mergeable Channels GC Loop - background garbage collection for mergeable channel data
     // Only created when GC is enabled in config (required for multi-parent mode)
@@ -1294,7 +1325,7 @@ pub async fn prepare<T: TransportLayer + Send + Sync + Clone + 'static>(
             api_servers,
             reporting_routes,
             web_api: Arc::new(web_api),
-            admin_web_api: Arc::new(admin_web_api),
+            admin_web_api,
             block_report_api: Arc::new(block_report_api_for_return),
         }),
     })

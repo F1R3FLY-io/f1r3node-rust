@@ -19,7 +19,6 @@ use models::rust::casper::protocol::casper_message::DeployData;
 use node::rust::configuration::NodeConf;
 use node::rust::runtime::application::{ApplicationContext, ApplicationRoutes};
 use node::rust::runtime::setup::setup_node_program;
-use prost::Message;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
 use tower::ServiceExt;
 
@@ -312,7 +311,7 @@ async fn casper_runtime_deploy_propose_finalize_recover() {
             };
             let proto = DeployData::to_proto(deploy);
             if index == 0 { first_deploy_signature = proto.sig.clone(); }
-            deploy_payload = proto.encode_to_vec();
+            deploy_payload = node::rust::consensus::casper::api_compat::encode_submission(proto.clone(), None);
             let response = match index {
                 0 => {
                     let response = prepared.application.deploy.clone().do_deploy(tonic::Request::new(proto)).await.unwrap().into_inner();
@@ -438,6 +437,77 @@ async fn casper_runtime_deploy_propose_finalize_recover() {
         assert_eq!(handle.finalized().await.unwrap(), finalized);
         runtime.shutdown().await.unwrap();
     }).await.expect("Casper runtime acceptance test timed out");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn casper_runtime_preserves_owned_eviction_and_socket_lifecycle() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    tokio::time::timeout(Duration::from_secs(180), async {
+        let directory = tempfile::tempdir().unwrap();
+        let socket_directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(socket_directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let socket = socket_directory.path().join("admin.sock");
+        let (mut conf, key) = config(directory.path());
+        conf.api_server.mempool_admin_socket = Some(socket.clone());
+        let deploy = casper::rust::util::construct_deploy::source_deploy_now(
+            "new x in { x!(1) }".into(), Some(key), Some(0), Some(conf.casper.shard_name.clone()),
+        ).unwrap();
+        let request = models::rust::deploy_request::DeployRequest {
+            data: deploy.data.clone(), deployer: hex::encode(&deploy.pk.bytes),
+            signature: hex::encode(&deploy.sig), sig_algorithm: "secp256k1".into(),
+        };
+        let submit = || axum::http::Request::post("/api/deploy")
+            .header("content-type", "application/json")
+            .header("x-queue-admission", "11".repeat(32))
+            .body(axum::body::Body::from(serde_json::to_vec(&request).unwrap())).unwrap();
+
+        let prepared = prepare(conf.clone()).await.unwrap();
+        assert!(socket.exists());
+        let handle = prepared.consensus.handle();
+        let runtime = prepared.consensus.start();
+        handle.wait_ready().await.unwrap();
+        let response = prepared.application.public_http.clone().oneshot(submit()).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+
+        for (proof, status, outcome) in [
+            ("22", "409 Conflict", "ownership_mismatch"),
+            ("11", "200 OK", "removed"),
+        ] {
+            let body = serde_json::json!({"reason": "test eviction", "ownership_proof": proof.repeat(32)}).to_string();
+            let request = format!(
+                "POST /admin/deploys/{}/evict-owned HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                hex::encode(&deploy.sig), body.len(), body,
+            );
+            let mut stream = tokio::net::UnixStream::connect(&socket).await.unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).await.unwrap();
+            assert!(response.starts_with(&format!("HTTP/1.1 {status}")), "{response}");
+            let body: serde_json::Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(body["outcome"], outcome);
+        }
+        let response = prepared.application.public_http.clone().oneshot(submit()).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::GONE);
+        runtime.shutdown().await.unwrap();
+        prepared.application.close().await;
+        drop(prepared.packet_handler);
+        assert!(!socket.exists());
+
+        let prepared = prepare(conf).await.unwrap();
+        let handle = prepared.consensus.handle();
+        let runtime = prepared.consensus.start();
+        handle.wait_ready().await.unwrap();
+        let response = prepared.application.public_http.clone().oneshot(submit()).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::GONE);
+        runtime.shutdown().await.unwrap();
+        prepared.application.close().await;
+        drop(prepared.packet_handler);
+        assert!(!socket.exists());
+    }).await.expect("owned eviction and restart should finish");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

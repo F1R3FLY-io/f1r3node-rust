@@ -28,9 +28,53 @@ pub struct PreparedApplication {
     pub(crate) block_report_api: Arc<BlockReportAPI>,
 }
 
-pub async fn submit(handle: &ConsensusHandle, deploy: Signed<DeployData>) -> eyre::Result<String> {
+#[derive(Clone, PartialEq, Message)]
+struct DeploySubmission {
+    #[prost(message, optional, tag = "1")]
+    deploy: Option<models::casper::DeployDataProto>,
+    #[prost(bytes = "vec", optional, tag = "2")]
+    owner: Option<Vec<u8>>,
+}
+
+pub fn encode_submission(
+    deploy: models::casper::DeployDataProto,
+    owner: Option<[u8; 32]>,
+) -> Vec<u8> {
+    DeploySubmission {
+        deploy: Some(deploy),
+        owner: owner.map(|owner| owner.to_vec()),
+    }
+    .encode_to_vec()
+}
+
+pub(crate) fn decode_submission(
+    payload: &[u8],
+) -> eyre::Result<(Signed<DeployData>, Option<[u8; 32]>)> {
+    let submission = DeploySubmission::decode(payload)?;
+    let owner = submission
+        .owner
+        .map(|owner| {
+            owner
+                .try_into()
+                .map_err(|_| eyre::eyre!("Invalid deploy admission receipt"))
+        })
+        .transpose()?;
+    let deploy = submission
+        .deploy
+        .ok_or_else(|| eyre::eyre!("Missing deploy submission"))?;
+    Ok((
+        DeployData::from_proto(deploy).map_err(|error| eyre::eyre!(error))?,
+        owner,
+    ))
+}
+
+pub async fn submit(
+    handle: &ConsensusHandle,
+    deploy: Signed<DeployData>,
+    owner: Option<[u8; 32]>,
+) -> eyre::Result<String> {
     handle
-        .submit(DeployData::to_proto(deploy).encode_to_vec())
+        .submit(encode_submission(DeployData::to_proto(deploy), owner))
         .await
         .map_err(|error| match error {
             ConsensusError::UnsupportedCapability(_) => {
@@ -63,6 +107,17 @@ pub fn command_error(error: eyre::Report) -> ConsensusError {
     use casper::rust::casper::DeployError;
     let message = error.to_string();
     for cause in error.chain() {
+        if let Some(DeployError::PhloLimitAboveCap {
+            phlo_limit,
+            max_phlo_limit,
+        }) = cause.downcast_ref::<DeployError>()
+        {
+            return ConsensusError::Rejected {
+                code: "casper.phlo-limit-above-cap",
+                message,
+                detail: [phlo_limit.to_le_bytes(), max_phlo_limit.to_le_bytes()].concat(),
+            };
+        }
         if let Some(DeployError::DuplicateDeploy(id)) = cause.downcast_ref::<DeployError>() {
             return ConsensusError::Rejected {
                 code: "casper.duplicate-deploy".into(),
@@ -103,6 +158,17 @@ fn restore_error(error: ConsensusError) -> eyre::Report {
             message,
             detail,
         } => match code {
+            "casper.phlo-limit-above-cap" => {
+                if let Some((limit, cap)) = detail.as_slice().split_first_chunk::<8>() {
+                    if let Ok(cap) = cap.try_into() {
+                        return eyre::Report::new(DeployError::PhloLimitAboveCap {
+                            phlo_limit: i64::from_le_bytes(*limit),
+                            max_phlo_limit: i64::from_le_bytes(cap),
+                        });
+                    }
+                }
+                eyre::eyre!("Invalid deploy refusal detail")
+            }
             "casper.duplicate-deploy" => {
                 eyre::Report::new(DeployError::DuplicateDeploy(detail.into()))
             }
@@ -133,6 +199,45 @@ mod tests {
     use casper::rust::casper::DeployError;
 
     use super::*;
+
+    #[tokio::test]
+    async fn phlo_cap_refusal_header_survives_the_runtime_boundary() {
+        use axum::response::IntoResponse;
+
+        use crate::rust::consensus::casper::web::shared_handlers::AppError;
+
+        let bridged = restore_error(command_error(
+            DeployError::PhloLimitAboveCap {
+                phlo_limit: 20_000_001,
+                max_phlo_limit: 20_000_000,
+            }
+            .into(),
+        ));
+        let response = AppError(bridged).into_response();
+        assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response.headers()["x-deploy-refusal"],
+            "phlo_limit_above_cap"
+        );
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"], "illegal_argument");
+    }
+
+    #[test]
+    fn submission_rejects_invalid_receipt_lengths() {
+        let payload = DeploySubmission {
+            deploy: Some(models::casper::DeployDataProto::default()),
+            owner: Some(vec![1; 31]),
+        }
+        .encode_to_vec();
+        assert_eq!(
+            decode_submission(&payload).unwrap_err().to_string(),
+            "Invalid deploy admission receipt"
+        );
+    }
 
     #[tokio::test]
     async fn native_internal_errors_are_masked_after_runtime_round_trip() {

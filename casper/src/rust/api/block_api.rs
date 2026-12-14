@@ -613,6 +613,7 @@ pub enum ProposeRefusal {
     NotEnoughNewBlocks,
     TooFarAheadOfLastFinalized,
     HistoryIncomplete,
+    BehindNetwork,
     MissingBlock,
     FloorDistanceHold,
 }
@@ -630,6 +631,9 @@ impl ProposeRefusal {
                 }
                 CheckProposeConstraintsFailure::HistoryIncomplete => {
                     ProposeRefusal::HistoryIncomplete
+                }
+                CheckProposeConstraintsFailure::BehindNetwork { .. } => {
+                    ProposeRefusal::BehindNetwork
                 }
             }),
             ProposeFailure::MissingBlock(_) => Some(ProposeRefusal::MissingBlock),
@@ -844,6 +848,7 @@ impl BlockAPI {
         trigger_propose: &Option<Arc<ProposeFunction>>,
         is_node_read_only: bool,
         shard_id: &str,
+        owner: Option<[u8; 32]>,
     ) -> ApiErr<String> {
         Self::deploy_supervised(
             engine_cell,
@@ -851,6 +856,7 @@ impl BlockAPI {
             trigger_propose,
             is_node_read_only,
             shard_id,
+            owner,
             &None,
         )
         .await
@@ -862,15 +868,17 @@ impl BlockAPI {
         trigger_propose: &Option<Arc<ProposeFunction>>,
         is_node_read_only: bool,
         shard_id: &str,
+        owner: Option<[u8; 32]>,
         background_tasks: &Option<crate::rust::background_tasks::BackgroundTaskSpawner>,
     ) -> ApiErr<String> {
         async fn casper_deploy(
             casper: Arc<dyn MultiParentCasper + Send + Sync>,
             deploy_data: Signed<DeployData>,
+            owner: Option<[u8; 32]>,
             trigger_propose: &Option<Arc<ProposeFunction>>,
             background_tasks: &Option<crate::rust::background_tasks::BackgroundTaskSpawner>,
         ) -> ApiErr<String> {
-            let deploy_id = match casper.deploy(deploy_data)? {
+            let deploy_id = match casper.deploy(deploy_data, owner)? {
                 Either::Left(err) => return Err(err.into()),
                 Either::Right(deploy_id) => deploy_id,
             };
@@ -1076,7 +1084,7 @@ impl BlockAPI {
                     crate::rust::casper::DeployError::InvalidFreshness,
                 ));
             }
-            casper_deploy(casper, d, trigger_propose, background_tasks).await
+            casper_deploy(casper, d, owner, trigger_propose, background_tasks).await
         } else {
             log_warn(&log_error_message)
         }

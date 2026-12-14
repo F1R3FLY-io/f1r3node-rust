@@ -91,7 +91,7 @@ pub trait WebApi {
     async fn prepare_deploy(&self, request: Option<PrepareRequest>) -> Result<PrepareResponse>;
 
     /// Deploy a contract
-    async fn deploy(&self, request: DeployRequest) -> Result<String>;
+    async fn deploy(&self, request: DeployRequest, owner: Option<[u8; 32]>) -> Result<String>;
 
     /// Get data at a par (parallel expression)
     async fn get_data_at_par(
@@ -569,7 +569,7 @@ impl WebApi for WebApiImpl {
         Ok(PrepareResponse { names, seq_number })
     }
 
-    async fn deploy(&self, request: DeployRequest) -> Result<String> {
+    async fn deploy(&self, request: DeployRequest, owner: Option<[u8; 32]>) -> Result<String> {
         let signed_deploy = request.to_signed().map_err(|error| {
             eyre::Report::new(DeployValidationError {
                 message: error.to_string(),
@@ -577,7 +577,12 @@ impl WebApi for WebApiImpl {
         })?;
 
         if let Some(handle) = &self.consensus {
-            return crate::rust::consensus::casper::api_compat::submit(handle, signed_deploy).await;
+            return crate::rust::consensus::casper::api_compat::submit(
+                handle,
+                signed_deploy,
+                owner,
+            )
+            .await;
         }
 
         // Deploy using BlockAPI
@@ -587,6 +592,7 @@ impl WebApi for WebApiImpl {
             &self.trigger_propose_f,
             self.is_node_read_only,
             &self.shard_id,
+            owner,
         )
         .await
     }
