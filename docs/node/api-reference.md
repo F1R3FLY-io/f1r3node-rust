@@ -818,7 +818,9 @@ curl "http://localhost:40453/reporting/trace?blockHash=3bfdf56f...&forceReplay=f
 | `404` | Specified block not found (`block_not_found`) |
 | `422` | The block carries a deploy whose phlo limit is above `maxPhloLimit`, so it is not replayed. Genesis is exempt |
 | `500` | Node-side failure (`replay_failure`, `kv_store_error`, `lock_error`, `unknown_error`) |
-| `501` | The block is a protocol 7 block other than genesis. A protocol 7 block does not execute its own deploys: a later block applies them, so the node has no replay report for the block. The node does not retry the report |
+| `503` | The block is a protocol 7 block whose execution record is not yet available. The record becomes available after a later finalized block cites it. Retry later |
+
+On a protocol 7 shard, the trace of a block other than genesis is a replay of the block's execution record. Each deploy has one `USER` segment, which is empty when the deploy has no events. System deploy events are separate. Protocol 7 has no `PRECHARGE` or `REFUND` segments, because it settles charges outside Rholang.
 
 ---
 
@@ -1118,7 +1120,7 @@ curl -X POST http://localhost:40405/api/propose
 | `exploratoryDeploy` | `ExploratoryDeployQuery` | `ExploratoryDeployResponse` | Execute Rholang read-only. No block created, no phlo consumed. Returns result `Par`s, block context, and cost. Readonly only |
 | `bondStatus` | `BondStatusQuery` | `BondStatusResponse` | Check if a public key is bonded. Validates that the key is a 65-byte uncompressed secp256k1 point; returns error on invalid input. HTTP: `GET /api/bond-status/{pubkey}` |
 | `previewPrivateNames` | `PrivateNamePreviewQuery` | `PrivateNamePreviewResponse` | Generate unforgeable names from deployer key + timestamp + validAfterBlockNumber. Allows clients to compute signatures over names before deploying. Max 1024 names |
-| `getEventByHash` | `ReportQuery` | `EventInfoResponse` | Get full block execution trace — every COMM/produce/consume event per deploy and system deploy, from block hash + `forceReplay` flag. Used for debugging and auditing. A protocol 7 block other than genesis has no report, so the reply is the `error` arm (HTTP `501`) |
+| `getEventByHash` | `ReportQuery` | `EventInfoResponse` | Get full block execution trace — every COMM/produce/consume event per deploy and system deploy, from block hash + `forceReplay` flag. Used for debugging and auditing. For a protocol 7 block other than genesis, the trace is a replay of the block's execution record. Until that record exists, the reply is the `error` arm (HTTP `503`) |
 | `visualizeDag` | `VisualizeDagQuery` | `stream VisualizeBlocksResponse` | DAG visualization in DOT format. Takes depth + startBlockNumber + showJustificationLines |
 | `machineVerifiableDag` | `MachineVerifyQuery` | `MachineVerifyResponse` | Machine-parseable DAG representation |
 | `status` | `google.protobuf.Empty` | `StatusResponse` | Node status — version, address, peers, network, native token metadata, LFB number, isValidator, isReadOnly, isReady, epoch |
@@ -1143,6 +1145,8 @@ Proto definitions: `models/src/main/protobuf/DeployServiceV1.proto`, `ProposeSer
 | **Validator** | `null` (omitted) | Not emitted |
 
 `null` means transfers are unavailable: block replay requires readonly mode, and a readonly node replays a block below `api-server.report-cache-retention-blocks` (default 1000 heights) only while no other replay runs. Over gRPC, `transfers_available` is `false` in the same cases. An empty array `[]` means the deploy had no transfers. Transfer amounts are exact decimal strings, see [64-bit integers and token amounts](#64-bit-integers-and-token-amounts).
+
+On a protocol 7 shard, the entries for a block other than genesis come from the block's execution record. The array first lists each REV movement that the deploy settled, with `success` set to `true`. A movement can come from `transfer` or from another wallet operation, such as `fundGrant`. The array then lists each `transfer` call that the wallet refused, with `success` set to `false` and the reason in `failReason`. A deploy that failed, or whose effects the block discarded, settles nothing, so its array has no settled movements. `fromAddr` and `toAddr` are base58 addresses for address and deployer-key owners. Other native owners, such as unforgeable names, grants, and processes, use `wallet:<hex>`, where `<hex>` is the hash of the owner's wallet channel. No base58 address names these wallets.
 
 ---
 

@@ -15,37 +15,36 @@ Claim:
 {
   "artifact": {
     "path": "casper/src/rust/api/block_api.rs",
-    "commit": "827c848418824b6e28b94d83befb299a48eb7e7b",
-    "commit_is_base": true,
-    "working_tree": true
+    "commit": "528766daf",
+    "id": "casper-src-rust-api-block-api-rs"
   },
   "claim": "Signed reconciliation checks identity and reads the adopted floor. Signature-only requests use the register.",
-  "adapter": "tlc-rocq-rust-binding",
-  "status": "pending",
+  "adapter": "waiver",
+  "status": "waived",
   "evidence": {
-    "kind": "verification-report",
-    "ref": "docs/cbc-evidence/protocol-7-pr-1118.md"
+    "kind": "waiver",
+    "ref": null,
+    "counterexample": null,
+    "detail": "explicit waiver"
   },
-  "tiers": {
-    "refutation": "pending",
-    "construction": "pending",
-    "binding": "recorded"
+  "waiver": {
+    "reason": "PR #1307 changes only the exploratory runtime selection in this file: an exploratory deploy uses the protocol version of its block (block_api.rs:2622-2637). Deploy reconciliation, its identity check, the adopted floor, and the register reads are unchanged. The claim record was already pending at merged ca-canary 5f7b930c1, and its evidence is unchanged.",
+    "by": "516519+dylon@users.noreply.github.com",
+    "at": "2026-12-14T21:55:10Z"
   },
-  "verified_at": "2026-12-03T15:56:00Z",
+  "verified_at": "2026-12-14T21:55:10Z",
   "claim_id": "CLAIM-DEPLOY-RECONCILIATION-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "1e38c1e9-4f95-4a41-afaa-6fdcf9eb65fc",
+  "verification_id": "3b3d10df-732e-4b73-848e-186bd4253405",
   "inputs": {
     "artifact": "casper/src/rust/api/block_api.rs",
-    "source_sha256": "0ba994c6540d006eb16104ec6d7f7d99c446a6f895ded68a5cb23f5499929537",
+    "source_sha256": "7bd1f17a29b1e649435a528d6100bee14244f5595214e11a89dfa3b7f509b0d0",
     "claim": {
       "path": "docs/claims/deploy-reconciliation.md",
       "sha256": "aaade0deafda4545fce67f39e78ef49f6faea6aeeb4012de3035ebdce9b949d6"
     }
   },
-  "evidence_files": {
-    "docs/cbc-evidence/protocol-7-pr-1118.md": "7ebddb6e79af66bd6e0ddcbc680d32fa43f5cf5ba241f5c6bc8ecc5bec709788"
-  }
+  "evidence_files": {}
 }
 ```
 

@@ -3,11 +3,15 @@
 ## Status and purpose
 
 This document explains five implemented repairs on
-`ca/fix-execution-api-and-restore`. The implementation described here is commit
+`ca/fix-execution-api-and-restore`. The first implementation is commit
 `724a3fad9c6f8843279483335057684da49743cb`, based on merged `ca-canary`
-`4ae48140c34a417d7925ed1b8deb5135fadf9ec1`. The repairs have local verification;
-they are not yet merged into `ca-canary`. This document describes the implementation
-and its limits. It does not establish a new protocol decision.
+`4ae48140c34a417d7925ed1b8deb5135fadf9ec1`. Merge `528766daf` adds `ca-canary`
+`5f7b930c1`. The review changes that follow it take protocol 7 transfer summaries
+from the execution record and retry live reports that wait for execution
+(section 2). The [commit table](#compatibility-and-verification-limits) lists
+them. The repairs have local verification; they are not yet merged into
+`ca-canary`. This document describes the implementation and its limits. It does
+not establish a new protocol decision.
 
 The repairs make existing execution data available to readers and allow a node
 to recover the state required by protocol 7. The five groups are:
@@ -15,7 +19,7 @@ to recover the state required by protocol 7. The five groups are:
 | Change | Failure it corrects | Result |
 | --- | --- | --- |
 | 1. Protocol-aware exploratory reads | A public query of stored code loses the origin information required by the seal checks. | The query preserves stored origins and leaves the selected state unchanged. |
-| 2. Canonical reports and native transfer summaries | Reports refuse protocol 7, while the old summary decoder expects the legacy vault interface. | Reports replay the canonical execution record; summaries decode actual native wallet calls and responses. |
+| 2. Canonical reports and native transfer summaries | Reports refuse protocol 7, while the old summary decoder expects the legacy vault interface. | Reports replay the canonical execution record; summaries list the record's settled REV movements and the refused native transfer calls. |
 | 3. Late-validator restore | Startup treats the approved block as genesis and tries legacy replay against ordered execution. | Startup reconstructs executor metadata from the actual genesis and checks the approved execution attestation. |
 | 4. Missing-state classification | A temporarily absent attested root becomes an invalid-transaction verdict. | A checked, consistent attestation can use the existing bounded state-fetch and retry path. |
 | 5. Bootstrap response routing | The genesis ceremony discards the response channel needed by runtime state recovery. | The running bootstrap forwards responses to the existing requester. |
@@ -178,20 +182,47 @@ The reporting runtime starts at the record's explicit input root and uses the
 reporting replay permit. It retains the existing file-service bindings. User and
 system events remain separate. Empty user phases retain a marker. Failed,
 conflicting, unexecuted, and void outcomes cannot appear as successful deploys.
-When canonical execution is not available, the HTTP report route returns 503;
-the recovery scanner can retry it later.
+When canonical execution is not available, the HTTP report route returns 503.
 
-The [native summary adapter](../../node/src/rust/web/block_info_enricher/canary.rs)
-matches each actual wallet COMM with the response on its return channel. It
-retains exact integer amounts as decimal text and exposes the actual success or
-failure. It excludes rolled-back user effects and system phases. If a response
-is absent or correlation is ambiguous, the summary remains unavailable. A
-missing summary does not become a successful empty history.
+A block's execution record becomes available only after a later finalized block
+cites it, so a live report attempted at finalization finds no record. The
+[runtime setup](../../node/src/rust/runtime/setup.rs) then starts report
+recovery, for each report error that recovery treats as retryable
+(`BlockReportError::is_retryable`). Recovery tries again at increasing intervals,
+up to one minute, until the record is available, and then publishes the
+`transfers-available` event.
+
+The [transfer summary](../../node/src/rust/web/block_info_enricher/canary.rs) of
+a protocol 7 block other than genesis comes from the block's execution record.
+[`TransferSummaries`](../../node/src/rust/web/block_info_enricher.rs) selects the
+source with the report path's rule, so protocol 1 blocks and genesis keep the
+existing report decoder. The record's settlement lists each REV movement of a
+completed deploy, in journal order, with the deploy's envelope signature, the
+source, the recipient, and the exact amount. The executor journals these
+movements during proposal and replay, so every node that fixes the record has
+the same list. The summary keys each movement by the deploy signature, so every
+deploy in a successful report receives a list. A deploy that failed, or whose
+effects the block discarded, settles nothing, so its list has no settled entries.
+
+Report events add only refused `transfer` calls: a wallet COMM whose response on
+its return channel is `(false, reason)`. A `true` response, an unanswered call,
+or an ambiguous correlation adds nothing, because the record already lists each
+settled movement. Deploy code that sends `(true, …)` on its own return channel
+therefore cannot add a settled movement.
+
+An earlier version of this adapter decoded every transfer from report events.
+A recipient that failed to parse, or two calls that shared one return channel,
+made the summary of the whole deploy unavailable. The HTTP API then returned
+`null` for that deploy after a successful report, but the
+[API reference](../node/api-reference.md#transfer-behavior) uses `null` only for
+node reasons. Movements by wallet operations other than `transfer`, such as
+`fundGrant`, were also absent. The execution record has neither limitation.
 
 Address owners remain base58 addresses. Other native owners, such as custody
-names, use `wallet:<hex>` with the canonical wallet-channel hash. This prevents a
-custody identity from being presented as an address wallet. The adapter reuses
-the existing owner decoder; it does not change native transfer execution.
+names, grants, and processes, use `wallet:<hex>` with the canonical
+wallet-channel hash. This prevents a custody identity from being presented as an
+address wallet. The adapter reuses the existing owner decoder; it does not change
+native transfer execution.
 
 ### MVE: a successful and a rejected call
 
@@ -219,28 +250,40 @@ run_regression casper mod a_protocol_7_block_without_canonical_execution_is_refu
 See the [native report fixture](../../casper/tests/v6/conservation_spec.rs) and
 [API unavailable-execution test](../../casper/tests/api/block_report_api_test.rs).
 
-### MVE: exact amounts, rollback, and incomplete traces
+### MVE: exact amounts, refusals, and incomplete traces
 
-The summary unit fixture supplies an actual native-shaped call and response
-with amount `9007199254740993`, one above the largest consecutive integer exactly
-representable by a JavaScript `Number`. The returned `amount_raw` must be the
-exact string `"9007199254740993"`. The fixture covers a custody recipient and both
-success and failure responses.
+The summary unit fixture builds a settlement and a report for one deploy. A
+settled movement of `18446744073709551615` units, the largest `u64`, must appear
+as that exact string. A refused call for `9007199254740993` units, one above the
+largest consecutive integer exactly representable by a JavaScript `Number`, must
+appear as `"9007199254740993"`, with `success` set to `false` and the reason in
+`failReason`. The fixture covers a custody recipient, a grant recipient, and a
+movement back from a grant share. A movement of another token kind must not
+appear.
 
-Removing the reply must leave the summary unavailable. Two unresolved calls
-sharing one return channel must also leave it unavailable. Two complete
-call/response pairs may produce two transfers. A reply in a later USER segment
+A `(true, …)` response must add no entry, even when it is followed by a
+`(false, …)` response on the same channel. An unanswered call, two calls that
+share one return channel, and a call whose recipient does not parse must each
+keep the settled movements and add nothing. A refusal in a later USER segment
 remains valid. Marking the whole deploy failed, or moving the trace to a system
-phase, must produce no user movement.
+phase, must add no entry. A property test generates settlements and event
+streams. It checks that the settled entries equal the record's REV movements in
+order, and that report events add only entries with `success` set to `false`.
+
+A second unit test gives the live report handler a report error that recovery
+retries. The handler must request report recovery and must not mark the block
+as reported.
 
 ```bash
 run_regression node lib rust::web::block_info_enricher::canary::tests
+run_regression node lib a_retryable_live_report_failure_requests_recovery
 run_regression casper mod a_block_record_replays_and_a_tampered_one_does_not
 run_regression casper mod a_firing_set_off_by_the_close_over_its_bound_fails_the_close_and_the_void_record_replays
 ```
 
-These tests cover decoding, checked record replay, and whole-block rollback.
-They do not permit a report to invent an event from a balance difference.
+These tests cover the summary sources, the retry trigger, checked record replay,
+and whole-block rollback. They do not permit a report event to add a settled
+movement.
 
 ## 3. Restore execution without moving the LFB
 
@@ -459,6 +502,11 @@ tests, and formal evidence. They are not five individual lines or commits:
 | `19ba663f3` | Required-history limitation |
 | `875fd627a` | Missing attested-state classification |
 | `724a3fad9` | Bootstrap response-channel routing |
+| `10706663e`, `28df02645`, `406b79e55` | This document and the first strict gate record |
+| `528766daf` | Merge of `ca-canary` `5f7b930c1` |
+| `18ee02e20` | Clippy fix in the conservation test |
+| `13c38fc41` | Transfer summaries from the execution record and the live report retry |
+| `d065e4225` | Removal of the unused report refusal path |
 
 At implementation commit `724a3fad9`, the default-feature workspace run selected
 8213 tests: 8199 passed and 14 failed in the host environment. Thirteen require
@@ -467,6 +515,8 @@ passed with the usual `umask 022`; the first run inherited `077`. Thus all 8213
 selected tests have passing results across the runs. The initial host command
 was not green. It skipped 114 tests. Workspace doctests passed three tests and
 ignored one example. Optional Chroma and PyTorch features were not enabled.
+The [verification record](../cbc-evidence/protocol-7-execution-repairs.md)
+holds the targeted results of the later review changes.
 
 The formal extension checks decisions about origins, genesis identity, execution
 roots, rollback, and historical priors. TLC explored 144 states in the clean
@@ -476,9 +526,15 @@ are decision-level proofs. They are not a proof of the complete executor, networ
 restoration, or bisimilarity of the implementation to a distributed model.
 
 Hosted CI and final qualification of the exact merged `ca-canary` revision remain
-separate. The pinned external CbC runtime is now installed. The
+separate. The first
 [strict gate result](../cbc-evidence/runs/protocol7-execution-repairs-20261207/discharge.json)
-finds four mandatory files in the branch changes. Three retain unresolved claim
-records that are unchanged from merged canary `4ae48140c`. The gate exits with
-code 4. Direct model, proof-kernel, Rust, and local network results do not
-constitute a complete CbC discharge or independent maintainer acceptance.
+found four mandatory files in the branch changes. Three retained unresolved claim
+records that were unchanged from merged canary `4ae48140c`, and the gate exited
+with code 4. The review round waived those four claims with recorded reasons:
+the branch does not change the behavior that they cover, and each claim was
+already unresolved at merged canary `5f7b930c1`. The
+[current strict gate result](../cbc-evidence/runs/protocol7-execution-repairs-20261214/discharge.json)
+exits with code 0: one mandatory file is discharged, and three are waived. A
+waiver records a rationale; it is not a discharge. Direct model, proof-kernel,
+Rust, and local network results do not constitute a complete CbC discharge or
+independent maintainer acceptance.

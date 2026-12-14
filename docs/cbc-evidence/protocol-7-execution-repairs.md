@@ -6,7 +6,8 @@ describe the five repairs, their causes, and their compatibility boundaries.
 These changes started from `ca-canary` revision
 `9593b72777031d86d6d9a182da346dc136c5c389`.
 The branch also integrates merged canary
-`4ae48140c34a417d7925ed1b8deb5135fadf9ec1`.
+`4ae48140c34a417d7925ed1b8deb5135fadf9ec1`, and merge `528766daf` integrates
+merged canary `5f7b930c16fede3ce2bd6a90e55f7248b97b9a4c`.
 The implementation branch is `ca/fix-execution-api-and-restore`.
 Tracking epic: `ca-execution-repairs-20261204`.
 The exploratory repair is commit `57ff2f88b`. Canonical restore and reporting
@@ -39,19 +40,32 @@ Reports expose actual native call and response payloads. User events carry the
 USER phase; no legacy precharge or refund events are synthesized. Empty user
 phases retain a phase marker. Conflict, failed, unexecuted, and void outcomes
 are marked failed. Execution that is not yet available returns HTTP 503 and
-remains eligible for report recovery.
+remains eligible for report recovery. A block's record becomes available only
+after a later finalized block cites it, so the live report at finalization finds
+no record. The live handler then requests report recovery for each error that
+recovery retries, and recovery tries again at increasing intervals, up to one
+minute, until it can publish the `transfers-available` event.
 
 Native `rho:rev:wallet` calls keep the protocol 7 interface: method name,
 argument tuple, and return channel, on the native wallet channel. Consumers
 must decode that interface rather than assume the old six-argument vault
 transfer channel. This repair does not change native transfer behavior.
 
-The compact HTTP and gRPC transfer summaries also decode the native interface.
-They correlate calls with actual results, preserve exact decimal amounts, exclude
-rolled-back user events and system phases, and leave ambiguous or unanswered
-summaries unavailable. Address owners retain base58 addresses. Other native owners
-use `wallet:<hex>` with the canonical wallet-channel hash, so custody wallets are
-not confused with address wallets. The legacy summary decoder remains separate.
+The compact HTTP, gRPC, and WebSocket transfer summaries of a protocol 7 block
+other than genesis come from the block's execution record. Each settled REV
+movement of a completed deploy appears with its exact decimal amount, in journal
+order. The movement can come from `transfer` or from another wallet operation,
+such as `fundGrant`. Report events add only refused `transfer` calls, with their
+reasons. Every deploy in a successful report receives a list, as for protocol 1,
+and `null` keeps its documented node-level meaning. A report whose record is not
+available leaves every deploy of that block unavailable. Address owners retain
+base58 addresses. Other native owners use `wallet:<hex>` with the canonical
+wallet-channel hash, so custody wallets are not confused with address wallets.
+Protocol 1 blocks and genesis keep the legacy summary decoder.
+
+An earlier revision decoded every movement from report events. It returned
+`null` for a deploy whose call had an unparsable recipient or shared a return
+channel, and it omitted movements by wallet operations other than `transfer`.
 
 The canary integration gives reporting runtimes the explicit replay root required
 by the updated runtime API. Genesis replay starts from the empty root. It retains
@@ -155,6 +169,46 @@ then passed, including late restore and restart; one existing benchmark remained
 ignored. The node binary also builds. This is focused merge verification, not a
 full workspace execution or final merged-canary application acceptance.
 
+For the review round after merge `528766daf`, the node selection for reports,
+summary enrichment, gRPC, the web API, and runtime setup passed 148 tests. They
+include five summary unit tests, one property test over generated settlements
+and event streams, the summary source test, and two report retry tests. The
+retry test failed before the live report handler requested recovery, and it
+passed afterward. The casper report and conservation selection passed 30 tests,
+including the error classification table; one existing measurement test remained
+ignored. Formatting is clean, and clippy reports no warnings for all workspace
+targets. Local links in the changed Markdown files resolve. These are targeted
+results, not a full workspace run.
+
+Both Rust clients' live suites then ran against a node built from the same
+source. The node executable has SHA-256
+`640fa8a6a629458529a904d54c393af7e270472dba227dc40e7bd1fab5feab66`. It was built
+with `cargo build --locked -p node --bins` and
+`RUSTFLAGS='-C target-feature=+aes,+sse2'`. A local test image added the
+executable and its eleven host libraries to the existing container base
+`sha256:9c99b0e76300a1e85e6c7f2f8323c4a713a7d0eab2f4641a8d526f19376959fb`. The
+image's entrypoint runs the executable through the host dynamic loader, as the
+candidate acceptance did. The suites ran from scratch copies of the generic
+client at `c9c7f8d05545c29c2ac5174bbed843c0baf9cafa` and the maintained client at
+`26bbb0adef65de8316bd50ae9670c5fe1957386c`, with three changes:
+
+- The shards' host ports moved from the 404xx range to the 424xx range, because
+  another local service held three of the default ports.
+- Each copy's manifest has an empty workspace table, because the copies were
+  inside this repository.
+- Each run skipped the network-health test. That test polls the CLI's built-in
+  ports, which the moved shards do not use.
+
+| Client | API and transfer tests | Late-validator lifecycle tests |
+| --- | --- | --- |
+| Generic | 21 passed | 3 passed |
+| Maintained | 33 passed | 3 passed |
+
+The transfer tests include the block transfer check on the read-only node. The
+lifecycle tests check the genesis bonds, restore and bond a late validator until
+it is active, and check the quarantine of unbonded stake. These are local
+results, not a hosted CI run.
+
 TLC checked 144 distinct states in the clean decision model. Each of its eight
 negative controls failed on the intended invariant with exit 12. Rocq compiled
 the extended `Protocol7.MainTheorem`; `coqchk` accepted it. The six added
@@ -173,3 +227,20 @@ quarantine length, and node observation. Their claim records are unchanged from
 that merged canary base. This comparison does not constitute a baseline gate run.
 The direct model, kernel, and Rust checks above remain separate evidence.
 No complete CbC discharge or independent maintainer acceptance is claimed.
+
+On December 14, the runtime for the current lockfile was installed outside the
+repository. The four unresolved claims were waived with recorded reasons. Each
+reason states the branch's change to the file and that the claim was already
+unresolved at merged canary `5f7b930c1`:
+
+| File | Claim | Change on this branch |
+| --- | --- | --- |
+| `casper/src/rust/api/block_api.rs` | Deploy reconciliation | An exploratory deploy uses the protocol version of its block. |
+| `casper/src/rust/casper.rs` | Casper buffer release | The protocol 7 executor restore runs before engine start. |
+| `casper/src/rust/casper.rs` | Chain quarantine length | The same restore runs after startup adopts the consensus parameters. |
+| `scripts/ci/check-tla-invariants.sh` | Node observation | The gate registers the protocol 7 model area. |
+
+The [strict discharge result](runs/protocol7-execution-repairs-20261214/discharge.json)
+covers every file that the branch changes relative to merged canary `5f7b930c1`.
+It exits with code 0: one mandatory file is discharged, and three are waived.
+A waiver records a rationale. It is not a discharge or maintainer acceptance.
