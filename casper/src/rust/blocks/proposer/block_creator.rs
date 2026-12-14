@@ -3136,8 +3136,9 @@ pub async fn create_with_progress(
     // A recovering validator's next block is its recovery, weighed against the
     // committee of this block's floor as validation weighs it; it never signs
     // another block in its place. Nothing below changes that committee, so it
-    // is decided before any deploy work.
-    let recovery = match block_store.get_recovery_state()? {
+    // is decided before any deploy work, and the committee is kept for the
+    // block's bonds.
+    let (recovery, floor_committee) = match block_store.get_recovery_state()? {
         Some(state) => {
             let ctx = floor_ctx.as_ref().ok_or_else(no_floor_for_bonds)?;
             let committee =
@@ -3159,11 +3160,11 @@ pub async fn create_with_progress(
                         .fault_tolerance_threshold_ppm,
                 ),
             )? {
-                Some(recovery) => Some(recovery),
+                Some(recovery) => (Some(recovery), Some(committee)),
                 None => return Ok(BlockCreatorResult::NotReady(NotReadyReason::Recovering)),
             }
         }
-        None => None,
+        None => (None, None),
     };
 
     tracing::info!(
@@ -3730,9 +3731,13 @@ pub async fn create_with_progress(
     // derivable floor cannot package bonds.
     let ctx = floor_ctx.as_ref().ok_or_else(no_floor_for_bonds)?;
     let block_bonds = {
-        let committee: Vec<Bond> =
-            crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state)
-                .await?;
+        let committee: Vec<Bond> = match floor_committee {
+            Some(committee) => committee,
+            None => {
+                crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state)
+                    .await?
+            }
+        };
         if committee.len() != new_bonds.len() {
             tracing::info!(
                 target: "f1r3fly.casper.bonds_validation",
