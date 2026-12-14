@@ -918,7 +918,6 @@ impl WebApi for WebApiImpl {
             value: RholangValue::String(address.clone()),
         }];
 
-        let response_hash = block_hash.clone();
         let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
@@ -941,7 +940,7 @@ impl WebApi for WebApiImpl {
             address,
             balance,
             block_number: block.block_number,
-            block_hash: response_hash.unwrap_or(block.block_hash),
+            block_hash: block.block_hash,
         })
     }
 

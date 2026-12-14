@@ -41,6 +41,7 @@ Release Clippy with `-D warnings` passed for the Casper/Node libraries and the C
 - Block-hash syntax and body-availability errors are resolved before capacity acquisition. State-retention checks remain after the permit, so the claim does not assert that every state-related error precedes busy.
 - The executor retains the execution budget, runtime call, permit ownership in the spawned task, timeout handling, and pruning-race translation. These are source-review findings. The targeted tests do not independently exercise every timeout, pruning interleaving, pre-state selection or deployer identity.
 - Resolvable prefixes now execute through the common path. No cross-request block cache or state pin is introduced.
+- Each Web API response reports the resolved block's full hash and height, so a prefix request answers with the hash the query ran against.
 - The body-read counter is gated by the existing `test-internals` feature. Builds without that feature contain no counter increment.
 - This claim does not discharge the historical deploy-reconciliation claim retained in the ledger history.
 
@@ -49,7 +50,7 @@ Release Clippy with `-D warnings` passed for the Casper/Node libraries and the C
 | File | SHA-256 |
 | --- | --- |
 | `casper/src/rust/api/block_api.rs` | `fc15efddb3aa53e13707d1d90c69834edbbeeedf256dbee09a1c003f841a33d3` |
-| `node/src/rust/api/web_api.rs` | `bd4c09d7024b053f9e19c45db0f368e99be43467a577800ffa672af2b41bfcc7` |
+| `node/src/rust/api/web_api.rs` | `7d698a8aca5a42dae6e4f862b50b91c40fd5039f321dfa1c90ab0ee5070dcde4` |
 | `node/src/rust/api/deploy_grpc_service_v1.rs` | `86719c9ab81aca14bfb814e513a12648614134558623a9d8cd0fbafb4b1b1eed` |
 | `block-storage/src/rust/key_value_block_store.rs` | `4d1b498c7033d66692750e7ca9435a6206fbe7322f8311da975661bc48fdee5f` |
 | `casper/tests/api/state_query_reads_spec.rs` | `db5b051266921b4f982896a7abf129e495393d9754b841f05f4626a26647d5ed` |
