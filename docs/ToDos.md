@@ -26,6 +26,42 @@ The migration epics, EPIC-003 through EPIC-008, used a local coordination file, 
 
 ## Active Coordination
 
+### EPIC-032: Storage-only cold-leaf compression
+
+```yaml
+epic_id: EPIC-032
+title: "Preserve canonical state while compressing physical cold leaves"
+status: in_progress
+priority: p2
+user_story: US-009
+tasks:
+  - id: TASK-032-1
+    title: "Implement the approved storage-only compression proposal"
+    status: in_progress
+    claimed_by: codex-session-cold-compression
+    claimed_at: 2026-11-26T08:28:38Z
+    branch: improvement-proposals/storage-only-compression
+    acceptance:
+      - "Codec and store-interface regression tests pass for raw and compressed records."
+      - "Checkpoint, replay, restart, and state-transfer tests preserve canonical values and roots."
+      - "An offline benchmark reports complete physical sizes and round-trip timing."
+      - "Compressed writes default to disabled, with rollback limits documented."
+    notes:
+      - "Implementation requested by the user on 2026-11-26."
+      - "The user requested formal evidence and disposable live-shard validation on 2026-11-26."
+      - "The existing running shard remains outside the validation scope."
+      - "Experimental codec, disabled-by-default node integration, regression tests, and offline benchmark are implemented."
+      - "A positive TLC model, five negative controls, 16 Coq theorems, and Rust model-comparison tests pass; formal acceptance remains pending."
+      - "Disposable live validation finalized 100 counter and 100 synthetic lock-record deploys, checked a late observer and write-disabled restart, and reached finalized height 79 without OOM or automatic restarts."
+      - "After a diagnostic-tool fix, a second fresh-genesis run passed the complete harness with exit zero, including final state verification at height 68 and stopped-store inspection. The earlier diagnostic failure remains recorded."
+      - "Evidence, proof gaps, and release gates are recorded in docs/cbc-evidence/cold-store-compression-2026-11-26.md."
+      - "On 2026-11-27, the user requested removal of redundant hashing on improvement-proposal/storage-only-compression. Raw reads retain structural checks; typed checkpoint leaves reuse their generated hashes. Generic writes and compressed reads retain hash validation."
+      - "On 2026-11-29, the user requested PR #1195 review fixes. Work covers backend presence checks, physical GC scans, the fuzz lockfile, and missing evidence links."
+      - "Review fixes and regressions pass locally. RSpace tests, Clippy, the node build check, dependency scans, and local links pass. Formal acceptance remains pending."
+      - "On 2026-11-30, the user requested the latest PR #1195 review fixes. Work covers conditional insertion, size-error reporting, formal gates, validation reports, and concurrent performance evidence."
+      - "Current evidence and remaining approval decisions are recorded in docs/cbc-evidence/cold-store-compression-review-2026-11-30.md. The shard remains stopped."
+```
+
 - **CbC evidence history bloat (2026-12-11).** The `top-level-gitlab-profile` repository owns the design and the runtime change. The thread is its `docs/ToDos.md` INBOX entry "CbC evidence history bloat (from f1r3node-rust, 2026-12-11)", and the design is its `docs/designs/cbc-history-retention.md`. The maintainer approved the design on 2026-12-11. Runtime revision `d4078ea91ae8da71048d5c490f95e9f2760f319e` contains the change and `cbc-history-prune.py`. `claude-session-f1r3node-rust-d376e13c` claims the consumer work on branch `ci/cbc-evidence-history-git`:
   1. Done: `cbc-history-prune.py --branch origin/dev --apply` from that revision removed 1,501 history files and wrote 51 `INDEX.json` files. Each removed file was compared with its recorded commit and path. The cleanup gate stays accepted, and strict discharge of all 422 tagged files gives the same result as before.
   2. Next: remove the misnamed inventory `docs/cbc-evidence/history/9ba146f7...-casper-src-rust-casper-rs.claims.json` in a separate commit. Its bytes are the same as the correctly named `6a7bbe98...` copy, and no file names it.
