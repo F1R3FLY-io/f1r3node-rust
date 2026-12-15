@@ -78,9 +78,6 @@ inputs:
   node_image:
     required: true
     description: Node image tag under test.
-  gh_token:
-    required: true
-    description: Token used to dispatch the publish workflow.
 
 runs:
   using: composite
@@ -207,6 +204,7 @@ runs:
         OUT_DIR: /tmp/merge-recovery-soak/checkpoint
         SOAK_STATUS: in_progress
         SOAK_KIND: ${{ inputs.kind }}
+        SOAK_SERIES: ${{ inputs.gate == 'ca-release' && 'ca-release' || inputs.kind }}
         RUN_ID: ${{ github.run_id }}
         RUN_ATTEMPT: ${{ github.run_attempt }}
         DURATION_SECONDS: ${{ inputs.duration_seconds }}
@@ -262,8 +260,9 @@ runs:
     # empty checkpoint on the success path -- the same trade that made the
     # console-history typo invisible for as long as it was.
     - name: Upload checkpoint (${{ inputs.label }})
+      id: upload
       if: always() && inputs.deadline_epoch != '' && steps.aggregate.outputs.ready == 'true'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: soak-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.label }}
         path: /tmp/merge-recovery-soak/checkpoint
@@ -271,63 +270,30 @@ runs:
         if-no-files-found: error
 
     - name: Publish checkpoint (${{ inputs.label }})
-      if: always() && inputs.deadline_epoch != '' && steps.aggregate.outputs.ready == 'true'
+      if: always() && inputs.label != 'final' && steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != ''
       env:
-        GH_TOKEN: ${{ inputs.gh_token }}
-        # Passed as environment, never interpolated into the script body:
-        # `${{ }}` inside `run:` is substituted before bash sees it, so a value
-        # containing shell metacharacters would execute rather than be quoted.
-        ARTIFACT: soak-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.label }}
+        ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+        LABEL: ${{ inputs.label }}
         KIND: ${{ inputs.kind }}
         GATE: ${{ inputs.gate }}
         GATE_PR: ${{ inputs.gate_pr }}
         TARGET_SHA: ${{ inputs.target_sha }}
-        REPO: ${{ github.repository }}
-        REF: ${{ github.event.repository.default_branch }}
       shell: bash -euo pipefail {0}
       run: |
-        # Fail-soft, deliberately. A checkpoint is a convenience; the run's real
-        # result is published at the end regardless. Losing a mid-run update
-        # must never take down a soak that is otherwise healthy, so a failure
-        # here is a warning and the next segment starts anyway.
         dispatch_checkpoint() {
-          local payload response http_status api_message
-          [ -n "${GH_TOKEN:-}" ] || return 1
+          local payload
+          [ -n "${SOAK_CHECKPOINT_FUNCTION_ID:-}" ] || return 1
           payload="$(jq -cn \
-            --arg ref "$REF" \
-            --arg run_id "$GITHUB_RUN_ID" \
-            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
-            --arg artifact "$ARTIFACT" \
-            --arg kind "$KIND" \
-            --arg gate "${GATE:-}" \
-            --arg gate_pr "${GATE_PR:-}" \
-            --arg target_sha "${TARGET_SHA:-}" \
-            '{ref:$ref,inputs:({run_id:$run_id,run_attempt:$run_attempt,artifact:$artifact,kind:$kind}
-              + (if $gate == "" then {} else {gate:$gate,gate_pr:$gate_pr,target_sha:$target_sha} end))}')" || return 1
-          response="$(mktemp)" || return 1
-          http_status=000
-          if ! http_status="$(curl --silent --show-error \
-            --output "$response" \
-            --write-out '%{http_code}' \
-            --request POST \
-            --header 'Accept: application/vnd.github+json' \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header 'Content-Type: application/json' \
-            --header 'X-GitHub-Api-Version: 2022-11-28' \
-            --data "$payload" \
-            "https://api.github.com/repos/${REPO}/actions/workflows/soak-checkpoint-publish.yml/dispatches")"; then
-            http_status=000
-          fi
-          if [ "$http_status" = 204 ]; then
-            rm -f "$response"
-            echo "checkpoint publish dispatched for ${ARTIFACT}"
-            return 0
-          fi
-          api_message="$(jq -r '.message? // empty | strings | gsub("[\\r\\n]"; " ")' "$response" 2>/dev/null || true)"
-          rm -f "$response"
-          echo "::warning::checkpoint publish dispatch failed with HTTP ${http_status}; the soak continues and its final result still publishes normally"
-          [ -z "$api_message" ] || echo "::notice::GitHub API response: ${api_message}"
+            --arg run_id "$GITHUB_RUN_ID" --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg artifact_id "$ARTIFACT_ID" --arg label "$LABEL" --arg kind "$KIND" \
+            --arg gate "$GATE" --arg gate_pr "$GATE_PR" --arg target_sha "$TARGET_SHA" \
+            '{$run_id,$run_attempt,$artifact_id,$label,$kind,$gate,$gate_pr,$target_sha}')" || return 1
+          timeout 135 oci --auth instance_principal --no-retry --read-timeout 125 fn function invoke \
+            --function-id "$SOAK_CHECKPOINT_FUNCTION_ID" --body "$payload" --file - |
+            jq -es --arg id "$ARTIFACT_ID" 'length == 1 and .[0].status == "dispatched" and .[0].artifact_id == $id' >/dev/null
         }
-        if ! dispatch_checkpoint; then
-          echo "::warning::checkpoint publish setup failed; the soak continues and its final result still publishes normally"
+        if dispatch_checkpoint; then
+          echo "checkpoint publish dispatched for artifact $ARTIFACT_ID"
+        else
+          echo "::warning::checkpoint publish dispatch failed for artifact $ARTIFACT_ID; the soak continues"
         fi

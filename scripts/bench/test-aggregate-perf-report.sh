@@ -276,4 +276,55 @@ jq -e '.verdict == "pass" and .bootstrap == false and .baseline_run.run_id == "6
 grep -q '| iterations | 49 | 49 |' "$TMP/large-baselined-report/perf-report.md"
 [ ! -e "$TMP/large-baselined-report/.null.json" ]
 
+jq -e '.run.kind == "daily" and .run.series == "daily"' \
+	"$TMP/large-baselined-report/weekly-summary.json" >/dev/null
+
+mkdir -p "$TMP/ca-release" "$TMP/ca-release-report"
+jq '.target_ref = "1111111111111111111111111111111111111111"' \
+	"$TMP/passing/summary.json" >"$TMP/ca-release/summary.json"
+SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-report" RUN_ID=11 RUN_ATTEMPT=1 \
+	SOAK_KIND=weekend SOAK_SERIES=ca-release DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \
+	RETRY_ATTEMPT=0 "$ROOT/scripts/bench/aggregate-perf-report.sh"
+jq -e '.run.kind == "weekend" and .run.series == "ca-release"' \
+	"$TMP/ca-release-report/weekly-summary.json" >/dev/null
+jq -e '.run.series == "ca-release" and .bootstrap == true' \
+	"$TMP/ca-release-report/verdict.json" >/dev/null
+jq -e '.label == "soak · ca-release"' "$TMP/ca-release-report/badge.json" >/dev/null
+jq -e '.baseline_lookup == "bootstrap"' "$TMP/ca-release-report/verdict.json" >/dev/null
+jq -e '.baseline_lookup == "found"' "$TMP/large-baselined-report/verdict.json" >/dev/null
+
+mkdir -p "$TMP/lookup-soft-report"
+SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/lookup-soft-report" RUN_ID=14 RUN_ATTEMPT=1 \
+	SOAK_KIND=weekend SOAK_SERIES=ca-release DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \
+	RETRY_ATTEMPT=0 BASELINE_LOOKUP=failed \
+	"$ROOT/scripts/bench/aggregate-perf-report.sh"
+grep -q 'Baseline:\*\* lookup failed (no comparison)' "$TMP/lookup-soft-report/perf-report.md"
+grep -q 'WARN: baseline lookup failed' "$TMP/lookup-soft-report/perf-report.md"
+mkdir -p "$TMP/lookup-required-report"
+SOAK_DIR="$TMP/passing" OUT_DIR="$TMP/lookup-required-report" RUN_ID=13 RUN_ATTEMPT=1 \
+	SOAK_KIND=weekend DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \
+	RETRY_ATTEMPT=0 BASELINE_LOOKUP=failed BASELINE_LOOKUP_REQUIRED=true \
+	"$ROOT/scripts/bench/aggregate-perf-report.sh"
+jq -e '.verdict == "regress" and .bootstrap == false and .baseline_lookup == "failed"
+  and (.failures | any(test("baseline lookup failed"))) and (.warnings | any(test("baseline lookup")) | not)' \
+	"$TMP/lookup-required-report/verdict.json" >/dev/null
+grep -q 'FAIL: baseline lookup failed' "$TMP/lookup-required-report/perf-report.md"
+jq -e '.verdict == "pass" and .bootstrap == false and .baseline_lookup == "failed"
+  and .failures == [] and (.warnings | any(test("baseline lookup failed")))' \
+	"$TMP/lookup-soft-report/verdict.json" >/dev/null
+if SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/lookup-soft-report" RUN_ID=15 RUN_ATTEMPT=1 \
+	SOAK_KIND=weekend DURATION_SECONDS=216000 WINDOW_SECONDS=216000 RETRY_ATTEMPT=0 \
+	BASELINE_LOOKUP=missing "$ROOT/scripts/bench/aggregate-perf-report.sh" 2>/dev/null; then
+	echo "an unknown BASELINE_LOOKUP value must be refused" >&2
+	exit 1
+fi
+
+if SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-report" RUN_ID=12 RUN_ATTEMPT=1 \
+	SOAK_KIND=weekend SOAK_SERIES=ca-item DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \
+	RETRY_ATTEMPT=0 "$ROOT/scripts/bench/aggregate-perf-report.sh" >"$TMP/bad-series.log" 2>&1; then
+	echo "an unknown soak series was accepted" >&2
+	exit 1
+fi
+grep -q "SOAK_SERIES must be" "$TMP/bad-series.log"
+
 printf 'soak report verdict tests passed\n'

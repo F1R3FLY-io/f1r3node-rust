@@ -1,0 +1,11 @@
+{
+  "schema": "cbc-history-index/v1",
+  "entries": [
+    {
+      "file": "docs/casper/cbc-evidence/runs/soak-cleanup-20261117-03/history/a20d863097145fea725c7faaeb0cc541544032a2504cfa3fb08d6db6f3f81217-report.json",
+      "original_path": "docs/casper/cbc-evidence/runs/soak-cleanup-20261117-03/report.json",
+      "commit": "491501be09c22c8c77a3a3a48541cef47961b773",
+      "sha256": "a20d863097145fea725c7faaeb0cc541544032a2504cfa3fb08d6db6f3f81217"
+    }
+  ]
+}
