@@ -83,6 +83,10 @@ pub trait Interpreter {
 pub struct InterpreterImpl {
     c: _cost,
     merge_chs: Arc<RwLock<HashMap<Par, MergeType>>>,
+    /// Where the theory check finds installed theories. `None`: the check
+    /// does not run and typed channels and terms are refused as before.
+    #[cfg(feature = "f1r3lang-ddl")]
+    theories: Option<Arc<dyn super::compiler::theory_check::TheoryLookup>>,
 }
 
 impl Interpreter for InterpreterImpl {
@@ -167,12 +171,32 @@ impl Interpreter for InterpreterImpl {
                     mark = "started-build-normalized-term",
                     "inj_attempt"
                 );
-                let compiled = match elaboration.clone() {
+                let compile = || match elaboration.clone() {
                     Some(origin) => {
                         Compiler::source_to_adt_elaborated(term, normalizer_env, origin)
                     }
                     None => Compiler::source_to_adt_with_normalizer_env(term, normalizer_env),
                 };
+                // The theory check (T-3d) runs inside the compile step, the
+                // same step in play and in replay. Each term body is charged
+                // at the parsing rate before it is parsed.
+                #[cfg(feature = "f1r3lang-ddl")]
+                let compiled = {
+                    use super::compiler::theory_check::{self, TheoryContext};
+                    let context = self.theories.clone().map(|lookup| {
+                        let cost = self.c.clone();
+                        TheoryContext {
+                            lookup,
+                            charge: Arc::new(move |body: &str| {
+                                cost.charge(super::accounting::costs::parsing_cost(body))
+                            }),
+                            allowance: theory_check::CONVERSION_ALLOWANCE,
+                        }
+                    });
+                    theory_check::within(context, compile)
+                };
+                #[cfg(not(feature = "f1r3lang-ddl"))]
+                let compiled = compile();
                 let result = match compiled {
                     Ok(p) => {
                         event!(
@@ -191,7 +215,15 @@ impl Interpreter for InterpreterImpl {
                         Err(self.handle_error(
                             initial_phlo.clone(),
                             parsing_cost.clone(),
-                            InterpreterError::ParserError(e.to_string()),
+                            match e {
+                                // From the theory check: the deploy ran out
+                                // of phlo paying for a term body, or a term
+                                // or typed channel was not accepted. Kept as
+                                // they are so each is billed by its own rule.
+                                e @ (InterpreterError::OutOfPhlogistonsError
+                                | InterpreterError::TheoryError { .. }) => e,
+                                e => InterpreterError::ParserError(e.to_string()),
+                            },
                         ))
                     }
                 };
@@ -254,7 +286,21 @@ impl Interpreter for InterpreterImpl {
 
 impl InterpreterImpl {
     pub fn new(cost: _cost, merge_chs: Arc<RwLock<HashMap<Par, MergeType>>>) -> InterpreterImpl {
-        InterpreterImpl { c: cost, merge_chs }
+        InterpreterImpl {
+            c: cost,
+            merge_chs,
+            #[cfg(feature = "f1r3lang-ddl")]
+            theories: None,
+        }
+    }
+
+    #[cfg(feature = "f1r3lang-ddl")]
+    pub fn with_theories(
+        mut self,
+        theories: Option<Arc<dyn super::compiler::theory_check::TheoryLookup>>,
+    ) -> InterpreterImpl {
+        self.theories = theories;
+        self
     }
 
     /// What the evaluation charged, less the refunds it held.
@@ -281,6 +327,14 @@ impl InterpreterImpl {
                     mergeable: HashMap::new(),
                 })
             }
+
+            // A theory error is found after the source and some term bodies
+            // have been charged for parsing: the deploy pays what was charged.
+            InterpreterError::TheoryError { .. } => Ok(EvaluateResult {
+                cost: self.net_cost(&initial_cost),
+                errors: vec![error],
+                mergeable: HashMap::new(),
+            }),
 
             // For Out Of Phlogistons error initial cost is used because evaluated cost can be higher
             // all phlos are consumed
