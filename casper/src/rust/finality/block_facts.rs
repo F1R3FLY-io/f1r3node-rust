@@ -162,18 +162,15 @@ pub(crate) fn held_block_facts(
     })
 }
 
-/// The block's facts; a block `block_store` does not hold is `BlockNotHeld`, labelled
-/// with `accessor` unless the block was cached from another store.
+/// The block's facts; a block `block_store` does not hold is `BlockNotHeld`.
 pub(crate) fn block_facts(
     block_store: &KeyValueBlockStore,
     block_hash: &BlockHash,
     accessor: &'static str,
 ) -> Result<Arc<BlockFacts>, CasperError> {
-    let accessor = match lookup(block_store, block_hash)? {
-        Lookup::Held(facts) => return Ok(facts),
-        Lookup::Absent => accessor,
-        Lookup::CachedNotHeld => "block-facts cache revalidation",
-    };
+    if let Lookup::Held(facts) = lookup(block_store, block_hash)? {
+        return Ok(facts);
+    }
     Err(CasperError::BlockNotHeld(
         block_hash.clone(),
         MissingBlockContext::new(accessor),

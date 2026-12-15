@@ -1649,10 +1649,9 @@ mod tests {
             matches!(
                 err,
                 CasperError::BlockNotHeld(ref h, ref site)
-                    if *h == a.block_hash && site.accessor() == "block-facts cache revalidation"
+                    if *h == a.block_hash && site.accessor() == "test"
             ),
-            "a cache hit the caller's store does not hold must be labelled apart from plain \
-             absence; got: {}",
+            "a cache hit the caller's store does not hold must retain the caller's accessor; got: {}",
             err
         );
     }
@@ -1662,6 +1661,28 @@ mod tests {
         KeyValueBlockStore::create_from_kvm(&mut kvm)
             .await
             .expect("second block store")
+    }
+
+    #[tokio::test]
+    async fn a_cached_block_the_callers_store_lacks_is_reported_under_the_callers_accessor() {
+        let holder = store().await;
+        let block = block_at(1, vec![], 401);
+        holder.put_block_message(&block).expect("store block");
+        block_facts(&holder, &block.block_hash, "first read").expect("facts load");
+
+        let pruned = store_fn_second().await;
+        let Err(err) = block_facts(&pruned, &block.block_hash, "settled-lineage body read") else {
+            panic!("a store that does not hold the block must refuse");
+        };
+        assert!(
+            matches!(
+                err,
+                CasperError::BlockNotHeld(ref hash, ref context)
+                    if *hash == block.block_hash
+                        && context.accessor() == "settled-lineage body read"
+            ),
+            "the refusal must name the caller's accessor; got: {err}"
+        );
     }
 
     /// The batched walk's documented strengthening: it covers the FULL
