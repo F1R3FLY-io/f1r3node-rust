@@ -4231,23 +4231,40 @@ async fn fault_tolerance_threshold_ppm_round_trips_through_genesis() {
 
 /// Genesis bakes every chain parameter into the PoS contract and any node
 /// reads them back by name from any post-state: the parameters the validity
-/// rules (parent spread, expiry, repeat-deploy, phlo floor, phlo cap) fork on.
+/// rules (parent spread, expiry, repeat-deploy, phlo floor, phlo cap) fork on,
+/// and the leaky-bucket parameters with the windows derived from them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn chain_parameters_round_trip_through_genesis() {
+    use std::num::NonZeroU32;
+
+    use casper::rust::economics::bucket_view::LeakyBucketParams;
+    use casper::rust::economics::reward::RewardParams;
+    use casper::rust::genesis::contracts::proof_of_stake::LeakyBucketGenesis;
+
     use crate::util::genesis_builder::GenesisBuilder;
     use crate::util::rholang::resources::{
         mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
     };
 
-    // Values the test-genesis defaults (15, 50, 0, 1000) can never produce by accident.
+    // Values the test-genesis defaults can never produce by accident, each
+    // distinct from every other, so a value read under the wrong name fails.
     let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(4));
     parameters.2.proof_of_stake.fault_tolerance_threshold_ppm = 330_000;
     parameters.2.proof_of_stake.max_parent_depth = 21;
     parameters.2.proof_of_stake.deploy_lifespan = 70;
     parameters.2.proof_of_stake.min_phlo_price = (3).into();
     parameters.2.proof_of_stake.epoch_length = 9;
-    parameters.2.proof_of_stake.quarantine_length = 23;
+    parameters.2.proof_of_stake.quarantine_length = 123;
     parameters.2.proof_of_stake.max_phlo_limit = 7_000_000;
+    parameters.2.proof_of_stake.leaky_bucket = LeakyBucketGenesis {
+        reward_rate_ppm: 1_234_567,
+        lambda_base_ppm: 11_111,
+        theta_eject_ppm: 888_888,
+        eject_observation_blocks: 47,
+        breadth_exponent: 3,
+        recency_reference_ppm: 900_001,
+        vote_list_bound: 5,
+    };
 
     let genesis_context = GenesisBuilder::new()
         .build_genesis_with_parameters(Some(parameters))
@@ -4276,8 +4293,25 @@ async fn chain_parameters_round_trip_through_genesis() {
             deploy_lifespan: 70,
             min_phlo_price: 3.into(),
             epoch_length: 9,
-            quarantine_length: 23,
+            quarantine_length: 123,
             max_phlo_limit: 7_000_000,
+            leaky_bucket: LeakyBucketParams {
+                lambda_ppm: 11_111,
+                theta_eject_ppm: 888_888,
+                eject_observation_blocks: 47,
+                // One epoch.
+                claim_deadline_blocks: 9,
+                // The parent depth plus the longest look-back, the lifespan here.
+                retention_window_blocks: 21 + 70,
+                vote_list_bound: NonZeroU32::new(5).expect("positive"),
+                reward: RewardParams {
+                    reward_rate_ppm: 1_234_567,
+                    p_breadth: 3,
+                    y_ref_ppm: 900_001,
+                    // The parent depth and one further.
+                    previous_reach: 21 + 1,
+                },
+            },
         },
         "genesis must bake every chain parameter into the PoS contract and expose it by name"
     );
@@ -4309,7 +4343,7 @@ async fn casper_runs_the_chain_parameters_its_genesis_holds() {
     parameters.2.proof_of_stake.deploy_lifespan = 70;
     parameters.2.proof_of_stake.min_phlo_price = (3).into();
     parameters.2.proof_of_stake.epoch_length = 9;
-    parameters.2.proof_of_stake.quarantine_length = 23;
+    parameters.2.proof_of_stake.quarantine_length = 123;
     parameters.2.proof_of_stake.max_phlo_limit = 7_000_000;
 
     let genesis_context = GenesisBuilder::new()
@@ -4373,7 +4407,7 @@ async fn casper_runs_the_chain_parameters_its_genesis_holds() {
             chain.quarantine_length,
             chain.max_phlo_limit
         ),
-        (21, 70, 3.into(), 9, 23, 7_000_000),
+        (21, 70, 3.into(), 9, 123, 7_000_000),
         "casper must run the chain's parameters"
     );
     assert_eq!(
@@ -4381,29 +4415,6 @@ async fn casper_runs_the_chain_parameters_its_genesis_holds() {
         Some(std::time::Duration::from_secs(21 * 5 / 5)),
         "a derived play budget is sized by the chain's max-parent-depth"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn chain_parameters_preserve_a_zero_quarantine_length() {
-    use crate::util::genesis_builder::GenesisBuilder;
-    use crate::util::rholang::resources::{
-        mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
-    };
-
-    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(4));
-    parameters.2.proof_of_stake.quarantine_length = 0;
-    let genesis_context = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(parameters))
-        .await
-        .expect("genesis with a zero quarantine length");
-    let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
-    let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
-
-    let parameters = runtime_manager
-        .chain_parameters(&genesis_context.genesis_block.body.state.post_state_hash)
-        .await
-        .expect("on-chain parameters");
-    assert_eq!(parameters.quarantine_length, 0);
 }
 
 /// An exploratory query that fails, or that a state without PoS never

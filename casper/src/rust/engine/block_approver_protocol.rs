@@ -17,7 +17,7 @@ use shared::rust::token_amount::TokenAmount;
 use tracing::{info, warn};
 
 use crate::rust::errors::CasperError;
-use crate::rust::genesis::contracts::proof_of_stake::ProofOfStake;
+use crate::rust::genesis::contracts::proof_of_stake::{LeakyBucketGenesis, ProofOfStake};
 use crate::rust::genesis::contracts::validator::Validator;
 use crate::rust::genesis::contracts::vault::Vault;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
@@ -39,6 +39,7 @@ pub struct GenesisInputs {
     pub deploy_lifespan: i64,
     pub min_phlo_price: TokenAmount,
     pub max_phlo_limit: i64,
+    pub leaky_bucket: LeakyBucketGenesis,
     pub required_sigs: i32,
     pub pos_multi_sig_public_keys: Vec<String>,
     pub pos_multi_sig_quorum: u32,
@@ -79,6 +80,7 @@ impl GenesisInputs {
         deploy_lifespan: i64,
         min_phlo_price: TokenAmount,
         max_phlo_limit: i64,
+        leaky_bucket: LeakyBucketGenesis,
         required_sigs: i32,
         pos_multi_sig_public_keys: Vec<String>,
         pos_multi_sig_quorum: u32,
@@ -104,6 +106,7 @@ impl GenesisInputs {
             deploy_lifespan,
             min_phlo_price,
             max_phlo_limit,
+            leaky_bucket,
             required_sigs,
             pos_multi_sig_public_keys,
             pos_multi_sig_quorum,
@@ -138,6 +141,7 @@ impl GenesisInputs {
             self.deploy_lifespan,
             self.min_phlo_price.clone(),
             self.max_phlo_limit,
+            self.leaky_bucket,
             shard_id,
             &self.pos_multi_sig_public_keys,
             self.pos_multi_sig_quorum,
@@ -237,6 +241,7 @@ pub async fn validate_candidate(
     deploy_lifespan: i64,
     min_phlo_price: TokenAmount,
     max_phlo_limit: i64,
+    leaky_bucket: LeakyBucketGenesis,
     shard_id: &str,
     pos_multi_sig_public_keys: &[String],
     pos_multi_sig_quorum: u32,
@@ -296,6 +301,7 @@ pub async fn validate_candidate(
         deploy_lifespan,
         min_phlo_price,
         max_phlo_limit,
+        leaky_bucket,
         pos_multi_sig_public_keys: pos_multi_sig_public_keys.to_vec(),
         pos_multi_sig_quorum,
     };

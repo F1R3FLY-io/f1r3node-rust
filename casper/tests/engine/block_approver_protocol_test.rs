@@ -7,6 +7,7 @@ use std::sync::Arc;
 use casper::rust::engine::block_approver_protocol::{
     validate_candidate, BlockApproverProtocol, GenesisInputs,
 };
+use casper::rust::genesis::contracts::proof_of_stake::LeakyBucketGenesis;
 use crypto::rust::public_key::PublicKey;
 use models::rust::block_implicits::get_random_block;
 use models::rust::casper::protocol::casper_message::{
@@ -78,6 +79,7 @@ impl TestContext {
             genesis_params.proof_of_stake.deploy_lifespan,
             genesis_params.proof_of_stake.min_phlo_price,
             genesis_params.proof_of_stake.max_phlo_limit,
+            genesis_params.proof_of_stake.leaky_bucket,
             required_sigs,
             genesis_params.proof_of_stake.pos_multi_sig_public_keys,
             genesis_params.proof_of_stake.pos_multi_sig_quorum,
@@ -221,6 +223,7 @@ async fn block_approver_protocol_should_successfully_validate_correct_candidate(
         ctx.inputs.deploy_lifespan,
         ctx.inputs.min_phlo_price,
         ctx.inputs.max_phlo_limit,
+        ctx.inputs.leaky_bucket,
         SHARD_ID,
         &ctx.inputs.pos_multi_sig_public_keys,
         ctx.inputs.pos_multi_sig_quorum,
@@ -304,6 +307,7 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_bonds() 
         ctx.inputs.deploy_lifespan,
         ctx.inputs.min_phlo_price,
         ctx.inputs.max_phlo_limit,
+        ctx.inputs.leaky_bucket,
         SHARD_ID,
         &ctx.inputs.pos_multi_sig_public_keys,
         ctx.inputs.pos_multi_sig_quorum,
@@ -344,6 +348,7 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_vaults()
         ctx.inputs.deploy_lifespan,
         ctx.inputs.min_phlo_price,
         ctx.inputs.max_phlo_limit,
+        ctx.inputs.leaky_bucket,
         SHARD_ID,
         &ctx.inputs.pos_multi_sig_public_keys,
         ctx.inputs.pos_multi_sig_quorum,
@@ -388,6 +393,10 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_blessed_
         ctx.inputs.deploy_lifespan + 1,                                     // incorrect
         TokenAmount::new(ctx.inputs.min_phlo_price.to_bigint() + 1).unwrap(), // incorrect
         ctx.inputs.max_phlo_limit + 1,                                      // incorrect
+        LeakyBucketGenesis {
+            lambda_base_ppm: ctx.inputs.leaky_bucket.lambda_base_ppm + 1,
+            ..ctx.inputs.leaky_bucket
+        }, // incorrect
         SHARD_ID,
         &ctx.inputs.pos_multi_sig_public_keys,
         ctx.inputs.pos_multi_sig_quorum,
@@ -404,44 +413,63 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_blessed_
 
 #[tokio::test]
 #[serial]
-async fn block_approver_protocol_should_reject_candidate_with_a_different_phlo_cap() {
+async fn block_approver_protocol_should_reject_candidate_with_one_different_chain_parameter() {
     let ctx = TestContext::create_protocol().await.unwrap();
 
     let unapproved = TestContext::create_unapproved(ctx.required_sigs, &ctx.node.genesis.clone());
 
-    let result = validate_candidate(
-        &ctx.node.runtime_manager,
-        &unapproved.candidate,
-        ctx.inputs.required_sigs,
-        &ctx.inputs.vaults,
-        &ctx.inputs.bonds_bytes,
-        ctx.inputs.minimum_bond.clone(),
-        ctx.inputs.maximum_bond.clone(),
-        ctx.inputs.epoch_length,
-        ctx.inputs.quarantine_length,
-        ctx.inputs.number_of_active_validators,
-        ctx.inputs.fault_tolerance_threshold_ppm,
-        ctx.inputs.max_parent_depth,
-        ctx.inputs.deploy_lifespan,
-        ctx.inputs.min_phlo_price.clone(),
-        ctx.inputs.max_phlo_limit + 1,
-        SHARD_ID,
-        &ctx.inputs.pos_multi_sig_public_keys,
-        ctx.inputs.pos_multi_sig_quorum,
-        &ctx.inputs.native_token_name,
-        &ctx.inputs.native_token_symbol,
-        ctx.inputs.native_token_decimals,
-        &ctx.inputs.fs_bundle,
-        ctx.inputs.consensus_fs_snapshot_cadence,
-    )
-    .await;
+    let leaky_bucket = ctx.inputs.leaky_bucket;
+    for (differs, max_phlo_limit, leaky_bucket) in [
+        (
+            "max-phlo-limit",
+            ctx.inputs.max_phlo_limit + 1,
+            leaky_bucket,
+        ),
+        (
+            "leaky-bucket-vote-list-bound",
+            ctx.inputs.max_phlo_limit,
+            LeakyBucketGenesis {
+                vote_list_bound: leaky_bucket.vote_list_bound + 1,
+                ..leaky_bucket
+            },
+        ),
+    ] {
+        let result = validate_candidate(
+            &ctx.node.runtime_manager,
+            &unapproved.candidate,
+            ctx.inputs.required_sigs,
+            &ctx.inputs.vaults,
+            &ctx.inputs.bonds_bytes,
+            ctx.inputs.minimum_bond.clone(),
+            ctx.inputs.maximum_bond.clone(),
+            ctx.inputs.epoch_length,
+            ctx.inputs.quarantine_length,
+            ctx.inputs.number_of_active_validators,
+            ctx.inputs.fault_tolerance_threshold_ppm,
+            ctx.inputs.max_parent_depth,
+            ctx.inputs.deploy_lifespan,
+            ctx.inputs.min_phlo_price.clone(),
+            max_phlo_limit,
+            leaky_bucket,
+            SHARD_ID,
+            &ctx.inputs.pos_multi_sig_public_keys,
+            ctx.inputs.pos_multi_sig_quorum,
+            &ctx.inputs.native_token_name,
+            &ctx.inputs.native_token_symbol,
+            ctx.inputs.native_token_decimals,
+            &ctx.inputs.fs_bundle,
+            ctx.inputs.consensus_fs_snapshot_cadence,
+        )
+        .await;
 
-    assert!(
-        result
-            .as_ref()
-            .is_err_and(|error| error.starts_with("Genesis candidate deploys do not match")),
-        "a validator configured with a different max-phlo-limit must refuse the candidate, got: {result:?}"
-    );
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|error| error.starts_with("Genesis candidate deploys do not match")),
+            "a validator configured with a different {differs} must refuse the candidate, got: \
+             {result:?}"
+        );
+    }
 }
 
 /// Pin for the fs-bundle-threading fix: a validator whose local
@@ -503,6 +531,7 @@ async fn block_approver_protocol_rejects_candidate_when_local_fs_bundle_mismatch
         ctx.inputs.deploy_lifespan,
         ctx.inputs.min_phlo_price,
         ctx.inputs.max_phlo_limit,
+        ctx.inputs.leaky_bucket,
         SHARD_ID,
         &ctx.inputs.pos_multi_sig_public_keys,
         ctx.inputs.pos_multi_sig_quorum,

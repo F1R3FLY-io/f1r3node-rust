@@ -327,6 +327,34 @@ pub fn pos_generator(pos: &ProofOfStake, shard_id: &str) -> Signed<DeployData> {
             ("minPhloPrice", &pos.min_phlo_price.to_string()),
             ("maxPhloLimit", &pos.max_phlo_limit.to_string()),
             (
+                "rewardRatePpm",
+                &pos.leaky_bucket.reward_rate_ppm.to_string(),
+            ),
+            (
+                "lambdaBasePpm",
+                &pos.leaky_bucket.lambda_base_ppm.to_string(),
+            ),
+            (
+                "thetaEjectPpm",
+                &pos.leaky_bucket.theta_eject_ppm.to_string(),
+            ),
+            (
+                "ejectObservationBlocks",
+                &pos.leaky_bucket.eject_observation_blocks.to_string(),
+            ),
+            (
+                "breadthExponent",
+                &pos.leaky_bucket.breadth_exponent.to_string(),
+            ),
+            (
+                "recencyReferencePpm",
+                &pos.leaky_bucket.recency_reference_ppm.to_string(),
+            ),
+            (
+                "voteListBound",
+                &pos.leaky_bucket.vote_list_bound.to_string(),
+            ),
+            (
                 "posMultiSigPublicKeys",
                 &ProofOfStake::public_keys(&pos.pos_multi_sig_public_keys),
             ),

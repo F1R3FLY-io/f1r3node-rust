@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use casper::rust::casper::{CasperShardConf, CasperSnapshot, OnChainCasperState};
-use casper::rust::genesis::contracts::proof_of_stake::ProofOfStake;
+use casper::rust::genesis::contracts::proof_of_stake::{LeakyBucketGenesis, ProofOfStake};
 use casper::rust::genesis::contracts::validator::Validator;
 use casper::rust::genesis::genesis::Genesis;
 use casper::rust::util::bonds_parser::BondsParser;
@@ -241,6 +241,7 @@ async fn from_input_files(
             deploy_lifespan: 50,
             min_phlo_price: (0).into(),
             max_phlo_limit: 20_000_000,
+            leaky_bucket: LeakyBucketGenesis::SHIPPED,
             validators,
             pos_multi_sig_public_keys: DEFAULT_POS_MULTI_SIG_PUBLIC_KEYS.to_vec(),
             pos_multi_sig_quorum: DEFAULT_POS_MULTI_SIG_PUBLIC_KEYS.len() as u32 - 1,

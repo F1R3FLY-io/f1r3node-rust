@@ -667,6 +667,92 @@ mod embedded_defaults_tests {
         );
     }
 
+    /// Every config the repository ships builds a genesis a node can run on:
+    /// genesis refuses chain parameters outside the ranges `checked` accepts,
+    /// and startup no longer judges these genesis inputs.
+    #[test]
+    fn every_shipped_config_builds_a_runnable_genesis() {
+        use casper::rust::chain_parameters::ChainParameters;
+        use casper::rust::genesis::contracts::proof_of_stake::{LeakyBucketGenesis, ProofOfStake};
+
+        let shipped = [
+            (
+                "docker/conf/bootstrap.conf",
+                include_str!("../../../../docker/conf/bootstrap.conf"),
+            ),
+            (
+                "docker/conf/default.conf",
+                include_str!("../../../../docker/conf/default.conf"),
+            ),
+            (
+                "docker/conf/readonly-remote.conf",
+                include_str!("../../../../docker/conf/readonly-remote.conf"),
+            ),
+            (
+                "docker/conf/standalone-dev.conf",
+                include_str!("../../../../docker/conf/standalone-dev.conf"),
+            ),
+            (
+                "docker/conf/validator1-remote.conf",
+                include_str!("../../../../docker/conf/validator1-remote.conf"),
+            ),
+            (
+                "docker/conf/validator2-remote.conf",
+                include_str!("../../../../docker/conf/validator2-remote.conf"),
+            ),
+            (
+                "run-local/conf/standalone.conf",
+                include_str!("../../../../run-local/conf/standalone.conf"),
+            ),
+        ];
+        let refused: Vec<String> = shipped
+            .iter()
+            .filter_map(|(path, contents)| {
+                let cfg: NodeConf = hocon::HoconLoader::new()
+                    .load_str(EMBEDDED_DEFAULTS)
+                    .unwrap()
+                    .load_str(contents)
+                    .unwrap_or_else(|error| panic!("{path} does not parse: {error}"))
+                    .resolve()
+                    .unwrap_or_else(|error| panic!("{path} does not resolve: {error}"));
+                let genesis = &cfg.casper.genesis_block_data;
+                let pos = ProofOfStake {
+                    minimum_bond: genesis.bond_minimum.clone(),
+                    maximum_bond: genesis.bond_maximum.clone(),
+                    validators: Vec::new(),
+                    epoch_length: genesis.epoch_length,
+                    quarantine_length: genesis.quarantine_length,
+                    number_of_active_validators: genesis.number_of_active_validators,
+                    fault_tolerance_threshold_ppm: ProofOfStake::fault_tolerance_threshold_to_ppm(
+                        cfg.casper.fault_tolerance_threshold,
+                    ),
+                    max_parent_depth: cfg.casper.max_parent_depth,
+                    deploy_lifespan: cfg.casper.deploy_lifespan,
+                    min_phlo_price: cfg.casper.min_phlo_price.clone(),
+                    max_phlo_limit: cfg.casper.max_phlo_limit,
+                    leaky_bucket: genesis.leaky_bucket(),
+                    pos_multi_sig_public_keys: genesis.pos_multi_sig_public_keys.clone(),
+                    pos_multi_sig_quorum: genesis.pos_multi_sig_quorum,
+                };
+                ChainParameters::checked(|name| pos.chain_parameter(name))
+                    .err()
+                    .map(|error| format!("{path}: {error}"))
+            })
+            .collect();
+        assert!(refused.is_empty(), "{refused:#?}");
+
+        let defaults: NodeConf = hocon::HoconLoader::new()
+            .load_str(EMBEDDED_DEFAULTS)
+            .unwrap()
+            .resolve()
+            .unwrap();
+        assert_eq!(
+            defaults.casper.genesis_block_data.leaky_bucket(),
+            LeakyBucketGenesis::SHIPPED,
+            "the test fixtures' leaky-bucket values are the ones defaults.conf ships"
+        );
+    }
+
     #[test]
     fn embedded_logging_byte_limits_can_be_overridden() {
         let cfg: NodeConf = hocon::HoconLoader::new()

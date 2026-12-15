@@ -20,14 +20,42 @@ pub struct ProofOfStake {
     pub deploy_lifespan: i64,
     pub min_phlo_price: TokenAmount,
     pub max_phlo_limit: i64,
+    pub leaky_bucket: LeakyBucketGenesis,
     pub pos_multi_sig_public_keys: Vec<String>,
     pub pos_multi_sig_quorum: u32,
+}
+
+/// The leaky-bucket parameters as configured for genesis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LeakyBucketGenesis {
+    pub reward_rate_ppm: i64,
+    pub lambda_base_ppm: i64,
+    pub theta_eject_ppm: i64,
+    pub eject_observation_blocks: i64,
+    pub breadth_exponent: i64,
+    pub recency_reference_ppm: i64,
+    pub vote_list_bound: i64,
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+impl LeakyBucketGenesis {
+    /// The values `defaults.conf` ships.
+    pub const SHIPPED: Self = Self {
+        reward_rate_ppm: 630,
+        lambda_base_ppm: 140,
+        theta_eject_ppm: 900_000,
+        eject_observation_blocks: 60,
+        breadth_exponent: 2,
+        recency_reference_ppm: 1_000_000,
+        vote_list_bound: 32,
+    };
 }
 
 impl ProofOfStake {
     /// The chain parameter this genesis writes under `name`, as the PoS
     /// contract's `getChainParameters` reports it back.
     pub fn chain_parameter(&self, name: &str) -> Result<num_bigint::BigInt, String> {
+        let leaky = &self.leaky_bucket;
         Ok(match name {
             "faultToleranceThresholdPpm" => self.fault_tolerance_threshold_ppm.into(),
             "maxParentDepth" => self.max_parent_depth.into(),
@@ -36,6 +64,13 @@ impl ProofOfStake {
             "epochLength" => self.epoch_length.into(),
             "maxPhloLimit" => self.max_phlo_limit.into(),
             "quarantineLength" => self.quarantine_length.into(),
+            "rewardRatePpm" => leaky.reward_rate_ppm.into(),
+            "lambdaBasePpm" => leaky.lambda_base_ppm.into(),
+            "thetaEjectPpm" => leaky.theta_eject_ppm.into(),
+            "ejectObservationBlocks" => leaky.eject_observation_blocks.into(),
+            "breadthExponent" => leaky.breadth_exponent.into(),
+            "recencyReferencePpm" => leaky.recency_reference_ppm.into(),
+            "voteListBound" => leaky.vote_list_bound.into(),
             other => return Err(format!("genesis writes no chain parameter {other}")),
         })
     }

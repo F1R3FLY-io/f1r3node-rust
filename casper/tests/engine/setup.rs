@@ -388,6 +388,7 @@ impl TestFixture {
             genesis_params.proof_of_stake.deploy_lifespan,
             genesis_params.proof_of_stake.min_phlo_price,
             genesis_params.proof_of_stake.max_phlo_limit,
+            genesis_params.proof_of_stake.leaky_bucket,
             required_sigs,
             genesis_params
                 .proof_of_stake
@@ -614,6 +615,13 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
             epoch_length: 10000,
             quarantine_length: 50000,
             number_of_active_validators: 100,
+            leaky_bucket_reward_rate_ppm: 630,
+            leaky_bucket_lambda_base_ppm: 140,
+            leaky_bucket_theta_eject_ppm: 900_000,
+            leaky_bucket_eject_observation_blocks: 60,
+            leaky_bucket_breadth_exponent: 2,
+            leaky_bucket_recency_reference_ppm: 1_000_000,
+            leaky_bucket_vote_list_bound: 32,
             deploy_timestamp: None,
             genesis_block_number: 0,
             pos_multi_sig_public_keys: vec![],

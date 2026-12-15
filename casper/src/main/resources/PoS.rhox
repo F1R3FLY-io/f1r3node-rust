@@ -10,6 +10,13 @@
 // deployLifespan - the deploy validity window, in blocks
 // minPhloPrice - the minimum accepted deploy phlo price
 // maxPhloLimit - the largest phlo limit a user deploy may declare
+// rewardRatePpm - block reward rate, in ppm of the proposer's stake per committee member
+// lambdaBasePpm - fraction of its capacity a validator's bucket loses per block, in ppm
+// thetaEjectPpm - level below which a validator is a candidate for ejection, in ppm of capacity
+// ejectObservationBlocks - blocks a level must stay below the threshold before ejection is open
+// breadthExponent - exponent of the block reward's breadth factor
+// recencyReferencePpm - recency reference the reward's recency factor is capped against, in ppm
+// voteListBound - most votes one block may carry
 // posMultiSigPublicKeys - public keys
 // posMultiSigQuorum - how many confirmations are necessary to use multi-sig vault
 /*
@@ -375,7 +382,14 @@ in {
                   "minPhloPrice"              : $$minPhloPrice$$n,
                   "epochLength"               : $$epochLength$$,
                   "maxPhloLimit"              : $$maxPhloLimit$$,
-                  "quarantineLength"          : $$quarantineLength$$
+                  "quarantineLength"          : $$quarantineLength$$,
+                  "rewardRatePpm"             : $$rewardRatePpm$$,
+                  "lambdaBasePpm"             : $$lambdaBasePpm$$,
+                  "thetaEjectPpm"             : $$thetaEjectPpm$$,
+                  "ejectObservationBlocks"    : $$ejectObservationBlocks$$,
+                  "breadthExponent"           : $$breadthExponent$$,
+                  "recencyReferencePpm"       : $$recencyReferencePpm$$,
+                  "voteListBound"             : $$voteListBound$$
                 })
               } |
               contract PoS(@"posVaultTransfer", @targetAddress, @amount, @deployerID, @transferRet) = {

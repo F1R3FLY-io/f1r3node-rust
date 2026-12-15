@@ -363,6 +363,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             self.conf.deploy_lifespan,
             self.conf.min_phlo_price.clone(),
             self.conf.max_phlo_limit,
+            self.conf.genesis_block_data.leaky_bucket(),
             self.conf.genesis_ceremony.required_signatures,
             self.conf
                 .genesis_block_data
@@ -530,6 +531,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             self.conf.deploy_lifespan,
             self.conf.min_phlo_price.clone(),
             self.conf.max_phlo_limit,
+            self.conf.genesis_block_data.leaky_bucket(),
             self.casper_shard_conf.shard_name.clone(),
             self.conf.genesis_block_data.deploy_timestamp,
             self.conf.genesis_ceremony.required_signatures,

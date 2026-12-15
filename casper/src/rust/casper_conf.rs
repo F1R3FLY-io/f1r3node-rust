@@ -4,6 +4,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use shared::rust::token_amount::TokenAmount;
 
+use crate::rust::genesis::contracts::proof_of_stake::LeakyBucketGenesis;
+
 /// Casper configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CasperConf {
@@ -318,6 +320,21 @@ pub struct GenesisBlockData {
     #[serde(rename = "number-of-active-validators")]
     pub number_of_active_validators: u32,
 
+    #[serde(rename = "leaky-bucket-reward-rate-ppm")]
+    pub leaky_bucket_reward_rate_ppm: i64,
+    #[serde(rename = "leaky-bucket-lambda-base-ppm")]
+    pub leaky_bucket_lambda_base_ppm: i64,
+    #[serde(rename = "leaky-bucket-theta-eject-ppm")]
+    pub leaky_bucket_theta_eject_ppm: i64,
+    #[serde(rename = "leaky-bucket-eject-observation-blocks")]
+    pub leaky_bucket_eject_observation_blocks: i64,
+    #[serde(rename = "leaky-bucket-breadth-exponent")]
+    pub leaky_bucket_breadth_exponent: i64,
+    #[serde(rename = "leaky-bucket-recency-reference-ppm")]
+    pub leaky_bucket_recency_reference_ppm: i64,
+    #[serde(rename = "leaky-bucket-vote-list-bound")]
+    pub leaky_bucket_vote_list_bound: i64,
+
     #[serde(rename = "deploy-timestamp")]
     pub deploy_timestamp: Option<i64>,
 
@@ -356,6 +373,18 @@ pub struct GenesisBlockData {
 pub const MAX_NATIVE_TOKEN_DECIMALS: u32 = 18;
 
 impl GenesisBlockData {
+    pub fn leaky_bucket(&self) -> LeakyBucketGenesis {
+        LeakyBucketGenesis {
+            reward_rate_ppm: self.leaky_bucket_reward_rate_ppm,
+            lambda_base_ppm: self.leaky_bucket_lambda_base_ppm,
+            theta_eject_ppm: self.leaky_bucket_theta_eject_ppm,
+            eject_observation_blocks: self.leaky_bucket_eject_observation_blocks,
+            breadth_exponent: self.leaky_bucket_breadth_exponent,
+            recency_reference_ppm: self.leaky_bucket_recency_reference_ppm,
+            vote_list_bound: self.leaky_bucket_vote_list_bound,
+        }
+    }
+
     /// Validates native-token-* fields. Called during config load so a
     /// misconfigured node fails startup loudly rather than baking bad
     /// values into genesis or serving misleading metadata via `/api/status`.
@@ -623,6 +652,13 @@ mod native_token_validation_tests {
             epoch_length: 0,
             quarantine_length: 0,
             number_of_active_validators: 0,
+            leaky_bucket_reward_rate_ppm: 0,
+            leaky_bucket_lambda_base_ppm: 0,
+            leaky_bucket_theta_eject_ppm: 0,
+            leaky_bucket_eject_observation_blocks: 0,
+            leaky_bucket_breadth_exponent: 0,
+            leaky_bucket_recency_reference_ppm: 0,
+            leaky_bucket_vote_list_bound: 0,
             deploy_timestamp: None,
             genesis_block_number: 0,
             pos_multi_sig_public_keys: Vec::new(),

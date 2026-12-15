@@ -358,6 +358,21 @@ mod tests {
         blessed_terms(|pos| pos.max_parent_depth = 0);
     }
 
+    #[test]
+    #[should_panic(expected = "breadthExponent out of range")]
+    fn genesis_refuses_a_leaky_bucket_parameter_no_node_can_run_with() {
+        blessed_terms(|pos| pos.leaky_bucket.breadth_exponent = 0);
+    }
+
+    /// At epoch 10, depth 1 and lifespan 1: two epochs of grace, a retention
+    /// window of 1 + 10 and an epoch of margin make 41.
+    #[test]
+    #[should_panic(expected = "quarantineLength out of range [41, 2147483647]: 40")]
+    fn genesis_refuses_a_quarantine_below_the_minimum() {
+        blessed_terms(|pos| pos.quarantine_length = 41);
+        blessed_terms(|pos| pos.quarantine_length = 40);
+    }
+
     /// The terms of a small genesis, with `adjust` applied to its
     /// proof-of-stake parameters.
     fn blessed_terms(
@@ -378,13 +393,14 @@ mod tests {
                 stake: 100.into(),
             }],
             epoch_length: 10,
-            quarantine_length: 20,
+            quarantine_length: 41,
             number_of_active_validators: 1,
             fault_tolerance_threshold_ppm: 100_000,
             max_parent_depth: 1,
             deploy_lifespan: 1,
             min_phlo_price: (1).into(),
             max_phlo_limit: 20_000_000,
+            leaky_bucket: super::super::contracts::proof_of_stake::LeakyBucketGenesis::SHIPPED,
             pos_multi_sig_public_keys: vec![hex::encode(
                 &*standard_deploys::POS_GENERATOR_PUB_KEY.bytes,
             )],

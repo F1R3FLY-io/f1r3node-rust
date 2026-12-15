@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::errors::CasperError;
-use casper::rust::genesis::contracts::proof_of_stake::ProofOfStake;
+use casper::rust::genesis::contracts::proof_of_stake::{LeakyBucketGenesis, ProofOfStake};
 use casper::rust::genesis::contracts::validator::Validator;
 use casper::rust::genesis::contracts::vault::Vault;
 use casper::rust::genesis::genesis::Genesis;
@@ -236,6 +236,7 @@ impl GenesisBuilder {
                 deploy_lifespan: 50,
                 min_phlo_price: (0).into(),
                 max_phlo_limit: 20_000_000,
+                leaky_bucket: LeakyBucketGenesis::SHIPPED,
                 validators: bonds
                     .iter()
                     .map(|(pk, stake)| Validator {

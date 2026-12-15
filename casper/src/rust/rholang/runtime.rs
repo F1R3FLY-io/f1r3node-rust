@@ -1897,7 +1897,14 @@ mod tests {
             ("minPhloPrice", int(3)),
             ("epochLength", int(9)),
             ("maxPhloLimit", int(7_000_000)),
-            ("quarantineLength", int(23)),
+            ("quarantineLength", int(118)),
+            ("rewardRatePpm", int(630)),
+            ("lambdaBasePpm", int(140)),
+            ("thetaEjectPpm", int(900_000)),
+            ("ejectObservationBlocks", int(60)),
+            ("breadthExponent", int(2)),
+            ("recencyReferencePpm", int(1_000_000)),
+            ("voteListBound", int(32)),
         ]
         .into_iter()
         .map(|(key, value)| (string(key), value))
@@ -1925,7 +1932,7 @@ mod tests {
         let hash = StateHash::from(vec![0; 32]);
         let valid = with_parameter(
             "quarantineLength",
-            models::rust::utils::new_gint_par(23, Vec::new(), false),
+            models::rust::utils::new_gint_par(118, Vec::new(), false),
         );
         assert!(RuntimeOps::parse_chain_parameters(&[valid.clone()], &hash).is_ok());
         let mut compound = valid.clone();
@@ -1945,11 +1952,17 @@ mod tests {
         }
     }
 
+    /// At epoch 9, depth 21 and lifespan 70 the minimum is two epochs of
+    /// grace, a retention window of 21 + 70 and an epoch of margin: 118.
     #[test]
-    fn quarantine_length_preserves_the_existing_integer_domain() {
-        for value in [i32::MIN, -1, 0, 23, i32::MAX] {
+    fn quarantine_length_starts_at_the_minimum() {
+        for value in [118, i32::MAX] {
             let par = models::rust::utils::new_gint_par(i64::from(value), Vec::new(), false);
             assert_eq!(quarantine(par).unwrap().quarantine_length, value);
+        }
+        for value in [i32::MIN, -1, 0, 117] {
+            let par = models::rust::utils::new_gint_par(i64::from(value), Vec::new(), false);
+            assert!(quarantine(par).is_err(), "{value}");
         }
     }
 
@@ -1969,12 +1982,12 @@ mod tests {
 
     #[test]
     fn quarantine_length_rejects_malformed_fields() {
-        let integer = models::rust::utils::new_gint_par(23, Vec::new(), false);
+        let integer = models::rust::utils::new_gint_par(118, Vec::new(), false);
         let mut compound = integer.clone();
         compound.exprs.extend(integer.exprs.clone());
         for par in [
             Par::default(),
-            models::rust::utils::new_gstring_par("23".into(), Vec::new(), false),
+            models::rust::utils::new_gstring_par("118".into(), Vec::new(), false),
             compound,
         ] {
             assert!(quarantine(par).is_err());
@@ -1985,7 +1998,7 @@ mod tests {
     /// map value is sorted with its map.
     #[test]
     fn quarantine_length_rejects_integer_with_parallel_terms() {
-        let integer = models::rust::utils::new_gint_par(23, Vec::new(), false);
+        let integer = models::rust::utils::new_gint_par(118, Vec::new(), false);
         let nil = || Some(Par::default());
         for par in [
             Par {

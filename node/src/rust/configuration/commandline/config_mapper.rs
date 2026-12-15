@@ -201,6 +201,7 @@ impl ConfigMapper<Options> for NodeConf {
                 run.max_number_of_parents,
             );
             Self::try_override_value(&mut self.casper.max_parent_depth, run.max_parent_depth);
+            Self::try_override_value(&mut self.casper.deploy_lifespan, run.deploy_lifespan);
             Self::try_override_value(
                 &mut self.casper.synchrony_constraint_threshold,
                 run.synchrony_constraint_threshold,
@@ -284,6 +285,35 @@ impl ConfigMapper<Options> for NodeConf {
             Self::try_override_value(
                 &mut self.casper.genesis_block_data.quarantine_length,
                 run.quarantine_length,
+            );
+            let genesis = &mut self.casper.genesis_block_data;
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_reward_rate_ppm,
+                run.leaky_bucket_reward_rate_ppm,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_lambda_base_ppm,
+                run.leaky_bucket_lambda_base_ppm,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_theta_eject_ppm,
+                run.leaky_bucket_theta_eject_ppm,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_eject_observation_blocks,
+                run.leaky_bucket_eject_observation_blocks,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_breadth_exponent,
+                run.leaky_bucket_breadth_exponent,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_recency_reference_ppm,
+                run.leaky_bucket_recency_reference_ppm,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_vote_list_bound,
+                run.leaky_bucket_vote_list_bound,
             );
             Self::try_override_value(
                 &mut self.casper.genesis_block_data.number_of_active_validators,
@@ -515,6 +545,7 @@ mod tests {
         "--finalization-rate=111111",
         "--max-number-of-parents=111111",
         "--max-parent-depth=111111",
+        "--deploy-lifespan=111111",
         "--fork-choice-stale-threshold=111111seconds",
         "--fork-choice-check-if-stale-interval=111111seconds",
         "--synchrony-constraint-threshold=111111",
@@ -530,6 +561,13 @@ mod tests {
         "--bond-maximum=111111",
         "--epoch-length=111111",
         "--quarantine-length=111111",
+        "--leaky-bucket-reward-rate-ppm=50000",
+        "--leaky-bucket-lambda-base-ppm=5000",
+        "--leaky-bucket-theta-eject-ppm=800000",
+        "--leaky-bucket-eject-observation-blocks=10",
+        "--leaky-bucket-breadth-exponent=3",
+        "--leaky-bucket-recency-reference-ppm=900000",
+        "--leaky-bucket-vote-list-bound=7",
         "--genesis-block-number=222",
         "--number-of-active-validators=111111",
         "--deploy-timestamp=111111",
@@ -727,6 +765,7 @@ mod tests {
                 finalization_rate: Some(111111),
                 max_number_of_parents: Some(111111),
                 max_parent_depth: Some(111111),
+                deploy_lifespan: Some(111111),
                 fork_choice_stale_threshold: Some(Duration::from_secs(111111)),
                 fork_choice_check_if_stale_interval: Some(Duration::from_secs(111111)),
                 synchrony_constraint_threshold: Some(111111.0),
@@ -742,6 +781,13 @@ mod tests {
                 bond_maximum: Some(111111.into()),
                 epoch_length: Some(111111),
                 quarantine_length: Some(111111),
+                leaky_bucket_reward_rate_ppm: Some(50_000),
+                leaky_bucket_lambda_base_ppm: Some(5_000),
+                leaky_bucket_theta_eject_ppm: Some(800_000),
+                leaky_bucket_eject_observation_blocks: Some(10),
+                leaky_bucket_breadth_exponent: Some(3),
+                leaky_bucket_recency_reference_ppm: Some(900_000),
+                leaky_bucket_vote_list_bound: Some(7),
                 number_of_active_validators: Some(111111),
                 native_token_name: Some("F1R3CAP".to_string()),
                 native_token_symbol: Some("F1R3".to_string()),
@@ -894,6 +940,13 @@ mod tests {
                     epoch_length: 10000,
                     quarantine_length: 10000,
                     number_of_active_validators: 5,
+                    leaky_bucket_reward_rate_ppm: 630,
+                    leaky_bucket_lambda_base_ppm: 140,
+                    leaky_bucket_theta_eject_ppm: 900_000,
+                    leaky_bucket_eject_observation_blocks: 60,
+                    leaky_bucket_breadth_exponent: 2,
+                    leaky_bucket_recency_reference_ppm: 1_000_000,
+                    leaky_bucket_vote_list_bound: 32,
                     genesis_block_number: 0,
                     pos_multi_sig_public_keys: vec![],
                     pos_multi_sig_quorum: 0,
@@ -1125,6 +1178,7 @@ mod tests {
         assert_eq!(default_config.casper.finalization_rate, 111111);
         assert_eq!(default_config.casper.max_number_of_parents, 111111);
         assert_eq!(default_config.casper.max_parent_depth, 111111);
+        assert_eq!(default_config.casper.deploy_lifespan, 111111);
         assert_eq!(
             default_config.casper.fork_choice_stale_threshold,
             Duration::from_secs(111111)
@@ -1258,6 +1312,18 @@ mod tests {
         assert_eq!(
             default_config.casper.genesis_block_data.quarantine_length,
             111111
+        );
+        assert_eq!(
+            default_config.casper.genesis_block_data.leaky_bucket(),
+            casper::rust::genesis::contracts::proof_of_stake::LeakyBucketGenesis {
+                reward_rate_ppm: 50_000,
+                lambda_base_ppm: 5_000,
+                theta_eject_ppm: 800_000,
+                eject_observation_blocks: 10,
+                breadth_exponent: 3,
+                recency_reference_ppm: 900_000,
+                vote_list_bound: 7,
+            }
         );
         assert_eq!(
             default_config
