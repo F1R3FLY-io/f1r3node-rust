@@ -9,47 +9,75 @@
 //! within it if one is written, exist.
 //!
 //! The stage runs only inside [`within`], which the interpreter enters at
-//! its compile step when the runtime has a [`TheoryLookup`]. Outside it the
-//! normalizer's two "not yet checked" refusals stand as before.
+//! its compile step with the theories installed in its space
+//! ([`InstalledTheories`]). Outside it the normalizer's two "not yet
+//! checked" refusals stand as before.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use models::rhoapi::Par;
 use rholang_parser::ast::{ForeignTerm, TheoryRef};
 use rholang_parser::SourceSpan;
 
+use crate::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::f1r3lang_ddl::{
     category, parse_term_template, reflect_receive_pattern, reflect_stored_value,
     template_ground_term, FltHole, FltPatternReflection, GroundTerm, InstalledTheory,
-    ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
+    ParserImageCache, ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
 };
 
 /// Where installed theories are found. The name is the one a program writes:
 /// the selector of a term, the first segment of a channel's theory path.
-pub trait TheoryLookup: Send + Sync {
-    fn theory(&self, name: &str) -> Option<Arc<InstalledTheory>>;
+/// `Ok(None)`: no theory has that name. `Err`: one has, and it cannot be
+/// read.
+pub trait TheoryLookup {
+    fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String>;
+}
+
+/// The theories installed in a space (Session B's T-3c install): a name is
+/// read from the space's store by `lookup_theory`, and the parser for its
+/// stored value comes from the parser image cache.
+///
+/// The cache is one per process and keyed by the stored value's hash, so it
+/// holds the same parser for the same value whichever runtime asks, in play
+/// and in replay.
+pub struct InstalledTheories(pub HotStoreCells);
+
+fn parser_images() -> &'static ParserImageCache {
+    static IMAGES: OnceLock<ParserImageCache> = OnceLock::new();
+    IMAGES.get_or_init(ParserImageCache::new)
+}
+
+impl TheoryLookup for InstalledTheories {
+    fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
+        parser_images().image_by_name(&self.0, name)
+    }
 }
 
 /// Charges for parsing one term body. Fails when the deploy cannot pay.
-pub type ChargeForBody = Arc<dyn Fn(&str) -> Result<(), InterpreterError> + Send + Sync>;
+pub type ChargeForBody = Arc<dyn Fn(&str) -> Result<(), InterpreterError>>;
 
 #[derive(Clone)]
 pub struct TheoryContext {
     pub lookup: Arc<dyn TheoryLookup>,
     pub charge: ChargeForBody,
-    /// The bound on converting one parsed term to its stored form.
-    pub allowance: ReflectionAllowance,
+    /// The bound on converting one parsed term to its stored form, for each
+    /// byte of the term's body.
+    pub allowance_per_byte: ReflectionAllowance,
 }
 
 /// The most work, and the most bytes, converting one parsed term to its
-/// stored form may take. A bound that makes the conversion stop, not a
-/// charge: the charge is on the body's bytes, taken before parsing.
-pub const CONVERSION_ALLOWANCE: ReflectionAllowance = ReflectionAllowance {
-    work: 1 << 20,
-    bytes: 1 << 24,
+/// stored form may take, for each byte of its body. A bound that makes the
+/// conversion stop, not a charge: the charge is on the body's bytes, taken
+/// before parsing. Session B measured 31 to 34 work and about 162 bytes for
+/// each constructor. The multipliers are applied to the body's bytes plus
+/// one.
+pub const CONVERSION_ALLOWANCE_PER_BYTE: ReflectionAllowance = ReflectionAllowance {
+    work: 34,
+    bytes: 162,
 };
 
 thread_local! {
@@ -93,14 +121,25 @@ fn installed(
     ty: &str,
     span: SourceSpan,
 ) -> Result<Arc<InstalledTheory>, InterpreterError> {
-    current().lookup.theory(theory).ok_or_else(|| {
-        error(
-            theory,
-            ty,
-            format!("no theory named {theory} is installed"),
-            span,
-        )
-    })
+    current()
+        .lookup
+        .theory(theory)
+        .map_err(|why| {
+            error(
+                theory,
+                ty,
+                format!("the installed theory {theory} cannot be read: {why}"),
+                span,
+            )
+        })?
+        .ok_or_else(|| {
+            error(
+                theory,
+                ty,
+                format!("no theory named {theory} is installed"),
+                span,
+            )
+        })
 }
 
 /// `new s : path`: the theory exists and, if the path names a type, so does
@@ -200,7 +239,14 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         .enumerate()
         .map(|(id, hole)| (id as u32, hole.clone()))
         .collect();
-    let allowance = current().allowance;
+    // One byte more than the body: the smallest term, one constructor in one
+    // byte, measures 39 work, over the 34 a single byte would allow.
+    let per_byte = current().allowance_per_byte;
+    let counted = term.body.len() + 1;
+    let allowance = ReflectionAllowance {
+        work: per_byte.work.saturating_mul(counted as _),
+        bytes: per_byte.bytes.saturating_mul(counted as _),
+    };
     let (ground, _used) = template_ground_term(&theory, &parse, &hole_names, allowance)
         .map_err(|why| {
             error(

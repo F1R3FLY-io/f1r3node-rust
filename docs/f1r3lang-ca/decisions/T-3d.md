@@ -101,3 +101,57 @@ checked" refusals stand exactly as before.
 
 18. Meredith's ruling of 2026-12-12 applies: agents commit under her
     identity with the `[agent]` prefix on `f1r3lang-ca/*` branches.
+
+## Second round (manager's message of 2026-12-15, 14:25)
+
+19. **Rebased** onto integration `d93c11b4`, which has Session B's install
+    (T-3c).
+20. **Lookup over the install.** `InstalledTheories(HotStoreCells)`
+    implements `TheoryLookup` with `ParserImageCache::image_by_name`, which
+    calls `lookup_theory(store, name)`. The interpreter builds it at the
+    compile step from the reducer's own space, so a deploy sees the theories
+    installed in its space as it stands before the deploy runs: a theory
+    installed by an earlier deploy is visible, one installed by the same
+    deploy is not. The trait's result is now
+    `Result<Option<Arc<InstalledTheory>>, String>`: a stored theory that
+    cannot be read is a deploy error, not "unknown".
+21. **The test-only lookup is out of the production path.** The runtime's
+    settable lookup (`set_theory_lookup`), its field, and the interpreter's
+    `with_theories` are removed; `rho_runtime.rs` is as on integration. With
+    the feature on the check is always active in the interpreter, so with no
+    theory installed a program with terms gets "no theory named T is
+    installed" where it used to get "not yet checked". The compiler called
+    on its own (no interpreter) still gives the two refusals. The tests
+    install SystemF by a deploy to `rho:f1r3lang:theory:install`. One test
+    of the allowance calls the compiler directly with a lookup of its own,
+    defined in the test file.
+22. **One image cache per process**, keyed by the stored value's hash (it is
+    Session B's `ParserImageCache`, held in a `OnceLock`). Nothing owned one
+    in the runtime. Because the key is the content hash, play and replay,
+    and every runtime in the process, get the same parser for the same
+    value. It is never emptied; a node that sees many theories keeps every
+    parser. To be bounded later if that matters.
+23. **Conversion allowance, as ruled and one byte more.** Ruled: 34 work
+    and 162 bytes for each byte of the body. Built: the same multipliers on
+    the body's bytes **plus one**. Measured on the test theory: `x` (one
+    byte, one constructor) uses 39 work and 138 bytes, over the 34 a single
+    byte allows, so the ruled formula refuses the smallest term; `x y`
+    (three bytes, three constructors) uses 100 work and 458 bytes, inside
+    102 and 486. There is a fixed part of about 8 work for each term that a
+    purely proportional bound does not cover. **Needs confirming.** A
+    theory in which a constructor can take no bytes at all (a rule with no
+    literal, such as `Up . a:Atom |- a : Term`) can put more than one
+    constructor in a byte and may be refused by any per-byte bound; not
+    measured.
+24. **Play against replay, by test.**
+    `deploys_with_terms_play_and_replay_to_the_same_cost_and_state_root`:
+    eight deploys (the install, three programs with terms, plain Rholang, a
+    theory error after a charge, a sort error, out of phlo on a body) are
+    each played and then replayed the way casper replays (the deploy's own
+    log, `replay_charged`). Cost and errors are equal deploy by deploy,
+    every recorded event is consumed, and the state roots are equal at the
+    end. A first version of the test replayed the whole block's log in one
+    rig; under that rig cost differs between play and replay for plain
+    Rholang as well (612 against 602), which is how that rig behaves and
+    not something the theory check does, so the test uses the per-deploy
+    rig the existing cost tests use.

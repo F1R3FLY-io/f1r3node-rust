@@ -83,10 +83,6 @@ pub trait Interpreter {
 pub struct InterpreterImpl {
     c: _cost,
     merge_chs: Arc<RwLock<HashMap<Par, MergeType>>>,
-    /// Where the theory check finds installed theories. `None`: the check
-    /// does not run and typed channels and terms are refused as before.
-    #[cfg(feature = "f1r3lang-ddl")]
-    theories: Option<Arc<dyn super::compiler::theory_check::TheoryLookup>>,
 }
 
 impl Interpreter for InterpreterImpl {
@@ -178,19 +174,26 @@ impl Interpreter for InterpreterImpl {
                     None => Compiler::source_to_adt_with_normalizer_env(term, normalizer_env),
                 };
                 // The theory check (T-3d) runs inside the compile step, the
-                // same step in play and in replay. Each term body is charged
-                // at the parsing rate before it is parsed.
+                // same step in play and in replay. Theories are the ones
+                // installed in this deploy's space as it stands before the
+                // deploy runs. Each term body is charged at the parsing rate
+                // before it is parsed.
                 #[cfg(feature = "f1r3lang-ddl")]
                 let compiled = {
-                    use super::compiler::theory_check::{self, TheoryContext};
-                    let context = self.theories.clone().map(|lookup| {
+                    use super::accounting::rev_stack::HotStoreCells;
+                    use super::compiler::theory_check::{
+                        self, InstalledTheories, TheoryContext, TheoryLookup,
+                    };
+                    let context = reducer.space.hot_store().map(|store| {
                         let cost = self.c.clone();
+                        let lookup: Arc<dyn TheoryLookup> =
+                            Arc::new(InstalledTheories(HotStoreCells(store)));
                         TheoryContext {
                             lookup,
                             charge: Arc::new(move |body: &str| {
                                 cost.charge(super::accounting::costs::parsing_cost(body))
                             }),
-                            allowance: theory_check::CONVERSION_ALLOWANCE,
+                            allowance_per_byte: theory_check::CONVERSION_ALLOWANCE_PER_BYTE,
                         }
                     });
                     theory_check::within(context, compile)
@@ -286,21 +289,7 @@ impl Interpreter for InterpreterImpl {
 
 impl InterpreterImpl {
     pub fn new(cost: _cost, merge_chs: Arc<RwLock<HashMap<Par, MergeType>>>) -> InterpreterImpl {
-        InterpreterImpl {
-            c: cost,
-            merge_chs,
-            #[cfg(feature = "f1r3lang-ddl")]
-            theories: None,
-        }
-    }
-
-    #[cfg(feature = "f1r3lang-ddl")]
-    pub fn with_theories(
-        mut self,
-        theories: Option<Arc<dyn super::compiler::theory_check::TheoryLookup>>,
-    ) -> InterpreterImpl {
-        self.theories = theories;
-        self
+        InterpreterImpl { c: cost, merge_chs }
     }
 
     /// What the evaluation charged, less the refunds it held.

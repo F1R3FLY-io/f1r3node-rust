@@ -334,10 +334,6 @@ pub struct RhoRuntimeImpl {
     /// call; many runtimes can read concurrently.  Only boot-time
     /// set is a writer.
     pub fs_snapshot_writer: Arc<tokio::sync::RwLock<Option<super::io::snapshot::SnapshotWriter>>>,
-    /// Installed theories for the theory check (T-3d). `None` until set.
-    #[cfg(feature = "f1r3lang-ddl")]
-    pub(crate) theories:
-        Arc<std::sync::RwLock<Option<Arc<dyn super::compiler::theory_check::TheoryLookup>>>>,
 }
 
 impl RhoRuntimeImpl {
@@ -413,21 +409,7 @@ impl RhoRuntimeImpl {
             dir_fs_snapshot_stack: Arc::new(std::sync::Mutex::new(Vec::new())),
             wal_snapshot_stack: Arc::new(std::sync::Mutex::new(Vec::new())),
             fs_snapshot_writer: Arc::new(tokio::sync::RwLock::new(None)),
-            #[cfg(feature = "f1r3lang-ddl")]
-            theories: Arc::new(std::sync::RwLock::new(None)),
         }
-    }
-
-    /// Give the runtime the theories its deploys may use, or take them away.
-    /// Until Session B's install lands this is the only way a theory reaches
-    /// the theory check; with none set, typed channels and terms are refused
-    /// as "not yet checked".
-    #[cfg(feature = "f1r3lang-ddl")]
-    pub fn set_theory_lookup(
-        &self,
-        lookup: Option<Arc<dyn super::compiler::theory_check::TheoryLookup>>,
-    ) {
-        *self.theories.write().expect("theory lookup lock") = lookup;
     }
 
     /// Boot-time setter for the optional consensus-WAL snapshot
@@ -545,8 +527,6 @@ impl RhoRuntime for RhoRuntimeImpl {
     ) -> Result<EvaluateResult, InterpreterError> {
         let start = Instant::now();
         let i = InterpreterImpl::new(self.cost.clone(), self.merge_chs.clone());
-        #[cfg(feature = "f1r3lang-ddl")]
-        let i = i.with_theories(self.theories.read().expect("theory lookup lock").clone());
         let reducer = &self.reducer;
         reducer.theory_installs.take_bound_refusals();
         let res = i
