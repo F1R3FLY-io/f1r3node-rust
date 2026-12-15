@@ -40,7 +40,7 @@ use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporter;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporter;
 use rspace_plus_plus::rspace::trace::event::{Consume, Produce};
 use shared::rust::ByteVector;
-use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
+use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError, SCAN_PAGE_LIMIT_MAX};
 
 use crate::history::history_action_tests::{random_blake, zeros_blake};
 
@@ -743,10 +743,7 @@ async fn history_reader_generic_getters_return_inserted_values() {
 
 #[tokio::test]
 async fn reading_a_checkpointed_leaf_costs_one_leaf_store_lookup() {
-    let leaf_store = Arc::new(CountingStore {
-        inner: InMemoryKeyValueStore::new(),
-        lookups: AtomicUsize::new(0),
-    });
+    let leaf_store = Arc::new(CountingStore::new());
     let mut repo = create_empty_repository();
     repo.leaf_store = leaf_store.clone();
     let channel = "checkpointed-channel".to_string();
@@ -785,10 +782,7 @@ async fn reading_a_checkpointed_leaf_costs_one_leaf_store_lookup() {
 
 #[tokio::test]
 async fn exporting_a_checkpointed_state_costs_one_leaf_store_lookup_per_data_item() {
-    let leaf_store = Arc::new(CountingStore {
-        inner: InMemoryKeyValueStore::new(),
-        lookups: AtomicUsize::new(0),
-    });
+    let leaf_store = Arc::new(CountingStore::new());
     let mut stores = repository_over_in_memory_stores();
     stores.repo.leaf_store = leaf_store.clone();
     let next = stores
@@ -930,9 +924,183 @@ async fn cold_gc_sweep_keeps_every_leaf_a_checkpoint_wrote() {
     }
 }
 
+type Repository = Box<dyn HistoryRepository<String, String, String, String> + Send + Sync>;
+
+struct ColdGcStores {
+    repo: HistoryRepositoryImpl<String, String, String, String>,
+    history: Arc<CountingStore>,
+    leaves: Arc<CountingStore>,
+    refcounts: Arc<CountingStore>,
+}
+
+impl ColdGcStores {
+    fn reset(&self) {
+        self.history.reset();
+        self.leaves.reset();
+        self.refcounts.reset();
+    }
+
+    fn largest_mutation(&self) -> usize {
+        [&self.history, &self.leaves, &self.refcounts]
+            .iter()
+            .map(|store| store.largest_mutation.load(Ordering::SeqCst))
+            .max()
+            .unwrap()
+    }
+}
+
+fn cold_gc_repository() -> ColdGcStores {
+    let history = Arc::new(CountingStore::new());
+    let roots_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let history_store: Arc<dyn KeyValueStore> = history.clone();
+    let writer = Arc::new(KvCheckpointWriter {
+        history: history_store.clone(),
+        roots: roots_store.clone(),
+    });
+    let mut repo = empty_repository_over(history_store, roots_store, writer);
+    let leaves = Arc::new(CountingStore::new());
+    let refcounts = Arc::new(CountingStore::new());
+    let cold_gc = Arc::new(LmdbColdGc::new(
+        refcounts.clone(),
+        Arc::new(InMemoryKeyValueStore::new()),
+    ));
+    repo.leaf_store = leaves.clone();
+    repo.prune_guard = cold_gc.prune_guard().unwrap();
+    repo.cold_gc = cold_gc;
+    ColdGcStores {
+        repo,
+        history,
+        leaves,
+        refcounts,
+    }
+}
+
+fn run_gc_pass(repo: &Repository, retained: &[Blake2b256Hash]) {
+    let pass = repo.begin_prune_pass();
+    repo.cold_gc_advance_retention(retained, &pass).unwrap();
+    repo.prune_history_atomic_in_pass(retained, &pass).unwrap();
+    repo.cold_gc_sweep().unwrap();
+}
+
+fn age_out_checkpoint_pins(repo: &Repository, retained: &[Blake2b256Hash]) {
+    for _ in 0..3 {
+        run_gc_pass(repo, retained);
+    }
+}
+
+fn history_reads_of_a_one_leaf_checkpoint_over(leaves: i32) -> usize {
+    let stores = cold_gc_repository();
+    let base = stores
+        .repo
+        .checkpoint((0..leaves).map(|i| insert_datum(i).0).collect());
+    stores.reset();
+    base.checkpoint(vec![insert_datum(leaves).0]);
+    stores.history.lookups.load(Ordering::SeqCst)
+}
+
+#[tokio::test]
+async fn a_checkpoint_under_cold_gc_reads_its_change_not_the_whole_state() {
+    let few = history_reads_of_a_one_leaf_checkpoint_over(200);
+    let many = history_reads_of_a_one_leaf_checkpoint_over(2_000);
+    assert!(
+        many < 2 * few,
+        "a checkpoint adding one leaf read {many} history nodes over a 2000-leaf state against \
+         {few} over a 200-leaf state"
+    );
+}
+
+fn history_reads_of_a_pass_retiring(retiring: i32) -> usize {
+    let stores = cold_gc_repository();
+    let churn = "churn-channel".to_string();
+    let mut head: Repository = stores
+        .repo
+        .checkpoint((0..2_000).map(|i| insert_datum(i).0).collect());
+    let mut roots = vec![head.root()];
+    for i in 0..retiring {
+        head = head.checkpoint(vec![HotStoreAction::Insert(InsertAction::InsertData(
+            InsertData {
+                channel: churn.clone(),
+                data: vec![datum(i)],
+            },
+        ))]);
+        roots.push(head.root());
+    }
+    age_out_checkpoint_pins(&head, &roots);
+    stores.reset();
+
+    run_gc_pass(&head, &[head.root()]);
+
+    let reads = stores.history.lookups.load(Ordering::SeqCst);
+    assert_eq!(
+        stores.leaves.inner.to_map().unwrap().len(),
+        2_001,
+        "the pass must leave exactly the retained root's leaves in the cold store"
+    );
+    reads
+}
+
+#[tokio::test]
+async fn a_pass_reads_the_distinct_state_not_one_full_trie_per_retiring_root() {
+    let few = history_reads_of_a_pass_retiring(8);
+    let many = history_reads_of_a_pass_retiring(64);
+    assert!(
+        many < 2 * few,
+        "a pass retiring 64 roots over a shared 2000-leaf state read {many} history nodes \
+         against {few} for 8 roots"
+    );
+}
+
+#[tokio::test]
+async fn a_pass_mutates_the_stores_one_bounded_page_at_a_time() {
+    let stores = cold_gc_repository();
+    let retiring = stores
+        .repo
+        .checkpoint((0..3_000).map(|i| insert_datum(i).0).collect());
+    let (kept_action, kept) = insert_datum(-1);
+    let retained = stores.repo.checkpoint(vec![kept_action]);
+    age_out_checkpoint_pins(&retained, &[retiring.root(), retained.root()]);
+    stores.reset();
+
+    run_gc_pass(&retained, &[retained.root()]);
+
+    let largest = stores.largest_mutation();
+    assert!(
+        largest <= SCAN_PAGE_LIMIT_MAX,
+        "retiring a 3000-leaf root made a single store mutation of {largest} keys; checkpoints \
+         wait on each one, so it must not exceed one {SCAN_PAGE_LIMIT_MAX}-key page"
+    );
+    assert_eq!(stores.leaves.inner.to_map().unwrap().len(), 1);
+    assert_eq!(
+        retained
+            .get_history_reader(&retained.root())
+            .unwrap()
+            .base()
+            .get_data(&kept.channel),
+        kept.data
+    );
+}
+
 struct CountingStore {
     inner: InMemoryKeyValueStore,
     lookups: AtomicUsize,
+    largest_mutation: AtomicUsize,
+}
+
+impl CountingStore {
+    fn new() -> Self {
+        Self {
+            inner: InMemoryKeyValueStore::new(),
+            lookups: AtomicUsize::new(0),
+            largest_mutation: AtomicUsize::new(0),
+        }
+    }
+
+    fn reset(&self) {
+        self.lookups.store(0, Ordering::SeqCst);
+        self.largest_mutation.store(0, Ordering::SeqCst);
+    }
+
+    fn mutated(&self, keys: usize) { self.largest_mutation.fetch_max(keys, Ordering::SeqCst); }
 }
 
 impl KeyValueStore for CountingStore {
@@ -944,6 +1112,7 @@ impl KeyValueStore for CountingStore {
     }
 
     fn put(&self, kv_pairs: Vec<(ByteVector, ByteVector)>) -> Result<(), KvStoreError> {
+        self.mutated(kv_pairs.len());
         self.inner.put(kv_pairs)
     }
 
@@ -952,6 +1121,7 @@ impl KeyValueStore for CountingStore {
     }
 
     fn delete(&self, keys: Vec<ByteVector>) -> Result<usize, KvStoreError> {
+        self.mutated(keys.len());
         self.inner.delete(keys)
     }
 
@@ -960,6 +1130,7 @@ impl KeyValueStore for CountingStore {
         key: &ByteVector,
         expected: &ByteVector,
     ) -> Result<bool, KvStoreError> {
+        self.mutated(1);
         self.inner.delete_if_value(key, expected)
     }
 
