@@ -61,9 +61,11 @@ pub(crate) fn guard_deferral(
 ) -> ValidBlockProcessing {
     match status {
         Either::Left(BlockError::Undecidable(hash, context)) if effective_anchor_number == 0 => {
-            Either::Left(BlockError::BlockException(CasperError::BlockNotHeld(
-                hash, context,
-            )))
+            Either::Left(BlockError::BlockException(CasperError::Other(format!(
+                "block {} missing on a genesis-rooted node — local corruption, not sync{}",
+                PrettyPrinter::build_string_bytes(&hash),
+                context
+            ))))
         }
         Either::Left(BlockError::AwaitingState(root))
             if effective_anchor_number == 0 && !state_pruned_here =>
@@ -721,11 +723,16 @@ mod tests {
                 MissingBlockContext::new("settled-lineage body read"),
             ))
         };
-        assert!(matches!(
-            guard_deferral(undecidable(), 0, false),
-            Either::Left(BlockError::BlockException(CasperError::BlockNotHeld(_, ref context)))
-                if context.accessor() == "settled-lineage body read"
-        ));
+        let Either::Left(BlockError::BlockException(refusal)) =
+            guard_deferral(undecidable(), 0, false)
+        else {
+            panic!("a genesis-rooted node must refuse to defer");
+        };
+        let refusal = refusal.to_string();
+        assert!(
+            refusal.contains("genesis-rooted") && refusal.contains("settled-lineage body read"),
+            "the refusal must name both its reason and the walk that needed the block: {refusal}"
+        );
         assert!(matches!(
             guard_deferral(undecidable(), 5, false),
             Either::Left(BlockError::Undecidable(_, _))
