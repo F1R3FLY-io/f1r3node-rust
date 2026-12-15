@@ -1390,13 +1390,17 @@ impl DebruijnInterpreter {
 
         let guard_env = env.shift(receive.bind_count);
         let subst_guard = match receive.condition {
-            Some(c) if c != Par::default() => match guard::sealed(&c) {
-                Some(term) => {
+            Some(c) if c != Par::default() => {
+                let sealed = guard::sealed(&c);
+                if let Some(term) = sealed {
                     self.check_guard_seal(term, &guard_env).await?;
-                    Some(self.substitute.substitute_and_charge(c, 0, &guard_env)?)
                 }
-                None => Some(self.substitute.substitute_and_charge(c, 1, env)?),
-            },
+                if sealed.is_some() || self.seals_recorded() {
+                    Some(self.substitute.substitute_and_charge(c, 0, &guard_env)?)
+                } else {
+                    Some(self.substitute.substitute_and_charge(c, 1, env)?)
+                }
+            }
             _ => None,
         };
 

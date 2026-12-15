@@ -101,6 +101,6 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
 }
 
 fn guard_holds(k: &TaggedContinuation, matched: &[ListParWithRandom]) -> bool {
-    guard::decide(&guard::Expressions, k, matched, u64::MAX)
+    guard::decide(&guard::Expressions, k, matched, &guard::unlimited())
         .is_none_or(|decision| decision.verdict == guard::Verdict::Holds)
 }

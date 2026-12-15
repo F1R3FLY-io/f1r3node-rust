@@ -6,6 +6,7 @@ use models::rhoapi::{
 
 use crate::env::Env;
 use crate::error::EvalError;
+use crate::meter::{Meter, Unmetered, Work};
 
 /// Evaluates the `exprs` slot of a Par against the given environment.
 ///
@@ -14,6 +15,14 @@ use crate::error::EvalError;
 /// the returned Par. The `exprs` slot is replaced with the evaluated
 /// values.
 pub fn eval(par: &Par, env: &Env<Par>) -> Result<Par, EvalError> {
+    eval_metered(par, env, &mut Unmetered)
+}
+
+pub fn eval_metered(
+    par: &Par,
+    env: &Env<Par>,
+    meter: &mut dyn Meter,
+) -> Result<Par, EvalError> {
     let mut acc = Par {
         sends: par.sends.clone(),
         receives: par.receives.clone(),
@@ -31,7 +40,7 @@ pub fn eval(par: &Par, env: &Env<Par>) -> Result<Par, EvalError> {
     };
 
     for expr in &par.exprs {
-        let evaled = eval_expr_to_par(expr, env)?;
+        let evaled = eval_expr_to_par(expr, env, meter)?;
         acc = concatenate(acc, evaled);
     }
 
@@ -66,7 +75,11 @@ fn union_bytes(mut a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
     a
 }
 
-fn eval_expr_to_par(expr: &Expr, env: &Env<Par>) -> Result<Par, EvalError> {
+fn eval_expr_to_par(
+    expr: &Expr,
+    env: &Env<Par>,
+    meter: &mut dyn Meter,
+) -> Result<Par, EvalError> {
     let instance = expr
         .expr_instance
         .as_ref()
@@ -95,19 +108,23 @@ fn eval_expr_to_par(expr: &Expr, env: &Env<Par>) -> Result<Par, EvalError> {
         ExprInstance::EListBody(_)
         | ExprInstance::ETupleBody(_)
         | ExprInstance::ESetBody(_)
-        | ExprInstance::EMapBody(_) => Ok(par_with_expr(expr.clone())),
+        | ExprInstance::EMapBody(_) => {
+            meter_collection(instance, meter)?;
+            Ok(par_with_expr(expr.clone()))
+        }
 
         // Variable reference: look up in env, recurse on the result so
         // that any nested EVar / EOp gets resolved.
         ExprInstance::EVarBody(evar) => {
             let v = evar.v.as_ref().ok_or(EvalError::MissingExprInstance)?;
             let p = resolve_var(v, env)?;
-            eval(&p, env)
+            meter.work(Work::Variable(&p))?;
+            eval_metered(&p, env, meter)
         }
 
         ExprInstance::ENotBody(ENot { p }) => {
             let inner = require_par(p.as_ref())?;
-            let evaled = eval(inner, env)?;
+            let evaled = eval_metered(inner, env, meter)?;
             let v = single_expr_instance(&evaled)?;
             match v {
                 ExprInstance::GBool(b) => Ok(par_with_bool(!b)),
@@ -117,7 +134,7 @@ fn eval_expr_to_par(expr: &Expr, env: &Env<Par>) -> Result<Par, EvalError> {
 
         ExprInstance::ENegBody(ENeg { p }) => {
             let inner = require_par(p.as_ref())?;
-            let evaled = eval(inner, env)?;
+            let evaled = eval_metered(inner, env, meter)?;
             let v = single_expr_instance(&evaled)?;
             match v {
                 ExprInstance::GInt(i) => i
@@ -129,42 +146,42 @@ fn eval_expr_to_par(expr: &Expr, env: &Env<Par>) -> Result<Par, EvalError> {
         }
 
         ExprInstance::EAndBody(EAnd { p1, p2 }) => {
-            bool_binop("&&", p1.as_ref(), p2.as_ref(), env, |a, b| a && b)
+            bool_binop("&&", p1.as_ref(), p2.as_ref(), env, meter, Work::And, |a, b| a && b)
         }
         ExprInstance::EOrBody(EOr { p1, p2 }) => {
-            bool_binop("||", p1.as_ref(), p2.as_ref(), env, |a, b| a || b)
+            bool_binop("||", p1.as_ref(), p2.as_ref(), env, meter, Work::Or, |a, b| a || b)
         }
 
-        ExprInstance::EEqBody(EEq { p1, p2 }) => eq_binop(p1.as_ref(), p2.as_ref(), env, true),
-        ExprInstance::ENeqBody(ENeq { p1, p2 }) => eq_binop(p1.as_ref(), p2.as_ref(), env, false),
+        ExprInstance::EEqBody(EEq { p1, p2 }) => eq_binop(p1.as_ref(), p2.as_ref(), env, meter, true),
+        ExprInstance::ENeqBody(ENeq { p1, p2 }) => eq_binop(p1.as_ref(), p2.as_ref(), env, meter, false),
 
         ExprInstance::ELtBody(ELt { p1, p2 }) => {
-            cmp_binop("<", p1.as_ref(), p2.as_ref(), env, |c| c == -1)
+            cmp_binop("<", p1.as_ref(), p2.as_ref(), env, meter, |c| c == -1)
         }
         ExprInstance::ELteBody(ELte { p1, p2 }) => {
-            cmp_binop("<=", p1.as_ref(), p2.as_ref(), env, |c| c <= 0)
+            cmp_binop("<=", p1.as_ref(), p2.as_ref(), env, meter, |c| c <= 0)
         }
         ExprInstance::EGtBody(EGt { p1, p2 }) => {
-            cmp_binop(">", p1.as_ref(), p2.as_ref(), env, |c| c == 1)
+            cmp_binop(">", p1.as_ref(), p2.as_ref(), env, meter, |c| c == 1)
         }
         ExprInstance::EGteBody(EGte { p1, p2 }) => {
-            cmp_binop(">=", p1.as_ref(), p2.as_ref(), env, |c| c >= 0)
+            cmp_binop(">=", p1.as_ref(), p2.as_ref(), env, meter, |c| c >= 0)
         }
 
         ExprInstance::EPlusBody(EPlus { p1, p2 }) => {
-            int_binop_checked("+", p1.as_ref(), p2.as_ref(), env, i64::checked_add)
+            int_binop_checked("+", p1.as_ref(), p2.as_ref(), env, meter, Work::Sum, i64::checked_add)
         }
         ExprInstance::EMinusBody(EMinus { p1, p2 }) => {
-            int_binop_checked("-", p1.as_ref(), p2.as_ref(), env, i64::checked_sub)
+            int_binop_checked("-", p1.as_ref(), p2.as_ref(), env, meter, Work::Subtraction, i64::checked_sub)
         }
         ExprInstance::EMultBody(EMult { p1, p2 }) => {
-            int_binop_checked("*", p1.as_ref(), p2.as_ref(), env, i64::checked_mul)
+            int_binop_checked("*", p1.as_ref(), p2.as_ref(), env, meter, Work::Multiplication, i64::checked_mul)
         }
         ExprInstance::EDivBody(models::rhoapi::EDiv { p1, p2 }) => {
-            int_div_or_mod("/", p1.as_ref(), p2.as_ref(), env, i64::checked_div)
+            int_div_or_mod("/", p1.as_ref(), p2.as_ref(), env, meter, Work::Division, i64::checked_div)
         }
         ExprInstance::EModBody(models::rhoapi::EMod { p1, p2 }) => {
-            int_div_or_mod("%", p1.as_ref(), p2.as_ref(), env, i64::checked_rem)
+            int_div_or_mod("%", p1.as_ref(), p2.as_ref(), env, meter, Work::Modulo, i64::checked_rem)
         }
 
         // Stubs — supported in the full reducer but not here yet.
@@ -237,6 +254,31 @@ fn expr_variable_references(expr: &Expr) -> usize {
     }
 }
 
+fn meter_collection(instance: &ExprInstance, meter: &mut dyn Meter) -> Result<(), EvalError> {
+    let elements: Vec<&Par> = match instance {
+        ExprInstance::EListBody(list) => list.ps.iter().collect(),
+        ExprInstance::ETupleBody(tuple) => tuple.ps.iter().collect(),
+        ExprInstance::ESetBody(set) => set.ps.iter().collect(),
+        ExprInstance::EMapBody(map) => map
+            .kvs
+            .iter()
+            .flat_map(|kv| kv.key.iter().chain(&kv.value))
+            .collect(),
+        _ => return Ok(()),
+    };
+    meter.work(Work::Collection {
+        elements: elements.len(),
+    })?;
+    for element in elements {
+        for expr in &element.exprs {
+            if let Some(nested) = expr.expr_instance.as_ref() {
+                meter_collection(nested, meter)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn resolve_var(v: &Var, env: &Env<Par>) -> Result<Par, EvalError> {
     match v.var_instance.as_ref() {
         Some(VarInstance::BoundVar(idx)) => env
@@ -301,15 +343,20 @@ fn bool_binop<F>(
     p1: Option<&Par>,
     p2: Option<&Par>,
     env: &Env<Par>,
+    meter: &mut dyn Meter,
+    work: Work<'static>,
     f: F,
 ) -> Result<Par, EvalError>
 where
     F: Fn(bool, bool) -> bool,
 {
-    let v1 = single_expr_instance(&eval(require_par(p1)?, env)?)?;
-    let v2 = single_expr_instance(&eval(require_par(p2)?, env)?)?;
+    let v1 = single_expr_instance(&eval_metered(require_par(p1)?, env, meter)?)?;
+    let v2 = single_expr_instance(&eval_metered(require_par(p2)?, env, meter)?)?;
     match (&v1, &v2) {
-        (ExprInstance::GBool(b1), ExprInstance::GBool(b2)) => Ok(par_with_bool(f(*b1, *b2))),
+        (ExprInstance::GBool(b1), ExprInstance::GBool(b2)) => {
+            meter.work(work)?;
+            Ok(par_with_bool(f(*b1, *b2)))
+        }
         _ => Err(operator_mismatch_binary(op, &v1, &v2)),
     }
 }
@@ -318,10 +365,15 @@ fn eq_binop(
     p1: Option<&Par>,
     p2: Option<&Par>,
     env: &Env<Par>,
+    meter: &mut dyn Meter,
     expect_eq: bool,
 ) -> Result<Par, EvalError> {
-    let lhs = eval(require_par(p1)?, env)?;
-    let rhs = eval(require_par(p2)?, env)?;
+    let lhs = eval_metered(require_par(p1)?, env, meter)?;
+    let rhs = eval_metered(require_par(p2)?, env, meter)?;
+    meter.work(Work::Equality {
+        left: &lhs,
+        right: &rhs,
+    })?;
     // IEEE 754: any comparison involving NaN is false (so == is false and
     // != is true). Mirrors `par_contains_nan_double` in the full reducer.
     let eq = if par_contains_nan_double(&lhs) || par_contains_nan_double(&rhs) {
@@ -355,17 +407,30 @@ fn cmp_binop<F>(
     p1: Option<&Par>,
     p2: Option<&Par>,
     env: &Env<Par>,
+    meter: &mut dyn Meter,
     interpret: F,
 ) -> Result<Par, EvalError>
 where
     F: Fn(i64) -> bool,
 {
-    let v1 = single_expr_instance(&eval(require_par(p1)?, env)?)?;
-    let v2 = single_expr_instance(&eval(require_par(p2)?, env)?)?;
+    let v1 = single_expr_instance(&eval_metered(require_par(p1)?, env, meter)?)?;
+    let v2 = single_expr_instance(&eval_metered(require_par(p2)?, env, meter)?)?;
     let order: i64 = match (&v1, &v2) {
-        (ExprInstance::GInt(i1), ExprInstance::GInt(i2)) => i64::from(i1.cmp(i2) as i8),
-        (ExprInstance::GString(s1), ExprInstance::GString(s2)) => i64::from(s1.cmp(s2) as i8),
-        (ExprInstance::GBool(b1), ExprInstance::GBool(b2)) => i64::from(b1.cmp(b2) as i8),
+        (ExprInstance::GInt(i1), ExprInstance::GInt(i2)) => {
+            meter.work(Work::Comparison)?;
+            i64::from(i1.cmp(i2) as i8)
+        }
+        (ExprInstance::GString(s1), ExprInstance::GString(s2)) => {
+            meter.work(Work::StringComparison {
+                left: s1.len(),
+                right: s2.len(),
+            })?;
+            i64::from(s1.cmp(s2) as i8)
+        }
+        (ExprInstance::GBool(b1), ExprInstance::GBool(b2)) => {
+            meter.work(Work::Comparison)?;
+            i64::from(b1.cmp(b2) as i8)
+        }
         _ => return Err(operator_mismatch_binary(op, &v1, &v2)),
     };
     Ok(par_with_bool(interpret(order)))
@@ -376,17 +441,22 @@ fn int_binop_checked<F>(
     p1: Option<&Par>,
     p2: Option<&Par>,
     env: &Env<Par>,
+    meter: &mut dyn Meter,
+    work: Work<'static>,
     f: F,
 ) -> Result<Par, EvalError>
 where
     F: Fn(i64, i64) -> Option<i64>,
 {
-    let v1 = single_expr_instance(&eval(require_par(p1)?, env)?)?;
-    let v2 = single_expr_instance(&eval(require_par(p2)?, env)?)?;
+    let v1 = single_expr_instance(&eval_metered(require_par(p1)?, env, meter)?)?;
+    let v2 = single_expr_instance(&eval_metered(require_par(p2)?, env, meter)?)?;
     match (&v1, &v2) {
-        (ExprInstance::GInt(i1), ExprInstance::GInt(i2)) => f(*i1, *i2)
-            .map(par_with_int)
-            .ok_or(EvalError::ArithmeticOverflow { op }),
+        (ExprInstance::GInt(i1), ExprInstance::GInt(i2)) => {
+            meter.work(work)?;
+            f(*i1, *i2)
+                .map(par_with_int)
+                .ok_or(EvalError::ArithmeticOverflow { op })
+        }
         _ => Err(operator_mismatch_binary(op, &v1, &v2)),
     }
 }
@@ -396,18 +466,25 @@ fn int_div_or_mod<F>(
     p1: Option<&Par>,
     p2: Option<&Par>,
     env: &Env<Par>,
+    meter: &mut dyn Meter,
+    work: Work<'static>,
     f: F,
 ) -> Result<Par, EvalError>
 where
     F: Fn(i64, i64) -> Option<i64>,
 {
-    let v1 = single_expr_instance(&eval(require_par(p1)?, env)?)?;
-    let v2 = single_expr_instance(&eval(require_par(p2)?, env)?)?;
+    let v1 = single_expr_instance(&eval_metered(require_par(p1)?, env, meter)?)?;
+    let v2 = single_expr_instance(&eval_metered(require_par(p2)?, env, meter)?)?;
     match (&v1, &v2) {
-        (ExprInstance::GInt(_), ExprInstance::GInt(0)) => Err(EvalError::DivisionByZero),
-        (ExprInstance::GInt(i1), ExprInstance::GInt(i2)) => f(*i1, *i2)
-            .map(par_with_int)
-            .ok_or(EvalError::ArithmeticOverflow { op }),
+        (ExprInstance::GInt(i1), ExprInstance::GInt(i2)) => {
+            meter.work(work)?;
+            if *i2 == 0 {
+                return Err(EvalError::DivisionByZero);
+            }
+            f(*i1, *i2)
+                .map(par_with_int)
+                .ok_or(EvalError::ArithmeticOverflow { op })
+        }
         _ => Err(operator_mismatch_binary(op, &v1, &v2)),
     }
 }

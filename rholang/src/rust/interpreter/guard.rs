@@ -1,10 +1,13 @@
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{CostSignature, CostSignedTerm, ListParWithRandom, Par, TaggedContinuation};
 use prost::Message;
-use rho_pure_eval::Env as PureEnv;
-use rspace_plus_plus::rspace::search_charge::SearchWork;
+use rho_pure_eval::{Env as PureEnv, EvalError, Meter, Stopped, Work};
 
-use super::accounting::costs::search_cost;
+use super::accounting::costs::{
+    boolean_and_cost, boolean_or_cost, collection_eval_cost, comparison_cost, division_cost,
+    equality_check_cost, modulo_cost, multiplication_cost, string_comparison_cost,
+    subtraction_cost, sum_cost, var_eval_cost, Cost,
+};
 use super::accounting::rev_stack::region::signature_owner_among;
 use super::accounting::rev_stack::seal;
 use super::accounting::rev_stack::{RevStackError, WalletOwner};
@@ -16,10 +19,10 @@ pub enum Verdict {
     Undecided,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Decision {
     pub verdict: Verdict,
-    pub steps: u64,
+    pub cost: Cost,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,10 +38,12 @@ pub struct Guard<'a> {
 }
 
 pub trait Decide {
-    fn decide(&self, condition: &Par, candidate: &[Par], budget: u64) -> Decision;
+    fn decide(&self, condition: &Par, candidate: &[Par], budget: &Cost) -> Decision;
 }
 
 pub struct Expressions;
+
+pub fn unlimited() -> Cost { Cost::create(i64::MAX, "guard budget") }
 
 pub fn sealed(guard: &Par) -> Option<&CostSignedTerm> {
     let [term] = guard.cost_signed_terms.as_slice() else {
@@ -81,40 +86,68 @@ pub fn candidate(matched: &[ListParWithRandom]) -> Vec<Par> {
     matched.iter().flat_map(|m| m.pars.iter().cloned()).collect()
 }
 
-pub fn expression_steps(condition: &Par, candidate: &[Par]) -> u64 {
-    let references = rho_pure_eval::variable_references(condition) as u64;
-    let bound: u64 = candidate.iter().map(|par| par.encoded_len() as u64).sum();
-    let bytes = (condition.encoded_len() as u64)
-        .saturating_add(bound.saturating_mul(references.saturating_add(1)));
-    search_cost(SearchWork {
-        candidates: 1,
-        bytes,
-    })
-    .value
-    .max(0) as u64
+pub fn price(work: Work<'_>) -> Cost {
+    match work {
+        Work::Variable(value) => var_eval_cost(value),
+        Work::And => boolean_and_cost(),
+        Work::Or => boolean_or_cost(),
+        Work::Equality { left, right } => {
+            let (left, right) = (substituted(left), substituted(right));
+            let substitution = left.encoded_len() as i64 + right.encoded_len() as i64;
+            Cost::create(
+                substitution + equality_check_cost(&left, &right).value,
+                "equality check",
+            )
+        }
+        Work::Comparison => comparison_cost(),
+        Work::StringComparison { left, right } => string_comparison_cost(left, right),
+        Work::Sum => sum_cost(),
+        Work::Subtraction => subtraction_cost(),
+        Work::Multiplication => multiplication_cost(),
+        Work::Division => division_cost(),
+        Work::Modulo => modulo_cost(),
+        Work::Collection { elements } => collection_eval_cost(elements),
+    }
+}
+
+fn substituted(value: &Par) -> Par {
+    Par {
+        locally_free: Vec::new(),
+        ..value.clone()
+    }
+}
+
+struct Schedule {
+    spent: i64,
+    budget: i64,
+}
+
+impl Meter for Schedule {
+    fn work(&mut self, work: Work<'_>) -> Result<(), Stopped> {
+        let next = self.spent.saturating_add(price(work).value);
+        if next > self.budget {
+            return Err(Stopped);
+        }
+        self.spent = next;
+        Ok(())
+    }
 }
 
 impl Decide for Expressions {
-    fn decide(&self, condition: &Par, candidate: &[Par], budget: u64) -> Decision {
-        let steps = expression_steps(condition, candidate);
-        if steps > budget {
-            return Decision {
-                verdict: Verdict::Undecided,
-                steps: 0,
-            };
-        }
+    fn decide(&self, condition: &Par, candidate: &[Par], budget: &Cost) -> Decision {
+        let mut schedule = Schedule {
+            spent: 0,
+            budget: budget.value.max(0),
+        };
         let env = PureEnv::new().extended(candidate.iter().cloned());
-        let holds = rho_pure_eval::eval(condition, &env)
-            .ok()
-            .and_then(|result| as_bool(&result))
-            == Some(true);
+        let verdict = match rho_pure_eval::eval_metered(condition, &env, &mut schedule) {
+            Ok(result) if as_bool(&result) == Some(true) => Verdict::Holds,
+            Err(EvalError::Stopped) => Verdict::Undecided,
+            _ => Verdict::DoesNotHold,
+        };
         Decision {
-            verdict: if holds {
-                Verdict::Holds
-            } else {
-                Verdict::DoesNotHold
-            },
-            steps,
+            verdict,
+            cost: Cost::create(schedule.spent, "guard"),
         }
     }
 }
@@ -123,7 +156,7 @@ pub fn decide(
     procedure: &dyn Decide,
     continuation: &TaggedContinuation,
     matched: &[ListParWithRandom],
-    budget: u64,
+    budget: &Cost,
 ) -> Option<Decision> {
     let guard = of_continuation(continuation)?;
     Some(procedure.decide(guard.condition, &candidate(matched), budget))
@@ -242,7 +275,7 @@ mod tests {
     fn an_absent_or_empty_guard_is_no_guard() {
         assert_eq!(of_continuation(&waiting(None)), None);
         assert_eq!(of_continuation(&waiting(Some(Par::default()))), None);
-        assert_eq!(decide(&Expressions, &waiting(None), &datum(1), u64::MAX), None);
+        assert_eq!(decide(&Expressions, &waiting(None), &datum(1), &unlimited()), None);
     }
 
     #[test]
@@ -289,58 +322,53 @@ mod tests {
                 payer: Payer::Enclosing,
             })
         );
-        let decision = decide(&Expressions, &continuation, &datum(1), u64::MAX).unwrap();
+        let decision = decide(&Expressions, &continuation, &datum(1), &unlimited()).unwrap();
         assert_eq!(decision.verdict, Verdict::DoesNotHold);
     }
 
     #[test]
-    fn both_spellings_decide_the_same_condition_with_the_same_steps() {
+    fn both_spellings_decide_the_same_condition_at_the_same_cost() {
         let condition = equals(bound(0), int(1));
         let plain = waiting(Some(condition.clone()));
         let sealed = waiting(Some(sealed_guard(condition, named(private(7)))));
         for (value, verdict) in [(1, Verdict::Holds), (2, Verdict::DoesNotHold)] {
-            let of_plain = decide(&Expressions, &plain, &datum(value), u64::MAX).unwrap();
-            let of_sealed = decide(&Expressions, &sealed, &datum(value), u64::MAX).unwrap();
+            let of_plain = decide(&Expressions, &plain, &datum(value), &unlimited()).unwrap();
+            let of_sealed = decide(&Expressions, &sealed, &datum(value), &unlimited()).unwrap();
             assert_eq!(of_plain.verdict, verdict);
             assert_eq!(of_plain, of_sealed);
-            assert!(of_plain.steps > 0);
         }
+    }
+
+    #[test]
+    fn the_cost_is_the_sum_of_the_schedule_entries_for_the_work_done() {
+        let condition = equals(bound(0), int(1));
+        let continuation = waiting(Some(condition));
+        let decision = decide(&Expressions, &continuation, &datum(1), &unlimited()).unwrap();
+        let value = int(1);
+        let expected = var_eval_cost(&value).value
+            + 2 * value.encoded_len() as i64
+            + equality_check_cost(&value, &value).value;
+        assert_eq!(decision.cost.value, expected);
     }
 
     #[test]
     fn a_condition_that_is_not_a_boolean_does_not_hold() {
         let continuation = waiting(Some(int(3)));
-        let decision = decide(&Expressions, &continuation, &datum(1), u64::MAX).unwrap();
+        let decision = decide(&Expressions, &continuation, &datum(1), &unlimited()).unwrap();
         assert_eq!(decision.verdict, Verdict::DoesNotHold);
+        assert_eq!(decision.cost.value, 0);
     }
 
     #[test]
-    fn a_budget_below_the_steps_leaves_the_guard_undecided_and_uses_nothing() {
+    fn a_budget_below_the_cost_leaves_the_guard_undecided_within_the_budget() {
         let condition = equals(bound(0), int(1));
-        let continuation = waiting(Some(condition.clone()));
-        let steps = expression_steps(&condition, &candidate(&datum(1)));
-        assert_eq!(
-            decide(&Expressions, &continuation, &datum(1), steps - 1),
-            Some(Decision {
-                verdict: Verdict::Undecided,
-                steps: 0,
-            })
-        );
-        assert_eq!(
-            decide(&Expressions, &continuation, &datum(1), steps),
-            Some(Decision {
-                verdict: Verdict::Holds,
-                steps,
-            })
-        );
-    }
-
-    #[test]
-    fn steps_do_not_depend_on_the_verdict() {
-        let condition = equals(bound(0), int(1));
-        assert_eq!(
-            expression_steps(&condition, &candidate(&datum(1))),
-            expression_steps(&condition, &candidate(&datum(2)))
-        );
+        let continuation = waiting(Some(condition));
+        let full = decide(&Expressions, &continuation, &datum(1), &unlimited()).unwrap();
+        let short = Cost::create(full.cost.value - 1, "short");
+        let stopped = decide(&Expressions, &continuation, &datum(1), &short).unwrap();
+        assert_eq!(stopped.verdict, Verdict::Undecided);
+        assert!(stopped.cost.value <= short.value);
+        let exact = decide(&Expressions, &continuation, &datum(1), &full.cost).unwrap();
+        assert_eq!(exact, full);
     }
 }

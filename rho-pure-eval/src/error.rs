@@ -41,6 +41,12 @@ pub enum EvalError {
     /// for the operands of `==`) but reduced to something more complex.
     /// Boxed so that the rest of the EvalError variants stay small.
     NotASingleValue { actual: Box<Par> },
+
+    Stopped,
+}
+
+impl From<crate::meter::Stopped> for EvalError {
+    fn from(_: crate::meter::Stopped) -> Self { EvalError::Stopped }
 }
 
 impl std::fmt::Display for EvalError {
@@ -67,6 +73,7 @@ impl std::fmt::Display for EvalError {
             EvalError::NotASingleValue { .. } => {
                 write!(f, "expected a single ground value")
             }
+            EvalError::Stopped => write!(f, "the meter stopped the evaluation"),
         }
     }
 }
