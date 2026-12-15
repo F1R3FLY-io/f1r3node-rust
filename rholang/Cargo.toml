@@ -27,7 +27,10 @@ path = "src/bin/scaling_report.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "81094a169a84f0a4c354d02b519dba5e6f4e6b4a", optional = true }
+mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "529a472d5581bf08a62b179dba63009068e325fc", optional = true }
+mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "529a472d5581bf08a62b179dba63009068e325fc", optional = true }
+mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "529a472d5581bf08a62b179dba63009068e325fc", optional = true }
+mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "529a472d5581bf08a62b179dba63009068e325fc", optional = true }
 crypto = { path = "../crypto" }
 models = { path = "../models" }
 rho-pure-eval = { path = "../rho-pure-eval" }
@@ -92,14 +95,21 @@ async-trait = { workspace = true }
 # code they verify.  See `fileio-test-fixtures/src/lib.rs` for the
 # T-06 rationale.
 fileio-test-fixtures = { path = "fileio-test-fixtures" }
+blake3 = "1"
 pretty_assertions = "1.3.0"
 proptest = { workspace = true }
 rand = { workspace = true }
 
 [features]
-# f1r3lang DDL parser and elaborator (Module/Theory declarations), from mettail-rust.
-# Off by default. No charging, storage or system process is attached yet.
-f1r3lang-ddl = ["dep:mettail-elab"]
+# f1r3lang DDL parser and elaborator (Module/Theory declarations), the installed-language
+# table, the runtime parser backend and the reflection of a parsed term to a Par, all from
+# mettail-rust. Off by default. No charging, storage or system process is attached yet.
+f1r3lang-ddl = [
+	"dep:mettail-elab",
+	"dep:mettail-grammar-core",
+	"dep:mettail-prattail",
+	"dep:mettail-rholang-codegen",
+]
 scaling-probes = ["shared/scaling-probes"]
 chromadb = [
 	"dep:chroma",
