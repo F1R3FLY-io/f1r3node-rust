@@ -59,7 +59,7 @@ use super::errors::InterpreterError;
 use super::f1r3lang_theory_store::{
     lookup_theory, theory_claim_channel, theory_claim_continuation, theory_claim_pattern,
     theory_claim_token, theory_name_channel, theory_name_datum, theory_value_channel,
-    theory_value_datum, valid_theory_name, StoredTheory, TheoryStoreError,
+    theory_value_datum, valid_theory_name, StoredTheory, TheoryInstallState, TheoryStoreError,
 };
 use super::rho_runtime::RhoISpace;
 use super::rho_type::{RhoBoolean, RhoByteArray, RhoString, RhoTuple2};
@@ -151,7 +151,6 @@ pub const REFUSED_NAME_BOUND: &str = "name-bound";
 pub const REFUSED_NAME_MISMATCH: &str = "name-mismatch";
 pub const REFUSED_ELABORATION: &str = "elaboration-failed";
 
-static THEORY_INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn theory_tag_label(hash: &[u8; 32]) -> String {
     let mut label = String::with_capacity(LANGUAGE_TAG_LABEL_PREFIX.len() + 64);
@@ -189,9 +188,46 @@ fn admit_source<'a>(name: &str, source: &'a [u8]) -> Result<&'a str, String> {
     std::str::from_utf8(source).map_err(|_| REFUSED_SOURCE_NOT_UTF8.to_string())
 }
 
+pub const UNSUPPORTED_TOKEN_REGEX: &str =
+    "token declarations by regular expression are not supported";
+pub const UNSUPPORTED_INTRINSIC_PREMISE: &str =
+    "rewrites with an intrinsic premise are not supported";
+pub const UNSUPPORTED_OPTIONS: &str = "the Options section is not supported";
+
+fn diagnostic_position(diagnostic: &str) -> Option<(usize, usize)> {
+    diagnostic
+        .split(|character: char| !(character.is_ascii_digit() || character == ':'))
+        .filter_map(|word| {
+            let (line, column) = word.trim_matches(':').split_once(':')?;
+            Some((line.parse::<usize>().ok()?, column.parse::<usize>().ok()?))
+        })
+        .find(|(line, _)| *line > 0)
+}
+
+fn unsupported_construct(source: &str, diagnostic: &str) -> Option<(&'static str, usize, usize)> {
+    let (line, column) = diagnostic_position(diagnostic)?;
+    let text = source.lines().nth(line - 1)?.trim_start();
+    let construct = if diagnostic.contains("found identifier `Options`") {
+        UNSUPPORTED_OPTIONS
+    } else if text.starts_with("token ") && text.contains('[') {
+        UNSUPPORTED_TOKEN_REGEX
+    } else if text.split_whitespace().any(|word| word == "intrinsic") {
+        UNSUPPORTED_INTRINSIC_PREMISE
+    } else {
+        return None;
+    };
+    Some((construct, line, column))
+}
+
 fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, String> {
-    let language = elaborate_theory(source)
-        .map_err(|diagnostic| format!("{REFUSED_ELABORATION}: {diagnostic}"))?;
+    let language = elaborate_theory(source).map_err(|diagnostic| {
+        match unsupported_construct(source, &diagnostic) {
+            Some((construct, line, column)) => {
+                format!("{REFUSED_ELABORATION}: {construct} ({line}:{column}); {diagnostic}")
+            }
+            None => format!("{REFUSED_ELABORATION}: {diagnostic}"),
+        }
+    })?;
     if language.grammar_core.name != name {
         return Err(REFUSED_NAME_MISMATCH.to_string());
     }
@@ -277,11 +313,13 @@ fn store_error(error: TheoryStoreError) -> InterpreterError {
 pub async fn perform_theory_install(
     space: &RhoISpace,
     cost: &_cost,
+    state: &TheoryInstallState,
     name: &str,
     source: &[u8],
     recorded: Option<&[Par]>,
 ) -> Result<Vec<Par>, InterpreterError> {
     let recorded = recorded
+        .filter(|recorded| !recorded.is_empty())
         .map(|recorded| recorded_install(recorded).map_err(replay_mismatch))
         .transpose()?;
     let settle = |own: Result<StoredTheory, String>| match &recorded {
@@ -297,8 +335,9 @@ pub async fn perform_theory_install(
         Ok(source) => source,
         Err(reason) => return settle(Err(reason)).map(finish),
     };
-    let _guard = THEORY_INSTALL_LOCK.lock().await;
+    let _guard = state.lock.lock().await;
     if matches!(&recorded, Some(Recorded::Refused(reason)) if reason == REFUSED_NAME_BOUND) {
+        state.note_bound_refusal(name);
         return Ok(install_refused(REFUSED_NAME_BOUND.to_string()));
     }
     let hot_store = space.hot_store().ok_or_else(|| {

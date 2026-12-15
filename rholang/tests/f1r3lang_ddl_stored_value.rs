@@ -334,3 +334,122 @@ fn the_smallest_reflection_allowance_grows_linearly_with_term_size() {
         assert!(work_b >= work_a && bytes_b >= bytes_a, "{size_a} to {size_b}");
     }
 }
+
+const BINDERS: &str = r#"
+Theory Binders() {
+  Types { Proc; }
+  Exports { Proc; }
+  Terms {
+    Zero . |- "0" : Proc;
+    Mark . p:Proc |- "mark" "(" p ")" : Proc;
+    Lam . ^x.p:[Proc -> Proc] |- "lam" x "." p : Proc;
+  }
+}
+"#;
+
+const NESTED: &str = r#"
+Theory Nested() {
+  Types { Tree; }
+  Exports { Tree; }
+  Terms {
+    Leaf . |- "z" : Tree;
+    Succ . t:Tree |- "s" "(" t ")" : Tree;
+    Node . a:Tree, b:Tree, c:Tree |- "[" a "," b "," c "]" : Tree;
+  }
+}
+"#;
+
+fn smallest_allowance(
+    theory: &InstalledTheory,
+    category_name: &str,
+    source: &str,
+) -> Result<(u64, usize, ReflectionUse), String> {
+    let wanted = category(theory, category_name).expect("the category exists");
+    let parse = parse_term_template(theory, wanted, &[text(source)], &[])?;
+    let convert = |allowance: ReflectionAllowance| {
+        template_ground_term(theory, &parse, &BTreeMap::new(), allowance)
+    };
+    let (_, used) = convert(GENEROUS)?;
+    let work = smallest_passing(GENEROUS.work as u128, |work| {
+        convert(ReflectionAllowance {
+            work: work as u64,
+            bytes: GENEROUS.bytes,
+        })
+        .is_ok()
+    }) as u64;
+    let bytes = smallest_passing(GENEROUS.bytes as u128, |bytes| {
+        convert(ReflectionAllowance {
+            work: GENEROUS.work,
+            bytes: bytes as usize,
+        })
+        .is_ok()
+    }) as usize;
+    assert!(convert(ReflectionAllowance { work, bytes }).is_ok());
+    assert!(work == 0 || convert(ReflectionAllowance { work: work - 1, bytes }).is_err());
+    assert!(bytes == 0 || convert(ReflectionAllowance { work, bytes: bytes - 1 }).is_err());
+    Ok((work, bytes, used))
+}
+
+fn print_rows(title: &str, theory: &InstalledTheory, category_name: &str, terms: Vec<(usize, String)>) {
+    println!("{title}");
+    println!("constructors | source bytes | smallest work | smallest bytes");
+    for (constructors, source) in terms {
+        match smallest_allowance(theory, category_name, &source) {
+            Ok((work, bytes, _)) => {
+                println!("{constructors:>12} | {:>12} | {work:>13} | {bytes:>14}", source.len())
+            }
+            Err(error) => println!("{constructors:>12} | {:>12} | refused: {error}", source.len()),
+        }
+    }
+}
+
+#[test]
+fn the_smallest_allowance_on_a_theory_with_binders_and_on_nested_terms() {
+    let sizes = [1_usize, 3, 5, 9, 17, 33, 65, 129];
+    let binders = install_theory(&elaborate_theory(BINDERS).expect("Binders elaborates"))
+        .expect("Binders installs");
+    let marks = |n: usize| format!("{}0{}", "mark(".repeat(n - 1), ")".repeat(n - 1));
+    print_rows("Binders, no binder used: mark(mark(..0..))", &binders, "Proc",
+        sizes.iter().map(|&n| (n, marks(n))).collect());
+    let lams = |n: usize| {
+        let mut source = String::new();
+        for index in 0..n - 1 {
+            source.push_str(&format!("lam x{index} . "));
+        }
+        source.push('0');
+        source
+    };
+    print_rows("Binders, closed body: lam x0 . lam x1 . .. 0", &binders, "Proc",
+        sizes.iter().map(|&n| (n, lams(n))).collect());
+    let lams_using = |n: usize| {
+        let mut source = String::new();
+        for index in 0..n / 2 {
+            source.push_str(&format!("lam x{index} . "));
+        }
+        source.push_str("x0");
+        source
+    };
+    print_rows("Binders, body is the outermost variable: lam x0 . .. x0", &binders, "Proc",
+        sizes.iter().filter(|&&n| n > 1).map(|&n| (n / 2 + 1, lams_using(n))).collect());
+
+    for source in ["lam x0 . 0", "lam x0 . x0"] {
+        let refusal = smallest_allowance(&binders, "Proc", source)
+            .expect_err("a term with a binder is not reflected to a ground term");
+        assert!(refusal.contains("native variable has no portable identity projection"), "{refusal}");
+    }
+    assert_eq!(smallest_allowance(&binders, "Proc", &marks(129)).map(|r| (r.0, r.1)), Ok((4005, 20866)));
+
+    let nested = install_theory(&elaborate_theory(NESTED).expect("Nested elaborates"))
+        .expect("Nested installs");
+    let chain = |n: usize| format!("{}z{}", "s(".repeat(n - 1), ")".repeat(n - 1));
+    print_rows("Nested, unary chain: s(s(..z..))", &nested, "Tree",
+        sizes.iter().map(|&n| (n, chain(n))).collect());
+    let spine = |n: usize| {
+        let nodes = (n - 1) / 3;
+        format!("{}z{}", "[z,z,".repeat(nodes), "]".repeat(nodes))
+    };
+    print_rows("Nested, ternary spine: [z,z,[z,z,..z..]]", &nested, "Tree",
+        [1_usize, 4, 7, 10, 19, 34, 64, 130].iter().map(|&n| (n, spine(n))).collect());
+    assert_eq!(smallest_allowance(&nested, "Tree", &chain(129)).map(|r| (r.0, r.1)), Ok((4006, 20867)));
+    assert_eq!(smallest_allowance(&nested, "Tree", &spine(130)).map(|r| (r.0, r.1)), Ok((4424, 21029)));
+}
