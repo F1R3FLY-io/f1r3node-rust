@@ -1041,6 +1041,22 @@ fn std_system_processes() -> Vec<Definition> {
             }),
             remainder: None,
         },
+        #[cfg(feature = "f1r3lang-ddl")]
+        Definition {
+            urn: super::f1r3lang_theory_store::THEORY_INSTALL_URN.to_string(),
+            fixed_channel: FixedChannels::f1r3lang_theory_install(),
+            arity: 3,
+            body_ref: BodyRefs::F1R3LANG_THEORY_INSTALL,
+            handler: Box::new(|ctx| {
+                Box::new(move |args| {
+                    let ctx = ctx.clone();
+                    Box::pin(async move {
+                        ctx.system_processes.clone().f1r3lang_theory_install(args).await
+                    })
+                })
+            }),
+            remainder: None,
+        },
         Definition {
             urn: REV_GENESIS_URN.to_string(),
             fixed_channel: FixedChannels::rev_genesis(),
