@@ -19,8 +19,25 @@ pub enum Work<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stopped;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Collections {
+    #[default]
+    PassThrough,
+    Evaluate,
+}
+
 pub trait Meter {
     fn work(&mut self, work: Work<'_>) -> Result<(), Stopped>;
+
+    fn collections(&self) -> Collections { Collections::PassThrough }
+}
+
+pub struct Evaluating;
+
+impl Meter for Evaluating {
+    fn work(&mut self, _work: Work<'_>) -> Result<(), Stopped> { Ok(()) }
+
+    fn collections(&self) -> Collections { Collections::Evaluate }
 }
 
 pub struct Unmetered;

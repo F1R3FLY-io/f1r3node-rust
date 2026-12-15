@@ -82,7 +82,10 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
         let guard = guard::recognise(whole)?;
         Some(GuardSize {
             size: whole.encoded_len(),
-            references: rho_pure_eval::variable_references(guard.condition),
+            references: rho_pure_eval::variable_references_with(
+                guard.condition,
+                guard::collections_of(k),
+            ),
         })
     }
 
@@ -101,6 +104,6 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
 }
 
 fn guard_holds(k: &TaggedContinuation, matched: &[ListParWithRandom]) -> bool {
-    guard::decide(&guard::Expressions, k, matched, &guard::unlimited())
+    guard::decide(k, matched, &guard::unlimited())
         .is_none_or(|decision| decision.verdict == guard::Verdict::Holds)
 }

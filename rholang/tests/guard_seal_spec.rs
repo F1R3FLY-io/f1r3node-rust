@@ -226,7 +226,7 @@ async fn a_guard_costs_what_the_interpreter_charges_for_the_same_expression() {
         .chain(stored_term_cases(&stored))
         .collect();
     for (expression, condition, values) in cases {
-        let decision = Expressions.decide(&condition, values, &unlimited());
+        let decision = Expressions::evaluating().decide(&condition, values, &unlimited());
         let (charged, verdict) = reducer_charge(&condition, values).await;
         assert!(verdict.is_some(), "the reducer decides `{expression}`");
         assert_eq!(decision.cost.value, charged, "cost of `{expression}`");
@@ -313,7 +313,7 @@ fn a_guard_with_a_variable_inside_a_collection_holds_when_the_values_agree() {
         ("{x: y} == {1: 2}", Verdict::Holds),
         ("Set(x, y) == Set(2, 1)", Verdict::Holds),
     ] {
-        let decision = Expressions.decide(&guard_expression(expression), &ints, &unlimited());
+        let decision = Expressions::evaluating().decide(&guard_expression(expression), &ints, &unlimited());
         assert_eq!(decision.verdict, expected, "{expression}");
     }
 }
@@ -323,7 +323,7 @@ fn a_guard_compares_a_candidate_with_a_stored_term_that_has_a_variable_among_its
     let values = vec![stored_one(), stored_mult(stored_one(), stored_one())];
     let verdicts: Vec<Verdict> = stored_term_cases(&values)
         .into_iter()
-        .map(|(_, condition, values)| Expressions.decide(&condition, values, &unlimited()).verdict)
+        .map(|(_, condition, values)| Expressions::evaluating().decide(&condition, values, &unlimited()).verdict)
         .collect();
     assert_eq!(verdicts, vec![Verdict::Holds, Verdict::DoesNotHold]);
 }
@@ -339,8 +339,48 @@ async fn a_sealed_guard_resolves_a_captured_variable_inside_a_list() {
             )
             .into_boxed_str(),
         );
-        let (errors, fired) = fires(source).await;
+        let (errors, fired) = fires_with(source, true).await;
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(fired, expected, "limit {limit}");
     }
+}
+
+const RECEIVE_GUARD_WITH_A_VARIABLE_IN_A_LIST: &str =
+    r#"@"c"!(1, 2) | for(@a, @b <- @"c" where [a, b] == [1, 2]) { @"fired"!(true) }"#;
+const CASE_GUARD_WITH_A_VARIABLE_IN_A_LIST: &str =
+    r#"match (1, 2) { (a, b) where [a, b] == [1, 2] => { @"fired"!(true) } _ => { Nil } }"#;
+
+#[tokio::test]
+async fn on_a_legacy_runtime_a_guard_with_a_variable_inside_a_collection_does_not_hold() {
+    for source in [
+        RECEIVE_GUARD_WITH_A_VARIABLE_IN_A_LIST,
+        CASE_GUARD_WITH_A_VARIABLE_IN_A_LIST,
+    ] {
+        let (errors, fired) = fires_with(source, false).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!fired, "{source}");
+    }
+}
+
+#[tokio::test]
+async fn under_the_new_protocol_a_guard_with_a_variable_inside_a_collection_holds() {
+    for source in [
+        RECEIVE_GUARD_WITH_A_VARIABLE_IN_A_LIST,
+        CASE_GUARD_WITH_A_VARIABLE_IN_A_LIST,
+    ] {
+        let (errors, fired) = fires_with(source, true).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(fired, "{source}");
+    }
+}
+
+#[test]
+fn a_legacy_guard_passes_a_collection_through_and_does_no_work_for_it() {
+    let ints = vec![new_gint_par(1, Vec::new(), false), new_gint_par(2, Vec::new(), false)];
+    let condition = guard_expression("[x, y] == [1, 2]");
+    let legacy = Expressions::legacy().decide(&condition, &ints, &unlimited());
+    let current = Expressions::evaluating().decide(&condition, &ints, &unlimited());
+    assert_eq!(legacy.verdict, Verdict::DoesNotHold);
+    assert_eq!(current.verdict, Verdict::Holds);
+    assert!(legacy.cost.value < current.cost.value);
 }

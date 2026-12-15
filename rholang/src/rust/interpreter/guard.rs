@@ -4,7 +4,7 @@ use models::rhoapi::{
     ListParWithRandom, Par, TaggedContinuation,
 };
 use prost::Message;
-use rho_pure_eval::{Env as PureEnv, EvalError, Meter, Stopped, Work};
+use rho_pure_eval::{Collections, Env as PureEnv, EvalError, Meter, Stopped, Work};
 
 use super::accounting::costs::{
     boolean_and_cost, boolean_or_cost, collection_eval_cost, comparison_cost, division_cost,
@@ -44,7 +44,34 @@ pub trait Decide {
     fn decide(&self, condition: &Par, candidate: &[Par], budget: &Cost) -> Decision;
 }
 
-pub struct Expressions;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Expressions {
+    pub collections: Collections,
+}
+
+impl Expressions {
+    pub fn evaluating() -> Self {
+        Expressions {
+            collections: Collections::Evaluate,
+        }
+    }
+
+    pub fn legacy() -> Self { Expressions::default() }
+
+    pub fn of_continuation(continuation: &TaggedContinuation) -> Self {
+        Expressions {
+            collections: collections_of(continuation),
+        }
+    }
+}
+
+pub fn collections_of(continuation: &TaggedContinuation) -> Collections {
+    if continuation.guard_collections {
+        Collections::Evaluate
+    } else {
+        Collections::PassThrough
+    }
+}
 
 pub fn unlimited() -> Cost { Cost::create(i64::MAX, "guard budget") }
 
@@ -161,6 +188,7 @@ fn substituted_expr(expr: &Expr) -> Expr {
 struct Schedule {
     spent: i64,
     budget: i64,
+    collections: Collections,
 }
 
 impl Meter for Schedule {
@@ -172,6 +200,8 @@ impl Meter for Schedule {
         self.spent = next;
         Ok(())
     }
+
+    fn collections(&self) -> Collections { self.collections }
 }
 
 impl Decide for Expressions {
@@ -179,6 +209,7 @@ impl Decide for Expressions {
         let mut schedule = Schedule {
             spent: 0,
             budget: budget.value.max(0),
+            collections: self.collections,
         };
         let env = PureEnv::new().extended(candidate.iter().cloned());
         let verdict = match rho_pure_eval::eval_metered(condition, &env, &mut schedule) {
@@ -194,6 +225,19 @@ impl Decide for Expressions {
 }
 
 pub fn decide(
+    continuation: &TaggedContinuation,
+    matched: &[ListParWithRandom],
+    budget: &Cost,
+) -> Option<Decision> {
+    decide_by(
+        &Expressions::of_continuation(continuation),
+        continuation,
+        matched,
+        budget,
+    )
+}
+
+pub fn decide_by(
     procedure: &dyn Decide,
     continuation: &TaggedContinuation,
     matched: &[ListParWithRandom],
@@ -301,6 +345,7 @@ mod tests {
             tagged_cont: None,
             guard,
             seal: None,
+            guard_collections: false,
         }
     }
 
@@ -316,7 +361,7 @@ mod tests {
     fn an_absent_or_empty_guard_is_no_guard() {
         assert_eq!(of_continuation(&waiting(None)), None);
         assert_eq!(of_continuation(&waiting(Some(Par::default()))), None);
-        assert_eq!(decide(&Expressions, &waiting(None), &datum(1), &unlimited()), None);
+        assert_eq!(decide(&waiting(None), &datum(1), &unlimited()), None);
     }
 
     #[test]
@@ -363,7 +408,7 @@ mod tests {
                 payer: Payer::Enclosing,
             })
         );
-        let decision = decide(&Expressions, &continuation, &datum(1), &unlimited()).unwrap();
+        let decision = decide(&continuation, &datum(1), &unlimited()).unwrap();
         assert_eq!(decision.verdict, Verdict::DoesNotHold);
     }
 
@@ -373,8 +418,8 @@ mod tests {
         let plain = waiting(Some(condition.clone()));
         let sealed = waiting(Some(sealed_guard(condition, named(private(7)))));
         for (value, verdict) in [(1, Verdict::Holds), (2, Verdict::DoesNotHold)] {
-            let of_plain = decide(&Expressions, &plain, &datum(value), &unlimited()).unwrap();
-            let of_sealed = decide(&Expressions, &sealed, &datum(value), &unlimited()).unwrap();
+            let of_plain = decide(&plain, &datum(value), &unlimited()).unwrap();
+            let of_sealed = decide(&sealed, &datum(value), &unlimited()).unwrap();
             assert_eq!(of_plain.verdict, verdict);
             assert_eq!(of_plain, of_sealed);
         }
@@ -384,7 +429,7 @@ mod tests {
     fn the_cost_is_the_sum_of_the_schedule_entries_for_the_work_done() {
         let condition = equals(bound(0), int(1));
         let continuation = waiting(Some(condition));
-        let decision = decide(&Expressions, &continuation, &datum(1), &unlimited()).unwrap();
+        let decision = decide(&continuation, &datum(1), &unlimited()).unwrap();
         let value = int(1);
         let expected = var_eval_cost(&value).value
             + 2 * value.encoded_len() as i64
@@ -395,7 +440,7 @@ mod tests {
     #[test]
     fn a_condition_that_is_not_a_boolean_does_not_hold() {
         let continuation = waiting(Some(int(3)));
-        let decision = decide(&Expressions, &continuation, &datum(1), &unlimited()).unwrap();
+        let decision = decide(&continuation, &datum(1), &unlimited()).unwrap();
         assert_eq!(decision.verdict, Verdict::DoesNotHold);
         assert_eq!(decision.cost.value, 0);
     }
@@ -404,12 +449,12 @@ mod tests {
     fn a_budget_below_the_cost_leaves_the_guard_undecided_within_the_budget() {
         let condition = equals(bound(0), int(1));
         let continuation = waiting(Some(condition));
-        let full = decide(&Expressions, &continuation, &datum(1), &unlimited()).unwrap();
+        let full = decide(&continuation, &datum(1), &unlimited()).unwrap();
         let short = Cost::create(full.cost.value - 1, "short");
-        let stopped = decide(&Expressions, &continuation, &datum(1), &short).unwrap();
+        let stopped = decide(&continuation, &datum(1), &short).unwrap();
         assert_eq!(stopped.verdict, Verdict::Undecided);
         assert!(stopped.cost.value <= short.value);
-        let exact = decide(&Expressions, &continuation, &datum(1), &full.cost).unwrap();
+        let exact = decide(&continuation, &datum(1), &full.cost).unwrap();
         assert_eq!(exact, full);
     }
 }

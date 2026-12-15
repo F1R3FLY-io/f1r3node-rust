@@ -27,8 +27,8 @@ mod meter;
 
 pub use env::Env;
 pub use error::EvalError;
-pub use eval::{eval, eval_metered, variable_references};
-pub use meter::{Meter, Stopped, Unmetered, Work};
+pub use eval::{eval, eval_metered, variable_references, variable_references_with};
+pub use meter::{Collections, Evaluating, Meter, Stopped, Unmetered, Work};
 
 #[cfg(test)]
 mod tests;

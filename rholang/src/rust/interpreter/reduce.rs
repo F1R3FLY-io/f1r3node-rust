@@ -908,6 +908,7 @@ impl DebruijnInterpreter {
         if let Some(firing) = membrane::firing() {
             let continuation = TaggedContinuation {
                 tagged_cont: Some(TaggedCont::ParBody(body.clone())),
+                guard_collections: guard.is_some() && self.new_protocol_version(),
                 guard: guard.clone(),
                 seal: self.continuation_seal(&body)?,
             };
@@ -958,6 +959,7 @@ impl DebruijnInterpreter {
             TaggedContinuation {
                 seal: self.continuation_seal(&body)?,
                 tagged_cont: Some(TaggedCont::ParBody(body)),
+                guard_collections: guard.is_some() && self.new_protocol_version(),
                 guard,
             },
             persistent,
@@ -1546,7 +1548,7 @@ impl DebruijnInterpreter {
             // next case. `Some(empty Par)` means no guard, as in eval_receive
             // and Matcher::check_commit.
             let guard_passes = match &case.guard {
-                Some(g) if g != &Par::default() => match rho_pure_eval::eval(g, &case_env) {
+                Some(g) if g != &Par::default() => match self.eval_case_guard(g, &case_env) {
                     Ok(result) => extract_bool(&result) == Some(true),
                     Err(_) => false,
                 },
@@ -1783,6 +1785,18 @@ impl DebruijnInterpreter {
     fn seals_recorded(&self) -> bool { self.seal_records.load(Ordering::Relaxed) }
 
     fn new_protocol_version(&self) -> bool { self.seals_recorded() }
+
+    fn eval_case_guard(
+        &self,
+        guard: &Par,
+        env: &Env<Par>,
+    ) -> Result<Par, rho_pure_eval::EvalError> {
+        if self.new_protocol_version() {
+            rho_pure_eval::eval_metered(guard, env, &mut rho_pure_eval::Evaluating)
+        } else {
+            rho_pure_eval::eval(guard, env)
+        }
+    }
 
     fn stored_seal(&self) -> Option<models::rhoapi::SealRecordProto> {
         if self.seals_recorded() {

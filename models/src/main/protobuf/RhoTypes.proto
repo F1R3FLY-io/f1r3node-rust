@@ -97,6 +97,7 @@ message TaggedContinuation {
   // bound variable. Empty Par = no guard. See plan §7.12.
   Par guard = 3;
   SealRecordProto seal = 4;
+  bool guard_collections = 5;
 }
 
 message SealOrigin {

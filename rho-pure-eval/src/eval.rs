@@ -13,7 +13,7 @@ use models::rust::sorted_par_map::SortedParMap;
 
 use crate::env::Env;
 use crate::error::EvalError;
-use crate::meter::{Meter, Unmetered, Work};
+use crate::meter::{Collections, Meter, Unmetered, Work};
 
 /// Evaluates the `exprs` slot of a Par against the given environment.
 ///
@@ -112,6 +112,15 @@ fn eval_expr_to_par(
 
         // Collections - pass through unchanged. Their elements were
         // already values when the Par was constructed.
+        ExprInstance::EListBody(_)
+        | ExprInstance::ETupleBody(_)
+        | ExprInstance::ESetBody(_)
+        | ExprInstance::EMapBody(_)
+            if meter.collections() == Collections::PassThrough =>
+        {
+            Ok(par_with_expr(expr.clone()))
+        }
+
         ExprInstance::EListBody(list) => {
             meter.work(Work::Collection {
                 elements: list.ps.len(),
@@ -292,12 +301,33 @@ fn eval_expr_to_par(
 /// its bound value and walks it, so evaluation costs about this many times
 /// the bound values' size, plus the size of `par`. Follows `eval`'s descent.
 pub fn variable_references(par: &Par) -> usize {
-    par.exprs.iter().map(expr_variable_references).sum()
+    variable_references_with(par, Collections::PassThrough)
 }
 
-fn expr_variable_references(expr: &Expr) -> usize {
+pub fn variable_references_with(par: &Par, collections: Collections) -> usize {
+    par.exprs
+        .iter()
+        .map(|expr| expr_variable_references(expr, collections))
+        .sum()
+}
+
+fn expr_variable_references(expr: &Expr, collections: Collections) -> usize {
+    let within = |p: &Par| variable_references_with(p, collections);
     // An absent operand fails evaluation before anything is resolved.
-    let operand = |p: &Option<Par>| p.as_ref().map_or(0, variable_references);
+    let operand = |p: &Option<Par>| p.as_ref().map_or(0, within);
+    if collections == Collections::PassThrough
+        && matches!(
+            expr.expr_instance,
+            Some(
+                ExprInstance::EListBody(_)
+                    | ExprInstance::ETupleBody(_)
+                    | ExprInstance::ESetBody(_)
+                    | ExprInstance::EMapBody(_)
+            )
+        )
+    {
+        return 0;
+    }
     match expr.expr_instance.as_ref() {
         Some(ExprInstance::EVarBody(_)) => 1,
         Some(ExprInstance::ENotBody(ENot { p })) | Some(ExprInstance::ENegBody(ENeg { p })) => {
@@ -318,9 +348,9 @@ fn expr_variable_references(expr: &Expr) -> usize {
             | ExprInstance::EDivBody(models::rhoapi::EDiv { p1, p2 })
             | ExprInstance::EModBody(models::rhoapi::EMod { p1, p2 }),
         ) => operand(p1) + operand(p2),
-        Some(ExprInstance::EListBody(list)) => list.ps.iter().map(variable_references).sum(),
-        Some(ExprInstance::ETupleBody(tuple)) => tuple.ps.iter().map(variable_references).sum(),
-        Some(ExprInstance::ESetBody(set)) => set.ps.iter().map(variable_references).sum(),
+        Some(ExprInstance::EListBody(list)) => list.ps.iter().map(within).sum(),
+        Some(ExprInstance::ETupleBody(tuple)) => tuple.ps.iter().map(within).sum(),
+        Some(ExprInstance::ESetBody(set)) => set.ps.iter().map(within).sum(),
         Some(ExprInstance::EMapBody(map)) => map
             .kvs
             .iter()
