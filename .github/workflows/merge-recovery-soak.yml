@@ -1910,10 +1910,6 @@ jobs:
       telemetry_reset: ${{ steps.reset_telemetry.outcome }}
       # pass, regress, or empty. soak_gate_finalize reads it.
       verdict: ${{ steps.verdict.outputs.verdict }}
-    # actions: write is needed only so a segment can dispatch the checkpoint
-    # publish workflow. Without it `gh workflow run` is rejected and — because
-    # that dispatch is deliberately fail-soft — checkpoints would silently
-    # never publish while the soak still reported success.
     permissions:
       contents: read
       actions: write
@@ -1938,6 +1934,7 @@ jobs:
     # (scripts/bench/sample-node-io.sh, issue #24) runs only when the
     # repository variable SOAK_IO_DIAGNOSTICS is 1.
     env:
+      SOAK_CHECKPOINT_FUNCTION_ID: ${{ vars.SOAK_CHECKPOINT_FUNCTION_ID }}
       SOAK_IO_DIAGNOSTICS: ${{ vars.SOAK_IO_DIAGNOSTICS == '1' && '1' || '0' }}
     steps:
       - name: Record soak job start
@@ -2455,7 +2452,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       - name: Soak segment 2
         if: always() && needs.schedule_gate.outputs.preflight_only != 'true' && (needs.schedule_gate.outputs.canary == 'true' || needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (steps.integration_preflight.outputs.result == 'passed' && steps.reset_telemetry.outcome == 'success')) && needs.schedule_gate.outputs.checkpoint_2 != ''
@@ -2482,7 +2478,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       - name: Soak segment 3
         if: always() && needs.schedule_gate.outputs.preflight_only != 'true' && (needs.schedule_gate.outputs.canary == 'true' || needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (steps.integration_preflight.outputs.result == 'passed' && steps.reset_telemetry.outcome == 'success')) && needs.schedule_gate.outputs.checkpoint_3 != ''
@@ -2509,7 +2504,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       - name: Soak segment 4
         if: always() && needs.schedule_gate.outputs.preflight_only != 'true' && (needs.schedule_gate.outputs.canary == 'true' || needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (steps.integration_preflight.outputs.result == 'passed' && steps.reset_telemetry.outcome == 'success')) && needs.schedule_gate.outputs.checkpoint_4 != ''
@@ -2536,7 +2530,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       - name: Soak segment 5
         if: always() && needs.schedule_gate.outputs.preflight_only != 'true' && (needs.schedule_gate.outputs.canary == 'true' || needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (steps.integration_preflight.outputs.result == 'passed' && steps.reset_telemetry.outcome == 'success')) && needs.schedule_gate.outputs.checkpoint_5 != ''
@@ -2563,7 +2556,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       - name: Soak final segment
         if: always() && needs.schedule_gate.outputs.preflight_only != 'true' && (needs.schedule_gate.outputs.canary == 'true' || needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (steps.integration_preflight.outputs.result == 'passed' && steps.reset_telemetry.outcome == 'success'))
@@ -2603,7 +2595,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       # Runs for dailies too. The aggregator needs no benchmark segments — it
       # emits the passive rollup with a null `active` block — and without this
@@ -3361,7 +3352,7 @@ jobs:
           render "-ca-release" ca-release
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
         with:
           path: site
 
