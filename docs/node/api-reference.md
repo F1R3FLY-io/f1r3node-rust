@@ -37,9 +37,10 @@ All HTTP endpoints return errors as structured JSON. Every non-2xx response body
 | `415` | Unsupported JSON content type | `invalid_request_body` |
 | `422` | Invalid JSON fields or execution failure | `invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`, `user_abort`, `aggregate_error` |
 | `409` | Expected state conflict (empty mempool, propose refused) | `no_new_deploys`, `validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized` |
+| `410` | The retention sweep deleted the requested block or state; consult an archive | `block_pruned`, `pruned_state` |
 | `500` | Node-side failure | `interpreter_internal_error`, `runtime_error`, `replay_failure`, `signing_error`, `kv_store_error`, `history_error`, `system_runtime_error`, `stream_error`, `lock_error`, `other_error`, `unknown_error` |
 | `502` | Upstream or peer communication failure | `comm_error`, `external_service_error` |
-| `503` | Node cannot serve the request yet, retry later | `observer_busy`, `block_not_held`, `history_incomplete`, `missing_block`, `deploy_pool_busy`, `deploy_admission_busy`, `validator_not_bonded` (a deploy; a refused propose answers `409`) |
+| `503` | Node cannot serve the request yet, retry later | `observer_busy`, `block_unavailable`, `block_not_held`, `history_incomplete`, `missing_block`, `deploy_pool_busy`, `deploy_admission_busy`, `validator_not_bonded` (a deploy; a refused propose answers `409`) |
 
 ### JSON request validation
 
@@ -707,8 +708,10 @@ Execute against a specific block's post-state.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `term` | string | yes | Rholang source code |
-| `blockHash` | string | yes | Block hash to execute against (must not be empty) |
+| `blockHash` | string | yes | Full 64-char hex block hash, or a hex prefix of at least 6 characters |
 | `usePreStateHash` | bool | no | Use pre-state instead of post-state (default: false) |
+
+The node resolves `blockHash` before it takes exploratory capacity, so a target error answers before `observer_busy`.
 
 ```bash
 curl -X POST http://localhost:40453/api/explore-deploy-by-block-hash \
@@ -719,13 +722,14 @@ curl -X POST http://localhost:40453/api/explore-deploy-by-block-hash \
 | Status | Condition |
 |--------|-----------|
 | `200` | Execution succeeded; returns channel data |
-| `400` | Malformed body, invalid Rholang, invalid block hash, or node is not read-only (`invalid_request_body`, `rholang_bad_term`, `invalid_hash`, `readonly_node_required`) |
+| `400` | Malformed body, invalid Rholang, a block hash shorter than 6 characters or with non-hex characters, or node is not read-only (`invalid_request_body`, `rholang_bad_term`, `invalid_hash`, `readonly_node_required`) |
 | `415` | Unsupported content type (`invalid_request_body`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`); consult an archive |
 | `422` | Invalid JSON field type or value, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`, `user_abort`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
 | `502` | External service failure (`external_service_error`) |
-| `503` | Exploratory capacity is occupied (`observer_busy`); carries `Retry-After` |
+| `503` | The node knows the block but does not hold its body yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`, carries `Retry-After`) |
 | `504` | Execution exceeded the configured deadline (`exploratory_timeout`) |
 
 ---
@@ -821,6 +825,8 @@ The node exports these metrics on `/metrics` of the HTTP API port.
 
 Convenience endpoints wrapping exploratory deploy or genesis config. Unless noted, **read-only nodes only**.
 
+Balance, registry, validators, validator, epoch rewards and estimate cost take an optional `block_hash`: a full 64-char hex block hash, or a hex prefix of at least 6 characters. Without it, they use the last finalized block (LFB). The node resolves the target before it takes exploratory capacity, so a target error answers before `observer_busy`. The response `blockHash` is the full hash of the block the query ran against.
+
 #### `GET /api/balance/{address}`
 
 Vault balance for a wallet address.
@@ -828,7 +834,7 @@ Vault balance for a wallet address.
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
 | `address` | path | yes | REV wallet address (Base58-encoded, starts with `1111`) |
-| `block_hash` | query | no | Block hash to query against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl http://localhost:40453/api/balance/11112BpS5mG8...
@@ -842,9 +848,11 @@ curl http://localhost:40453/api/balance/11112BpS5mG8...
 |--------|-----------|
 | `200` | Balance returned |
 | `400` | Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 #### `GET /api/registry/{uri}`
 
@@ -853,7 +861,7 @@ Registry lookup. Returns the registered data unwrapped from the registry's `(tru
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
 | `uri` | path | yes | Registry URI (e.g. `rho:id:abc...`) |
-| `block_hash` | query | no | Block hash to query against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl http://localhost:40453/api/registry/rho:id:abc...
@@ -867,9 +875,11 @@ curl http://localhost:40453/api/registry/rho:id:abc...
 |--------|-----------|
 | `200` | Data returned |
 | `400` | Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 #### `GET /api/validators`
 
@@ -877,7 +887,7 @@ Active validator set from the PoS contract (`getBonds`).
 
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
-| `block_hash` | query | no | Block hash to query against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl http://localhost:40453/api/validators
@@ -900,9 +910,11 @@ curl http://localhost:40453/api/validators
 |--------|-----------|
 | `200` | Validator set returned |
 | `400` | Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Exploratory deploy execution failed (`rholang_execution_error`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 #### `GET /api/validator/{pubkey}`
 
@@ -911,7 +923,7 @@ Status of a specific validator — whether bonded and current stake. Queries the
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
 | `pubkey` | path | yes | Validator secp256k1 public key as a 65-byte uncompressed hex string |
-| `block_hash` | query | no | Block hash to query against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl http://localhost:40453/api/validator/04837a4cff...
@@ -931,9 +943,11 @@ Unknown key:
 |--------|-----------|
 | `200` | Status returned |
 | `400` | Invalid public key or block hash (`illegal_argument`, `invalid_hash`, `readonly_node_required`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Exploratory deploy execution failed (`rholang_execution_error`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 #### `GET /api/bond-status/{pubkey}`
 
@@ -995,7 +1009,7 @@ If the node is desynced from the network, the Rholang execution may fail with an
 
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
-| `block_hash` | query | no | Block hash to query against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl http://localhost:40453/api/epoch/rewards
@@ -1020,9 +1034,11 @@ curl http://localhost:40453/api/epoch/rewards
 |--------|-----------|
 | `200` | Rewards returned |
 | `400` | Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Execution failed, e.g. arithmetic overflow due to node desync (`rholang_execution_error`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 #### `POST /api/estimate-cost`
 
@@ -1037,7 +1053,7 @@ Estimate phlogiston cost of Rholang code without committing. Runs exploratory de
 
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
-| `block_hash` | query | no | Block hash to execute against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl -X POST http://localhost:40453/api/estimate-cost \
@@ -1064,9 +1080,11 @@ curl -X POST http://localhost:40453/api/estimate-cost \
 | `200` | Cost estimated |
  | `400` | Malformed body, invalid Rholang, invalid block hash, invalid deployer key, or node is not read-only (`invalid_request_body`, `illegal_argument`, `rholang_bad_term`, `invalid_hash`, `readonly_node_required`) |
 | `415` | Unsupported content type (`invalid_request_body`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Invalid JSON field type or value, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 ---
 

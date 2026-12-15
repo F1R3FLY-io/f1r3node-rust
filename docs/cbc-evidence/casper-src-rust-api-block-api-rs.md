@@ -1,46 +1,39 @@
 # CbC Evidence: casper/src/rust/api/block_api.rs
 
-- **Status:** pending
+- **Status:** discharged
 - **Adapter:** rust-regression
-- **Commit:** 3adb6942037fa14ef624c97791770db3cea4cf43
-- **Verified:** 2026-11-27T10:24:57Z
+- **Commit:** cd1142111b585aa54f824de01e2a883a51115c71
+- **Verified:** 2026-12-14T19:49:43.693706+00:00
 
 Claim:
 
-> The reconciliation API checks the query identity and uses the adopted floor. Signature-only requests use the register.
+> Successful balance queries and other exploratory-deploy callers resolve, read, and decode the selected block body once per request. Deploy-signature verification, state-retention checks, execution limits, and validator restrictions remain in place. Block-hash syntax and block-body availability errors are classified before the exploratory capacity check.
 
 ```json
 {
   "artifact": {
     "path": "casper/src/rust/api/block_api.rs",
-    "commit": "3adb6942037fa14ef624c97791770db3cea4cf43",
-    "commit_is_base": true,
-    "working_tree": true
+    "commit": "cd1142111b585aa54f824de01e2a883a51115c71"
   },
-  "claim": "The reconciliation API checks the query identity and uses the adopted floor. Signature-only requests use the register.",
+  "claim": "Successful balance queries and other exploratory-deploy callers resolve, read, and decode the selected block body once per request. Deploy-signature verification, state-retention checks, execution limits, and validator restrictions remain in place. Block-hash syntax and block-body availability errors are classified before the exploratory capacity check.",
   "adapter": "rust-regression",
-  "status": "pending",
+  "status": "discharged",
   "evidence": {
     "kind": "rust-binding-tests",
-    "ref": "docs/cbc-evidence/deploy-reconciliation-pr-1180.md"
+    "ref": "docs/cbc-evidence/balance-query-block-reuse.md"
   },
-  "tiers": {
-    "refutation": "pending",
-    "construction": "pending",
-    "binding": "recorded"
-  },
-  "verified_at": "2026-11-27T10:24:57Z",
-  "verification_id": "5076a429-731e-425e-8c3f-b2b206567e55",
+  "verified_at": "2026-12-14T19:49:43.693706+00:00",
+  "verification_id": "3cf61de7-036a-4388-bf23-9db1bfca6854",
   "inputs": {
     "artifact": "casper/src/rust/api/block_api.rs",
-    "source_sha256": "dde734d2b780f40d57cc555384b07b3bed5bbfa65297543b99034f6cfb95583b",
+    "source_sha256": "fc15efddb3aa53e13707d1d90c69834edbbeeedf256dbee09a1c003f841a33d3",
     "claim": {
-      "path": "docs/claims/deploy-reconciliation.md",
-      "sha256": "aaade0deafda4545fce67f39e78ef49f6faea6aeeb4012de3035ebdce9b949d6"
+      "path": "docs/claims/balance-query-block-reuse.md",
+      "sha256": "4a3b5f3e4e5140de6424f212089dc9d3638cd248a3816504792761c2516fc595"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/deploy-reconciliation-pr-1180.md": "82412589ad822423bbcfea8cd3e5eb81c5712d830dd8bbb843a8118661634482"
+    "docs/cbc-evidence/balance-query-block-reuse.md": "1b3b95e1590e288e09d458854f2149a944a3ff18666a7593ec3bf478eca836d6"
   }
 }
 ```
