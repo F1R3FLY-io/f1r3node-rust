@@ -82,13 +82,18 @@ theory `T` only; `new c`, and every other channel, carries rho terms only.
     walked without scoping: every variable in it counts as bound by the
     pattern. That can hide an outer typed channel of the same name in the
     continuation. Not seen in any program in the repository.
-16. **The T-2c refusal test changed entry point.** `normalize.rs`
-    `a_foreign_term_is_refused_naming_its_selector_and_type` sends terms on
-    untyped channels, which the sort check now rejects first. Its programs
-    and assertions are unchanged; it now calls
-    `Compiler::source_to_adt_without_sort_check` (`#[cfg(test)]`,
-    `pub(crate)`), which runs the normalizer alone. No other existing test
-    changed.
+16. **The T-2c refusal test** (second round, on the manager's instruction).
+    `normalize.rs` `a_foreign_term_is_refused_naming_its_selector_and_type`
+    used to send terms on untyped channels, which the sort check now rejects
+    first. The test-only entry point that skipped the check is removed. The
+    test is rewritten around well-sorted programs that reach the
+    normalizer's refusal through `Compiler::source_to_adt`: a term as the
+    right-hand side of a `let`, in a `where` clause, as the target and the
+    pattern of a `match`, as an operand of `==` and `!=`, with the backtick,
+    fence and brace openers. Two of its old positions cannot be reached by a
+    well-sorted program: a term as a send argument or in a receive pattern
+    needs a typed channel, and such a program is refused at the declaration
+    (`TypedChannelNotYetChecked`) before the normalizer meets the term.
 17. **Elaboration.** The check reads the program as written, before the
     cost-accounting elaboration pass, and does not look at what that pass
     generates.
@@ -132,3 +137,21 @@ Each is built one way (above or below) and should be ruled.
 - i. A hole whose text is not a single identifier (`${ f x }`).
 - j. Lambdas, applications and `foreach` over terms: refused (rho positions).
 - k. A typed channel inside `bundle`, or used as a seal: refused under rule 5.
+
+## Second round (manager's rulings of 2026-12-15)
+
+- Shapes a to g, j and k stand as built, as do decisions 5, 7 and 9.
+- **Shape h, ruled: refused.** `new s : T(uri)` is a sort error, numbered 6.
+  The T-1 test in `p_new_normalizer.rs` listed
+  `new out : SystemF(uri) in { Nil }` among programs refused as
+  `TypedChannelNotYetChecked`; that one case now asserts the new refusal,
+  still naming channel `out` and theory `SystemF`. Decision 13 is withdrawn.
+- **Shape i, ruled: a hole is a single identifier.** Anything else in
+  `${...}` is a sort error, numbered 7, in a pattern and in a term in use.
+  "Identifier" is the parser's `var`: a letter followed by letters, digits,
+  `_` or `'`, or an underscore followed by at least one of those. Spaces
+  around the identifier are allowed (`${ f }`), which the ruling does not
+  mention. A lone `_` is refused: there is no wildcard hole.
+- A `select` branch now has its own test.
+- The depth bound (decision 18) stands and is to be revisited in T-3d before
+  the refusals are lifted.

@@ -322,6 +322,32 @@ fn rule_3_holds_for_every_receive_form() {
     passes("new s : SystemF, c in { for(@SystemF:Term`${a}` <- s & @x <- c) { c!(x) | s!(a) } }");
 }
 
+// a select branch is a receive like any other
+#[test]
+fn a_select_branch_is_judged_by_its_channel() {
+    passes("new s : T, c in { select { @T:X`${h}` <- s => s!(h) @x <- c => c!(x) } }");
+    passes("new s : T in { select { @T:X`${h}` <- s where h == T:X`a` => s!(h) } }");
+    // a pattern of the wrong kind on either sort of channel
+    let (number, channel, theory) =
+        rejected("new s : T, c in { select { @x <- c => Nil x <- s => Nil } }");
+    assert_eq!((number, channel.as_str(), theory.as_str()), (3, "s", "T"));
+    let (number, channel, theory) =
+        rejected("new s : T, c in { select { @T:X`${h}` <- c => Nil } }");
+    assert_eq!((number, channel.as_str(), theory.as_str()), (3, "c", "T"));
+    // the branch body is checked with the branch's bindings in scope
+    assert_eq!(
+        rule("new s : T, c in { select { @T:X`${h}` <- s => c!(h) } }"),
+        4
+    );
+    assert_eq!(rule("new s : T, c in { select { @x <- c => s!(x) } }"), 4);
+    assert_eq!(rule("new s : T, c in { select { @x <- c => c!(*s) } }"), 5);
+    // and a binding of one branch does not reach the next
+    assert_eq!(
+        rule("new s : T, c in { select { @T:X`${h}` <- s => Nil @h <- c => s!(h) } }"),
+        4
+    );
+}
+
 // ---- rule 4: theory-typed variables against rho variables ----
 
 #[test]
@@ -520,6 +546,53 @@ fn a_program_with_no_typed_channel_and_no_term_compiles_as_before() {
         r#"new c in { for(@{x /\ Int}, @[h ...t] <- c) { c!(x, h, t) } }"#,
     ] {
         assert!(Compiler::source_to_adt(source).is_ok(), "`{source}`");
+    }
+}
+
+// ---- two further refusals ----
+
+#[test]
+fn a_typed_channel_may_not_also_be_bound_to_a_uri() {
+    let (number, channel, theory) = rejected("new out : SystemF(`rho:io:stdout`) in { Nil }");
+    assert_eq!(
+        (number, channel.as_str(), theory.as_str()),
+        (6, "out", "SystemF")
+    );
+    assert_eq!(
+        rule("new c, s : SystemF.Term(`rho:registry:lookup`) in { s!(SystemF:Term`x`) }"),
+        6
+    );
+    // either alone is fine
+    passes("new out(`rho:io:stdout`), s : SystemF in { out!(1) | s!(SystemF:Term`x`) }");
+}
+
+#[test]
+fn a_hole_is_a_single_identifier() {
+    // in a pattern, where the hole binds, and in a term in use
+    for hole in [
+        "f x", "", " ", "1", "f.g", "*f", "_", "f, g", "@f", "f + 1", "\"f\"",
+    ] {
+        let pattern = format!("new s : T in {{ for(@T:X`a ${{{hole}}}` <- s) {{ Nil }} }}");
+        let (number, _, theory) = rejected(&pattern);
+        assert_eq!((number, theory.as_str()), (7, "T"), "pattern hole `{hole}`");
+
+        let in_use = format!("new s : T in {{ s!(T:X`a ${{{hole}}}`) }}");
+        let (number, _, theory) = rejected(&in_use);
+        assert_eq!((number, theory.as_str()), (7, "T"), "hole in use `{hole}`");
+    }
+    let message = compiled("new s : T in { for(@T:X`a ${f x}` <- s) { Nil } }")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("${f x}") && message.contains("1:"),
+        "{message}"
+    );
+    // identifiers of every shape the language allows, with or without
+    // spaces around them
+    for hole in ["f", "arg1", "x_y", "f'", "_x", " f ", "Fn"] {
+        passes(&format!(
+            "new s : T in {{ for(@T:X`a ${{{hole}}}` <- s) {{ s!(T:X`b ${{{hole}}}`) }} }}"
+        ));
     }
 }
 

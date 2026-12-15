@@ -454,11 +454,6 @@ mod tests {
                 "s",
                 "SystemF.Term",
             ),
-            (
-                "new out : SystemF(`rho:io:stdout`) in { Nil }",
-                "out",
-                "SystemF",
-            ),
             ("new a in { new s : SystemF in { Nil } }", "s", "SystemF"),
         ] {
             match Compiler::source_to_adt(source) {
@@ -474,6 +469,19 @@ mod tests {
                 }
                 other => panic!("`{source}` should be refused as a typed channel, got {other:?}"),
             }
+        }
+
+        // a typed channel that is also bound to a URI is still refused with
+        // the channel and theory named; since T-3a's second round the sort
+        // check refuses it first (a typed channel may not be bound to a URI)
+        match Compiler::source_to_adt("new out : SystemF(`rho:io:stdout`) in { Nil }") {
+            Err(InterpreterError::SortError {
+                rule: 6,
+                channel,
+                theory,
+                ..
+            }) => assert_eq!((channel.as_str(), theory.as_str()), ("out", "SystemF")),
+            other => panic!("a typed channel bound to a URI should be refused, got {other:?}"),
         }
 
         let refusal = Compiler::source_to_adt("new s : SystemF in { Nil }").unwrap_err();

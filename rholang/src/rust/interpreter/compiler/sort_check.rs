@@ -20,6 +20,11 @@
 //! 5. the name of a typed channel sent, or used in a pattern, or used in any
 //!    way other than sending on it and receiving from it.
 //!
+//! Two further refusals, numbered after the five:
+//!
+//! 6. a typed channel that is also bound to a URI, `new s : T(uri)`;
+//! 7. a hole `${...}` whose text is not a single identifier.
+//!
 //! A program that passes and uses typed channels or terms is still refused
 //! by the normalizer's "not yet checked" errors. The readings of the rules
 //! this file follows are in `docs/f1r3lang-ca/decisions/T-3a.md`.
@@ -193,7 +198,7 @@ impl<'a> Checker<'a> {
     fn holes_of_a_term_in_use(&self, term: &ForeignTerm<'a>) -> Checked {
         let theory = term.selector.name;
         for hole in &term.holes {
-            let name = hole.name.trim();
+            let name = hole_variable(term, hole)?;
             match self.sort_of(name) {
                 Sort::Term { theory: bound, .. } if bound == theory => {}
                 Sort::Term { theory: bound, .. } => {
@@ -390,7 +395,7 @@ impl<'a> Checker<'a> {
                         match &target {
                             Some((theory, _)) => match case.pattern.proc {
                                 Proc::ForeignTerm(pattern) if pattern.selector.name == theory => {
-                                    bind_holes(pattern, &mut bound)
+                                    bind_holes(pattern, &mut bound)?
                                 }
                                 Proc::ForeignTerm(pattern) => {
                                     return Err(violation(
@@ -460,6 +465,18 @@ impl<'a> Checker<'a> {
                 let mark = self.scope.len();
                 let outcome = (|| {
                     for decl in decls {
+                        if let (Some(theory), Some(_)) = (&decl.theory, &decl.uri) {
+                            return Err(violation(
+                                6,
+                                decl.id.name,
+                                theory.path,
+                                format!(
+                                    "typed channel `{}` is also bound to a URI; a channel declared at a theory may not be",
+                                    decl.id.name
+                                ),
+                                theory.span,
+                            ));
+                        }
                         match (&decl.theory, mode) {
                             (Some(theory), Mode::Payload(channel)) => {
                                 return Err(violation(
@@ -902,7 +919,7 @@ impl<'a> Checker<'a> {
                             if term.selector.name == theory
                                 && restriction.is_none_or(|ty| ty == term.ty.path) =>
                         {
-                            bind_holes(term, bound)
+                            bind_holes(term, bound)?
                         }
                         Proc::ForeignTerm(term) => {
                             return Err(violation(
@@ -1113,7 +1130,7 @@ impl<'a> Checker<'a> {
                 )),
                 (None, Name::Quote(quoted)) => match quoted.proc {
                     Proc::ForeignTerm(pattern) if pattern.selector.name == theory => {
-                        bind_holes(pattern, bound)
+                        bind_holes(pattern, bound)?
                     }
                     _ => {
                         return Err(violation(
@@ -1136,15 +1153,53 @@ impl<'a> Checker<'a> {
 
 /// The variables a term pattern binds: one per hole, of the term's theory
 /// and of no known type within it.
-fn bind_holes<'a>(term: &ForeignTerm<'a>, bound: &mut Vec<(&'a str, Sort)>) {
+fn bind_holes<'a>(term: &ForeignTerm<'a>, bound: &mut Vec<(&'a str, Sort)>) -> Checked {
     for hole in &term.holes {
         bound.push((
-            hole.name.trim(),
+            hole_variable(term, hole)?,
             Sort::Term {
                 theory: term.selector.name.to_string(),
                 ty: None,
             },
         ));
+    }
+    Ok(())
+}
+
+/// The variable a hole names. A hole holds one Rholang identifier and
+/// nothing else; spaces around it are allowed.
+fn hole_variable<'a>(
+    term: &ForeignTerm<'a>,
+    hole: &rholang_parser::ast::ForeignTermHole<'a>,
+) -> Result<&'a str, InterpreterError> {
+    let name = hole.name.trim();
+    let mut chars = name.chars();
+    let rest_ok = |chars: std::str::Chars<'_>| {
+        chars
+            .clone()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
+    };
+    // The parser's `var`: a letter then identifier characters, or an
+    // underscore followed by at least one.
+    let is_identifier = match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() => rest_ok(chars),
+        Some('_') => chars.clone().next().is_some() && rest_ok(chars),
+        _ => false,
+    };
+    if is_identifier {
+        Ok(name)
+    } else {
+        Err(violation(
+            7,
+            NO_CHANNEL,
+            term.selector.name,
+            format!(
+                "hole `${{{}}}` of a {} term is not a single identifier",
+                hole.name,
+                written(term)
+            ),
+            hole.span,
+        ))
     }
 }
 

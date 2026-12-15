@@ -112,7 +112,8 @@ pub enum InterpreterError {
 
     /// The sort check: a typed channel carries terms of its theory only and
     /// every other channel carries rho terms only. `rule` is the number of
-    /// the rule violated (1 to 5); `channel` is `(none)` when no channel is
+    /// the rule violated (1 to 5, then 6: a typed channel bound to a URI,
+    /// and 7: a hole that is not a single identifier); `channel` is `(none)` when no channel is
     /// involved.
     SortError {
         rule: u8,
