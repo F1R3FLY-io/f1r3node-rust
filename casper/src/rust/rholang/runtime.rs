@@ -330,6 +330,7 @@ impl RuntimeOps {
                 block_number,
                 sender: PublicKey::from_bytes(&Vec::new()),
                 seq_num: 0,
+                committee: Vec::new(),
             })
             .await;
 

@@ -241,6 +241,7 @@ async fn fresh_carry_must_not_excuse_a_dropped_record() {
         block_number: next_block_num,
         sender: validator_identity.public_key.clone(),
         seq_num: next_seq_num,
+        committee: Vec::new(),
     };
     let checkpoint = interpreter_util::compute_deploys_checkpoint(
         &mut nodes[2].block_store,

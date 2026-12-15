@@ -334,6 +334,10 @@ pub struct GenesisBlockData {
     pub leaky_bucket_recency_reference_ppm: i64,
     #[serde(rename = "leaky-bucket-vote-list-bound")]
     pub leaky_bucket_vote_list_bound: i64,
+    #[serde(rename = "leaky-bucket-max-overflow-claim-minimum-bonds")]
+    pub leaky_bucket_max_overflow_claim_minimum_bonds: i64,
+    #[serde(rename = "leaky-bucket-failed-claim-fee-ppm")]
+    pub leaky_bucket_failed_claim_fee_ppm: i64,
 
     #[serde(rename = "deploy-timestamp")]
     pub deploy_timestamp: Option<i64>,
@@ -382,6 +386,8 @@ impl GenesisBlockData {
             breadth_exponent: self.leaky_bucket_breadth_exponent,
             recency_reference_ppm: self.leaky_bucket_recency_reference_ppm,
             vote_list_bound: self.leaky_bucket_vote_list_bound,
+            max_overflow_claim_minimum_bonds: self.leaky_bucket_max_overflow_claim_minimum_bonds,
+            failed_claim_fee_ppm: self.leaky_bucket_failed_claim_fee_ppm,
         }
     }
 
@@ -659,6 +665,8 @@ mod native_token_validation_tests {
             leaky_bucket_breadth_exponent: 0,
             leaky_bucket_recency_reference_ppm: 0,
             leaky_bucket_vote_list_bound: 0,
+            leaky_bucket_max_overflow_claim_minimum_bonds: 0,
+            leaky_bucket_failed_claim_fee_ppm: 0,
             deploy_timestamp: None,
             genesis_block_number: 0,
             pos_multi_sig_public_keys: Vec::new(),

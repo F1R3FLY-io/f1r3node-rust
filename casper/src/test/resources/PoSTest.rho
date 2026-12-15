@@ -74,7 +74,7 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
               ("Slashing transfers funds appropriately", *test_slashing_vaults_and_state),
               ("Slashed validator stays inactive after an epoch change", *test_slashed_validator_stays_inactive_after_epoch_change),
               ("A bond becomes active at the second epoch change", *test_a_bond_becomes_active_at_the_second_epoch_change),
-              ("A withdrawing active validator keeps its bond for its epoch", *test_a_withdrawing_active_validator_keeps_its_bond_for_its_epoch)
+              ("A withdrawing active validator keeps its bond for its epoch, and a second withdrawal joins its quarantine", *test_a_withdrawing_active_validator_keeps_its_bond_for_its_epoch)
             ]
           ) |
 
@@ -891,18 +891,43 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
                                          @finalCommittee   <- finalCommitteeCh &
                                          @finalBonds       <- finalBondsCh &
                                          @finalWithdrawers <- finalWithdrawersCh) {
-                                      rhoSpec!("assertMany",
-                                        [
-                                          ((true, "==", keptActive.contains(userPubKey)), "the validator is active for the epoch it was picked for"),
-                                          ((100n, "==", keptBonds.get(userPubKey)), "the validator keeps its bond while active"),
-                                          ((false, "==", finalCommittee.contains(userPubKey)), "the validator is not picked again"),
-                                          ((false, "==", keptWithdrawers.contains(userPubKey)), "the validator is not a withdrawer while active"),
-                                          ((false, "==", finalActive.contains(userPubKey)), "the validator is not active after its epoch"),
-                                          ((Nil, "==", finalBonds.get(userPubKey)), "the bond leaves the bonds map after its epoch"),
-                                          (((100n, epochLength * 22 + quarantineLength), "==", finalWithdrawers.get(userPubKey)), "the quarantine starts when the validator stops validating")
-                                        ],
-                                        *ackCh
-                                      )
+                                      // Bonded again beside its quarantine and
+                                      // withdrawn again, it holds both bonds until
+                                      // the later of the two quarantines ends.
+                                      setBlockData!("blockNumber", epochLength * 22 + 1, *blockDataCh) |
+                                      for (_ <- blockDataCh) {
+                                        @PoS!("bond", userDeployerId, 100n, *bondCh) |
+                                        for (@(true, _) <- bondCh) {
+                                          setBlockData!("blockNumber", epochLength * 22 + 2, *blockDataCh) |
+                                          for (_ <- blockDataCh) {
+                                            @PoS!("withdraw", userDeployerId, *withdrawCh) |
+                                            for (@(true, _) <- withdrawCh) {
+                                              setBlockData!("blockNumber", epochLength * 23, *blockDataCh) |
+                                              for (_ <- blockDataCh) {
+                                                closeBlock!(*closeCh) |
+                                                for (@(true, _) <- closeCh) {
+                                                  @PoS!("getWithdrawers", *finalWithdrawersCh) |
+                                                  for (@joinedWithdrawers <- finalWithdrawersCh) {
+                                                    rhoSpec!("assertMany",
+                                                      [
+                                                        ((true, "==", keptActive.contains(userPubKey)), "the validator is active for the epoch it was picked for"),
+                                                        ((100n, "==", keptBonds.get(userPubKey)), "the validator keeps its bond while active"),
+                                                        ((false, "==", finalCommittee.contains(userPubKey)), "the validator is not picked again"),
+                                                        ((false, "==", keptWithdrawers.contains(userPubKey)), "the validator is not a withdrawer while active"),
+                                                        ((false, "==", finalActive.contains(userPubKey)), "the validator is not active after its epoch"),
+                                                        ((Nil, "==", finalBonds.get(userPubKey)), "the bond leaves the bonds map after its epoch"),
+                                                        (((100n, epochLength * 22 + quarantineLength), "==", finalWithdrawers.get(userPubKey)), "the quarantine starts when the validator stops validating"),
+                                                        (((200n, epochLength * 23 + quarantineLength), "==", joinedWithdrawers.get(userPubKey)), "a second withdrawal joins the first in quarantine until the later end")
+                                                      ],
+                                                      *ackCh
+                                                    )
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
                                     }
                                   }
                                 }

@@ -209,6 +209,7 @@ async fn block_carrying_again(
         block_number,
         sender: validator_identity.public_key.clone(),
         seq_num,
+        committee: Vec::new(),
     };
     let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {
         initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(

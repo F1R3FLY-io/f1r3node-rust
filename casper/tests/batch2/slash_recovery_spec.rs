@@ -875,6 +875,7 @@ async fn a_slashed_validator_stays_out_of_the_floor_committee_after_an_epoch_cha
                 seq_num,
                 block_number,
                 sender,
+                committee: Vec::new(),
             },
             None,
         )

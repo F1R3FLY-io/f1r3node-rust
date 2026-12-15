@@ -58,6 +58,7 @@ pub async fn index_block(
         seq_num,
         block_number: number,
         sender: creator.clone(),
+        committee: Vec::new(),
     };
     let (post_state, processed_deploys, processed_system_deploys) = runtime_manager
         .compute_state(pre_state, deploys, vec![], block_data, Some(HashMap::new()))

@@ -496,6 +496,14 @@ pub struct RunOptions {
     #[arg(long = "leaky-bucket-vote-list-bound")]
     pub leaky_bucket_vote_list_bound: Option<i64>,
 
+    /// The largest overflow one claim may ask for, in minimum bonds
+    #[arg(long = "leaky-bucket-max-overflow-claim-minimum-bonds")]
+    pub leaky_bucket_max_overflow_claim_minimum_bonds: Option<i64>,
+
+    /// What a failed overflow claim costs its claimant, in ppm of its bond
+    #[arg(long = "leaky-bucket-failed-claim-fee-ppm")]
+    pub leaky_bucket_failed_claim_fee_ppm: Option<i64>,
+
     /// The number of the active validators
     #[arg(long = "number-of-active-validators")]
     pub number_of_active_validators: Option<u32>,

@@ -52,6 +52,7 @@ async fn two_deploys_executed_inside_single_state_transition_should_be_dependent
             seq_num,
             block_number: block_num,
             sender: state_transition_creator.clone(),
+            committee: Vec::new(),
         };
 
         let invalid_blocks = HashMap::new();

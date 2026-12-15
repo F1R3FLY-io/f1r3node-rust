@@ -3,6 +3,7 @@
 use shared::rust::token_amount::TokenAmount;
 
 use super::validator::Validator;
+use crate::rust::chain_parameters::WindowBasis;
 
 // TODO: Eliminate validators argument if unnecessary. - OLD
 // TODO: eliminate the default for epochLength. Now it is used in order to minimise the impact of adding this parameter - OLD
@@ -35,6 +36,10 @@ pub struct LeakyBucketGenesis {
     pub breadth_exponent: i64,
     pub recency_reference_ppm: i64,
     pub vote_list_bound: i64,
+    /// The largest overflow one claim may ask for, in minimum bonds.
+    pub max_overflow_claim_minimum_bonds: i64,
+    /// What a failed overflow claim costs its claimant, in ppm of its bond.
+    pub failed_claim_fee_ppm: i64,
 }
 
 #[cfg(any(test, feature = "test-utils"))]
@@ -48,6 +53,8 @@ impl LeakyBucketGenesis {
         breadth_exponent: 2,
         recency_reference_ppm: 1_000_000,
         vote_list_bound: 32,
+        max_overflow_claim_minimum_bonds: 10,
+        failed_claim_fee_ppm: 1_000,
     };
 }
 
@@ -73,6 +80,14 @@ impl ProofOfStake {
             "voteListBound" => leaky.vote_list_bound.into(),
             other => return Err(format!("genesis writes no chain parameter {other}")),
         })
+    }
+
+    pub fn window_basis(&self) -> WindowBasis {
+        WindowBasis {
+            max_parent_depth: self.max_parent_depth,
+            deploy_lifespan: self.deploy_lifespan,
+            epoch_length: self.epoch_length,
+        }
     }
 
     pub fn fault_tolerance_threshold_to_ppm(threshold: f32) -> i64 {

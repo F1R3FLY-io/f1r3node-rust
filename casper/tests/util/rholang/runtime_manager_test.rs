@@ -69,6 +69,7 @@ async fn compute_state(
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             },
             None,
         )
@@ -96,6 +97,7 @@ async fn replay_compute_state(
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             },
             None,
             false,
@@ -729,6 +731,7 @@ async fn an_exhausted_play_budget_still_carries_exactly_one_deploy() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                     Some(std::time::Duration::ZERO),
@@ -767,6 +770,7 @@ async fn an_ample_play_budget_carries_the_whole_pool() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                     Some(std::time::Duration::from_secs(120)),
@@ -805,6 +809,7 @@ where
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             })
             .await;
     }
@@ -834,6 +839,7 @@ where
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     })
                     .await;
             }
@@ -1202,6 +1208,7 @@ async fn compute_state_then_compute_bonds_should_be_replayable_after_all() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                 )
@@ -1223,6 +1230,7 @@ async fn compute_state_then_compute_bonds_should_be_replayable_after_all() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                     false,
@@ -1260,6 +1268,7 @@ async fn compute_state_then_compute_bonds_should_be_replayable_after_all() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                 )
@@ -1281,6 +1290,7 @@ async fn compute_state_then_compute_bonds_should_be_replayable_after_all() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                     false,
@@ -1570,6 +1580,7 @@ async fn compute_state_should_be_replayed_by_replay_compute_state() {
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             let invalid_blocks = HashMap::new();
@@ -1728,6 +1739,7 @@ async fn compute_state_should_charge_deploys_separately() {
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             let invalid_blocks = HashMap::new();
@@ -1963,6 +1975,7 @@ async fn invalid_replay(source: String) -> Result<StateHash, CasperError> {
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             let invalid_blocks = HashMap::new();
@@ -2082,6 +2095,7 @@ async fn joins_should_be_replayed_correctly() {
                 block_number: 1,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 1,
+                committee: Vec::new(),
             };
 
             let invalid_blocks = HashMap::new();
@@ -2197,6 +2211,7 @@ async fn replay_on_independent_runtime_should_match_play_cost_for_duplicate_send
             block_number: 1,
             sender: genesis_context.validator_pks()[0].clone(),
             seq_num: 1,
+            committee: Vec::new(),
         };
 
         let (_play_post, play_deploys, play_sys_deploys) = rm_play
@@ -2315,6 +2330,7 @@ async fn cross_deploy_bridge_full_admin_flow() {
                 block_number: block_number as i64,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: block_number as i32,
+                committee: Vec::new(),
             },
             None,
         )
@@ -2505,6 +2521,7 @@ in {{
                     block_number: block_number as i64,
                     sender: genesis_context.validator_pks()[0].clone(),
                     seq_num: block_number as i32,
+                    committee: Vec::new(),
                 },
                 None,
             )
@@ -3622,6 +3639,7 @@ async fn parallel_replay_determinism() {
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             // Play the deploy with CloseBlockDeploy system deploy
@@ -4264,6 +4282,7 @@ async fn chain_parameters_round_trip_through_genesis() {
         breadth_exponent: 3,
         recency_reference_ppm: 900_001,
         vote_list_bound: 5,
+        ..LeakyBucketGenesis::SHIPPED
     };
 
     let genesis_context = GenesisBuilder::new()
@@ -4502,6 +4521,7 @@ async fn recompute_materializes_mergeable_entry_for_own_block() {
                 block_number: 1,
                 sender: sender.clone(),
                 seq_num,
+                committee: Vec::new(),
             },
             None,
         )
@@ -4654,6 +4674,7 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
                 block_number: LAGGING_HEIGHT as i64,
                 sender: sender.clone(),
                 seq_num,
+                committee: Vec::new(),
             },
             None,
         )
@@ -4877,6 +4898,7 @@ async fn a_handoff_recorded_twice_keeps_the_first_record() {
                 block_number: 1,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 1,
+                committee: Vec::new(),
             };
             let first = HandoffRecord {
                 epoch: 0,

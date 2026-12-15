@@ -566,6 +566,7 @@ async fn run_block_creator_phase_split_memory_profile() {
             block_number: next_block_num,
             sender: validator_identity.public_key.clone(),
             seq_num: next_seq_num,
+            committee: Vec::new(),
         };
 
         let system_deploys = if skip_system_deploy {

@@ -3525,7 +3525,7 @@ pub async fn create_with_progress(
     }
 
     // A parentless fixture shape has no floor, so no epoch to hand off; its
-    // bonds packaging fails below.
+    // bonds packaging fails below, before any deploy plays.
     let (handoff, handoff_record) = match floor_ctx.as_ref() {
         Some(floor) => {
             owed_handoff(
@@ -3567,11 +3567,22 @@ pub async fn create_with_progress(
             .iter()
             .filter_map(|sd| sd.as_slash().map(|s| &s.evidence)),
     );
+    // A block's bonds are its floor committee, which its deploys read as
+    // `rho:block:committee`, so they are fixed before any deploy plays. A
+    // snapshot with no derivable floor cannot package bonds.
+    let ctx = floor_ctx.as_ref().ok_or_else(no_floor_for_bonds)?;
+    let block_bonds: Vec<Bond> = match floor_committee {
+        Some(committee) => committee,
+        None => {
+            crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state).await?
+        }
+    };
     let block_data = BlockData {
         time_stamp: now_millis,
         block_number: next_block_num,
         sender: validator_identity.public_key.clone(),
         seq_num: next_seq_num,
+        committee: block_bonds.clone(),
     };
 
     // Compute checkpoint data
@@ -3720,29 +3731,15 @@ pub async fn create_with_progress(
         block_hash_leaves,
     } = checkpoint_data;
 
-    // The floor requirement is real here even for parentless fixture shapes:
-    // a block's bonds are the floor committee, so a snapshot with no
-    // derivable floor cannot package bonds.
-    let ctx = floor_ctx.as_ref().ok_or_else(no_floor_for_bonds)?;
-    let block_bonds = {
-        let committee: Vec<Bond> = match floor_committee {
-            Some(committee) => committee,
-            None => {
-                crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state)
-                    .await?
-            }
-        };
-        if committee.len() != new_bonds.len() {
-            tracing::info!(
-                target: "f1r3fly.casper.bonds_validation",
-                floor_number = ctx.floor.block_number,
-                committee = committee.len(),
-                post_state_bonds = new_bonds.len(),
-                "block bonds field differs from post-state bonds"
-            );
-        }
-        committee
-    };
+    if block_bonds.len() != new_bonds.len() {
+        tracing::info!(
+            target: "f1r3fly.casper.bonds_validation",
+            floor_number = ctx.floor.block_number,
+            committee = block_bonds.len(),
+            post_state_bonds = new_bonds.len(),
+            "block bonds field differs from post-state bonds"
+        );
+    }
 
     let own_latest = cited
         .iter()
@@ -4004,6 +4001,7 @@ mod tests {
                 block_number,
                 sender: PublicKey::new(sender.clone()),
                 seq_num: block_number as i32,
+                committee: Vec::new(),
             },
             parents,
             Vec::new(),

@@ -103,6 +103,7 @@ async fn execute(
         seq_num: 1,
         block_number: number,
         sender: sender.clone(),
+        committee: Vec::new(),
     };
     let (post_state, processed, _) = runtime_manager
         .compute_state(

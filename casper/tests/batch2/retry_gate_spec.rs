@@ -269,6 +269,7 @@ async fn premature_retry_is_rejected_by_every_validator() {
         block_number: next_block_num,
         sender: validator_identity.public_key.clone(),
         seq_num: next_seq_num,
+        committee: Vec::new(),
     };
     let checkpoint = interpreter_util::compute_deploys_checkpoint(
         &mut nodes[loser_owner].block_store,

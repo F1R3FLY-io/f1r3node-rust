@@ -62,6 +62,8 @@ mod tests {
                 leaky_bucket_breadth_exponent: 2,
                 leaky_bucket_recency_reference_ppm: 1_000_000,
                 leaky_bucket_vote_list_bound: 32,
+                leaky_bucket_max_overflow_claim_minimum_bonds: 10,
+                leaky_bucket_failed_claim_fee_ppm: 1_000,
                 deploy_timestamp: None,
                 genesis_block_number: 0,
                 pos_multi_sig_public_keys: vec![],

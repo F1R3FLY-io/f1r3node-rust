@@ -316,6 +316,14 @@ impl ConfigMapper<Options> for NodeConf {
                 run.leaky_bucket_vote_list_bound,
             );
             Self::try_override_value(
+                &mut genesis.leaky_bucket_max_overflow_claim_minimum_bonds,
+                run.leaky_bucket_max_overflow_claim_minimum_bonds,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_failed_claim_fee_ppm,
+                run.leaky_bucket_failed_claim_fee_ppm,
+            );
+            Self::try_override_value(
                 &mut self.casper.genesis_block_data.number_of_active_validators,
                 run.number_of_active_validators,
             );
@@ -568,6 +576,8 @@ mod tests {
         "--leaky-bucket-breadth-exponent=3",
         "--leaky-bucket-recency-reference-ppm=900000",
         "--leaky-bucket-vote-list-bound=7",
+        "--leaky-bucket-max-overflow-claim-minimum-bonds=4",
+        "--leaky-bucket-failed-claim-fee-ppm=2500",
         "--genesis-block-number=222",
         "--number-of-active-validators=111111",
         "--deploy-timestamp=111111",
@@ -788,6 +798,8 @@ mod tests {
                 leaky_bucket_breadth_exponent: Some(3),
                 leaky_bucket_recency_reference_ppm: Some(900_000),
                 leaky_bucket_vote_list_bound: Some(7),
+                leaky_bucket_max_overflow_claim_minimum_bonds: Some(4),
+                leaky_bucket_failed_claim_fee_ppm: Some(2_500),
                 number_of_active_validators: Some(111111),
                 native_token_name: Some("F1R3CAP".to_string()),
                 native_token_symbol: Some("F1R3".to_string()),
@@ -947,6 +959,8 @@ mod tests {
                     leaky_bucket_breadth_exponent: 2,
                     leaky_bucket_recency_reference_ppm: 1_000_000,
                     leaky_bucket_vote_list_bound: 32,
+                    leaky_bucket_max_overflow_claim_minimum_bonds: 10,
+                    leaky_bucket_failed_claim_fee_ppm: 1_000,
                     genesis_block_number: 0,
                     pos_multi_sig_public_keys: vec![],
                     pos_multi_sig_quorum: 0,
@@ -1323,6 +1337,8 @@ mod tests {
                 breadth_exponent: 3,
                 recency_reference_ppm: 900_000,
                 vote_list_bound: 7,
+                max_overflow_claim_minimum_bonds: 4,
+                failed_claim_fee_ppm: 2_500,
             }
         );
         assert_eq!(
