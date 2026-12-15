@@ -31,6 +31,7 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
       test_dont_reward_inactive_validators,
       test_bonding_failure,
       test_slashing_vaults_and_state,
+      test_slashed_validator_stays_inactive_after_epoch_change,
       getPosBalance, getCoopBalance,
       closeBlock
     in {
@@ -68,7 +69,8 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
               ("payment is not distributed to inactive validators", *test_dont_reward_inactive_validators),
               // TODO we should reimplement the random test in the future when it is available
               ("commited random matches its image", *test_commit_random),
-              ("Slashing transfers funds appropriately", *test_slashing_vaults_and_state)
+              ("Slashing transfers funds appropriately", *test_slashing_vaults_and_state),
+              ("Slashed validator stays inactive after an epoch change", *test_slashed_validator_stays_inactive_after_epoch_change)
             ]
           ) |
 
@@ -712,6 +714,56 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
                             ],
                             *ackCh
                           )
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          } |
+
+          contract test_slashed_validator_stays_inactive_after_epoch_change(rhoSpec, _, ackCh) = {
+            new setInvalidBlocks(`rho:test:casper:invalidBlocks:set`),
+                setBlockData(`rho:test:block:data:set`),
+                computeHash(`rho:crypto:keccak256Hash`), hashCh, invalidBlocksSetCh,
+                setupCh, slashCh, epochCh, blockDataCh, closeCh,
+                activeValidatorsCh, finalActiveValidatorsCh, finalBondsCh
+            in {
+              prepareUser!("6666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666", *setupCh) |
+              for (_, _, _, @userDeployerId <- setupCh) {
+                @PoS!("getActiveValidators", *activeValidatorsCh) |
+                @PoS!("getEpochLength", *epochCh) |
+                for (@activeValidators <- activeValidatorsCh &
+                     @epochLength      <- epochCh) {
+                  match activeValidators.toList().nth(activeValidators.size() - 1) {
+                    slashedValidator => {
+                      computeHash!(slashedValidator, *hashCh) |
+                      for (@hash <- hashCh) {
+                        setInvalidBlocks!({hash : slashedValidator}, *invalidBlocksSetCh) |
+                        for (_ <- invalidBlocksSetCh) {
+                          @PoS!("slash", userDeployerId, hash, sysAuthToken, *slashCh) |
+                          for (@(true, _) <- slashCh) {
+                            setBlockData!("blockNumber", epochLength * 3, *blockDataCh) |
+                            for (_ <- blockDataCh) {
+                              closeBlock!(*closeCh) |
+                              for (@(true, _) <- closeCh) {
+                                @PoS!("getActiveValidators", *finalActiveValidatorsCh) |
+                                @PoS!("getBonds", *finalBondsCh) |
+                                for (@finalActiveValidators <- finalActiveValidatorsCh &
+                                     @finalBonds            <- finalBondsCh) {
+                                  rhoSpec!("assertMany",
+                                    [
+                                      (activeValidators.size() >= 2, "The test needs a slashed validator that is not the block sender"),
+                                      ((0n, "==", finalBonds.get(slashedValidator)), "Slashed validator's bond stays 0 after the epoch change"),
+                                      ((false, "==", finalActiveValidators.contains(slashedValidator)), "Slashed validator is not active after the epoch change")
+                                    ],
+                                    *ackCh
+                                  )
+                                }
+                              }
+                            }
+                          }
                         }
                       }
                     }

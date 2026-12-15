@@ -266,3 +266,99 @@ async fn multi_parent_casper_should_advance_finalization_monotonically_in_round_
         "Node2 LFB should match Node0 LFB"
     );
 }
+
+async fn unfinalized_standalone_chain() -> (TestNode, Vec<BlockMessage>) {
+    use crate::helper::test_node::ShardOverrides;
+
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1)),
+        ))
+        .await
+        .expect("genesis");
+    let genesis_hash = genesis.genesis_block.block_hash.clone();
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let mut node = TestNode::create_network_with_overrides(genesis, 1, ShardOverrides {
+        finalization_rate: Some(0),
+        ..Default::default()
+    })
+    .await
+    .expect("standalone node")
+    .remove(0);
+    let mut chain = Vec::new();
+    for seed in 0..4 {
+        let deploy = construct_deploy::basic_deploy_data(seed, None, Some(shard_id.clone()))
+            .expect("deploy");
+        chain.push(
+            node.add_block_from_deploys(&[deploy])
+                .await
+                .expect("block is added"),
+        );
+    }
+    assert_eq!(
+        node.block_dag_storage
+            .get_representation()
+            .expect("dag representation")
+            .last_finalized_block(),
+        genesis_hash,
+        "no block is finalized before the finalizer runs"
+    );
+    (node, chain)
+}
+
+#[tokio::test]
+async fn finalization_passes_a_block_below_the_effective_anchor_whose_body_is_not_held() {
+    use std::sync::atomic::Ordering;
+
+    use casper::rust::casper::Casper;
+
+    let (node, chain) = unfinalized_standalone_chain().await;
+    let below_anchor = &chain[0];
+    node.casper
+        .effective_anchor_handle()
+        .store(chain[1].body.state.block_number, Ordering::Release);
+    assert!(
+        node.block_store
+            .remove_if_matches(below_anchor)
+            .expect("block store delete"),
+        "the block below the anchor keeps its metadata but loses its body"
+    );
+
+    let lfb = node
+        .casper
+        .finalize()
+        .await
+        .expect("the finalizer settles history below the effective anchor without its bodies");
+    assert!(
+        lfb.body.state.block_number > below_anchor.body.state.block_number,
+        "the LFB moves past the block below the anchor, got height {}",
+        lfb.body.state.block_number
+    );
+    assert!(
+        node.block_dag_storage
+            .get_representation()
+            .expect("dag representation")
+            .is_finalized(&below_anchor.block_hash)
+            .expect("finalized lookup"),
+        "the block below the anchor is recorded as finalized"
+    );
+}
+
+#[tokio::test]
+async fn finalization_does_not_pass_a_block_above_the_effective_anchor_whose_body_is_not_held() {
+    let (node, chain) = unfinalized_standalone_chain().await;
+    let above_anchor = &chain[0];
+    assert!(
+        node.block_store
+            .remove_if_matches(above_anchor)
+            .expect("block store delete"),
+        "the block above the anchor keeps its metadata but loses its body"
+    );
+
+    let lfb = node.casper.finalize().await.expect("finalizer cycle");
+    assert!(
+        lfb.body.state.block_number < above_anchor.body.state.block_number,
+        "the LFB stays below a finalized block whose body is missing above the anchor, got height {}",
+        lfb.body.state.block_number
+    );
+}

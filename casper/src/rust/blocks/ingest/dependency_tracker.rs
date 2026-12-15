@@ -65,6 +65,13 @@ pub struct HeldMeta {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyLoss {
+    pub vouched: bool,
+    pub misses: u32,
+    pub retry_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Work {
     Validate,
     AdmitSettled,
@@ -155,6 +162,7 @@ pub struct DependencyTracker {
     next_ready_seq: u64,
     cooling: BTreeSet<(u64, BlockHash)>,
     failures: HashMap<BlockHash, u32>,
+    body_misses: HashMap<BlockHash, u32>,
     quarantined_until: HashMap<BlockHash, u64>,
     disk_entries: usize,
     disk_by_sender: HashMap<Validator, usize>,
@@ -175,6 +183,7 @@ impl DependencyTracker {
             next_ready_seq: 0,
             cooling: BTreeSet::new(),
             failures: HashMap::new(),
+            body_misses: HashMap::new(),
             quarantined_until: HashMap::new(),
             disk_entries: 0,
             disk_by_sender: HashMap::new(),
@@ -308,6 +317,7 @@ impl DependencyTracker {
     /// on it. Returns the departure of its entry, if it was held.
     pub fn inserted(&mut self, hash: &BlockHash) -> Departure {
         self.failures.remove(hash);
+        self.body_misses.remove(hash);
         let mut departure = match self.held.contains_key(hash) {
             true => self.take(hash),
             false => Departure::default(),
@@ -457,6 +467,31 @@ impl DependencyTracker {
     /// but the attempt counts as a failure, which bounds a repeat.
     pub fn stale_snapshot(&mut self, hash: &BlockHash, now_ms: u64) -> FailureVerdict {
         self.record_failure(hash, now_ms, false)
+    }
+
+    pub fn lost_body(&mut self, hash: &BlockHash, now_ms: u64) -> BodyLoss {
+        self.failures.remove(hash);
+        let held = self.working(hash);
+        held.stage = Stage::Waiting;
+        let vouched = held.work == Work::AdmitSettled || held.vouch == Vouch::DuringValidation;
+        let misses = {
+            let misses = self.body_misses.entry(hash.clone()).or_insert(0);
+            *misses += 1;
+            *misses
+        };
+        let retry_at_ms = if misses >= MAX_VALIDATION_FAILURES {
+            self.body_misses.remove(hash);
+            let until_ms = now_ms + VALIDATION_FAILURE_QUARANTINE_MS;
+            self.quarantined_until.insert(hash.clone(), until_ms);
+            until_ms
+        } else {
+            now_ms + validation_retry_delay_ms(misses)
+        };
+        BodyLoss {
+            vouched,
+            misses,
+            retry_at_ms,
+        }
     }
 
     fn record_failure(&mut self, hash: &BlockHash, now_ms: u64, paced: bool) -> FailureVerdict {

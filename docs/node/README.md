@@ -226,7 +226,7 @@ Current epoch rewards from the PoS contract. Readonly only.
 
 ### `POST /api/estimate-cost`
 
-Estimate phlogiston cost of Rholang code. Takes `{"term": "..."}`, returns `{"cost": 39, ...}`. Readonly only.
+Estimate phlogiston cost of Rholang code. Takes `{"term": "..."}`, returns `{"cost": 39, "charges": 52, ...}`. `cost` is what the deploy is billed; `charges` is what its `phloLimit` must cover. Readonly only.
 
 ### `GET /api/validator/{pubkey}`
 

@@ -32,13 +32,14 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::Stream;
-use models::rust::casper::protocol::casper_message::StoreItemsMessage;
+use models::rust::casper::protocol::casper_message::{StoreItemsMessage, StoreItemsPrunedResponse};
 use rspace_plus_plus::rspace::errors::RadixTreeError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::rspace_importer::{RSpaceImporter, RSpaceImporterInstance};
 use rspace_plus_plus::rspace::state::state_walk::{StateWalk, WALK_PAGE_SIZE};
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
+use super::lfs_tuple_space_requester::{pruned_path_error, receive_pruned_reply};
 use crate::rust::engine::lfs_tuple_space_requester::{StatePartPath, StoreItems};
 use crate::rust::errors::CasperError;
 
@@ -53,6 +54,10 @@ pub const MAX_IN_FLIGHT_REQUESTS: usize = 64;
 /// transport stack. Mirrors `lfs_tuple_space_requester::TupleSpaceRequesterOps`.
 #[async_trait]
 pub trait HorizonRequesterOps: Send + Sync {
+    fn subscribe_pruned_replies(&self) -> Option<broadcast::Receiver<StoreItemsPrunedResponse>> {
+        None
+    }
+
     /// Send a `StoreItemsMessageRequest` for the given chunk path. The
     /// production impl unicasts to bootstrap; the response arrives on the
     /// shared `mpsc::Receiver<StoreItemsMessage>` correlated by `start_path`.
@@ -420,6 +425,7 @@ pub async fn stream<T: HorizonRequesterOps>(
     ),
     CasperError,
 > {
+    let mut pruned_replies = request_ops.subscribe_pruned_replies();
     let total_input = horizon_roots.len();
 
     // Pre-filter roots already present (LFB root is the typical hit, since
@@ -511,6 +517,13 @@ pub async fn stream<T: HorizonRequesterOps>(
                             overall_deadline
                         )));
                         break;
+                    }
+
+                    Some(reply) = receive_pruned_reply(pruned_replies.as_mut()) => {
+                        if sync.requests.in_flight.contains_key(&reply.start_path) {
+                            fail(pruned_path_error("LFS forward-horizon", &reply));
+                            break;
+                        }
                     }
 
                     received = store_items_message_receiver

@@ -5,6 +5,7 @@ use std::sync::{Arc, Barrier, Mutex};
 use std::time::Instant;
 
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::checkpoint_writer::KvCheckpointWriter;
 use rspace_plus_plus::rspace::history::cold_gc::NoopColdGc;
 use rspace_plus_plus::rspace::history::cold_store_codec::ColdStoreCodec;
@@ -13,6 +14,7 @@ use rspace_plus_plus::rspace::history::history_repository::{
     HistoryRepository, HistoryRepositoryInstances,
 };
 use rspace_plus_plus::rspace::history::history_repository_impl::HistoryRepositoryImpl;
+use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::history::prune_guard::PruneGuard;
 use rspace_plus_plus::rspace::history::root_repository::RootRepository;
 use rspace_plus_plus::rspace::history::roots_store::RootsStoreInstances;
@@ -81,7 +83,7 @@ fn repository(stores: RSpaceStore, mode: usize) -> Result<Repository> {
         roots_store: Box::new(RootsStoreInstances::roots_store(stores.roots.clone())),
     };
     let history =
-        HistoryInstances::create(roots.current_root().map_err(failure)?, stores.history.clone())
+        HistoryInstances::create(RadixHistory::empty_root_node_hash(), stores.history.clone())
             .map_err(failure)?;
     Ok(Box::new(HistoryRepositoryImpl {
         current_history: Arc::new(Mutex::new(Box::new(history))),
@@ -93,7 +95,6 @@ fn repository(stores: RSpaceStore, mode: usize) -> Result<Repository> {
         rspace_exporter: Arc::new(RSpaceExporterStore::create(
             stores.history.clone(),
             stores.cold.clone(),
-            stores.roots.clone(),
         )),
         rspace_importer: Arc::new(RSpaceImporterStore::create(
             stores.history.clone(),
@@ -104,6 +105,7 @@ fn repository(stores: RSpaceStore, mode: usize) -> Result<Repository> {
         history_kv_store: stores.history,
         prune_guard: Arc::new(PruneGuard::new()),
         cold_gc: Arc::new(NoopColdGc),
+        strict_missing_leaf: false,
         _marker: PhantomData,
     }))
 }
@@ -185,13 +187,14 @@ fn prepare(mode: usize, lmdb: bool) -> Result<impl FnOnce() -> Result<Samples> +
         let physical = stores.cold.to_map()?;
         let keys = logical
             .keys()
-            .map(|key| bincode::deserialize(key))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            .cloned()
+            .map(Blake2b256Hash::from_bytes)
+            .collect::<Vec<_>>();
         let exporter = space.get_history_repository().exporter();
         let expected = exporter.get_data_items(keys.clone())?;
         assert_eq!(expected.len(), logical.len());
         for (hash, value) in &expected {
-            assert_eq!(logical.get(&bincode::serialize(hash)?), Some(value));
+            assert_eq!(logical.get(&hash.bytes()), Some(value));
         }
         let samples = Samples {
             export: vec![],

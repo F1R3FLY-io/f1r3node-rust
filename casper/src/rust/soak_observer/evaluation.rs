@@ -939,6 +939,7 @@ fn store_reason(error: KvStoreError) -> String {
             "production_error:last_finalized_block_uninitialized".to_string()
         }
         KvStoreError::MissingBlock { .. } => "production_error:missing_block".to_string(),
+        KvStoreError::MapFull => "production_error:map_full".to_string(),
     }
 }
 

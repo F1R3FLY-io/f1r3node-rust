@@ -1,0 +1,56 @@
+{
+  "approval": {
+    "accepted_by": "jltatbeach",
+    "posted_at": "2026-12-03T03:48:36Z",
+    "record": "https://github.com/F1R3FLY-io/f1r3node-rust/pull/1250#issuecomment-7366958918",
+    "revision": "e657df5100926aebac2a02cd5c09d9b4e5998805"
+  },
+  "claim_digests": {
+    "docs/claims/casper-soak-slashing.md": "3aa565ca402bf59b758e7b6a1830b5f44b3404d72a3c76cbe833b4a3ffb80d03"
+  },
+  "claim_discharge": "discharged",
+  "claim_ids": [
+    "CLAIM-CASPER-SOAK-006"
+  ],
+  "hosted_runs": {
+    "CLAIM-CASPER-SOAK-006": {
+      "conclusion": "success",
+      "head_sha": "0b0eeef9aa",
+      "repository": "F1R3FLY-io/f1r3node-rust",
+      "run_id": 47029859002
+    }
+  },
+  "issue": "https://github.com/F1R3FLY-io/f1r3node-rust/issues/1248",
+  "node_execution": false,
+  "phase": "pre_pr216_merge",
+  "review": {
+    "ref": "docs/casper/cbc-evidence/runs/casper-slashing-committee-exclusion-20261203-01/report.json",
+    "sha256": "1c1a0b65feacad577d9a33ec26d8736ced00ecc63bde5f0bd7d6abb4e4538b5e"
+  },
+  "schema_version": 1,
+  "scope": "bounded-slashing-profile-committee-exclusion",
+  "soak": "pending",
+  "source_digests": {
+    ".github/workflows/casper-slashing.yml": "99d58b578284114f6e88c6ea9cc3b188d273438df66445dfb44162ca195520fc",
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing.cfg": "3378d3e23ae8a0eb5897c5e6ece10c0f3bebc3634d5da99a82524436eaadefe0",
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_authorization_unsafe.cfg": "3286fa4a7a3bf04604513bb1ef1226f05edede7dc2b63ec32989514040f940dc",
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_committee_unsafe.cfg": "5e8eb64de04cc8690ad7361f4ad331f9342baa9fdfe58a73b32214a20ea56e70",
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_epoch_unsafe.cfg": "97eeaa86d2350b522c6dcc353c3b85bc0837ae1ee71d305f6af979c2f198b05e",
+    "formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_order_unsafe.cfg": "87fd180f33624c3cdea8647a0530728f049cf2548a9a63a6ed2a18fd9942bb5e",
+    "formal/tlaplus/casper_soak/profiles/slashing/README.md": "a10f43fd082313042bef051b5f6673b3a44edf2790a819f7c979089a1ba2c435",
+    "formal/tlaplus/casper_soak/profiles/slashing/Slashing.tla": "ad4104b162773c264315b453c5fa21c44e68c78b3d8140abec7f25419021b03e",
+    "formal/tlaplus/casper_soak/profiles/slashing/verification-plan.jsonc": "558a4b9e01a3482b516b17e5eade4da37e652a8a6c54ff704b3b3e6b36707bcd",
+    "scripts/casper-soak/check-slashing.sh": "8368bbee32b687c7ac1922f60849b454f26172ce3bd137d6b06e0263cba6e612",
+    "scripts/casper-soak/src/bin/casper-slashing.rs": "fbc7cb4f303f79f57aa8bc57a6c837f2507def6388fb789ffb3aafb062996b5a",
+    "scripts/casper-soak/src/profiles/slashing.rs": "35db113d6b36b30bd0ae2018309c669a1660faa14baf20bee84c8e07b56b9d15",
+    "scripts/casper-soak/tests/slashing.rs": "e6cf6bec11a6eef2122c68a14ca09f78686fb8119d62d096396c05617c1b3d28"
+  },
+  "status": "accepted-committee-exclusion",
+  "tiers": {
+    "binding": "passed",
+    "construction": "not-applicable",
+    "refutation": "bounded-safety-pass"
+  },
+  "verified_at": "2026-12-03",
+  "waiver": null
+}

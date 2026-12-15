@@ -30,12 +30,29 @@
 //!    them, and the next replay panicked. The RSpace empty root is
 //!    appended to the caller set so it survives any pass where no block
 //!    references it.
-//! 2. **Atomic prune.** Hand the root list to
-//!    `HistoryRepository::prune_history_atomic`. That API unions the
-//!    caller set with its pinned-roots snapshot, holds the sweep's
-//!    exclusive lock against runtime writers for the full pass, builds
-//!    the mark set, iterates the trie-node env, and deletes unmarked
-//!    keys.
+//! 2. **Open the pass.** `HistoryRepository::begin_prune_pass` bumps the
+//!    `PruneGuard` generation (ageing out pins past the retention window),
+//!    briefly takes the sweep's exclusive side to quiesce in-flight
+//!    writers, and returns a `PrunePass` holding the post-eviction pin
+//!    snapshot. Issue #1319: before this step existed, the cold-GC
+//!    retention advance ran against the pre-eviction snapshot and the
+//!    history sweep ran against a different, post-eviction snapshot in
+//!    the same pass — a root whose pin expired this pass escaped
+//!    retirement AND had its trie swept, stranding its leaves at a
+//!    non-zero refcount so the cold sweep deleted nothing.
+//! 3. **Cold-GC retention advance.**
+//!    `HistoryRepository::cold_gc_advance_retention` consumes the
+//!    `PrunePass` so the retiring decision sees the same pin view as
+//!    the sweep. Each retiring root is walked with `leaves_from_roots`
+//!    (its trie nodes are still present — the sweep has not run yet) and
+//!    the refcount of every reachable leaf is decremented.
+//! 4. **Atomic prune.** `HistoryRepository::prune_history_atomic_in_pass`
+//!    reuses the same `PrunePass`, unions the caller set with the pin
+//!    snapshot, takes the sweep's exclusive lock in short bursts, builds
+//!    the mark set, iterates the trie-node env, and deletes unmarked keys.
+//! 5. **Cold-store sweep.** `HistoryRepository::cold_gc_sweep` deletes
+//!    cold entries whose refcount reached zero — the leaves phase 3 just
+//!    decremented and whose trie references phase 4 just removed.
 //!
 //! ## Scope
 //!
@@ -50,12 +67,20 @@
 //!   node a pass incorrectly swept — only the full-DAG retention walk
 //!   and the writer-side pin above prevent that.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+use comm::rust::peer_node::NodeIdentifier;
+use models::rust::block_hash::BlockHash;
+use parking_lot::{Mutex, MutexGuard};
+use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::cold_gc::AuditReport;
 use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
+use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
+use tokio::time::Instant;
 
 use crate::rust::casper::CasperShardConf;
 use crate::rust::errors::CasperError;
@@ -63,6 +88,172 @@ use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::util::rspace_history_horizon::{
     compute_gc_retention_roots, lfs_min_state_block_number,
 };
+
+const EXPORT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const EXPORT_MAX_LIFETIME: Duration = Duration::from_secs(2 * 60 * 60);
+const MAX_EXPORTED_CHECKPOINTS: usize = 8;
+const MAX_SHARED_EXPORT_ROOTS: usize = 4096;
+const MAX_EXPORT_PEERS_PER_CHECKPOINT: usize = 128;
+
+struct StateExportLease {
+    roots: HashSet<Blake2b256Hash>,
+    peers: HashSet<NodeIdentifier>,
+    started: Instant,
+    last_progress: Instant,
+}
+
+impl StateExportLease {
+    fn is_active(&self, now: Instant) -> bool {
+        now - self.started < EXPORT_MAX_LIFETIME && now - self.last_progress < EXPORT_IDLE_TIMEOUT
+    }
+}
+
+#[derive(Default)]
+struct PruneState {
+    floor: i64,
+    revision: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct StateExportLeases {
+    prune_state: Mutex<PruneState>,
+    leases: Mutex<HashMap<BlockHash, StateExportLease>>,
+}
+
+impl StateExportLeases {
+    pub(crate) fn reserve(
+        &self,
+        peer: NodeIdentifier,
+        checkpoint: BlockHash,
+        state_root: Blake2b256Hash,
+        roots: HashSet<Blake2b256Hash>,
+        state_floor: i64,
+        history: &dyn KeyValueStore,
+    ) -> Result<bool, CasperError> {
+        self.reserve_checked(peer, checkpoint, state_root, roots, state_floor, |keys| {
+            Ok(history.contains(&keys)?.into_iter().all(|exists| exists))
+        })
+    }
+
+    fn reserve_checked(
+        &self,
+        peer: NodeIdentifier,
+        checkpoint: BlockHash,
+        state_root: Blake2b256Hash,
+        mut roots: HashSet<Blake2b256Hash>,
+        state_floor: i64,
+        contains_all: impl FnOnce(Vec<Vec<u8>>) -> Result<bool, KvStoreError>,
+    ) -> Result<bool, CasperError> {
+        roots.insert(state_root.clone());
+        let revision = {
+            let Some(prune_state) = self.prune_state.try_lock() else {
+                return Ok(false);
+            };
+            if state_floor < prune_state.floor {
+                return Ok(false);
+            }
+            let mut leases = self.leases.lock();
+            let now = Instant::now();
+            leases.retain(|_, lease| lease.is_active(now));
+            if let Some(lease) = leases.get(&checkpoint) {
+                if lease.peers.len() >= MAX_EXPORT_PEERS_PER_CHECKPOINT
+                    && !lease.peers.contains(&peer)
+                {
+                    return Ok(false);
+                }
+                roots.extend(lease.roots.iter().cloned());
+            } else if leases.len() >= MAX_EXPORTED_CHECKPOINTS {
+                return Ok(false);
+            }
+            let other_roots: usize = leases
+                .iter()
+                .filter(|(block, _)| *block != &checkpoint)
+                .map(|(_, lease)| lease.roots.len())
+                .sum();
+            if other_roots != 0 && other_roots + roots.len() > MAX_SHARED_EXPORT_ROOTS {
+                return Ok(false);
+            }
+            prune_state.revision
+        };
+
+        let empty = RadixHistory::empty_root_node_hash();
+        let keys = roots
+            .iter()
+            .filter(|root| **root == state_root || **root != empty)
+            .map(Blake2b256Hash::bytes)
+            .collect();
+        if !contains_all(keys)? {
+            return Ok(false);
+        }
+
+        let Some(mut prune_state) = self.prune_state.try_lock() else {
+            return Ok(false);
+        };
+        if prune_state.revision != revision {
+            return Ok(false);
+        }
+
+        let mut leases = self.leases.lock();
+        let now = Instant::now();
+        leases.retain(|_, lease| lease.is_active(now));
+        for (block, lease) in &mut *leases {
+            if block != &checkpoint {
+                lease.peers.remove(&peer);
+            }
+        }
+        let lease = leases
+            .entry(checkpoint)
+            .or_insert_with(|| StateExportLease {
+                roots: HashSet::new(),
+                peers: HashSet::new(),
+                started: now,
+                last_progress: now,
+            });
+        lease.roots = roots;
+        lease.peers.insert(peer);
+        prune_state.revision = prune_state.revision.wrapping_add(1);
+        Ok(true)
+    }
+
+    pub(crate) fn renew(&self, peer: &NodeIdentifier) {
+        let mut leases = self.leases.lock();
+        let now = Instant::now();
+        for lease in leases.values_mut() {
+            if lease.is_active(now) && lease.peers.contains(peer) {
+                lease.last_progress = now;
+                break;
+            }
+        }
+    }
+
+    fn begin_prune(&self, state_floor: i64) -> MutexGuard<'_, PruneState> {
+        let mut state = self.prune_state.lock();
+        state.floor = state.floor.max(state_floor);
+        state.revision = state.revision.wrapping_add(1);
+        state
+    }
+
+    fn retain_roots(&self, roots: &mut Vec<Blake2b256Hash>) {
+        let mut leases = self.leases.lock();
+        let now = Instant::now();
+        leases.retain(|_, lease| lease.is_active(now));
+        if leases.is_empty() {
+            return;
+        }
+        let mut seen: HashSet<_> = roots.iter().collect();
+        let extra: Vec<_> = leases
+            .values()
+            .flat_map(|lease| &lease.roots)
+            .filter(|root| seen.insert(*root))
+            .cloned()
+            .collect();
+        roots.extend(extra);
+    }
+}
+
+#[cfg(test)]
+#[path = "rspace_history_gc_lease_tests.rs"]
+mod lease_tests;
 
 /// Outcome of a single pass. Mirrors `HistoryPruneResult` on the rspace++
 /// side; kept separate so callers that only depend on the casper crate do
@@ -158,6 +349,23 @@ pub fn prune_history_once(
         return Ok(HistoryGcResult::default());
     }
 
+    let export_gc = runtime.state_export_leases.begin_prune(state_floor);
+    runtime.state_export_leases.retain_roots(&mut roots);
+
+    // Phase 1.4: open the GC pass and capture the pin view that drives it.
+    //
+    // Issue #1319: pre-fix, `prune_history_atomic` bumped the PruneGuard
+    // generation (ageing out expired pins) BETWEEN `cold_gc_advance_retention`
+    // and the history sweep. A root whose pin was about to expire therefore
+    // (a) stayed pinned during the cold-GC advance (did not retire) and
+    // (b) lost its pin when the sweep ran, so the sweep swept its trie.
+    // The next pass retired the root but found no leaves to decrement.
+    // Opening the pass once up front and threading the same `PrunePass`
+    // through the advance and the sweep makes both see the same
+    // post-eviction pin set — the root retires THIS pass and its trie is
+    // still readable when `on_expire` walks it.
+    let prune_pass = runtime.history_repo.begin_prune_pass();
+
     // Phase 1.5: cold-store GC retention advance (issue #1181).
     //
     // The repository's `ColdGc` diffs the new retention set against
@@ -171,7 +379,10 @@ pub fn prune_history_once(
     // Default-wired `NoopColdGc` returns an empty Vec and performs no
     // side effects, so this is a cheap call on repositories that have
     // not opted into cold-store bookkeeping.
-    let retired = match runtime.history_repo.cold_gc_advance_retention(&roots) {
+    let retired = match runtime
+        .history_repo
+        .cold_gc_advance_retention(&roots, &prune_pass)
+    {
         Ok(retired) => retired,
         Err(e) => {
             // A cold-GC bookkeeping failure must not block history
@@ -190,15 +401,16 @@ pub fn prune_history_once(
 
     // Phase 2: atomic prune inside the rspace++ layer.
     //
-    // `prune_history_atomic` holds the rspace-level sweep lock for the
-    // whole pass (so no runtime writer can slip through the
+    // `prune_history_atomic_in_pass` reuses `prune_pass`'s pin snapshot
+    // so the sweep retains exactly the roots the cold-GC advance treated
+    // as still-pinned. The call takes the rspace-level sweep lock in
+    // short bursts (so no runtime writer can slip through the
     // content-addressed `contains` + `put` window while the sweep is
-    // deleting) and unions our set with its pinned-roots snapshot (so
-    // roots a writer has committed but the DAG has not yet caught up to
-    // still survive). Issue #1061 motivated both.
+    // deleting) and unions our set with the pin snapshot. Issue #1061
+    // motivated both.
     let pruned = runtime
         .history_repo
-        .prune_history_atomic(&roots)
+        .prune_history_atomic_in_pass(&roots, &prune_pass)
         .map_err(|e| CasperError::Other(format!("history prune: {}", e)))?;
 
     // Phase 3: cold-store sweep (issue #1181, Phase 4). Runs AFTER
@@ -230,6 +442,7 @@ pub fn prune_history_once(
     } else {
         (0, 0, false)
     };
+    drop(export_gc);
 
     metrics::histogram!("rspace_history_gc.marked").record(pruned.marked as f64);
     metrics::counter!("rspace_history_gc_deleted").increment(pruned.swept as u64);

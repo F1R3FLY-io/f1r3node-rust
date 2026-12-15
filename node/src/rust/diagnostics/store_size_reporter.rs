@@ -11,7 +11,7 @@ const LMDB_DATA_FILE: &str = "data.mdb";
 /// LMDB environment directories of the node, relative to the data directory
 /// (e.g. `rspace/history`), as opened by the store manager.
 fn lmdb_environments() -> BTreeSet<String> {
-    rnode_db_mapping(None)
+    rnode_db_mapping(None, None)
         .into_iter()
         .map(|(_, env)| env.name)
         .collect()

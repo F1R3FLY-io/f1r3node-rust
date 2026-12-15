@@ -424,9 +424,6 @@ async fn export_with_an_unknown_or_malformed_start_path_returns_an_error() {
     }
 }
 
-// Issue #787: a node that restored its state through state sync must serve
-// that state whole. The importer writes data items under the raw hash, and
-// a checkpoint writes them under the bincode-serialized hash.
 #[tokio::test]
 async fn imported_state_exports_its_data_items() {
     let (space1, exporter1, _, _, exporter2, importer2) = test_setup().await;
@@ -802,12 +799,20 @@ fn an_export_from_an_unknown_path_or_a_missing_node_is_an_error() {
 
     let child = export(&store, None).unwrap().0.node_keys[1].clone();
     store.remove(&child);
-    assert!(matches!(export(&store, None), Err(RadixTreeError::KeyNotFound(_))));
-    assert!(matches!(export(&store, Some(vec![1, 2, 3])), Err(RadixTreeError::KeyNotFound(_))));
+    assert!(matches!(
+        export(&store, None),
+        Err(RadixTreeError::MissingNode { ptr }) if ptr.bytes() == child
+    ));
+    assert!(matches!(
+        export(&store, Some(vec![1, 2, 3])),
+        Err(RadixTreeError::MissingNode { ptr }) if ptr.bytes() == child
+    ));
 
     store.remove(&root);
-    let (data, next) = export(&store, None).unwrap();
-    assert!(data.node_keys.is_empty() && next.is_none());
+    assert!(matches!(
+        export(&store, None),
+        Err(RadixTreeError::MissingNode { ptr }) if ptr.bytes() == root
+    ));
 }
 
 #[test]

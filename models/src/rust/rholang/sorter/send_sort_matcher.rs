@@ -15,15 +15,18 @@ impl Sortable<Send> for SendSortMatcher {
                 .expect("channel field on Send was None, should be Some"),
         );
 
-        let sorted_data: Vec<ScoredTerm<Par>> = s
+        let (data_terms, data_scores): (Vec<Par>, Vec<Tree<ScoreAtom>>) = s
             .data
             .iter()
-            .map(|p| ParSortMatcher::sort_match(p))
-            .collect();
+            .map(|p| {
+                let sp = ParSortMatcher::sort_match(p);
+                (sp.term, sp.score)
+            })
+            .unzip();
 
         let sorted_send = Send {
             chan: Some(sorted_chan.term),
-            data: sorted_data.clone().into_iter().map(|p| p.term).collect(),
+            data: data_terms,
             persistent: s.persistent,
             locally_free: s.locally_free.clone(),
             connective_used: s.connective_used,
@@ -38,7 +41,7 @@ impl Sortable<Send> for SendSortMatcher {
                 sorted_chan.score,
             ]
             .into_iter()
-            .chain(sorted_data.into_iter().map(|p| p.score))
+            .chain(data_scores)
             .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                 connective_used_score,
             )])

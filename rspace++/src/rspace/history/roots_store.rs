@@ -15,23 +15,14 @@ use crate::rspace::metrics_constants::{
 };
 
 pub trait RootsStore: Send + Sync {
-    fn current_root(&self) -> Result<Option<Blake2b256Hash>, RootError>;
-
     fn record_root(&self, key: &Blake2b256Hash) -> Result<(), RootError>;
 
     /// Pure lookup: returns true if the root has been recorded in the store.
-    /// It never updates the current-root pointer. Used by joiner-side LFS sync
-    /// to check whether a root has already been imported before requesting
-    /// it from peers.
     fn contains_root(&self, key: &Blake2b256Hash) -> Result<bool, RootError>;
 }
 
 pub fn root_record_kvs(root: &Blake2b256Hash) -> Vec<(ByteBuffer, ByteBuffer)> {
-    let root_bytes = root.bytes().to_vec();
-    vec![
-        (root_bytes.clone(), "tag".as_bytes().to_vec()),
-        ("current-root".as_bytes().to_vec(), root_bytes),
-    ]
+    vec![(root.bytes().to_vec(), "tag".as_bytes().to_vec())]
 }
 
 pub struct RootsStoreInstances;
@@ -65,16 +56,6 @@ impl RootsStoreInstances {
         }
 
         impl RootsStore for RootsStoreInstance {
-            fn current_root(&self) -> Result<Option<Blake2b256Hash>, RootError> {
-                let current_root_name: ByteBuffer = "current-root".as_bytes().to_vec();
-
-                let bytes = self.get_one(&current_root_name)?;
-
-                let maybe_decoded = bytes.map(Blake2b256Hash::from_bytes);
-
-                Ok(maybe_decoded)
-            }
-
             fn record_root(&self, key: &Blake2b256Hash) -> Result<(), RootError> {
                 self.put(root_record_kvs(key))?;
 

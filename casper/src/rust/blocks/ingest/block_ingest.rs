@@ -303,6 +303,17 @@ impl StoreReads for Stores<'_> {
 
     fn holds_pending(&self, hash: &BlockHash) -> bool { self.block_store.is_pending(hash) }
 
+    fn block_height(&self, hash: &BlockHash) -> Option<i64> {
+        // A storage read error is not a verdict about the block, so an
+        // unknown height is treated the same as "no metadata" — the caller
+        // handles both without the local below-horizon-floor update.
+        self.dag
+            .lookup(hash)
+            .ok()
+            .flatten()
+            .map(|metadata| metadata.block_number)
+    }
+
     fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<Validator>> {
         match self.dag.lookup(hash) {
             Ok(meta) => meta.map(|meta| meta.weight_map.keys().cloned().collect()),
@@ -615,11 +626,11 @@ async fn run_validation<T: TransportLayer + Send + Sync + 'static>(
                 super::ingest_state::WorkOutcome::Failed
             }
             (_, Ok(None)) => {
-                tracing::error!(
+                tracing::debug!(
                     hash = %PrettyPrinter::build_string_bytes(&hash),
                     "a dispatched block has no stored body"
                 );
-                super::ingest_state::WorkOutcome::Failed
+                super::ingest_state::WorkOutcome::BodyMissing
             }
             (_, Err(error)) => {
                 tracing::error!(

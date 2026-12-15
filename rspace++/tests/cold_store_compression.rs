@@ -127,6 +127,7 @@ fn cold_gc_factory_preserves_compression_and_installs_decoder_after_reopen() {
             stores.roots,
             stores.cold,
             gc.clone(),
+            true,
         )
         .unwrap();
         let next = repo.checkpoint(actions());
@@ -155,16 +156,18 @@ fn cold_gc_factory_preserves_compression_and_installs_decoder_after_reopen() {
         stores.roots,
         stores.cold.clone(),
         gc,
+        true,
     )
     .unwrap();
+    let repo = repo.reset(&root).unwrap();
     assert_eq!(repo.root(), root);
     assert_readable(repo.as_ref());
     let keys = stores
         .cold
         .to_map()
         .unwrap()
-        .keys()
-        .map(|key| bincode::deserialize::<Blake2b256Hash>(key).unwrap())
+        .into_keys()
+        .map(Blake2b256Hash::from_bytes)
         .collect::<Vec<_>>();
     assert_eq!(
         repo.exporter().get_data_items(keys.clone()).unwrap(),
@@ -194,6 +197,7 @@ fn cold_gc_sweep_guard_blocks_checkpoint_leaf_publication() {
             stores.roots,
             stores.cold,
             gc,
+            true,
         )
         .unwrap();
         let sweep = guard.enter_sweep();
@@ -235,9 +239,10 @@ fn raw_and_compressed_checkpoints_have_identical_roots_and_canonical_exports() {
         .cold
         .to_map()
         .unwrap()
-        .keys()
-        .map(|key| bincode::deserialize::<Blake2b256Hash>(key).unwrap())
+        .into_keys()
+        .map(Blake2b256Hash::from_bytes)
         .collect();
+    assert!(keys.iter().all(|hash| hash.0.len() == 32));
     assert_eq!(
         raw.exporter().get_data_items(keys.clone()).unwrap(),
         compressed.exporter().get_data_items(keys).unwrap()
@@ -314,7 +319,7 @@ fn canonical_state_transfers_in_both_compression_directions() {
 }
 
 #[test]
-fn corrupt_raw_priority_key_never_uses_valid_serialized_fallback() {
+fn corrupt_or_missing_raw_key_never_uses_valid_serialized_fallback() {
     let _budget_guard = CODEC_BUDGET_TEST_LOCK.blocking_lock();
     let stores = memory_stores();
     let repo = repository(stores.clone(), true).checkpoint(actions());
@@ -330,7 +335,12 @@ fn corrupt_raw_priority_key_never_uses_valid_serialized_fallback() {
             )
         })
         .unwrap();
-    let leaf_hash: Blake2b256Hash = bincode::deserialize(&key).unwrap();
+    assert_eq!(key.len(), 32);
+    let leaf_hash = Blake2b256Hash::from_bytes(key);
+    stores
+        .cold
+        .put_one(bincode::serialize(&leaf_hash).unwrap(), canonical.clone())
+        .unwrap();
     stores
         .cold
         .put_one(leaf_hash.bytes(), b"F1CLZ4\0\0broken".to_vec())
@@ -347,6 +357,16 @@ fn corrupt_raw_priority_key_never_uses_valid_serialized_fallback() {
             .is_err()
     );
     stores.cold.delete(vec![leaf_hash.bytes()]).unwrap();
+    assert!(
+        repo.exporter()
+            .get_data_items(vec![leaf_hash.clone()])
+            .unwrap()
+            .is_empty()
+    );
+    stores
+        .cold
+        .put_one(leaf_hash.bytes(), canonical.clone())
+        .unwrap();
     assert_eq!(
         repo.exporter()
             .get_data_items(vec![leaf_hash.clone()])
@@ -390,6 +410,8 @@ fn lmdb_restart_and_aborted_transaction_preserve_mixed_rows_and_retained_roots()
     {
         let stores = lmdb_stores(dir.path());
         let repo = repository(stores.clone(), false);
+        assert_eq!(repo.root(), empty_root);
+        let repo = repo.reset(&root).unwrap();
         assert_eq!(repo.root(), root);
         assert_readable(repo.as_ref());
         assert_eq!(repo.reset(&empty_root).unwrap().root(), empty_root);

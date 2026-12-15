@@ -11,7 +11,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
     BlockDagKeyValueStorage, DeployId, KeyValueDagRepresentation,
 };
 use block_storage::rust::deploy::key_value_deploy_storage::{
-    DeployPoolLimits, KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
+    DeployPoolLimits, KeyValueDeployStorage, KeyValueRejectedDeployBuffer, MempoolEviction,
 };
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::signatures::signed::Signed;
@@ -56,6 +56,7 @@ pub enum DeployError {
     UnknownSignatureAlgorithm(String),
     SignatureVerificationFailed,
     DuplicateDeploy(DeployId),
+    Evicted,
     /// Another deploy, named by its sig, already has this deploy's name seed.
     SeedReuse(DeployId),
     InvalidFreshness,
@@ -72,6 +73,11 @@ pub enum DeployError {
         required: u64,
         limit: u64,
     },
+    /// The deploy LMDB environment is at its configured map size and cannot
+    /// accept more writes. Returned when admission had headroom in the
+    /// configured pool limits but the underlying store already reached its
+    /// map ceiling (see issue #1256). Treated as a retryable 503 by the API.
+    PoolStorageFull,
     AdmissionBusy,
 }
 
@@ -112,6 +118,7 @@ impl Display for DeployError {
             DeployError::DuplicateDeploy(deploy_id) => {
                 write!(f, "Deploy already known: {}", hex::encode(deploy_id))
             }
+            DeployError::Evicted => write!(f, "deploy_evicted: an operator removed this signed deploy from the local mempool"),
             DeployError::SeedReuse(holder) => write!(
                 f,
                 "seed_reuse: deploy {} has the same deployer, timestamp and valid-after block, \
@@ -123,12 +130,21 @@ impl Display for DeployError {
                 "deploy_pool_busy: {} would require {}, above the configured limit {}. Retry later or submit to another validator.",
                 resource, required, limit
             ),
+            DeployError::PoolStorageFull => write!(
+                f,
+                "deploy_pool_busy: deploy storage reached its LMDB map size (MDB_MAP_FULL). Retry later or submit to another validator."
+            ),
             DeployError::AdmissionBusy => write!(
                 f,
                 "deploy_admission_busy: admission state changed during retries. Deploy was not accepted. Retry later."
             ),
         }
     }
+}
+
+pub struct IncomingValidation {
+    pub dag: KeyValueDagRepresentation,
+    pub verdict: Result<crate::rust::ValidBlockProcessing, CasperError>,
 }
 
 #[async_trait]
@@ -141,6 +157,17 @@ pub trait Casper {
     async fn request_block_from_peers(&self, _hash: BlockHash) -> Result<(), CasperError> { Ok(()) }
 
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError>;
+
+    /// Whether this node once recorded the state at `root`, held or since
+    /// pruned.
+    fn state_root_recorded(
+        &self,
+        root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+    ) -> Result<bool, CasperError>;
+
+    /// The highest height each validator has signed on a block this node
+    /// received, whether or not the node has processed it.
+    fn signed_heights(&self) -> Vec<(Validator, i64)>;
 
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError>;
 
@@ -169,6 +196,7 @@ pub trait Casper {
     fn deploy(
         &self,
         deploy: Signed<DeployData>,
+        owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError>;
 
     async fn estimator(
@@ -178,11 +206,7 @@ pub trait Casper {
 
     fn get_version(&self) -> i64;
 
-    async fn validate(
-        &self,
-        block: &BlockMessage,
-        snapshot: &mut CasperSnapshot,
-    ) -> Result<Either<BlockError, ValidBlock>, CasperError>;
+    async fn validate(&self, block: &BlockMessage) -> Result<IncomingValidation, CasperError>;
 
     /// Validate a self-created block, skipping the expensive checkpoint replay and bonds_cache
     /// steps since both were already computed during `block_creator::create`.
@@ -252,6 +276,12 @@ pub trait MultiParentCasper: Casper + Send + Sync {
         Ok(false)
     }
 
+    fn evict_pending_deploy(
+        &self,
+        sig: &[u8],
+        owner: Option<[u8; 32]>,
+    ) -> Result<MempoolEviction, CasperError>;
+
     fn runtime_manager(&self) -> Arc<RuntimeManager>;
 
     fn get_validator(&self) -> Option<ValidatorIdentity>;
@@ -288,6 +318,31 @@ pub trait MultiParentCasper: Casper + Send + Sync {
     }
 }
 
+/// The post-state a starting node reads its on-chain configuration from: its
+/// last finalized block's. History pruning always retains that state, while
+/// the stored approved block's state may already be swept.
+fn consensus_state_hash(
+    block_dag_storage: &BlockDagKeyValueStorage,
+    block_store: &KeyValueBlockStore,
+) -> Result<models::rust::block::state_hash::StateHash, CasperError> {
+    let lfb_hash = block_dag_storage
+        .last_finalized_block()
+        .filter(|hash| !hash.is_empty())
+        .ok_or_else(|| {
+            CasperError::RuntimeError(
+                "the DAG records no last finalized block to read on-chain configuration from"
+                    .to_string(),
+            )
+        })?;
+    let lfb = block_store.get(&lfb_hash)?.ok_or_else(|| {
+        CasperError::RuntimeError(format!(
+            "last finalized block {} is absent from the block store",
+            hex::encode(&lfb_hash)
+        ))
+    })?;
+    Ok(lfb.body.state.post_state_hash)
+}
+
 pub async fn hash_set_casper(
     ingest: IngestHandle,
     event_publisher: F1r3flyEvents,
@@ -319,10 +374,11 @@ pub async fn hash_set_casper(
     // configs derive the same floor. Absent/out-of-range now FAILS the node
     // (see `read_on_chain_fault_tolerance_threshold_ppm`) rather than silently
     // reopening node-local floor divergence.
+    let consensus_state = consensus_state_hash(&block_dag_storage, &block_store)?;
     let onchain_ppm =
         crate::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm(
             &runtime_manager,
-            &approved_block.body.state.post_state_hash,
+            &consensus_state,
         )
         .await?;
     if onchain_ppm != casper_shard_conf.fault_tolerance_threshold_ppm {
@@ -348,7 +404,7 @@ pub async fn hash_set_casper(
     // `read_on_chain_consensus_parameters`).
     let onchain = crate::rust::util::token_metadata_check::read_on_chain_consensus_parameters(
         &runtime_manager,
-        &approved_block.body.state.post_state_hash,
+        &consensus_state,
     )
     .await?;
     let local = crate::rust::rholang::runtime::ConsensusParameters {
@@ -372,6 +428,15 @@ pub async fn hash_set_casper(
     casper_shard_conf.epoch_length = onchain.epoch_length;
     casper_shard_conf.quarantine_length = onchain.quarantine_length;
     casper_shard_conf.max_phlo_limit = onchain.max_phlo_limit;
+
+    crate::rust::util::token_metadata_check::verify_token_metadata_matches_config(
+        &runtime_manager,
+        &consensus_state,
+        &casper_shard_conf.native_token_name,
+        &casper_shard_conf.native_token_symbol,
+        casper_shard_conf.native_token_decimals,
+    )
+    .await?;
 
     // Startup validation ran on the LOCAL values; everything derived from or
     // judged against max-parent-depth is finished HERE, on the adopted one.
@@ -452,6 +517,7 @@ pub async fn hash_set_casper(
         ),
         deploy_storage: Arc::new(deploy_storage),
         shard_conf: casper_shard_conf,
+        effective_anchor: effective_anchor.clone(),
     };
     Ok(MultiParentCasperImpl {
         observer: finalization.observer.clone(),
@@ -477,13 +543,14 @@ pub async fn hash_set_casper(
             MultiParentCasperImpl::MAX_JUDGED_TWINS,
         )),
         committee_exit_proofs: Arc::new(dashmap::DashMap::new()),
+        pending_deploys_view: Arc::new(parking_lot::Mutex::new(None)),
+        pending_deploys_refresh: Arc::new(tokio::sync::Mutex::new(())),
     })
 }
 
 /**
  * Casper snapshot is a state that is changing in discrete manner with each new block added.
- * This class represents full information about the state. It is required for creating new blocks
- * as well as for validating blocks.
+ * It captures the state used to create a local block.
  */
 #[derive(Clone)]
 pub struct CasperSnapshot {
@@ -518,6 +585,23 @@ pub struct CasperSnapshot {
     /// The genesis block hash: the chain every block of this node's shard
     /// names in its header.
     pub chain_id: BlockHash,
+}
+
+pub trait BlockValidationContext: Send + Sync {
+    fn dag(&self) -> &KeyValueDagRepresentation;
+    fn chain_id(&self) -> &BlockHash;
+    fn last_finalized_block(&self) -> &BlockHash;
+    fn shard_conf(&self) -> &CasperShardConf;
+}
+
+impl BlockValidationContext for CasperSnapshot {
+    fn dag(&self) -> &KeyValueDagRepresentation { &self.dag }
+
+    fn chain_id(&self) -> &BlockHash { &self.chain_id }
+
+    fn last_finalized_block(&self) -> &BlockHash { &self.last_finalized_block }
+
+    fn shard_conf(&self) -> &CasperShardConf { &self.on_chain_state.shard_conf }
 }
 
 impl CasperSnapshot {
@@ -899,6 +983,15 @@ pub mod test_helpers {
 
         fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
 
+        fn state_root_recorded(
+            &self,
+            _root: &rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+        ) -> Result<bool, CasperError> {
+            Ok(false)
+        }
+
+        fn signed_heights(&self) -> Vec<(Validator, i64)> { Vec::new() }
+
         fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> {
             Err(CasperError::RuntimeError(
                 "get_approved_block not implemented for TestCasperWithSnapshot".to_string(),
@@ -908,6 +1001,7 @@ pub mod test_helpers {
         fn deploy(
             &self,
             _deploy: Signed<DeployData>,
+            _owner: Option<[u8; 32]>,
         ) -> Result<Either<DeployError, DeployId>, CasperError> {
             Ok(Either::Right(DeployId::default()))
         }
@@ -921,12 +1015,11 @@ pub mod test_helpers {
 
         fn get_version(&self) -> i64 { 1 }
 
-        async fn validate(
-            &self,
-            _block: &BlockMessage,
-            _snapshot: &mut CasperSnapshot,
-        ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
-            Ok(Either::Right(ValidBlock::Valid))
+        async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+            Ok(IncomingValidation {
+                dag: self.snapshot.dag.clone(),
+                verdict: Ok(Either::Right(ValidBlock::Valid)),
+            })
         }
 
         async fn validate_self_created(
@@ -993,6 +1086,14 @@ pub mod test_helpers {
 
         async fn has_pending_deploys_in_storage(&self) -> Result<bool, CasperError> {
             Ok(self.pending_deploy_count > 0)
+        }
+
+        fn evict_pending_deploy(
+            &self,
+            _sig: &[u8],
+            _owner: Option<[u8; 32]>,
+        ) -> Result<MempoolEviction, CasperError> {
+            Ok(MempoolEviction::NotFound)
         }
     }
 }

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use comm::rust::peer_node::PeerNode;
 use dashmap::{DashMap, DashSet};
 use models::rust::block_hash::BlockHash;
+use models::rust::validator::Validator;
 use tokio::time::Instant;
 
 #[derive(Debug)]
@@ -20,6 +21,7 @@ struct Sets {
     /// yet". The highest reported floor is retained because a later report
     /// at a higher floor dominates an earlier one. See #1059.
     below_horizon_floor: AtomicI64,
+    signed_heights: DashMap<Validator, i64>,
 }
 
 /// Read-only answers about block ingest for the tasks around its owner: the
@@ -45,6 +47,7 @@ impl IngestView {
             solicited_needs: DashSet::new(),
             ignored_until: DashMap::new(),
             below_horizon_floor: AtomicI64::new(i64::MIN),
+            signed_heights: DashMap::new(),
         }))
     }
 
@@ -115,6 +118,26 @@ impl IngestView {
         self.0
             .below_horizon_floor
             .fetch_max(prune_floor, Ordering::Release);
+    }
+
+    /// The highest height each validator has declared on a block whose
+    /// signature checked and whose sender was bonded when it arrived. A
+    /// declared height is not validated, so one sender's entry proves
+    /// nothing on its own.
+    pub fn signed_heights(&self) -> Vec<(Validator, i64)> {
+        self.0
+            .signed_heights
+            .iter()
+            .map(|entry| (entry.key().clone(), *entry.value()))
+            .collect()
+    }
+
+    pub(super) fn record_signed_height(&self, sender: &Validator, height: i64) {
+        self.0
+            .signed_heights
+            .entry(sender.clone())
+            .and_modify(|highest| *highest = (*highest).max(height))
+            .or_insert(height);
     }
 
     pub(super) fn set_ignored_until(&self, peer: &PeerNode, until_ms: Option<u64>) {

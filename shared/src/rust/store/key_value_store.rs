@@ -238,6 +238,11 @@ pub enum KvStoreError {
         hash: prost::bytes::Bytes,
         context: MissingBlockContext,
     },
+    /// The underlying LMDB environment reached its configured map size and
+    /// cannot accept more writes. Distinct from [`KvStoreError::IoError`] so
+    /// callers can surface it as a retryable condition instead of a generic
+    /// 500 — see issue #1256.
+    MapFull,
 }
 
 impl std::fmt::Display for KvStoreError {
@@ -260,12 +265,23 @@ impl std::fmt::Display for KvStoreError {
                     context
                 )
             }
+            KvStoreError::MapFull => write!(
+                f,
+                "LMDB environment map size exhausted (MDB_MAP_FULL): the configured \
+                 store cannot accept more writes until space is reclaimed or the \
+                 map is enlarged"
+            ),
         }
     }
 }
 
 impl From<heed::Error> for KvStoreError {
-    fn from(error: heed::Error) -> Self { KvStoreError::IoError(error.to_string()) }
+    fn from(error: heed::Error) -> Self {
+        if matches!(error, heed::Error::Mdb(heed::MdbError::MapFull)) {
+            return KvStoreError::MapFull;
+        }
+        KvStoreError::IoError(error.to_string())
+    }
 }
 
 impl From<Box<bincode::ErrorKind>> for KvStoreError {
@@ -312,6 +328,7 @@ mod tests {
             .to_string(),
             "DAG storage is missing hash abcd [while merging]"
         );
+        assert!(KvStoreError::MapFull.to_string().contains("MDB_MAP_FULL"));
     }
 
     #[test]
@@ -326,5 +343,12 @@ mod tests {
         let heed_err = heed::Error::Io(std::io::Error::other("mmap failure"));
         let converted: KvStoreError = heed_err.into();
         assert_eq!(converted, KvStoreError::IoError("mmap failure".to_string()));
+    }
+
+    #[test]
+    fn heed_map_full_converts_to_map_full() {
+        let heed_err = heed::Error::Mdb(heed::MdbError::MapFull);
+        let converted: KvStoreError = heed_err.into();
+        assert_eq!(converted, KvStoreError::MapFull);
     }
 }

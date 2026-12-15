@@ -9,6 +9,7 @@
     "Each scenario has two valid delivery receipts and one authorization snapshot.",
     "Delivery receipts have one producer and one clock. Their recorded order can differ from the requested order.",
     "Epoch matching abstracts the snapshot correlation check. Unrelated snapshots do not establish authorization outcomes.",
+    "Committee exclusion abstracts the committee check after an epoch close. It is false when the committee contains a slashed offender or a member with stake 0.",
     "Auxiliary evidence, input pins, and fault receipts are valid. Executable fixtures test these assumptions separately.",
     "The model compares a pinned authorization expectation. It does not implement node authorization or reconstruction.",
     "The finite model does not prove liveness, cryptography, bisimilarity, or an unbounded node property."
@@ -16,11 +17,12 @@
   "positive_control": {
     "configuration": "MC_Slashing.cfg",
     "expected_exit": 0,
-    "properties": ["EvidenceOrderRecorded", "EpochCorrelationRequired", "AuthorizationMismatchReported"]
+    "properties": ["EvidenceOrderRecorded", "EpochCorrelationRequired", "AuthorizationMismatchReported", "CommitteeExclusionReported"]
   },
   "negative_controls": [
     {"configuration": "MC_Slashing_order_unsafe.cfg", "expected_exit": 12, "property": "EvidenceOrderRecorded", "knob": "ReuseRequestedOrder", "fixture": "slashing_delivery_order"},
     {"configuration": "MC_Slashing_epoch_unsafe.cfg", "expected_exit": 12, "property": "EpochCorrelationRequired", "knob": "DropEpochIdentity", "fixture": "slashing_epoch_mismatch"},
-    {"configuration": "MC_Slashing_authorization_unsafe.cfg", "expected_exit": 12, "property": "AuthorizationMismatchReported", "knob": "SuppressSlashMismatch", "fixture": "slashing_authorization_mismatch"}
+    {"configuration": "MC_Slashing_authorization_unsafe.cfg", "expected_exit": 12, "property": "AuthorizationMismatchReported", "knob": "SuppressSlashMismatch", "fixture": "slashing_authorization_mismatch"},
+    {"configuration": "MC_Slashing_committee_unsafe.cfg", "expected_exit": 12, "property": "CommitteeExclusionReported", "knob": "IgnoreCommitteeExclusion", "fixture": "slashing_committee_exclusion"}
   ]
 }

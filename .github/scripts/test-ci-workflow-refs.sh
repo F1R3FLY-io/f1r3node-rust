@@ -67,7 +67,7 @@ integration.fetch("jobs").each do |name, job|
     expected = if name == "resolve_harness"
       "${{ github.workflow_sha }}"
     elsif step.dig("with", "repository") == "F1R3FLY-io/system-integration"
-      %w[integration_tests ucc_tests].include?(name) ? "${{ needs.resolve_harness.outputs.system_integration_ref }}" : "${{ env.SYSTEM_INTEGRATION_REF }}"
+      %w[integration_tests slash_tests ucc_tests].include?(name) ? "${{ needs.resolve_harness.outputs.system_integration_ref }}" : "${{ env.SYSTEM_INTEGRATION_REF }}"
     else
       "${{ inputs.checkout_ref != '' && inputs.checkout_ref || github.sha }}"
     end
@@ -75,7 +75,7 @@ integration.fetch("jobs").each do |name, job|
     abort "#{name} must not persist checkout credentials" unless step.dig("with", "persist-credentials") == false
   end
 end
-%w[integration_tests ucc_tests].each do |name|
+%w[integration_tests slash_tests ucc_tests].each do |name|
   job = integration.dig("jobs", name)
   abort "#{name} must depend on candidate pin resolution" unless job["needs"].include?("resolve_harness")
   abort "#{name} must not receive privileged credentials" if job.to_s.match?(/secrets\.|environment/)

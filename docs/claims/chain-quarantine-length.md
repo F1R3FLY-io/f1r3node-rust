@@ -34,7 +34,7 @@ The existing legacy path for a completely absent consensus getter remains unchan
 
 ## Required properties
 
-1. Startup reads the quarantine length at the approved block's post-state hash.
+1. Startup reads the quarantine length at the post-state hash of the node's last finalized block.
 2. The adopted shard configuration contains the chain value, even when the local setting differs.
 3. A running node returns that adopted value through the epoch API.
    Finalized-block and explicit-block requests use the same source.

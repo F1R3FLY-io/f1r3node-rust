@@ -92,6 +92,15 @@ impl NodeRuntime {
     /// Returns `Ok(())` on successful node shutdown, or an error if initialization fails
     pub async fn main(&self) -> eyre::Result<()> {
         info!("NodeRuntime.main() called");
+        #[cfg(unix)]
+        let mempool_socket = match self.node_conf.api_server.mempool_admin_socket.as_deref() {
+            Some(path) => Some(crate::rust::web::mempool_admin::bind(path).await?),
+            None => None,
+        };
+        #[cfg(not(unix))]
+        if self.node_conf.api_server.mempool_admin_socket.is_some() {
+            eyre::bail!("The mempool admin socket requires Unix");
+        }
 
         // Fetch local peer node
         let local = comm::rust::who_am_i::fetch_local_peer_node(
@@ -305,6 +314,9 @@ impl NodeRuntime {
 
         // Run the node program - orchestrates all concurrent tasks
         info!("Starting node program...");
+        #[cfg(unix)]
+        let mempool_server = mempool_socket
+            .map(|socket| crate::rust::web::mempool_admin::serve(socket, admin_web_api.clone()));
         let program = self.node_program(
             api_servers,
             casper_loop,
@@ -338,6 +350,13 @@ impl NodeRuntime {
             mergeable_channels_gc_loop,
         );
 
+        #[cfg(unix)]
+        if let Some(server) = mempool_server {
+            return tokio::select! {
+                result = program => result,
+                result = server => result,
+            };
+        }
         program.await
     }
 
@@ -930,6 +949,11 @@ async fn node_discovery_loop(
         node_conf.peers_discovery.heartbeat_failure_threshold,
     )?;
 
+    let mut pinned_backoff = comm::rust::rp::connect::PinnedPeerBackoff::from_durations(
+        node_conf.peers_discovery.lookup_interval,
+        node_conf.peers_discovery.pinned_bootstrap_backoff_cap,
+    );
+
     loop {
         tracing::debug!("nodeDiscoveryLoop: Starting iteration");
 
@@ -981,6 +1005,7 @@ async fn node_discovery_loop(
             connect_fn,
             rp_conf.bootstrap.as_ref(),
             &mut failures,
+            &mut pinned_backoff,
         )
         .await
         {

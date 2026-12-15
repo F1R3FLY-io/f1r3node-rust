@@ -20,6 +20,19 @@ def fail_if(condition, message)
   abort(message) if condition
 end
 
+def pinned_action?(reference, action, workflow_path)
+  name, version = reference.split("@", 2)
+  return false unless name == action && version
+  full_sha = version.match?(/\A[0-9a-f]{40}\z/)
+  lock_path = File.join(File.dirname(workflow_path), "actions.lock")
+  lock = File.file?(lock_path) ? YAML.load_file(lock_path) : {}
+  workflow = ".github/workflows/#{File.basename(workflow_path)}"
+  entries = lock.dig("workflows", workflow)
+  return full_sha if entries.nil?
+  key = "#{name.downcase}@#{version}"
+  entries.include?(key) && lock.dig("dependencies", key, "commit").to_s.match?(/\Asha1-[0-9a-f]{40}\z/)
+end
+
 release_path, evidence_path, soakin_path, canary_path, oci_path, soak_path, ci_path, train_path, pre_push_path = ARGV
 release = YAML.load_file(release_path)
 evidence = YAML.load_file(evidence_path)
@@ -203,7 +216,7 @@ target_body = target_step&.dig("run").to_s
 fail_if(!target_body.include?('compare/${base}...${merge_base}'), "CI must verify synthetic base ancestry")
 fail_if(target_body.include?("stack-children"), "an open child pull request must not bypass protected-branch Integration Pipeline")
 target_upload = build_steps.find { |step| step["name"] == "Upload exact target evidence" }
-fail_if(target_upload&.dig("uses").to_s !~ /\Aactions\/upload-artifact@[0-9a-f]{40}\z/, "CI target evidence upload must use a full action SHA")
+fail_if(!pinned_action?(target_upload&.dig("uses").to_s, "actions/upload-artifact", ci_path), "CI target evidence upload must use a full action SHA or a locked release tag")
 pipeline = ci.dig("jobs", "pipeline")
 fail_if(pipeline["if"] != "needs.build_base.outputs.RUN_HEAVY == 'true'", "Integration Pipeline must use the validated stack decision")
 fail_if(pipeline.dig("with", "checkout_ref") != "${{ needs.build_base.outputs.TARGET_SHA }}", "Integration Pipeline must check out the validated target SHA")

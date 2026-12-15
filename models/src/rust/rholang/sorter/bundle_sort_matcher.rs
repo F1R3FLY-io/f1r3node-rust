@@ -24,10 +24,10 @@ impl Sortable<Bundle> for BundleSortMatcher {
         );
 
         ScoredTerm {
-            term: {
-                let mut b_cloned = b.clone();
-                b_cloned.body = Some(sorted_par.term);
-                b_cloned
+            term: Bundle {
+                body: Some(sorted_par.term),
+                write_flag: b.write_flag,
+                read_flag: b.read_flag,
             },
             score: Tree::<ScoreAtom>::create_node_from_i32(score, vec![sorted_par.score]),
         }

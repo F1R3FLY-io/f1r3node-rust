@@ -48,6 +48,37 @@ CODEOWNERS="$ROOT/.github/CODEOWNERS" DEV_REQUIRED="$DEV_REQUIRED" MASTER_REQUIR
     errors << "queue #{name} requires CI Parity, which runs only for a ca-release promotion" if name != "ca-release" && parity
   end
 
+  restrictions = doc.fetch("commands_restrictions", {})
+  errors << "only the update command has a restriction" unless restrictions.keys == ["update"]
+  update_conditions = Array(restrictions.dig("update", "conditions"))
+  errors << "the update restriction has #{update_conditions.size} top-level conditions, not 1" unless update_conditions.size == 1
+  update_or = update_conditions.first
+  update_or = update_or.is_a?(Hash) ? Array(update_or["or"]) : []
+  errors << "the update restriction drops the Mergify default" unless update_or.first(2) == [
+    "sender-permission>=write", {"and" => ["sender={{author}}", "from-fork"]}]
+  app_update = update_or.drop(2)
+  if app_update.size != 1 || !app_update.first.is_a?(Hash)
+    errors << "the update restriction does not add exactly one promotion app rule"
+  else
+    app = Array(app_update.first["and"]).map(&:to_s)
+    %w[sender=f1r3node-promotion[bot] author=f1r3node-promotion[bot] -from-fork].each do |c|
+      errors << "the promotion app update rule does not require #{c}" unless app.include?(c)
+    end
+    head = app.map { |c| c[/\Ahead~=(.+)\z/, 1] }.compact
+    if head.size != 1
+      errors << "the promotion app update rule does not restrict the head branch"
+    else
+      re = Regexp.new(head.first)
+      %w[backmerge/master-0123456789ab backmerge/ca-release-0123456789ab ca/sync-dev-0123456789ab].each do |h|
+        errors << "the promotion app cannot update #{h}" unless re.match?(h)
+      end
+      %w[dev master ca-canary ca-release backmerge/master-0123 promote/20261020-040859 ca/feature-x
+         fix/x backmerge/master-0123456789abc].each do |h|
+        errors << "the promotion app can update #{h}" if re.match?(h)
+      end
+    end
+  end
+
   mq = doc["merge_queue"] || {}
   errors << "the merge queue is not serial" unless mq["mode"] == "serial"
   errors << "the merge queue checks more than one pull request at a time" unless mq["max_parallel_checks"] == 1

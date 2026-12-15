@@ -485,7 +485,13 @@ async fn estimate_cost_with_deployer_matches_real_deploy_cost() {
     )
     .await
     .expect("exploratory deploy with deployer should succeed");
-    let cost_with_deployer = result_with_deployer.2;
+    let cost_with_deployer = result_with_deployer.2.cost;
+    assert!(
+        result_with_deployer.2.charges > cost_with_deployer,
+        "a transfer settles refunds, so its charges ({}) must exceed its cost ({})",
+        result_with_deployer.2.charges,
+        cost_with_deployer
+    );
 
     // Step 4: Assert costs match exactly
     assert_eq!(
@@ -507,7 +513,7 @@ async fn estimate_cost_with_deployer_matches_real_deploy_cost() {
     )
     .await
     .expect("exploratory deploy without deployer should succeed");
-    let cost_without_deployer = result_without_deployer.2;
+    let cost_without_deployer = result_without_deployer.2.cost;
 
     // Step 6: Assert costs differ — this pins the original bug (#53)
     // Under an ephemeral identity the vault path diverges (no vault exists
@@ -564,7 +570,8 @@ async fn estimate_cost_deploy_id_is_64_bytes_on_deployer_path() {
     )
     .await
     .expect("exploratory deploy with deployer should succeed");
-    let (pars_with, _block_with, cost_with) = result_with_deployer;
+    let (pars_with, _block_with, estimate_with) = result_with_deployer;
+    let cost_with = estimate_with.cost;
 
     let sig_with = extract_deploy_id_sig(&pars_with[0])
         .expect("Some(deployer) path should return a GDeployId unforgeable on rho:rchain:deployId");
@@ -590,7 +597,8 @@ async fn estimate_cost_deploy_id_is_64_bytes_on_deployer_path() {
     )
     .await
     .expect("exploratory deploy without deployer should succeed");
-    let (pars_without, _block_without, cost_without) = result_without_deployer;
+    let (pars_without, _block_without, estimate_without) = result_without_deployer;
+    let cost_without = estimate_without.cost;
 
     let sig_without = extract_deploy_id_sig(&pars_without[0])
         .expect("None path should return a GDeployId unforgeable on rho:rchain:deployId");

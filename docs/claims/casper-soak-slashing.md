@@ -20,6 +20,7 @@ artifacts:
   - formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_order_unsafe.cfg
   - formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_epoch_unsafe.cfg
   - formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_authorization_unsafe.cfg
+  - formal/tlaplus/casper_soak/profiles/slashing/MC_Slashing_committee_unsafe.cfg
   - formal/tlaplus/casper_soak/profiles/slashing/verification-plan.jsonc
   - formal/tlaplus/casper_soak/profiles/slashing/README.md
 refutation: bounded-safety-pass
@@ -68,6 +69,7 @@ Report differences from reviewed fixture expectations without granting slash aut
 - Evidence arrival permutations and merge-lost slash scenarios.
 - Same-key rebond, stale epochs, duplicate evidence, and forged-deploy scenarios.
 - Missing dependencies and restart during evidence delivery.
+- Committee exclusion after an epoch close (issue #1248). The committee must not contain a slashed offender or a member with stake 0.
 
 Unavailable test interfaces produce a blocked scenario, not a passing result. Adding or repairing node interfaces is outside these epics.
 
@@ -78,6 +80,7 @@ Unavailable test interfaces produce a blocked scenario, not a passing result. Ad
 | EvidenceOrderRecorded | ReuseRequestedOrder | slashing_delivery_order | Request A then B, observe B then A. Retain observed order and report incomplete coverage of the requested order. |
 | EpochCorrelationRequired | DropEpochIdentity | slashing_epoch_mismatch | Supply an observation from an unrelated epoch. Quarantine it and report `incomplete`. |
 | AuthorizationMismatchReported | SuppressSlashMismatch | slashing_authorization_mismatch | Supply correlated evidence with authorization opposite to the pinned expectation. Expect `product_failure`. |
+| CommitteeExclusionReported | IgnoreCommitteeExclusion | slashing_committee_exclusion | After an epoch close, supply a committee that contains the slashed offender with stake 0. Expect `product_failure`. |
 
 A clean fixture uses a complete known transcript. Each negative control mutates profile handling, not the node, and must violate its named property.
 
@@ -95,11 +98,11 @@ TASK-017-9 checks synthetic qualification records for delivery receipts, parent 
 
 All live requests remain blocked. Actual node interface qualification belongs to TASK-017-12.
 
-The family includes merge-lost slash, missing evidence, forged deploy, rebond, duplicate offender evidence, stale epochs, and restart during delivery.
+The family includes merge-lost slash, missing evidence, forged deploy, rebond, duplicate offender evidence, stale epochs, restart during delivery, and committee exclusion after an epoch close.
 
 Rejection records alone do not authorize slashing. Reconstruction is supplementary, and node bisimilarity proofs remain external to this profile.
 
-TASK-018-3 must adapt evidence encoding, delivery receipts, pre-state/epoch fields, authorization results, and merge-rejected recovery observations.
+TASK-018-3 must adapt evidence encoding, delivery receipts, pre-state/epoch fields, authorization results, merge-rejected recovery observations, and epoch close receipts with committee snapshots.
 
 Pre-merge work defines and verifies the profile against current supported interfaces and controlled transcripts.
 

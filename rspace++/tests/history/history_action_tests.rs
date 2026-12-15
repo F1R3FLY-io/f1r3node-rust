@@ -43,6 +43,28 @@ fn reset_method_of_history_should_work() {
 }
 
 #[test]
+fn reset_reports_a_missing_nonempty_root() {
+    let history = create_empty_history();
+    let missing = Blake2b256Hash::new(b"missing history root");
+
+    assert!(matches!(
+        history.reset(&missing),
+        Err(HistoryError::RadixTreeError(RadixTreeError::MissingNode { ptr })) if ptr == missing
+    ));
+    assert!(history.reset(&RadixHistory::empty_root_node_hash()).is_ok());
+}
+
+#[test]
+fn create_reports_a_missing_nonempty_root() {
+    let missing = Blake2b256Hash::new(b"missing history root");
+
+    assert!(matches!(
+        HistoryInstances::create(missing.clone(), Arc::new(InMemoryKeyValueStore::new())),
+        Err(HistoryError::RadixTreeError(RadixTreeError::MissingNode { ptr })) if ptr == missing
+    ));
+}
+
+#[test]
 fn creating_ten_records_should_work() {
     let (history_actions, insert_actions): (Vec<HistoryAction>, Vec<InsertAction>) =
         (0..10).map(zeros_and).map(history_insert).unzip();

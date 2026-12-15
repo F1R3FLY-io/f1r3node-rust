@@ -7,7 +7,7 @@ use std::sync::Arc;
 use shared::rust::ByteVector;
 use shared::rust::store::key_value_store::KeyValueStore;
 
-use crate::rspace::errors::HistoryError;
+use crate::rspace::errors::{HistoryError, RadixTreeError};
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::history::history::{History, StagedHistory};
 use crate::rspace::history::history_action::{HistoryAction, HistoryActionTrait};
@@ -26,7 +26,7 @@ impl RadixHistory {
         store: Arc<dyn KeyValueStore>,
     ) -> Result<RadixHistory, HistoryError> {
         let imple = RadixTreeImpl::new(store.clone());
-        let node = imple.load_node(root.bytes(), Some(true))?;
+        let node = Self::load_root(&imple, &root)?;
 
         Ok(RadixHistory {
             root_hash: root,
@@ -34,6 +34,17 @@ impl RadixHistory {
             imple,
             store,
         })
+    }
+
+    /// The empty tree is never written to the store, so its root is the one
+    /// root that may be absent.
+    fn load_root(imple: &RadixTreeImpl, root: &Blake2b256Hash) -> Result<Node, RadixTreeError> {
+        match imple.load_node(root.bytes()) {
+            Err(RadixTreeError::MissingNode { .. }) if *root == Self::empty_root_node_hash() => {
+                Ok(empty_node())
+            }
+            result => result,
+        }
     }
 
     pub fn create_store(store: Arc<dyn KeyValueStore>) -> Arc<dyn KeyValueStore> { store }
@@ -108,7 +119,7 @@ impl History for RadixHistory {
 
     fn reset(&self, root: &Blake2b256Hash) -> Result<Box<dyn History>, HistoryError> {
         let imple = RadixTreeImpl::new(self.store.clone());
-        let node = imple.load_node(root.bytes(), Some(true))?;
+        let node = Self::load_root(&imple, root)?;
 
         Ok(Box::new(RadixHistory {
             root_hash: root.clone(),

@@ -5,7 +5,6 @@ use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::history_repository::{
     HistoryRepository, HistoryRepositoryInstances,
 };
-use rspace_plus_plus::rspace::history::roots_store::{RootsStore, RootsStoreInstances};
 use rspace_plus_plus::rspace::hot_store_action::{HotStoreAction, InsertAction, InsertData};
 use rspace_plus_plus::rspace::shared::rspace_store_manager::get_or_create_rspace_store;
 use shared::rust::store::key_value_store::KeyValueStore;
@@ -72,7 +71,7 @@ fn checkpoint_makes_the_new_state_durable_in_one_history_environment_transaction
 }
 
 #[test]
-fn repository_reopened_after_a_checkpoint_starts_at_the_new_root_and_reads_its_data() {
+fn repository_reopened_after_a_checkpoint_holds_the_new_root_and_reads_its_data() {
     let dir = tempfile::tempdir().unwrap();
     let store =
         get_or_create_rspace_store(dir.path().join("store").to_str().unwrap(), 1 << 28).unwrap();
@@ -90,7 +89,7 @@ fn repository_reopened_after_a_checkpoint_starts_at_the_new_root_and_reads_its_d
         .base()
         .get_data(&"channel-1-2".to_string());
 
-    assert_eq!(reopened.root(), new_root);
+    assert!(reopened.contains_root(&new_root).unwrap());
     assert_eq!(data.iter().map(|datum| datum.a.clone()).collect::<Vec<_>>(), vec![
         "data-2".to_string()
     ]);
@@ -126,7 +125,7 @@ fn lmdb_roots_store_reset_reads_once_and_never_writes() {
             .unwrap();
     let first = repo.checkpoint(batch(1, 4));
     let second = first.checkpoint(batch(2, 4));
-    let roots = [repo.root(), first.root(), second.root()];
+    let roots = [first.root(), second.root()];
 
     let (reads, writes) = roots_store_counters(|| {
         for root in &roots {
@@ -134,12 +133,12 @@ fn lmdb_roots_store_reset_reads_once_and_never_writes() {
         }
     });
 
-    assert_eq!((reads, writes), (3, 0));
+    assert_eq!((reads, writes), (2, 0));
     assert!(repo.reset(&Blake2b256Hash::new(b"absent root")).is_err());
 }
 
 #[test]
-fn lmdb_roots_store_record_root_commits_both_keys_in_one_write() {
+fn lmdb_roots_store_record_root_commits_in_one_write() {
     let dir = tempfile::tempdir().unwrap();
     let store =
         get_or_create_rspace_store(dir.path().join("store").to_str().unwrap(), 1 << 28).unwrap();
@@ -154,29 +153,5 @@ fn lmdb_roots_store_record_root_commits_both_keys_in_one_write() {
     repo.record_root(&root).unwrap();
 
     assert_eq!(environment_txn_id(&roots_kv) - before, 1);
-    assert!(repo.contains_root(&root).unwrap());
-    assert_eq!(
-        RootsStoreInstances::roots_store(roots_kv)
-            .current_root()
-            .unwrap(),
-        Some(root)
-    );
-}
-
-#[test]
-fn lmdb_repository_reopens_at_the_last_committed_root_after_resets() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("store");
-    let store = get_or_create_rspace_store(path.to_str().unwrap(), 1 << 28).unwrap();
-    let (history, roots, cold) = (store.history.clone(), store.roots.clone(), store.cold.clone());
-    let repo: Repo =
-        HistoryRepositoryInstances::lmdb_repository(store.history, store.roots, store.cold)
-            .unwrap();
-    let first = repo.checkpoint(batch(1, 4));
-    let second = first.checkpoint(batch(2, 4));
-    second.reset(&first.root()).unwrap();
-
-    let reopened: Repo = HistoryRepositoryInstances::lmdb_repository(history, roots, cold).unwrap();
-
-    assert_eq!(reopened.root(), second.root());
+    assert!(repo.root_recorded(&root).unwrap());
 }

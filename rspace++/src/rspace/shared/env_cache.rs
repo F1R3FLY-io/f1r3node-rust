@@ -67,9 +67,14 @@ fn open_cached(
     env_builder.map_size(max_env_size);
     env_builder.max_dbs(max_dbs);
     env_builder.max_readers(2048);
+    // Every store is keyed by hashes, so pages adjacent in the file are
+    // unrelated. Once a store outgrows the page cache, kernel read-ahead turns
+    // each missed page into a multi-megabyte read of pages nobody asked for.
+    let mut flags = EnvFlags::NO_READ_AHEAD;
     if without_sync {
-        unsafe { env_builder.flags(EnvFlags::NO_SYNC) };
+        flags |= EnvFlags::NO_SYNC;
     }
+    unsafe { env_builder.flags(flags) };
     // SAFETY: heed::EnvOpenOptions::open is unsafe because LMDB mmaps the
     // data file. Callers must guarantee that:
     //   1. No other process modifies the file while this Env is alive.
@@ -127,6 +132,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = get_or_open_env(dir.path(), 1 << 20, 4).unwrap();
         assert_eq!(env.get_flags().unwrap() & EnvFlags::NO_SYNC.bits(), 0);
+    }
+
+    #[test]
+    fn every_environment_is_opened_without_read_ahead() {
+        let durable_dir = tempfile::tempdir().unwrap();
+        let without_sync_dir = tempfile::tempdir().unwrap();
+        let durable = get_or_open_env(durable_dir.path(), 1 << 20, 4).unwrap();
+        let without_sync = open_env_without_sync(without_sync_dir.path(), 1 << 20, 4).unwrap();
+        for env in [durable, without_sync] {
+            assert_ne!(env.get_flags().unwrap() & EnvFlags::NO_READ_AHEAD.bits(), 0);
+        }
     }
 
     #[test]

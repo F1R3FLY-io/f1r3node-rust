@@ -9,10 +9,13 @@ This profile verifies controlled transcripts for [CLAIM-CASPER-SOAK-006](../../.
 | EvidenceOrderRecorded | ReuseRequestedOrder | slashing_delivery_order |
 | EpochCorrelationRequired | DropEpochIdentity | slashing_epoch_mismatch |
 | AuthorizationMismatchReported | SuppressSlashMismatch | slashing_authorization_mismatch |
+| CommitteeExclusionReported | IgnoreCommitteeExclusion | slashing_committee_exclusion |
 
 The model has two scenarios and three observations per scenario. Each scenario has two delivery receipts and one authorization snapshot.
 
 The model permits both delivery orders, matching or unrelated snapshot epochs, and matching or different authorization outcomes. It assumes valid auxiliary fields and receipts.
+
+The model also permits a committee that contains or excludes a slashed offender after an epoch close. A committee that contains a slashed offender or a member with stake 0 is a product failure.
 
 The executable checks malformed evidence, input pins, missing observations, restart linkage, and independent failures outside those model assumptions.
 
@@ -36,11 +39,17 @@ The synthetic fixtures check comparison behavior. Their expected outcomes do not
 
 ## Scheduling and correlation
 
-Schedule actions include evidence delivery, pause, delayed delivery, rebond, and restart. Unique step identities and backward dependencies define the requested schedule.
+Schedule actions include evidence delivery, pause, delayed delivery, rebond, restart, and epoch close. Unique step identities and backward dependencies define the requested schedule.
 
 Receipts must record applied actions, exact targets, and Boolean observation flags. Restart receipts require the predecessor, fresh successor, observed exit, exit code, and readiness.
 
 Rebond receipts identify the offender and the old and new epochs. The new epoch cannot exceed the request observation epoch.
+
+An epoch close step identifies the old and new epochs. The new epoch must equal the request observation epoch. Its receipt records `epoch_close_observed`.
+
+The `epoch_committee_exclusion` family requires an epoch close after an evidence delivery. The snapshot then records the committee as validator and stake pairs.
+
+The classifier reports `zero_stake_committee_member` for each member with stake 0. It reports `slashed_offender_in_committee` for each authorized offender in the committee. A missing committee makes the scenario incomplete.
 
 Delivery receipts remain separate from requests. Comparable receipts have one producer and clock, increasing sequence numbers, and nondecreasing timestamps.
 
@@ -54,7 +63,7 @@ Expected stale-evidence or forged-deploy rejection can pass a scenario. Malforme
 
 ## Limits
 
-The executable permits 16 evidence descriptors, 24 schedule steps, 32 snapshot entries, and 64 transport records. These bounds differ from the finite model bounds.
+The executable permits 16 evidence descriptors, 24 schedule steps, 32 snapshot entries, 32 committee members, and 64 transport records. These bounds differ from the finite model bounds.
 
 Only synthetic protocol-6 unary evidence with the baseline rejected-slash rule is qualified. Live, post-merge, alternate-encoding, alternate-rule, and economic-neglect requests remain blocked.
 

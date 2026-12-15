@@ -172,12 +172,9 @@ impl From<KvStoreError> for RadixTreeError {
 #[derive(Debug, Clone, PartialEq)]
 pub enum RootError {
     KvStoreError(String),
-    UnknownRootError(String),
     /// A specific root the store does not hold, carried typed so a caller can
-    /// fetch it from peers. Distinct from [`RootError::UnknownRootError`],
-    /// which reports storewide conditions in prose: this one names an artifact
-    /// that exists elsewhere and is absent here — a fact about this node's
-    /// sync, and the only RootError a validator may answer with "ask me later".
+    /// fetch it from peers: a fact about this node's sync, and the only
+    /// RootError a validator may answer with "ask me later".
     RootNotFound(crate::rspace::hashing::blake2b256_hash::Blake2b256Hash),
 }
 
@@ -185,9 +182,8 @@ impl std::fmt::Display for RootError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             RootError::KvStoreError(err) => write!(f, "Key Value Store Error: {}", err),
-            RootError::UnknownRootError(err) => write!(f, "Unknown root: {}", err),
-            // Renders identically to the prose variant it replaced at the
-            // validate-and-set site, so log greps and harness scans carry over.
+            // The doubled prefix is the historical rendering that log greps and
+            // harness scans match.
             RootError::RootNotFound(root) => write!(f, "Unknown root: unknown root: {}", root),
         }
     }

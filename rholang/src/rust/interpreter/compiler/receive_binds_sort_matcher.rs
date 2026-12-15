@@ -13,7 +13,7 @@ pub fn pre_sort_binds<T: Clone + std::fmt::Debug>(
     let mut bind_sortings: Vec<ScoredTerm<(ReceiveBind, FreeMap<T>)>> = binds
         .into_iter()
         .map(|(patterns, remainder, channel, known_free)| {
-            let sorted_bind = ReceiveSortMatcher::sort_bind(ReceiveBind {
+            let sorted_bind = ReceiveSortMatcher::sort_bind(&ReceiveBind {
                 patterns,
                 source: Some(channel),
                 remainder,

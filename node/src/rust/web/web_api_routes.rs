@@ -456,14 +456,16 @@ async fn pending_deploys_logic(
     path = "/api/balance/{address}",
     params(
         ("address" = String, Path, description = "Native-token wallet address (Base58-encoded, starts with `1111`)"),
-        ("block_hash" = Option<String>, Query, description = "Block hash to query against; defaults to the last-finalized block"),
+        ("block_hash" = Option<String>, Query, description = "Full block hash or a hex prefix of at least 6 characters; defaults to the last-finalized block"),
     ),
     responses(
         (status = 200, description = "Native-token balance for the address", body = BalanceResponse),
         (status = 400, description = "Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
-        (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
+        (status = 404, description = "No block matches the hash or prefix (`block_not_found`)", body = ApiErrorResponse),
+        (status = 410, description = "The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`)", body = ApiErrorResponse),
         (status = 422, description = "Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`)", body = ApiErrorResponse),
         (status = 500, description = "Node-side failure (`interpreter_internal_error`)", body = ApiErrorResponse),
+        (status = 503, description = "The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`)", body = ApiErrorResponse),
     ),
     tag = "Query"
 )]
@@ -485,14 +487,16 @@ pub async fn balance_handler(
     path = "/api/registry/{uri}",
     params(
         ("uri" = String, Path, description = "Registry URI (e.g. `rho:id:...`)"),
-        ("block_hash" = Option<String>, Query, description = "Block hash to query against; defaults to the last-finalized block"),
+        ("block_hash" = Option<String>, Query, description = "Full block hash or a hex prefix of at least 6 characters; defaults to the last-finalized block"),
     ),
     responses(
         (status = 200, description = "Rholang value stored at the registry URI", body = RegistryResponse),
         (status = 400, description = "Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
-        (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
+        (status = 404, description = "No block matches the hash or prefix (`block_not_found`)", body = ApiErrorResponse),
+        (status = 410, description = "The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`)", body = ApiErrorResponse),
         (status = 422, description = "Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`)", body = ApiErrorResponse),
         (status = 500, description = "Node-side failure (`interpreter_internal_error`)", body = ApiErrorResponse),
+        (status = 503, description = "The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`)", body = ApiErrorResponse),
     ),
     tag = "Query"
 )]
@@ -512,14 +516,16 @@ pub async fn registry_handler(
     get,
     path = "/api/validators",
     params(
-        ("block_hash" = Option<String>, Query, description = "Block hash to query against; defaults to the last-finalized block"),
+        ("block_hash" = Option<String>, Query, description = "Full block hash or a hex prefix of at least 6 characters; defaults to the last-finalized block"),
     ),
     responses(
         (status = 200, description = "Active validator set with stake weights", body = ValidatorsResponse),
         (status = 400, description = "Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
-        (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
+        (status = 404, description = "No block matches the hash or prefix (`block_not_found`)", body = ApiErrorResponse),
+        (status = 410, description = "The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`)", body = ApiErrorResponse),
         (status = 422, description = "Exploratory deploy execution failed (`rholang_execution_error`)", body = ApiErrorResponse),
         (status = 500, description = "Node-side failure (`interpreter_internal_error`)", body = ApiErrorResponse),
+        (status = 503, description = "The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`)", body = ApiErrorResponse),
     ),
     tag = "Query"
 )]
@@ -569,15 +575,17 @@ use crate::rust::api::web_api::{
     path = "/api/estimate-cost",
     request_body = EstimateCostRequest,
     params(
-        ("block_hash" = Option<String>, Query, description = "Block hash to query against; defaults to the last-finalized block"),
+        ("block_hash" = Option<String>, Query, description = "Full block hash or a hex prefix of at least 6 characters; defaults to the last-finalized block"),
     ),
     responses(
         (status = 200, description = "Estimated phlogiston (gas) cost for the given Rholang term", body = EstimateCostResponse),
         (status = 400, description = "Malformed request body, invalid Rholang term, invalid deployer key, or invalid block hash (`invalid_request_body`, `illegal_argument`, `rholang_bad_term`, `invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
-        (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
+        (status = 404, description = "No block matches the hash or prefix (`block_not_found`)", body = ApiErrorResponse),
+        (status = 410, description = "The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`)", body = ApiErrorResponse),
         (status = 415, description = "Unsupported content type (`invalid_request_body`)", body = ApiErrorResponse),
         (status = 422, description = "Invalid JSON field type or value (`invalid_request_body`), or execution failed (`rholang_execution_error`, `out_of_phlogistons`)", body = ApiErrorResponse),
         (status = 500, description = "Node-side failure (`interpreter_internal_error`)", body = ApiErrorResponse),
+        (status = 503, description = "The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`)", body = ApiErrorResponse),
     ),
     tag = "Query"
 )]
@@ -603,14 +611,16 @@ pub async fn estimate_cost_handler(
     get,
     path = "/api/epoch/rewards",
     params(
-        ("block_hash" = Option<String>, Query, description = "Block hash to query against; defaults to the last-finalized block"),
+        ("block_hash" = Option<String>, Query, description = "Full block hash or a hex prefix of at least 6 characters; defaults to the last-finalized block"),
     ),
     responses(
         (status = 200, description = "Per-validator reward amounts for the current epoch", body = EpochRewardsResponse),
         (status = 400, description = "Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
-        (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
+        (status = 404, description = "No block matches the hash or prefix (`block_not_found`)", body = ApiErrorResponse),
+        (status = 410, description = "The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`)", body = ApiErrorResponse),
         (status = 422, description = "Exploratory deploy execution failed, e.g. arithmetic overflow due to node desync (`rholang_execution_error`)", body = ApiErrorResponse),
         (status = 500, description = "Node-side failure (`interpreter_internal_error`)", body = ApiErrorResponse),
+        (status = 503, description = "The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`)", body = ApiErrorResponse),
     ),
     tag = "Query"
 )]
@@ -630,14 +640,16 @@ pub async fn epoch_rewards_handler(
     path = "/api/validator/{pubkey}",
     params(
         ("pubkey" = String, Path, description = "Validator secp256k1 public key as a 65-byte uncompressed hex string"),
-        ("block_hash" = Option<String>, Query, description = "Block hash to query against; defaults to the last-finalized block"),
+        ("block_hash" = Option<String>, Query, description = "Full block hash or a hex prefix of at least 6 characters; defaults to the last-finalized block"),
     ),
     responses(
         (status = 200, description = "Validator bond status and stake at the given block", body = ValidatorStatusResponse),
         (status = 400, description = "Invalid public key or block hash, or node is not read-only (`illegal_argument`, `invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
-        (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
+        (status = 404, description = "No block matches the hash or prefix (`block_not_found`)", body = ApiErrorResponse),
+        (status = 410, description = "The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`)", body = ApiErrorResponse),
         (status = 422, description = "Exploratory deploy execution failed (`rholang_execution_error`)", body = ApiErrorResponse),
         (status = 500, description = "Node-side failure (`interpreter_internal_error`)", body = ApiErrorResponse),
+        (status = 503, description = "The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`)", body = ApiErrorResponse),
     ),
     tag = "Query"
 )]
@@ -749,7 +761,9 @@ mod tests {
         ) -> eyre::Result<crate::rust::api::web_api::PrepareResponse> {
             unimplemented!()
         }
-        async fn deploy(&self, _: DeployRequest) -> eyre::Result<String> { unimplemented!() }
+        async fn deploy(&self, _: DeployRequest, _: Option<[u8; 32]>) -> eyre::Result<String> {
+            unimplemented!()
+        }
         async fn get_data_at_par(
             &self,
             _: DataAtNameByBlockHashRequest,
@@ -1134,6 +1148,16 @@ mod router_tests {
         async fn propose(&self) -> eyre::Result<String> { Ok("proposed".to_string()) }
 
         async fn propose_result(&self) -> eyre::Result<String> { Ok("result".to_string()) }
+
+        async fn evict_pending_deploy(
+            &self,
+            _: Vec<u8>,
+            _: Option<[u8; 32]>,
+        ) -> eyre::Result<
+            Option<block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction>,
+        > {
+            unimplemented!()
+        }
     }
 
     struct StubNodeDiscovery;
@@ -1177,6 +1201,16 @@ mod router_tests {
 
     struct CannedWebApi {
         is_ready: bool,
+        deployed_owners: std::sync::Mutex<Vec<Option<[u8; 32]>>>,
+    }
+
+    impl CannedWebApi {
+        fn new(is_ready: bool) -> Self {
+            Self {
+                is_ready,
+                deployed_owners: std::sync::Mutex::new(Vec::new()),
+            }
+        }
     }
 
     #[async_trait::async_trait]
@@ -1223,7 +1257,8 @@ mod router_tests {
             })
         }
 
-        async fn deploy(&self, _: DeployRequest) -> eyre::Result<String> {
+        async fn deploy(&self, _: DeployRequest, owner: Option<[u8; 32]>) -> eyre::Result<String> {
+            self.deployed_owners.lock().unwrap().push(owner);
             Ok("deploy-accepted".to_string())
         }
 
@@ -1376,6 +1411,7 @@ mod router_tests {
         ) -> eyre::Result<EstimateCostResponse> {
             Ok(EstimateCostResponse {
                 cost: 55,
+                charges: 70,
                 block_number: 5,
                 block_hash: "aa".to_string(),
                 deployer_identity: if deployer.is_some() {
@@ -1419,6 +1455,10 @@ mod router_tests {
     fn app_state() -> AppState { app_state_with_readiness(true) }
 
     fn app_state_with_readiness(is_ready: bool) -> AppState {
+        app_state_with_web_api(Arc::new(CannedWebApi::new(is_ready)))
+    }
+
+    fn app_state_with_web_api(web_api: Arc<CannedWebApi>) -> AppState {
         let engine_cell = EngineCell::init();
         let block_report_api = BlockReportAPI::new(
             casper::rust::reporting_casper::noop(),
@@ -1454,7 +1494,7 @@ mod router_tests {
 
         AppState::new(
             Arc::new(StubAdminWebApi),
-            Arc::new(CannedWebApi { is_ready }),
+            web_api,
             Arc::new(block_report_api),
             RPConfCell::new(rp_conf),
             Arc::new(ConnectionsCell::new()),
@@ -1670,6 +1710,60 @@ mod router_tests {
         assert_eq!(json["error"], "invalid_request_body");
     }
 
+    async fn post_deploy(router: Router, body: &str, receipt: Option<&str>) -> StatusCode {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/deploy")
+            .header("content-type", "application/json");
+        if let Some(receipt) = receipt {
+            request = request.header("x-queue-admission", receipt);
+        }
+        router
+            .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn deploy_route_forwards_a_valid_queue_admission_receipt() {
+        let web_api = Arc::new(CannedWebApi::new(true));
+        let router = crate::rust::web::routes::Routes::create_main_routes(false, 1024)
+            .with_state(app_state_with_web_api(web_api.clone()));
+        let body = serde_json::json!({
+            "data": {
+                "term": "Nil",
+                "timestamp": 1,
+                "phloPrice": "1",
+                "phloLimit": 100,
+                "validAfterBlockNumber": 0,
+                "shardId": "root",
+            },
+            "deployer": "04aa",
+            "signature": "bb",
+            "sigAlgorithm": "secp256k1",
+        })
+        .to_string();
+        let proof = [0x5a; 32];
+
+        assert_eq!(
+            post_deploy(router.clone(), &body, None).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            post_deploy(router.clone(), &body, Some(&hex::encode(proof))).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            post_deploy(router, &body, Some("not-hex")).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(*web_api.deployed_owners.lock().unwrap(), [
+            None,
+            Some(proof)
+        ]);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn deploy_and_explore_deploy_routes_answer() {
         let deploy_body = serde_json::json!({
@@ -1856,6 +1950,7 @@ mod router_tests {
             post_response("/estimate-cost?block_hash=aa", r#"{"term":"Nil"}"#).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["cost"], 55);
+        assert_eq!(json["charges"], 70);
         assert_eq!(json["deployerIdentity"], "ephemeral");
     }
 

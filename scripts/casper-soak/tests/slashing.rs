@@ -88,6 +88,7 @@ impl Fixture {
             "slashing-recovery",
             "slashing-linked-restart",
             "slashing-rebond-receipts",
+            "slashing-epoch-close-receipts",
         ] {
             let mut proof = json!({"capability":name,"status":"qualified"});
             for key in [
@@ -194,6 +195,9 @@ impl Fixture {
                     "rebond" => {
                         p["rebond_observed"] = true.into();
                     }
+                    "close_epoch" => {
+                        p["epoch_close_observed"] = true.into();
+                    }
                     _ => (),
                 }
                 ("step_ack", p)
@@ -221,6 +225,16 @@ impl Fixture {
         let mut p = json!({"fixture_digest":self.request["inputs"]["fixture"]["sha256"],"applied_steps":["load_evidence_fixture","capture_authorization"],"target_incarnation":target,"entries":observed(json!(entries))});
         for key in COMPATIBILITY {
             p[*key] = self.request[*key].clone();
+        }
+        if self.request["schedule"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["action"] == "close_epoch")
+        {
+            p["committee"] = observed(
+                json!([{"validator":"validator-1","stake":"100"},{"validator":"validator-2","stake":"200"}]),
+            );
         }
         payloads.push(("slashing_snapshot", p));
         for (i, (kind, payload)) in payloads.into_iter().enumerate() {
@@ -304,6 +318,11 @@ impl Fixture {
             );
         }
         value
+    }
+    fn close_epoch(&mut self) {
+        self.request["scenario_family"] = "epoch_committee_exclusion".into();
+        self.request["schedule"].as_array_mut().unwrap().push(json!({"step_id":"close-epoch-1","action":"close_epoch","from_epoch":"5","to_epoch":"6","incarnation":"incarnation-1","depends_on":["deliver-a","deliver-b"]}));
+        self.configure();
     }
     fn restart(&mut self) {
         self.request["scenario_family"] = "restart_during_delivery".into();
@@ -404,6 +423,107 @@ fn scenario_families_and_expected_rejections() {
     f.request["evidence_fixture"][0]["stake"] = "0".into();
     f.configure();
     f.invoke(0, "passed");
+}
+#[test]
+fn epoch_committee_exclusion() {
+    let mut f = Fixture::new("epoch_committee_exclusion");
+    f.close_epoch();
+    let v = f.invoke(0, "passed");
+    assert_eq!(
+        v["measurements"]["committee"]["value"],
+        json!([{"validator":"validator-1","stake":"100"},{"validator":"validator-2","stake":"200"}])
+    );
+    let mut f = Fixture::new("slashing_committee_exclusion");
+    f.close_epoch();
+    f.payload()["committee"]["value"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"validator":"offender-1","stake":"0"}));
+    let v = f.invoke(1, "product_failure");
+    let kinds: Vec<_> = v["product_failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["kind"].clone())
+        .collect();
+    assert_eq!(
+        kinds,
+        json!([
+            "zero_stake_committee_member",
+            "slashed_offender_in_committee"
+        ])
+        .as_array()
+        .unwrap()
+        .clone()
+    );
+    let mut f = Fixture::new("committee-missing");
+    f.close_epoch();
+    f.payload()["committee"] = missing();
+    let v = f.invoke(1, "incomplete");
+    assert!(v["missing_observations"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("committee")));
+    let mut f = Fixture::new("epoch-close-unobserved");
+    f.close_epoch();
+    f.observations[2]["payload"]["epoch_close_observed"] = false.into();
+    let v = f.invoke(1, "incomplete");
+    assert!(v["missing_observations"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("step:close-epoch-1")));
+    let mut f = Fixture::new("epoch-close-unobserved-offender");
+    f.close_epoch();
+    f.observations[2]["payload"]["epoch_close_observed"] = false.into();
+    f.payload()["committee"]["value"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"validator":"offender-1","stake":"0"}));
+    let v = f.invoke(1, "incomplete");
+    assert!(v["product_failures"].as_array().unwrap().is_empty());
+    assert!(v["missing_observations"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("committee_after_epoch_close")));
+    let mut f = Fixture::new("epoch-close-before-delivery");
+    f.close_epoch();
+    f.request["schedule"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["depends_on"] = json!([]);
+    f.configure();
+    let close = f.observations.remove(2);
+    f.observations.insert(0, close);
+    for (i, v) in f.observations.iter_mut().enumerate() {
+        v["producer_sequence"] = (i + 1).to_string().into();
+        v["time"]["monotonic_ns"] = ((i + 1) * 10).to_string().into();
+    }
+    let v = f.invoke(1, "incomplete");
+    assert!(v["missing_observations"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("committee_after_epoch_close")));
+    let mut f = Fixture::new("committee-empty");
+    f.close_epoch();
+    f.payload()["committee"] = observed(json!([]));
+    let v = f.invoke(1, "incomplete");
+    assert!(v["missing_observations"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("committee")));
+    let mut f = Fixture::new("missing-epoch-close-capability");
+    f.close_epoch();
+    f.manifest["capabilities"]
+        .as_object_mut()
+        .unwrap()
+        .remove("slashing-epoch-close-receipts");
+    f.seal();
+    let v = f.invoke(3, "blocked");
+    assert_eq!(
+        v["blocked_reasons"],
+        json!(["missing_capability:slashing-epoch-close-receipts"])
+    );
 }
 #[test]
 fn independent_failures_and_unknown_measurements() {

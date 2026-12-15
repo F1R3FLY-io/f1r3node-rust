@@ -134,11 +134,8 @@ impl InitializingSpec {
         let start_path1 = vec![(post_state_hash, None::<u8>)];
 
         let rspace_store = &fixture.rspace_store;
-        let genesis_exporter_impl = RSpaceExporterStore::create(
-            rspace_store.history.clone(),
-            rspace_store.cold.clone(),
-            rspace_store.roots.clone(),
-        );
+        let genesis_exporter_impl =
+            RSpaceExporterStore::create(rspace_store.history.clone(), rspace_store.cold.clone());
         let genesis_exporter_arc = Arc::new(genesis_exporter_impl);
 
         // Build all StoreItems requests/responses dynamically until exporter indicates completion.
@@ -623,6 +620,80 @@ async fn a_failed_restore_requests_the_approved_block_again() {
     InitializingSpec::after_each(&fixture);
 }
 
+/// Issue #1299: Initializing keeps re-sending ApprovedBlockRequest while
+/// waiting, because a single send can be lost on the responder when a cached
+/// channel still points at the validator's previous pod.
+#[tokio::test(start_paused = true)]
+async fn periodic_retry_re_asks_the_approved_block_while_waiting() {
+    use std::time::Duration;
+
+    use casper::rust::engine::engine::Engine;
+    use models::casper::ApprovedBlockRequestProto;
+    use prost::Message;
+
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+
+    let the_init = Arc::new(|| {
+        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+    });
+
+    let engine_cell = Arc::new(EngineCell::init());
+    let initializing_engine = create_initializing_engine(&fixture, the_init, engine_cell.clone())
+        .await
+        .expect("Failed to create Initializing engine");
+
+    initializing_engine
+        .init()
+        .await
+        .expect("init should succeed");
+
+    let expected_content = prost::bytes::Bytes::from(
+        ApprovedBlockRequestProto {
+            identifier: String::new(),
+            trim_state: true,
+        }
+        .encode_to_vec(),
+    );
+    let count_approved_requests = || {
+        fixture
+            .transport_layer
+            .get_all_requests()
+            .iter()
+            .filter(|req| match &req.msg.message {
+                Some(ProtocolMessage::Packet(packet)) => packet.content == expected_content,
+                _ => false,
+            })
+            .count()
+    };
+
+    let after_init = count_approved_requests();
+    assert!(
+        after_init >= 1,
+        "init() must send at least one ApprovedBlockRequest, got {after_init}"
+    );
+
+    tokio::task::yield_now().await;
+
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::task::yield_now().await;
+    let after_one_tick = count_approved_requests();
+    assert!(
+        after_one_tick > after_init,
+        "the retry loop must re-send ApprovedBlockRequest after one interval: \
+         before={after_init}, after={after_one_tick}"
+    );
+
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::task::yield_now().await;
+    assert!(
+        count_approved_requests() > after_one_tick,
+        "the retry loop must keep re-sending across intervals, not stop after one tick"
+    );
+
+    InitializingSpec::after_each(&fixture);
+}
+
 /// An Initializing engine whose DAG holds only the anchor of a truncated
 /// restore, at height 5. Such a restore learns its genesis hash only from the
 /// bootstrap's floor-cache response.
@@ -1018,11 +1089,8 @@ fn honest_store_items(
     use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporterInstance;
 
     let rspace_store = &fixture.rspace_store;
-    let exporter = RSpaceExporterStore::create(
-        rspace_store.history.clone(),
-        rspace_store.cold.clone(),
-        rspace_store.roots.clone(),
-    );
+    let exporter =
+        RSpaceExporterStore::create(rspace_store.history.clone(), rspace_store.cold.clone());
     let history_store = rspace_store.history.clone();
     let get_from_history =
         Arc::new(move |key: &ByteVector| history_store.get_one(key).ok().flatten());

@@ -86,6 +86,15 @@ fn exploratory_key_pair() -> &'static (PrivateKey, PublicKey) {
     EXPLORATORY_KEY_PAIR.get_or_init(|| Secp256k1.new_key_pair())
 }
 
+/// What an exploratory deploy cost, and what it charged: a deploy's phlo limit
+/// must cover its charges, which exceed its cost by the refunds settled after
+/// evaluation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExploratoryCost {
+    pub cost: u64,
+    pub charges: u64,
+}
+
 /// The parameters validity rules fork on, as genesis baked them into PoS.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsensusParameters {
@@ -1064,7 +1073,7 @@ impl RuntimeOps {
         deployer: Option<PublicKey>,
         phlo_limit: i64,
         parameters: Vec<DeployParameter>,
-    ) -> Result<(Vec<Par>, u64), CasperError> {
+    ) -> Result<(Vec<Par>, ExploratoryCost), CasperError> {
         let deploy_result = async {
             let data = DeployData {
                 term,
@@ -1268,7 +1277,7 @@ impl RuntimeOps {
         start: &StateHash,
         deploy: &Signed<DeployData>,
         name: &Par,
-    ) -> Result<(Vec<Par>, u64), CasperError> {
+    ) -> Result<(Vec<Par>, ExploratoryCost), CasperError> {
         self.capture_results_with_errors(start, deploy, name).await
     }
 
@@ -1277,7 +1286,7 @@ impl RuntimeOps {
         start: &StateHash,
         deploy: &Signed<DeployData>,
         name: &Par,
-    ) -> Result<(Vec<Par>, u64), CasperError> {
+    ) -> Result<(Vec<Par>, ExploratoryCost), CasperError> {
         self.runtime
             .reset(&Blake2b256Hash::from_bytes_prost(start))
             .await?;
@@ -1288,7 +1297,13 @@ impl RuntimeOps {
         }
 
         let cost = eval_res.cost.value.max(0) as u64;
-        Ok((self.get_data_par(name).await, cost))
+        let credits = u64::try_from(self.runtime.cost().credits())
+            .expect("a cost manager's refund credits are never negative");
+        let charges = cost.saturating_add(credits);
+        Ok((self.get_data_par(name).await, ExploratoryCost {
+            cost,
+            charges,
+        }))
     }
 
     /* Evaluates Rholang source code */

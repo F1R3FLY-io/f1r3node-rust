@@ -999,6 +999,7 @@ pub fn merge(
     // instead of starving to expiry.
     prior_rejection_counts: &HashMap<Bytes, u64>,
     name_seeds: &NameSeeds,
+    parents: &[BlockHash],
 ) -> Result<
     (
         Blake2b256Hash,
@@ -2223,9 +2224,15 @@ pub fn merge(
             .iter()
             .map(|(sig, _)| hex::encode(&sig[..std::cmp::min(8, sig.len())]))
             .collect();
+        let parents_str: Vec<_> = parents
+            .iter()
+            .map(|hash| hex::encode(&hash[..std::cmp::min(8, hash.len())]))
+            .collect();
         tracing::info!(
-            "DagMerger rejected {} slashes: {}",
+            "DagMerger rejected {} slashes (parents [{}], base {}): {}",
             rejected_slashes.len(),
+            parents_str.join(", "),
+            hex::encode(&base[..std::cmp::min(8, base.len())]),
             rejected_str.join(", ")
         );
     }

@@ -265,6 +265,7 @@ pub fn merge_blocks(
         &HashSet::new(),
         &HashMap::new(),
         &name_seeds,
+        &[],
     )
     .expect("merge");
     let rejected: HashSet<Bytes> = rejected.iter().map(|r| r.sig.clone()).collect();

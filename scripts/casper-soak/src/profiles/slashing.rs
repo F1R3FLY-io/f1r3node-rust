@@ -63,6 +63,7 @@ const FAMILIES: &[&str] = &[
     "forged_deploy",
     "duplicate_evidence",
     "restart_during_delivery",
+    "epoch_committee_exclusion",
 ];
 
 pub fn identity() -> Value {
@@ -263,6 +264,15 @@ fn request(r: &Value) -> Result<()> {
                     "The rebond identity differs."
                 );
             }
+            "close_epoch" => {
+                ensure!(
+                    step["incarnation"] == incarnation
+                        && manifest::decimal(&step["from_epoch"])?
+                            < manifest::decimal(&step["to_epoch"])?
+                        && step["to_epoch"] == r["epoch"],
+                    "The epoch close identity differs."
+                );
+            }
             "pause" | "delay_delivery" => {
                 ensure!(
                     step["incarnation"] == incarnation,
@@ -292,6 +302,10 @@ fn request(r: &Value) -> Result<()> {
             .any(|v| v["evidence_status"] == "stale" && v["evidence_epoch"] != r["epoch"]),
         "missing_evidence" => rows.values().any(|v| v["evidence_status"] == "missing"),
         "forged_deploy" => rows.values().any(|v| v["evidence_status"] == "forged"),
+        "epoch_committee_exclusion" => steps.iter().enumerate().any(|(i, s)| {
+            s["action"] == "close_epoch"
+                && steps[..i].iter().any(|s| s["action"] == "deliver_evidence")
+        }),
         "duplicate_evidence" => {
             steps
                 .iter()
@@ -328,6 +342,7 @@ fn blocked(r: &Value) -> Vec<String> {
                 match s["action"].as_str() {
                     Some("restart") => Some("slashing-linked-restart"),
                     Some("rebond") => Some("slashing-rebond-receipts"),
+                    Some("close_epoch") => Some("slashing-epoch-close-receipts"),
                     _ => None,
                 }
             }))
@@ -564,6 +579,48 @@ pub fn collect(m: &Value, a: &Value) -> Result<Value> {
         json!({"observations":observations,"rejected_observations":rejected,"duplicate_sources":duplicates}),
     )
 }
+fn committee(
+    p: &Value,
+    expected: &BTreeMap<String, Value>,
+    v: &Value,
+    failures: &mut Vec<Value>,
+    missing: &mut Vec<String>,
+) -> Result<()> {
+    let Some(members) = measurement(&p["committee"])? else {
+        missing.push("committee".to_owned());
+        return Ok(());
+    };
+    let members = array(members)?;
+    ensure!(members.len() <= 32, "The committee bound is exceeded.");
+    if members.is_empty() {
+        missing.push("committee".to_owned());
+        return Ok(());
+    }
+    let mut stakes = BTreeMap::new();
+    for member in members {
+        let validator = id(&member["validator"])?;
+        let stake = manifest::decimal(&member["stake"])?;
+        ensure!(
+            stakes.insert(validator.to_owned(), stake).is_none(),
+            "A committee member is duplicated."
+        );
+        if stake == 0 {
+            failures.push(json!({"kind":"zero_stake_committee_member","validator":validator,"source":v["raw_artifact"]}));
+        }
+    }
+    let mut slashed = BTreeSet::new();
+    for e in expected.values() {
+        if e["authorization"] == true {
+            slashed.insert(id(&e["offender"])?);
+        }
+    }
+    for offender in slashed {
+        if let Some(stake) = stakes.get(offender) {
+            failures.push(json!({"kind":"slashed_offender_in_committee","offender":offender,"stake":stake.to_string(),"source":v["raw_artifact"]}));
+        }
+    }
+    Ok(())
+}
 fn before(a: &Value, b: &Value) -> Result<bool> {
     Ok(a["producer"] == b["producer"]
         && a["time"]["clock_id"] == b["time"]["clock_id"]
@@ -649,6 +706,15 @@ pub fn classify(r: &Value, c: &Value, acknowledgments: &[Value]) -> Result<Value
                         "The rebond flag must be Boolean."
                     );
                     if p["rebond_observed"] != true {
+                        return Ok(false);
+                    }
+                }
+                "close_epoch" => {
+                    ensure!(
+                        p["epoch_close_observed"].is_boolean(),
+                        "The epoch close flag must be Boolean."
+                    );
+                    if p["epoch_close_observed"] != true {
                         return Ok(false);
                     }
                 }
@@ -819,6 +885,29 @@ pub fn classify(r: &Value, c: &Value, acknowledgments: &[Value]) -> Result<Value
                 missing.push("evidence_inventory".to_owned());
             }
             out["measurements"]["entries"] = p["entries"].clone();
+            let closes: Vec<_> = steps
+                .iter()
+                .filter(|s| s["action"] == "close_epoch")
+                .collect();
+            if !closes.is_empty() {
+                let mut ordered = true;
+                for step in closes {
+                    let Some(close) = receipts.get(id(&step["step_id"])?) else {
+                        ordered = false;
+                        continue;
+                    };
+                    for delivery in &deliveries {
+                        ordered &= before(delivery, close)?;
+                    }
+                    ordered &= before(close, v)?;
+                }
+                if ordered {
+                    committee(p, &expected, v, &mut failures, &mut missing)?;
+                } else {
+                    missing.push("committee_after_epoch_close".to_owned());
+                }
+                out["measurements"]["committee"] = p["committee"].clone();
+            }
             Ok(())
         })();
         if let Err(error) = attempt {

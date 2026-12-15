@@ -19,7 +19,7 @@ finish() {
     elif [[ "$status" == 0 ]]; then
         status=1
     fi
-    printf '{"scope":"controlled-slashing-profile","checks":"%s","exit":%s,"claim_discharge":"pending","node_execution":false,"required_rust_tests":7,"required_cases":66,"required_invocations":72,"required_model_controls":4}\n' "$outcome" "$status" >"$OUT/summary.json.tmp"
+    printf '{"scope":"controlled-slashing-profile","checks":"%s","exit":%s,"claim_discharge":"pending","node_execution":false,"required_rust_tests":8,"required_cases":74,"required_invocations":80,"required_model_controls":5}\n' "$outcome" "$status" >"$OUT/summary.json.tmp"
     mv "$OUT/summary.json.tmp" "$OUT/summary.json"
     printf '%s\n' "$status" >"$OUT/exit.txt"
     exit "$status"
@@ -52,10 +52,11 @@ shasum -a 256 "${FILES[@]}" >"$OUT/source-before.sha256"
 CARGO_PROFILE_TEST_OPT_LEVEL="${CARGO_PROFILE_TEST_OPT_LEVEL:-1}" cargo test --locked -p casper-soak --bin casper-slashing --test slashing >"$OUT/fixtures.txt" 2>&1
 BIN="${CARGO_TARGET_DIR:-target}/debug/casper-slashing"
 "$BIN" identity >"$OUT/identity.json"
-grep -F 'test result: ok. 7 passed; 0 failed; 0 ignored;' "$OUT/fixtures.txt" >/dev/null
+grep -F 'test result: ok. 8 passed; 0 failed; 0 ignored;' "$OUT/fixtures.txt" >/dev/null
 CASES=(
     slashing_complete slashing_generation slashing_delivery_order slashing_epoch_mismatch slashing_authorization_mismatch
     merge_lost_slash missing_evidence forged_deploy stale_epoch same_key_rebond duplicate_evidence restart_during_delivery zero_stake_rejection
+    epoch_committee_exclusion slashing_committee_exclusion committee-missing epoch-close-unobserved epoch-close-unobserved-offender epoch-close-before-delivery committee-empty missing-epoch-close-capability
     malformed-sibling-keeps-authorization missing-inventory empty-inventory conflicting-evidence-counts-unknown
     duplicate-transport known-failure-plus-foreign boolean-receipt-refusal cross-producer-order-unknown
     restart-wrong-target restart-boolean-exit snapshot-before-delivery missing-restart-capability false-scenario-label
@@ -68,7 +69,7 @@ for field in node_revision parent_prestate_digest epoch rebond_epoch run_id; do 
 for field in observed status evidence_digest; do CASES+=("unapplied-$field"); done
 for field in protocol_version authorization_rule economic_neglect_slashing evidence_schema; do CASES+=("blocked-$field"); done
 for value in true '"01"' '"18446744073709551616"' '-1'; do CASES+=("bad-epoch-$(printf '%s' "$value" | shasum -a 256 | awk '{print $1}')"); done
-[[ ${#CASES[@]} == 66 ]]
+[[ ${#CASES[@]} == 74 ]]
 {
     for name in "${CASES[@]}"; do printf '%s/invocation-1.json\n' "$name"; done
     for name in slashing_generation missing_evidence forged_deploy stale_epoch same_key_rebond restart_during_delivery; do printf '%s/invocation-2.json\n' "$name"; done
@@ -78,7 +79,7 @@ cmp "$OUT/expected-invocations.txt" "$OUT/actual-invocations.txt"
 while IFS= read -r path; do
     jq -e '.actual_exit == .expected_exit and (.stdout | fromjson | .scenario_verdict) == .expected_verdict and (.stdout | fromjson | .node_launch_count == 0 and .soak_verdict == "non_passing")' "$OUT/fixtures/$path" >/dev/null
 done <"$OUT/expected-invocations.txt"
-for item in slashing_complete:0:passed slashing_capability_missing:3:blocked slashing_delivery_order:1:incomplete slashing_epoch_mismatch:1:incomplete slashing_authorization_mismatch:1:product_failure request-deadline-refusal:2:invalid_input; do
+for item in slashing_complete:0:passed slashing_capability_missing:3:blocked slashing_delivery_order:1:incomplete slashing_epoch_mismatch:1:incomplete slashing_authorization_mismatch:1:product_failure slashing_committee_exclusion:1:product_failure epoch-close-unobserved-offender:1:incomplete epoch-close-before-delivery:1:incomplete committee-empty:1:incomplete request-deadline-refusal:2:invalid_input; do
     name="${item%%:*}"; rest="${item#*:}"; code="${rest%%:*}"; verdict="${rest#*:}"
     jq -e --argjson code "$code" --arg verdict "$verdict" '.actual_exit == $code and (.stdout | fromjson | .scenario_verdict) == $verdict' "$OUT/fixtures/$name/invocation-1.json" >/dev/null
 done

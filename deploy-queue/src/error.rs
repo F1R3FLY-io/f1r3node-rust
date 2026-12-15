@@ -43,6 +43,8 @@ pub enum IntakeError {
     InvalidDeployWindow(String),
     #[error("Deploy already known: {}", hex::encode(.0))]
     Duplicate(Sig),
+    #[error("deploy_evicted: an operator removed this signed deploy from the queue")]
+    Evicted,
     #[error(
         "deploy queue is full: {cause}, so the deploys ahead of this one would not land \
          before its validity window closes; sign it again with a current \
@@ -76,6 +78,7 @@ impl IntakeError {
             | IntakeError::DeployExpired(_)
             | IntakeError::InvalidDeployWindow(_) => StatusCode::BAD_REQUEST,
             IntakeError::Duplicate(_) => StatusCode::CONFLICT,
+            IntakeError::Evicted => StatusCode::GONE,
             IntakeError::QueueFull { .. }
             | IntakeError::DeployerShareFull { .. }
             | IntakeError::NodeUnavailable { .. }
@@ -90,6 +93,7 @@ impl IntakeError {
             IntakeError::DeployExpired(_) => "deploy_expired",
             IntakeError::InvalidDeployWindow(_) => "invalid_deploy_window",
             IntakeError::Duplicate(_) => "duplicate_deploy",
+            IntakeError::Evicted => "deploy_evicted",
             IntakeError::QueueFull { .. } | IntakeError::DeployerShareFull { .. } => {
                 "deploy_queue_full"
             }

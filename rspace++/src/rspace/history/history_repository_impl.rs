@@ -13,7 +13,9 @@ use super::cold_store::{ContinuationsLeaf, DataLeaf, JoinsLeaf};
 use super::cold_store_codec::ColdStoreCodec;
 use super::history_action::{DeleteAction, HistoryAction, InsertAction};
 use super::history_reader::HistoryReader;
-use super::history_repository::{HistoryPruneResult, PREFIX_DATUM, PREFIX_JOINS, PREFIX_KONT};
+use super::history_repository::{
+    HistoryPruneResult, PREFIX_DATUM, PREFIX_JOINS, PREFIX_KONT, PrunePass,
+};
 use super::instances::rspace_history_reader_impl::RSpaceHistoryReaderImpl;
 use super::radix_tree::{Item, decode};
 use crate::rspace::errors::{HistoryError, RadixTreeError};
@@ -24,6 +26,7 @@ use crate::rspace::history::cold_gc::ColdGc;
 use crate::rspace::history::cold_store::PersistedData;
 use crate::rspace::history::history::History;
 use crate::rspace::history::history_repository::HistoryRepository;
+use crate::rspace::history::instances::radix_history::RadixHistory;
 use crate::rspace::history::prune_guard::PruneGuard;
 use crate::rspace::history::root_repository::RootRepository;
 use crate::rspace::hot_store_action::DeleteAction::{DeleteContinuations, DeleteData, DeleteJoins};
@@ -76,6 +79,13 @@ pub struct HistoryRepositoryImpl<C, P, A, K> {
     /// `NoopColdGc`; a real refcount-tracking implementation is wired
     /// via `HistoryRepositoryImpl::with_cold_gc`.
     pub cold_gc: Arc<dyn ColdGc>,
+    /// Issue #1225: when true, readers constructed from this
+    /// repository error on a missing cold-store leaf instead of
+    /// silently returning empty data. Flag-gated because joiner /
+    /// LFS-bootstrap paths may legitimately have trie entries ahead
+    /// of their cold-store sync. Wired from
+    /// `casper.enable-strict-missing-leaf`.
+    pub strict_missing_leaf: bool,
     pub _marker: PhantomData<(C, P, A, K)>,
 }
 
@@ -194,6 +204,7 @@ where
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
             cold_gc: self.cold_gc.clone(),
+            strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         })
     }
@@ -516,15 +527,14 @@ where
         let serialized_cold_actions = cold_actions
             .into_iter()
             .map(|(key, value)| {
-                let serialized_key = bincode::serialize(&key)
-                    .expect("History Respository Impl: Failed to serialize");
+                let key_bytes = key.bytes();
                 let serialized_value = bincode::serialize(&value)
                     .expect("History Respository Impl: Failed to serialize");
                 serialized_bytes = serialized_bytes
-                    .saturating_add(serialized_key.len() as u64)
+                    .saturating_add(key_bytes.len() as u64)
                     .saturating_add(serialized_value.len() as u64);
                 CheckpointLeaf {
-                    key: serialized_key,
+                    key: key_bytes,
                     value: serialized_value,
                 }
             })
@@ -588,11 +598,6 @@ where
             .record(process_time.as_secs_f64());
 
         let new_root = new_history.root();
-        let prev_root = self
-            .current_history
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .root();
         // Pin the new root before writing so the next sweep retains it even
         // if the DAG has not yet caught up to the block that will reference
         // it as a pre/post state.
@@ -610,15 +615,14 @@ where
         // tree walk does not race the history pruner's delete batches.
         // Default `NoopColdGc` is a cheap call; a refcount-tracking
         // implementation can walk `new_root`'s tree here.
-        if let Err(e) =
-            self.cold_gc
-                .on_checkpoint(&new_root, &prev_root, self.history_kv_store.as_ref())
+        if let Err(e) = self
+            .cold_gc
+            .on_checkpoint(&new_root, self.history_kv_store.as_ref())
         {
             tracing::warn!(
                 target: "f1r3.trace.cold_gc",
                 error = %e,
                 new_root = %new_root,
-                prev_root = %prev_root,
                 "cold_gc.on_checkpoint failed — refcount bookkeeping may drift"
             );
         }
@@ -633,6 +637,7 @@ where
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
             cold_gc: self.cold_gc.clone(),
+            strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         });
         metrics::histogram!(HISTORY_CHECKPOINT_TIME_METRIC, "source" => HISTORY_RSPACE_METRICS_SOURCE)
@@ -679,6 +684,7 @@ where
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
             cold_gc: self.cold_gc.clone(),
+            strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         }))
     }
@@ -695,7 +701,11 @@ where
     ) -> Result<Box<dyn HistoryReader<Blake2b256Hash, C, P, A, K>>, HistoryError> {
         let history_lock = lock_current_history(&self.current_history, &HISTORY_LOCK_READER_SITE);
         let history_repo = history_lock.reset(state_hash)?;
-        Ok(Box::new(RSpaceHistoryReaderImpl::new(history_repo, self.leaf_store.clone())))
+        Ok(Box::new(RSpaceHistoryReaderImpl::new(
+            history_repo,
+            self.leaf_store.clone(),
+            self.strict_missing_leaf,
+        )))
     }
 
     fn get_history_reader_struct(
@@ -704,7 +714,11 @@ where
     ) -> Result<RSpaceHistoryReaderImpl<C, P, A, K>, HistoryError> {
         let history_lock = lock_current_history(&self.current_history, &HISTORY_LOCK_READER_SITE);
         let history_repo = history_lock.reset(state_hash)?;
-        Ok(RSpaceHistoryReaderImpl::new(history_repo, self.leaf_store.clone()))
+        Ok(RSpaceHistoryReaderImpl::new(
+            history_repo,
+            self.leaf_store.clone(),
+            self.strict_missing_leaf,
+        ))
     }
 
     fn root(&self) -> Blake2b256Hash {
@@ -719,6 +733,17 @@ where
     }
 
     fn contains_root(&self, root: &Blake2b256Hash) -> Result<bool, HistoryError> {
+        if *root == RadixHistory::empty_root_node_hash() {
+            return Ok(true);
+        }
+        Ok(self.root_recorded(root)? &&
+            self.history_kv_store
+                .get_one(&root.bytes())
+                .map_err(HistoryError::from)?
+                .is_some())
+    }
+
+    fn root_recorded(&self, root: &Blake2b256Hash) -> Result<bool, HistoryError> {
         let roots_repo =
             lock_roots_repository(&self.roots_repository, &ROOTS_LOCK_CONTAINS_ROOT_SITE);
         roots_repo.contains_root(root).map_err(HistoryError::from)
@@ -729,9 +754,21 @@ where
     fn cold_gc_advance_retention(
         &self,
         new_retention_set: &[Blake2b256Hash],
+        pass: &PrunePass,
     ) -> Result<Vec<Blake2b256Hash>, HistoryError> {
-        self.cold_gc
-            .advance_retention(new_retention_set, self.history_kv_store.as_ref())
+        // Issue #1225 + #1319: use the caller-captured pin snapshot
+        // (post-eviction, taken under a brief writer quiesce). The
+        // history sweep in `prune_history_atomic_in_pass` receives
+        // the same `PrunePass` so it unions the same pins into its
+        // mark set. A root whose pin ages out this pass therefore
+        // retires here AND has its trie still readable — the sweep
+        // walks the retiring tree before deleting it, so leaf
+        // refcounts reach zero and the cold sweep can reclaim them.
+        self.cold_gc.advance_retention(
+            new_retention_set,
+            &pass.pinned,
+            self.history_kv_store.as_ref(),
+        )
     }
 
     fn cold_gc_audit(&self) -> Result<crate::rspace::history::cold_gc::AuditReport, HistoryError> {
@@ -748,14 +785,19 @@ where
     // here avoid adding another import in a file that otherwise
     // pulls types from this neighborhood via `super::cold_gc`.)
 
-    fn prune_history_atomic(
-        &self,
-        retained_roots: &[Blake2b256Hash],
-    ) -> Result<HistoryPruneResult, HistoryError> {
+    fn begin_prune_pass(&self) -> PrunePass {
         // Issue #1098 age-based pin eviction + observability. `begin_pass`
         // bumps the generation and drops pins older than the retention
         // window; `pins_evicted` feeds the structured log on the casper
         // side so operators can see the mark set contracting with pin age.
+        //
+        // Issue #1319: moved here so `cold_gc_advance_retention` sees the
+        // same post-eviction pin set the history sweep will use. Before
+        // that change, this call lived inside `prune_history_atomic` and
+        // ran AFTER the cold-GC advance, so a root whose pin expired this
+        // pass stayed in the retention set during the advance and then
+        // had its trie swept — leaves were orphaned with their refcounts
+        // still at 1+ and the cold sweep could never reclaim them.
         let pass = self.prune_guard.begin_pass(PIN_RETENTION_PASSES);
 
         // Take the sweep's exclusive side briefly to force any in-flight
@@ -768,17 +810,37 @@ where
         // (already seen), so writer-committed nodes could still get
         // swept. Holding exclusive here is bounded by a single writer's
         // worst txn duration (sub-second under load), not the full pass.
-        let initial_pins = {
+        let pinned = {
             let _quiesce = self.prune_guard.enter_sweep();
             self.prune_guard.pinned_snapshot()
         };
 
+        PrunePass { pass, pinned }
+    }
+
+    fn prune_history_atomic(
+        &self,
+        retained_roots: &[Blake2b256Hash],
+    ) -> Result<HistoryPruneResult, HistoryError> {
+        // Single-phase convenience form. The casper driver uses
+        // `begin_prune_pass` + `prune_history_atomic_in_pass` so the
+        // cold-GC advance and the sweep share one pin snapshot (issue
+        // #1319); tests that only exercise the sweep call here.
+        let pass = self.begin_prune_pass();
+        self.prune_history_atomic_in_pass(retained_roots, &pass)
+    }
+
+    fn prune_history_atomic_in_pass(
+        &self,
+        retained_roots: &[Blake2b256Hash],
+        pass: &PrunePass,
+    ) -> Result<HistoryPruneResult, HistoryError> {
         atomic_prune_via_store_batched(
             self.history_kv_store.as_ref(),
             self.prune_guard.as_ref(),
             retained_roots,
-            initial_pins,
-            pass,
+            &pass.pinned,
+            pass.pass,
         )
     }
 }
@@ -829,7 +891,7 @@ fn atomic_prune_via_store_batched(
     store: &dyn KeyValueStore,
     guard: &crate::rspace::history::prune_guard::PruneGuard,
     caller_roots: &[Blake2b256Hash],
-    initial_pins: Vec<Blake2b256Hash>,
+    initial_pins: &[Blake2b256Hash],
     pass: crate::rspace::history::prune_guard::PassStart,
 ) -> Result<HistoryPruneResult, HistoryError> {
     use std::collections::HashSet;
@@ -840,7 +902,7 @@ fn atomic_prune_via_store_batched(
     // exclusive to force writer quiescence before snapshotting.
     let mut mark: HashSet<Blake2b256Hash> = HashSet::new();
     let mut pins_seen: HashSet<Blake2b256Hash> = HashSet::new();
-    for p in &initial_pins {
+    for p in initial_pins {
         pins_seen.insert(p.clone());
     }
 
@@ -848,7 +910,7 @@ fn atomic_prune_via_store_batched(
     seed.extend_from_slice(caller_roots);
     seed.extend(initial_pins.iter().cloned());
     walk_and_mark(store, &seed, &mut mark)?;
-    let marked_from_pins = marked_reachable_from(&mark, store, &initial_pins)?;
+    let marked_from_pins = marked_reachable_from(&mark, store, initial_pins)?;
 
     // Phase 2: batched sweep. Scan a page without any lock, then acquire
     // exclusive for the batch: re-snapshot pins (any writer that pinned

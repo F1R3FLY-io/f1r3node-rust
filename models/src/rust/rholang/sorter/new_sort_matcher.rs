@@ -3,7 +3,7 @@
 use super::par_sort_matcher::ParSortMatcher;
 use super::score_tree::{ScoreAtom, ScoredTerm, Tree};
 use super::sortable::Sortable;
-use crate::rhoapi::{New, Par};
+use crate::rhoapi::New;
 use crate::rust::rholang::sorter::score_tree::Score;
 
 pub struct NewSortMatcher;
@@ -20,9 +20,8 @@ impl Sortable<New> for NewSortMatcher {
 
         let uri_score = if !sorted_uri.is_empty() {
             sorted_uri
-                .clone()
-                .into_iter()
-                .map(|s| Tree::<ScoreAtom>::create_leaf_from_string(s))
+                .iter()
+                .map(|s| Tree::<ScoreAtom>::create_leaf_from_string(s.clone()))
                 .collect()
         } else {
             vec![Tree::<ScoreAtom>::create_leaf_from_i64(
@@ -30,9 +29,8 @@ impl Sortable<New> for NewSortMatcher {
             )]
         };
 
-        let injections_list: Vec<(String, Par)> = n.injections.clone().into_iter().collect();
-        let injections_score = if !injections_list.is_empty() {
-            injections_list
+        let injections_score = if !n.injections.is_empty() {
+            n.injections
                 .iter()
                 .map(|(k, v)| {
                     let scored_term = ParSortMatcher::sort_match(v);

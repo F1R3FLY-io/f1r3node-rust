@@ -18,8 +18,11 @@ async fn retained_continuations_from(
 ) -> (usize, usize, Blake2b256Hash) {
     let repository = node.runtime_manager.get_history_repo();
     let before = repository.get_history_reader(&root).unwrap();
-    let mut runtime = node.runtime_manager.spawn_runtime().await.unwrap();
-    runtime.reset(&root).await.unwrap();
+    let mut runtime = node
+        .runtime_manager
+        .spawn_runtime(&root.bytes().into())
+        .await
+        .unwrap();
 
     let result = runtime.evaluate_with_term(term).await.unwrap();
     assert!(result.errors.is_empty(), "{:?}", result.errors);

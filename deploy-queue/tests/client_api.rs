@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use common::{deploy, eventually, finalized_verdict, FakeNode, Queue};
 use deploy_queue::grpc::QueueGrpc;
-use deploy_queue::http::{router, HttpState};
+use deploy_queue::http::{router_with_cors, HttpState};
 use deploy_queue::node::NodeHttp;
 use deploy_queue::record::QueueState;
 use futures::StreamExt;
@@ -32,6 +32,14 @@ struct Served {
 }
 
 async fn serve(queue: &Queue, node_url: &str) -> Served {
+    serve_with_origin(queue, node_url, None).await
+}
+
+async fn serve_with_origin(
+    queue: &Queue,
+    node_url: &str,
+    origin: Option<http::HeaderValue>,
+) -> Served {
     let http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let http_address = http.local_addr().unwrap();
     let state = HttpState {
@@ -39,7 +47,11 @@ async fn serve(queue: &Queue, node_url: &str) -> Served {
         node: NodeHttp::new(node_url).unwrap(),
         metrics: PrometheusBuilder::new().build_recorder().handle(),
     };
-    tokio::spawn(async move { axum::serve(http, router(state)).await.unwrap() });
+    tokio::spawn(async move {
+        axum::serve(http, router_with_cors(state, origin))
+            .await
+            .unwrap()
+    });
 
     let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let grpc_address = incoming.local_addr().unwrap();
@@ -82,6 +94,90 @@ fn request_body(deploy: &crypto::rust::signatures::signed::Signed<DeployData>) -
 async fn get_json(url: String) -> (reqwest::StatusCode, Value) {
     let response = reqwest::get(url).await.unwrap();
     (response.status(), response.json().await.unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn browser_can_submit_and_read_verdicts_only_from_the_configured_origin() {
+    use http::header::*;
+    const WALLET: &str = "https://wallet.example";
+    let node = FakeNode::new(10, 9);
+    let url = node.serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let queue = Queue::start(&url, dir.path()).await;
+    let served = serve_with_origin(&queue, &url, Some(WALLET.parse().unwrap())).await;
+    let client = reqwest::Client::new();
+    for (path, method) in [
+        ("/api/deploy", "POST"),
+        ("/api/deploy-finalization-status/abcd", "GET"),
+    ] {
+        let response = client
+            .request(http::Method::OPTIONS, format!("{}{path}", served.http))
+            .header(ORIGIN, WALLET)
+            .header(ACCESS_CONTROL_REQUEST_METHOD, method)
+            .header(ACCESS_CONTROL_REQUEST_HEADERS, "content-type")
+            .send()
+            .await
+            .unwrap();
+        assert!(response.status().is_success());
+        assert_eq!(response.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], WALLET);
+        assert_eq!(response.headers()[ACCESS_CONTROL_ALLOW_METHODS], method);
+        assert_eq!(
+            response.headers()[ACCESS_CONTROL_ALLOW_HEADERS],
+            "content-type"
+        );
+    }
+    let signed = deploy(5, "root", 1);
+    let submit = format!("{}/api/deploy", served.http);
+    for (body, expected) in [(request_body(&signed), 200), ("{}".to_string(), 400)] {
+        let response = client
+            .post(&submit)
+            .header(ORIGIN, WALLET)
+            .header(CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(response.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], WALLET);
+        assert_eq!(
+            response.headers()[ACCESS_CONTROL_EXPOSE_HEADERS],
+            "retry-after"
+        );
+    }
+    let verdict = format!(
+        "{}/api/deploy-finalization-status/{}",
+        served.http,
+        hex::encode(signed.sig.as_ref())
+    );
+    let response = client
+        .get(&verdict)
+        .header(ORIGIN, WALLET)
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+    assert_eq!(response.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], WALLET);
+    for (path, origin) in [
+        (verdict.clone(), "https://other.example"),
+        (format!("{}/queue/status", served.http), WALLET),
+    ] {
+        let response = client
+            .get(path)
+            .header(ORIGIN, origin)
+            .send()
+            .await
+            .unwrap();
+        assert!(!response.headers().contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+    queue.stop();
+    let response = client
+        .get(verdict)
+        .header(ORIGIN, WALLET)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 503);
+    assert_eq!(response.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], WALLET);
 }
 
 #[tokio::test(flavor = "multi_thread")]
