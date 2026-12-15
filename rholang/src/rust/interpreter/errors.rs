@@ -123,6 +123,16 @@ pub enum InterpreterError {
         source_span: rholang_parser::SourceSpan,
     },
 
+    /// The theory check: a typed channel or a foreign-language term that
+    /// the installed theories do not accept. `ty` is empty when the program
+    /// wrote none.
+    TheoryError {
+        theory: String,
+        ty: String,
+        problem: String,
+        source_span: rholang_parser::SourceSpan,
+    },
+
     UnexpectedNameContext {
         var_name: String,
         proc_var_source_span: rholang_parser::SourceSpan,
@@ -402,6 +412,23 @@ impl fmt::Display for InterpreterError {
                     f,
                     "Sort error (rule {}): {} (channel {}, theory {}, at {}).",
                     rule, problem, channel, theory, source_span
+                )
+            }
+
+            InterpreterError::TheoryError {
+                theory,
+                ty,
+                problem,
+                source_span,
+            } => {
+                write!(
+                    f,
+                    "Theory error: {} (theory {}{}{}, at {}).",
+                    problem,
+                    theory,
+                    if ty.is_empty() { "" } else { ", type " },
+                    ty,
+                    source_span
                 )
             }
 

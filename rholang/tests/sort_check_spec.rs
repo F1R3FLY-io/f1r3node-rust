@@ -604,3 +604,56 @@ fn a_wide_or_deep_typed_program_is_checked_without_exhausting_the_stack() {
         Err(InterpreterError::NestingLimitExceeded { .. })
     ));
 }
+
+/// The check's depth bound (16 x the nesting limit) returns the normalizer's
+/// nesting error. Before the "not yet checked" refusals are lifted (T-3d)
+/// that bound must refuse only what the normalizer refuses anyway. For each
+/// way a program can nest, this builds a program with no typed channel and
+/// no term (so the check does not walk it) nested exactly as deep as the
+/// bound, and shows the normalizer alone refuses it for nesting.
+#[test]
+fn the_depth_bound_refuses_only_what_the_normalizer_refuses() {
+    const BOUND: usize = 16 * 128;
+    let nested = |open: &str, core: &str, close: &str| {
+        format!("{}{core}{}", open.repeat(BOUND), close.repeat(BOUND))
+    };
+    let shapes = [
+        (
+            "lists in a payload",
+            format!("@0!({})", nested("[", "0", "]")),
+        ),
+        ("tuples", format!("@0!({})", nested("(0, ", "0", ")"))),
+        ("eval of quote", format!("@0!({})", nested("*@{", "0", "}"))),
+        ("sends in payloads", nested("@0!(", "0", ")")),
+        ("receives", nested("for(_ <- @0) { ", "Nil", " }")),
+        ("news", nested("new x in { ", "Nil", " }")),
+        ("conditionals", nested("if (true) { ", "Nil", " }")),
+        ("matches", nested("match 0 { _ => { ", "Nil", " } }")),
+        ("lets", nested("let x = 0 in { ", "Nil", " }")),
+        ("bundles", nested("bundle+{ ", "Nil", " }")),
+        ("contracts", nested("contract @0(_) = { ", "Nil", " }")),
+        ("negations", format!("@0!({}true)", "not ".repeat(BOUND))),
+        ("sums", format!("@0!({}0)", "0 + ".repeat(BOUND))),
+        (
+            "method calls",
+            format!("@0!([]{})", ".length()".repeat(BOUND)),
+        ),
+        (
+            "signed terms",
+            format!("new t in {{ {} }}", nested("{% ", "Nil", " %}[t]")),
+        ),
+    ];
+    for (name, source) in shapes {
+        let result = std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || Compiler::source_to_adt(&source))
+            .unwrap()
+            .join()
+            .unwrap_or_else(|_| panic!("{name}: the compiler did not return"));
+        assert!(
+            matches!(result, Err(InterpreterError::NestingLimitExceeded { .. })),
+            "{name}: nested {BOUND} deep without a term, the normalizer answered {:?}",
+            result.map(|_| "a compiled term")
+        );
+    }
+}

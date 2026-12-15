@@ -10,5 +10,7 @@ pub mod normalize;
 pub mod normalizer;
 pub mod receive_binds_sort_matcher;
 pub mod sort_check;
+#[cfg(feature = "f1r3lang-ddl")]
+pub mod theory_check;
 pub mod span_utils;
 pub mod utils;
