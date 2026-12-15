@@ -366,43 +366,86 @@ async fn play_equals_replay_and_a_second_node_rebuilds_the_image_from_the_stored
     assert!(cache.image_by_name(&cells(&follower), "Broken").unwrap().is_none());
 }
 
+fn honest(name: &str, source: &str) -> Vec<Par> {
+    play_theory_install(&MemoryCells::default(), name, source.as_bytes()).expect("the store is sound")
+}
+
+fn replay(follower: &MemoryCells, name: &str, source: &str, recorded: &[Par]) -> Result<Vec<Par>, String> {
+    replay_theory_install(follower, name, source.as_bytes(), recorded).map_err(|e| e.to_string())
+}
+
 #[test]
-fn replay_binds_from_the_recorded_value_and_takes_no_source_text() {
+fn replay_of_an_honest_install_passes() {
     let leader = MemoryCells::default();
-    let recorded = play_theory_install(&leader, "Monoid", MONOID.as_bytes()).expect("the store is sound");
+    let recorded = play_theory_install(&leader, "Monoid", MONOID.as_bytes()).unwrap();
     assert_eq!(recorded.len(), 2, "an accepted install records the response and the value");
     assert_eq!(outcome(&recorded[0]), Outcome::Accepted(monoid_hash()));
 
     let follower = MemoryCells::default();
-    let echoed = replay_theory_install(&follower, "Monoid", &recorded).expect("replay binds");
-    assert_eq!(echoed, recorded);
+    assert_eq!(replay(&follower, "Monoid", MONOID, &recorded), Ok(recorded.clone()));
     assert_eq!(lookup_theory(&follower, "Monoid"), lookup_theory(&leader, "Monoid"));
 
-    let refusal = play_theory_install(&leader, "Monoid", MONOID.as_bytes()).expect("the store is sound");
-    assert_eq!(refusal.len(), 1);
-    assert_eq!(replay_theory_install(&follower, "Monoid", &refusal).unwrap(), refusal);
+    let refusal = play_theory_install(&leader, "Monoid", MONOID.as_bytes()).unwrap();
+    assert_eq!(outcome(&refusal[0]), refused(REFUSED_NAME_BOUND));
+    assert_eq!(replay(&follower, "Monoid", MONOID, &refusal), Ok(refusal));
+
+    let broken = honest("Broken", NOT_A_THEORY);
+    assert_eq!(replay(&follower, "Broken", NOT_A_THEORY, &broken), Ok(broken));
+}
+
+#[test]
+fn replay_refuses_a_valid_language_that_is_not_the_elaboration_of_the_source() {
+    let other = honest("Monoid", MONOID_WITHOUT_UNIT_LAWS);
+    assert!(matches!(outcome(&other[0]), Outcome::Accepted(hash) if hash != monoid_hash()));
+    let other_bytes = RhoByteArray::unapply(&other[1]).unwrap();
+    let Outcome::Accepted(other_hash) = outcome(&other[0]) else { unreachable!() };
+    assert_eq!(*blake3::hash(&other_bytes).as_bytes(), other_hash, "the record is self-consistent");
+
+    let follower = MemoryCells::default();
+    let error = replay(&follower, "Monoid", MONOID, &other).expect_err("the record is refused");
+    assert!(error.contains("recorded hash"), "{error}");
+    assert_eq!(lookup_theory(&follower, "Monoid"), Ok(None));
+
+    let true_hash_other_value = vec![honest("Monoid", MONOID)[0].clone(), other[1].clone()];
+    let error = replay(&follower, "Monoid", MONOID, &true_hash_other_value).expect_err("refused");
+    assert!(error.contains("not the elaboration"), "{error}");
+    assert_eq!(lookup_theory(&follower, "Monoid"), Ok(None));
 }
 
 #[test]
 fn replay_refuses_a_recorded_value_that_does_not_match_its_hash() {
-    let leader = MemoryCells::default();
-    let recorded = play_theory_install(&leader, "Monoid", MONOID.as_bytes()).unwrap();
-    let other = play_theory_install(&leader, "Other", MONOID_WITHOUT_UNIT_LAWS.as_bytes()).unwrap();
+    let recorded = honest("Monoid", MONOID);
+    let other = honest("Other", MONOID_WITHOUT_UNIT_LAWS);
+    let follower = MemoryCells::default();
 
     let swapped = vec![recorded[0].clone(), other[1].clone()];
-    let follower = MemoryCells::default();
-    assert!(replay_theory_install(&follower, "Monoid", &swapped).is_err());
-    assert_eq!(lookup_theory(&follower, "Monoid"), Ok(None));
+    assert!(replay(&follower, "Monoid", MONOID, &swapped).is_err());
 
     let mut bytes = RhoByteArray::unapply(&recorded[1]).unwrap();
     bytes.push(b'n');
     let padded = vec![recorded[0].clone(), RhoByteArray::create_par(bytes)];
-    assert!(replay_theory_install(&follower, "Monoid", &padded).is_err());
+    assert!(replay(&follower, "Monoid", MONOID, &padded).is_err());
     assert_eq!(lookup_theory(&follower, "Monoid"), Ok(None));
 
-    replay_theory_install(&follower, "Monoid", &recorded).expect("the true record binds");
+    replay(&follower, "Monoid", MONOID, &recorded).expect("the true record binds");
     assert!(
-        replay_theory_install(&follower, "Monoid", &recorded).is_err(),
+        replay(&follower, "Monoid", MONOID, &recorded).is_err(),
         "a record that binds a bound name is not a replay of any play"
     );
+}
+
+#[test]
+fn replay_refuses_a_recorded_outcome_this_node_does_not_reach() {
+    let follower = MemoryCells::default();
+    let false_failure = honest("Broken", NOT_A_THEORY);
+    assert!(replay(&follower, "Monoid", MONOID, &false_failure).is_err());
+
+    let false_size = honest("Big", &" ".repeat(THEORY_SOURCE_MAX_BYTES + 1));
+    assert_eq!(outcome(&false_size[0]), refused(REFUSED_SOURCE_TOO_LARGE));
+    assert!(replay(&follower, "Monoid", MONOID, &false_size).is_err());
+
+    let accepted = honest("Monoid", MONOID);
+    assert!(replay(&follower, "Monoid", NOT_A_THEORY, &accepted).is_err());
+    assert!(replay(&follower, "", MONOID, &accepted).is_err());
+    assert_eq!(lookup_theory(&follower, "Monoid"), Ok(None));
 }

@@ -1293,7 +1293,7 @@ impl SystemProcesses {
         };
         let store = rev_stack::HotStoreCells(hot_store);
         let output = if is_replay {
-            replay_theory_install(&store, &name, &previous_output)
+            replay_theory_install(&store, &name, &source, &previous_output)
         } else {
             play_theory_install(&store, &name, &source)
         }

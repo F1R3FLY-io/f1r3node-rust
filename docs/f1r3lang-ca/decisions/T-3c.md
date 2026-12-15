@@ -53,18 +53,45 @@ not written, because the manager asked for one function.
 
 ## 5. Play and replay
 
+Ruling from Meredith, 2026-12-15: validators do not trust the proposer's
+elaboration. Replay elaborates the source text again.
+
 The process is in `non_deterministic_ops`, so its output is recorded with the
 produce event and given back on replay.
 
 - Play elaborates the text once. An accepted install records two values: the
   response and the canonical bytes. Only the response is sent on `ack`.
-- Replay does not receive the source text and cannot elaborate. It decodes
-  the recorded bytes, checks that their BLAKE3 hash is the recorded hash, and
-  writes the same two datums. A recorded refusal is sent again unchanged.
-- Replay fails the deploy if the recorded bytes are not a canonical encoding,
-  if the hash does not match, or if the record binds a name that is bound.
+- Replay recovers the source text from the deploy. The replayed call carries
+  the same `(name, sourceText, ack)` arguments as the played call, so the log
+  does not carry the text a second time.
+- For a recorded acceptance, replay elaborates the text and requires that the
+  hash of its canonical bytes is the recorded hash and that the bytes are the
+  recorded bytes. It then writes the two datums from its own elaboration.
+- For a recorded refusal, replay requires that it reaches the same reason:
+  the name rule, the size limit, the UTF-8 rule, or the same elaboration
+  failure with the same diagnostic text.
+  A recorded `name-bound` is sent again without a check. Two installs of one
+  name in one deploy can run in another order on replay, so the replaying
+  node cannot tell which of them was second.
+- Any disagreement fails the deploy on the replaying node. The tests show this
+  at the level of the runtime and of the replay function. No test here shows
+  the block being rejected by Casper.
+- The recorded bytes are now redundant with the recorded hash. They are kept
+  so that a wrong value is reported as such. They can be dropped from the log
+  later.
 - A process-wide lock covers the check and the write, so two installs of one
   name in one deploy bind it once.
+
+Every read of an installed theory (`lookup_theory`, `ParserImageCache`) uses
+the stored value and never the source text.
+
+## 5a. Feature gate
+
+Ruling: a node without `f1r3lang-ddl` cannot validate an install. Every node
+of a shard on the new protocol version is built with the feature. The
+elaborator is pinned by the shard-wide protocol version, so validators on one
+version agree. Nothing in the code enforces this yet: no protocol version is
+read, and the feature is off by default.
 
 ## 6. Parser images
 
@@ -77,17 +104,13 @@ cache yet; the tranche that parses terms must create one.
 ## 7. For a ruling
 
 1. Charging. The install is not charged for elaboration or for the stored
-   bytes.
-2. Replay accepts the proposer's elaboration. A validator checks only that
-   the recorded bytes hash to the recorded hash. It does not check that the
-   bytes are the elaboration of the source text, because it must not
-   elaborate. It does not check that the bytes decode to a language.
-3. Feature gate. A node built without `f1r3lang-ddl` has no install process,
-   so it cannot replay a block that calls it. The replay path needs only the
-   byte decoder, not the elaborator; it could be registered in every build.
-4. Merge. The two datums are written to the hot store without events. Two
+   bytes. This is with Meredith; nothing is built.
+2. A recorded `name-bound` refusal is not checked on replay (section 5).
+3. Merge. The two datums are written to the hot store without events. Two
    blocks that bind one name in parallel are not detected as a conflict.
-5. Name. The name is an argument. It is not compared with the name in the
+4. Name. The name is an argument. It is not compared with the name in the
    Theory text.
-6. Who may install. Any deploy may install, and a name once bound is bound
+5. Who may install. Any deploy may install, and a name once bound is bound
    for the life of the shard.
+6. Diagnostic text. Replay compares the text of an elaboration failure. A
+   change to a diagnostic message is therefore a protocol change.

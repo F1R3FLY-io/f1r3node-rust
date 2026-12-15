@@ -172,32 +172,41 @@ fn install_accepted(theory: &StoredTheory) -> Vec<Par> {
     ]
 }
 
+fn admit_source<'a>(name: &str, source: &'a [u8]) -> Result<&'a str, &'static str> {
+    if !valid_theory_name(name) {
+        return Err(REFUSED_NAME_INVALID);
+    }
+    if source.len() > THEORY_SOURCE_MAX_BYTES {
+        return Err(REFUSED_SOURCE_TOO_LARGE);
+    }
+    std::str::from_utf8(source).map_err(|_| REFUSED_SOURCE_NOT_UTF8)
+}
+
+fn elaborate_for_install(source: &str) -> Result<StoredTheory, String> {
+    match elaborate_theory(source) {
+        Ok(language) => Ok(StoredTheory {
+            hash: language_content_commitment(&language),
+            canonical_value: language.canonical_value.canonical_bytes(),
+        }),
+        Err(diagnostic) => Err(format!("{REFUSED_ELABORATION}: {diagnostic}")),
+    }
+}
+
 pub fn play_theory_install(
     store: &dyn CellStore,
     name: &str,
     source: &[u8],
 ) -> Result<Vec<Par>, TheoryStoreError> {
-    if !valid_theory_name(name) {
-        return Ok(install_refused(REFUSED_NAME_INVALID.to_string()));
-    }
-    if source.len() > THEORY_SOURCE_MAX_BYTES {
-        return Ok(install_refused(REFUSED_SOURCE_TOO_LARGE.to_string()));
-    }
-    let Ok(source) = std::str::from_utf8(source) else {
-        return Ok(install_refused(REFUSED_SOURCE_NOT_UTF8.to_string()));
+    let source = match admit_source(name, source) {
+        Ok(source) => source,
+        Err(reason) => return Ok(install_refused(reason.to_string())),
     };
     if lookup_theory(store, name)?.is_some() {
         return Ok(install_refused(REFUSED_NAME_BOUND.to_string()));
     }
-    let language = match elaborate_theory(source) {
-        Ok(language) => language,
-        Err(diagnostic) => {
-            return Ok(install_refused(format!("{REFUSED_ELABORATION}: {diagnostic}")))
-        }
-    };
-    let theory = StoredTheory {
-        hash: language_content_commitment(&language),
-        canonical_value: language.canonical_value.canonical_bytes(),
+    let theory = match elaborate_for_install(source) {
+        Ok(theory) => theory,
+        Err(reason) => return Ok(install_refused(reason)),
     };
     let _guard = THEORY_INSTALL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if bind_theory_once(store, name, &theory)? {
@@ -210,41 +219,54 @@ pub fn play_theory_install(
 pub fn replay_theory_install(
     store: &dyn CellStore,
     name: &str,
+    source: &[u8],
     recorded: &[Par],
 ) -> Result<Vec<Par>, TheoryStoreError> {
-    let malformed = |what: &str| TheoryStoreError::Corrupt(format!("recorded install: {what}"));
-    let response = recorded.first().ok_or_else(|| malformed("no response"))?;
+    let mismatch = |what: &str| TheoryStoreError::Corrupt(format!("recorded install: {what}"));
+    let response = recorded.first().ok_or_else(|| mismatch("no response"))?;
     let (accepted, detail) =
-        RhoTuple2::unapply(response).ok_or_else(|| malformed("response is not a pair"))?;
+        RhoTuple2::unapply(response).ok_or_else(|| mismatch("response is not a pair"))?;
+    let admitted = admit_source(name, source);
     match RhoBoolean::unapply(&accepted) {
-        Some(false) if recorded.len() == 1 => Ok(recorded.to_vec()),
+        Some(false) if recorded.len() == 1 => {
+            let reason = RhoString::unapply(&detail)
+                .ok_or_else(|| mismatch("the reason is not a string"))?;
+            let agrees = match admitted {
+                Err(own) => reason == own,
+                Ok(_) if reason == REFUSED_NAME_BOUND => true,
+                Ok(source) => elaborate_for_install(source).err().as_deref() == Some(&reason),
+            };
+            if agrees {
+                Ok(recorded.to_vec())
+            } else {
+                Err(mismatch("this node does not refuse the install for the recorded reason"))
+            }
+        }
         Some(true) if recorded.len() == 2 => {
             let hash: [u8; 32] = RhoByteArray::unapply(&detail)
                 .and_then(|bytes| bytes.as_slice().try_into().ok())
-                .ok_or_else(|| malformed("hash is not 32 bytes"))?;
+                .ok_or_else(|| mismatch("hash is not 32 bytes"))?;
             let canonical_value = RhoByteArray::unapply(&recorded[1])
-                .ok_or_else(|| malformed("value is not a byte array"))?;
-            if !valid_theory_name(name) {
-                return Err(malformed("an invalid name was accepted"));
+                .ok_or_else(|| mismatch("value is not a byte array"))?;
+            let source =
+                admitted.map_err(|_| mismatch("this node refuses the accepted install"))?;
+            let theory = elaborate_for_install(source)
+                .map_err(|_| mismatch("the source text does not elaborate on this node"))?;
+            if theory.hash != hash {
+                return Err(mismatch("the source text does not elaborate to the recorded hash"));
             }
-            let value = RhoValue::from_canonical_bytes(&canonical_value)
-                .map_err(|_| malformed("the value is not a canonical encoding"))?;
-            if value.fingerprint() != hash {
-                return Err(malformed("the value does not have the recorded hash"));
+            if theory.canonical_value != canonical_value {
+                return Err(mismatch("the recorded value is not the elaboration of the source"));
             }
-            let theory = StoredTheory {
-                hash,
-                canonical_value,
-            };
             let _guard =
                 THEORY_INSTALL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if bind_theory_once(store, name, &theory)? {
                 Ok(recorded.to_vec())
             } else {
-                Err(malformed("the name was bound before the accepted install"))
+                Err(mismatch("the name was bound before the accepted install"))
             }
         }
-        _ => Err(malformed("unknown shape")),
+        _ => Err(mismatch("unknown shape")),
     }
 }
 
