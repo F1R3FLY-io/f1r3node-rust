@@ -1,18 +1,18 @@
 #![cfg(feature = "f1r3lang-ddl")]
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use rholang::rust::interpreter::accounting::costs::Cost;
-use rholang::rust::interpreter::accounting::rev_stack::{CellStore, HotStoreCells};
+use rholang::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::f1r3lang_ddl::{
     category, elaborate_theory, install_theory, language_content_commitment, language_tag_label,
-    parse_term_template, play_theory_install, reflect_stored_value, replay_theory_install,
+    parse_term_template, recorded_install_agrees, reflect_stored_value, theory_install_outcome,
     template_ground_term, InstalledTheory, ParserImageCache, ReflectionAllowance,
-    RuntimeTemplatePiece, REFUSED_ELABORATION, REFUSED_NAME_BOUND, REFUSED_NAME_INVALID,
+    RuntimeTemplatePiece, REFUSED_ELABORATION, REFUSED_NAME_BOUND, REFUSED_NAME_INVALID, REFUSED_NAME_MISMATCH,
     REFUSED_SOURCE_NOT_UTF8, REFUSED_SOURCE_TOO_LARGE, THEORY_SOURCE_MAX_BYTES,
 };
 use rholang::rust::interpreter::f1r3lang_theory_store::{
@@ -23,7 +23,6 @@ use rholang::rust::interpreter::rho_runtime::{
     create_replay_rho_runtime, create_rho_runtime, RhoRuntime, RhoRuntimeImpl,
 };
 use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoByteArray, RhoString, RhoTuple2};
-use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::rspace::RSpace;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
@@ -177,37 +176,6 @@ fn reflected(theory: &InstalledTheory, text: &str) -> Par {
     reflect_stored_value(theory, &term)
 }
 
-#[derive(Default)]
-struct MemoryCells(Mutex<Vec<(Par, Vec<Datum<ListParWithRandom>>)>>);
-
-impl CellStore for MemoryCells {
-    fn get_data(&self, channel: &Par) -> Vec<Datum<ListParWithRandom>> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(c, _)| c == channel)
-            .map(|(_, data)| data.clone())
-            .unwrap_or_default()
-    }
-
-    fn put_datum(&self, channel: &Par, datum: Datum<ListParWithRandom>) {
-        let mut cells = self.0.lock().unwrap();
-        match cells.iter_mut().find(|(c, _)| c == channel) {
-            Some((_, data)) => data.push(datum),
-            None => cells.push((channel.clone(), vec![datum])),
-        }
-    }
-
-    fn remove_datum(
-        &self,
-        _channel: &Par,
-        _index: i32,
-    ) -> Result<(), rholang::rust::interpreter::accounting::rev_stack::RevStackError> {
-        unreachable!("the theory store removes nothing")
-    }
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn install_then_look_up() {
     let (leader, _follower) = leader_and_follower().await;
@@ -244,13 +212,18 @@ async fn a_second_install_under_the_same_name_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_same_text_under_two_names_is_stored_once_and_bound_twice() {
+async fn the_name_must_be_the_declared_name_of_the_theory() {
     let (leader, _follower) = leader_and_follower().await;
-    run(&leader, &install_deploy("Monoid", MONOID, "a"), 1).await;
-    run(&leader, &install_deploy("AlsoMonoid", MONOID, "b"), 2).await;
+    run(&leader, &install_deploy("AlsoMonoid", MONOID, "other-name"), 1).await;
+    run(&leader, &install_deploy("Monoid", MONOID, "declared-name"), 2).await;
 
-    assert_eq!(outcomes_at(&leader, "b").await, vec![Outcome::Accepted(monoid_hash())]);
-    assert_eq!(stored(&leader, "Monoid"), stored(&leader, "AlsoMonoid"));
+    assert_eq!(outcomes_at(&leader, "other-name").await, vec![refused(REFUSED_NAME_MISMATCH)]);
+    assert_eq!(stored(&leader, "AlsoMonoid"), None);
+    assert_eq!(
+        outcomes_at(&leader, "declared-name").await,
+        vec![Outcome::Accepted(monoid_hash())],
+        "a refused install leaves the declared name free"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -281,7 +254,7 @@ async fn the_source_size_limit_and_the_name_rules_are_enforced() {
     assert_eq!(at_limit.len(), THEORY_SOURCE_MAX_BYTES);
 
     run(&leader, &install_deploy("Over", &over_limit, "over"), 1).await;
-    run(&leader, &install_deploy("At", &at_limit, "at"), 2).await;
+    run(&leader, &install_deploy("Monoid", &at_limit, "at"), 2).await;
     run(&leader, &install_deploy("", MONOID, "empty-name"), 3).await;
     let long_name = "n".repeat(THEORY_NAME_MAX_BYTES + 1);
     run(&leader, &install_deploy(&long_name, MONOID, "long-name"), 4).await;
@@ -318,8 +291,12 @@ async fn play_equals_replay_and_a_second_node_rebuilds_the_image_from_the_stored
         install_deploy("Broken", NOT_A_THEORY, "broken"),
         format!(
             "{} | {}",
-            install_deploy("Raced", MONOID, "race"),
-            install_deploy("Raced", MONOID_WITHOUT_UNIT_LAWS, "race")
+            install_deploy("Raced", &MONOID.replace("Theory Monoid()", "Theory Raced()"), "race"),
+            install_deploy(
+                "Raced",
+                &MONOID_WITHOUT_UNIT_LAWS.replace("Theory Monoid()", "Theory Raced()"),
+                "race"
+            )
         ),
     ];
     for (index, term) in deploys.iter().enumerate() {
@@ -366,86 +343,79 @@ async fn play_equals_replay_and_a_second_node_rebuilds_the_image_from_the_stored
     assert!(cache.image_by_name(&cells(&follower), "Broken").unwrap().is_none());
 }
 
-fn honest(name: &str, source: &str) -> Vec<Par> {
-    play_theory_install(&MemoryCells::default(), name, source.as_bytes()).expect("the store is sound")
+fn accepted_record(name: &str, source: &str) -> Vec<Par> {
+    let theory = theory_install_outcome(name, source.as_bytes()).expect("the install is accepted");
+    vec![
+        RhoTuple2::create_par((
+            RhoBoolean::create_par(true),
+            RhoByteArray::create_par(theory.hash.to_vec()),
+        )),
+        RhoByteArray::create_par(theory.canonical_value),
+    ]
 }
 
-fn replay(follower: &MemoryCells, name: &str, source: &str, recorded: &[Par]) -> Result<Vec<Par>, String> {
-    replay_theory_install(follower, name, source.as_bytes(), recorded).map_err(|e| e.to_string())
+fn refused_record(name: &str, source: &str) -> Vec<Par> {
+    let reason = theory_install_outcome(name, source.as_bytes()).expect_err("the install is refused");
+    vec![RhoTuple2::create_par((RhoBoolean::create_par(false), RhoString::create_par(reason)))]
 }
 
-#[test]
-fn replay_of_an_honest_install_passes() {
-    let leader = MemoryCells::default();
-    let recorded = play_theory_install(&leader, "Monoid", MONOID.as_bytes()).unwrap();
-    assert_eq!(recorded.len(), 2, "an accepted install records the response and the value");
-    assert_eq!(outcome(&recorded[0]), Outcome::Accepted(monoid_hash()));
-
-    let follower = MemoryCells::default();
-    assert_eq!(replay(&follower, "Monoid", MONOID, &recorded), Ok(recorded.clone()));
-    assert_eq!(lookup_theory(&follower, "Monoid"), lookup_theory(&leader, "Monoid"));
-
-    let refusal = play_theory_install(&leader, "Monoid", MONOID.as_bytes()).unwrap();
-    assert_eq!(outcome(&refusal[0]), refused(REFUSED_NAME_BOUND));
-    assert_eq!(replay(&follower, "Monoid", MONOID, &refusal), Ok(refusal));
-
-    let broken = honest("Broken", NOT_A_THEORY);
-    assert_eq!(replay(&follower, "Broken", NOT_A_THEORY, &broken), Ok(broken));
+fn agrees(name: &str, source: &str, recorded: &[Par]) -> Result<(), String> {
+    recorded_install_agrees(name, source.as_bytes(), recorded)
 }
 
 #[test]
-fn replay_refuses_a_valid_language_that_is_not_the_elaboration_of_the_source() {
-    let other = honest("Monoid", MONOID_WITHOUT_UNIT_LAWS);
-    assert!(matches!(outcome(&other[0]), Outcome::Accepted(hash) if hash != monoid_hash()));
-    let other_bytes = RhoByteArray::unapply(&other[1]).unwrap();
+fn an_honest_record_agrees() {
+    assert_eq!(agrees("Monoid", MONOID, &accepted_record("Monoid", MONOID)), Ok(()));
+    assert_eq!(agrees("Broken", NOT_A_THEORY, &refused_record("Broken", NOT_A_THEORY)), Ok(()));
+    assert_eq!(agrees("Other", MONOID, &refused_record("Other", MONOID)), Ok(()));
+}
+
+#[test]
+fn a_valid_language_that_is_not_the_elaboration_of_the_source_is_refused() {
+    let other = accepted_record("Monoid", MONOID_WITHOUT_UNIT_LAWS);
     let Outcome::Accepted(other_hash) = outcome(&other[0]) else { unreachable!() };
+    assert_ne!(other_hash, monoid_hash());
+    let other_bytes = RhoByteArray::unapply(&other[1]).unwrap();
     assert_eq!(*blake3::hash(&other_bytes).as_bytes(), other_hash, "the record is self-consistent");
 
-    let follower = MemoryCells::default();
-    let error = replay(&follower, "Monoid", MONOID, &other).expect_err("the record is refused");
+    let error = agrees("Monoid", MONOID, &other).expect_err("the record is refused");
     assert!(error.contains("recorded hash"), "{error}");
-    assert_eq!(lookup_theory(&follower, "Monoid"), Ok(None));
 
-    let true_hash_other_value = vec![honest("Monoid", MONOID)[0].clone(), other[1].clone()];
-    let error = replay(&follower, "Monoid", MONOID, &true_hash_other_value).expect_err("refused");
+    let true_hash_other_value = vec![accepted_record("Monoid", MONOID)[0].clone(), other[1].clone()];
+    let error = agrees("Monoid", MONOID, &true_hash_other_value).expect_err("refused");
     assert!(error.contains("not the elaboration"), "{error}");
-    assert_eq!(lookup_theory(&follower, "Monoid"), Ok(None));
 }
 
 #[test]
-fn replay_refuses_a_recorded_value_that_does_not_match_its_hash() {
-    let recorded = honest("Monoid", MONOID);
-    let other = honest("Other", MONOID_WITHOUT_UNIT_LAWS);
-    let follower = MemoryCells::default();
-
+fn a_recorded_value_that_does_not_match_its_hash_is_refused() {
+    let recorded = accepted_record("Monoid", MONOID);
+    let other = accepted_record("Monoid", MONOID_WITHOUT_UNIT_LAWS);
     let swapped = vec![recorded[0].clone(), other[1].clone()];
-    assert!(replay(&follower, "Monoid", MONOID, &swapped).is_err());
+    assert!(agrees("Monoid", MONOID, &swapped).is_err());
 
     let mut bytes = RhoByteArray::unapply(&recorded[1]).unwrap();
     bytes.push(b'n');
     let padded = vec![recorded[0].clone(), RhoByteArray::create_par(bytes)];
-    assert!(replay(&follower, "Monoid", MONOID, &padded).is_err());
-    assert_eq!(lookup_theory(&follower, "Monoid"), Ok(None));
-
-    replay(&follower, "Monoid", MONOID, &recorded).expect("the true record binds");
-    assert!(
-        replay(&follower, "Monoid", MONOID, &recorded).is_err(),
-        "a record that binds a bound name is not a replay of any play"
-    );
+    assert!(agrees("Monoid", MONOID, &padded).is_err());
 }
 
 #[test]
-fn replay_refuses_a_recorded_outcome_this_node_does_not_reach() {
-    let follower = MemoryCells::default();
-    let false_failure = honest("Broken", NOT_A_THEORY);
-    assert!(replay(&follower, "Monoid", MONOID, &false_failure).is_err());
+fn a_recorded_outcome_this_node_does_not_reach_is_refused() {
+    assert!(agrees("Monoid", MONOID, &refused_record("Broken", NOT_A_THEORY)).is_err());
+    let too_large = " ".repeat(THEORY_SOURCE_MAX_BYTES + 1);
+    assert!(agrees("Monoid", MONOID, &refused_record("Big", &too_large)).is_err());
+    assert!(agrees("Monoid", MONOID, &refused_record("Other", MONOID)).is_err());
+    let accepted = accepted_record("Monoid", MONOID);
+    assert!(agrees("Monoid", NOT_A_THEORY, &accepted).is_err());
+    assert!(agrees("Other", MONOID, &accepted).is_err());
+    assert!(agrees("", MONOID, &accepted).is_err());
+}
 
-    let false_size = honest("Big", &" ".repeat(THEORY_SOURCE_MAX_BYTES + 1));
-    assert_eq!(outcome(&false_size[0]), refused(REFUSED_SOURCE_TOO_LARGE));
-    assert!(replay(&follower, "Monoid", MONOID, &false_size).is_err());
-
-    let accepted = honest("Monoid", MONOID);
-    assert!(replay(&follower, "Monoid", NOT_A_THEORY, &accepted).is_err());
-    assert!(replay(&follower, "", MONOID, &accepted).is_err());
-    assert_eq!(lookup_theory(&follower, "Monoid"), Ok(None));
+#[test]
+fn the_declared_name_is_part_of_the_canonical_value() {
+    let renamed = MONOID.replace("Theory Monoid()", "Theory Monoid2()");
+    let monoid = theory_install_outcome("Monoid", MONOID.as_bytes()).unwrap();
+    let monoid2 = theory_install_outcome("Monoid2", renamed.as_bytes()).unwrap();
+    assert_ne!(monoid.hash, monoid2.hash);
+    assert_ne!(monoid.canonical_value, monoid2.canonical_value);
 }

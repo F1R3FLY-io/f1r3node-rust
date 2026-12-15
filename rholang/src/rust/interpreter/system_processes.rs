@@ -1267,8 +1267,6 @@ impl SystemProcesses {
         &self,
         contract_args: (Vec<ListParWithRandom>, bool, Vec<Par>),
     ) -> Result<Vec<Par>, InterpreterError> {
-        use super::f1r3lang_ddl::{play_theory_install, replay_theory_install};
-
         let Some((produce, is_replay, previous_output, args)) =
             self.is_contract_call().unapply(contract_args)
         else {
@@ -1286,18 +1284,15 @@ impl SystemProcesses {
         else {
             return Err(illegal_argument_error("f1r3lang_theory_install"));
         };
-        let Some(hot_store) = self.dispatcher.reducer()?.space.hot_store() else {
-            return Err(InterpreterError::BugFoundError(
-                "f1r3lang_theory_install: the space has no hot store".to_string(),
-            ));
-        };
-        let store = rev_stack::HotStoreCells(hot_store);
-        let output = if is_replay {
-            replay_theory_install(&store, &name, &source, &previous_output)
-        } else {
-            play_theory_install(&store, &name, &source)
-        }
-        .map_err(|error| InterpreterError::BugFoundError(error.to_string()))?;
+        let reducer = self.dispatcher.reducer()?;
+        let output = super::f1r3lang_ddl::perform_theory_install(
+            &reducer.space,
+            &reducer.cost,
+            &name,
+            &source,
+            is_replay.then_some(previous_output.as_slice()),
+        )
+        .await?;
         produce(&output[..1], ack).await?;
         Ok(output)
     }
