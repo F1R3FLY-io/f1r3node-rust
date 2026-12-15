@@ -50,9 +50,6 @@ fn behind_network(
     own: &Validator,
 ) -> Option<NotReadyReason> {
     let max_parent_depth = snapshot.on_chain_state.chain.max_parent_depth;
-    if max_parent_depth == i32::MAX {
-        return None;
-    }
     let tolerated =
         FtThreshold::from_ppm(snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm);
     let bonds = &snapshot.on_chain_state.bonds_map;

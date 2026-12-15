@@ -60,7 +60,7 @@ fn prefilter_candidates_by_depth(
     max_parent_depth: i32,
     own_latest_message: Option<&BlockHash>,
 ) -> Result<Vec<BlockMessage>, CasperError> {
-    if max_parent_depth == i32::MAX || parents.len() <= 1 {
+    if parents.len() <= 1 {
         return Ok(parents);
     }
     let depth = max_parent_depth as i64;
@@ -515,9 +515,7 @@ pub(crate) async fn compute_snapshot(
         parents_after_count_limit.truncate(cap);
     }
 
-    let parents = if this.chain_parameters.max_parent_depth != i32::MAX
-        && parents_after_count_limit.len() > 1
-    {
+    let parents = if parents_after_count_limit.len() > 1 {
         let mut parents_with_meta: Vec<(BlockMessage, BlockMetadata)> =
             Vec::with_capacity(parents_after_count_limit.len());
         for b in parents_after_count_limit {
@@ -1353,13 +1351,6 @@ mod tests {
             .expect("prefilter");
         assert_eq!(kept.len(), 1, "stale candidate must be pre-filtered");
         assert_eq!(kept[0].block_hash, head.block_hash, "head is kept");
-
-        // max_parent_depth = i32::MAX is the "no cap" sentinel; nothing is
-        // filtered, matching the depth cap's own passthrough.
-        let uncapped =
-            prefilter_candidates_by_depth(&dag, vec![head.clone(), stale.clone()], i32::MAX, None)
-                .expect("prefilter uncapped");
-        assert_eq!(uncapped.len(), 2, "uncapped depth preserves all candidates");
 
         // A candidate inside the window stays. head at 20, mid at 18, depth 5
         // → |20 - 18| = 2 <= 5.

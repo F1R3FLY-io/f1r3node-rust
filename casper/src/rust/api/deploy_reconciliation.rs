@@ -60,13 +60,13 @@ fn carrier_scan_start(
     basis_height: i64,
     valid_after: i64,
     deploy_lifespan: i64,
-    horizon: Option<i64>,
+    horizon: i64,
     effective_anchor: i64,
 ) -> Option<i64> {
     if (effective_anchor > 0 && valid_after < effective_anchor) || deploy_lifespan < 0 {
         return None;
     }
-    let bound = contestability_bound(valid_after, deploy_lifespan, std::iter::empty(), horizon)?;
+    let bound = contestability_bound(valid_after, deploy_lifespan, std::iter::empty(), horizon);
     (basis_height > bound).then_some(valid_after.checked_add(1)?.max(0))
 }
 
@@ -162,29 +162,21 @@ mod tests {
 
     #[test]
     fn the_bound_is_closed_at_basis_and_open_past_it() {
-        let horizon = Some(10);
+        let horizon = 10;
         assert_eq!(carrier_scan_start(45, 5, 30, horizon, 0), None);
         assert_eq!(carrier_scan_start(46, 5, 30, horizon, 0), Some(6));
         assert_eq!(carrier_scan_start(46, -1, 30, horizon, 0), Some(0));
     }
 
     #[test]
-    fn unlimited_contestability_never_expires() {
-        assert_eq!(carrier_scan_start(i64::MAX, 5, 30, None, 0), None);
-    }
-
-    #[test]
     fn a_window_below_the_restore_anchor_stays_pending() {
-        assert_eq!(carrier_scan_start(100, 50, 30, Some(10), 20), Some(51));
-        assert_eq!(carrier_scan_start(100, 50, 30, Some(10), 60), None);
-        assert_eq!(carrier_scan_start(101, 60, 30, Some(10), 60), Some(61));
+        assert_eq!(carrier_scan_start(100, 50, 30, 10, 20), Some(51));
+        assert_eq!(carrier_scan_start(100, 50, 30, 10, 60), None);
+        assert_eq!(carrier_scan_start(101, 60, 30, 10, 60), Some(61));
     }
 
     #[test]
     fn a_pathological_window_saturates_to_pending() {
-        assert_eq!(
-            carrier_scan_start(i64::MAX, i64::MAX - 1, 1, Some(10), 0),
-            None
-        );
+        assert_eq!(carrier_scan_start(i64::MAX, i64::MAX - 1, 1, 10, 0), None);
     }
 }

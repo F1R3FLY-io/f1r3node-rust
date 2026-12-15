@@ -86,11 +86,6 @@ const APPROVED_BLOCK_RETRY_INTERVAL: Duration = Duration::from_secs(10);
 /// Citation depth is `<=` body depth, so picking citation depth when
 /// pruning is on gives the larger required height — the stricter of the
 /// two windows.
-///
-/// Saturating math: when `max_parent_depth` is `i32::MAX` (unlimited), the
-/// result goes very negative and the probe becomes inert, as every real
-/// local height satisfies it. Verified in TLA+ (BelowHorizonRecovery) and
-/// in unit tests below (#1059, #1304).
 pub(crate) fn horizon_required_height(
     peer_floor: i64,
     max_parent_depth: i32,
@@ -1667,12 +1662,11 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         {
             let dag = self.block_dag_storage.get_representation()?;
             let horizon_roots = match &rules {
-                Some(rules) => {
+                Some(_) => {
                     crate::rust::util::rspace_history_horizon::compute_forward_horizon_roots(
                         &dag,
                         &self.block_store,
                         &approved_block.candidate.block,
-                        rules.max_parent_depth,
                         min_state_block_number,
                     )
                     .map_err(CasperError::from)?
@@ -2457,21 +2451,6 @@ mod horizon_required_height_tests {
         // Peer at a very early floor: the probe is permissive (required
         // height may be negative, which any real latest-message satisfies).
         assert_eq!(horizon_required_height(50, 10, 25, 300, true, false), -285);
-    }
-
-    #[test]
-    fn unlimited_max_parent_depth_makes_the_probe_inert() {
-        // When max_parent_depth is the "unlimited" sentinel, required_height
-        // becomes a very large negative number (peer_floor - i32::MAX - …),
-        // which any real latest-message satisfies. The probe does not fire.
-        let required = horizon_required_height(1000, i32::MAX, 25, 300, true, false);
-        assert!(
-            required < -i64::from(i32::MAX / 2),
-            "unlimited parent depth should push required_height very negative, got {}",
-            required
-        );
-        // And any real height satisfies it:
-        assert!(0i64 >= required);
     }
 
     #[test]

@@ -28,8 +28,7 @@
 //!
 //! The CONTESTABILITY BOUND is `max(window_end, last inclusion) +
 //! citability horizon`, past which no admissible block can include or
-//! re-apply the sig. The horizon derives from `max_parent_depth` alone; the
-//! unlimited sentinel disables Expired and Failed, never Finalized.
+//! re-apply the sig. The horizon derives from `max_parent_depth` alone.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
@@ -51,18 +50,13 @@ use crate::rust::safety::clique_oracle::FtThreshold;
 
 /// The citability horizon: how far below the LFB an admissible block can
 /// still cite. Derives from `max_parent_depth` ALONE (shard config — the
-/// parent-spread validity rule makes deeper citations InvalidParents);
-/// the unlimited sentinel means nothing is ever provably uncitable.
-pub(crate) fn citability_horizon(max_parent_depth: i32) -> Option<i64> {
-    (max_parent_depth != i32::MAX).then_some(i64::from(max_parent_depth))
-}
+/// parent-spread validity rule makes deeper citations InvalidParents).
+pub(crate) fn citability_horizon(max_parent_depth: i32) -> i64 { i64::from(max_parent_depth) }
 
-pub(crate) fn reconciliation_horizon(max_parent_depth: i32) -> Option<i64> {
+pub(crate) fn reconciliation_horizon(max_parent_depth: i32) -> i64 {
     use crate::rust::util::rholang::interpreter_util::MAX_FLOOR_DISTANCE_BLOCKS;
 
-    citability_horizon(max_parent_depth)
-        .filter(|&depth| depth >= 0)
-        .map(|depth| depth + MAX_FLOOR_DISTANCE_BLOCKS)
+    citability_horizon(max_parent_depth) + MAX_FLOOR_DISTANCE_BLOCKS
 }
 
 pub(crate) fn carrier_prune_cutoff(
@@ -70,24 +64,20 @@ pub(crate) fn carrier_prune_cutoff(
     deploy_lifespan: i64,
     max_parent_depth: i32,
 ) -> i64 {
-    let cutoff = lfb_height.saturating_sub(deploy_lifespan);
-    match reconciliation_horizon(max_parent_depth) {
-        Some(horizon) => cutoff
-            .saturating_sub(horizon)
-            .saturating_sub(deploy_lifespan),
-        None => cutoff,
-    }
+    lfb_height
+        .saturating_sub(deploy_lifespan)
+        .saturating_sub(reconciliation_horizon(max_parent_depth))
+        .saturating_sub(deploy_lifespan)
 }
 
 pub(crate) fn contestability_bound(
     valid_after: i64,
     deploy_lifespan: i64,
     inclusions: impl Iterator<Item = i64>,
-    horizon: Option<i64>,
-) -> Option<i64> {
-    let horizon = horizon?;
+    horizon: i64,
+) -> i64 {
     let last_carrier = inclusions.fold(valid_after.saturating_add(deploy_lifespan), i64::max);
-    Some(last_carrier.saturating_add(horizon))
+    last_carrier.saturating_add(horizon)
 }
 
 /// True iff `block_hash`'s committed state contains `sig`'s effect: some
@@ -373,7 +363,7 @@ pub(crate) fn settle(
     block_store: &KeyValueBlockStore,
     basis: &BlockHash,
     deploy_lifespan: i64,
-    citability_horizon: Option<i64>,
+    citability_horizon: i64,
     memo: &mut LineageMemo,
 ) -> Result<Settled, CasperError> {
     let rows = dag.open_lifecycle_rows().map_err(CasperError::from)?;
@@ -422,7 +412,7 @@ struct SettlePass {
     /// Set when the lineage crosses this node's restore horizon.
     gap_lowest_read: Option<i64>,
     deploy_lifespan: i64,
-    citability_horizon: Option<i64>,
+    citability_horizon: i64,
 }
 
 impl SettlePass {
@@ -435,7 +425,7 @@ impl SettlePass {
         basis: &BlockHash,
         rows: &[(Vec<u8>, LifecycleEvents)],
         deploy_lifespan: i64,
-        citability_horizon: Option<i64>,
+        citability_horizon: i64,
         memo: &mut LineageMemo,
     ) -> Result<(Self, usize), CasperError> {
         let basis_height = dag.block_number_unsafe(basis).map_err(CasperError::from)?;
@@ -558,14 +548,12 @@ impl SettlePass {
             .iter()
             .filter(|e| matches!(e.kind, LifecycleEventKind::Included { .. }))
             .map(|e| e.height);
-        let Some(decide_at) = contestability_bound(
+        let decide_at = contestability_bound(
             valid_after,
             self.deploy_lifespan,
             inclusions,
             self.citability_horizon,
-        ) else {
-            return Ok(None);
-        };
+        );
         if self.basis_height <= decide_at {
             return Ok(None);
         }
@@ -584,14 +572,13 @@ impl SettlePass {
     /// the bound beyond it, no block can include the sig and a row holding
     /// only records can never become terminal.
     fn record_only_past_contest(&self, row: &LifecycleEvents) -> bool {
-        let Some(bound) = self.citability_horizon else {
-            return false;
-        };
         row.events
             .iter()
             .map(|e| e.height)
             .max()
-            .is_some_and(|height| self.basis_height > height + self.deploy_lifespan + bound)
+            .is_some_and(|height| {
+                self.basis_height > height + self.deploy_lifespan + self.citability_horizon
+            })
     }
 
     /// True iff `hash` is the basis or one of its DAG ancestors.
@@ -726,7 +713,7 @@ fn settle_at_lfb(
     dag: &KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
     deploy_lifespan: i64,
-    citability_horizon: Option<i64>,
+    citability_horizon: i64,
     memo: &mut LineageMemo,
 ) -> Result<Settled, CasperError> {
     let lfb = dag.last_finalized_block();
@@ -747,17 +734,16 @@ mod tests {
         let bound = |valid_after, lifespan, inclusion, horizon| {
             super::contestability_bound(valid_after, lifespan, [inclusion].into_iter(), horizon)
         };
-        assert_eq!(bound(5, 10, 12, Some(4)), Some(19));
-        assert_eq!(bound(5, 10, 20, Some(4)), Some(24));
-        assert_eq!(bound(i64::MAX - 2, 3, 12, Some(1)), Some(i64::MAX));
-        assert_eq!(bound(5, 10, i64::MAX - 1, Some(2)), Some(i64::MAX));
-        assert_eq!(bound(5, 10, 12, None), None);
+        assert_eq!(bound(5, 10, 12, 4), 19);
+        assert_eq!(bound(5, 10, 20, 4), 24);
+        assert_eq!(bound(i64::MAX - 2, 3, 12, 1), i64::MAX);
+        assert_eq!(bound(5, 10, i64::MAX - 1, 2), i64::MAX);
     }
 
     #[test]
     fn carrier_pruning_keeps_the_first_carrier_through_the_reconciliation_window() {
         let (valid_after, lifespan, depth) = (1000, 300, 25);
-        let bound = valid_after + lifespan + super::reconciliation_horizon(depth).unwrap();
+        let bound = valid_after + lifespan + super::reconciliation_horizon(depth);
         let lfb_at_end_of_retention = bound + 1 + lifespan;
         assert_eq!(
             super::carrier_prune_cutoff(lfb_at_end_of_retention, lifespan, depth),
@@ -766,10 +752,6 @@ mod tests {
         assert_eq!(
             super::carrier_prune_cutoff(lfb_at_end_of_retention + 1, lifespan, depth),
             valid_after + 2
-        );
-        assert_eq!(
-            super::carrier_prune_cutoff(lfb_at_end_of_retention, lifespan, i32::MAX),
-            lfb_at_end_of_retention - lifespan
         );
     }
 
@@ -951,7 +933,7 @@ mod tests {
             &block_store,
             &basis,
             10,
-            Some(10),
+            10,
             &mut LineageMemo::default(),
         )
         .expect("settle at genesis")
@@ -981,7 +963,7 @@ mod tests {
             &block_store,
             &basis,
             10,
-            Some(10),
+            10,
             &mut LineageMemo::default(),
         )
         .expect("settle at c's floor")
@@ -1068,7 +1050,7 @@ mod tests {
         }
 
         let dag = dag_storage.get_representation().expect("dag");
-        let early = settle_at_lfb(&dag, &block_store, 1, Some(1), &mut LineageMemo::default())
+        let early = settle_at_lfb(&dag, &block_store, 1, 1, &mut LineageMemo::default())
             .expect("settle at genesis")
             .terminal_sigs();
         assert!(early.is_empty(), "no verdict before a covering adoption");
@@ -1081,10 +1063,9 @@ mod tests {
             .await
             .expect("adopt d");
         let dag = dag_storage.get_representation().expect("dag");
-        let terminalized =
-            settle_at_lfb(&dag, &block_store, 1, Some(1), &mut LineageMemo::default())
-                .expect("settle after adoption")
-                .terminal_sigs();
+        let terminalized = settle_at_lfb(&dag, &block_store, 1, 1, &mut LineageMemo::default())
+            .expect("settle after adoption")
+            .terminal_sigs();
 
         assert_eq!(terminalized, vec![sig.clone()]);
         let record = dag
@@ -1338,7 +1319,7 @@ mod tests {
 
         let dag = dag_storage.get_representation().expect("dag");
         let mut memo = LineageMemo::default();
-        let terminalized = settle_at_lfb(&dag, &block_store, 1, Some(1), &mut memo)
+        let terminalized = settle_at_lfb(&dag, &block_store, 1, 1, &mut memo)
             .expect("a horizon crossing must not error")
             .terminal_sigs();
         assert_eq!(
@@ -1366,7 +1347,7 @@ mod tests {
             .await
             .expect("adopt w3");
         let dag = dag_storage.get_representation().expect("dag");
-        let settled = settle_at_lfb(&dag, &block_store, 1, Some(1), &mut memo)
+        let settled = settle_at_lfb(&dag, &block_store, 1, 1, &mut memo)
             .expect("later settles must not error");
         assert_eq!(
             settled.walked, 1,
@@ -1394,7 +1375,7 @@ mod tests {
             .await
             .expect("adopt w4");
         let dag = dag_storage.get_representation().expect("dag");
-        let terminalized = settle_at_lfb(&dag, &block_store, 1, Some(1), &mut memo)
+        let terminalized = settle_at_lfb(&dag, &block_store, 1, 1, &mut memo)
             .expect("settle at w4")
             .terminal_sigs();
         assert_eq!(terminalized, vec![sig_blocked.clone()]);
@@ -1819,7 +1800,7 @@ mod settle_and_release_tests {
                     &block_store,
                     &basis,
                     1,
-                    Some(1),
+                    1,
                     &mut LineageMemo::default(),
                 )
                 .expect("settle");
@@ -1930,7 +1911,7 @@ mod settle_and_release_tests {
             &block_store,
             &basis,
             1,
-            Some(1),
+            1,
             &mut LineageMemo::default(),
         )
         .expect("settle")
@@ -1993,8 +1974,7 @@ mod settle_and_release_tests {
             .await
             .expect("adopt #3");
         let dag = dag_storage.get_representation().expect("dag");
-        settle_at_lfb(&dag, &block_store, 1, Some(1), &mut LineageMemo::default())
-            .expect("settle at #3");
+        settle_at_lfb(&dag, &block_store, 1, 1, &mut LineageMemo::default()).expect("settle at #3");
         assert!(row_open(&dag), "at the bound the row must still stand");
 
         dag_storage
@@ -2002,7 +1982,7 @@ mod settle_and_release_tests {
             .await
             .expect("adopt #4");
         let dag = dag_storage.get_representation().expect("dag");
-        let terminal = settle_at_lfb(&dag, &block_store, 1, Some(1), &mut LineageMemo::default())
+        let terminal = settle_at_lfb(&dag, &block_store, 1, 1, &mut LineageMemo::default())
             .expect("settle at #4")
             .terminal_sigs();
         assert!(terminal.is_empty(), "a record-only row is never terminal");
@@ -2048,7 +2028,7 @@ mod settle_and_release_tests {
             .await
             .expect("adopt #3");
         let dag = dag_storage.get_representation().expect("dag");
-        let early = settle_at_lfb(&dag, &block_store, 1, Some(1), &mut LineageMemo::default())
+        let early = settle_at_lfb(&dag, &block_store, 1, 1, &mut LineageMemo::default())
             .expect("settle at #3");
         assert!(
             early.terminal.is_empty(),
@@ -2060,7 +2040,7 @@ mod settle_and_release_tests {
             .await
             .expect("adopt #4");
         let dag = dag_storage.get_representation().expect("dag");
-        let settled = settle_at_lfb(&dag, &block_store, 1, Some(1), &mut LineageMemo::default())
+        let settled = settle_at_lfb(&dag, &block_store, 1, 1, &mut LineageMemo::default())
             .expect("settle at #4");
         assert_eq!(settled.terminal.len(), 1);
         let (settled_sig, record) = &settled.terminal[0];
@@ -2143,7 +2123,7 @@ mod settle_and_release_tests {
             .expect("adopt the tip");
         let dag = dag_storage.get_representation().expect("dag");
 
-        let terminal = settle_at_lfb(&dag, &block_store, 1, Some(1), &mut LineageMemo::default())
+        let terminal = settle_at_lfb(&dag, &block_store, 1, 1, &mut LineageMemo::default())
             .expect("a row error must not fail the settle")
             .terminal_sigs();
         assert_eq!(terminal, vec![clean.sig.clone()]);
@@ -2230,8 +2210,8 @@ mod settle_and_release_tests {
         .expect("deploy")
     }
 
-    /// A row that never closes (a failed execution under the unlimited
-    /// sentinel) keeps the walk's bound at its `valid_after`. Each settle
+    /// A row still open (a failed execution whose contest bound lies above the
+    /// chain) keeps the walk's bound at its `valid_after`. Each settle
     /// still walks only the lineage above the last one, and the verdicts match
     /// a settle that walks it all.
     #[tokio::test]
@@ -2278,14 +2258,14 @@ mod settle_and_release_tests {
                 .await
                 .expect("adopt");
             let dag = dag_storage.get_representation().expect("dag");
-            let settled = settle_at_lfb(&dag, &block_store, 50, None, &mut memo).expect("settle");
+            let settled = settle_at_lfb(&dag, &block_store, 50, 50, &mut memo).expect("settle");
             let expected_walk = if height == 2 { 2 } else { 1 };
             assert_eq!(
                 settled.walked, expected_walk,
                 "at #{height} only the blocks above the last walk's start are read"
             );
             assert_eq!(
-                settle_at_lfb(&dag, &block_store, 50, None, &mut memo)
+                settle_at_lfb(&dag, &block_store, 50, 50, &mut memo)
                     .expect("repeat settle")
                     .walked,
                 0,
@@ -2303,7 +2283,7 @@ mod settle_and_release_tests {
 
         let dag = dag_storage.get_representation().expect("dag");
         assert_eq!(
-            settle_at_lfb(&dag, &block_store, 50, None, &mut LineageMemo::default())
+            settle_at_lfb(&dag, &block_store, 50, 50, &mut LineageMemo::default())
                 .expect("settle without a memo")
                 .walked,
             40,
@@ -2367,8 +2347,7 @@ mod settle_and_release_tests {
             .await
             .expect("adopt a3");
         let dag = dag_storage.get_representation().expect("dag");
-        let settled =
-            settle_at_lfb(&dag, &block_store, 50, Some(50), &mut memo).expect("settle at a3");
+        let settled = settle_at_lfb(&dag, &block_store, 50, 50, &mut memo).expect("settle at a3");
         assert!(
             settled.terminal.is_empty(),
             "fixture precondition: a3's lineage does not apply the deploy"
@@ -2379,8 +2358,8 @@ mod settle_and_release_tests {
             .await
             .expect("adopt the merge");
         let dag = dag_storage.get_representation().expect("dag");
-        let settled = settle_at_lfb(&dag, &block_store, 50, Some(50), &mut memo)
-            .expect("settle at the merge");
+        let settled =
+            settle_at_lfb(&dag, &block_store, 50, 50, &mut memo).expect("settle at the merge");
         assert_eq!(settled.walked, 3, "merge, b1 and genesis");
         assert_eq!(settled.terminal_sigs(), vec![deploy.sig.clone()]);
         assert_eq!(

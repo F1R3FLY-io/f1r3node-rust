@@ -216,7 +216,7 @@ impl FinalizationContext {
         )
     }
 
-    fn citability_horizon(&self) -> Option<i64> {
+    fn citability_horizon(&self) -> i64 {
         crate::rust::finality::deploy_lifecycle::citability_horizon(self.chain.max_parent_depth)
     }
 }

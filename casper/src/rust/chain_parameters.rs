@@ -10,7 +10,7 @@ pub struct ChainParameters {
     /// Parts per million in `[-1_000_000, 1_000_000]`; the finalized-floor
     /// oracle decides on this, never on a float.
     pub fault_tolerance_threshold_ppm: i64,
-    /// The parent-spread validity bound; `i32::MAX` disables the check.
+    /// The parent-spread validity bound.
     pub max_parent_depth: i32,
     pub deploy_lifespan: i64,
     pub min_phlo_price: TokenAmount,
@@ -33,6 +33,8 @@ impl ChainParameters {
     /// * the parent-spread rule takes the depth as `i32`, and the narrowest
     ///   consumer of the lifespan, the expiry threshold, is `i32` too; a
     ///   window of zero inverts the expiry and repeat rules;
+    /// * every window a node retains is measured from the parent depth, so
+    ///   `i32::MAX`, which would leave parents unbounded, is refused;
     /// * epochs divide block numbers, so an epoch holds at least one block;
     /// * a phlo cap below one admits no deploy.
     pub fn checked(value: impl Fn(&str) -> Result<BigInt, String>) -> Result<Self, String> {
@@ -50,7 +52,7 @@ impl ChainParameters {
                 -1_000_000,
                 1_000_000,
             )?,
-            max_parent_depth: in_range("maxParentDepth", 1, i32_max)? as i32,
+            max_parent_depth: in_range("maxParentDepth", 1, i32_max - 1)? as i32,
             deploy_lifespan: in_range("deployLifespan", 1, i32_max)?,
             min_phlo_price: TokenAmount::new(value("minPhloPrice")?)
                 .map_err(|error| format!("minPhloPrice {error}"))?,
@@ -130,7 +132,7 @@ mod tests {
             ("faultToleranceThresholdPpm", 1_000_001),
             ("faultToleranceThresholdPpm", -1_000_001),
             ("maxParentDepth", 0),
-            ("maxParentDepth", i64::from(i32::MAX) + 1),
+            ("maxParentDepth", i64::from(i32::MAX)),
             ("deployLifespan", 0),
             ("epochLength", 0),
             ("maxPhloLimit", 0),

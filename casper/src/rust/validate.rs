@@ -1512,73 +1512,66 @@ impl Validate {
         // buggy or malicious proposers that would otherwise hit `UnknownRootError` on
         // joiners that don't carry pre-horizon rspace history.
         //
-        // Sentinel: `max_parent_depth == i32::MAX` disables the check (matches the
-        // proposer-side convention in `engine::multi_parent_casper::create_block`).
-        //
         // Genesis is exempt: validators justify back to genesis as the ultimate ancestor,
         // and on a long-running chain genesis would always exceed the depth horizon.
         // We compare by hash to the passed `genesis` BlockMessage rather than to
         // `block_number == 0` so this works correctly regardless of how the chain's
         // genesis ended up indexed (test fixtures may assign genesis a non-zero
         // block_number; production assigns 0).
-        if max_parent_depth != i32::MAX {
-            // ANCHOR: the block's OWN parent frontier, never this node's tip.
-            // The proposer keeps only parents within a `max_parent_depth` span
-            // around its main parent (`snapshot.rs`), so the declared parents
-            // satisfy this pairwise rule by construction.
-            //
-            // Reading `latest_block_number()` here instead made a validity
-            // verdict depend on how far ahead the validating node happened to
-            // be: two nodes at different heights could reach different verdicts
-            // on the same block, and a node catching up (or joined by LFS)
-            // rejected history that was perfectly legal when it was produced.
-            // `depth_buffer` existed only to absorb that skew, and the skew it
-            // absorbed was unbounded, so it is gone with the anchor.
-            let mut parent_numbers: Vec<(BlockHash, i64)> = Vec::with_capacity(parent_hashes.len());
-            let mut frontier_known = true;
-            for parent_hash in &parent_hashes {
-                match s.dag().lookup(parent_hash) {
-                    Ok(Some(meta)) => parent_numbers.push((parent_hash.clone(), meta.block_number)),
-                    // A parent with no metadata leaves the frontier unknown, and
-                    // an anchor derived from a partial parent set could reject a
-                    // legal block. Skip the check and let the dependency gate
-                    // handle the missing parent.
-                    Ok(None) => {
-                        frontier_known = false;
-                        break;
-                    }
-                    Err(error) => {
-                        return Either::Left(BlockError::from_validation_error(error.into()))
-                    }
+        // ANCHOR: the block's OWN parent frontier, never this node's tip.
+        // The proposer keeps only parents within a `max_parent_depth` span
+        // around its main parent (`snapshot.rs`), so the declared parents
+        // satisfy this pairwise rule by construction.
+        //
+        // Reading `latest_block_number()` here instead made a validity
+        // verdict depend on how far ahead the validating node happened to
+        // be: two nodes at different heights could reach different verdicts
+        // on the same block, and a node catching up (or joined by LFS)
+        // rejected history that was perfectly legal when it was produced.
+        // `depth_buffer` existed only to absorb that skew, and the skew it
+        // absorbed was unbounded, so it is gone with the anchor.
+        let mut parent_numbers: Vec<(BlockHash, i64)> = Vec::with_capacity(parent_hashes.len());
+        let mut frontier_known = true;
+        for parent_hash in &parent_hashes {
+            match s.dag().lookup(parent_hash) {
+                Ok(Some(meta)) => parent_numbers.push((parent_hash.clone(), meta.block_number)),
+                // A parent with no metadata leaves the frontier unknown, and
+                // an anchor derived from a partial parent set could reject a
+                // legal block. Skip the check and let the dependency gate
+                // handle the missing parent.
+                Ok(None) => {
+                    frontier_known = false;
+                    break;
                 }
+                Err(error) => return Either::Left(BlockError::from_validation_error(error.into())),
             }
-            if frontier_known {
-                // Stated as what the rule actually is — no two of this block's
-                // parents may spread more than `max_parent_depth` apart — rather
-                // than as a comparison against a derived maximum. There is then
-                // no "highest parent" to be absent, so no default to invent: an
-                // empty parent set simply has no pair that violates it, which is
-                // the right answer. The pass is quadratic in the parent count,
-                // which `max_number_of_parents` has already bounded above.
-                for (deep_hash, deep_number) in &parent_numbers {
-                    if deep_hash == &genesis.block_hash {
-                        continue; // genesis exempt
-                    }
-                    for (_, other_number) in &parent_numbers {
-                        let spread = *other_number - *deep_number;
-                        if spread > max_parent_depth as i64 {
-                            let message = format!(
-                                "parent {} at block_number {} is {} below the block's parent \
+        }
+        if frontier_known {
+            // Stated as what the rule actually is — no two of this block's
+            // parents may spread more than `max_parent_depth` apart — rather
+            // than as a comparison against a derived maximum. There is then
+            // no "highest parent" to be absent, so no default to invent: an
+            // empty parent set simply has no pair that violates it, which is
+            // the right answer. The pass is quadratic in the parent count,
+            // which `max_number_of_parents` has already bounded above.
+            for (deep_hash, deep_number) in &parent_numbers {
+                if deep_hash == &genesis.block_hash {
+                    continue; // genesis exempt
+                }
+                for (_, other_number) in &parent_numbers {
+                    let spread = *other_number - *deep_number;
+                    if spread > max_parent_depth as i64 {
+                        let message = format!(
+                            "parent {} at block_number {} is {} below the block's parent \
                                  at block_number {} (exceeds max_parent_depth = {})",
-                                PrettyPrinter::build_string_bytes(deep_hash),
-                                deep_number,
-                                spread,
-                                other_number,
-                                max_parent_depth
-                            );
-                            tracing::warn!("{}", Self::ignore(b, &message));
-                            return Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents));
-                        }
+                            PrettyPrinter::build_string_bytes(deep_hash),
+                            deep_number,
+                            spread,
+                            other_number,
+                            max_parent_depth
+                        );
+                        tracing::warn!("{}", Self::ignore(b, &message));
+                        return Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents));
                     }
                 }
             }

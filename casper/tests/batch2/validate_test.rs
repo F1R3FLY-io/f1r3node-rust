@@ -2951,7 +2951,7 @@ async fn block_summary_validation_should_short_circuit_after_first_invalidity() 
             "root",
             i32::MAX,
             max_number_of_parents,
-            i32::MAX, // max_parent_depth: disable depth check for this test
+            i32::MAX, // max_parent_depth: wider than this chain
             &block_store,
             &runtime_manager,
             false,
@@ -3992,63 +3992,6 @@ async fn parent_validation_should_exempt_genesis_from_depth_check() {
             &mut casper_snapshot,
             -1,
             4,
-            true, // disable_validator_progress_check (isolate depth check)
-        );
-        assert_eq!(result, Either::Right(ValidBlock::Valid));
-    })
-    .await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn parent_validation_should_skip_depth_check_when_max_parent_depth_is_unlimited() {
-    with_storage(|mut block_store, mut block_dag_storage| async move {
-        let v0 = generate_validator(Some("Validator0"));
-        let bonds = vec![Bond {
-            validator: v0.clone(),
-            stake: 10.into(),
-        }];
-
-        // Chain of 7 blocks. Max block_number = 6, latest_block_number() returns 7.
-        let chain = build_linear_chain(
-            &mut block_store,
-            &mut block_dag_storage,
-            7,
-            bonds.clone(),
-            v0.clone(),
-        );
-        let genesis = chain[0].clone();
-        let parent_at_depth_6 = chain[1].clone(); // depth=7-1=6
-
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
-
-        let test_block = build_block(
-            vec![parent_at_depth_6.block_hash.clone()],
-            Some(v0.clone()),
-            now,
-            Some(bonds.clone()),
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(7),
-        );
-
-        let dag = block_dag_storage
-            .get_representation()
-            .expect("dag representation");
-        let mut casper_snapshot = mk_casper_snapshot(dag);
-
-        // depth=5 but max_parent_depth=i32::MAX → check skipped, passes regardless
-        let result = Validate::parents(
-            &test_block,
-            &genesis,
-            &mut casper_snapshot,
-            -1,
-            i32::MAX,
             true, // disable_validator_progress_check (isolate depth check)
         );
         assert_eq!(result, Either::Right(ValidBlock::Valid));

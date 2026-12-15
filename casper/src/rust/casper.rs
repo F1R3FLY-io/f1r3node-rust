@@ -418,16 +418,7 @@ pub async fn hash_set_casper(
              majority agreement per snapshot, not a BFT certificate"
         );
     }
-    if chain_parameters.max_parent_depth == i32::MAX {
-        tracing::warn!(
-            "the chain's max-parent-depth is i32::MAX (depth check disabled): terminal \
-             Expired/Failed deploy verdicts are never written, so a deploy that misses \
-             inclusion stays Pending"
-        );
-    }
-    if chain_parameters.max_parent_depth != i32::MAX
-        && chain_parameters.deploy_lifespan <= chain_parameters.max_parent_depth as i64
-    {
+    if chain_parameters.deploy_lifespan <= chain_parameters.max_parent_depth as i64 {
         tracing::warn!(
             deploy_lifespan = chain_parameters.deploy_lifespan,
             max_parent_depth = chain_parameters.max_parent_depth,
@@ -435,9 +426,7 @@ pub async fn hash_set_casper(
              deploys can expire inside the citability window"
         );
     }
-    if chain_parameters.max_parent_depth != i32::MAX
-        && !casper_shard_conf.heartbeat_check_interval.is_zero()
-    {
+    if !casper_shard_conf.heartbeat_check_interval.is_zero() {
         let citability_window = casper_shard_conf
             .heartbeat_check_interval
             .saturating_mul(chain_parameters.max_parent_depth as u32);
@@ -795,9 +784,6 @@ mod retention_floor_tests {
 
         // Below genesis clamps to zero.
         assert_eq!(conf.state_retention_floor(100, 300), 0);
-
-        // Sentinel disables the window — floor at genesis.
-        assert_eq!(conf.state_retention_floor(1_000_000, i32::MAX), 0);
     }
 }
 

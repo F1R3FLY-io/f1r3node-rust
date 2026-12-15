@@ -106,34 +106,18 @@ pub fn compute_forward_horizon_roots(
     dag: &KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
     lfb: &BlockMessage,
-    max_parent_depth: i32,
     min_block_number: i64,
 ) -> Result<Vec<Blake2b256Hash>, KvStoreError> {
-    compute_forward_horizon_roots_cached(
-        dag,
-        block_store,
-        lfb,
-        max_parent_depth,
-        min_block_number,
-        None,
-    )
+    compute_forward_horizon_roots_cached(dag, block_store, lfb, min_block_number, None)
 }
 
 pub(crate) fn compute_forward_horizon_roots_cached(
     dag: &KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
     lfb: &BlockMessage,
-    max_parent_depth: i32,
     min_block_number: i64,
     cache: Option<&StateRootsCache>,
 ) -> Result<Vec<Blake2b256Hash>, KvStoreError> {
-    if max_parent_depth == i32::MAX {
-        // Depth check disabled — joiner can validate against any historical
-        // block. Fall back to no horizon sync; caller can opt into full
-        // replay (`disable-lfs = true`) instead.
-        return Ok(Vec::new());
-    }
-
     let lfb_height = lfb.body.state.block_number;
     let min_height = std::cmp::max(0, min_block_number);
 
@@ -233,10 +217,6 @@ pub(crate) fn compute_forward_horizon_roots_cached(
 /// history — and the walk running off the end became an `InvalidTransaction`
 /// record against that block's proposer.
 ///
-/// The `i32::MAX` sentinel disables the parent-depth check, so parents may sit
-/// at any depth and the scan below them is unbounded too. No finite window
-/// covers that; the honest bound is genesis.
-///
 /// Negative results clamp to 0 (genesis) so the bound is always a valid
 /// block number.
 pub fn lfs_min_block_number(
@@ -245,9 +225,6 @@ pub fn lfs_min_block_number(
     max_parent_depth: i32,
     depth_buffer: i32,
 ) -> i64 {
-    if max_parent_depth as i64 >= i32::MAX as i64 {
-        return 0;
-    }
     let parent_reach = (max_parent_depth as i64) + (depth_buffer as i64);
     std::cmp::max(0, start_block_number - parent_reach - deploy_lifespan)
 }
@@ -362,9 +339,6 @@ pub fn compute_gc_retention_roots(
 /// peers for trie history far below what they still serve, and it hands the
 /// mergeable replay a range several times larger than the reachable one.
 ///
-/// The `i32::MAX` sentinel disables the depth check, so parents may sit at any
-/// depth and no finite state window is sound; the honest bound is genesis.
-///
 /// Prefer [`state_retention_floor`] for reader-side use: same math, naming
 /// that matches the retention-window vocabulary the API callers see.
 pub fn lfs_min_state_block_number(
@@ -372,9 +346,6 @@ pub fn lfs_min_state_block_number(
     max_parent_depth: i32,
     depth_buffer: i32,
 ) -> i64 {
-    if max_parent_depth as i64 >= i32::MAX as i64 {
-        return 0;
-    }
     let parent_reach = (max_parent_depth as i64) + (depth_buffer as i64);
     std::cmp::max(0, start_block_number - parent_reach)
 }
@@ -406,9 +377,6 @@ pub fn lfs_min_state_block_number(
 /// honest nodes once both have finalized it); for validation on an
 /// incoming block the anchor is the block's parent-frontier max (see
 /// `validate::parents`).
-///
-/// The `i32::MAX` sentinel disables the parent-depth check — no finite
-/// window is sound, so the honest floor is genesis.
 pub fn state_retention_floor(
     anchor_block_number: i64,
     max_parent_depth: i32,
@@ -519,25 +487,12 @@ mod tests {
         assert_eq!(lfs_min_state_block_number(200, 100, 10), 90);
         // Genesis clamp.
         assert_eq!(lfs_min_state_block_number(10, 100, 10), 0);
-        // No parent-depth check means no finite parent reach, so no finite
-        // state window either.
-        assert_eq!(lfs_min_state_block_number(200, i32::MAX, 10), 0);
     }
 
     #[test]
     fn min_block_number_clamps_to_zero_at_genesis() {
         assert_eq!(lfs_min_block_number(10, 50, 100, 10), 0);
         assert_eq!(lfs_min_block_number(10, 5, 100, 10), 0);
-    }
-
-    /// The sentinel disables the parent-depth check, so a legal block's parents
-    /// can sit at ANY depth and its expiry scan can read below them. No finite
-    /// window covers that, and quietly picking one would recreate the bug this
-    /// rule exists to close, so the honest bound is genesis.
-    #[test]
-    fn min_block_number_with_the_depth_check_disabled_reaches_genesis() {
-        assert_eq!(lfs_min_block_number(200, 50, i32::MAX, 10), 0);
-        assert_eq!(lfs_min_block_number(200, 50, i32::MAX, 0), 0);
     }
 
     /// Issue #1157: the retention window a reader enforces must be the same
@@ -550,9 +505,8 @@ mod tests {
             (109_i64, 15_i32, 10_i32),
             (200, 100, 10),
             (300, 200, 0),
-            (10, 100, 10),       // genesis clamp
-            (200, i32::MAX, 10), // sentinel: no finite window
-            (0, 15, 10),         // genesis anchor
+            (10, 100, 10), // genesis clamp
+            (0, 15, 10),   // genesis anchor
         ] {
             assert_eq!(
                 state_retention_floor(anchor, depth, buffer),

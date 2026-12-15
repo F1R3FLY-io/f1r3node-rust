@@ -587,7 +587,7 @@ async fn check_lfb_and_propose(
         static ADOPTED_GEOMETRY_CHECK: std::sync::Once = std::sync::Once::new();
         let adopted_mpd = snapshot.on_chain_state.chain.max_parent_depth;
         let cap = config.advanced.empty_frontier_max_unfinalized_blocks;
-        if adopted_mpd != i32::MAX && cap > adopted_mpd as i64 {
+        if cap > adopted_mpd as i64 {
             ADOPTED_GEOMETRY_CHECK.call_once(|| {
                 tracing::warn!(
                     empty_frontier_max_unfinalized_blocks = cap,
