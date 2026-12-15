@@ -747,6 +747,10 @@ jobs:
         shell: bash -euo pipefail {0}
         run: bash .github/scripts/test-soak-gate.sh
 
+      - name: Verify soak scheduler authentication
+        shell: bash -euo pipefail {0}
+        run: bash oci/soak-scheduler/test-handler.sh
+
       - name: Verify release train soak dispatch
         shell: bash -euo pipefail {0}
         run: bash .github/scripts/test-ca-soak-dispatch.sh

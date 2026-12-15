@@ -719,6 +719,14 @@ After this check reaches `master`, run `just ca-sync` before the next `just ca-p
 Mergify reads its configuration from `master`, so the `ca-release` queue requires the check immediately.
 A promotion from a `ca-canary` without the job never gets the check.
 
+### Checkpoint dispatch
+
+The [soak harness](Glossary.md#soak-harness) uploads each checkpoint before it requests publication.
+The soak runner uses its OCI instance identity to invoke the [checkpoint dispatcher](../oci/soak-checkpoint-dispatch/README.md).
+The dispatcher obtains a new GitHub App token for each request.
+The separate preflight status dispatch still uses the job token and needs `actions: write`.
+If checkpoint dispatch fails, the workflow logs a warning and continues the soak.
+
 ### Soak gates
 
 `ca-soak-dispatch.yml` (Release Train Soak Dispatch) starts the gate soaks. `.github/scripts/ca-soak-dispatch.sh` does the work, and `test-ca-soak-dispatch.sh` checks it.
