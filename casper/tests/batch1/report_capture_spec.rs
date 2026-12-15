@@ -1,11 +1,15 @@
+use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use casper::rust::casper::Casper;
 use casper::rust::reporting_casper::{self, ReplayResult};
 use casper::rust::util::rholang::interpreter_util;
 use casper::rust::util::{construct_deploy, proto_util};
 use models::rust::casper::protocol::casper_message::{BlockMessage, ProcessedDeploy};
+use prost::bytes::Bytes;
 use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::system_processes::BlockData;
+use rspace_plus_plus::rspace::history::Either;
 
+use crate::helper::block_util::resign_block;
 use crate::helper::test_node::TestNode;
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::mk_test_rnode_store_manager_shared;
@@ -505,4 +509,69 @@ fn capture_buffer_evicts_the_oldest_blocks_beyond_its_capacity() {
     assert_eq!(buffer.take(&hash(2)), Some(vec![7; 4]));
     assert_eq!(buffer.take(&hash(3)), Some(vec![3; 10]));
     assert!(buffer.is_empty());
+}
+
+async fn captured_post_state(
+    buffer: &reporting_casper::ReportCaptureBuffer,
+    block: &BlockMessage,
+) -> Option<Vec<u8>> {
+    for _ in 0..100 {
+        if let Some(encoded) = buffer.take(&block.block_hash) {
+            let decoded =
+                <models::casper::BlockEventInfo as prost::Message>::decode(encoded.as_slice())
+                    .expect("captured report decodes");
+            return Some(decoded.post_state_hash.to_vec());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    None
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn validation_keeps_a_captured_report_only_for_the_post_state_of_the_block() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let mut nodes = TestNode::create_network(genesis, 2, None, None, None, None)
+        .await
+        .unwrap();
+    let buffer = reporting_casper::ReportCaptureBuffer::new(16);
+    nodes[1].runtime_manager.set_report_capture(buffer.clone());
+    let key = nodes[0]
+        .validator_id_opt
+        .as_ref()
+        .unwrap()
+        .private_key
+        .clone();
+    let deploy = construct_deploy::source_deploy(
+        TRANSFER_TERM.to_string(),
+        1,
+        Some(5_000_000),
+        Some(1u64.into()),
+        Some(construct_deploy::DEFAULT_SEC.clone()),
+        None,
+        Some(shard_id),
+    )
+    .unwrap();
+    let block = nodes[0].create_block_unsafe(&[deploy]).await.unwrap();
+
+    let mut forged = block.clone();
+    forged.body.state.post_state_hash = Bytes::from(vec![7u8; 32]);
+    let forged = resign_block(&forged, &key);
+    let status = nodes[1].process_block(forged.clone()).await.unwrap();
+    assert_eq!(
+        status,
+        Either::Left(BlockError::Invalid(InvalidBlock::InvalidTransaction))
+    );
+    assert_eq!(captured_post_state(&buffer, &forged).await, None);
+    assert!(buffer.is_empty());
+
+    let status = nodes[1].process_block(block.clone()).await.unwrap();
+    assert_eq!(status, Either::Right(ValidBlock::Valid));
+    assert_eq!(
+        captured_post_state(&buffer, &block).await,
+        Some(block.body.state.post_state_hash.to_vec())
+    );
 }

@@ -122,6 +122,7 @@ POST_FIX_CONFIGS=(
     below_horizon_recovery/MC_BelowHorizonRecovery
     justification_history/MC_JustificationHistory
     heartbeat_wake/HeartbeatWake
+    report_capture/ReportCapture
 )
 
 TLC_WORKERS=auto
@@ -146,6 +147,7 @@ if [[ "$SOAK_PR" == true ]]; then
         node_observation/MC_PairedForkChoice
         node_observation/MC_DisplayProjection
         heartbeat_wake/HeartbeatWake
+        report_capture/ReportCapture
     )
     TLC_WORKERS=2
 fi
@@ -295,6 +297,11 @@ NEGATIVE_CONTROLS=(
     heartbeat_wake/BypassCooldown:CooldownProtectsPending
     heartbeat_wake/RecheckDespiteLag:RecheckRequiresPendingCooldown
     heartbeat_wake/WakeOnRejected:WakeOnlyOnAdmission
+    report_capture/CaptureErrorAborts:CoreEquivalent
+    report_capture/CaptureSurvivesRetry:ReportFromAcceptedRun
+    report_capture/DrainTouchesCore:CoreEquivalent
+    report_capture/LoggerFeedback:CoreEquivalent
+    report_capture/SubmitWithoutCheck:UsedReportMatchesBlock
 )
 
 # Areas whose expected-violation configurations are all registered. A
@@ -383,6 +390,9 @@ for check in "${POST_FIX_CONFIGS[@]}" "${NEGATIVE_CONTROLS[@]}"; do
         workers=1
     elif [[ "${entry%%/*}" == heartbeat_wake ]]; then
         model=HeartbeatWake
+        workers=1
+    elif [[ "${entry%%/*}" == report_capture ]]; then
+        model=ReportCapture
         workers=1
     fi
     if [[ ! -f "$dir/$model.tla" || ! -f "$dir/$cfg.cfg" ]]; then

@@ -206,3 +206,41 @@ This record retains the shared 004 and 005 pending record from dev at `3c6a46d2`
   "schema": "cbc-claim/v1"
 }
 ```
+
+
+## Claim CLAIM-REPORT-CAPTURE-REGISTRATION-001
+
+```json
+{
+  "artifact": {
+    "path": "scripts/ci/test-check-tla-invariants.sh",
+    "commit": "a1067ed47",
+    "id": "scripts-ci-test-check-tla-invariants-sh"
+  },
+  "claim": "CLAIM-REPORT-CAPTURE-REGISTRATION-001 (docs/claims/report-capture-model-registration.md): the TLA+ gate runs the report capture model and its five negative controls in both tiers, the fixture checks both tiers, and the Rocq runner builds ReportCapture and counts five closed theorems.",
+  "adapter": "embedded",
+  "status": "discharged",
+  "evidence": {
+    "kind": "gate-run",
+    "ref": "docs/claims/report-capture-model-registration.md",
+    "counterexample": null,
+    "detail": "check-tla-invariants.sh --soak-pr: 21 clean configurations and 112 negative controls passed, with report_capture/ReportCapture OK and five report_capture EXPECTED-FAIL lines. test-check-tla-invariants.sh passed. check-formal-invariants.sh --rocq passed with five closed ReportCapture theorems. A scratch Admitted in Capture.v made the Rocq gate fail. Maintainer acceptance is pending."
+  },
+  "waiver": null,
+  "verified_at": "2026-12-15T08:55:31Z",
+  "claim_id": "CLAIM-REPORT-CAPTURE-REGISTRATION-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "327ab9da-da1d-45ee-9376-8267bc3a7206",
+  "inputs": {
+    "artifact": "scripts/ci/test-check-tla-invariants.sh",
+    "source_sha256": "2b455cae1867246152006f5d8895f92c5fbd204b485db3a1fc0e0b7dbc019bd7",
+    "claim": {
+      "path": "docs/claims/report-capture-model-registration.md",
+      "sha256": "e8be8b95c97394c3b1d039a2a6bb31103b54937ca47905857a4a52d834170357"
+    }
+  },
+  "evidence_files": {
+    "docs/claims/report-capture-model-registration.md": "e8be8b95c97394c3b1d039a2a6bb31103b54937ca47905857a4a52d834170357"
+  }
+}
+```

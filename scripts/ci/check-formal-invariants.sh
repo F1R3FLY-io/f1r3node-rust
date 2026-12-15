@@ -155,6 +155,7 @@ run_rocq_checks() {
     reject_rocq_declarations node_observation
     reject_rocq_declarations node_authority
     reject_rocq_declarations heartbeat_wake
+    reject_rocq_declarations report_capture
     reject_rocq_declarations chain_quarantine
     reject_rocq_declarations node_observation/b11
     reject_rocq_declarations dag_insert
@@ -177,6 +178,14 @@ run_rocq_checks() {
         adoption_ignores_local response_is_chain_value request_modes_agree \
         failed_query_has_no_response approved_state_source read_preserves_state \
         zero_preserved
+
+    build_rocq_project report_capture ReportCapture
+    check_assumptions report_capture ReportCapture 5 \
+        replay_outcome_independent_of_logger \
+        verdict_independent_of_capture \
+        captured_report_is_replay_trace \
+        used_report_post_state_is_block_post_state \
+        used_report_comes_from_accepted_attempt
 
     build_rocq_project heartbeat_wake HeartbeatWake
     check_assumptions heartbeat_wake HeartbeatWake 7 \

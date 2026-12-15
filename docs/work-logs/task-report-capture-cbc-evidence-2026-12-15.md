@@ -20,15 +20,17 @@ Pull request #1340 changes four files that carry `cbc=mandatory`:
 - `casper/src/rust/util/rholang/interpreter_util.rs`
 - `rspace++/src/rspace/replay_rspace.rs`
 
-Each file gets a named record for `CLAIM-REPORT-CAPTURE-001` in [the claim document](../claims/report-capture-replay-equivalence.md). The records stay `pending` until the maintainer accepts them in the pull request.
+Each file gets a named record for `CLAIM-REPORT-CAPTURE-001` in [the claim document](../claims/report-capture-replay-equivalence.md). The records have the status `discharged` after the second cycle below. The maintainer acceptance in the pull request is still necessary.
 
 ## Tier reached
 
 | Tier | Result |
 | --- | --- |
-| Refutation | Not reached. No TLA+ model covers the capture. |
-| Construction | Pending. No Rocq theorem covers the capture. The claim is unbounded, so `not-applicable` does not apply. |
-| Binding | Bisimilarity test, regression tests, mutation check, and testbed comparison. |
+| Refutation | Reached in the second cycle. `formal/tlaplus/report_capture` has one clean configuration and five defect controls. |
+| Construction | Reached in the second cycle. `formal/rocq/report_capture` has five theorems with closed assumptions. The claim is unbounded, so `not-applicable` does not apply. |
+| Binding | Bisimilarity tests in casper and rspace, regression tests, mutation checks, RED controls, and testbed comparison. |
+
+The [area README](../../formal/tlaplus/report_capture/README.md) records the commands and results of the second cycle.
 
 ## Binding evidence
 
@@ -105,3 +107,44 @@ Commits `e3e0eefac` and `da292519d` added two records for later verifications of
 - No status, claim, evidence, or waiver text changes.
 
 The maintainer must review this repair.
+
+## Second cycle: refutation and construction
+
+The second cycle adds the refutation tier and the construction tier. It also adds rspace bisimilarity tests and a casper test for the post-state check before a captured report is kept.
+
+```yaml
+cycle: 2
+claim: CLAIM-REPORT-CAPTURE-001
+status: discharged-pending-acceptance
+source_revision: a1067ed47c0b0832e676aca29114f204399d82b6
+model: formal/tlaplus/report_capture/ReportCapture.tla
+red_exit: 101
+formal_red_exit: 12
+green_exit: 0
+formal_green_exit: 0
+construction: ReportCapture.MainTheorem
+construction_assumptions: 0
+expected_violation:
+  LoggerFeedback: CoreEquivalent
+  DrainTouchesCore: CoreEquivalent
+  CaptureErrorAborts: CoreEquivalent
+  SubmitWithoutCheck: UsedReportMatchesBlock
+  CaptureSurvivesRetry: ReportFromAcceptedRun
+observed_violation:
+  LoggerFeedback: CoreEquivalent
+  DrainTouchesCore: CoreEquivalent
+  CaptureErrorAborts: CoreEquivalent
+  SubmitWithoutCheck: UsedReportMatchesBlock
+  CaptureSurvivesRetry: ReportFromAcceptedRun
+tool_versions:
+  tlc: 1.7.4
+  java: 21.0.13.1
+  rocq: 9.3.0
+  ocaml: 4.14.2
+```
+
+`red_exit` is the exit status of `cargo test` for the RED controls. `formal_red_exit` is the TLC exit status of each defect configuration.
+
+The rspace bisimilarity tests found two differences between any two replays of the same block. They occur with the capture on and with the capture off. The [claim](../claims/report-capture-replay-equivalence.md#scope-and-assumptions) records them.
+
+The second cycle also adds `CLAIM-REPORT-CAPTURE-REGISTRATION-001` for the gate scripts that run the model and the proof.

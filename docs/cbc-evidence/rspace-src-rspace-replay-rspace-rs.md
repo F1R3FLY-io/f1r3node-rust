@@ -46,30 +46,30 @@ Claim:
     "commit": "a1067ed47",
     "id": "rspace-src-rspace-replay-rspace-rs"
   },
-  "claim": "CLAIM-REPORT-CAPTURE-001 (docs/claims/report-capture-replay-equivalence.md), replay space part: spawn_with_logger builds a replay space at the given root with the same history, hot store, matcher, and installs as spawn. Only the logger differs.",
+  "claim": "CLAIM-REPORT-CAPTURE-001 (docs/claims/report-capture-replay-equivalence.md): with report capture on, the validation replay gives the same post-state, mergeable channel data, block hash leaves, error type, and verdict as with report capture off, and a used captured report has the post-state of its block.",
   "adapter": "embedded",
-  "status": "pending",
+  "status": "discharged",
   "evidence": {
-    "kind": "bisimilarity-and-regression-tests",
-    "ref": "docs/work-logs/task-report-capture-cbc-evidence-2026-12-15.md",
+    "kind": "tla+rocq+bisimilarity",
+    "ref": "formal/tlaplus/report_capture/README.md",
     "counterexample": null,
-    "detail": "Binding tier only. validation_replay_gives_the_same_result_with_and_without_report_capture replays blocks with the capture off (the oracle) and on, and compares the post-state, the stored mergeable data, the replay error for a changed deploy cost, and the validate_block_checkpoint verdict for a valid block and for a block with a wrong post-state. A mutant without mergeable tags on the capturing runtime fails the test on the mergeable data. Three regression tests in report_capture_spec.rs, runtime_manager_test (48), and replay_rspace_tests (24) pass. Pull request #1340 records five testbed runs with about 23,500 compared blocks and the same post-state. No TLA+ model or Rocq theorem covers the claim. Tests do not discharge unrestricted semantic equivalence."
+    "detail": "Refutation: TLC 1.7.4 checks ReportCapture.cfg clean (1,032,687 distinct states), and each of five defect configurations fails on its named invariant with exit 12. Construction: Rocq 9.3.0 compiles formal/rocq/report_capture, coqchk passes, and five MainTheorem theorems are closed under the global context. Binding: rspace++/tests/report_capture_bisim_spec.rs passes with 2000 generated cases per property; casper/tests/batch1/report_capture_spec.rs passes 5 tests, including the capture-on and capture-off bisimilarity test of the first cycle; three RED controls on production code make the tests fail. Trusted assumptions A1 to A4 are in the claim. Maintainer acceptance is pending."
   },
   "waiver": null,
-  "verified_at": null,
+  "verified_at": "2026-12-15T09:03:11Z",
   "claim_id": "CLAIM-REPORT-CAPTURE-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "7aa165e8-128b-4e76-9297-e7d1ed418b2a",
+  "verification_id": "5b0a0462-db89-4694-b23b-700245a6445f",
   "inputs": {
     "artifact": "rspace++/src/rspace/replay_rspace.rs",
     "source_sha256": "d57a8e7ab63b9a7853f85f37c97822d9a0878a1900c7cdbe5d18382e6ccedbe5",
     "claim": {
       "path": "docs/claims/report-capture-replay-equivalence.md",
-      "sha256": "61b087a3c39e0ee04336b587e4f4c2746fb06ae86bb6b481ba67eaafcfaeb892"
+      "sha256": "84be76348fba03454c956be84e0f9b52241f819f83a8fcc42615688225565ae3"
     }
   },
   "evidence_files": {
-    "docs/work-logs/task-report-capture-cbc-evidence-2026-12-15.md": "13dfe2f24b396e51f1aff8311cc8cb7339889a39a84ee967611ac786bf6d7cc4"
+    "formal/tlaplus/report_capture/README.md": "da871400080bdc1ddd80e1005a235468cd570448ff9a234fed0be0b6a3fcdeaf"
   }
 }
 ```
