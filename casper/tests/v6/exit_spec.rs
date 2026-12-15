@@ -367,7 +367,7 @@ async fn record_bytes_per_envelope_and_validation_at_the_byte_cap() {
     at_cap.body.rejected_deploys.clear();
     at_cap.body.applied_from_scope.clear();
     at_cap.body.extra_bytes = Bytes::new();
-    at_cap.body.state.pre_state_hash = attestation.root.clone();
+    at_cap.body.state.pre_state_hash = Bytes::new();
     at_cap.body.state.post_state_hash = attestation.root.clone();
     at_cap.body.merge_base = host.genesis.block_hash.clone();
     at_cap.body.v6 = Some(V6Body::with_records(attestation, &records));

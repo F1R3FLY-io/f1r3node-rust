@@ -423,10 +423,10 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
         // A settled block is a legal parent whose state its children's replay
         // reads; fetch its declared roots before a child asks for them.
         for root in [
-            &block.body.state.post_state_hash,
-            &block.body.state.pre_state_hash,
+            proto_util::post_state_hash(block),
+            proto_util::pre_state_hash(block),
         ] {
-            self.request_state_root(Blake2b256Hash::from_bytes_prost(root));
+            self.request_state_root(Blake2b256Hash::from_bytes_prost(&root));
         }
         Ok(true)
     }

@@ -1435,7 +1435,7 @@ pub async fn compute_parents_post_state(
                     b.body.state.block_number,
                     &b.body.deploys,
                     &b.body.system_deploys,
-                    &Blake2b256Hash::from_bytes_prost(&b.body.state.pre_state_hash),
+                    &Blake2b256Hash::from_bytes_prost(&proto_util::pre_state_hash(&b)),
                     &Blake2b256Hash::from_bytes_prost(&b.body.state.post_state_hash),
                     &mergeable_chs,
                 )

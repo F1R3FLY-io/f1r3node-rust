@@ -1874,7 +1874,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         } else {
             // Multi-parent: use the block's recorded pre-state
             // This works because we're replaying in topological order
-            block.body.state.pre_state_hash.clone()
+            proto_util::pre_state_hash(block)
         };
 
         let deploys = proto_util::deploys(block);
