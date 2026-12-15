@@ -33,8 +33,9 @@ on:
         type: string
       duration:
         description: >-
-          Manual soaks keep reports in run artifacts and leave scheduled dashboards unchanged.
-          The campaign baseline requires 86400 workload seconds.
+          Select a legacy window (daily-24h runs for 22 hours, weekend-60h for 60 hours)
+          or a campaign stage. The campaign baseline requires 86400 workload seconds.
+          Manual runs without a gate keep reports in artifacts and leave scheduled dashboards unchanged.
         required: true
         default: daily-24h
         type: choice
@@ -1187,13 +1188,25 @@ jobs:
             if [ -n "$INPUT_WINDOW_END" ] && [ -z "${INPUT_CANDIDATE_TAG:-}" ] &&
                [ "${GITHUB_ACTOR:-}" = 'github-actions[bot]' ] && [[ "${INPUT_RESTART_OF_RUN_ID:-}" =~ ^[1-9][0-9]*$ ]]; then
               original_slot=$((INPUT_WINDOW_END - window_nominal))
-              if ! parent="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INPUT_RESTART_OF_RUN_ID")"; then
+              parent_api="repos/$GITHUB_REPOSITORY/actions/runs/$INPUT_RESTART_OF_RUN_ID"
+              expected_target=dev
+              [ "$kind" != weekend ] || expected_target=master
+              if ! parent="$(gh api "$parent_api")"; then
                 echo "::warning::Cannot verify the original soak. Keep this retry isolated from scheduled runs."
-              elif jq -e --arg ref "$GITHUB_REF_NAME" --arg title "Merge Recovery Soak [scheduled:$original_slot]" '
+              elif [ "$target_ref" = "$expected_target" ] &&
+                jq -e --arg ref "$GITHUB_REF_NAME" --arg title "Merge Recovery Soak [scheduled:$original_slot]" '
                   .path == ".github/workflows/merge-recovery-soak.yml" and .head_branch == $ref
                   and (.event == "schedule" or (.event == "workflow_dispatch" and .display_title == $title))
                 ' <<<"$parent" >/dev/null; then
-                manual_group=""
+                if gh api "$parent_api/jobs?per_page=100" |
+                  jq -e --arg expected "Restart Failed Soak In Window [$kind:$INPUT_WINDOW_END]" '
+                    any(.jobs[]; .name == $expected and
+                      (.status == "in_progress" or .conclusion == "success"))
+                  ' >/dev/null; then
+                  manual_group=""
+                else
+                  echo "::warning::Cannot confirm the scheduled retry window. Keep this retry isolated."
+                fi
               fi
             fi
           fi
@@ -1808,7 +1821,7 @@ jobs:
           rm -rf ~/.oci
 
   retry_within_window:
-    name: Restart Failed Soak In Window
+    name: Restart Failed Soak In Window [${{ needs.schedule_gate.outputs.kind }}:${{ needs.schedule_gate.outputs.end_epoch }}]
     needs: [schedule_gate, launch_runner, soak]
     # Restart only on infrastructure death: the launch never delivered a
     # runner, or the soak job ended without reaching its completion marker

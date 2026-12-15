@@ -726,8 +726,10 @@ A manual run without a release train gate gets its own group and runner label.
 Its checkpoint and final reports stay in the run artifacts on GitHub Actions.
 It cannot replace a scheduled dashboard report.
 
-An automatic retry keeps the original schedule when the workflow verifies the parent run.
-If verification fails, the retry runs in isolation.
+An automatic retry can use the scheduled group only for the original series, target branch, and window.
+The workflow checks the retry job name on the parent run for the series and the window end time.
+For an OCI dispatch, it also checks the scheduled slot in the run title.
+If the checks fail or GitHub cannot return the parent data, the retry runs in isolation.
 The [release train gates](#soak-gates) keep their own groups and retry rules.
 
 If the [soak harness](Glossary.md#soak-harness) stops before it records a [committed outcome](Glossary.md#committed-outcome), the report identifies the interrupted iteration.

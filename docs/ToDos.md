@@ -4428,6 +4428,9 @@ tasks:
     branch: fix/soak-manual-dispatch-isolation
     claimed_by: codex-soak-manual-dispatch-isolation
     claimed_at: 2026-12-15
+    pull_request: 1395
+    review_requested_at: 2026-12-15
+    review_type: multi-provider
     notes: "Manual run 49570053263 cancelled scheduled run 49455660565 during iteration 49. See [soak routing](ci.md#soak-routing)."
     acceptance:
       - "Manual runs use separate concurrency groups and runner labels. They keep their artifacts without updating the scheduled dashboards."
