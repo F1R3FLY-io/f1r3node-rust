@@ -177,18 +177,81 @@ The `Options` section is refused, not skipped: the frontend at `90de6e3`
 reports `expected }, found identifier Options`. A theory with limits does not
 install as though they applied.
 
+## 6b. Charge
+
+Ruling from Meredith, 2026-12-15: no new constants. An install is charged
+`parsing_cost(source text)` before elaboration, and what the charging space
+charges for the claim COMM and the two data. A refused install is charged for
+what was done up to the refusal. A deploy that cannot cover a charge fails as
+any deploy out of phlogiston does.
+
+Measured for Monoid (268 bytes of source) in the rholang runtime harness,
+which uses the charge-on-produce mode of the charging space:
+
+| Part | Units |
+| --- | --- |
+| elaboration, `parsing_cost` | 268 |
+| claim consume, claim token and their COMM | 279 |
+| value datum (1,210 bytes) and its event | 1,356 |
+| name datum and its event | 172 |
+| install in all | 2,075 |
+
+The whole deploy `new install(..), ack in { install!(..) }` costs 4,117, and
+2,019 when the name is bound. The same deploy in the casper harness, with the
+answer consumed, costs 4,367. The storage-left-in-space mode that the v6
+executor turns on was not measured.
+
+Out of phlogiston. The dispatcher wraps an error from a recorded process as a
+failed non-deterministic call, which changes the error, the charged amount and
+replay. `dispatch.rs` now passes `OutOfPhlogistonsError` from this process
+through unchanged. No other process is changed. Replay of such a deploy has no
+recorded answer; it then runs the install as play does and stops at the same
+charge.
+
+In the rholang harness the replay space does not make the `search` charge
+that the play space makes, for any deploy. The test compares every other
+charge. In the casper harness `replay_compute_state` accepts the blocks.
+
+## 6c. A recorded name-bound refusal
+
+Ruling: it is valid if and only if the name is bound in the state at the end
+of that deploy. The process records the name in the reducer's
+`TheoryInstallState` when it replays such a refusal. `RhoRuntimeImpl::evaluate`
+reads the list after the term has run and, if a name is not bound, adds an
+error to the result of the evaluation. The replayed deploy then has an error
+that the played deploy did not have. The check is in `evaluate` only; a system
+deploy does not go through it.
+
+## 6d. The lock
+
+The lock is now in `TheoryInstallState`, one for each reducer, so one for each
+runtime.
+
+## 6e. Reflection allowance on other theories
+
+Smallest allowance for a term of n constructors, measured by the tests in
+`f1r3lang_ddl_stored_value.rs`:
+
+| Theory and term | work | bytes |
+| --- | --- | --- |
+| Monoid, `(1*(1*..))` | 32n - 2 | 161.5n - 41.5 |
+| Nested, unary chain `s(s(..z..))` | 31n + 7 | 162n - 31 |
+| Nested, ternary spine `[z,z,[z,z,..]]` | 34n + 4 | 162n - 31 |
+| Binders, no binder in the term, `mark(mark(..0..))` | 31n + 6 | 162n - 32 |
+| Binders, any term with `lam x . p` | refused | refused |
+
+The Monoid line does not hold exactly. Work for each constructor is 31 to 34
+and rises with the number of arguments. Bytes for each constructor are 161.5
+to 162. A term that holds a binder is refused by the conversion to a ground
+term: `native variable has no portable identity projection`.
+
 ## 7. Open
 
-1. The charge tests named in the manager's message of 2026-12-15 12:10 are in
-   a block of 11:46 that this session did not receive. The parsing charge is
-   built from the one-line summary. No test here measures a charge.
-2. An install that runs out of phlogiston at the parsing charge returns the
-   error from inside a recorded process. The dispatcher wraps such an error
-   as a failed non-deterministic call. No test here covers that path.
-3. A recorded `name-bound` refusal is not checked on replay (section 5).
-4. Replay compares the text of an elaboration failure. A change to a
+1. A term with a binder cannot become a stored value on this path (6e).
+2. The install charge was measured in one of the two charging modes (6b).
+3. Replay compares the text of an elaboration failure. A change to a
    diagnostic message is therefore a protocol change.
-5. Who may install. Any deploy may install, and a name once bound is bound
+4. Who may install. Any deploy may install, and a name once bound is bound
    for the life of the shard.
-6. The process-wide lock serializes every install in the process, across
-   runtimes.
+5. The end-of-deploy check for a recorded name-bound refusal does not cover
+   system deploys (6c).
