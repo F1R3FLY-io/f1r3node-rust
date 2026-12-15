@@ -1,8 +1,15 @@
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::var::VarInstance;
 use models::rhoapi::{
-    EAnd, EEq, EGt, EGte, ELt, ELte, EMinus, EMult, ENeg, ENeq, ENot, EOr, EPlus, Expr, Par, Var,
+    EAnd, EEq, EGt, EGte, EList, ELt, ELte, EMinus, EMult, ENeg, ENeq, ENot, EOr, EPlus, ETuple,
+    Expr, Par, Var,
 };
+use models::rust::par_map::ParMap;
+use models::rust::par_map_type_mapper::ParMapTypeMapper;
+use models::rust::par_set::ParSet;
+use models::rust::par_set_type_mapper::ParSetTypeMapper;
+use models::rust::sorted_par_hash_set::SortedParHashSet;
+use models::rust::sorted_par_map::SortedParMap;
 
 use crate::env::Env;
 use crate::error::EvalError;
@@ -105,12 +112,73 @@ fn eval_expr_to_par(
 
         // Collections - pass through unchanged. Their elements were
         // already values when the Par was constructed.
-        ExprInstance::EListBody(_)
-        | ExprInstance::ETupleBody(_)
-        | ExprInstance::ESetBody(_)
-        | ExprInstance::EMapBody(_) => {
-            meter_collection(instance, meter)?;
-            Ok(par_with_expr(expr.clone()))
+        ExprInstance::EListBody(list) => {
+            meter.work(Work::Collection {
+                elements: list.ps.len(),
+            })?;
+            let ps = eval_elements(&list.ps, env, meter)?;
+            Ok(par_with_instance(ExprInstance::EListBody(EList {
+                ps,
+                locally_free: list.locally_free.clone(),
+                connective_used: list.connective_used,
+                remainder: None,
+            })))
+        }
+
+        ExprInstance::ETupleBody(tuple) => {
+            meter.work(Work::Collection {
+                elements: tuple.ps.len(),
+            })?;
+            let ps = eval_elements(&tuple.ps, env, meter)?;
+            Ok(par_with_instance(ExprInstance::ETupleBody(ETuple {
+                ps,
+                locally_free: tuple.locally_free.clone(),
+                connective_used: tuple.connective_used,
+            })))
+        }
+
+        ExprInstance::ESetBody(set) => {
+            meter.work(Work::Collection {
+                elements: set.ps.len(),
+            })?;
+            let ps = eval_elements(&set.ps, env, meter)?;
+            if ps == set.ps {
+                return Ok(par_with_expr(expr.clone()));
+            }
+            Ok(par_with_instance(ExprInstance::ESetBody(
+                ParSetTypeMapper::par_set_to_eset(ParSet {
+                    ps: SortedParHashSet::create_from_vec(ps),
+                    connective_used: set.connective_used,
+                    locally_free: set.locally_free.clone(),
+                    remainder: set.remainder.clone(),
+                }),
+            )))
+        }
+
+        ExprInstance::EMapBody(map) => {
+            meter.work(Work::Collection {
+                elements: 2 * map.kvs.len(),
+            })?;
+            let mut entries = Vec::with_capacity(map.kvs.len());
+            for kv in &map.kvs {
+                let key = eval_metered(require_par(kv.key.as_ref())?, env, meter)?;
+                let value = eval_metered(require_par(kv.value.as_ref())?, env, meter)?;
+                entries.push((key, value));
+            }
+            let unchanged = entries.iter().zip(&map.kvs).all(|((key, value), kv)| {
+                kv.key.as_ref() == Some(key) && kv.value.as_ref() == Some(value)
+            });
+            if unchanged {
+                return Ok(par_with_expr(expr.clone()));
+            }
+            Ok(par_with_instance(ExprInstance::EMapBody(
+                ParMapTypeMapper::par_map_to_emap(ParMap {
+                    ps: SortedParMap::create_from_vec(entries),
+                    connective_used: map.connective_used,
+                    locally_free: map.locally_free.clone(),
+                    remainder: map.remainder.clone(),
+                }),
+            )))
         }
 
         // Variable reference: look up in env, recurse on the result so
@@ -250,33 +318,33 @@ fn expr_variable_references(expr: &Expr) -> usize {
             | ExprInstance::EDivBody(models::rhoapi::EDiv { p1, p2 })
             | ExprInstance::EModBody(models::rhoapi::EMod { p1, p2 }),
         ) => operand(p1) + operand(p2),
+        Some(ExprInstance::EListBody(list)) => list.ps.iter().map(variable_references).sum(),
+        Some(ExprInstance::ETupleBody(tuple)) => tuple.ps.iter().map(variable_references).sum(),
+        Some(ExprInstance::ESetBody(set)) => set.ps.iter().map(variable_references).sum(),
+        Some(ExprInstance::EMapBody(map)) => map
+            .kvs
+            .iter()
+            .map(|kv| operand(&kv.key) + operand(&kv.value))
+            .sum(),
         _ => 0,
     }
 }
 
-fn meter_collection(instance: &ExprInstance, meter: &mut dyn Meter) -> Result<(), EvalError> {
-    let elements: Vec<&Par> = match instance {
-        ExprInstance::EListBody(list) => list.ps.iter().collect(),
-        ExprInstance::ETupleBody(tuple) => tuple.ps.iter().collect(),
-        ExprInstance::ESetBody(set) => set.ps.iter().collect(),
-        ExprInstance::EMapBody(map) => map
-            .kvs
-            .iter()
-            .flat_map(|kv| kv.key.iter().chain(&kv.value))
-            .collect(),
-        _ => return Ok(()),
-    };
-    meter.work(Work::Collection {
-        elements: elements.len(),
-    })?;
-    for element in elements {
-        for expr in &element.exprs {
-            if let Some(nested) = expr.expr_instance.as_ref() {
-                meter_collection(nested, meter)?;
-            }
-        }
-    }
-    Ok(())
+fn eval_elements(
+    elements: &[Par],
+    env: &Env<Par>,
+    meter: &mut dyn Meter,
+) -> Result<Vec<Par>, EvalError> {
+    elements
+        .iter()
+        .map(|element| eval_metered(element, env, meter))
+        .collect()
+}
+
+fn par_with_instance(instance: ExprInstance) -> Par {
+    par_with_expr(Expr {
+        expr_instance: Some(instance),
+    })
 }
 
 fn resolve_var(v: &Var, env: &Env<Par>) -> Result<Par, EvalError> {

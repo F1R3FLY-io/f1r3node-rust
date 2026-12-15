@@ -1,5 +1,8 @@
 use models::rhoapi::expr::ExprInstance;
-use models::rhoapi::{CostSignature, CostSignedTerm, ListParWithRandom, Par, TaggedContinuation};
+use models::rhoapi::{
+    CostSignature, CostSignedTerm, EList, EMap, ESet, ETuple, Expr, KeyValuePair,
+    ListParWithRandom, Par, TaggedContinuation,
+};
 use prost::Message;
 use rho_pure_eval::{Env as PureEnv, EvalError, Meter, Stopped, Work};
 
@@ -113,7 +116,45 @@ pub fn price(work: Work<'_>) -> Cost {
 fn substituted(value: &Par) -> Par {
     Par {
         locally_free: Vec::new(),
+        exprs: value.exprs.iter().map(substituted_expr).collect(),
         ..value.clone()
+    }
+}
+
+fn substituted_expr(expr: &Expr) -> Expr {
+    let all = |ps: &[Par]| ps.iter().map(substituted).collect::<Vec<_>>();
+    let instance = match expr.expr_instance.as_ref() {
+        Some(ExprInstance::EListBody(list)) => Some(ExprInstance::EListBody(EList {
+            ps: all(&list.ps),
+            locally_free: Vec::new(),
+            ..list.clone()
+        })),
+        Some(ExprInstance::ETupleBody(tuple)) => Some(ExprInstance::ETupleBody(ETuple {
+            ps: all(&tuple.ps),
+            locally_free: Vec::new(),
+            ..tuple.clone()
+        })),
+        Some(ExprInstance::ESetBody(set)) => Some(ExprInstance::ESetBody(ESet {
+            ps: all(&set.ps),
+            locally_free: Vec::new(),
+            ..set.clone()
+        })),
+        Some(ExprInstance::EMapBody(map)) => Some(ExprInstance::EMapBody(EMap {
+            kvs: map
+                .kvs
+                .iter()
+                .map(|kv| KeyValuePair {
+                    key: kv.key.as_ref().map(substituted),
+                    value: kv.value.as_ref().map(substituted),
+                })
+                .collect(),
+            locally_free: Vec::new(),
+            ..map.clone()
+        })),
+        other => other.cloned(),
+    };
+    Expr {
+        expr_instance: instance,
     }
 }
 

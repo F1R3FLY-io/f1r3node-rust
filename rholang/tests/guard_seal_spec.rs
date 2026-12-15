@@ -4,8 +4,11 @@ use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use crypto::rust::public_key::PublicKey;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
-use models::rhoapi::{Expr, GDeployerId, GUnforgeable, Par};
-use models::rust::utils::{new_gbool_par, new_gint_par, new_gstring_par};
+use models::rhoapi::{EEq, Expr, GDeployerId, GUnforgeable, Par};
+use models::rust::rholang::implicits::GPrivateBuilder;
+use models::rust::utils::{
+    new_boundvar_par, new_elist_par, new_gbool_par, new_gint_par, new_gstring_par,
+};
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::env::Env;
 use rholang::rust::interpreter::guard::{unlimited, Decide, Expressions, Verdict};
@@ -128,6 +131,49 @@ async fn reducer_charge(condition: &Par, values: &[Par]) -> (i64, Option<bool>) 
     outcome.expect("the runtime ran")
 }
 
+fn tag(name: &str) -> Par {
+    GPrivateBuilder::new_par_from_string(format!("mettail.term.f1r3lang-theory:00.{name}"))
+}
+
+fn stored_node(elements: Vec<Par>) -> Par {
+    new_elist_par(elements, Vec::new(), false, None, Vec::new(), false)
+}
+
+fn stored_one() -> Par { stored_node(vec![tag("One"), tag("^gnd")]) }
+
+fn stored_mult(left: Par, right: Par) -> Par {
+    stored_node(vec![tag("Mult"), tag("^gnd"), left, right])
+}
+
+fn equals(left: Par, right: Par) -> Par {
+    Par::default().with_exprs(vec![Expr {
+        expr_instance: Some(ExprInstance::EEqBody(EEq {
+            p1: Some(left),
+            p2: Some(right),
+        })),
+    }])
+}
+
+fn stored_term_cases(values: &Vec<Par>) -> Vec<(String, Par, &Vec<Par>)> {
+    let candidate = new_boundvar_par(0, Vec::new(), false);
+    let hole = new_boundvar_par(1, Vec::new(), false);
+    vec![
+        (
+            "candidate == [Mult, ^gnd, hole, One]".to_string(),
+            equals(candidate.clone(), stored_mult(hole.clone(), stored_one())),
+            values,
+        ),
+        (
+            "candidate == [Mult, ^gnd, [Mult, ^gnd, hole, One], One]".to_string(),
+            equals(
+                candidate,
+                stored_mult(stored_mult(hole, stored_one()), stored_one()),
+            ),
+            values,
+        ),
+    ]
+}
+
 #[tokio::test]
 async fn a_guard_costs_what_the_interpreter_charges_for_the_same_expression() {
     let ints = vec![new_gint_par(1, Vec::new(), false), new_gint_par(2, Vec::new(), false)];
@@ -136,6 +182,11 @@ async fn a_guard_costs_what_the_interpreter_charges_for_the_same_expression() {
         new_gstring_par("abc".to_string(), Vec::new(), false),
     ];
     let bools = vec![new_gbool_par(true, Vec::new(), false), new_gbool_par(false, Vec::new(), false)];
+    let lists = vec![
+        new_elist_par(vec![new_gint_par(7, Vec::new(), false)], Vec::new(), false, None, Vec::new(), false),
+        new_gint_par(7, Vec::new(), false),
+    ];
+    let stored = vec![stored_one(), stored_mult(stored_one(), stored_one())];
     let cases: Vec<(&str, &Vec<Par>)> = vec![
         ("x == 1", &ints),
         ("x != y", &ints),
@@ -154,11 +205,30 @@ async fn a_guard_costs_what_the_interpreter_charges_for_the_same_expression() {
         ("x > y", &bools),
         ("x == [1, 2, [3]]", &ints),
         ("true", &ints),
+        ("[x, 2] == [1, y]", &ints),
+        ("[x, y] == [1, 2]", &ints),
+        ("(x, y) == (1, 2)", &ints),
+        ("(x, y) == (2, 1)", &ints),
+        ("[1, [x, [y]]] == [1, [1, [2]]]", &ints),
+        ("[1, [x, [y]]] == [1, [1, [3]]]", &ints),
+        ("Set(x, y) == Set(2, 1)", &ints),
+        ("{x: y} == {1: 2}", &ints),
+        ("{\"k\": [x, y]} == {\"k\": [1, 2]}", &ints),
+        ("[x, \"abc\"] == [\"ab\", y]", &strings),
+        ("x == [y]", &lists),
+        ("x != [y, y]", &lists),
     ];
-    for (expression, values) in cases {
-        let condition = guard_expression(expression);
+    let cases: Vec<(String, Par, &Vec<Par>)> = cases
+        .into_iter()
+        .map(|(expression, values)| {
+            (expression.to_string(), guard_expression(expression), values)
+        })
+        .chain(stored_term_cases(&stored))
+        .collect();
+    for (expression, condition, values) in cases {
         let decision = Expressions.decide(&condition, values, &unlimited());
         let (charged, verdict) = reducer_charge(&condition, values).await;
+        assert!(verdict.is_some(), "the reducer decides `{expression}`");
         assert_eq!(decision.cost.value, charged, "cost of `{expression}`");
         assert_eq!(
             decision.verdict == Verdict::Holds,
@@ -231,4 +301,46 @@ async fn a_sealed_guard_whose_seal_is_not_admissible_is_refused_when_the_receive
     .await;
     assert!(!errors.is_empty());
     assert!(!fired);
+}
+
+#[test]
+fn a_guard_with_a_variable_inside_a_collection_holds_when_the_values_agree() {
+    let ints = vec![new_gint_par(1, Vec::new(), false), new_gint_par(2, Vec::new(), false)];
+    for (expression, expected) in [
+        ("[x, y] == [1, 2]", Verdict::Holds),
+        ("[x, y] == [2, 1]", Verdict::DoesNotHold),
+        ("(x, [y]) == (1, [2])", Verdict::Holds),
+        ("{x: y} == {1: 2}", Verdict::Holds),
+        ("Set(x, y) == Set(2, 1)", Verdict::Holds),
+    ] {
+        let decision = Expressions.decide(&guard_expression(expression), &ints, &unlimited());
+        assert_eq!(decision.verdict, expected, "{expression}");
+    }
+}
+
+#[test]
+fn a_guard_compares_a_candidate_with_a_stored_term_that_has_a_variable_among_its_children() {
+    let values = vec![stored_one(), stored_mult(stored_one(), stored_one())];
+    let verdicts: Vec<Verdict> = stored_term_cases(&values)
+        .into_iter()
+        .map(|(_, condition, values)| Expressions.decide(&condition, values, &unlimited()).verdict)
+        .collect();
+    assert_eq!(verdicts, vec![Verdict::Holds, Verdict::DoesNotHold]);
+}
+
+#[tokio::test]
+async fn a_sealed_guard_resolves_a_captured_variable_inside_a_list() {
+    for (limit, expected) in [(2, true), (3, false)] {
+        let source: &'static str = Box::leak(
+            format!(
+                r#"new t1 in {{ @"l"!({limit}) | for(@lim <- @"l") {{
+                    @"c"!([1, 2]) | for(@r <- @"c" where {{% r == [1, lim] %}}[t1]) {{ @"fired"!(true) }}
+                }} }}"#
+            )
+            .into_boxed_str(),
+        );
+        let (errors, fired) = fires(source).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(fired, expected, "limit {limit}");
+    }
 }

@@ -1395,7 +1395,7 @@ impl DebruijnInterpreter {
                 if let Some(term) = sealed {
                     self.check_guard_seal(term, &guard_env).await?;
                 }
-                if sealed.is_some() || self.seals_recorded() {
+                if sealed.is_some() || self.new_protocol_version() {
                     Some(self.substitute.substitute_and_charge(c, 0, &guard_env)?)
                 } else {
                     Some(self.substitute.substitute_and_charge(c, 1, env)?)
@@ -1781,6 +1781,8 @@ impl DebruijnInterpreter {
     }
 
     fn seals_recorded(&self) -> bool { self.seal_records.load(Ordering::Relaxed) }
+
+    fn new_protocol_version(&self) -> bool { self.seals_recorded() }
 
     fn stored_seal(&self) -> Option<models::rhoapi::SealRecordProto> {
         if self.seals_recorded() {
