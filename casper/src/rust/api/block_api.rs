@@ -1980,110 +1980,108 @@ impl BlockAPI {
     pub async fn get_block(engine_cell: &EngineCell, hash: &str) -> ApiErr<BlockInfo> {
         let error_message =
             "Could not get block, casper instance was not available yet.".to_string();
+        let eng = engine_cell.get().await;
+        if let Some(casper) = eng.with_casper() {
+            let block = Self::get_block_message(casper.as_ref(), hash).await?;
+            Self::get_full_block_info(casper.as_ref(), &block).await
+        } else {
+            Err(eyre::eyre!("Error: {}", error_message))
+        }
+    }
 
-        async fn casper_response(casper: &dyn MultiParentCasper, hash: &str) -> ApiErr<BlockInfo> {
-            if hash.len() < 6 {
-                return Err(eyre::Report::new(InvalidHashError(format!(
-                    "'{}' is not a valid block hash (minimum 6 hex characters)",
-                    hash
-                ))));
-            }
+    async fn get_block_message(casper: &dyn MultiParentCasper, hash: &str) -> ApiErr<BlockMessage> {
+        if hash.len() < 6 {
+            return Err(eyre::Report::new(InvalidHashError(format!(
+                "'{}' is not a valid block hash (minimum 6 hex characters)",
+                hash
+            ))));
+        }
 
-            let padded_hash = pad_hex_string(hash);
+        let padded_hash = pad_hex_string(hash);
 
-            let hash_byte_string = hex::decode(&padded_hash).map_err(|_| {
-                eyre::Report::new(InvalidHashError(format!(
-                    "'{}' is not valid block hash",
-                    hash
-                )))
-            })?;
+        let hash_byte_string = hex::decode(&padded_hash).map_err(|_| {
+            eyre::Report::new(InvalidHashError(format!(
+                "'{}' is not valid block hash",
+                hash
+            )))
+        })?;
 
-            // Resolve to the full 32-byte block hash up front, then use
-            // that same value for both the body lookup and (on miss) the
-            // DAG metadata classification. Reusing the resolved hash
-            // keeps a prefix query like `/block/aabbcc` and the matching
-            // full hash on the same classification path — without it a
-            // 6-char prefix returned 404 for a pruned block because the
-            // metadata index is keyed by full hash. See PR #1097 review.
-            let resolved_hash: Option<BlockHash> = if hash.len() == 64 {
-                Some(prost::bytes::Bytes::from(hash_byte_string))
-            } else {
-                let dag = casper
-                    .block_dag()
-                    .await
-                    .map_err(|e| eyre::eyre!(e.to_string()))?;
-                dag.find(hash).map_err(|e| eyre::eyre!(e.to_string()))?
-            };
+        // Resolve to the full 32-byte block hash up front, then use
+        // that same value for both the body lookup and (on miss) the
+        // DAG metadata classification. Reusing the resolved hash
+        // keeps a prefix query like `/block/aabbcc` and the matching
+        // full hash on the same classification path — without it a
+        // 6-char prefix returned 404 for a pruned block because the
+        // metadata index is keyed by full hash. See PR #1097 review.
+        let resolved_hash: Option<BlockHash> = if hash.len() == 64 {
+            Some(prost::bytes::Bytes::from(hash_byte_string))
+        } else {
+            let dag = casper
+                .block_dag()
+                .await
+                .map_err(|e| eyre::eyre!(e.to_string()))?;
+            dag.find(hash).map_err(|e| eyre::eyre!(e.to_string()))?
+        };
 
-            let block_opt = match resolved_hash.as_ref() {
-                Some(bytes) => casper
-                    .block_store()
-                    .get(bytes)
-                    .map_err(|e| eyre::eyre!(e.to_string()))?,
-                None => None,
-            };
+        let block_opt = match resolved_hash.as_ref() {
+            Some(bytes) => casper
+                .block_store()
+                .get(bytes)
+                .map_err(|e| eyre::eyre!(e.to_string()))?,
+            None => None,
+        };
 
-            let block = match block_opt {
-                Some(block) => block,
-                None => {
-                    // Body is missing. Split "never seen"
-                    // (BlockNotFoundError) from the "DAG metadata present
-                    // but body absent" cases, which the retention sweep's
-                    // floor further splits into pruned-permanent (height
-                    // <= floor) vs transiently-unavailable (height >
-                    // floor). The DAG metadata index is not swept by
-                    // #1010 / #1045, so metadata presence tells us we
-                    // knew the block once.
-                    let dag = casper.block_dag().await?;
-                    let prune_floor = casper
-                        .effective_anchor_handle()
-                        .load(std::sync::atomic::Ordering::Acquire);
-                    return Err(match resolved_hash {
-                        Some(resolved) => {
-                            let full_hash = hex::encode(&resolved);
-                            match dag.lookup(&resolved)? {
-                                Some(metadata) if metadata.block_number <= prune_floor => {
-                                    eyre::Report::new(BlockPrunedError {
-                                        hash: full_hash,
-                                        block_height: metadata.block_number,
-                                        prune_floor,
-                                    })
-                                }
-                                Some(metadata) => eyre::Report::new(BlockUnavailableError {
+        let block = match block_opt {
+            Some(block) => block,
+            None => {
+                // Body is missing. Split "never seen"
+                // (BlockNotFoundError) from the "DAG metadata present
+                // but body absent" cases, which the retention sweep's
+                // floor further splits into pruned-permanent (height
+                // <= floor) vs transiently-unavailable (height >
+                // floor). The DAG metadata index is not swept by
+                // #1010 / #1045, so metadata presence tells us we
+                // knew the block once.
+                let dag = casper.block_dag().await?;
+                let prune_floor = casper
+                    .effective_anchor_handle()
+                    .load(std::sync::atomic::Ordering::Acquire);
+                return Err(match resolved_hash {
+                    Some(resolved) => {
+                        let full_hash = hex::encode(&resolved);
+                        match dag.lookup(&resolved)? {
+                            Some(metadata) if metadata.block_number <= prune_floor => {
+                                eyre::Report::new(BlockPrunedError {
                                     hash: full_hash,
                                     block_height: metadata.block_number,
                                     prune_floor,
-                                }),
-                                None => eyre::Report::new(BlockNotFoundError {
-                                    hash: hash.to_string(),
-                                }),
+                                })
                             }
+                            Some(metadata) => eyre::Report::new(BlockUnavailableError {
+                                hash: full_hash,
+                                block_height: metadata.block_number,
+                                prune_floor,
+                            }),
+                            None => eyre::Report::new(BlockNotFoundError {
+                                hash: hash.to_string(),
+                            }),
                         }
-                        None => eyre::Report::new(BlockNotFoundError {
-                            hash: hash.to_string(),
-                        }),
-                    });
-                }
-            };
-
-            let dag = casper.block_dag().await?;
-            if dag.contains(&block.block_hash)? {
-                let block_info = BlockAPI::get_full_block_info(casper, &block).await?;
-                Ok(block_info)
-            } else {
-                Err(eyre::eyre!(
-                    "Error: Block with hash {} received but not added yet",
-                    hash
-                ))
+                    }
+                    None => eyre::Report::new(BlockNotFoundError {
+                        hash: hash.to_string(),
+                    }),
+                });
             }
-        }
+        };
 
-        let eng = engine_cell.get().await;
-
-        if let Some(casper) = eng.with_casper() {
-            casper_response(casper.as_ref(), hash).await
+        let dag = casper.block_dag().await?;
+        if dag.contains(&block.block_hash)? {
+            Ok(block)
         } else {
-            Err(eyre::eyre!("Error: {}", error_message))
+            Err(eyre::eyre!(
+                "Error: Block with hash {} received but not added yet",
+                hash
+            ))
         }
     }
 
@@ -2571,125 +2569,105 @@ impl BlockAPI {
             "Could not execute exploratory deploy, casper instance was not available yet.";
         let eng = engine_cell.get().await;
         if let Some(casper) = eng.with_casper() {
-            let is_read_only = casper.get_validator().is_none();
-            if is_read_only || dev_mode {
-                let runtime_manager = casper.runtime_manager();
-                let execution_budget = runtime_manager.exploratory_deploy_execution_timeout_value();
-                let permit = runtime_manager
-                    .try_acquire_exploratory_deploy_permit()
-                    .ok_or_else(|| {
-                        metrics::counter!(
-                            "exploratory_deploy.rejected",
-                            "source" => "casper"
-                        )
-                        .increment(1);
-                        eyre::Report::new(ExploratoryDeployBusyError::with_budget(execution_budget))
-                    })?;
-
-                let (state_hash, target_block) = if block_hash.is_none() {
-                    let lfb = casper.last_finalized_block().await?;
-                    (proto_util::post_state_hash(&lfb), Some(lfb))
-                } else {
-                    // Specific block requested: use its post-state
-                    let hash_str = block_hash.as_ref().unwrap();
-                    let padded_hash = pad_hex_string(hash_str);
-                    let hash_byte_string = hex::decode(&padded_hash).map_err(|_| {
-                        eyre::Report::new(InvalidHashError(format!(
-                            "Input hash value is not valid hex string: {}",
-                            hash_str
-                        )))
-                    })?;
-                    let block_opt = casper.block_store().get(&hash_byte_string.into())?;
-
-                    match block_opt {
-                        Some(b) => {
-                            // Issue #1157: refuse early if the target block's
-                            // state has been swept — a structured answer beats
-                            // a mid-walk `MissingNode` propagated as prose.
-                            Self::pre_check_state_retention(casper.as_ref(), &b)
-                                .await
-                                .map_err(eyre::Report::new)?;
-                            let state = if use_pre_state_hash {
-                                proto_util::pre_state_hash(&b)
-                            } else {
-                                proto_util::post_state_hash(&b)
-                            };
-                            (state, Some(b))
-                        }
-                        None => {
-                            return Err(eyre::Report::new(BlockNotFoundError {
-                                hash: hash_str.to_string(),
-                            }));
-                        }
-                    }
-                };
-
-                match target_block {
-                    Some(b) => {
-                        let timeout = execution_budget;
-                        let outcome =
-                            Arc::new(AtomicU8::new(ExploratoryDeployOutcome::Failed as u8));
-                        let task_outcome = outcome.clone();
-                        let task_runtime_manager = runtime_manager.clone();
-                        let task = tokio::spawn(async move {
-                            let _permit = permit;
-                            let _metrics = ExploratoryDeployMetrics::new(task_outcome.clone());
-                            let result = task_runtime_manager
-                                .play_exploratory_deploy(term, &state_hash, deployer, parameters)
-                                .await;
-                            if result.is_ok() {
-                                task_outcome.store(
-                                    ExploratoryDeployOutcome::Completed as u8,
-                                    Ordering::Relaxed,
-                                );
-                            }
-                            result
-                        });
-
-                        let (res, cost) =
-                            match await_exploratory_deploy_task(task, timeout, outcome).await {
-                                Ok(Ok(outcome)) => outcome,
-                                // Issue #1164: translate a mid-walk
-                                // `RadixTreeError::MissingNode` that raced the
-                                // pre-check into a structured
-                                // `PrunedStateError`, so the typed `pruned`
-                                // answer survives a late sweep.
-                                Ok(Err(error)) => {
-                                    return Err(Self::translate_pruned_race(
-                                        casper.as_ref(),
-                                        &b,
-                                        eyre::Report::new(error),
-                                    )
-                                    .await);
-                                }
-                                Err(ExploratoryDeployTaskError::Join(error)) => {
-                                    return Err(eyre::eyre!(
-                                        "Exploratory query task failed: {}",
-                                        error
-                                    ));
-                                }
-                                Err(ExploratoryDeployTaskError::Timeout) => {
-                                    return Err(eyre::Report::new(ExploratoryDeployTimeoutError {
-                                        timeout_ms: u64::try_from(timeout.as_millis())
-                                            .unwrap_or(u64::MAX),
-                                    }));
-                                }
-                            };
-                        let light_block_info =
-                            Self::get_light_block_info(casper.as_ref(), &b).await?;
-                        Ok((res, light_block_info, cost))
-                    }
-                    None => Err(eyre::eyre!(
-                        "target block unexpectedly absent from block store (internal inconsistency)"
-                    )),
-                }
-            } else {
-                Err(eyre::Report::new(ExploratoryDeployReadOnlyError))
+            if casper.get_validator().is_some() && !dev_mode {
+                return Err(eyre::Report::new(ExploratoryDeployReadOnlyError));
             }
+            let block =
+                Self::resolve_exploratory_target(casper.as_ref(), block_hash.as_deref()).await?;
+            Self::run_exploratory(
+                casper.as_ref(),
+                term,
+                &block,
+                use_pre_state_hash,
+                deployer,
+                parameters,
+            )
+            .await
         } else {
             tracing::warn!("{}", error_message);
             Err(eyre::eyre!("Error: {}", error_message))
         }
+    }
+
+    async fn resolve_exploratory_target(
+        casper: &dyn MultiParentCasper,
+        block_hash: Option<&str>,
+    ) -> ApiErr<BlockMessage> {
+        match block_hash {
+            Some(hash) => Self::get_block_message(casper, hash).await,
+            None => Ok(casper.last_finalized_block().await?),
+        }
+    }
+
+    async fn run_exploratory(
+        casper: &dyn MultiParentCasper,
+        term: String,
+        block: &BlockMessage,
+        use_pre_state_hash: bool,
+        deployer: Option<PublicKey>,
+        parameters: Vec<DeployParameter>,
+    ) -> ApiErr<(Vec<Par>, LightBlockInfo, ExploratoryCost)> {
+        let runtime_manager = casper.runtime_manager();
+        let execution_budget = runtime_manager.exploratory_deploy_execution_timeout_value();
+        let permit = runtime_manager
+            .try_acquire_exploratory_deploy_permit()
+            .ok_or_else(|| {
+                metrics::counter!(
+                    "exploratory_deploy.rejected",
+                    "source" => "casper"
+                )
+                .increment(1);
+                eyre::Report::new(ExploratoryDeployBusyError::with_budget(execution_budget))
+            })?;
+
+        Self::pre_check_state_retention(casper, block)
+            .await
+            .map_err(eyre::Report::new)?;
+        let state_hash = if use_pre_state_hash {
+            proto_util::pre_state_hash(block)
+        } else {
+            proto_util::post_state_hash(block)
+        };
+
+        let timeout = execution_budget;
+        let outcome = Arc::new(AtomicU8::new(ExploratoryDeployOutcome::Failed as u8));
+        let task_outcome = outcome.clone();
+        let task_runtime_manager = runtime_manager.clone();
+        let task = tokio::spawn(async move {
+            let _permit = permit;
+            let _metrics = ExploratoryDeployMetrics::new(task_outcome.clone());
+            let result = task_runtime_manager
+                .play_exploratory_deploy(term, &state_hash, deployer, parameters)
+                .await;
+            if result.is_ok() {
+                task_outcome.store(ExploratoryDeployOutcome::Completed as u8, Ordering::Relaxed);
+            }
+            result
+        });
+
+        let (res, cost) = match await_exploratory_deploy_task(task, timeout, outcome).await {
+            Ok(Ok(outcome)) => outcome,
+            // Issue #1164: translate a mid-walk
+            // `RadixTreeError::MissingNode` that raced the
+            // pre-check into a structured
+            // `PrunedStateError`, so the typed `pruned`
+            // answer survives a late sweep.
+            Ok(Err(error)) => {
+                return Err(
+                    Self::translate_pruned_race(casper, block, eyre::Report::new(error)).await,
+                );
+            }
+            Err(ExploratoryDeployTaskError::Join(error)) => {
+                return Err(eyre::eyre!("Exploratory query task failed: {}", error));
+            }
+            Err(ExploratoryDeployTaskError::Timeout) => {
+                return Err(eyre::Report::new(ExploratoryDeployTimeoutError {
+                    timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+                }));
+            }
+        };
+        let light_block_info = Self::get_light_block_info(casper, block).await?;
+        Ok((res, light_block_info, cost))
     }
 
     pub async fn get_latest_message(engine_cell: &EngineCell) -> ApiErr<BlockMetadata> {
