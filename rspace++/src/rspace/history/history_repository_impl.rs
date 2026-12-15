@@ -77,13 +77,6 @@ pub struct HistoryRepositoryImpl<C, P, A, K> {
     /// `NoopColdGc`; a real refcount-tracking implementation is wired
     /// via `HistoryRepositoryImpl::with_cold_gc`.
     pub cold_gc: Arc<dyn ColdGc>,
-    /// Issue #1225: when true, readers constructed from this
-    /// repository error on a missing cold-store leaf instead of
-    /// silently returning empty data. Flag-gated because joiner /
-    /// LFS-bootstrap paths may legitimately have trie entries ahead
-    /// of their cold-store sync. Wired from
-    /// `casper.enable-strict-missing-leaf`.
-    pub strict_missing_leaf: bool,
     pub _marker: PhantomData<(C, P, A, K)>,
 }
 
@@ -193,7 +186,6 @@ where
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
             cold_gc: self.cold_gc.clone(),
-            strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         })
     }
@@ -615,7 +607,6 @@ where
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
             cold_gc: self.cold_gc.clone(),
-            strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         });
         metrics::histogram!(HISTORY_CHECKPOINT_TIME_METRIC, "source" => HISTORY_RSPACE_METRICS_SOURCE)
@@ -662,7 +653,6 @@ where
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
             cold_gc: self.cold_gc.clone(),
-            strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         }))
     }
@@ -679,11 +669,7 @@ where
     ) -> Result<Box<dyn HistoryReader<Blake2b256Hash, C, P, A, K>>, HistoryError> {
         let history_lock = lock_current_history(&self.current_history, &HISTORY_LOCK_READER_SITE);
         let history_repo = history_lock.reset(state_hash)?;
-        Ok(Box::new(RSpaceHistoryReaderImpl::new(
-            history_repo,
-            self.leaf_store.clone(),
-            self.strict_missing_leaf,
-        )))
+        Ok(Box::new(RSpaceHistoryReaderImpl::new(history_repo, self.leaf_store.clone())))
     }
 
     fn get_history_reader_struct(
@@ -692,11 +678,7 @@ where
     ) -> Result<RSpaceHistoryReaderImpl<C, P, A, K>, HistoryError> {
         let history_lock = lock_current_history(&self.current_history, &HISTORY_LOCK_READER_SITE);
         let history_repo = history_lock.reset(state_hash)?;
-        Ok(RSpaceHistoryReaderImpl::new(
-            history_repo,
-            self.leaf_store.clone(),
-            self.strict_missing_leaf,
-        ))
+        Ok(RSpaceHistoryReaderImpl::new(history_repo, self.leaf_store.clone()))
     }
 
     fn root(&self) -> Blake2b256Hash {

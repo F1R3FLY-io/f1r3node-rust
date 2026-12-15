@@ -287,7 +287,6 @@ where
             roots_key_value_store,
             cold_key_value_store,
             Arc::new(NoopColdGc),
-            false,
         )
     }
 
@@ -296,17 +295,11 @@ where
     /// pass an `LmdbColdGc` wired to dedicated sub-DBs; everyone else
     /// uses [`lmdb_repository`][Self::lmdb_repository] which delegates
     /// here with a `NoopColdGc`.
-    ///
-    /// `strict_missing_leaf` (issue #1225): when true, readers
-    /// constructed from this repository error on a missing cold-store
-    /// leaf instead of silently returning empty data. Wired from
-    /// `casper.enable-strict-missing-leaf`.
     pub fn lmdb_repository_with_cold_gc(
         history_key_value_store: Arc<dyn KeyValueStore>,
         roots_key_value_store: Arc<dyn KeyValueStore>,
         cold_key_value_store: Arc<dyn KeyValueStore>,
         cold_gc: Arc<dyn ColdGc>,
-        strict_missing_leaf: bool,
     ) -> Result<
         Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>,
         HistoryRepositoryError,
@@ -363,7 +356,6 @@ where
             rspace_importer: Arc::new(importer),
             prune_guard,
             cold_gc,
-            strict_missing_leaf,
             _marker: PhantomData,
         }))
     }
