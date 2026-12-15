@@ -14,6 +14,8 @@ The [work log](../work-logs/task-soak-finalization-attribution-2026-09-17.md) re
 
 ```json
 {
+  "schema": "cbc-claim/v1",
+  "claim_id": "PR441-REPLAY-DIAGNOSTICS",
   "artifact": {
     "path": "casper/src/rust/util/rholang/runtime_manager.rs",
     "commit": "42b990dfde6c2dfe59f25a6463fd1709a741039e",
@@ -62,6 +64,44 @@ The [work log](../work-logs/task-soak-finalization-attribution-2026-09-17.md) re
       "cargo test -p casper --lib rust::util::rholang::runtime_manager::tests": "5 passed"
     },
     "acceptance_scope": "The acceptance of 2026-10-01 covers the branch change. The merged dev bytes are outside the branch scope and carry their own review in PR #469 and PR #457."
+  }
+}
+```
+
+
+## Claim CLAIM-REPORT-CAPTURE-001
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/util/rholang/runtime_manager.rs",
+    "commit": "a1067ed47",
+    "id": "casper-src-rust-util-rholang-runtime-manager-rs"
+  },
+  "claim": "CLAIM-REPORT-CAPTURE-001 (docs/claims/report-capture-replay-equivalence.md), runtime manager part: replay_compute_state_capturing_report runs the same replay, mergeable-channel persistence, and error handling as replay_compute_state. It differs only in the replay space, which it spawns with a reporting logger from the node's replay space, and in the captured report that it returns.",
+  "adapter": "embedded",
+  "status": "pending",
+  "evidence": {
+    "kind": "bisimilarity-and-regression-tests",
+    "ref": "docs/work-logs/task-report-capture-cbc-evidence-2026-12-15.md",
+    "counterexample": null,
+    "detail": "Binding tier only. validation_replay_gives_the_same_result_with_and_without_report_capture replays blocks with the capture off (the oracle) and on, and compares the post-state, the stored mergeable data, the replay error for a changed deploy cost, and the validate_block_checkpoint verdict for a valid block and for a block with a wrong post-state. A mutant without mergeable tags on the capturing runtime fails the test on the mergeable data. Three regression tests in report_capture_spec.rs, runtime_manager_test (48), and replay_rspace_tests (24) pass. Pull request #1340 records five testbed runs with about 23,500 compared blocks and the same post-state. No TLA+ model or Rocq theorem covers the claim. Tests do not discharge unrestricted semantic equivalence."
+  },
+  "waiver": null,
+  "verified_at": null,
+  "claim_id": "CLAIM-REPORT-CAPTURE-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "dacce4e0-5833-4776-9d66-66f9c2ca96aa",
+  "inputs": {
+    "artifact": "casper/src/rust/util/rholang/runtime_manager.rs",
+    "source_sha256": "fb6f775c3649e5c842079949b6a880812d1b99f6d94143cce53975678f4cdc41",
+    "claim": {
+      "path": "docs/claims/report-capture-replay-equivalence.md",
+      "sha256": "61b087a3c39e0ee04336b587e4f4c2746fb06ae86bb6b481ba67eaafcfaeb892"
+    }
+  },
+  "evidence_files": {
+    "docs/work-logs/task-report-capture-cbc-evidence-2026-12-15.md": "13dfe2f24b396e51f1aff8311cc8cb7339889a39a84ee967611ac786bf6d7cc4"
   }
 }
 ```

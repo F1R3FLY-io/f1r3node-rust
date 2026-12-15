@@ -1,1 +1,1 @@
-{"artifact":"casper/src/rust/util/rholang/interpreter_util.rs","claim_ids":["CLAIM-FINALITY-001","PR299-REJECTION-COUNTS"],"schema":"cbc-claim-set/v1"}
+{"artifact":"casper/src/rust/util/rholang/interpreter_util.rs","claim_ids":["CLAIM-FINALITY-001","CLAIM-REPORT-CAPTURE-001","PR299-REJECTION-COUNTS"],"schema":"cbc-claim-set/v1"}

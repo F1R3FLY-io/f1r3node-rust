@@ -1,6 +1,8 @@
+use casper::rust::casper::Casper;
 use casper::rust::reporting_casper::{self, ReplayResult};
+use casper::rust::util::rholang::interpreter_util;
 use casper::rust::util::{construct_deploy, proto_util};
-use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::casper::protocol::casper_message::{BlockMessage, ProcessedDeploy};
 use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::system_processes::BlockData;
 
@@ -319,6 +321,169 @@ async fn report_captured_during_validation_equals_report_replay() {
     let replayed = replay_for_report(&node, genesis.rspace_scope_id.clone(), &child_block).await;
     let captured = capture_during_validation(&node, &child_block).await;
     assert_same_report(&replayed, &captured);
+}
+
+struct ReplayOutcome {
+    post_state: Result<prost::bytes::Bytes, String>,
+    mergeable: Option<String>,
+    captured: bool,
+}
+
+async fn replay_outcome(
+    node: &TestNode,
+    block: &BlockMessage,
+    deploys: Vec<ProcessedDeploy>,
+    capture: bool,
+) -> ReplayOutcome {
+    let pre_state = proto_util::pre_state_hash(block);
+    let invalid_blocks = proto_util::slash_evidence_senders(proto_util::slash_evidence(block));
+    let block_data = BlockData::from_block(block);
+    let runtime_manager = &node.runtime_manager;
+    runtime_manager
+        .delete_mergeable_channels(
+            &proto_util::post_state_hash(block),
+            block.sender.clone(),
+            block.seq_num,
+        )
+        .unwrap();
+    let (post_state, captured) = if capture {
+        match runtime_manager
+            .replay_compute_state_capturing_report(
+                &pre_state,
+                deploys,
+                block.body.system_deploys.clone(),
+                &block_data,
+                Some(invalid_blocks),
+                false,
+            )
+            .await
+        {
+            Ok((post_state, captured)) => (Ok(post_state), captured.is_some()),
+            Err(error) => (Err(format!("{:?}", error)), false),
+        }
+    } else {
+        let result = runtime_manager
+            .replay_compute_state(
+                &pre_state,
+                deploys,
+                block.body.system_deploys.clone(),
+                &block_data,
+                Some(invalid_blocks),
+                false,
+            )
+            .await;
+        (result.map_err(|error| format!("{:?}", error)), false)
+    };
+    let mergeable = post_state.as_ref().ok().map(|post_state| {
+        format!(
+            "{:?}",
+            runtime_manager
+                .load_mergeable_channels(post_state, block.sender.clone(), block.seq_num)
+                .unwrap()
+        )
+    });
+    ReplayOutcome {
+        post_state,
+        mergeable,
+        captured,
+    }
+}
+
+async fn validation_verdict(node: &TestNode, block: &BlockMessage) -> String {
+    let mut snapshot = node.casper.get_snapshot().await.unwrap();
+    let verdict = interpreter_util::validate_block_checkpoint(
+        block,
+        &node.block_store,
+        &mut snapshot,
+        &node.runtime_manager,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    format!("{:?}", verdict)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn validation_replay_gives_the_same_result_with_and_without_report_capture() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut node = TestNode::standalone(genesis.clone()).await.unwrap();
+    node.runtime_manager.replay_cache = None;
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let deploy = |term: &str, timestamp: i64| {
+        construct_deploy::source_deploy(
+            term.to_string(),
+            timestamp,
+            Some(5_000_000),
+            Some(1u64.into()),
+            Some(construct_deploy::DEFAULT_SEC.clone()),
+            None,
+            Some(shard_id.clone()),
+        )
+        .unwrap()
+    };
+
+    let transfers = node
+        .add_block_from_deploys(&[
+            deploy(TRANSFER_TERM, 1),
+            deploy(TRANSFER_TERM, 2),
+            deploy(TRANSFER_TERM, 3),
+        ])
+        .await
+        .unwrap();
+    let failing = node
+        .add_block_from_deploys(&[deploy("@0!(1 / 0)", 4), deploy(TRANSFER_TERM, 5)])
+        .await
+        .unwrap();
+    assert!(failing.body.deploys.iter().any(|deploy| deploy.is_failed));
+
+    for block in [&transfers, &failing] {
+        let deploys = block.body.deploys.clone();
+        let off = replay_outcome(&node, block, deploys.clone(), false).await;
+        let on = replay_outcome(&node, block, deploys.clone(), true).await;
+        assert_eq!(off.post_state, Ok(proto_util::post_state_hash(block)));
+        assert_eq!(on.post_state, off.post_state);
+        assert!(off.mergeable.is_some());
+        assert_eq!(on.mergeable, off.mergeable);
+        assert!(on.captured);
+
+        let mut tampered = deploys;
+        tampered[0].cost.cost += 1;
+        let off = replay_outcome(&node, block, tampered.clone(), false).await;
+        let on = replay_outcome(&node, block, tampered, true).await;
+        assert!(
+            off.post_state.is_err() || off.post_state != Ok(proto_util::post_state_hash(block))
+        );
+        assert_eq!(on.post_state, off.post_state);
+        assert_eq!(on.mergeable, off.mergeable);
+    }
+
+    let mut forged = failing.clone();
+    forged.body.state.post_state_hash = transfers.body.state.post_state_hash.clone();
+    let valid_off = validation_verdict(&node, &failing).await;
+    let forged_off = validation_verdict(&node, &forged).await;
+
+    let buffer = reporting_casper::ReportCaptureBuffer::new(8);
+    node.runtime_manager.set_report_capture(buffer.clone());
+    let valid_on = validation_verdict(&node, &failing).await;
+    let forged_on = validation_verdict(&node, &forged).await;
+
+    assert!(valid_off.starts_with("Right(Some("), "{valid_off}");
+    assert_eq!(forged_off, "Right(None)");
+    assert_eq!(valid_on, valid_off);
+    assert_eq!(forged_on, forged_off);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while buffer.take(&failing.block_hash).is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the valid block left no captured report"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 }
 
 #[test]

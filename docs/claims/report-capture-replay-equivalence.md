@@ -11,13 +11,13 @@ artifacts:
   - rspace++/src/rspace/replay_rspace.rs
 refutation: pending
 construction: pending-maintainer-decision
-binding: bounded-regression-tests
+binding: capture-on-off-bisimilarity-and-regression-tests
 soak: pending
 ```
 
 ## Status
 
-Pending. Bounded regression tests and testbed runs give evidence. No formal model or proof covers this claim.
+Pending maintainer acceptance. A bisimilarity test, regression tests, and testbed runs give binding-tier evidence. No formal model or proof covers this claim, so the refutation tier and the construction tier are not reached.
 
 ## Claim
 
@@ -55,10 +55,15 @@ The number of `consume` and `produce` events in a block report is not a function
 
 ## Evidence
 
+- `casper/tests/batch1/report_capture_spec.rs::validation_replay_gives_the_same_result_with_and_without_report_capture`: a bisimilarity test. The oracle is the production replay with the capture off. The test replays a block of three transfers and a block with a failed deploy in both modes from the same pre-state. It compares the post-state, the stored mergeable channel data, and the replay error for a deploy with a changed cost. It then compares the `validate_block_checkpoint` verdicts for the valid block and for a copy with a wrong post-state, first with the capture off and then on. A mutant that builds the capturing runtime without the mergeable tags fails this test on the mergeable data while the post-state still agrees.
 - `casper/tests/batch1/report_capture_spec.rs::report_captured_during_validation_equals_report_replay`
 - `casper/tests/batch1/report_capture_spec.rs::contract_installed_after_its_call_reports_a_repeated_consume`
 - `casper/tests/batch1/report_capture_spec.rs::capture_buffer_evicts_the_oldest_blocks_beyond_its_capacity`
 - Pull request #1340: five testbed `report-prewarm` runs with `report-capture-verify-every = 1` compared about 23,500 blocks on the observer and the bootstrap node. Each block had the same post-state with the capture on. No captured report was rejected, and no block was lost. Three comparisons found a different `CloseBlock` report. The one with detailed diagnostics differed only in a repeated `consume` event. One run restarted the observer during load; the node built reports by replay for the blocks that it validated before the restart, and kept events again after the restart.
+
+## Block hash leaves
+
+`RuntimeManager` discards the block hash leaves at its boundary, so the test cannot compare them. `ReplayRuntimeOps` computes each leaf from the processed deploy after the capture step. The capture step takes a shared reference to the deploy and changes only the capture buffer, so the leaves do not depend on the capture.
 
 ## Required code bridge
 
