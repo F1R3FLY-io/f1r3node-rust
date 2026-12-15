@@ -1835,6 +1835,7 @@ pub async fn compute_parents_post_state(
                                 block_store,
                                 &scope_anchor_hash,
                                 settled_walk_bound,
+                                "scope-anchor settled-probe body read",
                             )?;
                         metrics::histogram!(PARENTS_POST_STATE_SETTLED_INDEX_BUILD_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                             .record(build_started.elapsed().as_secs_f64());
