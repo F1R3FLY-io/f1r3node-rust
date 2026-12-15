@@ -513,3 +513,70 @@ fn no_journal_entry_can_mint_rev() {
     );
     assert!(entries(cells).unwrap().is_empty());
 }
+
+fn boundary_amounts() -> Vec<RevAmount> {
+    let pow2 =
+        |bits: u32| RevAmount::from_biguint(&(num_bigint::BigUint::from(1u8) << bits)).unwrap();
+    let mut amounts = vec![RevAmount::ZERO, MAX_AMOUNT];
+    for bits in [1, 32, 63, 64, 127, 128, 160, 192, 255] {
+        let power = pow2(bits);
+        amounts.push(power);
+        amounts.push(power.saturating_sub(rev(1)));
+        amounts.push(power.saturating_add(rev(1)));
+    }
+    amounts
+}
+
+fn any_amount() -> impl Strategy<Value = RevAmount> {
+    prop_oneof![
+        any::<[u8; 32]>().prop_map(RevAmount::from_be_bytes),
+        any::<u64>().prop_map(RevAmount::from),
+        prop::sample::select(boundary_amounts()),
+    ]
+}
+
+fn literal_round_trip(amount: RevAmount) {
+    use super::amount::{amount_arg, amount_literal, amount_par, stored_amount};
+    let par = crate::rust::interpreter::compiler::compiler::Compiler::source_to_adt(
+        &amount_literal(amount),
+    )
+    .unwrap();
+    assert_eq!(amount_arg(&par), Some(amount), "{amount}");
+    assert_eq!(stored_amount(&par), Some(amount), "{amount}");
+    assert_eq!(par, amount_par(amount), "{amount}");
+}
+
+#[test]
+fn every_boundary_amount_literal_compiles_to_the_same_canonical_amount() {
+    for amount in boundary_amounts() {
+        literal_round_trip(amount);
+    }
+}
+
+proptest! {
+    #[test]
+    fn an_amount_literal_compiles_to_the_same_canonical_amount(amount in any_amount()) {
+        literal_round_trip(amount);
+    }
+
+    #[test]
+    fn checked_sum_is_the_exact_sum_or_refuses_an_overflow(
+        amounts in prop::collection::vec(any_amount(), 0..6)
+    ) {
+        let exact: num_bigint::BigUint = amounts.iter().map(|amount| amount.to_biguint()).sum();
+        match RevAmount::checked_sum(amounts.iter().copied()) {
+            Some(total) => prop_assert_eq!(total.to_biguint(), exact),
+            None => prop_assert!(exact > MAX_AMOUNT.to_biguint()),
+        }
+    }
+
+    #[test]
+    fn saturating_add_is_the_exact_sum_capped_at_the_largest_amount(
+        left in any_amount(),
+        right in any_amount()
+    ) {
+        let exact = left.to_biguint() + right.to_biguint();
+        let expected = exact.min(MAX_AMOUNT.to_biguint());
+        prop_assert_eq!(left.saturating_add(right).to_biguint(), expected);
+    }
+}
