@@ -719,6 +719,21 @@ After this check reaches `master`, run `just ca-sync` before the next `just ca-p
 Mergify reads its configuration from `master`, so the `ca-release` queue requires the check immediately.
 A promotion from a `ca-canary` without the job never gets the check.
 
+### Soak routing
+
+Scheduled daily and weekend soaks have separate concurrency groups.
+A manual run without a release train gate gets its own group and runner label.
+Its checkpoint and final reports stay in the run artifacts on GitHub Actions.
+It cannot replace a scheduled dashboard report.
+
+An automatic retry keeps the original schedule when the workflow verifies the parent run.
+If verification fails, the retry runs in isolation.
+The [release train gates](#soak-gates) keep their own groups and retry rules.
+
+If the [soak harness](Glossary.md#soak-harness) stops before it records a [committed outcome](Glossary.md#committed-outcome), the report identifies the interrupted iteration.
+The report counts only completed iterations in the failure rate and retains earlier test failures.
+An incomplete run cannot pass or update the dashboard history.
+
 ### Checkpoint dispatch
 
 The [soak harness](Glossary.md#soak-harness) uploads each checkpoint before it requests publication.

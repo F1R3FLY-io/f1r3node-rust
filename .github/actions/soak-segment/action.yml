@@ -270,7 +270,7 @@ runs:
         if-no-files-found: error
 
     - name: Publish checkpoint (${{ inputs.label }})
-      if: always() && inputs.label != 'final' && steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != ''
+      if: "!cancelled() && env.SOAK_MANUAL_GROUP == '' && inputs.label != 'final' && steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != ''"
       env:
         ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
         LABEL: ${{ inputs.label }}

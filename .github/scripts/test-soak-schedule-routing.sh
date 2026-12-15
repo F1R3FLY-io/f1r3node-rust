@@ -48,6 +48,8 @@ case "$*" in
   *"statuses/"*) printf '%s\n' "$*" >>"${FAKE_STATUS_POSTS:?}" ;;
   *"/commits?"*) printf '1\n' ;;
   *"/commits/"*) printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' ;;
+  *"/actions/runs/123") printf '%s\n' "${FAKE_PARENT:?}" ;;
+  *"/actions/runs/404") exit 1 ;;
   *"runs?event=workflow_dispatch"*)
     if [ -n "${FAKE_CLAIM_QUERY_FAIL:-}" ]; then
       exit 1
@@ -104,6 +106,7 @@ for mode in oci cron; do
 	grep -qx 'target_ref=master' "$friday"
 	grep -qx 'duration_seconds=216000' "$friday"
 	grep -qx 'kind=weekend' "$friday"
+	grep -qx 'manual_group=' "$friday"
 	grep -qx 'run_benchmarks=true' "$friday"
 	grep -qx 'target_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$friday"
 
@@ -111,8 +114,48 @@ for mode in oci cron; do
 	grep -qx 'target_ref=dev' "$monday"
 	grep -qx 'duration_seconds=79200' "$monday"
 	grep -qx 'kind=daily' "$monday"
+	grep -qx 'manual_group=' "$monday"
 	grep -qx 'run_benchmarks=false' "$monday"
 done
+
+check_dispatch() {
+	local expected="$1" run="$2"
+	shift 2
+	env PATH="$TMP/bin:$PATH" FAKE_NOW_EPOCH=1785810660 FAKE_SLOT_EPOCH=1785810600 \
+		FAKE_PACIFIC_WEEKDAY=1 EVENT_NAME=workflow_dispatch INPUT_SCHEDULED_SLOT="" \
+		INPUT_DURATION=daily-24h INPUT_TARGET_REF=ca-canary INPUT_WINDOW_END="" INPUT_SERIES="" \
+		INPUT_RETRY_ATTEMPT=0 INPUT_CANARY=false INPUT_PREFLIGHT_ONLY=false \
+		GITHUB_REPOSITORY=example/repo GITHUB_RUN_ID="$run" GITHUB_REF_NAME=master \
+		GITHUB_OUTPUT="$TMP/dispatch" GITHUB_STEP_SUMMARY="$TMP/summary" \
+		"$@" bash -euo pipefail "$TMP/gate.sh" >"$TMP/gate.log"
+	grep -qx "manual_group=$expected" "$TMP/dispatch"
+	grep -qx 'should_run=true' "$TMP/dispatch"
+	: >"$TMP/dispatch"
+}
+
+check_dispatch manual-500 500
+check_dispatch manual-501 501 INPUT_TARGET_REF=master INPUT_DURATION=weekend-60h
+check_dispatch manual-502 502 INPUT_TARGET_REF=dev INPUT_WINDOW_END=1785889800 INPUT_SERIES=daily
+check_dispatch '' 503 INPUT_GATE=ca-item INPUT_GATE_PR=12 INPUT_TARGET_REF=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+check_dispatch '' 504 INPUT_GATE=ca-release INPUT_DURATION=weekend-60h INPUT_TARGET_REF=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+restart=('GITHUB_ACTOR=github-actions[bot]' INPUT_RESTART_OF_RUN_ID=123 INPUT_WINDOW_END=1785889800 INPUT_SERIES=daily INPUT_TARGET_REF=dev INPUT_RETRY_ATTEMPT=1)
+parent='{"path":".github/workflows/merge-recovery-soak.yml","head_branch":"master","event":"workflow_dispatch","display_title":"Merge Recovery Soak"}'
+check_dispatch manual-505 505 "${restart[@]}" FAKE_PARENT="$parent"
+check_dispatch '' 506 "${restart[@]}" FAKE_PARENT="$(jq '.display_title="Merge Recovery Soak [scheduled:1785810600]"' <<<"$parent")"
+check_dispatch '' 507 "${restart[@]}" FAKE_PARENT="$(jq '.event="schedule"' <<<"$parent")"
+check_dispatch manual-508 508 "${restart[@]}" FAKE_PARENT="$(jq '.display_title="Merge Recovery Soak [scheduled:1785724200]"' <<<"$parent")"
+check_dispatch manual-509 509 "${restart[@]}" GITHUB_ACTOR=operator FAKE_PARENT="$(jq '.event="schedule"' <<<"$parent")"
+check_dispatch '' 510 "${restart[@]}" INPUT_SERIES=weekend INPUT_TARGET_REF=master INPUT_WINDOW_END=1786026600 \
+	FAKE_PARENT="$(jq '.display_title="Merge Recovery Soak [scheduled:1785810600]"' <<<"$parent")"
+check_dispatch manual-511 511 "${restart[@]}" INPUT_RESTART_OF_RUN_ID=404
+grep -q '::warning::' "$TMP/gate.log"
+
+workflow="$ROOT/.github/workflows/merge-recovery-soak.yml"
+test "$(grep -Fc '|| needs.schedule_gate.outputs.manual_group || needs.schedule_gate.outputs.kind }}' "$workflow")" -eq 2
+grep -Fq "SOAK_LABEL: \${{ needs.schedule_gate.outputs.manual_group && format('f1r3fly-rust-soak-{0}', needs.schedule_gate.outputs.manual_group)" "$workflow"
+grep -Fq "SOAK_MANUAL_GROUP: \${{ needs.schedule_gate.outputs.manual_group }}" "$workflow"
+grep -Fq "needs.schedule_gate.outputs.manual_group == '' && needs.soak.outputs.verdict != 'incomplete'" "$workflow"
+grep -Fq "env.SOAK_MANUAL_GROUP == '' && inputs.label != 'final'" "$ROOT/.github/actions/soak-segment/action.yml"
 
 # A cron delivery whose slot was claimed by a live OCI-dispatched run must
 # yield: the soak concurrency group cancels in-progress, so a late cron

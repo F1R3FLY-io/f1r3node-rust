@@ -4421,6 +4421,18 @@ tasks:
       - "The checkpoint dispatcher uses fresh credentials after hour 24."
       - "The dispatcher rejects an unrelated run or artifact. A dispatch failure lets the soak continue."
       - "The dashboard shows a checkpoint after hour 24 of a live weekend soak."
+  - id: TASK-012-36
+    title: "Isolate manual soaks from scheduled soaks"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/soak-manual-dispatch-isolation
+    claimed_by: codex-soak-manual-dispatch-isolation
+    claimed_at: 2026-12-15
+    notes: "Manual run 49570053263 cancelled scheduled run 49455660565 during iteration 49. See [soak routing](ci.md#soak-routing)."
+    acceptance:
+      - "Manual runs use separate concurrency groups and runner labels. They keep their artifacts without updating the scheduled dashboards."
+      - "Retries keep the original routing. Release train gates keep their dedicated groups."
+      - "Reports distinguish an interrupted iteration from a failed test. An interrupted run cannot pass."
 ---
 ```
 
