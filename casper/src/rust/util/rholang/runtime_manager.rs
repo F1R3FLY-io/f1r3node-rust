@@ -500,33 +500,12 @@ impl RuntimeManager {
             match psd {
                 ProcessedSystemDeploy::Succeeded { system_deploy, .. } => {
                     bytes.push(0);
-                    match system_deploy {
-                        SystemDeployData::Slash { .. } => {
-                            bytes.push(0);
-                            push_len_prefixed(
-                                &mut bytes,
-                                &prost::Message::encode_to_vec(&SystemDeployData::to_proto(
-                                    system_deploy.clone(),
-                                )),
-                            );
-                        }
-                        SystemDeployData::CloseBlockSystemDeployData { handoff_record } => {
-                            bytes.push(1);
-                            match handoff_record {
-                                Some(record) => {
-                                    bytes.push(1);
-                                    push_len_prefixed(
-                                        &mut bytes,
-                                        &prost::Message::encode_to_vec(&record.to_proto()),
-                                    );
-                                }
-                                None => bytes.push(0),
-                            }
-                        }
-                        SystemDeployData::Empty => {
-                            bytes.push(2);
-                        }
-                    }
+                    push_len_prefixed(
+                        &mut bytes,
+                        &prost::Message::encode_to_vec(&SystemDeployData::to_proto(
+                            system_deploy.clone(),
+                        )),
+                    );
                 }
                 ProcessedSystemDeploy::Failed { error_msg, .. } => {
                     bytes.push(1);
@@ -1893,6 +1872,43 @@ mod tests {
     use tokio::sync::Semaphore;
 
     use super::{ExploratoryDeployConfig, ReplayLock, RuntimeManager, REPLAY_LOCK_PERMITS};
+
+    /// Each system-deploy outcome a block can record keys its replay apart.
+    #[test]
+    fn the_replay_key_tells_every_system_deploy_outcome_apart() {
+        use models::rust::casper::protocol::casper_message::{
+            HandoffRecord, ProcessedSystemDeploy, SystemDeployData,
+        };
+
+        let succeeded = |system_deploy| ProcessedSystemDeploy::Succeeded {
+            event_list: Vec::new(),
+            system_deploy,
+        };
+        let record = |epoch| HandoffRecord {
+            epoch,
+            committee: Vec::new(),
+            commitments: Vec::new(),
+            unheard: Vec::new(),
+            handoff_proofs: Vec::new(),
+        };
+        let outcomes = [
+            succeeded(SystemDeployData::Empty),
+            succeeded(SystemDeployData::create_close(None)),
+            succeeded(SystemDeployData::create_close(Some(record(1)))),
+            succeeded(SystemDeployData::create_close(Some(record(2)))),
+            ProcessedSystemDeploy::Failed {
+                event_list: Vec::new(),
+                error_msg: String::new(),
+            },
+        ];
+        let keys: std::collections::HashSet<Vec<u8>> = outcomes
+            .iter()
+            .map(|outcome| {
+                RuntimeManager::replay_payload_hash(&[], std::slice::from_ref(outcome), false)
+            })
+            .collect();
+        assert_eq!(keys.len(), outcomes.len());
+    }
 
     #[test]
     fn exploratory_deploy_config_rejects_non_positive_values() {
