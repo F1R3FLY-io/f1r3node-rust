@@ -17,6 +17,7 @@ pub mod external_services;
 pub mod f1r3lang_ddl;
 pub mod f1r3lang_theory_store;
 pub mod garbage;
+pub mod guard;
 pub mod host_work;
 pub mod interpreter;
 pub mod io;

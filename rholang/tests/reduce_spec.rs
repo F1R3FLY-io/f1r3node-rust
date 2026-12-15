@@ -91,6 +91,7 @@ fn check_continuation(
                 tagged_cont: Some(TaggedCont::ParBody(body)),
                 guard: None,
                 seal: None,
+                guard_collections: false,
             },
             false,
             BTreeSet::new(),
