@@ -661,7 +661,7 @@ mod tests {
         let _subscriber = tracing::subscriber::set_default(
             tracing_subscriber::fmt()
                 .with_ansi(false)
-                .with_max_level(tracing::Level::WARN)
+                .with_max_level(tracing::Level::INFO)
                 .with_writer({
                     let logs = logs.clone();
                     move || logs.clone()
@@ -683,6 +683,14 @@ mod tests {
         assert!(
             output.contains("caller backtrace"),
             "the warning must retain the captured backtrace: {output}"
+        );
+        let verdict = output
+            .lines()
+            .find(|line| line.contains(" validated "))
+            .expect("the verdict line");
+        assert!(
+            verdict.contains("settled-lineage body read") && !verdict.contains("fn: "),
+            "the verdict line must name the accessor without the backtrace's frames: {verdict}"
         );
     }
 
