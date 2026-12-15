@@ -4396,50 +4396,28 @@ async fn chain_parameters_preserve_a_zero_quarantine_length() {
     assert_eq!(parameters.quarantine_length, 0);
 }
 
-/// Strict exploratory-query regression (PR #122 review r3588246166): the
-/// lenient exploratory path degrades a runtime EXECUTION FAILURE into an
-/// empty result — indistinguishable from "the queried contract method does
-/// not exist". For a consensus parameter (the protocol fault-tolerance
-/// threshold) that conflation silently routes a transient failure into the
-/// local-config fallback and re-opens node-local finalized-floor divergence.
-/// The strict variant used by `get_chain_parameters` must
-/// PROPAGATE the failure instead, so node startup fails loudly rather than
-/// running divergent. This pins the contrast on the same failing term.
+/// An exploratory query that fails, or that a state without PoS never
+/// answers, is an error: an empty answer would read as no bonds or no active
+/// validators, and be cached as such.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn strict_exploratory_query_propagates_execution_failure() {
+async fn an_exploratory_query_fails_rather_than_answering_empty() {
     with_runtime_manager(
         |runtime_manager, _genesis_context, genesis_block| async move {
             let post_state = genesis_block.body.state.post_state_hash;
-            // Fails at reduce time (division by zero evaluated for the send).
-            let failing_source = r#"new x in { x!(1 / 0) }"#;
             let failing_par =
-                Compiler::source_to_adt(failing_source).expect("compile failing term");
+                Compiler::source_to_adt(r#"new x in { x!(1 / 0) }"#).expect("compile failing term");
 
             let runtime = runtime_manager.spawn_runtime(&post_state).await.unwrap();
             let mut ops = RuntimeOps::new(runtime);
 
-            // Lenient path (display/API callers): degrades to an empty result.
-            let lenient = ops
-                .play_exploratory_par(failing_par.clone(), &post_state)
-                .await;
-            assert!(
-                matches!(&lenient, Ok(pars) if pars.is_empty()),
-                "lenient exploratory path degrades execution failure to an empty \
-             result (the hazard the strict variant exists to avoid); got {:?}",
-                lenient
-            );
+            let failed = ops.play_exploratory_par(failing_par, &post_state).await;
+            assert!(failed.is_err(), "got {failed:?}");
 
-            // Strict path (consensus reads): the same failure must propagate.
-            let strict = ops
-                .play_exploratory_par_strict(failing_par, &post_state)
-                .await;
-            assert!(
-                strict.is_err(),
-                "strict exploratory path must propagate an execution failure — \
-             degrading it to an empty result would be indistinguishable from \
-             'getter absent' and re-open node-local divergence; got {:?}",
-                strict
-            );
+            let no_pos = RuntimeManager::empty_state_hash_fixed();
+            let bonds = ops.compute_bonds(&no_pos).await;
+            assert!(bonds.is_err(), "got {bonds:?}");
+            let active = ops.get_active_validators(&no_pos).await;
+            assert!(active.is_err(), "got {active:?}");
         },
     )
     .await

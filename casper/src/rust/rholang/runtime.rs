@@ -1103,39 +1103,12 @@ impl RuntimeOps {
         deploy_result.await
     }
 
-    /// Lenient exploratory query: a runtime execution failure degrades to an
-    /// empty result (logged, not propagated). Appropriate for display/API
-    /// reads (bonds, active validators) — NEVER for consensus-level reads,
-    /// where "failed" and "absent" must stay distinguishable
-    /// (see [`Self::play_exploratory_par_strict`]).
+    /// Runs `par` read-only at `hash` and returns what it sent on its return
+    /// name. An execution failure is an error, never an empty answer.
     pub async fn play_exploratory_par(
         &mut self,
         par: Par,
         hash: &StateHash,
-    ) -> Result<Vec<Par>, CasperError> {
-        self.play_exploratory_par_with_mode(par, hash, false).await
-    }
-
-    /// Strict variant: a runtime injection failure PROPAGATES as an error
-    /// instead of degrading to an empty result. Required for consensus-level
-    /// reads (the protocol fault-tolerance threshold) where "query failed"
-    /// must never be conflated with "value genuinely absent" — the lenient
-    /// empty-result degradation would silently route a transient execution
-    /// failure into the local-config fallback and re-open node-local
-    /// divergence.
-    pub async fn play_exploratory_par_strict(
-        &mut self,
-        par: Par,
-        hash: &StateHash,
-    ) -> Result<Vec<Par>, CasperError> {
-        self.play_exploratory_par_with_mode(par, hash, true).await
-    }
-
-    async fn play_exploratory_par_with_mode(
-        &mut self,
-        par: Par,
-        hash: &StateHash,
-        strict: bool,
     ) -> Result<Vec<Par>, CasperError> {
         use crate::rust::metrics_constants::{
             BONDS_CACHE_GET_DATA_TIME_METRIC, BONDS_CACHE_INJ_TIME_METRIC,
@@ -1193,15 +1166,9 @@ impl RuntimeOps {
                 if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
                     tracing::debug!(target: "f1r3fly.casper.mem_profile", step = "after_inj_err", rss_kb);
                 }
-                tracing::error!(error = ?err, strict, "play_exploratory_par failed");
-                if strict {
-                    Err(CasperError::RuntimeError(format!(
-                        "exploratory query execution failed (strict mode): {:?}",
-                        err
-                    )))
-                } else {
-                    Ok(Vec::new())
-                }
+                Err(CasperError::RuntimeError(format!(
+                    "exploratory query execution failed: {err:?}"
+                )))
             }
         };
 
@@ -1434,17 +1401,9 @@ impl RuntimeOps {
             .play_exploratory_par(Self::activate_validator_query_par().clone(), start_hash)
             .await?;
 
-        if validators_pars.is_empty() {
-            tracing::warn!(
-                "No result from getActiveValidators query for state {}; treating as no active validators",
-                PrettyPrinter::build_string_bytes(start_hash)
-            );
-            return Ok(Vec::new());
-        }
-
         if validators_pars.len() != 1 {
             return Err(CasperError::RuntimeError(format!(
-                "Incorrect number of results from query of current bonds in state {}: {}",
+                "Incorrect number of results from query of active validators in state {}: {}",
                 PrettyPrinter::build_string_bytes(start_hash),
                 validators_pars.len()
             )));
@@ -1452,8 +1411,8 @@ impl RuntimeOps {
 
         let validators = Self::to_validator_vec(validators_pars[0].to_owned())?;
         let vlds: Vec<String> = validators.iter().map(|v| hex::encode(v)).collect();
-        tracing::info!(
-            "*** ACTIVE VALIDATORS FOR StateHash {}: {}",
+        tracing::debug!(
+            "Active validators for state {}: {}",
             hex::encode(start_hash),
             vlds.join("\n")
         );
@@ -1465,14 +1424,6 @@ impl RuntimeOps {
         let bonds_pars = self
             .play_exploratory_par(Self::bonds_query_par().clone(), hash)
             .await?;
-
-        if bonds_pars.is_empty() {
-            tracing::warn!(
-                "No result from getBonds query for state {}; treating as empty bonds",
-                PrettyPrinter::build_string_bytes(hash)
-            );
-            return Ok(Vec::new());
-        }
 
         if bonds_pars.len() != 1 {
             return Err(CasperError::RuntimeError(format!(
@@ -1694,14 +1645,12 @@ impl RuntimeOps {
 
     /// The parameters fixed at genesis, read from the PoS contract at
     /// `start_hash` and checked as `ChainParameters::checked` checks them.
-    /// The query is strict: a runtime failure fails the read, never an empty
-    /// answer a caller could mistake for a value.
     pub async fn get_chain_parameters(
         &mut self,
         start_hash: &StateHash,
     ) -> Result<ChainParameters, CasperError> {
         let pars = self
-            .play_exploratory_par_strict(Self::chain_parameters_query_par().clone(), start_hash)
+            .play_exploratory_par(Self::chain_parameters_query_par().clone(), start_hash)
             .await?;
         Self::parse_chain_parameters(&pars, start_hash)
     }

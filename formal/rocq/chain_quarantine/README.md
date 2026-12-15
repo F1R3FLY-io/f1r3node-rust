@@ -16,13 +16,13 @@ This model does not prove the complete map decoder; Rust regressions check that 
 The model uses unbounded integers and checks the complete signed 32-bit range.
 Zero and negative values remain valid, as in the existing configuration domain.
 
-The state model assumes the strict exploratory runtime restores the supplied snapshot.
+The state model assumes the exploratory runtime restores the supplied snapshot.
 It states the approved-snapshot read and the absence of a modeled state update.
 These Rocq properties follow from the definitions of the abstract operations.
 The Rust correspondence establishes which snapshot the implementation supplies.
 The TLA+ wrong-hash control checks that the modeled hash invariant detects an incorrect selection.
 It does not prove the Rholang interpreter, registry, compiler, or storage implementation.
-The PoS getter includes the quarantine genesis literal, and the Rust query uses the existing strict runtime path.
+The PoS getter includes the quarantine genesis literal, and the Rust query uses the exploratory runtime path, which propagates an execution failure.
 
 The Rocq compiler checks the model, not the Rust executable.
 The source correspondence and Rust regressions below are proposed binding evidence.
@@ -34,10 +34,10 @@ This package does not discharge `CLAIM-CASPER-BUFFER-001` or other existing clai
 | Property | Model theorem | Rust source and binding |
 | --- | --- | --- |
 | Accept the quarantine field as one signed 32-bit integer | `decode_valid`, `decode_sound`, `decode_overflow`, `decode_bad_count`, `decode_non_integer` | [`RuntimeOps::parse_chain_parameters`](../../../casper/src/rust/rholang/runtime.rs), [`ChainParameters::checked`](../../../casper/src/rust/chain_parameters.rs), and their quarantine-field unit tests; map-shape tests are Rust-only evidence, outside these theorems |
-| Propagate execution failure | `decode_execution_failure`, `failed_query_has_no_response` | Strict runtime query and [`strict_exploratory_query_propagates_execution_failure`](../../../casper/tests/util/rholang/runtime_manager_test.rs) |
+| Propagate execution failure | `decode_execution_failure`, `failed_query_has_no_response` | Exploratory runtime query and [`an_exploratory_query_fails_rather_than_answering_empty`](../../../casper/tests/util/rholang/runtime_manager_test.rs) |
 | Adopt the chain value regardless of local configuration | `adoption_ignores_local`, `response_is_chain_value` | [`hash_set_casper`](../../../casper/src/rust/casper.rs) and the real-genesis adoption regression |
 | Use the approved state | `approved_state_source` | The post-state argument in `hash_set_casper` and the real-genesis parameter read |
-| Preserve the supplied snapshot | `read_preserves_state` | `play_exploratory_par_with_mode` resets the runtime before and after the query |
+| Preserve the supplied snapshot | `read_preserves_state` | `play_exploratory_par` resets the runtime before and after the query |
 | Return one value for both request modes | `request_modes_agree` | [`WebApiImpl::get_epoch`](../../../node/src/rust/api/web_api.rs) and [`epoch_spec`](../../../node/tests/epoch_spec.rs) |
 | Preserve zero | `zero_preserved` | Runtime, real-genesis, and HTTP zero regressions |
 
@@ -87,6 +87,6 @@ trap release_test_lock EXIT
 cargo test --locked -p casper --lib quarantine_length
 cargo test --locked -p casper --lib chain_parameters
 cargo test --locked -p casper --test mod chain_parameters_
-cargo test --locked -p casper --test mod strict_exploratory_query_propagates_execution_failure
+cargo test --locked -p casper --test mod an_exploratory_query_fails_rather_than_answering_empty
 cargo test --locked -p node --test epoch_spec
 ```
