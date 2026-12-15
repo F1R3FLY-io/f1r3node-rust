@@ -51,7 +51,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, BlockCommitment, BlockMessage, ProcessedSystemDeploy, SystemDeployData,
+    ApprovedBlock, BlockCommitment, BlockMessage, Bond, ProcessedSystemDeploy, SystemDeployData,
 };
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
@@ -2017,16 +2017,7 @@ impl Validate {
         match crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state).await
         {
             Ok(committee) => {
-                let bonds_set: HashSet<_> = proto_util::bonds(b)
-                    .iter()
-                    .map(|bond| (bond.validator.clone(), bond.stake.clone()))
-                    .collect();
-                let committee_set: HashSet<_> = committee
-                    .iter()
-                    .map(|bond| (bond.validator.clone(), bond.stake.clone()))
-                    .collect();
-
-                if bonds_set == committee_set {
+                if Self::same_bonds(&b.body.state.bonds, &committee) {
                     Either::Right(ValidBlock::Valid)
                 } else {
                     tracing::warn!(
@@ -2046,21 +2037,11 @@ impl Validate {
         b: &BlockMessage,
         runtime_manager: &RuntimeManager,
     ) -> ValidBlockProcessing {
-        let bonds = proto_util::bonds(b);
         let tuplespace_hash = proto_util::post_state_hash(b);
 
         match runtime_manager.current_committee(&tuplespace_hash).await {
             Ok(computed_bonds) => {
-                let bonds_set: HashSet<_> = bonds
-                    .iter()
-                    .map(|bond| (&bond.validator, bond.stake.clone()))
-                    .collect();
-                let computed_bonds_set: HashSet<_> = computed_bonds
-                    .iter()
-                    .map(|bond| (&bond.validator, bond.stake.clone()))
-                    .collect();
-
-                if bonds_set == computed_bonds_set {
+                if Self::same_bonds(&b.body.state.bonds, &computed_bonds) {
                     Either::Right(ValidBlock::Valid)
                 } else {
                     tracing::warn!(
@@ -2074,6 +2055,17 @@ impl Validate {
                 Either::Left(BlockError::from_validation_error(ex))
             }
         }
+    }
+
+    /// The same bonds in any order, each as often: a bond listed twice is not
+    /// the committee, since a stake summed over the list counts it twice.
+    fn same_bonds(block_bonds: &[Bond], committee: &[Bond]) -> bool {
+        fn sorted(bonds: &[Bond]) -> Vec<&Bond> {
+            let mut sorted: Vec<&Bond> = bonds.iter().collect();
+            sorted.sort_by(|a, b| (&a.validator, &a.stake).cmp(&(&b.validator, &b.stake)));
+            sorted
+        }
+        sorted(block_bonds) == sorted(committee)
     }
 
     /// All of deploys must have greater or equal phloPrice than minPhloPrice

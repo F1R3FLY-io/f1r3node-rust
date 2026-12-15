@@ -3503,22 +3503,18 @@ async fn bonds_cache_validation_should_succeed_on_a_valid_block_and_fail_on_modi
         let result_valid = Validate::bonds_cache(&genesis, &runtime_manager).await;
         assert_eq!(result_valid, Either::Right(ValidBlock::Valid));
 
-        let modified_bonds = vec![];
+        let mut duplicated = genesis.body.state.bonds.clone();
+        duplicated.push(duplicated[0].clone());
+        for modified_bonds in [vec![], duplicated] {
+            let mut modified_genesis = genesis.clone();
+            modified_genesis.body.state.bonds = modified_bonds;
 
-        let mut modified_post_state = genesis.body.state.clone();
-        modified_post_state.bonds = modified_bonds;
-
-        let mut modified_body = genesis.body.clone();
-        modified_body.state = modified_post_state;
-
-        let mut modified_genesis = genesis.clone();
-        modified_genesis.body = modified_body;
-
-        let result_invalid = Validate::bonds_cache(&modified_genesis, &runtime_manager).await;
-        assert_eq!(
-            result_invalid,
-            Either::Left(BlockError::Invalid(InvalidBlock::InvalidBondsCache))
-        );
+            let result_invalid = Validate::bonds_cache(&modified_genesis, &runtime_manager).await;
+            assert_eq!(
+                result_invalid,
+                Either::Left(BlockError::Invalid(InvalidBlock::InvalidBondsCache))
+            );
+        }
     })
     .await
 }
@@ -4303,10 +4299,15 @@ async fn floor_packaging_checks_the_committed_floor_and_the_floor_committee() {
 
         let mut wrong_bonds = child.clone();
         wrong_bonds.body.state.bonds = Vec::new();
-        assert_eq!(
-            packaging(wrong_bonds).await,
-            Either::Left(BlockError::Invalid(InvalidBlock::InvalidBondsCache))
-        );
+        let mut duplicated_bond = child.clone();
+        let first = duplicated_bond.body.state.bonds[0].clone();
+        duplicated_bond.body.state.bonds.push(first);
+        for block in [wrong_bonds, duplicated_bond] {
+            assert_eq!(
+                packaging(block).await,
+                Either::Left(BlockError::Invalid(InvalidBlock::InvalidBondsCache))
+            );
+        }
     })
     .await
 }
