@@ -1,9 +1,10 @@
 //! f1r3lang DDL: `Module` / `Theory` declarations.
 //!
 //! This is the node's one entry point to the DDL parser and elaborator, which
-//! live in `mettail-elab` (mettail-rust). It parses and elaborates text only.
-//! Nothing here charges, stores a theory, or exposes a system process; those
-//! arrive in later tranches and must go through this module.
+//! live in `mettail-elab` (mettail-rust). It parses and elaborates text, installs
+//! one closed Theory under a name (the `rho:f1r3lang:theory:install` system
+//! process calls it), and builds parser images from stored values. Nothing here
+//! charges. The stored record is read through `f1r3lang_theory_store`.
 
 pub use mettail_elab::ast::{ModuleFile, TheoryDecl};
 pub use mettail_elab::diag::{Diag, DiagKind};
@@ -32,7 +33,10 @@ pub fn elaborate_module(entry: &str, sources: &[(&str, &str)]) -> Result<Present
 }
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use mettail_elab::canonical::{value_to_core, RhoValue};
 
 use mettail_grammar_core::{
     CategoryId, DefaultRuntimeHost, GrammarCoreV1, InstalledLanguageGrant,
@@ -47,6 +51,12 @@ use mettail_rholang_codegen::{
     ReflectedCodecBudget,
 };
 use models::rhoapi::Par;
+
+use super::accounting::rev_stack::CellStore;
+use super::f1r3lang_theory_store::{
+    bind_theory_once, lookup_theory, valid_theory_name, StoredTheory, TheoryStoreError,
+};
+use super::rho_type::{RhoBoolean, RhoByteArray, RhoString, RhoTuple2};
 
 pub use mettail_elab::ElaboratedLanguage;
 pub use mettail_grammar_core::{RuntimeTemplateHole, RuntimeTemplatePiece};
@@ -101,7 +111,10 @@ pub fn language_tag_label(language: &ElaboratedLanguage) -> String {
 }
 
 pub fn install_theory(language: &ElaboratedLanguage) -> Result<InstalledTheory, String> {
-    let grammar = language.grammar_core.clone();
+    install_grammar(language.grammar_core.clone(), language_tag_label(language))
+}
+
+fn install_grammar(grammar: GrammarCoreV1, label: String) -> Result<InstalledTheory, String> {
     let image = compile_parser_image(&grammar).map_err(|error| format!("{error:?}"))?;
     let table = InstalledLanguageTable::with_runtime_factory(Arc::new(SharedWpdaRuntimeFactory));
     let grant = table
@@ -119,8 +132,164 @@ pub fn install_theory(language: &ElaboratedLanguage) -> Result<InstalledTheory, 
         table,
         grant,
         grammar,
-        label: language_tag_label(language),
+        label,
     })
+}
+
+pub const THEORY_SOURCE_MAX_BYTES: usize = 65_536;
+
+pub const REFUSED_NAME_INVALID: &str = "name-invalid";
+pub const REFUSED_SOURCE_TOO_LARGE: &str = "source-too-large";
+pub const REFUSED_SOURCE_NOT_UTF8: &str = "source-not-utf8";
+pub const REFUSED_NAME_BOUND: &str = "name-bound";
+pub const REFUSED_ELABORATION: &str = "elaboration-failed";
+
+static THEORY_INSTALL_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn theory_tag_label(hash: &[u8; 32]) -> String {
+    let mut label = String::with_capacity(LANGUAGE_TAG_LABEL_PREFIX.len() + 64);
+    label.push_str(LANGUAGE_TAG_LABEL_PREFIX);
+    for byte in hash {
+        label.push_str(&format!("{byte:02x}"));
+    }
+    label
+}
+
+fn install_refused(reason: String) -> Vec<Par> {
+    vec![RhoTuple2::create_par((
+        RhoBoolean::create_par(false),
+        RhoString::create_par(reason),
+    ))]
+}
+
+fn install_accepted(theory: &StoredTheory) -> Vec<Par> {
+    vec![
+        RhoTuple2::create_par((
+            RhoBoolean::create_par(true),
+            RhoByteArray::create_par(theory.hash.to_vec()),
+        )),
+        RhoByteArray::create_par(theory.canonical_value.clone()),
+    ]
+}
+
+pub fn play_theory_install(
+    store: &dyn CellStore,
+    name: &str,
+    source: &[u8],
+) -> Result<Vec<Par>, TheoryStoreError> {
+    if !valid_theory_name(name) {
+        return Ok(install_refused(REFUSED_NAME_INVALID.to_string()));
+    }
+    if source.len() > THEORY_SOURCE_MAX_BYTES {
+        return Ok(install_refused(REFUSED_SOURCE_TOO_LARGE.to_string()));
+    }
+    let Ok(source) = std::str::from_utf8(source) else {
+        return Ok(install_refused(REFUSED_SOURCE_NOT_UTF8.to_string()));
+    };
+    if lookup_theory(store, name)?.is_some() {
+        return Ok(install_refused(REFUSED_NAME_BOUND.to_string()));
+    }
+    let language = match elaborate_theory(source) {
+        Ok(language) => language,
+        Err(diagnostic) => {
+            return Ok(install_refused(format!("{REFUSED_ELABORATION}: {diagnostic}")))
+        }
+    };
+    let theory = StoredTheory {
+        hash: language_content_commitment(&language),
+        canonical_value: language.canonical_value.canonical_bytes(),
+    };
+    let _guard = THEORY_INSTALL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if bind_theory_once(store, name, &theory)? {
+        Ok(install_accepted(&theory))
+    } else {
+        Ok(install_refused(REFUSED_NAME_BOUND.to_string()))
+    }
+}
+
+pub fn replay_theory_install(
+    store: &dyn CellStore,
+    name: &str,
+    recorded: &[Par],
+) -> Result<Vec<Par>, TheoryStoreError> {
+    let malformed = |what: &str| TheoryStoreError::Corrupt(format!("recorded install: {what}"));
+    let response = recorded.first().ok_or_else(|| malformed("no response"))?;
+    let (accepted, detail) =
+        RhoTuple2::unapply(response).ok_or_else(|| malformed("response is not a pair"))?;
+    match RhoBoolean::unapply(&accepted) {
+        Some(false) if recorded.len() == 1 => Ok(recorded.to_vec()),
+        Some(true) if recorded.len() == 2 => {
+            let hash: [u8; 32] = RhoByteArray::unapply(&detail)
+                .and_then(|bytes| bytes.as_slice().try_into().ok())
+                .ok_or_else(|| malformed("hash is not 32 bytes"))?;
+            let canonical_value = RhoByteArray::unapply(&recorded[1])
+                .ok_or_else(|| malformed("value is not a byte array"))?;
+            if !valid_theory_name(name) {
+                return Err(malformed("an invalid name was accepted"));
+            }
+            let value = RhoValue::from_canonical_bytes(&canonical_value)
+                .map_err(|_| malformed("the value is not a canonical encoding"))?;
+            if value.fingerprint() != hash {
+                return Err(malformed("the value does not have the recorded hash"));
+            }
+            let theory = StoredTheory {
+                hash,
+                canonical_value,
+            };
+            let _guard =
+                THEORY_INSTALL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if bind_theory_once(store, name, &theory)? {
+                Ok(recorded.to_vec())
+            } else {
+                Err(malformed("the name was bound before the accepted install"))
+            }
+        }
+        _ => Err(malformed("unknown shape")),
+    }
+}
+
+pub fn stored_theory_image(theory: &StoredTheory) -> Result<InstalledTheory, String> {
+    let value = RhoValue::from_canonical_bytes(&theory.canonical_value)
+        .map_err(|error| error.to_string())?;
+    if value.fingerprint() != theory.hash {
+        return Err("the stored value does not have the stored hash".to_string());
+    }
+    let grammar = value_to_core(&value).map_err(|error| format!("{error:?}"))?;
+    install_grammar(grammar, theory_tag_label(&theory.hash))
+}
+
+#[derive(Default)]
+pub struct ParserImageCache {
+    images: Mutex<BTreeMap<[u8; 32], Arc<InstalledTheory>>>,
+    builds: AtomicU64,
+}
+
+impl ParserImageCache {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn builds(&self) -> u64 { self.builds.load(Ordering::Relaxed) }
+
+    pub fn image(&self, theory: &StoredTheory) -> Result<Arc<InstalledTheory>, String> {
+        let mut images = self.images.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(image) = images.get(&theory.hash) {
+            return Ok(image.clone());
+        }
+        let image = Arc::new(stored_theory_image(theory)?);
+        self.builds.fetch_add(1, Ordering::Relaxed);
+        images.insert(theory.hash, image.clone());
+        Ok(image)
+    }
+
+    pub fn image_by_name(
+        &self,
+        store: &dyn CellStore,
+        name: &str,
+    ) -> Result<Option<Arc<InstalledTheory>>, String> {
+        match lookup_theory(store, name).map_err(|error| error.to_string())? {
+            Some(theory) => self.image(&theory).map(Some),
+            None => Ok(None),
+        }
+    }
 }
 
 pub fn category(theory: &InstalledTheory, name: &str) -> Option<CategoryId> {
